@@ -226,7 +226,8 @@
 }
 
 .r-row-line [data-tone="danger"],
-.r-run [data-tone="danger"] {
+.r-run [data-tone="danger"],
+.r-run-foot [data-tone="danger"] {
   color: var(--danger);
 }
 

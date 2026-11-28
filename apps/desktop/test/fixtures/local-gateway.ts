@@ -281,7 +281,8 @@ export type StandInWorker = { url: URL; starts: () => number };
 
 export function standInParseWorker(
   dir: string,
-  mode: "slow-once" | "answers-once" | "never" | "real",
+  /** `lingers` answers, then keeps running until it is ended. */
+  mode: "slow-once" | "answers-once" | "never" | "real" | "lingers",
 ): StandInWorker {
   const starts = join(dir, `parse-worker-${mode}.starts`);
   const once = join(dir, `parse-worker-${mode}.once`);
@@ -295,6 +296,10 @@ import { extractSettings } from ${JSON.stringify(EXTRACT.href)};
 appendFileSync(${JSON.stringify(starts)}, "start\\n");
 const answer = () => parentPort.postMessage(extractSettings(workerData.text, workerData.profile));
 if (${JSON.stringify(mode)} === "never") setInterval(() => {}, 1_000);
+else if (${JSON.stringify(mode)} === "lingers") {
+  answer();
+  setInterval(() => {}, 1_000);
+}
 else if (${JSON.stringify(mode)} === "answers-once") {
   if (existsSync(${JSON.stringify(once)})) {
     unlinkSync(${JSON.stringify(once)});
