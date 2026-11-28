@@ -7,16 +7,18 @@
 
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import {
   processIdentity,
   processVerdict,
@@ -43,6 +45,12 @@ export type RunRecord = {
   /** A newer build a test starts on the host's data folder, written before it runs. */
   successor?: Proc;
   dirs: string[];
+  /**
+   * The temporary folder the run made its folders in (`tmpdir()`), written by `saveRecord`, so
+   * a later run started with another `TMPDIR` still finds them. A record without it, as an
+   * earlier version wrote, is read against the reader's own.
+   */
+  tmp?: string;
 };
 
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -52,7 +60,7 @@ export const recordPath = (dir: string, run: string) => join(dir, `${run}.json`)
 export function saveRecord(dir: string, record: RunRecord): void {
   mkdirSync(dir, { recursive: true });
   const temp = `${recordPath(dir, record.run)}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(record, null, 2)}\n`);
+  writeFileSync(temp, `${JSON.stringify({ ...record, tmp: record.tmp ?? tmpdir() }, null, 2)}\n`);
   renameSync(temp, recordPath(dir, record.run));
 }
 
@@ -84,8 +92,10 @@ export const INSTANCE_SUFFIXES = [
 export function readRecord(path: string): RunRecord | null {
   try {
     const record = JSON.parse(readFileSync(path, "utf8")) as RunRecord;
+    const root = tempRoot(record);
     if (
       /^[0-9a-f]{8}$/.test(record.run) &&
+      (record.tmp === undefined || isTempRoot(record.tmp)) &&
       isProc(record.runner) &&
       (record.host === null || isProc(record.host)) &&
       (record.successor === undefined || isProc(record.successor)) &&
@@ -93,14 +103,16 @@ export function readRecord(path: string): RunRecord | null {
       Array.isArray(record.instances) &&
       Array.isArray(record.dirs) &&
       // Only this run's own instances, each with a run id of the tool's format, and a home only
-      // when it is one of the run's own temporary folders.
+      // when it is one of the run's own temporary folders and stays there.
       record.instances.every(
         (entry) =>
           INSTANCE_SUFFIXES.some((suffix) => entry?.name === `e2e-${record.run}${suffix}`) &&
           typeof entry.runId === "string" &&
           /^[0-9a-f]{48}$/.test(entry.runId) &&
           (entry.home === undefined ||
-            (record.dirs.includes(entry.home) && isRunTempDir(entry.home))),
+            (record.dirs.includes(entry.home) &&
+              isRunTempDir(entry.home, root) &&
+              staysIn(entry.home, root))),
       )
     ) {
       return record;
@@ -153,9 +165,51 @@ export function successorAtCleanUp(path: string, runner: Proc): Proc | undefined
   return readRecord(path)?.successor;
 }
 
-/** A temporary folder a run may have created: directly in the system temp folder, with our prefix. */
-export const isRunTempDir = (dir: unknown): dir is string =>
-  typeof dir === "string" && dirname(dir) === tmpdir() && basename(dir).startsWith(TEMP_PREFIX);
+/** A temporary folder a run may have created: directly in its temporary folder, with our prefix. */
+export const isRunTempDir = (dir: unknown, root: string = tmpdir()): dir is string =>
+  typeof dir === "string" && dirname(dir) === root && basename(dir).startsWith(TEMP_PREFIX);
+
+/** The temporary folder a record's run made its folders in. */
+const tempRoot = (record: RunRecord) => record.tmp ?? tmpdir();
+
+/**
+ * Whether a recorded temporary folder is one: this process's own, or a real folder other than the
+ * home folder that only its owner, this user, can add to (as macOS's `TMPDIR` and a `mkdtemp`
+ * folder), or that anyone can add to and only an entry's owner remove from (`/tmp`).
+ */
+export function isTempRoot(dir: unknown): dir is string {
+  if (typeof dir !== "string" || !isAbsolute(dir)) return false;
+  if (dir === tmpdir()) return true;
+  try {
+    const real = realpathSync(dir);
+    const stat = statSync(real);
+    if (!stat.isDirectory() || real === realpathSync(homedir())) return false;
+    const shared = (stat.mode & 0o1002) === 0o1002;
+    const own = stat.uid === process.getuid?.() && (stat.mode & 0o077) === 0;
+    return shared || own;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a run's folder stays inside its temporary folder: a folder, not a link, whose real
+ * path is directly in the temporary folder's. One already gone leads nowhere.
+ */
+function staysIn(dir: string, root: string): boolean {
+  let stat;
+  try {
+    stat = lstatSync(dir);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
+  try {
+    return realpathSync(dir) === join(realpathSync(root), basename(dir));
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Remove everything a record lists, synchronously, so it also works from a
@@ -208,8 +262,9 @@ export function cleanUp(
     }
   }
   if (problems.length === 0) {
+    const root = tempRoot(record);
     for (const path of record.dirs) {
-      if (isRunTempDir(path)) rmSync(path, { recursive: true, force: true });
+      if (isRunTempDir(path, root)) rmSync(path, { recursive: true, force: true });
     }
     rmSync(recordPath(dir, record.run), { force: true });
   }
