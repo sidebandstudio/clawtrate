@@ -407,9 +407,12 @@ export const DELIVERY_FAILED_SECONDS = 20;
 const SESSION_STATE_NOTICE =
   /^Session "[^"\n]+" changed \(other actor\)\. Reconcile before acting: session_status sessionKey "[^"\n]+" changesSince \d+\.$/;
 
+/** Whether a text is that notice and nothing else: each of its lines one notice. */
+export const isSessionStateNotice = (text: string) =>
+  text.split("\n").every((line) => SESSION_STATE_NOTICE.test(line));
+
 export const isGatewayTurn = (prompt: string) =>
-  GATEWAY_TURN_PROMPTS.some((start) => prompt.startsWith(start)) ||
-  prompt.split("\n").every((line) => SESSION_STATE_NOTICE.test(line));
+  GATEWAY_TURN_PROMPTS.some((start) => prompt.startsWith(start)) || isSessionStateNotice(prompt);
 
 /** Which of GATEWAY_TURN_PROMPTS a request's prompt is, or null for any other prompt. */
 export function gatewayTurnPrompt(messages: ChatMessage[]): string | null {
