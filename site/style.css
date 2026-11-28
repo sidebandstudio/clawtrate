@@ -324,10 +324,17 @@ html:not(.js) :is([data-theme-toggle], [data-copy]) {
 .get {
   margin-top: 28px;
 }
+.get-setup {
+  margin-top: 14px;
+  font-weight: 500;
+}
 .get-note {
   margin-top: 12px;
   font-size: var(--t-s);
   color: var(--text-muted);
+}
+.get-setup + .get-note {
+  margin-top: 2px;
 }
 .get-note a {
   color: var(--text);
@@ -543,49 +550,40 @@ h3 {
   letter-spacing: -0.015em;
 }
 
-/* Two ways to start: the path that works today leads; the coming one is quieter. */
+/* Getting started: setting OpenClaw up leads, on a wash of the accent, with the app's own setup
+   screens; the other two situations sit under it, quieter. */
 .start {
   padding-top: clamp(64px, 6vw, 88px);
 }
-.paths {
+.start-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 12px;
-  margin-top: 32px;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: clamp(24px, 4vw, 64px);
+  align-items: end;
 }
-.path {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+.start-head p {
+  max-width: 30em;
+}
+.setup {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: clamp(28px, 4vw, 64px);
+  align-items: center;
+  margin-top: 32px;
   padding: clamp(28px, 3.4vw, 48px);
   border-radius: 28px;
+  background: color-mix(in srgb, var(--accent) var(--wash), var(--bg-rail));
 }
-.path-have {
-  background: var(--bg-bubble);
-}
-.path-new {
-  background: var(--bg-rail);
-  box-shadow: inset 0 0 0 1px var(--border); /* taste-skill-ignore: the coming path's outline */
-}
-.path-state {
-  align-self: flex-start;
-  padding: 3px 12px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: var(--t-s);
-  font-weight: 500;
-}
-.path-new .path-state {
-  background: var(--bg-bubble);
-  color: var(--text-muted);
+.setup-text {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
 }
 .steps {
   list-style: none;
   padding: 0;
   display: grid;
   gap: 10px;
-  margin-top: 4px;
   counter-reset: step;
 }
 .steps li {
@@ -594,10 +592,6 @@ h3 {
   border-radius: 18px;
   background: var(--bg);
   counter-increment: step;
-}
-.path-new .steps li {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--border); /* taste-skill-ignore: planned steps, drawn open */
 }
 .steps li::before {
   content: counter(step);
@@ -614,17 +608,48 @@ h3 {
   background: var(--accent);
   color: var(--accent-ink);
 }
-.path-new .steps li::before {
-  background: transparent;
-  color: var(--text-muted);
-  box-shadow: inset 0 0 0 1.5px var(--text-faint); /* taste-skill-ignore: an open step number */
+/* Two real windows from the app, side by side: the first screen, then the steps a little lower. */
+.setup-shots {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(12px, 2vw, 24px);
+  align-items: start;
 }
-.path-note {
-  font-size: var(--t-s);
-  color: var(--text-muted);
+.setup-shot {
+  display: block;
 }
-.path-note a {
-  color: var(--text);
+.setup-shot-steps {
+  margin-top: 14%;
+}
+.setup-shot img {
+  width: 100%;
+  height: auto;
+  border-radius: 14px;
+  box-shadow: var(--shadow-pop); /* taste-skill-ignore: a window lifted off its stage */
+}
+.setup-shot.theme-light,
+:root[data-theme="light"] .setup-shot.theme-dark {
+  display: none;
+}
+:root[data-theme="light"] .setup-shot.theme-light {
+  display: block;
+}
+.paths {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 12px;
+}
+.path {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: clamp(24px, 2.6vw, 36px) clamp(28px, 3.4vw, 48px);
+  border-radius: 28px;
+  background: var(--bg-bubble);
+}
+.path h3 {
+  font-size: 20px;
 }
 
 /* Inside the app: real screens, each on a faint wash of a bot's colour. */
@@ -1170,6 +1195,8 @@ h3 {
     max-width: 640px;
     margin-top: calc(66px - clamp(32px, 5vw, 88px));
   }
+  .start-head,
+  .setup,
   .row-split,
   .row-split:has(.stage-tall),
   .row-wide .row-text,
@@ -1248,6 +1275,19 @@ h3 {
   }
   .stage-blue .narrow-note {
     display: block;
+  }
+  /* A phone shows the steps alone, taken at phone width. */
+  .setup-shots {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+  }
+  .setup-shot.setup-shot-first,
+  :root[data-theme="light"] .setup-shot.setup-shot-first {
+    display: none;
+  }
+  .setup-shot-steps {
+    margin-top: 0;
+    max-width: 300px;
   }
 }
 @media (max-width: 520px) {

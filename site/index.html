@@ -102,6 +102,7 @@
               </svg>
               Download for Mac
             </a>
+            <p class="get-setup">Clawtrate sets up OpenClaw if you don't have it.</p>
             <p class="get-note">
               Beta for Apple silicon and Intel, signed and notarized by Apple.
               <a href="https://github.com/sidebandstudio/clawtrate/releases">All releases</a>
@@ -749,28 +750,86 @@
         </ul>
       </section>
 
-      <!-- Both ways in, side by side: the one that works today leads. -->
+      <!-- Getting started: setting OpenClaw up from Clawtrate leads, with the app's own setup
+           screens from its fixture mode; the other two situations follow, quieter. -->
       <section id="start" class="start" aria-labelledby="start-title">
-        <h2 id="start-title" class="rise">Two ways to start</h2>
-        <div class="paths">
-          <article class="path path-have rise" aria-labelledby="have-title">
-            <h3 id="have-title">Already have OpenClaw</h3>
-            <p class="path-state">Ready in this beta</p>
-            <p>Connect the gateway you already run. Keep the bots, tasks, and accounts you have.</p>
+        <div class="start-head">
+          <h2 id="start-title" class="rise">
+            From download to a working bot, nothing preinstalled
+          </h2>
+          <p class="rise">
+            Clawtrate sets up OpenClaw in two to four minutes, with nothing to type.
+          </p>
+        </div>
+        <article class="setup rise" aria-labelledby="setup-title">
+          <div class="setup-text">
+            <h3 id="setup-title">No OpenClaw on this Mac</h3>
             <ol class="steps">
-              <li>Choose Advanced, then enter your gateway address and token.</li>
-              <li>Approve the device if your gateway asks.</li>
-              <li>Open your bots and tasks.</li>
+              <li>Press "Set up OpenClaw here" and confirm once.</li>
+              <li>Clawtrate installs, starts, and connects OpenClaw.</li>
+              <li>"Connect an account" opens for provider sign-in.</li>
+              <li>"Create bot" tests it and opens your conversation.</li>
             </ol>
+          </div>
+          <div class="setup-shots">
+            <picture class="setup-shot setup-shot-first theme-dark" data-ui>
+              <img
+                src="shots/setup-first-dark.webp"
+                width="496"
+                height="440"
+                loading="lazy"
+                alt='Clawtrate&apos;s first screen showing "On this computer", a warning mark, "Clawtrate didn&apos;t find OpenClaw here", the "Set up OpenClaw here" button with its information button, and "Advanced".'
+              />
+            </picture>
+            <picture class="setup-shot setup-shot-first theme-light" data-ui>
+              <img
+                src="shots/setup-first-light.webp"
+                width="496"
+                height="440"
+                loading="lazy"
+                alt='Clawtrate&apos;s first screen showing "On this computer", a warning mark, "Clawtrate didn&apos;t find OpenClaw here", the "Set up OpenClaw here" button with its information button, and "Advanced".'
+              />
+            </picture>
+            <picture class="setup-shot setup-shot-steps theme-dark" data-ui>
+              <source
+                media="(max-width: 560px)"
+                srcset="shots/setup-phone-dark.webp"
+                width="390"
+                height="630"
+              />
+              <img
+                src="shots/setup-steps-dark.webp"
+                width="496"
+                height="640"
+                loading="lazy"
+                alt='Clawtrate&apos;s "Setting up OpenClaw" screen with four steps, two checked ("Node.js 24.22.1, checked"), "Set up the gateway" in progress, "Start and check" waiting, and Claws along the bottom.'
+              />
+            </picture>
+            <picture class="setup-shot setup-shot-steps theme-light" data-ui>
+              <source
+                media="(max-width: 560px)"
+                srcset="shots/setup-phone-light.webp"
+                width="390"
+                height="630"
+              />
+              <img
+                src="shots/setup-steps-light.webp"
+                width="496"
+                height="640"
+                loading="lazy"
+                alt='Clawtrate&apos;s "Setting up OpenClaw" screen with four steps, two checked ("Node.js 24.22.1, checked"), "Set up the gateway" in progress, "Start and check" waiting, and Claws along the bottom.'
+              />
+            </picture>
+          </div>
+        </article>
+        <div class="paths">
+          <article class="path rise" aria-labelledby="have-title">
+            <h3 id="have-title">OpenClaw already on this Mac</h3>
+            <p>Clawtrate finds it. Click "Start OpenClaw" if stopped, then "Connect".</p>
           </article>
-          <article class="path path-new rise" aria-labelledby="new-title">
-            <h3 id="new-title">Starting from scratch</h3>
-            <p class="path-state">Planned</p>
-            <p>We're working on setup for people new to OpenClaw.</p>
-            <p class="path-note">
-              For now, <a href="https://docs.openclaw.ai/install">install OpenClaw</a>, then connect
-              it through Advanced.
-            </p>
+          <article class="path rise" aria-labelledby="other-title">
+            <h3 id="other-title">OpenClaw on another computer</h3>
+            <p>Choose "Advanced" and enter your gateway's address and token.</p>
           </article>
         </div>
       </section>
@@ -859,8 +918,8 @@
           <div class="row-text rise">
             <h3>Use a provider account you already have.</h3>
             <p>
-              Choose an available account when you create a bot. Your gateway handles provider
-              sign-in.
+              Pick a provider and sign in. Sign-ins stay on your gateway. Creating your first bot
+              tests the account with one real request before opening the conversation.
             </p>
           </div>
           <div class="stage stage-green stage-tall rise">
@@ -988,7 +1047,7 @@
               <div class="index-col">
                 <h4 id="index-3">Running it</h4>
                 <ul aria-labelledby="index-3">
-                  <li>Your existing OpenClaw gateway</li>
+                  <li>OpenClaw setup or existing gateway</li>
                   <li>Routines on a week calendar</li>
                   <li>Per-bot usage and budget warnings</li>
                   <li>Read-only gateway mode</li>
@@ -1005,14 +1064,6 @@
           <div class="index-next rise">
             <h3>Being built</h3>
             <ul>
-              <li>
-                <a
-                  href="https://github.com/sidebandstudio/clawtrate/blob/main/docs/design/setup.md"
-                >
-                  <span>Built-in OpenClaw setup</span>
-                  <span class="index-ref">Design</span>
-                </a>
-              </li>
               <li>
                 <a href="https://github.com/sidebandstudio/clawtrate/pull/247">
                   <span>Read-only SSH access</span>
@@ -1057,8 +1108,8 @@
               <h3 id="q1">Is it free?</h3>
               <div class="faq-a" id="a1" role="region" aria-labelledby="q1">
                 <p>
-                  Yes. It is open source under the MIT license. You bring your own OpenClaw gateway
-                  and model provider.
+                  Yes. It is open source under the MIT license. You bring your own model provider
+                  account.
                 </p>
               </div>
             </li>
@@ -1066,8 +1117,8 @@
               <h3 id="q2">What do I need?</h3>
               <div class="faq-a" id="a2" role="region" aria-labelledby="q2">
                 <p>
-                  A Mac with Apple silicon or Intel running macOS 13 or later, an OpenClaw gateway
-                  it can reach, and that gateway's address and token to connect through Advanced.
+                  A Mac with Apple silicon or Intel running macOS 13 or later, and a model provider
+                  account. Clawtrate sets up OpenClaw if you don't have it.
                 </p>
               </div>
             </li>
@@ -1089,10 +1140,11 @@
               <h3 id="q4">Which sign-in details does Clawtrate keep?</h3>
               <div class="faq-a" id="a4" role="region" aria-labelledby="q4">
                 <p>
-                  Clawtrate keeps your gateway's address and its own device key. It keeps the setup
-                  token until the gateway issues a device token, then uses the device token to
-                  reconnect. Provider passwords stay with the provider. Clawtrate sends any API key
-                  you enter to your gateway to save.
+                  Clawtrate saves the gateway address and seals its device key and token on disk
+                  under a macOS Keychain key. On this Mac, it reads OpenClaw's token once without
+                  saving it. An Advanced token stays in memory until replaced by a device token.
+                  Provider passwords stay with the provider. Sign-ins stay on the gateway, and API
+                  keys go there.
                 </p>
               </div>
             </li>

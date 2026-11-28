@@ -6,7 +6,7 @@
 
 Your OpenClaw agents, orchestrated.
 
-Clawtrate is a free, open-source desktop app for [OpenClaw](https://github.com/openclaw/openclaw). It connects to a gateway you already run and puts your bots in a sidebar, with tasks under each bot, the conversation in the middle and the bot's work beside it. A run's actions sit behind one line under the reply and open to plain-words cards, while approvals, questions and messages to other bots stay in view.
+Clawtrate is a free, open-source desktop app for [OpenClaw](https://github.com/openclaw/openclaw). It sets up OpenClaw on your Mac or connects to an existing gateway, and puts your bots in a sidebar, with tasks under each bot, the conversation in the middle and the bot's work beside it. A run's actions sit behind one line under the reply and open to plain-words cards, while approvals, questions and messages to other bots stay in view.
 
 Clawtrate is an independent project and is not affiliated with OpenClaw.
 
@@ -24,13 +24,14 @@ Or use the installer script:
 curl -fsSL https://clawtrate.dev/install.sh | sh
 ```
 
-This beta connects to an OpenClaw gateway you already run. Choose **Advanced**, enter your gateway's address and token, and approve the device if the gateway asks. If you are new to OpenClaw, [install OpenClaw](https://docs.openclaw.ai/install) first. You bring your own gateway and model provider. In Settings, check for Beta updates to download verified builds and restart into them.
+If OpenClaw isn't on your Mac, choose **Set up OpenClaw here**. Clawtrate installs, starts, and connects it in two to four minutes with nothing to type. If OpenClaw is already running on your Mac, Clawtrate finds it and connects with one click. For another computer, enter the gateway's address and token under **Advanced**. You bring your own model provider account. In Settings, check for Beta updates to download verified builds and restart into them.
 
 Windows builds are not published yet. The iPhone app is in development in `apps/mobile` and has no release yet.
 
 ## What works today
 
-- Connect to an OpenClaw gateway you already run, through Advanced with its address and token.
+- Set up OpenClaw on your Mac, connect to an existing local gateway in one click, or connect to another computer through Advanced with its address and token.
+- Go straight from connecting to provider sign-in and your first bot, tested with one real request before the conversation opens.
 - See your bots with their avatars and unread activity.
 - Start, rename, pin, archive and delete tasks under each bot.
 - Send messages, watch replies stream in, and ask the gateway to steer or stop a run.
@@ -50,7 +51,6 @@ Windows builds are not published yet. The iPhone app is in development in `apps/
 
 Work in progress, not yet in the beta:
 
-- Built-in OpenClaw setup, and pairing with OpenClaw on the same Mac without typing a token.
 - Connecting to another computer over SSH in read-only mode.
 - Per-bot tool permissions (allow, ask or never).
 - A model and reasoning effort for each bot and each task.
