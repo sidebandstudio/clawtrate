@@ -44,6 +44,7 @@ import {
 import { ENSEMBLE } from "../src/presentation/ensemble.ts";
 import { noTasksBody, TASK_WORDS } from "../src/presentation/summary.ts";
 import { CONVERSATION_WORDS } from "../src/presentation/conversation-words.ts";
+import { DETAIL_TOGGLE_SLOP, STRIP_HEIGHT } from "../src/presentation/strip.ts";
 import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-files.ts";
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
@@ -1213,7 +1214,8 @@ describe("the iOS app", () => {
     await proxy.cut();
     await steps("dropped", [
       waitFor(
-        { id: "status-strip-text", text: "(Reconnecting.*|Can't reach the gateway.*)" },
+        // VoiceOver hears the whole state: "Can't reach" names the gateway.
+        { id: "status-strip-text", text: "(Reconnecting.*|Can't reach .*)" },
         60_000,
       ),
       see({ id: "status-strip-action", text: "Retry now" }),
@@ -1809,21 +1811,50 @@ describe("the iOS app", () => {
       ]);
       // The strip says what failed, and not that the gateway wasn't ready: its answer gave no
       // reason. The connection is up, and only it may say otherwise.
+      // VoiceOver reads the strip's whole state, the phone showing its shorter words.
       await steps("tasks-failed-strip", [
-        see({ id: "status-strip-text", text: lit("Couldn't load bots") }),
+        see({ id: "status-strip-text", text: lit("Couldn't load bots and tasks") }),
         notSee(`.*${lit(DISCOVERY_NOT_READY)}.*`),
         see({ id: "status-strip-action", text: "Retry now" }),
         see({ id: "settings-button", text: lit("Settings. Gateway connected.") }),
         see({ id: "connection-dot-connected" }),
         ...nothingOffline,
         notSee({ id: "status-strip-detail" }),
+      ]);
+      // The chevron's touch reaches 44 points: a tap just inside its top edge, above the 34-point
+      // strip, opens the message, and one just inside its bottom edge, below it, closes it.
+      const closedAt = await layout();
+      const pill = closedAt.get("status-strip")![0]!;
+      const chevron = closedAt.get("status-strip-detail-toggle")![0]!;
+      const x = Math.round((chevron.x1 + chevron.x2) / 2);
+      const above = Math.floor(chevron.y1 - DETAIL_TOGGLE_SLOP.top + 2);
+      const below = Math.ceil(chevron.y2 + DETAIL_TOGGLE_SLOP.bottom - 2);
+      expect(pill.y2 - pill.y1).toBeLessThanOrEqual(STRIP_HEIGHT + 1);
+      expect(above).toBeLessThan(pill.y1);
+      expect(below).toBeGreaterThan(pill.y2);
+      await steps("tasks-failed-strip-open-at-edge", [
         ...tapUntilShown(
-          { id: "status-strip-detail-toggle" },
+          { point: `${x},${above}` },
           { id: "status-strip-detail-text" },
-          "open the gateway's message",
+          "open the gateway's message at its touch's top",
         ),
         // Cleaned and bounded: the control character gone, the end cut with an ellipsis.
         waitFor({ id: "status-strip-detail-text", text: `${lit(SHOWN.slice(0, 80))}.*…` }, 20_000),
+        see({ id: "status-strip-detail-toggle" }),
+      ]);
+      const panelAt = (await layout()).get("status-strip-detail")![0]!;
+      expect(below).toBeLessThan(panelAt.y1);
+      await steps("tasks-failed-strip-close-at-edge", [
+        ...tapUntilGone(
+          { point: `${x},${below}` },
+          { id: "status-strip-detail" },
+          "close the gateway's message at its touch's bottom",
+        ),
+        ...tapUntilShown(
+          { id: "status-strip-detail-toggle" },
+          { id: "status-strip-detail-text" },
+          "open the gateway's message again",
+        ),
       ]);
       const opened = await layout();
       expect(opened.get("status-strip-detail-text")![0]!.text.length).toBeLessThanOrEqual(
@@ -1911,6 +1942,17 @@ describe("the iOS app", () => {
       ]);
       expect(notLive - before).toBeGreaterThanOrEqual(SUBSCRIBES);
       await shoot("live-updates-note");
+      // Try again while the live updates still fail: the note keeps its words and says it is
+      // retrying until core's tries end, then offers Try again once more.
+      before = notLive;
+      await steps("live-updates-note-retry", [
+        tap({ id: "refresh-try-again", text: lit(CONVERSATION_WORDS.tryAgain) }),
+        waitFor({ id: "refresh-try-again", text: lit(CONVERSATION_WORDS.retrying) }, 10_000),
+        see(lit(LIVE_UPDATES_NOT_STARTED)),
+        see(lit(NOTE)),
+        waitFor({ id: "refresh-try-again", text: lit(CONVERSATION_WORDS.tryAgain) }, 90_000),
+      ]);
+      expect(notLive - before).toBe(SUBSCRIBES);
       // After a drop the strip says it, and the note leaves it to the strip.
       before = notLive;
       emptyReads.clear();
@@ -1935,6 +1977,16 @@ describe("the iOS app", () => {
         ...nothingOffline,
       ]);
       await shoot("live-updates-strip");
+      // The strip's Try again says it is retrying; pressed again meanwhile, it asks nothing more.
+      before = notLive;
+      await steps("live-updates-strip-retrying", [
+        tap({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.tryAgain) }),
+        waitFor({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.retrying) }, 10_000),
+        see({ id: "status-strip-text", text: `Couldn't sync this task.*` }),
+        tap({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.retrying) }),
+        waitFor({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.tryAgain) }, 90_000),
+      ]);
+      expect(notLive - before).toBe(SUBSCRIBES);
       // The gateway takes the subscription now: Try again starts the live updates, the words go,
       // and what the gateway adds shows in the chat.
       mode = "pass";
