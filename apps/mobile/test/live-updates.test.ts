@@ -29,10 +29,8 @@ import { homeModel } from "../src/lists.ts";
 import { CONVERSATION_WORDS } from "../src/presentation/conversation-words.ts";
 import { GATEWAY_APPEARANCE, gatewayState } from "../src/presentation/gateway-state.ts";
 import {
-  ACTION_SLOP,
   DETAIL_MAX_SHARE,
-  DETAIL_TOGGLE,
-  DETAIL_TOGGLE_SLOP,
+  type DETAIL_TOGGLE_SLOP,
   failureInChat,
   refreshNoteShown,
   refreshNoteWords,
@@ -40,7 +38,6 @@ import {
   STRIP_BUTTON_HEIGHT,
   STRIP_DETAIL_LABEL,
   STRIP_HEIGHT,
-  STRIP_REACH,
   stripDetail,
   stripFor,
   type Strip,
@@ -964,25 +961,5 @@ describe("#652: the iPhone strip for VoiceOver and at large text sizes", () => {
     const action = byId(buttons, "status-strip-action")!;
     expect(flat(action.props.style)).toMatchObject({ minHeight: STRIP_BUTTON_HEIGHT });
     expect(flat(action.props.style).height).toBeUndefined();
-  });
-
-  it("lets a touch on the buttons' reach past the 34-point line be found", () => {
-    const row = stripRow(afterDrop());
-    const [reach] = Children.toArray(row.props.children).filter(isValidElement<Props>);
-    expect(reach?.props.pointerEvents).toBe("none");
-    expect(stops(reach)).toEqual([]);
-    expect(flat(reach?.props.style)).toMatchObject({
-      position: "absolute",
-      top: -STRIP_REACH,
-      bottom: -STRIP_REACH,
-      right: -STRIP_REACH,
-    });
-    // Each button's touch, above, below and at the strip's end, is inside it.
-    const paddingRight = flat(row.props.style).paddingRight as number;
-    expect(DETAIL_TOGGLE_SLOP.top - (STRIP_HEIGHT - DETAIL_TOGGLE.height) / 2).toBeLessThanOrEqual(
-      STRIP_REACH,
-    );
-    expect(ACTION_SLOP - (STRIP_HEIGHT - STRIP_BUTTON_HEIGHT) / 2).toBeLessThanOrEqual(STRIP_REACH);
-    expect(ACTION_SLOP - paddingRight).toBeLessThanOrEqual(STRIP_REACH);
   });
 });

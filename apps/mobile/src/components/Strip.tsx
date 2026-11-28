@@ -22,7 +22,6 @@ import {
   STRIP_BUTTON_HEIGHT,
   STRIP_DETAIL_LABEL,
   STRIP_HEIGHT,
-  STRIP_REACH,
   stripDetail,
   stripFor,
   stripText,
@@ -231,17 +230,6 @@ export function StatusStrip({
               },
         ]}
       >
-        {/* The buttons' touch reaches past the strip; this empty box lets a touch there be found. */}
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            top: -STRIP_REACH,
-            bottom: -STRIP_REACH,
-            left: 0,
-            right: -STRIP_REACH,
-          }}
-        />
         {/* The words, read once and whole: the state, then why. */}
         <View
           testID="status-strip-text"

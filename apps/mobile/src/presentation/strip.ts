@@ -205,12 +205,6 @@ export const DETAIL_TOGGLE_SLOP = {
 };
 /** Room after the chevron so its touch and the action's don't overlap. */
 export const DETAIL_TOGGLE_CLEAR = DETAIL_TOGGLE_SLOP.right + ACTION_SLOP - S["space-2"];
-/**
- * How far the buttons' touch reaches past the 34-point strip, above, below and at its end. Native
- * hit testing looks for a touch only inside a view's frame unless its layout overflows it, so the
- * strip carries an empty, untouchable box that far out (`Strip.tsx`).
- */
-export const STRIP_REACH = ACTION_SLOP - (STRIP_HEIGHT - STRIP_BUTTON_HEIGHT) / 2;
 /** The open message's most, as a share of the window's height; longer, it scrolls within. */
 export const DETAIL_MAX_SHARE = 0.4;
 
