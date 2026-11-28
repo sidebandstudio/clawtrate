@@ -1,6 +1,6 @@
 // What the launch check needs to ask Windows about processes, through
 // PowerShell, which every Windows has. Used only when the check runs there.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 
 export type WindowsProcess = { pid: number; ppid: number; command: string };
 
@@ -57,47 +57,85 @@ export function mainWindowTitle(pid: number): string {
   return powershell(`(Get-Process -Id ${Number(pid)}).MainWindowTitle`).trim();
 }
 
+/** The longest one taskbar overlay read waits for its answer. */
+const OVERLAY_READ_MS = 5_000;
+
+export type OverlayReader = {
+  /** What the taskbar says now, as `taskbarOverlayReader` describes; appends the read to `reads`. */
+  read(reads: OverlayRead[]): Promise<string | null | undefined>;
+  /** Ends the reader's PowerShell, whatever it is doing. */
+  close(): void;
+};
+
 /**
  * What the taskbar says about the app's button, through UI Automation: the
  * button's help text is the description of the overlay icon the app set on it
  * ("3 unread"), and is empty while there is no overlay. The button is found by
  * its application id, which the packaged app sets to its bundle id, compared
  * without regard to case.
- * Returns null only if the search finished and no taskbar has a button with
- * that id, and undefined if the read failed, took longer than 5 seconds or
- * printed neither answer: a synchronous read blocks the event loop, so one
- * that hangs would outlast any poll around it. Each read is appended to
+ * One Windows PowerShell answers every read, so UI Automation is loaded and
+ * the windows first walked once. A PowerShell per read, stopped after 5
+ * seconds, paid for that again each time: on a fresh runner the first read
+ * took up to 3 seconds with the machine mostly idle, and five checks failed
+ * with no read answering in 15 seconds while the app ran on (#448).
+ * A read resolves to null only if the search finished and no taskbar has a
+ * button with that id, and to undefined if the reader failed, printed neither
+ * answer, or gave none within 5 seconds. A search still going then goes on,
+ * and the next read takes its answer rather than starting another. A reader
+ * that failed is started again by the next read. Each read is appended to
  * `reads`, for the failure's report.
  */
-export function taskbarOverlayDescription(
-  appId: string,
-  reads: OverlayRead[],
-): string | null | undefined {
-  const at = new Date().toISOString();
-  const started = Date.now();
-  try {
-    const out = readOverlay(appId);
-    const value =
-      out === ABSENT ? null : out.startsWith(FOUND) ? out.slice(FOUND.length) : undefined;
-    reads.push(
-      value === undefined
-        ? { at, ms: Date.now() - started, error: out ? "unexpected output" : "no output" }
-        : { at, ms: Date.now() - started, value },
-    );
-    return value;
-  } catch (error) {
-    reads.push({ at, ms: Date.now() - started, error: readFailure(error) });
-    return undefined;
-  }
+export function taskbarOverlayReader(appId: string): OverlayReader {
+  let reader: ReturnType<typeof overlayReader> | null = null;
+  let asked: Promise<Answer> | null = null;
+  return {
+    async read(reads) {
+      const at = new Date().toISOString();
+      const started = Date.now();
+      if (!asked) {
+        if (!reader || reader.ended()) reader = overlayReader(appId);
+        asked = reader.ask();
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const answer = await Promise.race([
+        asked,
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), OVERLAY_READ_MS);
+        }),
+      ]);
+      clearTimeout(timer);
+      const ms = Date.now() - started;
+      if (answer === undefined) {
+        reads.push({ at, ms, error: "timed out" });
+        return undefined;
+      }
+      asked = null;
+      if ("failure" in answer) {
+        reads.push({ at, ms, error: answer.failure });
+        return undefined;
+      }
+      const { line } = answer;
+      const value =
+        line === ABSENT ? null : line.startsWith(FOUND) ? line.slice(FOUND.length) : undefined;
+      reads.push(
+        value === undefined
+          ? { at, ms, error: line ? "unexpected output" : "no output" }
+          : { at, ms, value },
+      );
+      return value;
+    },
+    close() {
+      reader?.close();
+    },
+  };
 }
 
 /**
- * A failed read by its exit status, signal or system error code alone, never
+ * A failed reader by its exit status, signal or system error code alone, never
  * its message: that holds the whole script, and PowerShell's complaint.
  */
 function readFailure(error: unknown): string {
   const { status, signal, code } = error as { status?: unknown; signal?: unknown; code?: unknown };
-  if (code === "ETIMEDOUT") return "timed out";
   if (typeof status === "number") return `failed with exit ${status}`;
   const name = [signal, code].find(
     (each): each is string => typeof each === "string" && /^[A-Z][A-Z0-9_]*$/.test(each),
@@ -112,29 +150,77 @@ export type OverlayRead = { at: string; ms: number } & (
 const FOUND = "found:";
 const ABSENT = "absent";
 
+/** The reader's answer to one request: a line it printed, or why it ended before printing one. */
+type Answer = { line: string } | { failure: string };
+
 /**
- * The read's output: "found:" and the help text, or "absent" once every
- * taskbar has been searched. Any error ends the script with a nonzero exit:
- * without the preference, `-Command` prints it, runs the next statement and
- * exits 0, so a failed search would read as one that found nothing.
+ * A PowerShell that answers each line on its input with one line: "found:" and
+ * the help text, or "absent" once every taskbar has been searched. Any error
+ * ends the script with a nonzero exit: without the preference, `-Command`
+ * prints it, runs the next statement and exits 0, so a failed search would
+ * read as one that found nothing. Its end is taken once its output has
+ * closed, not at its exit, so no answer it printed before it ended is lost.
  */
-function readOverlay(appId: string): string {
-  return powershell(
-    `
+function overlayReader(appId: string) {
+  const child = spawn(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $ae = [Windows.Automation.AutomationElement]
-$want = 'Appid: ' + $env:CLAWTRATE_CHECK_APP_ID
-$found = $null
-foreach ($bar in $ae::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)) {
-  if ($bar.Current.ClassName -notin 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd') { continue }
-  $button = $bar.FindFirst([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition($ae::AutomationIdProperty, $want, [Windows.Automation.PropertyConditionFlags]::IgnoreCase)))
-  if ($button) { $found = '${FOUND}' + $button.Current.HelpText; break }
-}
-if ($null -ne $found) { $found } else { '${ABSENT}' }`,
-    { CLAWTRATE_CHECK_APP_ID: appId },
-    5_000,
-  ).trim();
+$want = New-Object Windows.Automation.PropertyCondition($ae::AutomationIdProperty, ('Appid: ' + $env:CLAWTRATE_CHECK_APP_ID), [Windows.Automation.PropertyConditionFlags]::IgnoreCase)
+while ($null -ne [Console]::In.ReadLine()) {
+  $found = $null
+  foreach ($bar in $ae::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)) {
+    if ($bar.Current.ClassName -notin 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd') { continue }
+    $button = $bar.FindFirst([Windows.Automation.TreeScope]::Descendants, $want)
+    if ($button) { $found = '${FOUND}' + $button.Current.HelpText; break }
+  }
+  [Console]::Out.WriteLine($(if ($null -ne $found) { $found } else { '${ABSENT}' }))
+  [Console]::Out.Flush()
+}`,
+    ],
+    {
+      env: { ...process.env, CLAWTRATE_CHECK_APP_ID: appId },
+      stdio: ["pipe", "pipe", "inherit"],
+    },
+  );
+  const waiting: ((answer: Answer) => void)[] = [];
+  let failure: string | null = null;
+  let text = "";
+  child.stdout!.setEncoding("utf8");
+  child.stdout!.on("data", (chunk: string) => {
+    text += chunk;
+    for (let end = text.indexOf("\n"); end >= 0; end = text.indexOf("\n")) {
+      const line = text.slice(0, end).trim();
+      text = text.slice(end + 1);
+      waiting.shift()?.({ line });
+    }
+  });
+  const end = (why: string) => {
+    failure ??= why;
+    for (const answer of waiting.splice(0)) answer({ failure });
+  };
+  child.on("error", (error) => end(readFailure(error)));
+  child.on("close", (status, signal) => end(readFailure({ status, signal })));
+  // A request written as it ended; its close says why.
+  child.stdin!.on("error", () => {});
+  return {
+    ended: () => failure !== null,
+    ask: () =>
+      new Promise<Answer>((resolve) => {
+        if (failure !== null) return resolve({ failure });
+        waiting.push(resolve);
+        child.stdin!.write("read\n");
+      }),
+    close: () => {
+      if (failure === null) child.kill("SIGKILL");
+    },
+  };
 }
 
 /**
