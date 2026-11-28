@@ -1,6 +1,7 @@
 import { execFile, execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import {
   closeSync,
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -79,11 +80,23 @@ let systemPromptVisible = false;
 let connectedAt: number | undefined;
 let provider: Server | undefined;
 let accountSavedAt: number | undefined;
-let accountPickerClosedForInspection = false;
-let accountPickerBeforeSave = false;
 let accountSheet: AccountSheetResult | null = null;
 let accountProbe: { checkingScreenObserved: boolean; scriptedResponses: number } | null = null;
 let notFoundAdvancedCount: number | null = null;
+const timing = process.env.FIRST_RUN_ACCOUNT_TIMING;
+if (timing !== "at-return" && timing !== "late") {
+  throw new Error("Select a hosted account timing case.");
+}
+const accountTiming = {
+  case: timing,
+  configAt: null as number | null,
+  saveInputAt: null as number | null,
+  savedAt: null as number | null,
+  reconnectNoticeAt: null as number | null,
+  connectedAt: null as number | null,
+  sheetAdvancedAt: null as number | null,
+  timingWindowMet: null as boolean | null,
+};
 
 mkdirSync(out, { recursive: true });
 const system = observeMac(out);
@@ -160,6 +173,9 @@ async function readWindow() {
     record({ kind: "screen", text });
     screenKey = text;
   }
+  if (accountTiming.configAt !== null && (firstBotAction() || composer())) {
+    accountTiming.sheetAdvancedAt ??= seconds(performance.now() - start);
+  }
   refuseForbidden([...systemWindows, ...latest]);
   if (child?.exitCode != null || child?.signalCode != null)
     throw new Error("Clawtrate quit before the check finished.");
@@ -211,8 +227,8 @@ async function press(
   }
 }
 
-async function screenshot(file: string, wholeDisplay = false) {
-  const path = join(out!, file);
+async function screenshot(file: string, wholeDisplay = false, directory = out!) {
+  const path = join(directory, file);
   // Capture the window's screen rectangle so the native sheet is also in the picture.
   // Before the app has a window, show the desktop.
   const bounds = wholeDisplay ? "" : await ax("bounds").catch(() => "");
@@ -347,6 +363,79 @@ const firstBotAction = () =>
 const reconnecting = () =>
   hasText(/^(?:Waiting for your gateway to reconnect|Reconnecting\b|Restarting OpenClaw)/i);
 
+async function waitForGatewayReturn(onSample: () => void) {
+  const deadline = performance.now() + 150_000;
+  const directory = process.env.RUNNER_TEMP!;
+  const name = "first-run-connection-sample.png";
+  const frame = join(directory, name);
+  const reader = join(directory, "first-run-connection-label");
+  while (performance.now() < deadline) {
+    await readWindow();
+    if (reconnecting()) accountTiming.reconnectNoticeAt ??= seconds(performance.now() - start);
+    onSample();
+    if (accountTiming.reconnectNoticeAt !== null) {
+      const sampledAt = performance.now();
+      // The modal hides the rest of the window from Accessibility. Read the
+      // rendered connection label without dismissing or clicking the sheet.
+      await screenshot(name, false, directory);
+      const { stdout } = await run(reader, [frame], { timeout: 8000 });
+      if (hasText(/^Connected$/) || stdout.trim() === "Connected") {
+        accountTiming.connectedAt = seconds(sampledAt - start);
+        copyFileSync(frame, join(out!, "05-gateway-connected.png"));
+        return sampledAt;
+      }
+    }
+    await sleep(350);
+  }
+  throw new Error("The check did not observe Connected after the gateway restart.");
+}
+
+async function configureAccount(profile: string, appData: string) {
+  const fixture = await scriptedProvider(profile, appData, (text) =>
+    record({ kind: "fixture", text }),
+  );
+  provider = fixture.server;
+  fixture.applyConfig();
+  accountTiming.configAt = seconds(performance.now() - start);
+  const restarted = fixture.restart();
+  void restarted.catch(() => undefined);
+  async function save() {
+    const writer = fixture.prepareAccountSave(true);
+    accountTiming.saveInputAt = seconds(performance.now() - start);
+    try {
+      await writer.save();
+      accountSavedAt = performance.now();
+      accountTiming.savedAt = seconds(accountSavedAt - start);
+    } finally {
+      writer.cancel();
+    }
+  }
+  let saving: Promise<void> | undefined;
+  const returned = await waitForGatewayReturn(() => {
+    const notice = accountTiming.reconnectNoticeAt;
+    if (
+      timing === "at-return" &&
+      !saving &&
+      notice !== null &&
+      seconds(performance.now() - start) >= notice + 11
+    ) {
+      saving = save();
+      void saving.catch(() => undefined);
+    }
+  });
+  if (timing === "late") {
+    while (performance.now() - returned < 14_000) {
+      await readWindow();
+      await sleep(350);
+    }
+  }
+  await (saving ?? save());
+  await restarted;
+  const delta = accountTiming.savedAt! - accountTiming.connectedAt!;
+  accountTiming.timingWindowMet =
+    timing === "at-return" ? Math.abs(delta) <= 5 : delta >= 20 && delta <= 30;
+}
+
 const shellVisible = () =>
   latest.some(({ role, text }) => role === "AXLandmarkNavigation" && text === "Bots") ||
   hasButton("Settings") ||
@@ -446,53 +535,21 @@ try {
     return heading() ?? "OpenClaw installed";
   });
   await step(3, async () => {
-    await waitFor("the automatically connected app", shellVisible, 90);
+    await waitFor("the automatically opened account picker", accountPicker, 90);
     connectedAt = performance.now();
-    if (accountPicker()) {
-      await screenshot("04-account-picker-before-scopes.png");
-      record({
-        kind: "inspection",
-        text: "Connect an account opened automatically. Closing it to inspect the grant in Settings.",
-      });
-      await press("Close", "inspection");
-      accountPickerClosedForInspection = true;
-      await waitFor("Settings after closing the account picker", () => hasButton("Settings"));
-    }
-    await press("Settings", "inspection");
-    await waitFor("Gateway settings", () => hasButton("Gateway") || hasText(/^Granted scopes$/));
-    if (!hasText(/^Granted scopes$/)) await press("Gateway", "inspection");
-    await waitFor("the six granted scopes", () =>
-      FULL_SCOPES.every((scope) => latest.some(({ text }) => text.split(/[, ]+/).includes(scope))),
-    );
-    await screenshot("04-granted-scopes.png");
-    await press("Close settings", "inspection");
-    return "OpenClaw granted all six operator scopes.";
+    return "Connect an account opened automatically. Scopes will be inspected after the first reply.";
   });
   await step(4, async () => {
     if (!appData) throw new Error("The packaged app has no data folder for this run.");
-    await waitFor(
-      "the account picker, first-bot welcome or empty conversation",
-      () => accountPicker() || firstBotWelcome() || composer() || hasText(/^No tasks yet$/),
-    );
-    await screenshot("05-before-scripted-account.png");
-    if (!accountPicker() && firstBotWelcome()) {
-      await press("Get started", accountPickerClosedForInspection ? "inspection" : "person");
-      await waitFor("Connect an account on the fresh gateway", accountPicker);
-    }
-    accountPickerBeforeSave = accountPicker();
-    if (accountPickerBeforeSave) {
-      await screenshot("05-account-picker.png");
-    }
-    provider = await scriptedProvider(profile, appData, (text) =>
-      record({ kind: "fixture", text }),
-    );
-    accountSavedAt = performance.now();
+    await waitFor("the untouched account picker", accountPicker);
+    await screenshot("05-account-picker.png");
+    await configureAccount(profile, appData);
     await readWindow();
     await screenshot("05-after-scripted-account.png");
     return heading() ?? "The scripted model is configured on loopback.";
   });
   await step(5, async () => {
-    if (accountSavedAt !== undefined && (accountPickerBeforeSave || accountPicker())) {
+    if (accountSavedAt !== undefined) {
       accountSheet = await observeAccountSheet(accountSavedAt);
       await screenshot("06-account-sheet-after-observation.png");
       if (accountSheet.outcome === "gateway-unavailable") {
@@ -505,17 +562,15 @@ try {
           "Connect an account stayed open for two minutes after the gateway was available.",
         );
       }
+      if (accountSheet.outcome === "closed-without-press") {
+        throw new Error("The account picker closed without opening the first-bot screen.");
+      }
     }
     await waitFor(
       "a first conversation or a first-bot button",
-      () => composer() || !!firstBotAction() || firstBotWelcome(),
+      () => composer() || !!firstBotAction(),
       60,
     );
-    if (firstBotWelcome()) {
-      await screenshot("06-first-bot-welcome.png");
-      await press("Get started");
-      await waitFor("the first-bot creation button", () => !!firstBotAction());
-    }
     const action = firstBotAction();
     if (action) {
       if (!provider) throw new Error("The scripted provider was not started.");
@@ -551,6 +606,16 @@ try {
     await ax("type", FIRST_MESSAGE);
     await press("Return", "person", "enter");
     await waitFor("the scripted reply", () => replies() > beforeSending, 120);
+    await screenshot("06-reply-before-scopes.png");
+    await press("Settings", "inspection");
+    await waitFor("Gateway settings", () => hasButton("Gateway") || hasText(/^Granted scopes$/));
+    if (!hasText(/^Granted scopes$/)) await press("Gateway", "inspection");
+    await waitFor("the six granted scopes", () =>
+      FULL_SCOPES.every((scope) => latest.some(({ text }) => text.split(/[, ]+/).includes(scope))),
+    );
+    await screenshot("06-granted-scopes.png");
+    await press("Close settings", "inspection");
+    await waitFor("the conversation after the scope inspection", () => replies() > beforeSending);
     return SCRIPTED_REPLY;
   });
 } catch {
@@ -593,11 +658,12 @@ try {
       : "missing",
   };
   const answer = {
-    verdict: verdict(stepResults),
+    verdict: accountTiming.timingWindowMet === false ? "failed" : verdict(stepResults),
     steps: stepResults,
     pressCounts,
     accountSheet,
     accountProbe,
+    accountTiming,
     trace,
     diagnostics,
   };
