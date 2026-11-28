@@ -338,6 +338,18 @@ it("on Windows, only the kernel establishes that a process is gone", () => {
   expect(windowsIdentity()(4343)).toEqual({ state: "exited", how: "absent" });
 });
 
+it("on Windows, a failed wait on the process's handle stays unknown, even once the kernel no longer has it", () => {
+  windowsIn("C:\\Windows");
+  launch.mockReturnValue({ error: undefined, status: 5, stdout: "" });
+  for (const later of [null, "ESRCH"]) {
+    kernel(null, later);
+    expect(windowsIdentity()(4343)).toEqual({
+      state: "unknown",
+      reason: "PowerShell for pid 4343 exited with 5",
+    });
+  }
+});
+
 const LIVE = "2026-11-16T21:27:01.1234567Z";
 const live = () => ({ state: "alive" as const, identity: LIVE });
 

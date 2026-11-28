@@ -367,7 +367,9 @@ export function windowsIdentity(timeoutMs = PS_TIMEOUT_MS): Identify {
       return failed(`could not run PowerShell for pid ${pid}: ${result.error.message}`);
     }
     if (result.status !== 0) {
-      return failed(`PowerShell for pid ${pid} exited with ${result.status ?? result.signal}`);
+      const reason = `PowerShell for pid ${pid} exited with ${result.status ?? result.signal}`;
+      // A failed wait on its handle is no answer, whatever the kernel says of the PID afterwards.
+      return result.status === 5 ? unknown(reason) : failed(reason);
     }
     // Only one whole creation time counts; anything else must never become an identity.
     const identity = fileTimeIdentity(result.stdout.trim());
