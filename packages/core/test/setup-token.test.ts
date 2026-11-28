@@ -370,6 +370,65 @@ describe("a Claude plan's setup token (#932)", () => {
     }
   });
 
+  it("a Check again pressed while the ending's read checks for a leftover token publishes over it", async () => {
+    const { fake, anthropic } = setupGateway();
+    const { client, accounts } = await accountsClient({ setupTokenSignIn: true, gateway: fake });
+    try {
+      // The gateway saves the token, then answers with a step Clawtrate can't read: unsure.
+      const next = fake.gateway.handlers["wizard.next"]!;
+      fake.gateway.handlers["wizard.next"] = (params) => {
+        const answer = next(params) as { done?: boolean };
+        return answer.done ? { done: false, step: { type: "text" } } : answer;
+      };
+      await client.startSignIn(SETUP_TOKEN_METHOD, null);
+      // The ending's read holds where it reads config to see whether the token is a leftover.
+      const get = fake.gateway.handlers["config.get"]!;
+      const { promise: held, resolve: release } = Promise.withResolvers<void>();
+      let calls = 0;
+      let waiting = false;
+      fake.gateway.handlers["config.get"] = (params) => {
+        calls += 1;
+        if (calls !== 2) return get(params);
+        waiting = true;
+        return held.then(() => get(params));
+      };
+      const answering = client.answerSignIn(TOKEN);
+      await until(() => waiting);
+      expect(accounts().signIn).toMatchObject({ stage: "failed", unsure: true, result: null });
+      // Check again, pressed meanwhile, finds the token gone and publishes that.
+      anthropic.splice(0, anthropic.length);
+      await client.recheckSignIn();
+      expect(accounts().signIn).toMatchObject({ unsure: true, result: { added: [] } });
+      release();
+      await answering;
+      expect(accounts().signIn).toMatchObject({
+        stage: "failed",
+        unsure: true,
+        result: { added: [] },
+      });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("Put back isn't offered for a model longer than the bridge takes", async () => {
+    const { fake } = setupGateway();
+    const { client, accounts } = await accountsClient({ setupTokenSignIn: true, gateway: fake });
+    try {
+      const before = `acme/${"made-up-".repeat(64)}`;
+      expect(before.length).toBeGreaterThan(512);
+      const entries = (fake.config.agents as { entries: Record<string, Json> }).entries;
+      entries.main = { ...entries.main, model: { primary: before } };
+      await client.startSignIn(SETUP_TOKEN_METHOD, null);
+      await client.answerSignIn(TOKEN);
+      await until(() => accounts().signIn?.stage === "connected");
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      expect(accounts().signIn?.result?.modelChange ?? null).toBeNull();
+    } finally {
+      client.stop();
+    }
+  });
+
   it("cancels by id while setup is still reading the model, before opening a gateway session", async () => {
     const { fake } = setupGateway();
     const { client, accounts } = await accountsClient({ setupTokenSignIn: true, gateway: fake });

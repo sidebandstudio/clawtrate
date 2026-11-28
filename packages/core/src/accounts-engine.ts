@@ -82,6 +82,7 @@ import {
   type BotView,
   type LockCheck,
   type ModelRef,
+  MAX_PUT_BACK_MODEL_CHARS,
   ORDER_CLEAR_WAIT_MS,
   type OrderClear,
   type SignInResult,
@@ -1904,6 +1905,7 @@ export class AccountsEngine {
     const signIn = ctx.get().signIn;
     if (signIn?.id !== id) return;
     const turn = ++this.signInReads;
+    const stamp = ctx.readStamp();
     const result: SignInResult = {
       added: [],
       landed: null,
@@ -1975,8 +1977,11 @@ export class AccountsEngine {
       const earlier = this.scrubbedModel?.id === id ? this.scrubbedModel : null;
       if (earlier && result.model !== earlier.model) result.model = null;
     }
-    // A read begun since (a second Check again) is newer: this one's answer is dropped.
+    // A read begun since (a second Check again) is newer: this one's answer is dropped. So is one
+    // whose connection closed meanwhile: it read another connection's gateway, and the read after
+    // a reconnect is made again.
     if (ctx.get().signIn?.id !== id || turn !== this.signInReads) return;
+    if (!ctx.connected() || !sameStamp(stamp, ctx.readStamp())) return;
     const ended = ctx.get().signIn!;
     // "Connected" only when the read after it shows the account; otherwise what is known.
     const stage =
@@ -1990,9 +1995,15 @@ export class AccountsEngine {
               ? "connected"
               : "refreshed";
     // The accounts read again while what it was given is still held: its errors are scrubbed too.
+    let overtaken = false;
     try {
       if (ended.flow === "token" && stage !== "connected") {
         const removed = await this.dropSetupLeftovers(id, ended.forBot, result.added);
+        // A Check again begun while the leftovers were removed is newer: it publishes, not this.
+        if (ctx.get().signIn?.id !== id || turn !== this.signInReads) {
+          overtaken = true;
+          return;
+        }
         result.added = result.added.filter((profile) => !removed.includes(profile));
         if (result.added.length === 0) {
           result.landed = null;
@@ -2003,10 +2014,15 @@ export class AccountsEngine {
       await this.load();
       if (ended.flow === "token" && stage === "connected") this.noteModelChange(id);
     } finally {
-      const current = ctx.get().signIn;
-      if (this.modelBefore?.id === id && (current?.id !== id || stage !== "unverified"))
+      // An overtaken read leaves what is held to the newer one, which finishes the sign-in.
+      const current = overtaken ? null : ctx.get().signIn;
+      if (
+        !overtaken &&
+        this.modelBefore?.id === id &&
+        (current?.id !== id || stage !== "unverified")
+      )
         this.modelBefore = null;
-      if (current?.id === id) this.forgetSecrets();
+      if (!overtaken && current?.id === id) this.forgetSecrets();
     }
   }
 
@@ -2076,6 +2092,12 @@ export class AccountsEngine {
     const before = this.modelBefore.model;
     const after = this.ctx.get().bindings.find((b) => b.botId === signIn.forBot)?.primary ?? null;
     if (after === before) return;
+    // Put back sends both through the bridge, which takes ids of at most 512 characters.
+    if (
+      (before?.length ?? 0) > MAX_PUT_BACK_MODEL_CHARS ||
+      (after?.length ?? 0) > MAX_PUT_BACK_MODEL_CHARS
+    )
+      return;
     this.setSignIn(id, { result: { ...signIn.result, modelChange: { before, after } } });
   }
 

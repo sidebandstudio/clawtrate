@@ -2089,6 +2089,38 @@ describe("sign-ins, through the gateway's own methods", () => {
     }
   });
 
+  it("an unsure read that finishes after its connection closed is dropped, not shown as found", async () => {
+    const fake = new AccountsGateway();
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    try {
+      await client.startSignIn(CHOICES.browser, null);
+      // The gateway saves the account, then answers with a step that has no id.
+      fake.gateway.handlers["wizard.next"] = () => {
+        fake.shared.push({ id: "acme:made-up", provider: "acme", type: "oauth" });
+        return { done: false, step: { type: "text" } };
+      };
+      // The model read after it is held until the connection has closed.
+      const get = fake.gateway.handlers["config.get"]!;
+      const { promise: held, resolve: release } = Promise.withResolvers<void>();
+      let waiting = false;
+      fake.gateway.handlers["config.get"] = (params) => {
+        waiting = true;
+        return held.then(() => get(params));
+      };
+      const answering = client.answerSignIn("made-up-code").catch(() => {});
+      await until(() => waiting);
+      fake.gateway.dropAll();
+      await until(() => client.state.connection.status !== "connected");
+      release();
+      await answering;
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      // What the closed connection's gateway listed is not published as this sign-in's result.
+      expect(accounts().signIn?.result ?? null).toBeNull();
+    } finally {
+      client.stop();
+    }
+  });
+
   it("Check again compares with the accounts the answer was sent against", async () => {
     const fake = new AccountsGateway();
     const { client, accounts } = await accountsClient({ gateway: fake });
