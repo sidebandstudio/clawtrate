@@ -659,10 +659,14 @@ export class BotNames {
   private readonly checkedRuns = new Set<string>();
   /**
    * Run ends that came while their bot's check was under way, or while `MAX_NAME_CARDS` were
-   * (`MAX_PENDING_ENDS`), by run id in the order they came: each is checked once a check ends with
-   * its bot free, so a run that renamed the bot then still gets its line and Undo.
+   * (`MAX_PENDING_ENDS`), by run id in the order they came, with the socket each came on: each is
+   * checked once its bot is free and a file read is, so a run that renamed the bot then still gets
+   * its line and Undo. One whose socket or bot is gone is dropped.
    */
-  private readonly pendingEnds = new Map<string, { botId: string; sessionKey: string }>();
+  private readonly pendingEnds = new Map<
+    string,
+    { botId: string; sessionKey: string; generation: string }
+  >();
   /** Runs this device started, by id: their task, the text sent, its files, and a steer of its own. */
   private readonly sentRuns = new Map<
     string,
@@ -773,9 +777,12 @@ export class BotNames {
    * say why not. A run already checked (its end delivered twice) reads nothing again.
    */
   async afterRun(botId: string, sessionKey: string, runId?: string): Promise<void> {
-    if (this.skipped.has(botId)) return;
     const counted = runId !== undefined && runId.length <= MAX_CHECKED_RUN_CHARS;
-    if (counted && this.checkedRuns.has(runId)) return;
+    // A bot left alone, or a run already checked: a kept end of it goes too.
+    if (this.skipped.has(botId) || (counted && this.checkedRuns.has(runId))) {
+      if (counted) this.pendingEnds.delete(runId);
+      return;
+    }
     // One check per bot, and at most `MAX_NAME_CARDS` under way, whatever bots have left the
     // roster meanwhile. An end that comes meanwhile is kept and checked once a check ends: a
     // second run of the bot may have renamed it while the first one's check was under way.
@@ -786,12 +793,16 @@ export class BotNames {
     const bot = this.ctx.bots().find((each) => each.id === botId);
     // The gateway's default bot takes its name in OpenClaw's own first run, which saves the config
     // too, and the gateway renames an implicit `main` only through its config (R13, R16).
-    if (!bot || bot.isDefault) return;
+    if (!bot || bot.isDefault) {
+      if (counted) this.pendingEnds.delete(runId);
+      return;
+    }
     const release = this.ctx.takeRead();
-    if (!release) return;
     // Counted only once its read has a slot: an end that found every read busy can be checked
-    // when it comes again.
+    // when it comes again, and a kept one keeps its place until a read is free (`readFreed`).
+    if (!release) return;
     if (counted) {
+      this.pendingEnds.delete(runId);
       this.checkedRuns.add(runId);
       if (this.checkedRuns.size > MAX_CHECKED_RUNS)
         this.checkedRuns.delete(this.checkedRuns.values().next().value!);
@@ -885,20 +896,38 @@ export class BotNames {
     }
   }
 
-  /** Keep a run's end that came while a check was under way (`pendingEnds`). */
+  /**
+   * Keep a run's end that came while a check was under way (`pendingEnds`). The same end again on
+   * the same socket keeps its place; past `MAX_PENDING_ENDS` the earliest goes, and is logged.
+   */
   private keepEnd(runId: string, botId: string, sessionKey: string): void {
+    const generation = this.ctx.generation();
+    if (this.pendingEnds.get(runId)?.generation === generation) return;
     this.pendingEnds.delete(runId);
-    this.pendingEnds.set(runId, { botId, sessionKey });
-    if (this.pendingEnds.size > MAX_PENDING_ENDS)
-      this.pendingEnds.delete(this.pendingEnds.keys().next().value!);
+    this.pendingEnds.set(runId, { botId, sessionKey, generation });
+    if (this.pendingEnds.size <= MAX_PENDING_ENDS) return;
+    const [earliest, end] = this.pendingEnds.entries().next().value!;
+    this.pendingEnds.delete(earliest);
+    this.ctx.log(`dropped a run end of ${end.botId} unchecked: ${MAX_PENDING_ENDS} were kept`);
   }
 
-  /** Check the kept ends whose bot is free now, the earliest first, each once. */
+  /** A file read is free again: a kept end waiting for one may be checked now. */
+  readFreed(): void {
+    if (this.pendingEnds.size > 0) this.checkKeptEnds();
+  }
+
+  /**
+   * Check the kept ends whose bot is free now, the earliest first, each once. One that came on an
+   * earlier socket goes: what this device read of its run came on that socket.
+   */
   private checkKeptEnds(): void {
     for (const [runId, end] of [...this.pendingEnds]) {
       if (this.reading.size >= MAX_NAME_CARDS) return;
+      if (end.generation !== this.ctx.generation()) {
+        this.pendingEnds.delete(runId);
+        continue;
+      }
       if (this.reading.has(end.botId)) continue;
-      this.pendingEnds.delete(runId);
       // Its check takes the bot before its first wait: a later end of the same bot stays kept.
       void this.afterRun(end.botId, end.sessionKey, runId);
     }
@@ -1426,10 +1455,17 @@ export class BotNames {
     );
   }
 
-  /** The bot list changed: a line whose bot is gone goes, and the others follow the record. */
+  /**
+   * The bot list changed: a line whose bot is gone goes, as do its kept ends, and the others
+   * follow the record.
+   */
   onBots(bots: Bot[]): void {
     for (const botId of this.lines.keys())
       if (!bots.some((bot) => bot.id === botId)) this.drop(botId);
+    // A bot gone from the list takes its kept ends with it: one made again under its id is
+    // another bot. The gateway lists nothing else that tells them apart.
+    for (const [runId, end] of this.pendingEnds)
+      if (!bots.some((bot) => bot.id === end.botId)) this.pendingEnds.delete(runId);
     this.reconcile();
   }
 

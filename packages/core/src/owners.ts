@@ -445,10 +445,11 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     each: MAX_CHECKED_RUN_CHARS,
     row: "bookkeeping",
   },
-  // Run ends kept while a check was under way, one per run: its id, its bot and its task's key.
+  // Run ends kept while a check was under way, one per run: its id, its bot, its task's key and
+  // the socket it came on (two counters and a colon).
   "botNames.pendingEnds": {
     max: MAX_PENDING_ENDS,
-    each: 6 * MAX_CHECKED_RUN_CHARS + 2 + 2 * ID,
+    each: 6 * MAX_CHECKED_RUN_CHARS + 2 + 2 * ID + 2 * N + 1,
     row: "bookkeeping",
   },
   // Waiting devices (`device-approval.ts`): requests a pick here approved nothing for, requests

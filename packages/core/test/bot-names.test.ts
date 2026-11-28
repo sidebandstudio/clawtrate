@@ -2388,9 +2388,11 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     expect(gw.kept().changes).toHaveLength(1);
   });
 
-  it("F-552: the run ends kept while checks are under way are bounded, the latest kept, one per run", async () => {
+  it("F-552: the run ends kept while checks are under way are bounded, the latest kept, one per run, the same end again keeping its place", async () => {
     const gw = gateway();
     const me = device(gw);
+    const logged: string[] = [];
+    me.ctx.log = (text) => logged.push(text);
     const reading = me.engine["reading"] as Map<string, object>;
     reading.set("pip", {});
     for (let n = 0; n <= MAX_PENDING_ENDS; n += 1) await me.engine.afterRun("pip", KEY, `run-${n}`);
@@ -2398,8 +2400,73 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     const kept = me.engine["pendingEnds"] as Map<string, unknown>;
     expect(kept.size).toBe(MAX_PENDING_ENDS);
     expect(kept.has("run-0")).toBe(false);
-    expect([...kept.keys()].at(-1)).toBe("run-5");
+    expect([...kept.keys()].at(0)).toBe("run-1");
+    expect([...kept.keys()].at(-1)).toBe(`run-${MAX_PENDING_ENDS}`);
+    expect(logged).toEqual([`dropped a run end of pip unchecked: ${MAX_PENDING_ENDS} were kept`]);
     expect(gw.state.reads).toBe(0);
+  });
+
+  /** A device whose check of `pip` is under way, with run 2's end kept meanwhile: it wrote Maple. */
+  const keptMaple = async (options: Parameters<typeof device>[1] = {}) => {
+    const gw = gateway({ file: "- **Name:** Maple\n" });
+    const me = device(gw, options);
+    const reading = me.engine["reading"] as Map<string, object>;
+    reading.set("pip", {});
+    await me.engine.afterRun("pip", KEY, "run-2");
+    const kept = me.engine["pendingEnds"] as Map<string, unknown>;
+    expect(kept.has("run-2")).toBe(true);
+    /** That check ends: the kept end is checked if it still may be. */
+    const free = async () => {
+      reading.delete("pip");
+      me.engine.readFreed();
+      await me.checked();
+    };
+    return { gw, me, kept, free };
+  };
+
+  it("F-552: a kept run end is checked when its bot is free on the socket it came on", async () => {
+    const { gw, me, free } = await keptMaple();
+    await free();
+    expect(gw.state.updates).toEqual(["Maple"]);
+    expect(me.line()).toMatchObject({ from: "Pip", to: "Maple", status: "renamed" });
+  });
+
+  it("F-552: a kept run end is dropped, not checked, after a reconnect", async () => {
+    let generation = "1:1";
+    const { gw, kept, free } = await keptMaple({ generation: () => generation });
+    // The same gateway and target, on a new socket.
+    generation = "2:1";
+    await free();
+    expect(kept.size).toBe(0);
+    expect(gw.state.reads).toBe(0);
+    expect(gw.state.updates).toEqual([]);
+  });
+
+  it("F-552: a kept run end is dropped when its bot leaves the list, and not checked for one made again under its id", async () => {
+    const { gw, me, kept, free } = await keptMaple();
+    const listed = gw.state.bots;
+    me.engine.onBots([bot("otto", "Otto")]);
+    expect(kept.size).toBe(0);
+    me.engine.onBots(listed);
+    await free();
+    expect(gw.state.reads).toBe(0);
+    expect(gw.state.updates).toEqual([]);
+  });
+
+  it("F-552: a kept run end keeps its place while every file read is in use, and is checked once one is free", async () => {
+    const { gw, me, kept, free } = await keptMaple();
+    const take = me.ctx.takeRead;
+    let full = true;
+    me.ctx.takeRead = () => (full ? null : take());
+    // Run 1's check of pip ends while every read is in use: nothing is read, run 2 stays kept.
+    await free();
+    expect(gw.state.reads).toBe(0);
+    expect([...kept.keys()]).toEqual(["run-2"]);
+    full = false;
+    me.engine.readFreed();
+    await me.checked();
+    expect(kept.size).toBe(0);
+    expect(gw.state.updates).toEqual(["Maple"]);
   });
 
   it("F-552: a claim's entry is never the one the record's room drops", () => {
