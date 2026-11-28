@@ -18,9 +18,9 @@
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import type { GatewayEvent, OperatorSession } from "./operator.ts";
-import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { HAND_OFF_PARTNER, INSTRUCTION_LINE, KEPT_ROUTINE, SAME_CALL_RUN_MS } from "./scenarios.ts";
+import { gatewayHome } from "./env.ts";
 import { SEED_BOTS } from "./seed-data.ts";
 
 type JsonRecord = Record<string, unknown>;
@@ -822,7 +822,8 @@ export const BOTS_CHECKS: BotsCheck[] = [
       try {
         const dir = join(ctx.stateDir, "workspaces", "pip");
         for (const path of [
-          `~/${relative(homedir(), file)}`,
+          // `~` is the gateway's own home (env.ts), where the file tools and the plugin expand it.
+          `~/${relative(gatewayHome(ctx.stateDir), file)}`,
           `file://${file}`,
           `@${file}`,
           `${dir}/notes/../AGENTS.md`,
