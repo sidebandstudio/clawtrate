@@ -1932,6 +1932,60 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
       expect(await locking(stand).run(() => {}, "continue", id)).toMatchObject({ ok: true });
     });
 
+    it("F-502: an attempt whose app data isn't on this computer's own disk holds, since its lock can't be trusted", async () => {
+      const stand = await make();
+      const id = await quitAfterOnboarding(stand);
+      const shared = { onLocalDisk: async () => false };
+      // Without the rule: no holder is seen, and Continue goes on.
+      expect(await installer(stand, shared).running()).toBe(true);
+      expect(await locking(stand, shared).run(() => {}, "continue", id)).toMatchObject({
+        ok: false,
+        failure: { kind: "running", step: -1 },
+      });
+      // Nothing of an attempt there: nothing to hold.
+      const clean = await make();
+      expect(await installer(clean, shared).running()).toBe(false);
+    });
+
+    it("F-502: the early clean-up moves nothing while a program of the attempt holds the lock", async () => {
+      const stand = await make();
+      // An attempt of this build that stopped before onboarding, its files left.
+      const at = layout(stand.place, stand.pins);
+      mkdirSync(join(stand.place.programDir, "bin"), { recursive: true });
+      writeFileSync(at.openclaw, "#!/bin/sh\n");
+      const id = "0c6b1a52-1111-4222-8333-944455556667";
+      writeFileSync(
+        stand.place.recordFile,
+        JSON.stringify({
+          id,
+          version: stand.pins.version,
+          profile: "clawtrate",
+          programDir: stand.place.programDir,
+          stateDir: stand.place.stateDir,
+          service: stand.place.service,
+          port: null,
+          stage: "installing",
+          lock: 1,
+        }),
+      );
+      writeFileSync(
+        at.record,
+        JSON.stringify({ id, version: stand.pins.version, profile: "clawtrate" }),
+      );
+      expect(await installer(stand).site()).toBe("leftover");
+      const alive = await holder(stand);
+      const before = listing(dirname(stand.place.programDir));
+      try {
+        // Without the rule: the clean-up moves the attempt's folder away under its program.
+        // By the attempt's id, as setup's own clean-up asks: no check of the service first.
+        expect(await installer(stand).discard(id)).toBe(false);
+        expect(listing(dirname(stand.place.programDir))).toBe(before);
+      } finally {
+        await alive.stop();
+      }
+      expect(await installer(stand).discard()).toBe(true);
+    });
+
     it("F-505: a removal moves nothing while a program of the attempt holds the lock: no folder is staged or sent to the Trash", async () => {
       const stand = await make();
       const id = await quitAfterOnboarding(stand);

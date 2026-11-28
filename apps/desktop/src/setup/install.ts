@@ -1137,6 +1137,8 @@ export type InstallOptions = {
   ) => Promise<InstallResult>;
   /** For the host's tests: the system whose lock is taken (this computer's). */
   lockPlatform?: NodeJS.Platform;
+  /** For the host's tests: whether Clawtrate's app data is on this computer's own disk. */
+  onLocalDisk?: () => Promise<boolean>;
   /** Whether this is a person's packaged app that nothing automates (`SETUP.kind === "production"`). */
   personsApp: boolean;
   accountHome: string | null;
@@ -1479,7 +1481,9 @@ export class Installer {
   }
 
   private onLocalDisk(): Promise<boolean> {
-    return (this.local ??= onLocalDisk(dirname(this.options.place.recordFile), this.lockPlatform));
+    return (this.local ??= this.options.onLocalDisk
+      ? this.options.onLocalDisk()
+      : onLocalDisk(dirname(this.options.place.recordFile), this.lockPlatform));
   }
 
   /** An older build's attempt: whether its record, program or profile folder changed lately. */
