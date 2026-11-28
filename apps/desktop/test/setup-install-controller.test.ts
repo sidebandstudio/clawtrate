@@ -83,7 +83,11 @@ function harness(
     /** Called as the world is opened after the dialog. */
     afterDialogOpen?: () => void;
     withoutLocal?: boolean;
-    recovery?: { id: string; action: "continue" | "replace" };
+    recovery?: {
+      id: string;
+      action: "continue" | "replace" | "staged";
+      location?: "staging";
+    };
     recoveryCalls?: unknown[];
     /** Whether a program an install started may still be running. */
     running?: () => boolean;
@@ -535,7 +539,7 @@ describe("F-502 F-505: the steps, then the look of the gateway just set up", () 
     expect(fake.setup.current).toMatchObject({ phase: "found", look: { outcome: "not-found" } });
   });
 
-  it("F-502: a step that ends still running keeps its failed step and message and offers no Continue, even from a Continue card (r4727709657)", async () => {
+  it("F-502: a step that ends still running keeps its failed step and message and offers no Continue, even from a Continue card", async () => {
     let left = false;
     const failure = {
       kind: "not-answering" as const,
@@ -569,7 +573,7 @@ describe("F-502 F-505: the steps, then the look of the gateway just set up", () 
     expect(fake.setup.current).toMatchObject({ install: { recovery: "continue" } });
   });
 
-  it("F-502: an install the installer refuses as still running offers no recovery on its card (r4728102024)", async () => {
+  it("F-502: an install the installer refuses as still running offers no recovery on its card", async () => {
     const failure = {
       kind: "running" as const,
       step: -1,
@@ -587,6 +591,64 @@ describe("F-502 F-505: the steps, then the look of the gateway just set up", () 
     await fake.setup.install("continue");
     expect(fake.setup.current).toMatchObject({ phase: "install-failed", install: { failure } });
     // Without the fix: Continue again, which the installer would refuse.
+    expect(fake.setup.current.install?.recovery).toBeUndefined();
+  });
+
+  it("F-502: a look that finds the clawtrate profile stopped, while an earlier setup's program may still run, shows that card and offers no Continue", async () => {
+    const fake = harness({ running: () => true, recovery: { id: "attempt", action: "continue" } });
+    vi.mocked(lookLocally).mockResolvedValueOnce({
+      look: {
+        outcome: "stopped",
+        canStart: true,
+        others: [],
+        profile: "clawtrate",
+        port: PORT,
+        access: null,
+        version: null,
+        listens: null,
+        service: null,
+        authMode: null,
+        reason: null,
+      },
+      found: null,
+    });
+    await fake.setup.look();
+    // Without the rule: the recovery card, with Continue.
+    expect(fake.setup.current).toMatchObject({
+      phase: "install-failed",
+      install: { step: 0, failure: { kind: "running", step: -1, retry: false } },
+    });
+    expect(fake.setup.current.install?.recovery).toBeUndefined();
+    expect(fake.dialogs).toHaveLength(0);
+  });
+
+  it("F-502: while setup is held, another profile's answering gateway is offered as usual, with no recovery", async () => {
+    const fake = harness({
+      running: () => true,
+      recovery: { id: "attempt", action: "staged", location: "staging" },
+    });
+    vi.mocked(lookLocally).mockResolvedValueOnce({
+      look: {
+        outcome: "running",
+        canStart: false,
+        others: [],
+        profile: "default",
+        port: PORT,
+        access: null,
+        version: null,
+        listens: null,
+        service: null,
+        authMode: null,
+        reason: null,
+      },
+      found: null,
+    });
+    await fake.setup.look();
+    // Without the fix: the staged removal's card in place of the gateway's.
+    expect(fake.setup.current).toMatchObject({
+      phase: "found",
+      look: { outcome: "running", profile: "default" },
+    });
     expect(fake.setup.current.install?.recovery).toBeUndefined();
   });
 

@@ -480,9 +480,12 @@ export class SetupController implements SetupHost {
       else if (signs !== "nothing") look = { ...look, outcome: "cant-tell", reason: "shape" };
       else if (leftover) look = { ...look, leftover: true };
     }
-    // A program an install started may still be running: setting up isn't offered, since it
-    // would move that attempt's files. A step's own card stays; Try again looks once more.
-    if (look.outcome === "not-found" && this.installer?.().running?.()) {
+    // A program an install started may still be running: setting up isn't offered, nor
+    // Continue or Remove for a profile the look found stopped, since each would move or use
+    // that attempt's files. A step's own card stays; Try again looks once more. Only a gateway
+    // of another profile that answers is offered as usual.
+    const held = this.installer?.().running?.() === true;
+    if (held && (look.outcome !== "running" || look.profile === "clawtrate")) {
       if (attempt !== this.attempt) return;
       this.publish({
         ...initialSetupState,
@@ -492,8 +495,10 @@ export class SetupController implements SetupHost {
       });
       return;
     }
-    this.stillRunning = null;
-    const recovery = await this.installRecovery();
+    // While it is held, another profile's answering gateway is offered as usual, with no
+    // recovery: Connect pairs with that gateway and touches nothing of the held attempt's.
+    if (!held) this.stillRunning = null;
+    const recovery = held ? null : await this.installRecovery();
     if (attempt !== this.attempt) return;
     if (
       recovery &&
