@@ -427,6 +427,12 @@ export class NotRunFiles {
     this.bytes -= entry.bytes;
   }
 
+  /** Let go of the copies `matches` names, still knowing their messages had files. */
+  releaseWhere(matches: (entry: FilesOf) => boolean): void {
+    for (const entry of this.entries.values())
+      if (matches(entry)) this.drop(entry.task, entry.runId);
+  }
+
   /** Let go of the copies, and what is known of their files, that `matches` names. */
   dropWhere(matches: (entry: FilesOf) => boolean): void {
     for (const entry of this.entries.values())

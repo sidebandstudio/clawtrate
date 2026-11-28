@@ -3906,6 +3906,7 @@ export class ClawtrateClient {
     text: string,
     options: SendOptions,
     retry?: { id: string; gatewayId: string },
+    filesFor?: { gatewayId: string | null; epoch?: number },
   ): string {
     const transcript = this.state.transcripts[key];
     if (!transcript) throw new Error("Open the task before sending to it.");
@@ -3971,13 +3972,18 @@ export class ClawtrateClient {
     };
     this.noteFirstSend(key, message);
     if (attachments.length > 0) {
+      // A copy of earlier files keeps their gateway: it never becomes this connection's.
+      const binding = filesFor ?? {
+        gatewayId: this.state.connection.gatewayId,
+        ...(this.state.connection.gatewayId ? {} : { epoch: this.epoch }),
+      };
       this.attachmentContent.set(message.id, {
         task: key,
-        gatewayId: this.state.connection.gatewayId,
+        gatewayId: binding.gatewayId,
         bot: this.taskBot(key),
         files: attachments,
         bytes,
-        ...(this.state.connection.gatewayId ? {} : { epoch: this.epoch }),
+        ...(binding.gatewayId || binding.epoch === undefined ? {} : { epoch: binding.epoch }),
       });
       this.attachmentBytes += bytes;
       // Pictures kept only to be shown give way to files still to go out, read-back ones first.
@@ -4407,13 +4413,23 @@ export class ClawtrateClient {
     const run = this.state.transcripts[key]?.runs.find((each) => each.messageId === messageId);
     if (run?.retryGatewayChanged) throw new Error(ANOTHER_GATEWAY);
     if (run && (neverRan(run) || neverStarted(run))) return this.retryNotRun(key, run.id);
-    const files = this.attachmentContent.get(messageId)?.files ?? [];
+    const kept = this.attachmentContent.get(messageId);
+    const files = kept?.files ?? [];
     if (message.attachments.length > 0 && files.length === 0)
       throw new Error("Its files are no longer held; attach them again.");
-    return this.sendMessage(key, message.text, {
-      attachments: [...files],
-      ...(message.replyToId ? { replyToId: message.replyToId } : {}),
-    });
+    // The copy keeps the files' gateway: on another gateway it waits as Not sent, as theirs do.
+    return this.queueMessage(
+      key,
+      message.text,
+      {
+        attachments: [...files],
+        ...(message.replyToId ? { replyToId: message.replyToId } : {}),
+      },
+      undefined,
+      kept && files.length > 0
+        ? { gatewayId: kept.gatewayId, ...(kept.epoch === undefined ? {} : { epoch: kept.epoch }) }
+        : undefined,
+    );
   }
 
   /** One new send per not-run message, using the same key on every device. */
@@ -4620,8 +4636,9 @@ export class ClawtrateClient {
           error instanceof GatewayProtocolRequestError
             ? computerUseHash(asRecord(error.details)?.persistedConfig)
             : null;
-        if (pending && savedHash) pending.writtenHash = savedHash;
-        else return "unconfirmed";
+        // Saved, its application pending: read until it applies, a restore or turn-on as well.
+        if (!savedHash) return "unconfirmed";
+        if (pending) pending.writtenHash = savedHash;
       }
       for (let attempt = 0; attempt < 20; attempt += 1) {
         const after = await read(true).catch(() => null);
@@ -5238,6 +5255,11 @@ export class ClawtrateClient {
           updateMessage(activity, messageId, { runId: active.id }),
         );
       }
+    }
+    // Checked again after every wait: files let go meanwhile are never left out of the send.
+    if (message.attachments.length > 0 && !this.attachmentContent.has(messageId)) {
+      this.failDelivery(key, messageId, new Error(FILES_NOT_HELD), false);
+      return;
     }
     this.updateActivity(key, (activity) =>
       updateMessage(activity, messageId, { status: "sending" }),
@@ -11004,7 +11026,7 @@ export class ClawtrateClient {
     if (id === null || !current()) return;
     // A route that answers as another gateway is stopped, and that identity isn't published.
     if (this.bindRouteIdentity(id, current) === "changed") return;
-    if (this.notRunGatewayId && this.notRunGatewayId !== id) this.clearNotRunForGatewayChange();
+    if (this.notRunGatewayId && this.notRunGatewayId !== id) this.clearNotRunForGatewayChange(id);
     this.notRunGatewayId = id;
     for (const kept of this.attachmentContent.values())
       if (!kept.gatewayId && kept.epoch === this.epoch) {
@@ -11026,20 +11048,24 @@ export class ClawtrateClient {
     }
   }
 
-  private clearNotRunForGatewayChange(): void {
+  private clearNotRunForGatewayChange(gatewayId: string): void {
     this.notRunFiles.clear();
     const undo = this.computerUseWrite?.undo;
     this.computerUseWrite = null;
     const transcripts = { ...this.state.transcripts };
-    // Files sent on this connection before its identity was read are this gateway's own.
+    // Files sent on this connection before its identity was read are this gateway's own, as are
+    // files already bound to it.
     const sentHere = (id: string | null | undefined) => {
       const kept = id ? this.attachmentContent.get(id) : undefined;
-      return kept !== undefined && !kept.gatewayId && kept.epoch === this.epoch;
+      return (
+        kept !== undefined &&
+        (kept.gatewayId === gatewayId || (!kept.gatewayId && kept.epoch === this.epoch))
+      );
     };
     for (const [key, before] of Object.entries(transcripts)) {
       // A message still waiting here with files for the old gateway waits as Not sent, its files
-      // kept on this device for that gateway. (Other waiting messages and a gateway's identity:
-      // #1026.)
+      // kept on this device for that gateway; one whose files are for this gateway is left to go.
+      // (Other waiting messages and a gateway's identity: #1026.)
       let transcript = before;
       for (const message of before.outbox) {
         if (!notLeft(message) || !this.attachmentContent.has(message.id) || sentHere(message.id))
@@ -11866,8 +11892,9 @@ export class ClawtrateClient {
 
   private setTranscript(key: string, fn: (current: Transcript | undefined) => Transcript): void {
     const next = fn(this.state.transcripts[key]);
-    // A late start or a reply in history wins over a failure that looked like it never ran.
-    this.notRunFiles.dropWhere(
+    // A late start or a reply in history wins over a failure that looked like it never ran: its
+    // copy goes, and that its message had files stays known, as on dismissal.
+    this.notRunFiles.releaseWhere(
       (kept) =>
         kept.task === key &&
         next.runs.some(

@@ -1656,6 +1656,61 @@ describe("F-480 #988: recovering a message that never ran", () => {
     }
   });
 
+  it("still knows a message had files after its run's start lets the copy go, then it fails and the task reopens", async () => {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 - 60_000 }]);
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway" });
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      const id = client.sendMessage(KEY, "Read this.", {
+        attachments: [
+          { type: "file", fileName: "a.txt", mimeType: "text/plain", content: "Zmlyc3Q=" },
+        ],
+      });
+      await until(() => transcript().runs[0]?.bound === true);
+      // History holds the send, without its files, before its run starts: a retry copy is kept.
+      gateway.handlers["chat.history"] = () => ({
+        messages: [userRow(id, "Read this.")],
+        hasMore: false,
+      });
+      gateway.emit("session.message", { sessionKey: KEY, messageSeq: 1 });
+      await until(() => transcript().runs[0]?.retryFiles === "held");
+      // The run starts, which lets the copy go, and then fails.
+      gateway.emit("agent", agentEvent(id, 1, "lifecycle", { phase: "start" }));
+      await until(() => transcript().runs[0]?.retryFiles === "gone");
+      gateway.emit("chat", {
+        runId: id,
+        sessionKey: KEY,
+        seq: 2,
+        state: "error",
+        errorMessage: "Backend unavailable.",
+      });
+      await until(() => transcript().runs[0]?.state === "failed");
+      // Reopened from history, the start isn't there: the run reads as one that never ran.
+      gateway.handlers["chat.history"] = () => ({
+        messages: [userRow(id, "Read this."), beforeReplyRow(id)],
+        hasMore: false,
+      });
+      client.closeSession(KEY);
+      client.openSession(KEY);
+      await until(() => transcript()?.runs.some((run) => run.id === id) === true);
+      const run = transcript().runs.find((each) => each.id === id)!;
+      expect(neverRan(run)).toBe(true);
+      // Try again never sends the words alone as if there had been no files.
+      let threw: unknown = null;
+      try {
+        client.retryNotRun(KEY, id);
+      } catch (error) {
+        threw = error;
+      }
+      await sleep(30);
+      expect(gateway.calls("chat.send")).toHaveLength(1);
+      expect(String(threw)).toContain("Its files are no longer held");
+      expect(run.retryFiles).toBe("gone");
+    } finally {
+      client.stop();
+    }
+  });
+
   it("releases the retry copy when its card is dismissed", async () => {
     const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 - 60_000 }]);
     gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway" });
@@ -1954,6 +2009,116 @@ describe("F-480 #988: recovering a message that never ran", () => {
       client.retryMessage(KEY, id);
       await until(() => sendsOf(gateway, id).length === 1);
       expect(sendsOf(gateway, id)[0]?.attachments).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("a parked message sent again while its files' gateway reconnects goes there, with its files", async () => {
+    const { client, gateway, transcript, id, setGateway } =
+      await fileWaitingForAccess("second-gateway");
+    try {
+      await until(
+        () => transcript().outbox.find((message) => message.id === id)?.status === "not-sent",
+      );
+      // Send is pressed while the connection back to the files' gateway is still being made.
+      setGateway("first-gateway");
+      gateway.dropAll();
+      client.retryMessage(KEY, id);
+      await until(() => client.state.connection.gatewayId === "first-gateway");
+      await until(() => sendsOf(gateway, id).length === 1);
+      expect(sendsOf(gateway, id)[0]?.attachments).toHaveLength(1);
+      expect(
+        transcript().outbox.find((message) => message.id === id)?.notSentReason,
+      ).toBeUndefined();
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("a message whose files go while it waits for its gateway's identity is never sent without them", async () => {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
+    let answer: (() => void) | null = null;
+    let hold = false;
+    gateway.handlers["gateway.identity.get"] = () =>
+      hold
+        ? new Promise((resolve) => {
+            answer = () => resolve({ deviceId: "first-gateway" });
+          })
+        : { deviceId: "first-gateway" };
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      await until(() => client.state.connection.gatewayId === "first-gateway");
+      gateway.refuseConnections = true;
+      gateway.dropAll();
+      await until(() => client.state.connection.status !== "connected");
+      const id = client.sendMessage(KEY, "Read this.", {
+        attachments: [
+          { type: "file", fileName: "a.txt", mimeType: "text/plain", content: "Zmlyc3Q=" },
+        ],
+      });
+      hold = true;
+      gateway.refuseConnections = false;
+      await until(() => answer !== null);
+      await sleep(30);
+      // Its files are let go while the send waits for the reconnected gateway to say who it is.
+      (client as unknown as { dropAttachments(id: string): void }).dropAttachments(id);
+      answer!();
+      await until(
+        () =>
+          transcript().outbox.find((message) => message.id === id)?.status === "failed" ||
+          sendsOf(gateway, id).length > 0,
+      );
+      expect(sendsOf(gateway, id)).toEqual([]);
+      expect(transcript().outbox.find((message) => message.id === id)?.error).toBe(
+        "Its files are no longer held; attach them again.",
+      );
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("Try again on a run that started on one gateway never sends its files to another at the same address", async () => {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
+    let gatewayId = "first-gateway";
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: gatewayId });
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      await until(() => client.state.connection.gatewayId === "first-gateway");
+      const id = client.sendMessage(KEY, "Read this.", {
+        attachments: [
+          { type: "file", fileName: "a.txt", mimeType: "text/plain", content: "Zmlyc3Q=" },
+        ],
+      });
+      await until(() => transcript().runs.find((run) => run.id === id)?.bound === true);
+      // It starts on the first gateway, then fails before history holds it: its copy stays.
+      gateway.emit("agent", agentEvent(id, 1, "lifecycle", { phase: "start" }));
+      gateway.emit("chat", {
+        runId: id,
+        sessionKey: KEY,
+        seq: 2,
+        state: "error",
+        errorMessage: "provider down",
+      });
+      await until(() => transcript().runs.find((run) => run.id === id)?.state === "failed");
+      expect(neverRan(transcript().runs.find((run) => run.id === id)!)).toBe(false);
+      gatewayId = "second-gateway";
+      gateway.dropAll();
+      await until(() => client.state.connection.gatewayId === "second-gateway");
+      const again = client.sendAgain(KEY, id);
+      await until(
+        () =>
+          transcript().outbox.find((message) => message.id === again)?.status === "not-sent" ||
+          sendsOf(gateway, again).length > 0,
+      );
+      expect(sendsOf(gateway, again)).toEqual([]);
+      expect(transcript().outbox.find((message) => message.id === again)).toMatchObject({
+        notSentReason: "another-gateway",
+        error: WRITTEN_FOR_ANOTHER,
+      });
+      await sleep(50);
+      expect(sendsOf(gateway, again)).toHaveLength(0);
+      expect(gateway.calls("chat.send")).toHaveLength(1);
     } finally {
       client.stop();
     }
@@ -2432,6 +2597,60 @@ describe("F-480 #988: Computer Use recovery", () => {
       expect(await change(false)).toBe("off");
       expect(client.state.computerUseUndo?.runId).toBe(runId);
       expect(gateway.calls("config.patch")).toEqual([patch(false, "hash-1")]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("a Put back or Turn it back on saved while it waits to apply reads until it applies", async () => {
+    const { client, gateway, runId, change } = await recovery();
+    const write = gateway.handlers["config.patch"]!;
+    const read = gateway.handlers["config.get"]!;
+    // The write is saved but not yet applied: the error carries its hash, and the next read
+    // still shows the revision before it as applied.
+    let pendingReads = 0;
+    gateway.handlers["config.get"] = (params) => {
+      const snapshot = read(params) as Row;
+      if (pendingReads === 0) return snapshot;
+      pendingReads -= 1;
+      return { ...snapshot, appliedConfigHash: "rev-applied-earlier" };
+    };
+    const savedPending = (params: unknown) => {
+      const result = write(params) as Row;
+      pendingReads = 1;
+      throw new GatewayError({
+        code: "UNAVAILABLE",
+        message: "Saved, waiting for the gateway to apply the change.",
+        details: { persistedConfig: { hash: result.hash } },
+      });
+    };
+    const turnOn = () =>
+      client.changeNotRunComputerUse(
+        KEY,
+        runId,
+        false,
+        stampOn(client.state.connection.gatewayId ?? "gateway", client),
+        undefined,
+        true,
+      );
+    const readback = () =>
+      client.state.transcripts[KEY]?.runs.find((run) => run.id === runId)?.computerUseReadback;
+    try {
+      expect(await change(false)).toBe("off");
+      gateway.handlers["config.patch"] = savedPending;
+      expect(await change(true)).toBe("restored");
+      expect(client.state.computerUseUndo).toBeUndefined();
+      // Off again with no Put back (its reply lost): Turn it back on, saved pending, reads too.
+      gateway.handlers["config.patch"] = (params) => {
+        const result = write(params);
+        gateway.dropAll();
+        return result;
+      };
+      expect(await change(false)).toBe("unconfirmed");
+      await until(() => readback() === "already-off");
+      gateway.handlers["config.patch"] = savedPending;
+      expect(await turnOn()).toBe("on");
+      expect(readback()).toBeUndefined();
     } finally {
       client.stop();
     }
