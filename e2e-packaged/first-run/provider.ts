@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
@@ -12,8 +12,8 @@ import {
 import { MODEL_ID } from "../../tools/dev-gateway/src/env.ts";
 import { startFakeProvider } from "../../tools/dev-gateway/src/fake-provider.ts";
 import type { RequestRecord } from "../../tools/dev-gateway/src/scripted-accounts.ts";
+import type { FixtureNote } from "./public-result.ts";
 
-export const FIRST_MESSAGE = "Hello from the packaged first-run check.";
 export const SCRIPTED_REPLY = "This is the scripted development model.";
 
 export async function successfulScriptedRequests(server: Server): Promise<number> {
@@ -32,7 +32,7 @@ export async function successfulScriptedRequests(server: Server): Promise<number
 export async function scriptedProvider(
   profile: string,
   appData: string,
-  note: (text: string) => void,
+  note: (id: FixtureNote) => void,
 ) {
   const configFile = join(profile, "openclaw.json");
   if (!lstatSync(profile).isDirectory() || !lstatSync(configFile).isFile()) {
@@ -51,45 +51,64 @@ export async function scriptedProvider(
     const base = `http://127.0.0.1:${port}`;
     const health = await fetch(`${base}/health`, { signal: AbortSignal.timeout(3000) });
     if (!health.ok) throw new Error("The scripted provider did not answer its health check.");
-    note(`Started the scripted development provider on ${base}.`);
-    const next = {
-      ...config,
-      proxy: { proxyUrl: base },
-      models: {
-        mode: "replace",
-        providers: { [account.provider]: accountProviders(port)[account.provider] },
-      },
-      agents: {
-        ...config.agents,
-        defaults: {
-          ...config.agents?.defaults,
-          model: { primary: `${account.provider}/${MODEL_ID}` },
+    note("provider-started");
+
+    /** Advertises the scripted model. The proxy setting makes the gateway restart for it. */
+    function applyConfig() {
+      const current = JSON.parse(readFileSync(configFile, "utf8"));
+      if (current.gateway?.mode !== "local" || current.gateway?.bind !== "loopback") {
+        throw new Error("The installed gateway is no longer configured for loopback.");
+      }
+      const next = {
+        ...current,
+        proxy: { proxyUrl: base },
+        update: { ...current.update, checkOnStart: false },
+        models: {
+          ...current.models,
+          mode: "merge",
+          providers: {
+            ...current.models?.providers,
+            [account.provider]: accountProviders(port)[account.provider],
+          },
         },
-      },
-    };
-    // Atomic replacement lets OpenClaw's config watcher see a complete file.
-    const staged = join(profile, ".first-run-config.json");
-    writeFileSync(staged, JSON.stringify(next, null, 2) + "\n", { flag: "wx", mode: 0o600 });
-    renameSync(staged, configFile);
-    note(
-      `Set the clawtrate profile's only model provider to ${account.provider}, with ${account.provider}/${MODEL_ID} as the default and the scripted server as its proxy.`,
-    );
+      };
+      // Atomic replacement lets OpenClaw's config watcher see a complete file.
+      const staged = join(profile, ".first-run-config.json");
+      writeFileSync(staged, JSON.stringify(next, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+      renameSync(staged, configFile);
+      note("config-written");
+    }
 
     // Use the same fake account as the development gateway. Its key takes
     // the gateway's normal save path, so a new bot sees the shared account.
-    const { args, stdin } = saveAccountCommand(account);
     const installed = join(appData, "openclaw", "bin", "openclaw");
-    const saved = spawnSync(installed, ["--profile", "clawtrate", ...args], {
-      env: { HOME: dirname(profile), PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
-      input: stdin,
-      stdio: ["pipe", "ignore", "ignore"],
-      timeout: 60_000,
-    });
-    if (saved.status !== 0) throw new Error("OpenClaw did not save the scripted account.");
-    note(
-      `Saved the synthetic ${account.id} account to the shared main store with the gateway's own account command.`,
-    );
-    return server;
+    const env = { HOME: dirname(profile), PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
+
+    /** Saves the account while the gateway restarts. Its key goes on stdin; output is dropped. */
+    async function saveAccount() {
+      const { args, stdin } = saveAccountCommand(account);
+      const writer = spawn(installed, ["--profile", "clawtrate", ...args], {
+        env,
+        stdio: ["pipe", "ignore", "ignore"],
+        timeout: 180_000,
+      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          writer.once("error", reject);
+          writer.stdin.once("error", reject);
+          writer.once("close", (status) =>
+            status === 0
+              ? resolve()
+              : reject(new Error("OpenClaw did not save the scripted account.")),
+          );
+          writer.stdin.end(stdin);
+        });
+      } finally {
+        if (writer.exitCode === null && writer.signalCode === null) writer.kill();
+      }
+      note("account-saved");
+    }
+    return { server, applyConfig, saveAccount };
   } catch (error) {
     server.close();
     throw error;
