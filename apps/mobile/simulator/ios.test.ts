@@ -206,6 +206,14 @@ async function creaturesAtFoot(screenId: string): Promise<boolean> {
 const hostOf = (url: string) => url.replace(/^ws:\/\//, "");
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /**
+ * How long a scroll in a chat's transcript may take (#570). What it looks for can be several
+ * screens away, past a message cut at its bound, and on a hosted runner each look, swipe and settle
+ * takes about 16 s (#1050), so `scrollTo`'s 30 s fits one swipe: F-063 ran out near the top of that
+ * message, with the note it scrolled to still below. 180 s fits ten, as for the largest text size.
+ * A scroll stops once its target is in view, so a passing check takes no longer.
+ */
+const TRANSCRIPT_SCROLL_MS = 180_000;
+/**
  * How long a scroll may take while the text is at its largest size. Each row is then several
  * times taller, so reaching a row takes several times as many swipes, and on a hosted runner
  * each look, swipe and settle takes about four times as long as locally (#541). Like the
@@ -897,7 +905,7 @@ describe("the iOS app", () => {
       waitGone({ id: "status-strip" }, 120_000),
       tap({ id: "jump-to-latest" }),
       waitGone({ id: "jump-to-latest" }, 20_000),
-      scrollTo({ text: "Read AGENTS\\.md.*", id: "action-line" }, "UP"),
+      scrollTo({ text: "Read AGENTS\\.md.*", id: "action-line" }, "UP", TRANSCRIPT_SCROLL_MS),
       tap({ id: "back" }),
       waitFor({ id: "bot-tasks-otto" }, 20_000),
       tap({ id: "back" }),
@@ -942,14 +950,14 @@ describe("the iOS app", () => {
       tap({ id: "jump-to-latest", text: `${lit(CONVERSATION_WORDS.jumpToLatest)}.*` }),
       waitFor(browserText, 20_000),
       waitGone({ id: "jump-to-latest" }, 20_000),
-      scrollTo({ text: lit(LATER_NOTE) }, "UP"),
+      scrollTo({ text: lit(LATER_NOTE) }, "UP", TRANSCRIPT_SCROLL_MS),
       see({ id: "stamp", text: stampPattern(laterAt) }),
       // The wide table: its far cell is beyond the bubble until the table is swiped.
       {
         scrollUntilVisible: {
           element: { id: "md-table" },
           direction: "DOWN",
-          timeout: 30_000,
+          timeout: TRANSCRIPT_SCROLL_MS,
           visibilityPercentage: 90,
         },
       },
@@ -973,9 +981,10 @@ describe("the iOS app", () => {
           text: `(${lit(CONVERSATION_WORDS.shortened)}|${lit(CONVERSATION_WORDS.truncated)})`,
         },
         "DOWN",
+        TRANSCRIPT_SCROLL_MS,
       ),
       // A link whose text is not its address names the host beside it, as part of the link.
-      scrollTo({ text: hiddenText }, "DOWN"),
+      scrollTo({ text: hiddenText }, "DOWN", TRANSCRIPT_SCROLL_MS),
     ]);
     // Touch and hold shows the full address, with Copy, and opens nothing. The link's own
     // words start the paragraph, which may wrap.
@@ -994,7 +1003,11 @@ describe("the iOS app", () => {
     await steps("local-links", [
       // A link to the person's own network says so beside its host, and a look-alike host
       // shows in ASCII, even where the address is the text.
-      scrollTo({ text: `Then sign in at .*${beside(lit(LOOKALIKE_HOST.ascii))}\\.` }, "DOWN"),
+      scrollTo(
+        { text: `Then sign in at .*${beside(lit(LOOKALIKE_HOST.ascii))}\\.` },
+        "DOWN",
+        TRANSCRIPT_SCROLL_MS,
+      ),
       see({
         text: `Check the router's settings${beside(`${lit(ROUTER)}, your network`)} first\\.`,
       }),
@@ -1003,13 +1016,13 @@ describe("the iOS app", () => {
     const lookalikeText = `${lit(lookalike().text)}${beside(`${lit(new URL(browserUrl).host)}, this iPhone`)}`;
     await steps("not-links", [
       // A mailto address is its text: a tap does nothing, and touch and hold shows no address.
-      scrollTo({ text: lit("Write to the team for a copy.") }, "DOWN"),
+      scrollTo({ text: lit("Write to the team for a copy.") }, "DOWN", TRANSCRIPT_SCROLL_MS),
       tap({ text: lit("Write to the team for a copy.") }),
       { longPressOn: { text: lit("Write to the team for a copy.") } },
       notSee(lit(LINK_WORDS.outside)),
       see({ id: "transcript" }),
       // The token the bot repeated is not shown.
-      scrollTo({ text: lit("The setup token was •••.") }, "DOWN"),
+      scrollTo({ text: lit("The setup token was •••.") }, "DOWN", TRANSCRIPT_SCROLL_MS),
       notSee(`.*${lit(env.token)}.*`),
       // Swipe the last two messages above the read-only footer.
       "scroll",
