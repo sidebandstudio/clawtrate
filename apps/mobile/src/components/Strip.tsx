@@ -78,15 +78,21 @@ export type TaskRetry = {
 /**
  * One Try again for the open task, shared by the chat and its strip. Pressed, it sends the
  * request core offers the desktop, says "Retrying…" (and VoiceOver hears it) and keeps the failure
- * in view until core publishes the task read again; a press meanwhile sends nothing.
+ * in view until core publishes the task read again; a press meanwhile sends nothing. It ends as
+ * well when the connection goes, which core reads the task again after, or another task is open.
  */
-export function useTaskRetry(key: string, transcript: Transcript | undefined): TaskRetry {
+export function useTaskRetry(
+  key: string,
+  transcript: Transcript | undefined,
+  connected: boolean,
+): TaskRetry {
   const { send } = useRuntime();
   const [pressed, setPressed] = useState<{ key: string; transcript: Transcript } | null>(null);
   const held = pressed?.key === key ? pressed : null;
-  // Settled: core has published the task again and isn't reading it any more.
+  // Settled: core has published the task again and isn't reading it any more, or can't read it.
   const settled =
-    held !== null && transcript !== held.transcript && transcript?.status !== "loading";
+    held !== null &&
+    (!connected || (transcript !== held.transcript && transcript?.status !== "loading"));
   if (pressed !== null && (held === null || settled)) setPressed(null);
   const pending = held !== null && !settled;
   return {
@@ -95,8 +101,10 @@ export function useTaskRetry(key: string, transcript: Transcript | undefined): T
     retry: () => {
       if (pending || !transcript) return;
       const at = { key, transcript };
-      setPressed(at);
-      AccessibilityInfo.announceForAccessibility(CONVERSATION_WORDS.retrying);
+      if (connected) {
+        setPressed(at);
+        AccessibilityInfo.announceForAccessibility(CONVERSATION_WORDS.retrying);
+      }
       void send(reloadCommand(key, transcript)).catch(() =>
         setPressed((was) => (was === at ? null : was)),
       );

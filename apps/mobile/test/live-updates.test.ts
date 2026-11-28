@@ -131,7 +131,7 @@ const Strip = await vi.importActual<{
     taskKey: string | null;
     retry?: Retry;
   }): Element | null;
-  useTaskRetry(key: string, transcript: Transcript | undefined): Retry;
+  useTaskRetry(key: string, transcript: Transcript | undefined, connected: boolean): Retry;
 }>("../src/components/Strip.tsx");
 const { SettingsButton, Top } = await vi.importActual<{
   SettingsButton(props: { state: ClawtrateState; onPress: () => void }): Element;
@@ -321,7 +321,7 @@ const stripWithRetry = (shown: ClawtrateState) => () =>
   Strip.StatusStrip({
     state: shown,
     taskKey: KEY,
-    retry: Strip.useTaskRetry(KEY, shown.transcripts[KEY]),
+    retry: Strip.useTaskRetry(KEY, shown.transcripts[KEY], shown.connection.status === "connected"),
   });
 /** A connection that dropped: drawn first, the strip's phase is "dropped" from then on. */
 const reconnecting = () => ({
@@ -705,6 +705,35 @@ describe("#652: Try again on iPhone, in one place at a time", () => {
     expect(send).toHaveBeenCalledTimes(2);
     // It worked: the words go.
     expect(byId(draw(chat(withTask(connected(), transcript()))), "refresh-note")).toBeUndefined();
+  });
+
+  it("stops saying it retries when the connection goes or another task is open, and says nothing of it offline", () => {
+    const failed = unsubscribed();
+    const retryOf =
+      (key: string, shown: Transcript, connected = true) =>
+      () =>
+        Strip.useTaskRetry(key, shown, connected);
+    const draw1 = (make: () => Retry) => {
+      state.next = 0;
+      return make();
+    };
+    draw1(retryOf(KEY, failed)).retry();
+    expect(draw1(retryOf(KEY, failed)).pending).toBe(true);
+    // The gateway goes before core has read the task again: the strip says that instead.
+    expect(draw1(retryOf(KEY, failed, false)).pending).toBe(false);
+    // Back, with the task as it was, nothing is being retried until it's asked again.
+    expect(draw1(retryOf(KEY, failed)).pending).toBe(false);
+    draw1(retryOf(KEY, failed)).retry();
+    expect(send).toHaveBeenCalledTimes(2);
+    // Another task opened in its place, and this one again: not retrying either.
+    expect(draw1(retryOf("agent:marlow:other", unsubscribed())).pending).toBe(false);
+    expect(draw1(retryOf(KEY, failed)).pending).toBe(false);
+    // Asked while offline, core takes it for the next connection; nothing says it retries now.
+    announce.mockClear();
+    draw1(retryOf(KEY, failed, false)).retry();
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(announce).not.toHaveBeenCalled();
+    expect(draw1(retryOf(KEY, failed, false)).pending).toBe(false);
   });
 
   it("with nothing loaded, keeps the empty state's words while it retries rather than a blank skeleton", () => {

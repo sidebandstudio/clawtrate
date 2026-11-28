@@ -439,7 +439,7 @@ export function Chat({
   // The strip's phase: after a drop it says what failed, and the chat doesn't repeat it.
   const phase = useSyncPhase(state, task.key);
   // The one Try again, shared with the strip; `failed` is the task as its failure is said.
-  const retry = useTaskRetry(task.key, transcript);
+  const retry = useTaskRetry(task.key, transcript, online);
   const failed = retry.shown;
   const inChat = failureInChat(state, phase);
   const tryAgain = (testID: string) => (
