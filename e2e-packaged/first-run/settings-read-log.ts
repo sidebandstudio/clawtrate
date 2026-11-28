@@ -20,3 +20,5 @@ export function settingsReadCounts(lines: readonly string[]) {
     givingUp: lines.filter((line) => line.endsWith("; giving up")).length,
   };
 }
+
+// A throwaway line: it makes the first-run check start on this pull request.
