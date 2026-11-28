@@ -7,8 +7,9 @@
 // shut down just after a read that found it booted, and the only state a second boot recovers
 // from is `Shutdown`, which the command finds too. Every step has a time limit, and a run that did
 // not end by itself is never an answer. The command gives the same result however often it runs,
-// so it runs once more when its limit stopped it. Any other stop, or a second one, fails the run,
-// naming every step that was stopped.
+// so it runs once more when its limit stopped it, once per run. Any other stop, or a second one,
+// fails the run, naming every step that was stopped. The whole boot also has a budget, and each
+// step's limit is cut to the time left in it; a boot that runs out of it fails the same way.
 
 /**
  * How one `xcrun simctl` run ended. `error` is set when it did not run to its end: `ETIMEDOUT`
@@ -36,11 +37,20 @@ export type SimctlRun = (args: string[], limitMs: number) => SimctlResult;
 const LIMIT_MS = 6 * 60_000;
 
 /**
- * Run one step within its limit. `undefined` when the limit stopped it, whatever its status. A
+ * How long the whole boot may take, from its first step to the command's last run. A job that
+ * recovers must still end within the iPhone job's 150-minute limit, and main's job 4 took 107 and
+ * 116 minutes on two recent runs. In the jobs above a boot and its wait took under 3 min 45 s
+ * together, and the appearance and install commands at most 4 min 47 s, so a recovery, which boots,
+ * waits and runs the command twice, would take at most about 17 minutes. Twenty leaves 3 to spare.
+ */
+const BUDGET_MS = 20 * 60_000;
+
+/**
+ * Run one step within `limitMs`. `undefined` when the limit stopped it, whatever its status. A
  * run a signal ended or that never started fails here.
  */
-function attempt(run: SimctlRun, args: string[]): SimctlResult | undefined {
-  const result = run(args, LIMIT_MS);
+function attempt(run: SimctlRun, args: string[], limitMs: number): SimctlResult | undefined {
+  const result = run(args, limitMs);
   const command = `simctl ${args.join(" ")}`;
   if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") return undefined;
   if (result.error) throw new Error(`${command}: ${result.error.message}`);
@@ -48,7 +58,10 @@ function attempt(run: SimctlRun, args: string[]): SimctlResult | undefined {
   return result;
 }
 
-/** Runs one step of `bootDevice` within its limit; `again` runs it once more if the limit stopped it. */
+/**
+ * Runs one step of `bootDevice` within its limit. With `again`, a step its full limit stopped runs
+ * once more, if the run has not already spent that once.
+ */
 type Step = (args: string[], again?: boolean) => SimctlResult;
 
 /** A run's output, or an error that names the command and holds what simctl said. */
@@ -81,22 +94,41 @@ function foundShutDown(result: SimctlResult): boolean {
  * Boot the device, wait for it, and run `command`, the first one that uses it, which must give the
  * same result however often it runs. If `command` finds the device shut down, boot it once more,
  * wait, and run `command` once more; that happens once per run. A device that still is not booted
- * fails with every state it was found in. `command` stopped at its limit runs once more; a boot or
- * a wait stopped at its limit, or `command` stopped twice, fails with every stop.
+ * fails with every state it was found in. `command` stopped at its limit runs once more, once per
+ * run; a boot or a wait stopped at its limit, or `command` stopped twice, fails with every stop. A
+ * step runs within 6 minutes or the time left in the boot's budget, whichever is less. A step the
+ * budget stopped, or one with no time left, fails with every state and stop.
  */
 export function bootDevice(
   udid: string,
   command: string[],
   run: SimctlRun,
   log: (line: string) => void = console.log,
+  now: () => number = Date.now,
 ): void {
+  const deadline = now() + BUDGET_MS;
   const seen: string[] = [];
   const failure = (what: string) => new Error(`${what}: ${seen.join(", then ")}.`);
+  const outOfTime = () =>
+    failure(
+      `The ${BUDGET_MS / 60_000}-minute budget for booting the Simulator device ${udid} ran out`,
+    );
+  let mayRunAgain = true;
   const step: Step = (args, again = false) => {
-    const result = attempt(run, args);
+    const simctl = `simctl ${args.join(" ")}`;
+    const left = deadline - now();
+    if (left <= 0) {
+      seen.push(`no time was left for ${simctl}`);
+      throw outOfTime();
+    }
+    const limitMs = Math.min(LIMIT_MS, left);
+    const result = attempt(run, args, limitMs);
     if (result) return result;
-    seen.push(`simctl ${args.join(" ")} stopped after ${LIMIT_MS / 1000} s with no answer`);
-    if (!again) throw failure(`CoreSimulator did not answer for the Simulator device ${udid}`);
+    seen.push(`${simctl} stopped after ${Math.round(limitMs / 1000)} s with no answer`);
+    if (limitMs < LIMIT_MS) throw outOfTime();
+    if (!again || !mayRunAgain)
+      throw failure(`CoreSimulator did not answer for the Simulator device ${udid}`);
+    mayRunAgain = false;
     log(`${seen.at(-1)}; running it once more…`);
     return step(args);
   };

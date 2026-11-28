@@ -21,27 +21,50 @@ const SHUT_DOWN = failure(
 const TIMED_OUT = Object.assign(new Error("spawnSync xcrun ETIMEDOUT"), { code: "ETIMEDOUT" });
 /** `result` as a run its time limit stopped. */
 const stopped = (result: SimctlResult): SimctlResult => ({ ...result, error: TIMED_OUT });
+/** A run's result, and how long it took to answer: none unless `after` says. */
+type Answer = SimctlResult & { took?: number };
+/** `result` as a run that answered after `minutes`. */
+const after = (minutes: number, result: SimctlResult): Answer => ({
+  ...result,
+  took: minutes * 60_000,
+});
 
-// Each step with the time limit it runs under: 6 minutes for every one.
+// Each step with the time limit it runs under: 6 minutes for every one, while the budget lasts.
 const BOOT: [string[], number] = [["boot", UDID], 360_000];
 const WAIT: [string[], number] = [["bootstatus", UDID, "-b"], 360_000];
 const UI: [string[], number] = [["ui", UDID, "appearance", "light"], 360_000];
 const LIGHT = `simctl ${UI[0].join(" ")}`;
 const NO_ANSWER = `CoreSimulator did not answer for the Simulator device ${UDID}`;
+const OUT_OF_TIME = `The 20-minute budget for booting the Simulator device ${UDID} ran out`;
 /** How a step stopped at its limit is noted. */
-const stop = (command: string) => `${command} stopped after 360 s with no answer`;
+const stop = (command: string, seconds = 360) =>
+  `${command} stopped after ${seconds} s with no answer`;
 
-/** `bootDevice` against a stand-in that gives these results in turn, with each run and its time limit. */
-function simulator(...results: SimctlResult[]) {
+/**
+ * `bootDevice` against a stand-in that gives these results in turn, with each run and its time
+ * limit. Its clock moves on by each run's whole limit when the run was stopped, and otherwise by
+ * the time the run took.
+ */
+function simulator(...results: Answer[]) {
   const runs: Array<[string[], number]> = [];
   const logged: string[] = [];
+  let clock = 0;
   const run = (args: string[], limitMs: number) => {
     runs.push([args, limitMs]);
     const result = results[runs.length - 1];
     if (!result) throw new Error(`simctl ran ${runs.length} times`);
+    clock += result.error === TIMED_OUT ? limitMs : (result.took ?? 0);
     return result;
   };
-  return { runs, logged, boot: () => bootDevice(UDID, UI[0], run, (line) => logged.push(line)) };
+  const boot = () =>
+    bootDevice(
+      UDID,
+      UI[0],
+      run,
+      (line) => logged.push(line),
+      () => clock,
+    );
+  return { runs, logged, boot };
 }
 
 describe("bootDevice", () => {
@@ -130,6 +153,26 @@ describe("bootDevice with a run stopped at its limit", () => {
     expect(simctl.runs).toEqual([BOOT, WAIT, UI, UI, BOOT, WAIT, UI]);
   });
 
+  it("runs the command once more only once per run, so a stop after the boot more fails", () => {
+    const simctl = simulator(
+      ok(),
+      ok(ALREADY),
+      stopped(ok()),
+      SHUT_DOWN,
+      ok(),
+      ok(),
+      stopped(ok()),
+      ok(),
+    );
+    expect(simctl.boot).toThrow(
+      new Error(
+        `${NO_ANSWER}: ${stop(LIGHT)}, then ${LIGHT} found it shut down after its boot, ` +
+          `then ${stop(LIGHT)}.`,
+      ),
+    );
+    expect(simctl.runs).toEqual([BOOT, WAIT, UI, UI, BOOT, WAIT, UI]);
+  });
+
   it("names an earlier stop when the device is then found not booted", () => {
     const simctl = simulator(
       ok(),
@@ -189,5 +232,57 @@ describe("bootDevice with a run stopped at its limit", () => {
     const simctl = simulator({ status: null, stdout: "", stderr: "", error: spawnFailed });
     expect(simctl.boot).toThrow(new Error(`simctl boot ${UDID}: spawnSync xcrun ENOENT`));
     expect(simctl.runs).toHaveLength(1);
+  });
+});
+
+describe("bootDevice within its 20-minute budget", () => {
+  it("cuts each step's limit to the time left, and passes when the steps answer within it", () => {
+    const simctl = simulator(
+      after(5, ok()),
+      after(2, ok(ALREADY)),
+      after(5, SHUT_DOWN),
+      after(4, ok()),
+      after(1, ok(ALREADY)),
+      ok(),
+    );
+    simctl.boot();
+    expect(simctl.runs).toEqual([BOOT, WAIT, UI, BOOT, [WAIT[0], 4 * 60_000], [UI[0], 3 * 60_000]]);
+  });
+
+  it("fails naming the budget and every state when a recovery runs past it, with no second try", () => {
+    const simctl = simulator(
+      after(5, ok()),
+      after(2, ok(ALREADY)),
+      after(5, SHUT_DOWN),
+      after(5, ok()),
+      after(2, ok(ALREADY)),
+      stopped(ok()),
+      ok(),
+    );
+    expect(simctl.boot).toThrow(
+      new Error(
+        `${OUT_OF_TIME}: ${LIGHT} found it shut down after its boot, then ${stop(LIGHT, 60)}.`,
+      ),
+    );
+    expect(simctl.runs.at(-1)).toEqual([UI[0], 60_000]);
+    expect(simctl.runs).toHaveLength(6);
+  });
+
+  it("fails naming the budget and every state when no time is left for the next step", () => {
+    const simctl = simulator(
+      after(5, ok()),
+      after(5, ok(ALREADY)),
+      after(5, SHUT_DOWN),
+      after(5, ok()),
+      ok(ALREADY),
+      ok(),
+    );
+    expect(simctl.boot).toThrow(
+      new Error(
+        `${OUT_OF_TIME}: ${LIGHT} found it shut down after its boot, ` +
+          `then no time was left for simctl bootstatus ${UDID} -b.`,
+      ),
+    );
+    expect(simctl.runs).toHaveLength(4);
   });
 });
