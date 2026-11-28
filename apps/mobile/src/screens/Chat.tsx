@@ -3,7 +3,8 @@
 // transcript and the status strip overlays it under them, so nothing moves when
 // the strip comes or goes. A task opens at its start, its title first; the
 // stamps, your messages and the bot's as bubbles, the files you sent under your
-// message (a picture is read once it is on screen), the bot's markdown, each of
+// message (a picture is read once it is on screen), the bot's markdown, the files
+// it handed over under the message that carried them (Save, F-115), each of
 // its actions as one quiet line in the engine's words, and what a running task
 // is doing follow. Jump to latest takes a reader who is not at the end there,
 // and where the composer will be is the read-only explanation. Nothing shown
@@ -30,6 +31,8 @@ import {
 } from "../presentation/reading-place.ts";
 import { Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { BotFiles } from "../components/BotFiles.tsx";
+import { GatewayEvent } from "../components/GatewayEvent.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { SentFiles } from "../components/SentFiles.tsx";
 import { EyeIcon } from "../components/icons.tsx";
@@ -37,7 +40,9 @@ import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Button, Dot, Txt } from "../components/ui.tsx";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { canLoadFiles } from "../presentation/bot-files.ts";
 import { rowsOnScreen } from "../presentation/sent-files.ts";
+import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { chatRows, runningWords, type ChatRow } from "../transcript.ts";
 
 /** A row's words with any credential this host holds scrubbed out. */
@@ -49,6 +54,10 @@ function redactRow(row: ChatRow, redact: (text: string) => string): ChatRow {
       text: redact(row.text),
       files: row.files.map((file) => ({ ...file, fileName: redact(file.fileName) })),
     };
+  if (row.kind === "files")
+    return { ...row, files: row.files.map((file) => ({ ...file, name: redact(file.name) })) };
+  if (row.kind === "event" && row.eventText !== undefined)
+    return { ...row, text: redact(row.text), eventText: redact(row.eventText) };
   return { ...row, text: redact(row.text) };
 }
 
@@ -59,15 +68,23 @@ const NEAR_END = 96;
 const TASK_LINE = "task-line";
 const rowKey = (row: ChatRow) => `${row.kind}:${row.id}`;
 
+/** An event the reader opened, and whether they were following the end when they did. */
+type OpenedEvent = { key: string; toggleY: number | null; positioned: boolean; following: boolean };
+
 function RowView({
   row,
   taskKey = "",
   onScreen = false,
+  files,
+  onEventDisclosureChange,
 }: {
   row: ChatRow;
   taskKey?: string;
   /** The row has come on screen: its pictures are read. */
   onScreen?: boolean;
+  /** For a bot's files: where the history they come from was read, and whether this connection loads them. */
+  files?: { drawnOn: ShownStamp; canLoad: boolean } | undefined;
+  onEventDisclosureChange?: (key: string, open: boolean, toggleY: number | null) => void;
 }) {
   const { c } = useTheme();
   switch (row.kind) {
@@ -130,6 +147,15 @@ function RowView({
           <Markdown text={row.text} />
         </View>
       );
+    case "files":
+      return files ? (
+        <BotFiles
+          taskKey={taskKey}
+          files={row.files}
+          drawnOn={files.drawnOn}
+          canLoad={files.canLoad}
+        />
+      ) : null;
     case "action":
       return (
         <Txt
@@ -155,14 +181,13 @@ function RowView({
       );
     case "event":
       return (
-        <Txt
-          testID="event-line"
-          size={S["text-sm"]}
-          color="text-faint"
-          style={{ textAlign: "center" }}
-        >
-          {row.text}
-        </Txt>
+        <GatewayEvent
+          line={row.text}
+          text={row.eventText}
+          onDisclosureChange={(open, toggleY) =>
+            onEventDisclosureChange?.(rowKey(row), open, toggleY)
+          }
+        />
       );
     case "running":
       return (
@@ -339,15 +364,22 @@ export function Chat({
   /** The task has been read as of what it now shows. */
   onRead: (task: Task) => void;
 }) {
-  const { send, redact } = useRuntime();
+  const { send, redact, readOn } = useRuntime();
   const { c } = useTheme();
   const transcript = state.transcripts[task.key];
+  // A bot's files are read only from the gateway whose history drew them (`historyStamps`).
+  const files = transcript
+    ? { drawnOn: readOn(transcript.items), canLoad: canLoadFiles(state.connection.gatewayUrl) }
+    : undefined;
   const online = state.connection.status === "connected";
   const link = { connected: online, closed: state.connection.status === "disconnected" };
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   // A task opens at its start, its title in view; the reader follows the end
   // once they reach it, as section 18 has it.
   const following = useRef(false);
+  const openedEvent = useRef<OpenedEvent | null>(null);
+  // An event was closed: once the content shrinks, a reader left at the end follows it.
+  const closedEvent = useRef(false);
   const [atEnd, setAtEnd] = useState(false);
   const [contentHeight, setContentHeight] = useState(0);
   const [viewHeight, setViewHeight] = useState(0);
@@ -442,6 +474,44 @@ export function Chat({
     );
   };
 
+  const eventDisclosureChanged = (key: string, open: boolean, toggleY: number | null) => {
+    if (open) {
+      // Whether the end can still be followed waits for the opened height (`showOpenedEvent`).
+      openedEvent.current = { key, toggleY, positioned: false, following: following.current };
+      following.current = false;
+      returning.current = null;
+    } else {
+      if (openedEvent.current?.key === key) openedEvent.current = null;
+      closedEvent.current = true;
+    }
+  };
+
+  const showOpenedEvent = (opened: OpenedEvent) => {
+    if (openedEvent.current !== opened || opened.positioned) return;
+    opened.positioned = true;
+    const box = boxes.current.get(opened.key);
+    const { view, content } = extent.current;
+    if (!box || opened.toggleY === null || view <= PROTECTED_BAND) return;
+    const top = bodyTop.current + box.y + opened.toggleY;
+    const bottom = bodyTop.current + box.y + box.height;
+    // At the end, the button and attribution stay below the floating header.
+    const fits = content - view <= top - PROTECTED_BAND;
+    // Otherwise show as much as fits without moving the button behind the header.
+    const maxY = Math.min(content - view, top - PROTECTED_BAND);
+    const y =
+      opened.following && fits
+        ? Math.max(0, content - view)
+        : Math.max(0, Math.min(maxY, Math.max(scrollY.current, bottom - view)));
+    const end = content - (y + view) < NEAR_END;
+    if (fits && end) {
+      openedEvent.current = null;
+      following.current = true;
+    }
+    scroller.current?.scrollTo({ y, animated: false });
+    scrollY.current = y;
+    setAtEnd(end);
+  };
+
   let body: ReactNode;
   if (!online && !hasConversation) {
     // Nothing loaded to show; what the task was last seen doing is still said.
@@ -533,7 +603,13 @@ export function Chat({
               style={{ marginTop: changes ? 12 : 0 }}
               onLayout={(event) => measure(rowKey(row), event)}
             >
-              <RowView row={row} taskKey={task.key} onScreen={onScreen.has(rowKey(row))} />
+              <RowView
+                row={row}
+                taskKey={task.key}
+                onScreen={onScreen.has(rowKey(row))}
+                files={files}
+                onEventDisclosureChange={eventDisclosureChanged}
+              />
             </View>
           );
         })}
@@ -542,6 +618,7 @@ export function Chat({
   }
 
   const toEnd = () => {
+    openedEvent.current = null;
     following.current = true;
     returning.current = nextReturning(returning.current, { kind: "reader-scrolled" });
     scroller.current?.scrollToEnd({ animated: true });
@@ -569,13 +646,16 @@ export function Chat({
             if (layoutMeasurement.height === 0) return;
             const end =
               contentSize.height - (contentOffset.y + layoutMeasurement.height) < NEAR_END;
-            following.current = end;
+            // A scroll event from before expansion can still report the old end.
+            if (!end && openedEvent.current?.positioned) openedEvent.current = null;
+            following.current = end && openedEvent.current === null;
             setAtEnd(end);
             scrollY.current = contentOffset.y;
             place.current = keptPlace(returning.current, place.current, laidOut(), scrollY.current);
             look();
           }}
           onScrollBeginDrag={() => {
+            openedEvent.current = null;
             returning.current = nextReturning(returning.current, { kind: "reader-scrolled" });
           }}
           onLayout={({ nativeEvent }) => {
@@ -599,6 +679,16 @@ export function Chat({
           onContentSizeChange={(contentWidth, height) => {
             setContentHeight(height);
             extent.current = { ...extent.current, content: height, contentWidth };
+            // Closing can leave the reader at the end without a scroll event to say so.
+            if (
+              closedEvent.current &&
+              openedEvent.current === null &&
+              height - (scrollY.current + extent.current.view) < NEAR_END
+            ) {
+              following.current = true;
+              setAtEnd(true);
+            }
+            closedEvent.current = false;
             returning.current = nextReturning(returning.current, {
               kind: "content-laid-out",
               width: contentWidth,
@@ -607,8 +697,10 @@ export function Chat({
             else returnToPlace();
             // The rows moved without a scroll (a message grew): once they have
             // reported, read the place again from where the view is.
-            if (returning.current === null)
+            if (returning.current === null) {
+              const opened = openedEvent.current;
               requestAnimationFrame(() => {
+                if (opened !== null) showOpenedEvent(opened);
                 place.current = keptPlace(
                   returning.current,
                   place.current,
@@ -616,6 +708,7 @@ export function Chat({
                   scrollY.current,
                 );
               });
+            }
             settle();
           }}
         >

@@ -15,17 +15,20 @@ import {
   writeFileSync,
   type Dirent,
 } from "node:fs";
-import { request as httpRequest } from "node:http";
+import { request as httpRequest, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { createServer, Socket, type Server } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket, WebSocketServer } from "ws";
+import { INBOUND_MEDIA_ROUTE } from "@clawtrate/core";
 import { callGateway, openInstance, openOperator } from "../../../tools/dev-gateway/src/cli.ts";
 import { IOS_STREAM_HOLD_FILE, parseJsonOutput } from "../../../tools/dev-gateway/src/env.ts";
 import type { OperatorSession } from "../../../tools/dev-gateway/src/operator.ts";
 import { decodePng } from "../../../tools/brand/src/png.ts";
+import { clockTime } from "../../../packages/ui/src/format.ts";
+import { PICTURE_REASONS, SENT_PICTURE_LINES } from "../src/presentation/sent-files.ts";
 
 const run = promisify(execFile);
 const REPO = join(import.meta.dirname, "../../..");
@@ -62,7 +65,8 @@ export type Step = Record<string, unknown> | string;
  * Run Maestro commands on the checks' device as one flow. A flow is YAML, and
  * JSON is YAML, so each command is written as JSON. Every wait is for a
  * condition (`extendedWaitUntil`, Maestro's own retrying assertions), never a
- * fixed sleep.
+ * fixed sleep. Resolves with Maestro's output, which names each command that
+ * ran as "<description>... COMPLETED", a command's `label` as its description.
  */
 export async function steps(
   name: string,
@@ -73,7 +77,7 @@ export async function steps(
     /** The whole run's bound, past which the driver is stopped and the steps fail. */
     timeoutMs?: number;
   } = {},
-): Promise<void> {
+): Promise<string> {
   const dir = join(OUTPUT, name);
   mkdirSync(dir, { recursive: true });
   const file = join(dir, "flow.yaml");
@@ -87,7 +91,7 @@ export async function steps(
   // flow is run once more, with the runner installed afresh.
   for (let attempt = 1; ; attempt += 1) {
     try {
-      await run(
+      const { stdout } = await run(
         need("CLAWTRATE_IOS_MAESTRO"),
         [
           "--device",
@@ -105,7 +109,7 @@ export async function steps(
           killSignal: "SIGKILL",
         },
       );
-      return;
+      return stdout;
     } catch (error) {
       const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
       const output = `${stdout}${stderr}`;
@@ -130,6 +134,15 @@ export type Selector = { id?: string; text?: string; [key: string]: unknown };
 
 /** Regular expression for a literal text: Maestro matches text as a pattern. */
 export const lit = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/**
+ * The stamp of a message stored at `at` within the last day, as a pattern: "Today" or
+ * "Yesterday", then its exact time, with any space where the clock has one. Either day word is
+ * accepted, because a check can straddle the device's midnight (#640). The message is stored
+ * before midnight and looked at after it, and the app redraws its stamps only every 30 s, so near
+ * midnight it can show either word. `stampTime`'s own tests pin which word is right.
+ */
+export const stampPattern = (at: number) =>
+  `(?:Today|Yesterday) ${lit(clockTime(at))}`.replace(/\s/g, ".");
 
 export const see = (selector: Selector | string): Step => ({ assertVisible: selector });
 export const notSee = (selector: Selector | string): Step => ({ assertNotVisible: selector });
@@ -140,6 +153,53 @@ export const waitFor = (selector: Selector | string, ms = 60_000): Step => ({
 export const waitGone = (selector: Selector | string, ms = 60_000): Step => ({
   extendedWaitUntil: { notVisible: selector, timeout: ms },
 });
+/** The label of each tap a `tapUntilGone` makes, in order, as Maestro's output names it. */
+const tapLabels = new WeakMap<Step[], string[]>();
+
+/**
+ * Tap `target` until `gone` has gone, as a person taps again when a tap doesn't take: the tap,
+ * then a wait of up to `ms` for it to go, at most `tries` times, and only while it is still
+ * there. The last wait is the check's: still there then, the steps fail. Each tap is labelled
+ * "<label> (<n> of <tries>)", so `tapsTaken` can tell from Maestro's output which tap took.
+ */
+export function tapUntilGone(
+  target: Selector,
+  gone: Selector | string,
+  label: string,
+  { tries = 3, ms = 10_000 }: { tries?: number; ms?: number } = {},
+): Step[] {
+  const labels = Array.from({ length: tries }, (_, at) => `${label} (${at + 1} of ${tries})`);
+  const tapAt = (each: number): Step => ({ tapOn: { ...target, label: labels[each - 1] } });
+  const wait = (last: boolean): Step => ({
+    extendedWaitUntil: { notVisible: gone, timeout: ms, ...(last ? {} : { optional: true }) },
+  });
+  const commands: Step[] = [tapAt(1), wait(tries === 1)];
+  for (let each = 2; each <= tries; each += 1)
+    commands.push({
+      runFlow: { when: { visible: gone }, commands: [tapAt(each), wait(each === tries)] },
+    });
+  tapLabels.set(commands, labels);
+  return commands;
+}
+
+/** A line for the run's report, which CI shows as a notice or a warning even when it passes. */
+export type ReportLine = { message: string; type: "notice" | "warning" };
+
+/**
+ * Which of a `tapUntilGone`'s taps closed `what`, for the run's report, read from Maestro's
+ * output of steps that passed with them. Maestro names each tap that ran as "<label>...
+ * COMPLETED", and steps that passed ended on the last tap that ran. When the output doesn't tell,
+ * because it names no tap, or names one without the tap before it, a warning says so.
+ */
+export function tapsTaken(close: Step[], output: string, what: string): ReportLine {
+  const labels = tapLabels.get(close) ?? [];
+  const ran = labels.map((label) => output.includes(`${label}... COMPLETED`));
+  const taps = ran.includes(false) ? ran.indexOf(false) : ran.length;
+  if (taps === 0 || ran.slice(taps).includes(true))
+    return { message: `Maestro's output didn't say which tap closed ${what}`, type: "warning" };
+  const of = taps === 1 ? "" : ` of ${labels.length}`;
+  return { message: `${what} closed on tap ${taps}${of}`, type: "notice" };
+}
 /**
  * Swipe until the element is wholly on screen. Maestro looks before each swipe
  * and stops once `ms` has passed, so a long scroll needs time for every swipe
@@ -392,10 +452,67 @@ export function near(a: number[], b: number[], tolerance = 6): boolean {
   return a.every((value, i) => Math.abs(value - b[i]!) <= tolerance);
 }
 
-function simctl(...args: string[]) {
-  const result = spawnSync("xcrun", ["simctl", ...args], { encoding: "utf8" });
+/** How one `xcrun simctl` run ended. */
+export type SimctlResult = { status: number | null; stdout: string; stderr: string };
+
+// The device's unified log (`appLog`) can run past spawnSync's 1 MB default. With `timeoutMs`, a
+// run that takes longer is stopped and fails.
+const xcrunSimctl = (args: string[], timeoutMs?: number): SimctlResult =>
+  spawnSync("xcrun", ["simctl", ...args], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    ...(timeoutMs ? { timeout: timeoutMs, killSignal: "SIGKILL" as const } : {}),
+  });
+
+/** A run's output, or an error that names the command and holds what simctl said. */
+function simctlOutput(args: string[], result: SimctlResult): string {
   if (result.status !== 0) throw new Error(`simctl ${args.join(" ")}: ${result.stderr}`);
   return result.stdout;
+}
+
+function simctl(...args: string[]) {
+  return simctlOutput(args, xcrunSimctl(args));
+}
+
+const SIMCTL_READ_ATTEMPTS = 3;
+
+/**
+ * Whether simctl's diagnostic on stderr says CoreSimulator did not answer in
+ * time: ETIMEDOUT, `(domain=NSPOSIXErrorDomain, code=60)`. Every domain and
+ * code it names must be that one, so another error that mentions a timeout is
+ * not asked again. Only a diagnostic that names no domain or code at all falls
+ * back to the words "Operation timed out".
+ */
+function simctlTimedOut(stderr: string): boolean {
+  const rest = stderr.replace(/domain=NSPOSIXErrorDomain, code=60\b/g, "");
+  if (/\b(?:domain|code)=/.test(rest)) return false;
+  return rest !== stderr || rest.includes("Operation timed out");
+}
+
+/**
+ * A simctl command that only reads, such as `pbpaste`. On a loaded machine
+ * CoreSimulator can time out before it answers (#1039), which is no result of
+ * the app's, so the read is asked again: three times at most, a second apart,
+ * and then it fails with the last error. Any other error fails at once. Never
+ * use it for a command that changes the device: one that timed out may still
+ * have taken effect.
+ */
+export function simctlRead(
+  args: string[],
+  run: (args: string[]) => SimctlResult = xcrunSimctl,
+  pause: (ms: number) => void = sleepSync,
+): string {
+  for (let attempt = 1; ; attempt += 1) {
+    const result = run(args);
+    if (result.status === 0 || attempt === SIMCTL_READ_ATTEMPTS || !simctlTimedOut(result.stderr))
+      return simctlOutput(args, result);
+    pause(1_000);
+  }
+}
+
+/** Block for `ms`, as the synchronous simctl runs around it do. */
+function sleepSync(ms: number) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
 /**
@@ -452,7 +569,9 @@ export function openSystemSettings() {
 
 /** Whether an app runs on the device now, from the system's own list of the apps it launched. */
 export function running(bundleId: string): boolean {
-  return simctl("spawn", env.device, "launchctl", "list").includes(`UIKitApplication:${bundleId}`);
+  return simctlRead(["spawn", env.device, "launchctl", "list"]).includes(
+    `UIKitApplication:${bundleId}`,
+  );
 }
 
 /** Delete the app and install it again: iOS removes its data with it, not its Keychain items. */
@@ -464,7 +583,7 @@ export function reinstall() {
 
 /** What the device's pasteboard holds. */
 export function pasteboard(): string {
-  return simctl("pbpaste", env.device);
+  return simctlRead(["pbpaste", env.device]);
 }
 
 /** The system's text size, as Settings, Accessibility, Larger Text sets it. */
@@ -507,7 +626,7 @@ export function infoPlist(key: string): string {
  * once one newer than `after` exists. iOS writes it as the app leaves the front.
  */
 export async function switcherSnapshot(after: number) {
-  const container = simctl("get_app_container", env.device, env.bundle, "data").trim();
+  const container = simctlRead(["get_app_container", env.device, env.bundle, "data"]).trim();
   const root = join(container, "Library/SplashBoard/Snapshots");
   const newest = () => {
     const found: Array<{ path: string; time: number }> = [];
@@ -670,6 +789,77 @@ export async function until<T>(
   }
 }
 
+/**
+ * One connection through the proxy: its request line, whether it opened a WebSocket, whether the
+ * gateway answered its `connect` with hello, whether it has closed, and when it opened and closed.
+ */
+export type ProxiedConnection = {
+  line: string;
+  upgrade: boolean;
+  hello: boolean;
+  closed: boolean;
+  openedAt: number;
+  closedAt: number | null;
+};
+
+// The gateway sends hello as one text frame, `{"type":"res",...,"payload":{"type":"hello-ok",...}}`,
+// with compression off (`perMessageDeflate: false`), and a server's frames are not masked.
+const HELLO = Buffer.from('"type":"hello-ok"', "latin1");
+
+/**
+ * Whether the gateway's side of a connection has sent hello yet, fed each chunk in order. A frame
+ * can split across chunks, so the end of each chunk is kept, no longer than the marker, and searched
+ * with the next.
+ */
+export function helloWatcher(): (chunk: Buffer) => boolean {
+  let tail = Buffer.alloc(0);
+  let seen = false;
+  return (chunk) => {
+    if (seen) return true;
+    const joined = Buffer.concat([tail, chunk]);
+    seen = joined.includes(HELLO);
+    tail = joined.subarray(Math.max(0, joined.length - (HELLO.length - 1)));
+    return seen;
+  };
+}
+
+/**
+ * The most connects Reconnect may abandon before the one that settles. #678's run on a slow hosted
+ * runner abandoned two, and three leaves room for a slower one. More is a retry storm.
+ */
+const MAX_ABANDONED = 3;
+
+/**
+ * Whether the WebSockets opened since Reconnect was tapped are one connection that stayed up (#611).
+ * It passes up to three connections that closed without hello, then one that got hello and is
+ * still open. A connect that never got hello was abandoned, not dropped: on a slow hosted runner
+ * the app can give up on several connects the gateway hasn't answered and open another each time
+ * (#611, #1032). Neither of the check's waits bounds how many: Maestro's 180 s wait for the
+ * connected dot only limits how long they can go on, and the list is read after a separate wait of
+ * up to 120 s for the status strip to go. So the cap does, and a fourth abandoned connect fails.
+ * One that got hello and then closed has dropped, and two that each got hello are a drop and a
+ * reconnect: both fail, as do a last connection without hello or no longer open, one without
+ * hello that is still open, and none.
+ */
+export function reconnectedOnce(since: readonly ProxiedConnection[]): boolean {
+  const last = since.at(-1);
+  if (!last?.hello || last.closed) return false;
+  const abandoned = since.slice(0, -1);
+  return abandoned.length <= MAX_ABANDONED && abandoned.every((each) => !each.hello && each.closed);
+}
+
+/** One line per connection, with times in ms from `from`. */
+export function describeConnections(since: readonly ProxiedConnection[], from: number): string {
+  if (since.length === 0) return "no WebSocket opened";
+  return since
+    .map((each, index) => {
+      const state = each.closed ? `closed at +${each.closedAt! - from} ms` : "open";
+      const hello = each.hello ? "hello" : "no hello";
+      return `${index + 1}. ${each.line}: ${hello}, opened at +${each.openedAt - from} ms, ${state}`;
+    })
+    .join("\n");
+}
+
 /** A loopback TCP proxy to the gateway, which a check cuts (every socket closed, nothing listening) and restores. */
 export class Proxy {
   private server: Server | null = null;
@@ -677,8 +867,8 @@ export class Proxy {
   port = 0;
   /** Every connection the app opened through the proxy, since it started. */
   connections = 0;
-  /** What each of those connections asked first: its request line, and whether it opened a WebSocket. */
-  readonly requests: Array<{ line: string; upgrade: boolean }> = [];
+  /** Each of those connections, once its request header is in. */
+  readonly requests: ProxiedConnection[] = [];
   private readonly target: number;
   constructor(target: number) {
     this.target = target;
@@ -692,6 +882,14 @@ export class Proxy {
   private listen(port: number) {
     const server = createServer((client) => {
       this.connections += 1;
+      const record: ProxiedConnection = {
+        line: "",
+        upgrade: false,
+        hello: false,
+        closed: false,
+        openedAt: Date.now(),
+        closedAt: null,
+      };
       // Classified once its whole header is in, which may take more than one chunk.
       let head = "";
       const classify = (chunk: Buffer) => {
@@ -700,13 +898,23 @@ export class Proxy {
         if (end < 0 && head.length < 16_384) return;
         client.off("data", classify);
         const header = end < 0 ? head : head.slice(0, end + 2);
-        this.requests.push({
-          line: header.split("\r\n", 1)[0]!,
-          upgrade: /\r\nupgrade:[ \t]*websocket\r\n/i.test(header),
-        });
+        record.line = header.split("\r\n", 1)[0]!;
+        record.upgrade = /\r\nupgrade:[ \t]*websocket\r\n/i.test(header);
+        this.requests.push(record);
       };
       client.on("data", classify);
+      client.on("close", () => {
+        record.closed = true;
+        record.closedAt = Date.now();
+      });
       const upstream = new Socket();
+      const watch = helloWatcher();
+      const hello = (chunk: Buffer) => {
+        if (!watch(chunk)) return;
+        record.hello = true;
+        upstream.off("data", hello);
+      };
+      upstream.on("data", hello);
       upstream.connect(this.target, "127.0.0.1");
       for (const socket of [client, upstream]) {
         this.sockets.add(socket);
@@ -753,7 +961,170 @@ export type FrontRequest = {
   /** How many Authorization fields it carried, before Node keeps only the first. */
   authorizations: number;
   cookie: string | undefined;
+  /** When it came, in milliseconds since the front opened. */
+  at: number;
+  /** The status the front answered with, once it answered. */
+  status?: number;
+  /** Milliseconds from its arrival until its answer was sent whole or its connection closed. */
+  ms?: number;
+  /** Whether its answer was sent whole, or its connection closed before that. */
+  ended?: "sent" | "closed";
 };
+
+/**
+ * Keep in `request` the status `res` answered with, and when and how the answer ended: sent
+ * whole, or cut off by a closed connection, including one closed before any answer.
+ */
+export function trackAnswer(request: FrontRequest, res: ServerResponse, opened: number): void {
+  res.once("finish", () => {
+    request.status = res.statusCode;
+    request.ended = "sent";
+    request.ms = Date.now() - opened - request.at;
+  });
+  res.once("close", () => {
+    if (request.ended) return;
+    if (res.headersSent) request.status = res.statusCode;
+    request.ended = "closed";
+    request.ms = Date.now() - opened - request.at;
+  });
+}
+
+/** The methods the front's log names; any other is `other`. */
+const FRONT_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
+/** F-557's own pictures, the only ones the front's log names. */
+const FRONT_PICTURES = ["shot", "moved"] as const;
+
+/**
+ * A request's route by a fixed name: the media route's `ticket` or `media` (its bytes) read, or
+ * `elsewhere`, with ` for <picture>` when it read one of F-557's own.
+ */
+function frontRoute(target: string): string {
+  let url: URL;
+  try {
+    url = new URL(target, "https://front");
+  } catch {
+    return "elsewhere";
+  }
+  if (url.pathname !== INBOUND_MEDIA_ROUTE) return "elsewhere";
+  const source = url.searchParams.get("source") ?? "";
+  const picture = FRONT_PICTURES.find((name) => source.startsWith(`media://inbound/${name}---`));
+  return `${url.searchParams.get("meta") === "1" ? "ticket" : "media"}${picture ? ` for ${picture}` : ""}`;
+}
+
+/**
+ * The front's requests, one line each, for a failure's message: when each came, its method, its
+ * route by a fixed name and the F-557 picture it read (`frontRoute`), and its answer's status and
+ * time. No path or query is ever printed: they are public in CI, a query holds the ticket, and
+ * Clawtrate's outgoing media path holds a task's session key.
+ */
+export function describeFrontRequests(requests: readonly FrontRequest[]): string {
+  if (requests.length === 0) return "(no requests)";
+  return requests
+    .map((request) => {
+      const method = FRONT_METHODS.has(request.method) ? request.method : "other";
+      const answer =
+        request.ended === "sent"
+          ? `${request.status} in ${request.ms} ms`
+          : request.ended === "closed"
+            ? `${request.status === undefined ? "no answer" : `${request.status}, cut off`}: closed after ${request.ms} ms`
+            : "no answer yet";
+      return `+${(request.at / 1000).toFixed(1)} s ${method} ${frontRoute(request.url)} -> ${answer}`;
+    })
+    .join("\n");
+}
+
+/** A line of the app's log that ends with exactly `pictureLogLine`'s record, which it captures. */
+const PICTURE_LINE = new RegExp(
+  `(?:^|\\s)(\\[picture\\] reason=(?:${PICTURE_REASONS.join("|")})(?: status=[1-5]\\d\\d)?)$`,
+);
+
+/**
+ * The app's reasons a picture didn't load, from its log: each line that ends with exactly the
+ * app's record (`[picture] reason=<one of PICTURE_REASONS>`, and ` status=<three digits>`), and
+ * only that record. Any other line holding `[picture]` is dropped, whatever else it says.
+ */
+export function pictureReasons(log: string): string[] {
+  return log.split(/\r?\n/).flatMap((line) => {
+    const record = PICTURE_LINE.exec(line)?.[1];
+    return record ? [record] : [];
+  });
+}
+
+/** A read for a failure's message, given `ms`: what it gave, or that it threw or ran past `ms`. */
+async function within<T>(
+  read: () => T | Promise<T>,
+  ms: number,
+): Promise<{ ok: true; value: T } | { ok: false; why: "threw" | "timed out" }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<{ ok: false; why: "timed out" }>((resolve) => {
+    timer = setTimeout(() => resolve({ ok: false, why: "timed out" }), ms);
+  });
+  try {
+    return await Promise.race([
+      Promise.resolve()
+        .then(read)
+        .then((value) => ({ ok: true as const, value })),
+      late,
+    ]);
+  } catch {
+    return { ok: false, why: "threw" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** What F-557's check reads to explain a failure at the protected address. */
+export type PictureFailureReads = {
+  /** Maestro's view of the screen, as text. */
+  screen: () => Promise<string>;
+  /** The front's requests, described (`describeFrontRequests`). */
+  front: () => string;
+  /** The app's log since the steps began. */
+  log: () => string | Promise<string>;
+};
+
+/**
+ * What F-557's check throws when its steps at the protected address failed with `error`,
+ * Maestro's failure. When the screen says the picture didn't load, the front's requests and the
+ * app's reasons are printed and added to `error`'s message, with `error` as the cause. When the
+ * screen can't be read, they are printed and `error` is thrown as it was, as it is when the screen
+ * shows another failure. Each read is given `ms`: one that throws or runs past it is noted in a
+ * fixed line, and anything else that fails here leaves `error` as it was.
+ */
+export async function pictureFailure(
+  error: unknown,
+  reads: PictureFailureReads,
+  ms = 60_000,
+): Promise<unknown> {
+  try {
+    const screen = await within(reads.screen, ms);
+    if (screen.ok && !screen.value.includes(SENT_PICTURE_LINES.failed)) return error;
+    const front = await within(reads.front, ms);
+    const log = await within(reads.log, ms);
+    const reasons = log.ok ? pictureReasons(log.value) : [];
+    const why = [
+      "The protected front's requests:",
+      front.ok ? front.value : `(they couldn't be described: it ${front.why})`,
+      "The app's reason:",
+      ...(!log.ok
+        ? [`(the app's log couldn't be read: it ${log.why})`]
+        : reasons.length > 0
+          ? reasons
+          : ["(none in the app's log)"]),
+    ].join("\n");
+    if (!screen.ok) {
+      console.log(`F-557: the screen couldn't be read (it ${screen.why}).\n${why}`);
+      return error;
+    }
+    console.log(`F-557: the picture didn't load.\n${why}`);
+    return new Error(`${error instanceof Error ? error.message : String(error)}\n${why}`, {
+      cause: error,
+    });
+  } catch {
+    console.log("F-557: what explains the failure couldn't be gathered; Maestro's failure stands.");
+    return error;
+  }
+}
 
 /** This Mac's own address on its network, never loopback: en0's, or the first there is. */
 function ownAddress(): string {
@@ -836,10 +1207,11 @@ export async function protectedFront(
 
   const requests: FrontRequest[] = [];
   const sockets = new Set<Socket>();
+  const opened = Date.now();
   const server = createHttpsServer(
     { key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) },
     (req, res) => {
-      requests.push({
+      const request: FrontRequest = {
         method: req.method ?? "",
         url: req.url ?? "",
         authorization: req.headers.authorization,
@@ -847,7 +1219,10 @@ export async function protectedFront(
           (field, i) => i % 2 === 0 && field.toLowerCase() === "authorization",
         ).length,
         cookie: req.headers.cookie,
-      });
+        at: Date.now() - opened,
+      };
+      requests.push(request);
+      trackAnswer(request, res, opened);
       const own = answer(new URL(req.url ?? "/", `https://${address}`));
       if (own) return void res.writeHead(own.status, own.headers).end();
       const upstream = httpRequest(
@@ -1114,14 +1489,17 @@ export async function relay(
   };
 }
 
-/** Maestro's whole view of the screen as text: every label and value the app exposes. */
-export async function screenText(): Promise<string> {
-  return hierarchy();
+/**
+ * Maestro's whole view of the screen as text: every label and value the app exposes. With
+ * `timeoutMs`, a read that takes longer is stopped and fails.
+ */
+export async function screenText(timeoutMs?: number): Promise<string> {
+  return hierarchy(timeoutMs);
 }
 
 /** How many of the app's own data files hold each needle, as UTF-8 or UTF-16. */
 export function containerHits(needles: string[]): number[] {
-  const root = simctl("get_app_container", env.device, env.bundle, "data").trim();
+  const root = simctlRead(["get_app_container", env.device, env.bundle, "data"]).trim();
   const hits = needles.map(() => 0);
   const visit = (dir: string) => {
     let entries: Dirent[];
@@ -1146,27 +1524,55 @@ export function containerHits(needles: string[]): number[] {
   return hits;
 }
 
-/** The app's own log lines since a time, from the device's unified log. */
-export function appLog(sinceSeconds: number): string {
-  const result = spawnSync(
-    "xcrun",
+/** The folders the app's share step holds in its cache now (`src/host/share.ts`), by name. */
+export function sharedFolders(): string[] {
+  const data = simctlRead(["get_app_container", env.device, env.bundle, "data"]).trim();
+  try {
+    return readdirSync(join(data, "Library", "Caches", "clawtrate-share"));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The app's own log lines from the last `sinceSeconds`, from the device's
+ * unified log. The start is fixed once, as a date `log show` takes, so a read
+ * that is asked again still begins where the first one did. With `timeoutMs`,
+ * the read has that long in all: each attempt is given what is left of it and
+ * stopped once it runs past that, and no attempt starts once it is spent.
+ */
+export function appLog(
+  sinceSeconds: number,
+  timeoutMs?: number,
+  run: (args: string[], timeoutMs?: number) => SimctlResult = xcrunSimctl,
+  pause?: (ms: number) => void,
+  now: () => number = Date.now,
+): string {
+  // UTC to the whole second, rounded down so the window holds all it was asked for.
+  const from = new Date(now() - sinceSeconds * 1000).toISOString();
+  const start = `${from.slice(0, 10)} ${from.slice(11, 19)}+0000`;
+  const deadline = timeoutMs === undefined ? undefined : now() + timeoutMs;
+  return simctlRead(
     [
-      "simctl",
       "spawn",
       env.device,
       "log",
       "show",
-      "--last",
-      `${sinceSeconds}s`,
+      "--start",
+      start,
       "--style",
       "compact",
       "--predicate",
       'process == "Clawtrate"',
     ],
-    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+    (args) => {
+      if (deadline === undefined) return run(args);
+      const left = deadline - now();
+      if (left <= 0) throw new Error(`simctl ${args.join(" ")}: ran out of its ${timeoutMs} ms`);
+      return run(args, left);
+    },
+    pause,
   );
-  if (result.status !== 0) throw new Error(`log show: ${result.stderr}`);
-  return result.stdout;
 }
 
 /** One of the device's built-in displays, as CoreDevice reports it, in points. */
