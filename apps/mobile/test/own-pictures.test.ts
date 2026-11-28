@@ -476,6 +476,58 @@ describe("F-557: your picture in the iPhone chat", () => {
     );
     expect(PICTURE_REASONS.every((reason) => /^[a-z]+(-[a-z]+)*$/.test(reason))).toBe(true);
   });
+
+  it("F-557: the app's log gives a status only when core read one from the gateway's answer, never from words that read like one", async () => {
+    const connection = {
+      ...initialState.connection,
+      status: "connected" as const,
+      gatewayId: "gateway-1",
+    };
+    const source = { getState: () => ({ connection }), subscribe: () => () => {} };
+    const drawnOn = shownStamp(connection);
+    const picture = { key: KEY, messageKey: "m1:user", index: 0 };
+    // Core's own words for a gateway's answer, with no request made: no status was answered.
+    const LIKE_AN_ANSWER = "The gateway answered 503 for this picture.";
+    const sends = [
+      // A local exception, and core's failure carrying the words alone.
+      (async () => {
+        throw new Error(LIKE_AN_ANSWER);
+      }) as Parameters<typeof loadSentPicture>[0],
+      (async () => ({ status: "failed", message: LIKE_AN_ANSWER })) as Parameters<
+        typeof loadSentPicture
+      >[0],
+      // The status core read from the answer, whatever the words say.
+      (async () => ({
+        status: "failed",
+        message: "The gateway sent no picture.",
+        answered: 502,
+      })) as Parameters<typeof loadSentPicture>[0],
+      // Answers whose status isn't three digits from 100 to 599: answered, with no status the log
+      // can hold.
+      (async () => ({
+        status: "failed",
+        message: "The gateway answered 600 for this picture.",
+        answered: 600,
+      })) as Parameters<typeof loadSentPicture>[0],
+      (async () => ({
+        status: "failed",
+        message: "The gateway answered 99 for this picture.",
+        answered: 99,
+      })) as Parameters<typeof loadSentPicture>[0],
+    ];
+    const lines: string[] = [];
+    for (const send of sends) {
+      const shown = await loadSentPicture(send, source, drawnOn, picture);
+      lines.push(pictureLogLine(shown as Extract<SentPictureShown, { status: "failed" }>));
+    }
+    expect(lines).toEqual([
+      "[picture] reason=threw",
+      "[picture] reason=other",
+      "[picture] reason=gateway-answered status=502",
+      "[picture] reason=gateway-answered",
+      "[picture] reason=gateway-answered",
+    ]);
+  });
 });
 
 describe("F-557: what the iPhone chat shows for the files you sent", () => {
