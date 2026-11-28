@@ -438,6 +438,7 @@ function linked(state: LinkedRun["state"], now: number): Record<string, LinkedRu
       sessionKey: MARLOW_KEY,
       state,
       outcomeKnown: true,
+      hasAnswer: state === "completed",
       startedAt: now - 2 * MINUTE,
       endedAt: state === "running" || state === "waiting" ? null : now - 30_000,
     },

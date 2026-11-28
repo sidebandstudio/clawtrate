@@ -12,6 +12,7 @@ import {
   jobProblems,
   startsOnItsOwn,
   unlisted,
+  versionProblems,
 } from "../apps/mobile/simulator/jobs.ts";
 import { listVitest } from "./parity.ts";
 
@@ -23,11 +24,15 @@ const LISTING = 240_000;
 const selected = (pattern: string, titles: readonly string[]) =>
   titles.filter((title) => new RegExp(pattern).test(`${SUITE} > ${title}`));
 
+/** The Simulator checks' titles, listed once for the tests that need them. */
+let listing: ReturnType<typeof listVitest> | undefined;
+const listChecks = () => (listing ??= listVitest(ROOT, join(ROOT, "apps/mobile/simulator")));
+
 describe("the iOS job lists", () => {
   it(
     "name each Simulator check at most once and nothing else, and the jobs run each check once",
     async () => {
-      const checks = await listVitest(ROOT, join(ROOT, "apps/mobile/simulator"));
+      const checks = await listChecks();
       expect(checks.every((path) => path.length === 2 && path[0] === SUITE)).toBe(true);
       const titles = checks.map((path) => path[1]!);
       expect(titles.length).toBeGreaterThan(10);
@@ -100,5 +105,48 @@ describe("the iOS job lists", () => {
     expect(jobProblems(titles, [["A:", "B:"]], [], { "A:": "B:" })).toEqual([
       `"A:" starts where "B:" leaves the app: keep them in one job`,
     ]);
+  });
+});
+
+describe("the list of checks whose behaviour depends on the OpenClaw version", () => {
+  it(
+    "names each one by exactly one check that a job's list names, and a row with no check by none",
+    async () => {
+      const titles = (await listChecks()).map((path) => path[1]!);
+      expect(versionProblems(titles)).toEqual([]);
+      expect(jobProblems(titles)).toEqual([]);
+    },
+    LISTING,
+  );
+
+  it("finds an unknown entry, one that starts several checks or none in a list, a duplicate, and a row that has a check", () => {
+    const titles = ["F-1 F-2: one", "F-3: two", "on iPhone, x", "on iPhone, y", "F-4: unlisted"];
+    const jobs = [
+      ["F-1 F-2:", "F-3:"],
+      ["on iPhone, x", "on iPhone, y"],
+    ];
+    const entry = (check: string) => ({ check, versions: "2026.11.10", why: "test" });
+    const row = (id: string) => ({ check: null, row: id, versions: "2026.11.10", why: "test" });
+    expect(versionProblems(titles, [entry("F-1 F-2:"), entry("F-3:"), row("F-5")], jobs)).toEqual(
+      [],
+    );
+    expect(versionProblems(titles, [entry("Gone:")], jobs)).toEqual([
+      `VERSION_SENSITIVE names "Gone:", which starts no check`,
+    ]);
+    expect(versionProblems(titles, [entry("on iPhone")], jobs)).toEqual([
+      `VERSION_SENSITIVE names "on iPhone", which starts 2 checks`,
+    ]);
+    expect(versionProblems(titles, [entry("F-3:"), entry("F-3: tw")], jobs)).toEqual([
+      `VERSION_SENSITIVE names "F-3: tw" twice`,
+    ]);
+    expect(versionProblems(titles, [entry("F-4:")], jobs)).toEqual([
+      `VERSION_SENSITIVE names "F-4:", which no job's list names`,
+    ]);
+    // A row inside a title's ids has a check; one that only starts the same way doesn't.
+    expect(versionProblems(titles, [row("F-2"), row("F-5"), row("F-5")], jobs)).toEqual([
+      `VERSION_SENSITIVE says F-2 has no check, but "F-1 F-2: one…" is one: name it`,
+      "VERSION_SENSITIVE names F-5 twice",
+    ]);
+    expect(versionProblems(["F-10: ten"], [row("F-1")], [["F-10:"]])).toEqual([]);
   });
 });

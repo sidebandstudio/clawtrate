@@ -56,6 +56,7 @@ import {
   type KeyProvider,
   type LockCheck,
   type LockEvidence,
+  MAX_PUT_BACK_MODEL_CHARS,
   type SignInMethod,
   type SignInResult,
   type SignInState,
@@ -482,6 +483,7 @@ export const RUN: Bound = flagged<Run>()({
   quietEnd: ENUM,
   quietError: runError,
   unansweredInHistory: FLAG,
+  answeredInHistory: FLAG,
   anchorKeyed: FLAG,
   preambles: list(MAX_PREAMBLES_PER_RUN, preamble),
   reasoningAnchor: ID,
@@ -522,6 +524,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   replyToId: ID,
   steer: ENUM,
   unmarked: FLAG,
+  gatewayId: ID,
 });
 const questionOption = object<QuestionOption>()({
   index: NUMBER,
@@ -744,6 +747,7 @@ const linkedRun = object<LinkedRun>()({
   sessionKey: ID,
   state: ENUM,
   outcomeKnown: FLAG,
+  hasAnswer: FLAG,
   startedAt: NUMBER,
   endedAt: NUMBER,
 });
@@ -1046,6 +1050,7 @@ export const CREATION: Bound = object<TaskCreation>()({
   error: text(MAX_ERROR_JSON_CHARS),
   key: ID,
   gatewayBootId: NAME,
+  gatewayId: ID,
 });
 const retentionAlarm = object<ClawtrateState["retention"]>()({
   estimated: NUMBER,
@@ -1323,6 +1328,11 @@ const signInResult = object<SignInResult>()({
   keptBy: ID,
   readFailed: FLAG,
   locks: list(MAX_LOCK_CHECKS, lockCheck),
+  modelChange: object<NonNullable<SignInResult["modelChange"]>>()({
+    before: id(MAX_PUT_BACK_MODEL_CHARS),
+    after: id(MAX_PUT_BACK_MODEL_CHARS),
+  }),
+  model: ID,
 });
 const signIn = object<SignInState>()({
   id: ID,
@@ -1342,6 +1352,7 @@ const signIn = object<SignInState>()({
   byKey: FLAG,
   known: list(MAX_ACCOUNTS, ID),
   cancelUnknown: FLAG,
+  unsure: FLAG,
 });
 const botCreation = object<BotCreationState>()({
   name: NAME,

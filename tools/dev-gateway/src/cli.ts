@@ -165,8 +165,8 @@ import {
   SEED_SCOPES,
   offeredInAnswer,
   seedExampleExplained,
+  seedExamples,
   settleTasks,
-  verifyExample,
   type OfferedTools,
 } from "./examples.ts";
 import { OFFERED_TOOLS_PATH } from "./fake-provider.ts";
@@ -3146,17 +3146,11 @@ async function seedScenarioExamples(
     return offeredInAnswer(answer.status, await answer.json(), session);
   };
   try {
-    for (const example of SCENARIO_EXAMPLES) {
-      const key = sessionKeyFor(example.botId, example.slug);
-      const bot = SEED_BOTS.find((b) => b.id === example.botId)?.name ?? example.botId;
-      if (keys.get(example.botId)?.has(key)) {
-        await verifyExample(op, example);
-        console.log(`  ${bot}: ${example.label} (already seeded, verified)`);
-        continue;
-      }
-      console.log(`  ${bot}: ${example.label}`);
-      await seedExampleExplained(op, example, console.log, offeredTools);
-    }
+    await seedExamples(op, SCENARIO_EXAMPLES, {
+      seeded: (example, key) => keys.get(example.botId)?.has(key) === true,
+      seed: (example) => seedExampleExplained(op, example, console.log, offeredTools),
+      log: console.log,
+    });
     // The gateway runs turns of its own in a bot's main task, after the seed's (#576), in the
     // main tasks NOTICED_MAIN_TASKS names (#1066).
     console.log(

@@ -58,6 +58,7 @@ import {
   activate,
   appLog,
   backInFront,
+  backWhereItWas,
   closeWithin,
   containerHits,
   deadPort,
@@ -74,6 +75,7 @@ import {
   inject,
   launch,
   layout,
+  leaving,
   lit,
   measuredWindows,
   moves,
@@ -120,6 +122,7 @@ import {
   type Step,
 } from "./harness.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
+import { instanceReads, ranOn } from "./openclaw-version.ts";
 
 type SessionRow = {
   key: string;
@@ -210,6 +213,15 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * licenses step's five swipes, these scrolls get 180 s instead of `scrollTo`'s 30 s.
  */
 const LARGEST_TEXT_SCROLL_MS = 180_000;
+/**
+ * How long a scroll in the Settings sheet may take. The sheet is a little taller than the screen,
+ * so each of its rows is a swipe or two away. Maestro looks before each swipe and not after the
+ * last, so one swipe takes two looks, and on a hosted runner each look, swipe and settle takes
+ * about 16 s (#1050). `scrollTo`'s 30 s left no room for a slow look: F-519 ran out with the row
+ * already in view (#774). 120 s fits two swipes, three looks, at 40 s a cycle, about ten times the
+ * local pace. A scroll stops once its row is in view, so a passing check takes no longer.
+ */
+const SETTINGS_SCROLL_MS = 120_000;
 
 function expectSwitcherCover({
   data,
@@ -279,6 +291,8 @@ let five: Awaited<ReturnType<typeof protocolFiveGateway>>;
 let echo: Awaited<ReturnType<typeof echoingGateway>>;
 let deviceId = "";
 let started = 0;
+/** Which OpenClaw this job runs on, read once from the gateway and said once (#1115). */
+let openclawRun: Promise<ReportLine> | null = null;
 /** The check's own reading task, and when its first message was stored. */
 let reading: { key: string; title: string };
 let firstNoteAt = 0;
@@ -332,6 +346,8 @@ const SAFARI = "com.apple.mobilesafari";
 
 beforeAll(async () => {
   started = Date.now();
+  // Read while the rest is set up; it never throws.
+  openclawRun = ranOn(instanceReads());
   proxy = new Proxy(Number(new URL(env.gateway).port));
   gateway = await proxy.start();
   five = await protocolFiveGateway();
@@ -363,7 +379,14 @@ afterAll(async () => {
 });
 
 // A run without the pairing check (one of CI's jobs, jobs.ts) pairs first, as that check does.
-beforeEach(async ({ task }) => {
+beforeEach(async ({ task, annotate }) => {
+  // The job's first check says which OpenClaw the job ran on: a notice on CI, a line in the log.
+  if (openclawRun) {
+    const line = await openclawRun;
+    openclawRun = null;
+    console.log(line.message);
+    await annotate(line.message, line.type);
+  }
   if (!deviceId && !startsOnItsOwn(task.name)) await pairedSession();
 }, 15 * 60_000);
 // A check that set the app up itself leaves it on another gateway, with a new identity: the next
@@ -651,13 +674,13 @@ describe("the iOS app", () => {
     annotate,
   }) => {
     // The app switcher's picture of the app is the cover: the background and the mark.
-    const left = Date.now();
+    const left = leaving();
     await steps("to-home-screen", [{ pressKey: "home" }]);
-    expectSwitcherCover(await switcherSnapshot(left));
+    expectSwitcherCover(await switcherSnapshot(left.since));
     activate();
     // When Home doesn't show, the device is asked why, and a running app is launched once more.
     await backInFront((name) => steps(name, [waitFor({ id: "home" }, 30_000)]), {
-      since: left,
+      ...left,
       annotate,
     });
   });
@@ -1018,6 +1041,8 @@ describe("the iOS app", () => {
     // Nothing so far, touch and hold included, has opened a link or reached the listener.
     expect(browserRequests).toBe(0);
     expect(running(SAFARI)).toBe(false);
+    // The app's process as it leaves, to tell once it is back whether iOS ended it (#1109).
+    const leftForNotes = leaving();
     // A link whose text is another address opens at once in the system browser: the system
     // starts Safari, which was not running before, and the listener gets its GET. The system
     // says so; the driver is not asked about a screen while Safari starts.
@@ -1030,8 +1055,13 @@ describe("the iOS app", () => {
     );
     expect(hidden).toEqual({ hasAuthorization: false, hasCookie: false });
     activate();
-    await steps("back-for-plain", [waitFor({ id: "transcript" }, 30_000), see(browserText)]);
+    await backWhereItWas(
+      "back-for-plain",
+      (name) => steps(name, [waitFor({ id: "transcript" }, 30_000), see(browserText)]),
+      leftForNotes,
+    );
     // An address written as itself opens at once the same way.
+    const leftForCheck = leaving();
     await steps("open-link", [await transcriptLinkTap(new RegExp(`^${browserText}$`))]);
     const request = await until(
       "Safari's loopback GET",
@@ -1041,15 +1071,20 @@ describe("the iOS app", () => {
     expect(request).toEqual({ hasAuthorization: false, hasCookie: false });
     // Back from the browser, the app is where it was.
     activate();
-    await steps("back-from-browser", [
-      waitFor({ id: "transcript" }, 30_000),
-      // Where it was: at the end of the task, the link it opened in view.
-      see(browserText),
-      tap({ id: "back" }),
-      waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
-      tap({ id: "back" }),
-      waitFor({ id: "home" }, 20_000),
-    ]);
+    await backWhereItWas(
+      "back-from-browser",
+      (name) =>
+        steps(name, [
+          waitFor({ id: "transcript" }, 30_000),
+          // Where it was: at the end of the task, the link it opened in view.
+          see(browserText),
+          tap({ id: "back" }),
+          waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
+          tap({ id: "back" }),
+          waitFor({ id: "home" }, 20_000),
+        ]),
+      leftForCheck,
+    );
     expect(appLog(Math.ceil((Date.now() - started) / 1000) + 30)).not.toContain(env.token);
   });
 
@@ -1388,7 +1423,7 @@ describe("the iOS app", () => {
     const settings = (on: boolean, to?: boolean): Step[] => [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }, 20_000),
-      scrollTo({ id: "licenses-open" }, "DOWN"),
+      scrollTo({ id: "licenses-open" }, "DOWN", SETTINGS_SCROLL_MS),
       see({ id: "settings-conversation", text: lit(SETTINGS_WORDS.conversation) }),
       see({ id: "channel-chats", text: lit(SETTINGS_WORDS.channelChats), checked: on }),
       see({ id: "channel-chats-note", text: `${lit("Off by default.")} .*` }),
@@ -1414,7 +1449,7 @@ describe("the iOS app", () => {
     await steps("channel-chats-settings", [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }, 20_000),
-      scrollTo({ id: "licenses-open" }, "DOWN"),
+      scrollTo({ id: "licenses-open" }, "DOWN", SETTINGS_SCROLL_MS),
       see({ id: "channel-chats", checked: false }),
     ]);
     await shoot("settings-channel-chats");
@@ -1450,18 +1485,18 @@ describe("the iOS app", () => {
       see({ id: "gateway-state-text", text: "Connected" }),
       see({ id: "granted-scopes", text: "operator\\.read" }),
       see({ id: "gateway-device", text: lit(`Clawtrate iPhone · ${deviceId.slice(0, 8)}`) }),
-      scrollTo({ id: "forget-keeps" }, "DOWN"),
+      scrollTo({ id: "forget-keeps" }, "DOWN", SETTINGS_SCROLL_MS),
       see({
         id: "forget-keeps",
         text: lit(
           "This device keeps its identity and any saved device token. Pairings are managed on the gateway.",
         ),
       }),
-      scrollTo({ id: "gateway-address" }, "UP"),
+      scrollTo({ id: "gateway-address" }, "UP", SETTINGS_SCROLL_MS),
     ]);
     await shoot("settings");
     await steps("licenses", [
-      scrollTo({ id: "licenses-open" }, "DOWN"),
+      scrollTo({ id: "licenses-open" }, "DOWN", SETTINGS_SCROLL_MS),
       tap({ id: "licenses-open" }),
       waitFor({ id: "licenses" }, 20_000),
       see("Figtree"),
@@ -1564,7 +1599,7 @@ describe("the iOS app", () => {
     await steps("forget", [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }, 20_000),
-      scrollTo({ id: "forget" }, "DOWN"),
+      scrollTo({ id: "forget" }, "DOWN", SETTINGS_SCROLL_MS),
       tap({ id: "forget" }),
       waitFor({ id: "address-field" }, 30_000),
     ]);
@@ -2331,13 +2366,14 @@ describe("the iOS app", () => {
         tap(save),
         waitFor("Save to Files", 60_000),
         // The header's name and size are iOS's own caption, filled in after the sheet is up:
-        // waited for, as the size below is, never assumed at once.
-        waitFor("reviews-draft", 20_000),
+        // waited for, as the size below is, never assumed at once. As long as the sheet: on a
+        // loaded runner the sheet took most of its minute and the name came after 20 s (#963).
+        waitFor("reviews-draft", 60_000),
         // While the sheet is open the row says nothing: no failure, no outcome yet.
         notSee({ id: "bot-file-note" }),
         // iOS reads the size from the file once it has the sheet up: given a moment, never
         // assumed at once.
-        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), 20_000),
+        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), 60_000),
         notSee({ id: "bot-file-note" }),
       ]);
       await shoot("bot-files-share-sheet");
@@ -2381,7 +2417,7 @@ describe("the iOS app", () => {
       await steps("file-sheet-again", [
         tap(save),
         waitFor("Save to Files", 60_000),
-        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), 20_000),
+        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), 60_000),
         notSee({ id: "bot-file-note" }),
       ]);
       const [again, ...more] = sharedFolders();
