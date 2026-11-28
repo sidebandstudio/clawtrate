@@ -522,20 +522,26 @@ describe("F-587: a follow-up to the bot's own task on the Messaged card", () => 
   });
 
   it("F-587: once the task's run for it has finished, says so and where the answer is", () => {
-    const run = (state: "completed" | "running") => ({
+    const run = (state: "completed" | "running", hasAnswer = state === "completed") => ({
       "34fc6031": {
         id: "34fc6031",
         sessionKey: CHILD,
         state,
         outcomeKnown: true,
+        hasAnswer,
         startedAt: T + 700,
         endedAt: state === "completed" ? T + 9_000 : null,
       },
     });
-    const markup = messaged([listedTask("done")], followUp(accepted), run("completed"));
+    const markup = messaged([listedTask("done")], followUp(accepted), run("completed", true));
     expect(markup).toContain('data-state="finished"');
     expect(words(markup)).toContain("Finished. The answer is in Compare trail maps.");
     expect(words(markup)).not.toContain("No reply yet");
+    // A completed run with no readable answer stays neutral and promises no answer.
+    const empty = messaged([listedTask("done")], followUp(accepted), run("completed", false));
+    expect(empty).toContain('data-state="finished"');
+    expect(words(empty)).toContain("Finished.");
+    expect(words(empty)).not.toContain("The answer is in");
     expect(messaged([listedTask("running")], followUp(accepted), run("running"))).toContain(
       'data-state="working"',
     );

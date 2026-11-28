@@ -92,12 +92,16 @@ function sendResult(
 const OPTIONS: CardOptions = {};
 const select = (activity: TaskActivity, extra: Partial<CardInput> = {}, options = OPTIONS) =>
   selectMessageCards({ runs: activity.runs, approvals: activity.approvals, ...extra }, options);
-const linked = (state: LinkedRun["state"]): Record<string, LinkedRun> => ({
+const linked = (
+  state: LinkedRun["state"],
+  hasAnswer = state === "completed",
+): Record<string, LinkedRun> => ({
   "run-r": {
     id: "run-r",
     sessionKey: "agent:atlas:main",
     state,
     outcomeKnown: true,
+    hasAnswer,
     startedAt: 1,
     endedAt: null,
   },
@@ -438,10 +442,17 @@ describe("Messaged cards (F-119, F-122, F-123, F-309)", () => {
       "working",
     );
     // A completed recipient run that has since left linkedRuns keeps the outcome Finished reads (#732).
-    const finished = select(accepted, { linkedRuns: linked("completed") });
+    const finished = select(accepted, { linkedRuns: linked("completed", true) });
     expect(select(accepted, {}, { ...OPTIONS, previous: finished }).botMessages[0]).toMatchObject({
       state: "no-reply-yet",
       recipientRunState: "completed",
+      recipientRunHasAnswer: true,
+    });
+    const silent = select(accepted, { linkedRuns: linked("completed", false) });
+    expect(select(accepted, {}, { ...OPTIONS, previous: silent }).botMessages[0]).toMatchObject({
+      state: "no-reply-yet",
+      recipientRunState: "completed",
+      recipientRunHasAnswer: false,
     });
     expect(advanceBotMessageState("replied", "working")).toBe("replied");
     expect(advanceBotMessageState("no-reply-yet", "replied")).toBe("replied");

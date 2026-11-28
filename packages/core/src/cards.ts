@@ -10,6 +10,7 @@ import type { TranscriptItem } from "./types.ts";
 import {
   isOpenStep,
   isTerminal,
+  runHasAnswer,
   type Run,
   type RunState,
   type Step,
@@ -28,6 +29,8 @@ export type LinkedRun = {
    * recipient's outcome.
    */
   outcomeKnown: boolean;
+  /** True when the run has a readable answer of its own, not an empty or quiet end. */
+  hasAnswer: boolean;
   startedAt: number | null;
   endedAt: number | null;
 };
@@ -98,6 +101,8 @@ export type BotMessageCard = {
   /** `result.details.runId`: the recipient's run. */
   recipientRunId: string | null;
   recipientRunState: RunState | null;
+  /** True when the recipient's run has a readable answer of its own, once seen. */
+  recipientRunHasAnswer: boolean;
   /** `result.details.status` exactly as sent. */
   resultStatus: string | null;
   /** The error the call returned or its result states, whenever it has one, including after Stop. */
@@ -521,6 +526,7 @@ function botMessageCard(
     reply,
     recipientRunId,
     recipientRunState: linked?.state ?? null,
+    recipientRunHasAnswer: linked?.hasAnswer ?? false,
     resultStatus: status,
     error:
       state === "failed" || state === "blocked-by-policy" || (hasResult && step.status === "failed")
@@ -649,7 +655,10 @@ export function selectMessageCards(input: CardInput, options: CardOptions): Sele
         const before = prior(previousBot, card);
         card.state = advanceBotMessageState(before?.state, card.state);
         // The recipient's outcome once seen holds after its run leaves `linkedRuns`: Finished reads it.
-        card.recipientRunState ??= before?.recipientRunState ?? null;
+        if (card.recipientRunState === null && before) {
+          card.recipientRunState = before.recipientRunState;
+          card.recipientRunHasAnswer = before.recipientRunHasAnswer;
+        }
         botMessages.push(card);
         continue;
       }
@@ -717,6 +726,7 @@ export function linkedRunOf(run: Run, sessionKey: string): LinkedRun {
     sessionKey,
     state: run.state,
     outcomeKnown: run.outcomeKnown,
+    hasAnswer: runHasAnswer(run),
     startedAt: run.startedAt,
     endedAt: run.endedAt,
   };

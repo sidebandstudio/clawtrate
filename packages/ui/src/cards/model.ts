@@ -568,7 +568,7 @@ export function botMessageKey(card: BotMessageCard): MessagedKey {
     case "recipient-waiting":
       return "recipient-waiting";
     case "no-reply-yet":
-      // A send that didn't wait has no reply in the call: the answer is in the recipient's task.
+      // A send that didn't wait has no reply in the call; Finished once the recipient run completed.
       return card.resultStatus === "accepted" && card.recipientRunState === "completed"
         ? "finished"
         : "no-reply";
@@ -655,7 +655,9 @@ export function botMessageNote(
     case "no-reply":
       return `${card.resultStatus === "timeout" ? "The message was sent, and no reply came in time." : `${r}'s run finished without a reply.`} A reply that names this message appears here; any other arrives as a message from ${r}.`;
     case "finished":
-      return `Finished. The answer is in ${names.task ?? `${r}'s task`}.`;
+      return card.recipientRunHasAnswer
+        ? `Finished. The answer is in ${names.task ?? `${r}'s task`}.`
+        : "Finished.";
     case "recipient-stopped":
       return `${r}'s run for this message was stopped before it replied.`;
     case "recipient-failed":
