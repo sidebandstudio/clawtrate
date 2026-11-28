@@ -11,15 +11,19 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClawtrateClient } from "../packages/core/src/client.ts";
-import { runningRunId } from "../packages/core/src/runs.ts";
+import { replyRow, runningRunId, textPlaced } from "../packages/core/src/runs.ts";
 import { createNodeHost } from "../packages/core/src/node/index.ts";
+import type { TranscriptItem } from "../packages/core/src/types.ts";
+import { HOLD_PATH } from "../tools/dev-gateway/src/fake-provider.ts";
 import {
   instanceForm,
+  instancePorts,
   openInstance,
   openOperator,
   readDevConnection,
 } from "../tools/dev-gateway/src/cli.ts";
 import type { OperatorSession } from "../tools/dev-gateway/src/operator.ts";
+import { scriptedFinalText } from "../tools/dev-gateway/src/scenario-check.ts";
 
 const INSTANCE = process.env.CLAWTRATE_DEV_INSTANCE!;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -109,6 +113,34 @@ async function gatewayIdle(op: OperatorSession, key: string): Promise<boolean> {
 }
 
 const runs = (client: ClawtrateClient, key: string) => client.state.transcripts[key]?.runs ?? [];
+
+/** The scripted model's holds on a task's replies (`ReplyHolds` in the development tool). */
+function replyHolds() {
+  const url = `http://127.0.0.1:${instancePorts(openInstance(INSTANCE)).providerPort}${HOLD_PATH}`;
+  return {
+    post: async (session: string, action: "hold" | "next" | "release") => {
+      const response = await fetch(url, {
+        method: "POST",
+        body: JSON.stringify({ session, action }),
+      });
+      if (!response.ok)
+        throw new Error(`hold ${action}: ${response.status} ${await response.text()}`);
+    },
+    /** Until the task's `n`th reply since the hold waits before its end. */
+    reached: (session: string, n: number) =>
+      expect
+        .poll(
+          async () => {
+            const state = (await (
+              await fetch(`${url}?session=${encodeURIComponent(session)}`)
+            ).json()) as { reached: number; waiting: number };
+            return state.waiting > 0 ? state.reached : 0;
+          },
+          { message: `the task's reply ${n} waits before its end`, timeout: 60_000 },
+        )
+        .toBe(n),
+  };
+}
 
 let op: OperatorSession;
 test.beforeAll(async () => {
@@ -220,6 +252,222 @@ test("F-088: text the bot writes beside an action is beside that action from the
     expect(run.text.trim()).toBe("This answers no message: none was named.");
   } finally {
     stop();
+    await close();
+  }
+});
+
+/** The text blocks of a task's history that hold `words`, found by them (the app never is). */
+function rowsWith(transcript: { items: readonly TranscriptItem[] }, words: string): string[] {
+  return transcript.items.flatMap((item) =>
+    item.blocks.flatMap((block, i) =>
+      block.kind === "text" && block.text.trim() === words.trim() ? [`${item.id}#${i}`] : [],
+    ),
+  );
+}
+
+/**
+ * Each state, once `count()` is called, in which the run `runId()` still draws `reply` and
+ * history already holds a row with those words: those rows, and the row the engine ties the
+ * reply to (`replyRow`), or null. With `count({ fromRead: true })`, only states with history
+ * read after the call: not what the client already held. `wrong()` is every such state but
+ * those with one such row, the one tied.
+ */
+function heldReplies(
+  client: ClawtrateClient,
+  key: () => string,
+  runId: () => string,
+  reply: string,
+) {
+  const samples: Array<{ rows: string[]; tied: string | null }> = [];
+  // Not counting yet (false); counting (true); or counting history read after the read at this
+  // time (`loadedAt`), or after none.
+  let counting: boolean | { readBefore: number | null } = false;
+  const stop = client.store.subscribe((state) => {
+    if (!counting) return;
+    const transcript = state.transcripts[key()];
+    if (counting !== true && transcript?.loadedAt === counting.readBefore) return;
+    const run = transcript?.runs.find((each) => each.id === runId());
+    if (!run || run.state !== "running" || run.text.trim() !== reply.trim() || textPlaced(run))
+      return;
+    const rows = rowsWith(transcript!, reply);
+    if (rows.length === 0) return;
+    const tied = replyRow(run, transcript!.items);
+    samples.push({ rows, tied: tied ? `${tied.itemId}#${tied.block}` : null });
+  });
+  return {
+    samples,
+    stop,
+    count: (options: { fromRead?: boolean } = {}) => {
+      counting = options.fromRead
+        ? { readBefore: client.state.transcripts[key()]?.loadedAt ?? null }
+        : true;
+    },
+    wrong: () => samples.filter(({ rows, tied }) => rows.length !== 1 || tied !== rows[0]),
+  };
+}
+
+test("#872: while a run still draws its reply, history's row of that reply is known as the reply's", async () => {
+  test.setTimeout(180_000);
+  // The gateway writes the answer's row when its message ends and ends the run right after: a
+  // moment of 30 to 60 ms on 2026.10.6, often over before a read can land on 2026.11.10 and later,
+  // where the row is announced and history read through the task's session actor. So the check
+  // holds that moment open. The scripted model holds each reply in the task before its end until
+  // the check lets it end, and a steer the run has taken in makes it ask the model once more at
+  // the answer's end: that reply stays held, with the answer's row written, while history is read.
+  const { client, close } = await engine("reply drawn once check");
+  // The scripted model thinks, writes beside a call that fails, and answers in a message of its
+  // own: F-551's run.
+  const answer = scriptedFinalText("#think #tool-fail");
+  let key = "";
+  let id = "";
+  const replies = heldReplies(
+    client,
+    () => key,
+    () => id,
+    answer,
+  );
+  const hold = replyHolds();
+  try {
+    key = await openNewTask(client, "reply-once");
+    await hold.post(key, "hold");
+    id = client.sendMessage(key, "Look for my old notes. #think #tool-fail");
+    await hold.reached(key, 1);
+    await hold.post(key, "next");
+    // The answer has streamed and waits before its end: its row is not written yet.
+    await hold.reached(key, 2);
+    await expect
+      .poll(() =>
+        runs(client, key)
+          .find((run) => run.id === id)
+          ?.text.trim(),
+      )
+      .toBe(answer.trim());
+    const after = op.lastSeq;
+    const steer = client.sendMessage(key, "Then run the slow tool. #slow-tool 1");
+    // The answer ends only once the run has taken the steer in. 2026.11.10 and later say so in
+    // `sessions.changed` (`steerTakenEvent`).
+    const form = instanceForm(openInstance(INSTANCE));
+    if (form.steerTakenEvent)
+      await op.waitFor(
+        "the run took the steer in",
+        (e) => {
+          const p = e.payload as { sessionKey?: string; reason?: string };
+          return (
+            e.event === "sessions.changed" &&
+            p.sessionKey === key &&
+            p.reason === "agent.input.steering"
+          );
+        },
+        30_000,
+        after,
+      );
+    // Kept for the answer's run, not queued behind it as a turn of its own (`queued`).
+    await expect
+      .poll(
+        async () => {
+          const history = await op.request<{
+            inputReceipts?: Array<{ runId?: string; state?: string; queued?: boolean }>;
+          }>("chat.history", { sessionKey: key, limit: 1, inputRunIds: [steer] });
+          const receipt = history.inputReceipts?.find((each) => each.runId === steer);
+          return receipt ? `${receipt.state}${receipt.queued ? " queued" : ""}` : "none";
+        },
+        { message: "the gateway kept the steer for the answer's run", timeout: 30_000 },
+      )
+      .toBe("pending");
+    // 2026.10.6 tells no client when the run has taken a steer in. Its answer to the send, and the
+    // receipt, can come while the gateway still holds the steer, to hand it to the run later; an
+    // answer that ended first leaves the steer to run on its own. So the answer stays held well
+    // past that hand-over, which takes a few hundred ms at most on a loaded machine.
+    if (!form.steerTakenEvent) await sleep(3_000);
+    await hold.post(key, "next");
+    // The answer's message ends and its row is written; the steer joins the run at that end, and
+    // the model's next reply (reasoning and a call, no text) waits before its end. Until the check
+    // lets it go, the run still draws the answer, and history holds the answer's row.
+    await hold.reached(key, 3);
+    expect(
+      runs(client, key).find((run) => run.id === id)?.state,
+      "the steer joined the answer's run",
+    ).toBe("running");
+    // Only states of history read from here on: the read this check asks for, and later ones,
+    // not the rows the client held before.
+    const readBefore = client.state.transcripts[key]?.loadedAt ?? null;
+    replies.count({ fromRead: true });
+    client.reloadSession(key);
+    await expect
+      .poll(() => client.state.transcripts[key]?.loadedAt ?? null, {
+        message: "history was read again",
+        timeout: 30_000,
+      })
+      .not.toBe(readBefore);
+    await expect
+      .poll(() => replies.samples.length, {
+        message: "history held the answer's row while the run still drew it",
+        timeout: 30_000,
+      })
+      .toBeGreaterThan(0);
+    // While the next reply is held, history holds the answer once, and that row is the reply's.
+    expect(replies.wrong()).toEqual([]);
+    await hold.post(key, "release");
+    await expect
+      .poll(() => runs(client, key).find((run) => run.id === id)?.state, { timeout: 60_000 })
+      .toBe("completed");
+    await expect.poll(() => gatewayIdle(op, key), { timeout: 15_000 }).toBe(true);
+    // And so in every state after, until the run ended.
+    expect(replies.wrong()).toEqual([]);
+    // History read once the run has ended holds the answer once.
+    const endedBefore = client.state.transcripts[key]?.loadedAt ?? null;
+    client.reloadSession(key);
+    await expect
+      .poll(() => client.state.transcripts[key]?.loadedAt ?? null, {
+        message: "history was read after the run ended",
+        timeout: 30_000,
+      })
+      .not.toBe(endedBefore);
+    expect(rowsWith(client.state.transcripts[key]!, answer), "the answer's rows").toHaveLength(1);
+  } finally {
+    replies.stop();
+    // Lifted however the check ended, and never in place of its own failure; the scripted model
+    // also ends a hold no check lets go. The client closes either way.
+    if (key) await hold.post(key, "release").catch(() => {});
+    await close();
+  }
+});
+
+test("#872 #738: an answer a steer kept going is known by its row while the steered message's tool runs", async () => {
+  const { client, close } = await engine("answer before a steer check");
+  let key = "";
+  let id = "";
+  const replies = heldReplies(
+    client,
+    () => key,
+    () => id,
+    scriptedFinalText("#slow 3"),
+  );
+  replies.count();
+  try {
+    key = await openNewTask(client, "steered-answer");
+    // A text-only answer streamed slowly; a steer joins after it, and the model's next message is
+    // reasoning and a slow call with no text. All the while the answer is the run's reply, and
+    // history holds its row.
+    id = client.sendMessage(key, "Answer slowly. #slow 3");
+    await expect
+      .poll(() => runs(client, key)[0]?.text ?? "", { timeout: 60_000 })
+      .toContain("part 1");
+    client.sendMessage(key, "Then run the slow tool. #slow-tool 8");
+    await expect
+      .poll(() => runs(client, key).find((run) => run.id === id)?.state, { timeout: 90_000 })
+      .toBe("completed");
+    await expect.poll(() => gatewayIdle(op, key), { timeout: 15_000 }).toBe(true);
+    // Where the steer joined the run (the answer's run holds a call: `#slow` makes none), the
+    // moment happened, and in every state of it the row was the reply's. Where the steer ran as a
+    // turn of its own, the answer's run ended first and nothing was drawn twice.
+    const joined = runs(client, key)
+      .find((run) => run.id === id)!
+      .steps.some((step) => step.kind === "tool");
+    if (joined) expect(replies.samples.length).toBeGreaterThan(0);
+    expect(replies.wrong()).toEqual([]);
+  } finally {
+    replies.stop();
     await close();
   }
 });

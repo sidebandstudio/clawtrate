@@ -14,12 +14,15 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  type IpcMainInvokeEvent,
+  type WebFrameMain,
   nativeImage,
   safeStorage,
   session,
   shell,
   type WebContents,
 } from "electron";
+import { execFile } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -30,6 +33,7 @@ import { applyUnreadBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { windowsAppUserModelId } from "./identity.ts";
+import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
 import { safeFileName, writeExactly, type SaveResult } from "./save.ts";
 import {
   keychainCheckName,
@@ -49,7 +53,11 @@ import {
   type HostRuntime,
 } from "../host/runtime.ts";
 import { SetupController } from "../setup/controller.ts";
-import { localConnectFor, provedRouteFor } from "../setup/local-connect.ts";
+import { computerPlace, Installer, installSupported } from "../setup/install.ts";
+import { installTarget, PINS } from "../setup/install-pins.ts";
+import { InstallRunner } from "../setup/install-runner.ts";
+import { quitGate } from "../setup/quit.ts";
+import { localConnectFor, provedRouteFor, type Launchd } from "../setup/local-connect.ts";
 import { ProgramRunner } from "../setup/programs.ts";
 import { resolveSetupLaunch, sandboxOpener, type Opened } from "../setup/sandbox.ts";
 import { startSyntheticGateway } from "../setup/synthetic-gateway.ts";
@@ -102,13 +110,90 @@ let window: BrowserWindow | null = null;
 /** The programs setup started, ended by PID when the app quits. */
 const programs = new ProgramRunner();
 let closeSetup: () => Promise<void> = async () => {};
+/** The programs an install started, each in its own process group, ended and waited for when the app quits. */
+const installPrograms = new InstallRunner();
+/** Aborted when the app quits: an install downloads nothing more and starts no further step. */
+const installStop = new AbortController();
+/** How long the quit waits for setting OpenClaw up, its downloads and its programs to end. */
+const INSTALL_QUIT_WAIT_MS = 5_000;
+/** The setup controller's own close, once it exists: nothing new starts and its operation is waited for. */
+let closeController: () => Promise<void> = async () => {};
+/** Set once the IPC handlers are in place, so a window can be opened for a link. */
+let started = false;
+/**
+ * Set as the app begins to quit, and kept: every quit ends the app once setup has ended its
+ * programs, so from then on no link is taken in and no window opens or comes forward.
+ */
+let quitting = false;
 
-/** Whether a command-line switch was given, to Chromium or to the app. */
-function hasSwitch(name: string): boolean {
+// A link waits here until the window takes it; the window is told one is waiting.
+const links = new LinkInbox(() => {
+  if (window && !window.isDestroyed()) window.webContents.send("clawtrate:link");
+});
+
+/**
+ * The one page the window loads, and the address it is checked against: the dev server's when
+ * one is named, else the renderer's index.html as a file URL, a literal `%` in its path escaped.
+ */
+const APP_PAGE = DEV_SERVER || pathToFileURL(join(RENDERER_DIR, "index.html")).href;
+
+/** A document's address: the URL in full without its fragment, or null when it isn't a URL. */
+function documentUrl(raw: string): string | null {
+  const url = URL.parse(raw);
+  if (url === null) return null;
+  url.hash = "";
+  return url.href;
+}
+
+/** The app's page as a document; null for a dev server address that isn't a URL, which no page is. */
+const APP_DOCUMENT = documentUrl(APP_PAGE);
+
+/**
+ * The app's page as the window's top frame last committed it, a navigation to a new document;
+ * null once that frame committed anything else. A navigation within a document commits nothing,
+ * so a page that changes its own address does not become the app's page.
+ */
+let committedPage: { contents: WebContents; frame: WebFrameMain } | null = null;
+
+/** Follow what a web contents' top frame commits, for `fromAppPage`. */
+function trackPage(contents: WebContents): void {
+  contents.on("did-navigate", (_event, url) => {
+    if (documentUrl(url) === APP_DOCUMENT && APP_DOCUMENT !== null)
+      committedPage = { contents, frame: contents.mainFrame };
+    else if (committedPage?.contents === contents) committedPage = null;
+  });
+}
+
+/**
+ * Whether a call comes from the app's page as the window shows it now: the live window's own
+ * contents, their current top frame, the document that frame committed as the app's page, and
+ * that document still at its own address, a fragment aside. Anything else is refused.
+ */
+function fromAppPage(event: IpcMainInvokeEvent): boolean {
+  if (!window || window.isDestroyed() || event.sender !== window.webContents) return false;
+  const frame = event.senderFrame;
   return (
-    app.commandLine?.hasSwitch(name) === true ||
-    process.argv.some((arg) => arg === `--${name}` || arg.startsWith(`--${name}=`))
+    frame !== null &&
+    !frame.detached &&
+    frame === window.webContents.mainFrame &&
+    committedPage?.contents === window.webContents &&
+    committedPage.frame === frame &&
+    documentUrl(frame.url) === APP_DOCUMENT
   );
+}
+
+/**
+ * The launch's own arguments, for a relaunch: its switches and, in development, the app's path.
+ * Never the link it was given, nor anything Windows split off it: all of that follows the first `--`.
+ */
+function relaunchArgs(): string[] {
+  const end = process.argv.indexOf("--");
+  return process.argv.slice(1, end === -1 ? undefined : end);
+}
+
+/** Whether a command-line switch was given, to Chromium or to the app, before any `--`. */
+function hasSwitch(name: string): boolean {
+  return app.commandLine?.hasSwitch(name) === true || givesSwitch(process.argv, name);
 }
 
 /** A switch's value, given to Chromium or to the app; empty when it has none. */
@@ -156,6 +241,23 @@ const KEYCHAIN_CHECK = keychainCheckName(
 );
 if (KEYCHAIN_CHECK) app.setName(KEYCHAIN_CHECK);
 
+/** Run a fixed system tool with a deadline. The caller uses only its label or exit status. */
+function launchAgentTool(program: "/usr/bin/plutil" | "/bin/launchctl", args: string[]) {
+  return new Promise<string | null>((resolve) => {
+    execFile(
+      program,
+      args,
+      { timeout: 5_000, killSignal: "SIGKILL", maxBuffer: 8192 },
+      (error, stdout) => resolve(error ? null : stdout.trim()),
+    );
+  });
+}
+
+const macLaunchd: Launchd = {
+  labelAt: (plist) => launchAgentTool("/usr/bin/plutil", ["-extract", "Label", "raw", plist]),
+  run: async (args) => ((await launchAgentTool("/bin/launchctl", args)) === null ? 1 : 0),
+};
+
 /**
  * Local connect (docs/design/setup-effortless.md §3): a person's packaged Mac app only, with its
  * Keychain, its native helper in Contents/Helpers and the account's own home. Off in every other
@@ -172,6 +274,7 @@ const LOCAL_CONNECT =
           // packaging/config.ts `LOCAL_GATEWAY_HELPER`, built and signed with the app.
           helper: join(process.resourcesPath, "..", "Helpers", "ClawtrateLocalGateway"),
           platform: process.platform,
+          launchd: macLaunchd,
         },
       )
     : null;
@@ -226,6 +329,36 @@ function setupOpener(): {
     }),
     close,
   };
+}
+
+/**
+ * A new installer for each attempt (docs/design/setup.md §10), offered only where local
+ * connect is on: a person's packaged Mac app that nothing automates. Every development build
+ * and automated run gets none: it never downloads or runs OpenClaw's installer.
+ */
+function setupInstaller(): (() => Installer) | null {
+  if (SETUP.kind !== "production" || !LOCAL_CONNECT || process.platform !== "darwin") return null;
+  const target = installTarget(process.platform, process.arch, false);
+  const home = LOCAL_CONNECT.home;
+  if (!target || !installSupported(home, app.getPath("userData"))) return null;
+  return () =>
+    new Installer({
+      place: computerPlace({
+        home,
+        appData: app.getPath("userData"),
+        platform: "darwin",
+        target,
+        env: process.env,
+      }),
+      pins: PINS,
+      run: (request, check) => installPrograms.run(request, check),
+      signal: installStop.signal,
+      trashSetup: (path) => shell.trashItem(path),
+      programsLeft: () => installPrograms.stillRunning(),
+      personsApp: true,
+      accountHome: home,
+      log: (line) => console.log(line),
+    });
 }
 
 /** The host's own confirmation (docs/design/setup.md §2): a native dialog, never the page. */
@@ -283,8 +416,7 @@ function createWindow(): BrowserWindow {
     if (!process.env.CLAWTRATE_SCREENSHOT) win.show();
   });
 
-  if (DEV_SERVER) void win.loadURL(DEV_SERVER);
-  else void win.loadFile(join(RENDERER_DIR, "index.html"));
+  void win.loadURL(APP_PAGE);
   return win;
 }
 
@@ -309,7 +441,8 @@ async function captureAndQuit(win: BrowserWindow, path: string): Promise<void> {
 
 /**
  * Every web contents, the window's and any other: no new windows (links from
- * transcripts open in the system browser), no navigation, no webviews.
+ * transcripts open in the system browser), no navigation, no webviews. What its
+ * top frame commits is followed, for the links it may take (`fromAppPage`).
  */
 app.on("web-contents-created", (_event, contents) => {
   contents.setWindowOpenHandler(({ url }) => {
@@ -318,6 +451,7 @@ app.on("web-contents-created", (_event, contents) => {
   });
   contents.on("will-navigate", (event) => event.preventDefault());
   contents.on("will-attach-webview", (event) => event.preventDefault());
+  trackPage(contents);
 });
 
 /**
@@ -465,7 +599,7 @@ async function main(): Promise<void> {
       try {
         const dir = privateDataDir();
         await keepAside(recover === "settings" ? join(dir, STATE_FILE) : dir, new Date());
-        app.relaunch();
+        app.relaunch({ args: relaunchArgs() });
         app.exit(0);
       } catch {
         dialog.showErrorBox(
@@ -507,8 +641,10 @@ async function main(): Promise<void> {
   // Setup on this computer. A development build and every automated run look only in a sandbox.
   const opener = setupOpener();
   closeSetup = opener.close;
+  const installer = setupInstaller();
   const setup = new SetupController({
     client,
+    installer,
     open: opener.open,
     stopPrograms: () => programs.stopAll(),
     confirm: confirmNatively,
@@ -519,12 +655,20 @@ async function main(): Promise<void> {
           localConnect: {
             ...LOCAL_CONNECT,
             worker: new URL("./settings-parse.js", import.meta.url),
+            log: (line) => console.log(line),
           },
         }
       : {}),
   });
   policy.setup = setup;
-  info.setup = { look: true, pair: true, platform: process.platform, local: !!LOCAL_CONNECT };
+  closeController = () => setup.close();
+  info.setup = {
+    look: true,
+    pair: true,
+    platform: process.platform,
+    local: !!LOCAL_CONNECT,
+    install: installer !== null,
+  };
   // With local connect, the look only reads files and proves a socket, so it runs before the
   // person is asked anything: a gateway found here is offered on the first screen.
   if (LOCAL_CONNECT && client.state.connection.gatewayUrl === null) void setup.lookAtStart();
@@ -599,12 +743,17 @@ async function main(): Promise<void> {
     if (window && !window.isDestroyed()) window.webContents.send("clawtrate:state", state);
   });
 
+  // The app registers no scheme itself. Only the app's page in the current window takes a
+  // waiting link: any other caller gets nothing and leaves the link for it.
+  ipcMain.handle("clawtrate:link:take", (event) => (fromAppPage(event) ? links.take() : null));
+
+  started = true;
   window = createWindow();
   if (process.env.CLAWTRATE_SCREENSHOT)
     void captureAndQuit(window, process.env.CLAWTRATE_SCREENSHOT);
 
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) window = createWindow();
+    if (!quitting && BrowserWindow.getAllWindows().length === 0) window = createWindow();
   });
 }
 
@@ -612,9 +761,30 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin" || process.env.CLAWTRATE_SCREENSHOT) app.quit();
 });
 
+/**
+ * Setting OpenClaw up is closed first, so that no dialog's answer or queued step starts
+ * anything; then its downloads are aborted and every program it started, descendants too, is
+ * ended. The quit waits, within one bound, for the operation and the install's groups, and
+ * every quit asked while it waits is held too.
+ */
+const mayQuit = quitGate(
+  () => {
+    const operation = closeController();
+    installStop.abort();
+    const deadline = new Promise<void>((done) => setTimeout(done, INSTALL_QUIT_WAIT_MS));
+    return Promise.race([
+      Promise.all([operation, installPrograms.close(INSTALL_QUIT_WAIT_MS)]).then(() => {}),
+      deadline,
+    ]);
+  },
+  () => app.quit(),
+);
+
 /** Set once setup's programs and their workers are gone: quitting then goes ahead. */
 let programsEnded = false;
 app.on("before-quit", (event) => {
+  quitting = true;
+  if (!mayQuit(event)) return;
   // The programs setup started, and the workers in their groups, end before the app does:
   // quitting waits for them (killed after their grace), then quits again.
   if (!programsEnded && programs.running().length + programs.groupsLeft() > 0) {
@@ -629,14 +799,40 @@ app.on("before-quit", (event) => {
   runtime?.client.stop();
 });
 
-// One app per data folder: a second launch focuses the running window and exits.
+/** Bring the window forward, for a second launch or a link. */
+function bringForward(): void {
+  if (!window) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+}
+
+/** A link from the system: held for the window, which comes forward, or opens if there is none. */
+function openLink(raw: string): void {
+  links.receive(raw);
+  if (!window && started) window = createWindow();
+  else bringForward();
+}
+
+// One app per data folder: a second launch focuses the running window and exits,
+// handing over the link it was started with, if any. Once the app is quitting, a
+// link or a second launch is let go and nothing comes forward.
 if (app.requestSingleInstanceLock()) {
-  app.on("second-instance", () => {
-    if (!window) return;
-    if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
+  // macOS: a link opened while the app runs, or the one that launched it, which
+  // can come before the window exists.
+  app.on("open-url", (event, url) => {
+    event.preventDefault();
+    if (!quitting) openLink(url);
   });
+  app.on("second-instance", (_event, argv) => {
+    if (quitting) return;
+    const link = linkArgument(argv);
+    if (link === null) bringForward();
+    else openLink(link);
+  });
+  // Windows: the link the app was started with.
+  const launchLink = linkArgument(process.argv);
+  if (launchLink !== null) links.receive(launchLink);
   void main();
 } else {
   app.quit();
