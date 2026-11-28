@@ -41,7 +41,7 @@ import {
   MAX_UNACCEPTED_RESULTS,
   MAX_WEB_VIEWERS,
 } from "../src/web-host/server.ts";
-import { PARSE_RETRIES, READ_DEADLINE_MS } from "../src/setup/settings-reader.ts";
+import { PARSE_RETRIES, READ_DEADLINE_MS, WORKER_EXIT_MS } from "../src/setup/settings-reader.ts";
 
 const docs = readFileSync(new URL("../../../docs/decisions.md", import.meta.url), "utf8");
 /** Each table row's cells, trimmed. */
@@ -372,5 +372,6 @@ describe("the documented settings read (#1079)", () => {
     expect(line).toContain(
       `${starts.slice(0, -1).join(", ")} and ${starts.at(-1)} s, ${whole} s at most for a profile`,
     );
+    expect(line).toContain(`at most ${WORKER_EXIT_MS / 1000} s (\`WORKER_EXIT_MS\`)`);
   });
 });

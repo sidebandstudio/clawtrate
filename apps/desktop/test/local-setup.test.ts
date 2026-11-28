@@ -548,6 +548,62 @@ describe.skipIf(!mac)(
       },
     );
 
+    it("F-602: a Connect whose read of the settings gives no answer lands on the unfinished read's card, not a change", async () => {
+      const home = newHome();
+      const gateway = silentGateway();
+      const server = await bridged(gateway);
+      const local: LocalConnect = {
+        home,
+        helper: standInHelper(home),
+        platform,
+        sandboxed: true,
+        deadlineMs: 1_000,
+      };
+      settingsFile(home, ".openclaw", tokenSettings(server.port, "a-gateway-token"));
+      proofFile(home, ".openclaw", provedAnswer(home, ".openclaw", server.port));
+      // The look's parse answers; Connect's never does.
+      const worker = standInParseWorker(mkdtempSync(join(scratch, "worker-")), "answers-once");
+      const { client, setup } = localApp(local, { worker: worker.url });
+      try {
+        await client.start({ resume: false });
+        await setup.look();
+        expect(setup.current.look).toMatchObject({ outcome: "running", port: server.port });
+        await setup.connect();
+        // Without the rule: "This changed since you looked."
+        expect(setup.current).toMatchObject({
+          phase: "found",
+          failure: null,
+          look: { outcome: "cant-tell", reason: "settings-unfinished" },
+        });
+        expect(worker.starts()).toBe(1 + PARSE_RETRIES + 1);
+        expect(gateway.connects).toHaveLength(0);
+      } finally {
+        client.stop();
+        await server.close();
+      }
+    });
+
+    it("F-602: Back during a look's unanswered parse starts no further attempt", async () => {
+      const home = newHome();
+      settingsFile(home, ".openclaw", tokenSettings(await freePort(), "a-gateway-token"));
+      const worker = standInParseWorker(mkdtempSync(join(scratch, "worker-")), "never");
+      const { client, setup } = localApp(
+        { home, helper: standInHelper(home), platform, sandboxed: true, deadlineMs: 1_000 },
+        { worker: worker.url },
+      );
+      try {
+        const looking = setup.look();
+        await until(() => worker.starts() === 1, 10_000);
+        setup.cancel();
+        await looking;
+        // Past the time a second and a third attempt would have started.
+        await sleep(4_000);
+        expect(worker.starts()).toBe(1);
+      } finally {
+        client.stop();
+      }
+    });
+
     it("F-602: without secure storage, the same Connect asks for read only", async () => {
       const home = newHome();
       const gateway = silentGateway();

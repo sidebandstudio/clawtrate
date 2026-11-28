@@ -273,18 +273,19 @@ export async function standIn(
 // A stand-in for the settings reader's parse worker (settings-parse.ts), written into a folder
 // of the test's own. Each start adds a line to its `starts` file. `slow-once` gives no answer
 // at its first start, as a worker still starting at its deadline on a busy computer, then
-// parses as the real one does; `never` never answers; `real` parses as the real one does.
+// parses as the real one does; `answers-once` parses at its first start and never answers again;
+// `never` never answers; `real` parses as the real one does.
 const EXTRACT = pathToFileURL(join(import.meta.dirname, "../../src/setup/settings-extract.ts"));
 
 export type StandInWorker = { url: URL; starts: () => number };
 
 export function standInParseWorker(
   dir: string,
-  mode: "slow-once" | "never" | "real",
+  mode: "slow-once" | "answers-once" | "never" | "real",
 ): StandInWorker {
   const starts = join(dir, `parse-worker-${mode}.starts`);
   const once = join(dir, `parse-worker-${mode}.once`);
-  if (mode === "slow-once") writeFileSync(once, "");
+  if (mode === "slow-once" || mode === "answers-once") writeFileSync(once, "");
   const file = join(dir, `parse-worker-${mode}.mjs`);
   writeFileSync(
     file,
@@ -294,7 +295,12 @@ import { extractSettings } from ${JSON.stringify(EXTRACT.href)};
 appendFileSync(${JSON.stringify(starts)}, "start\\n");
 const answer = () => parentPort.postMessage(extractSettings(workerData.text, workerData.profile));
 if (${JSON.stringify(mode)} === "never") setInterval(() => {}, 1_000);
-else if (existsSync(${JSON.stringify(once)})) {
+else if (${JSON.stringify(mode)} === "answers-once") {
+  if (existsSync(${JSON.stringify(once)})) {
+    unlinkSync(${JSON.stringify(once)});
+    answer();
+  } else setInterval(() => {}, 1_000);
+} else if (existsSync(${JSON.stringify(once)})) {
   unlinkSync(${JSON.stringify(once)});
   setTimeout(answer, 60_000);
 } else answer();
