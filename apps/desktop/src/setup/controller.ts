@@ -486,8 +486,9 @@ export class SetupController implements SetupHost {
     // answers, Clawtrate's own included, is offered as usual: Connect reads its settings and
     // pairs, and moves nothing of the attempt's.
     const held = (await this.installer?.().running?.()) === true;
+    // A look that something newer has replaced changes nothing, the step's card included.
+    if (attempt !== this.attempt) return;
     if (held && look.outcome !== "running") {
-      if (attempt !== this.attempt) return;
       this.publish({
         ...initialSetupState,
         phase: "install-failed",

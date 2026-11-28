@@ -602,6 +602,45 @@ describe("F-502 F-505: the steps, then the look of the gateway just set up", () 
     expect(fake.setup.current).toMatchObject({ install: { recovery: "continue" } });
   });
 
+  it("F-502: a look that a newer install replaced while it waited changes nothing, the install's card included", async () => {
+    const failure = {
+      kind: "installer" as const,
+      step: 1,
+      exitCode: null,
+      classification: null,
+      retry: false,
+      cleanup: "running" as const,
+    };
+    // The running check: answered at once, or held back for one look.
+    let left = false;
+    let release: (value: boolean) => void = () => {};
+    let holdNext = false;
+    const fake = harness({
+      outcome: { ok: false, failure },
+      running: (() => {
+        if (!holdNext) return left;
+        holdNext = false;
+        return new Promise<boolean>((done) => (release = done));
+      }) as unknown as () => boolean,
+    });
+    await notFound(fake);
+    // An older look waits on its running check.
+    holdNext = true;
+    const older = fake.setup.look();
+    await new Promise((done) => setTimeout(done, 20));
+    // A newer look, then an install that ends with its program still running: its card is kept.
+    await notFound(fake);
+    left = true;
+    await fake.setup.install();
+    expect(fake.setup.current).toMatchObject({ phase: "install-failed", install: { failure } });
+    // The older look resumes: nothing still runs, as far as it was told.
+    release(false);
+    await older;
+    // Without the rule: it cleared the install's card, and the next look shows the generic one.
+    await fake.setup.look();
+    expect(fake.setup.current).toMatchObject({ phase: "install-failed", install: { failure } });
+  });
+
   it("F-502: an install the installer refuses as still running offers no recovery on its card", async () => {
     const failure = {
       kind: "running" as const,
