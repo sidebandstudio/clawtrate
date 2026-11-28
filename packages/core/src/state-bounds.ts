@@ -520,6 +520,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   replyToId: ID,
   steer: ENUM,
   unmarked: FLAG,
+  gatewayId: ID,
 });
 const questionOption = object<QuestionOption>()({
   index: NUMBER,
@@ -1045,6 +1046,7 @@ export const CREATION: Bound = object<TaskCreation>()({
   error: text(MAX_ERROR_JSON_CHARS),
   key: ID,
   gatewayBootId: NAME,
+  gatewayId: ID,
 });
 const retentionAlarm = object<ClawtrateState["retention"]>()({
   estimated: NUMBER,
@@ -1106,6 +1108,8 @@ const SESSION_ROW_FIELDS = [
   "lastMessagePreview",
   "lastRunError",
   "lastRunId",
+  // Another revision of a session id is another conversation: a reset or a cut.
+  "lifecycleRevision",
   "markedUnreadAt",
   "pinned",
   "sessionId",
@@ -1126,6 +1130,7 @@ const SESSION_ROW_IDS = new Set([
   "agentId",
   "key",
   "lastRunId",
+  "lifecycleRevision",
   "sessionId",
   "sessionKey",
   "spawnedBy",

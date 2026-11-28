@@ -3,8 +3,8 @@ name: Packaged first run
 # One walk of the packaged app on a clean GitHub-hosted Apple silicon Mac, from no OpenClaw to
 # the first bot's reply, with the scripted development provider in place of a real account.
 # A pull request builds its own app from its merge with main, and main is walked again after a
-# change lands, on a wider list of files. A manual run tests a published release as people
-# download it. Only the sanitized result, pictures of screens the check recognised, the
+# change lands, also when only the lockfile changed. A manual run tests a published release as
+# people download it. Only the sanitized result, pictures of screens the check recognised, the
 # settings-read log and, for a release, fixed verification lines are uploaded. The app's own
 # output, the system observations and every other picture stay on the runner.
 
@@ -34,7 +34,12 @@ on:
       - "tools/dev-gateway/src/fake-provider.ts"
       - "tools/dev-gateway/src/scripted-accounts.ts"
       - "tools/dev-gateway/src/scripts.ts"
-  # The pull request list, plus files that can change the walk without being part of setup.
+      # Not part of setup, but each can change the walk: the first task and the first message go
+      # through the client, and the walk reads the conversation and the Gateway page of Settings.
+      - "packages/ui/src/Settings.tsx"
+      - "packages/ui/src/Conversation.tsx"
+      - "packages/core/src/client.ts"
+  # The pull request list, plus the lockfile.
   push:
     branches: [main]
     paths:

@@ -1446,6 +1446,101 @@ export class Proxy {
   }
 }
 
+/** A request header that asks for a WebSocket, as `Proxy` classifies one. */
+const WEBSOCKET_UPGRADE = /\r\nupgrade:[ \t]*websocket\r\n/i;
+
+/**
+ * A cut proxy's port, listening again so a check can count the app's attempts to connect (#644).
+ * Each connection is dropped once its request header is in and nothing is passed on, so the app
+ * reaches no gateway, as with nothing listening. `attempts` holds when each request for a
+ * WebSocket came in, in order; the app's other requests to the address are dropped uncounted.
+ * `close` frees the port for `Proxy.restore`.
+ */
+export async function countAttempts(
+  port: number,
+): Promise<{ attempts: number[]; close: () => Promise<void> }> {
+  const attempts: number[] = [];
+  const sockets = new Set<Socket>();
+  const server = createServer((client) => {
+    sockets.add(client);
+    client.on("close", () => sockets.delete(client));
+    client.on("error", () => client.destroy());
+    let head = "";
+    client.on("data", (chunk) => {
+      head += chunk.toString("latin1");
+      const end = head.indexOf("\r\n\r\n");
+      if (end < 0 && head.length < 16_384) return;
+      if (WEBSOCKET_UPGRADE.test(end < 0 ? head : head.slice(0, end + 2)))
+        attempts.push(Date.now());
+      client.destroy();
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", resolve);
+  });
+  return {
+    attempts,
+    close: async () => {
+      for (const socket of sockets) socket.destroy();
+      await closeWithin(new Promise<void>((resolve) => server.close(() => resolve())));
+    },
+  };
+}
+
+/**
+ * The longest gap between two of the app's attempts to connect that shows its backoff was reset
+ * (#644). The dropped-connection check taps Retry now once the strip says the next attempt is 12 s
+ * or more away. That wait was the 16 s or 30 s step of the backoff: core's 1 s doubles up to 30 s
+ * (`packages/core/src/client.ts`), and OpenClaw's client draws each wait from there up to a fifth
+ * more, so the 8 s step waits 9.6 s at most. Every later wait is the 30 s step, which the client
+ * draws from 25 s to 30 s. So, on its own, the app spaces its attempts 25 s or more apart from then
+ * on, and two less than 12 s apart can only follow a reset.
+ */
+const RESET_GAP_MS = 12_000;
+
+/**
+ * How long after the tap's steps end Retry now's attempt, and the one after it, may come (#644).
+ * The reset backoff's first wait is 1.2 s at most, which leaves Retry now 3.8 s to open its
+ * WebSocket, about the 4 s the check gave the strip before. The steps end after the tap, so the
+ * time a runner takes for them is added to that, never taken from it.
+ */
+export const RETRY_AT_ONCE_MS = 5_000;
+
+/**
+ * Whether Retry now reset the reconnect backoff at once while the gateway stayed out of reach
+ * (#644), from when the app's WebSockets opened (`countAttempts`): two in a row less than
+ * `RESET_GAP_MS` apart, the first no earlier than `shown`, a time after the strip said the next
+ * attempt was 12 s or more away, and the second by `RETRY_AT_ONCE_MS` after `tapped`, when the
+ * tap's steps ended. Attempts before `shown` are left out: the backoff's own first steps are less
+ * than 12 s apart. A Retry now that did nothing leaves only the backoff's own attempts, 25 s or more
+ * apart, however long the runner takes; one that acts later than that bound fails as well.
+ */
+export function retriedAtOnce(attempts: readonly number[], shown: number, tapped: number): boolean {
+  const since = attempts.filter((at) => at >= shown);
+  return since.some((at, i) => {
+    const next = since[i + 1];
+    return next !== undefined && next - at < RESET_GAP_MS && next <= tapped + RETRY_AT_ONCE_MS;
+  });
+}
+
+/**
+ * The dropped-connection check's notice on every run (#644): when the app asked for a WebSocket
+ * since counting began, in ms from `shown`, and when the tap's steps ended, so a run shows whether
+ * the backoff's own attempts come one at a time, as `retriedAtOnce` takes them to.
+ */
+export function attemptsNotice(
+  attempts: readonly number[],
+  shown: number,
+  tapped: number,
+): ReportLine {
+  const from = (at: number) => `${at < shown ? "-" : "+"}${Math.abs(at - shown)} ms`;
+  return {
+    message: `Retry now: the app asked for a WebSocket at ${attempts.map(from).join(", ") || "no time"}, from when the strip said 12 s or more; the tap's steps ended at ${from(tapped)}`,
+    type: "notice",
+  };
+}
+
 /** One HTTP request the protected address served, as it arrived. */
 export type FrontRequest = {
   method: string;
