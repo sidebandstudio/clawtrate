@@ -207,6 +207,36 @@ async function listed(page: Page, ids: string[]) {
   }, ids);
 }
 
+/** A complete read on the same connection listing the account the sheet's sign-in named. */
+async function listedAfterSignIn(page: Page) {
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        status: "ready",
+        accounts: [
+          {
+            id: "openai:second",
+            label: null,
+            provider: "openai",
+            type: "oauth",
+            status: "ok",
+            expiresAt: null,
+            kind: "subscription",
+            made: "sign-in",
+            keptBy: null,
+            logoutSupported: true,
+          },
+        ],
+      },
+    }));
+  });
+}
+
 const createdWith = (page: Page) =>
   page.evaluate(() => {
     const { clawtrateFixture } = window as unknown as {
@@ -484,6 +514,57 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(dialog.getByRole("button", { name: "Create bot" })).toBeEnabled();
       await expect(dialog.getByText("Uses OpenAI · Studio.")).toBeVisible();
     });
+
+    test("F-504 #932: an account a sign-in left unsure is used only once the person names it", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=unsure`);
+      const dialog = await signIn(page);
+      await expect(dialog.getByText("Couldn't confirm the connection")).toBeVisible();
+      // The read after it lists the account the sign-in may have saved, with a model.
+      await listedAfterSignIn(page);
+      await settle(page);
+      await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toHaveCount(0);
+      await expect(dialog.getByText("Couldn't confirm the connection")).toBeVisible();
+      // Closing and opening setup again doesn't make it the account to use either.
+      await dialog.getByRole("button", { name: "Close" }).click();
+      await page.getByRole("button", { name: "Get started" }).click();
+      await settle(page);
+      await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toHaveCount(0);
+      await expect(dialog.getByText("Couldn't confirm the connection")).toBeVisible();
+      await dialog.getByRole("button", { name: "Name it" }).click();
+      await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await expect.poll(() => createdWith(page)).toEqual(["openai:second"]);
+    });
+
+    for (const [stage, title] of [
+      ["unconfirmed", "Saved, not confirmed"],
+      ["unverified", "Signed in, not confirmed"],
+    ] as const)
+      test(`F-504 #932: a sign-in ${stage} leaves the account it may have saved to the person`, async ({
+        page,
+      }) => {
+        await openFixture(page, `${FIRST}&signin=${stage}`);
+        const dialog = await signIn(page);
+        await expect(dialog.getByText(title)).toBeVisible();
+        await listedAfterSignIn(page);
+        await settle(page);
+        await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toHaveCount(0);
+        await expect(dialog.getByText(title)).toBeVisible();
+        await dialog.getByRole("button", { name: "Close" }).click();
+        await page.getByRole("button", { name: "Get started" }).click();
+        await settle(page);
+        await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toHaveCount(0);
+        await expect(dialog.getByText(title)).toBeVisible();
+        expect(await createdWith(page)).toEqual([]);
+        if (stage === "unconfirmed") {
+          await dialog.getByRole("button", { name: "Continue" }).click();
+          await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
+          await dialog.getByRole("button", { name: "Create bot" }).click();
+          await expect.poll(() => createdWith(page)).toEqual(["openai:second"]);
+        }
+      });
 
     test("F-504: an interrupted sign-in offers Try again after 45 seconds", async ({ page }) => {
       await page.clock.install({ time: NOW });

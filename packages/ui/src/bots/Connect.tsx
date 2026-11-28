@@ -125,7 +125,12 @@ export function useConnect({
   const signIn = accounts.signIn;
   const [where, setWhereState] = useState<Where>(() => {
     if (startWith && connection.canAdmin) return { view: "flow", method: startWith };
-    if (signIn && (isSignInActive(signIn) || (skipLabel && signIn.stage === "ended")))
+    // First setup opens again on an ending that leaves the account to the person.
+    const unsure =
+      (signIn?.stage === "failed" && signIn.unsure) ||
+      signIn?.stage === "unconfirmed" ||
+      signIn?.stage === "unverified";
+    if (signIn && (isSignInActive(signIn) || (skipLabel && (signIn.stage === "ended" || unsure))))
       return { view: "flow", method: signIn.method };
     const kept = skipLabel ? null : keptLabel(accounts);
     return kept ? { view: "label", ...kept } : { view: "methods" };

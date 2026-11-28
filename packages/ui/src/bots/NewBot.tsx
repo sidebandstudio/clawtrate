@@ -237,6 +237,13 @@ export function NewBot({
   useEffect(() => {
     if (usedSignIns > 0) void bridge.send({ type: "dismissSignIn" }).catch(() => {});
   }, [bridge, usedSignIns]);
+  // A sign-in that ended unsure or not confirmed: the account it may have saved is the person's
+  // to name, so setup opens again on that ending instead of going on with the account.
+  const signInUnsure =
+    !!accounts.signIn &&
+    ((accounts.signIn.stage === "failed" && accounts.signIn.unsure) ||
+      accounts.signIn.stage === "unconfirmed" ||
+      accounts.signIn.stage === "unverified");
   if (first && firstConnect === null && ready && canSubmitHere && admin) {
     // A saved choice that can no longer run a model gives way to the accounts that still can,
     // offered as for a choice never made, before any sign-in is asked for.
@@ -247,7 +254,11 @@ export function NewBot({
     }
     setConnectReadAt(connection.connectedAt);
     setKnownAtConnect(candidates.map((account) => account.id));
-    setFirstConnect(!gone && firstChoice === null && candidates.length <= 1 && !keptAccount);
+    setFirstConnect(
+      !gone &&
+        ((signInUnsure && signedIn === null) ||
+          (firstChoice === null && candidates.length <= 1 && !keptAccount)),
+    );
   }
   const returning = firstConnect === true && connectReadAt !== connection.connectedAt;
   const accountReadFailed = accounts.status === "error" || accounts.modelsStatus === "error";
@@ -257,11 +268,12 @@ export function NewBot({
   if (accountReadFailed !== lastReadFailed && (accountReadFailed || ready))
     setLastReadFailed(accountReadFailed);
   // A sign-in of this sheet's still under way, or one whose own ending decides what comes next,
-  // is the sign-in's to finish. One that ended, failed, expired or was cancelled holds nothing.
+  // is the sign-in's to finish. One that ended, failed, expired or was cancelled holds nothing;
+  // one that failed unsure is the person's to name, never an account chosen for them.
   const signInSettled =
     !accounts.signIn ||
     accounts.signIn.stage === "ended" ||
-    accounts.signIn.stage === "failed" ||
+    (accounts.signIn.stage === "failed" && !accounts.signIn.unsure) ||
     accounts.signIn.stage === "expired" ||
     accounts.signIn.stage === "cancelled";
   // A failed read is read again by itself: on the tiles after a reconnect (shown as the wait), and
