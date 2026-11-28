@@ -1383,8 +1383,19 @@ html:not(.js) .hero .cmd {
     aspect-ratio: auto;
     height: 340px;
   }
+  /* A wide clip takes more of the row, and its crop keeps the part that shows the point:
+     the action cards from their left edge, and the calendar from its hours. */
+  .tiles .tile-wide {
+    flex-basis: min(88vw, 400px);
+  }
   .tiles .tile-wide .tile-media :is(img, video) {
     object-position: 50% 50%;
+  }
+  .tiles [data-loop="work"] .tile-media :is(img, video) {
+    object-position: 12% 50%;
+  }
+  .tiles [data-loop="routines"] .tile-media :is(img, video) {
+    object-position: 0 50%;
   }
   .tile-title {
     font-size: 15px;
