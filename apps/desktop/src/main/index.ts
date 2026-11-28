@@ -582,6 +582,7 @@ async function main(): Promise<void> {
           localConnect: {
             ...LOCAL_CONNECT,
             worker: new URL("./settings-parse.js", import.meta.url),
+            log: (line) => console.log(line),
           },
         }
       : {}),

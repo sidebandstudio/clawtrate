@@ -524,7 +524,7 @@ it("only a person's packaged Mac app turns local connect on", () => {
       "apps/desktop/src/host/runtime.ts read options.localConnect",
       "apps/desktop/src/host/runtime.ts string "localConnect"",
       "apps/desktop/src/main/index.ts PropertyAssignment localConnect: provedRouteFor(LOCAL_CONNECT, (why) => console.log(\`[setup] couldn't verify what is listening (\${why})\`), )",
-      "apps/desktop/src/main/index.ts PropertyAssignment localConnect: { ...LOCAL_CONNECT, worker: new URL("./settings-parse.js", import.meta.url), }",
+      "apps/desktop/src/main/index.ts PropertyAssignment localConnect: { ...LOCAL_CONNECT, worker: new URL("./settings-parse.js", import.meta.url), log: (line) => console.log(line), }",
       "apps/desktop/src/main/index.ts builder localConnectFor",
       "apps/desktop/src/main/index.ts call localConnectFor( { packaged: app.isPackaged, env: process.env, switches: hasSwitch }, { // packaging/config.ts \`LOCAL_GATEWAY_HELPER\`, built and signed with the app. helper: join(process.resourcesPath, "..", "Helpers", "ClawtrateLocalGateway"), platform: process.platform, launchd: macLaunchd, }, )",
       "apps/desktop/src/setup/controller.ts PropertySignature localConnect?: LocalConnect & { worker: URL };",

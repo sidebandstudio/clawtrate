@@ -123,7 +123,7 @@ export async function lookLocally(
 ): Promise<LocalReport | null> {
   onStep(0);
   if (local.platform === "win32") return { look: { ...empty, outcome: "windows" }, found: null };
-  const read = await readLocalSettings({ ...local, worker });
+  const read = await readLocalSettings({ ...local, worker, cancelled });
   // The look only decides what the card says: every token found is dropped now.
   for (const { outcome } of read) if (outcome.kind === "found") outcome.token.drop();
   if (cancelled()) return null;
@@ -191,16 +191,25 @@ export async function lookLocally(
  * Connect's own read of the token for what the look found: afresh, for that
  * profile only, only while its settings still name the same port, and only
  * from the same profile folder, by device and inode. Every other token read is
- * dropped. Null when any of them changed.
+ * dropped. Null when any of them changed; `unfinished` when the parse of its
+ * settings gave no answer, which says nothing changed.
  */
 export async function readToken(
   local: LocalConnect,
   worker: URL,
   found: LocalFound,
-): Promise<HeldToken | null> {
-  const read = await readLocalSettings({ ...local, worker });
+  cancelled: () => boolean = () => false,
+): Promise<HeldToken | "unfinished" | null> {
+  const read = await readLocalSettings({ ...local, worker, only: found.profile, cancelled });
   let held: HeldToken | null = null;
   for (const { profile, outcome } of read) {
+    if (
+      profile === found.profile &&
+      outcome.kind === "refused" &&
+      outcome.reason === "unreadable" &&
+      outcome.why === "worker"
+    )
+      return "unfinished";
     if (outcome.kind !== "found") continue;
     if (
       profile === found.profile &&

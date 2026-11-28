@@ -1139,8 +1139,23 @@ export class SetupController implements SetupHost {
     this.publish({ ...this.state, phase: "connecting", step: 0, failure: null, unasked: false });
     let token: HeldToken | null = null;
     try {
-      token = await readToken(scoped, scoped.worker, found);
+      const read = await readToken(scoped, scoped.worker, found, () => !current());
+      // A token read is the clean-up's from here, so one that returns after Connect moved on
+      // is dropped too.
+      if (read !== "unfinished") token = read;
       if (!current()) return;
+      // The settings' parse gave no answer, after its retries: nothing was seen to change, so
+      // the card is the look's unfinished read, with Look again first.
+      if (read === "unfinished") {
+        this.localFound = null;
+        const look = this.state.look!;
+        this.publish({
+          ...initialSetupState,
+          phase: "found",
+          look: { ...look, outcome: "cant-tell", reason: "settings-unfinished", access: null },
+        });
+        return;
+      }
       if (!token) return this.fail({ kind: "changed" });
       // The earlier gateway isn't let go: the client replaces it only once this device is
       // paired here, and selects it again if this attempt fails or is let go.

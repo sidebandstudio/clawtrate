@@ -106,7 +106,7 @@ describe("a run that ended with an error of its own", () => {
       broken("ENOBUFS", 0, "the app's first lines\n"),
       answer("the app's lines\n"),
     );
-    expect(() => appLog(45, simctl.run, simctl.pause)).toThrow(
+    expect(() => appLog(45, undefined, simctl.run, simctl.pause)).toThrow(
       /^simctl spawn booted log show .*: the run failed with ENOBUFS\n$/,
     );
     expect(simctl.runs).toHaveLength(1);
@@ -149,8 +149,80 @@ describe("appLog", () => {
   it("gives the unified log five minutes, as it reads back to the session's start", () => {
     vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
     const simctl = standIn(answer("the app's lines\n"));
-    expect(appLog(45, simctl.run, simctl.pause)).toBe("the app's lines\n");
+    expect(appLog(45, undefined, simctl.run, simctl.pause)).toBe("the app's lines\n");
     expect(simctl.limits).toEqual([5 * 60_000]);
+  });
+});
+
+describe("a read with a time limit in all (#1048)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  /**
+   * A stand-in for `xcrun simctl` that gives these results in turn, on a clock that each run moves
+   * by `takes`, or by its limit if that is less, and each pause by `paused` of what it was asked.
+   */
+  function clocked(takes: number, results: SimctlResult[], paused = (ms: number) => ms) {
+    let clock = Date.UTC(2026, 10, 28, 12, 0, 0);
+    const limits: number[] = [];
+    const pauses: number[] = [];
+    const run = (_: string[], limitMs: number) => {
+      limits.push(limitMs);
+      clock += Math.min(takes, limitMs);
+      const result = results[limits.length - 1];
+      if (!result) throw new Error(`simctl ran ${limits.length} times`);
+      return result;
+    };
+    const pause = (ms: number) => {
+      pauses.push(ms);
+      clock += paused(ms);
+    };
+    return { limits, pauses, run, pause, now: () => clock };
+  }
+
+  it("gives each attempt the smaller of its own limit and what is left", () => {
+    // 90 seconds in all for a one-minute read: the first attempt keeps its minute, and the second
+    // gets the 29 seconds left after it and the pause.
+    const simctl = clocked(60_000, [stopped(), answer("https://example.com/report")]);
+    const read = simctlRead(["pbpaste", "booted"], simctl.run, simctl.pause, {
+      ms: 90_000,
+      now: simctl.now,
+    });
+    expect(read).toBe("https://example.com/report");
+    expect(simctl.limits).toEqual([60_000, 29_000]);
+  });
+
+  it("starts no attempt once a pause has run past what is left", () => {
+    // A second's pause that a loaded machine stretches to 50 seconds.
+    const simctl = clocked(20_000, [failure(TIMED_OUT), answer("never read")], () => 50_000);
+    expect(() =>
+      simctlRead(["pbpaste", "booted"], simctl.run, simctl.pause, {
+        ms: 60_000,
+        now: simctl.now,
+      }),
+    ).toThrow(new Error("simctl pbpaste booted: ran out of its 60000 ms"));
+    expect(simctl.limits).toEqual([60_000]);
+    expect(simctl.pauses).toEqual([1_000]);
+  });
+
+  it("fails without a pause when the pause would spend what is left", () => {
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    // F-557's minute: the app's log read runs to it, and our limit stops it there.
+    const simctl = clocked(60_000, [stopped(), answer("never read")]);
+    expect(() => appLog(45, 60_000, simctl.run, simctl.pause, simctl.now)).toThrow(
+      /^simctl spawn booted log show .*: ran out of its 60000 ms$/,
+    );
+    expect(simctl.limits).toEqual([60_000]);
+    expect(simctl.pauses).toEqual([]);
+  });
+
+  it("still fails a run's own error at once, ENOBUFS with time left included", () => {
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    const simctl = clocked(1_000, [broken("ENOBUFS", 0, "the app's first lines\n")]);
+    expect(() => appLog(45, 60_000, simctl.run, simctl.pause, simctl.now)).toThrow(
+      /: the run failed with ENOBUFS\n$/,
+    );
+    expect(simctl.limits).toEqual([60_000]);
+    expect(simctl.pauses).toEqual([]);
   });
 });
 
