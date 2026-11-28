@@ -88,6 +88,133 @@ async function readAgain(page: Page, labels: string[], failed = false) {
   );
 }
 
+/**
+ * The gateway drops the connection and comes back. On its return the accounts are copies of
+ * `from` under the ids given (all of them when `ids` is null), and the sheet's sign-in, if `ended`
+ * names an account, ended with the connection and its read found that account.
+ */
+async function restart(
+  page: Page,
+  { ids = null, from = "openai:second", ended = null }: Restart = {},
+) {
+  for (const connected of [false, true])
+    await page.evaluate(
+      ({ connected, ids, from, ended }) => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => {
+          const connectedAt = (state.connection.connectedAt ?? 0) + Number(connected);
+          type Account = ClawtrateState["accounts"]["accounts"][number];
+          const base: Account = state.accounts.accounts.find((account) => account.id === from) ?? {
+            id: from,
+            label: null,
+            provider: "openai",
+            type: "api_key",
+            status: "static",
+            expiresAt: null,
+            kind: "gateway",
+            made: null,
+            keptBy: null,
+            logoutSupported: false,
+          };
+          const accounts =
+            connected && ids
+              ? ids.map((id) => ({ ...base, id, label: id.slice(id.indexOf(":") + 1) }))
+              : state.accounts.accounts;
+          const signIn =
+            ended && state.accounts.signIn
+              ? {
+                  ...state.accounts.signIn,
+                  stage: "ended" as const,
+                  step: null,
+                  result: connected
+                    ? {
+                        added: [ended],
+                        landed: "shared" as const,
+                        keptBy: null,
+                        readFailed: false,
+                        locks: [],
+                      }
+                    : null,
+                }
+              : state.accounts.signIn;
+          return {
+            ...state,
+            connection: {
+              ...state.connection,
+              connectedAt,
+              status: connected ? "connected" : "reconnecting",
+              canAdmin: connected,
+            },
+            accounts: {
+              ...state.accounts,
+              readOn: state.accounts.readOn && { ...state.accounts.readOn, connectedAt },
+              accounts,
+              signIn,
+            },
+          };
+        });
+      },
+      { connected, ids, from, ended },
+    );
+}
+type Restart = { ids?: string[] | null; from?: string; ended?: string | null };
+
+/** The models setup may offer: none for now, or back as they were. */
+async function firstModels(page: Page, shown: boolean) {
+  await page.evaluate((shown) => {
+    const scope = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      keptModels?: ClawtrateState["accounts"]["firstBotModels"];
+    };
+    scope.clawtrateFixture.setState((state) => {
+      const { firstBotModels, ...rest } = state.accounts;
+      if (!shown) scope.keptModels = firstBotModels;
+      const kept = scope.keptModels;
+      const accounts = !shown
+        ? { ...rest, firstBotModels: [] }
+        : kept
+          ? { ...rest, firstBotModels: kept }
+          : rest;
+      return { ...state, accounts };
+    });
+  }, shown);
+}
+
+/** A complete read on the same connection listing copies of the sheet's own sign-in, by id. */
+async function listed(page: Page, ids: string[]) {
+  await page.evaluate((ids) => {
+    const scope = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      signedInAccount?: ClawtrateState["accounts"]["accounts"][number] | undefined;
+    };
+    scope.clawtrateFixture.setState((state) => {
+      scope.signedInAccount ??= state.accounts.accounts.find((a) => a.id === "openai:second");
+      const template = scope.signedInAccount;
+      if (!template) throw new Error("The fixture has no sign-in.");
+      return {
+        ...state,
+        accounts: {
+          ...state.accounts,
+          status: "ready",
+          accounts: ids.map((id) => ({ ...template, id })),
+        },
+      };
+    });
+  }, ids);
+}
+
+const createdWith = (page: Page) =>
+  page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { sent: BridgeCommand[] };
+    };
+    return clawtrateFixture.sent.flatMap((command) =>
+      command.type === "createBot" ? [command.account] : [],
+    );
+  });
+
 const refreshes = (page: Page) =>
   page.evaluate(() => {
     const { clawtrateFixture } = window as unknown as {
@@ -264,13 +391,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(dialog.getByText(/Waiting for your gateway to reconnect/)).toBeVisible();
       await expect(dialog.getByRole("button", { name: "Show more" })).toHaveCount(0);
       const asked = await refreshes(page);
-      await page.clock.fastForward(5_000);
+      await page.clock.runFor(5_000);
       await expect.poll(() => refreshes(page)).toBeGreaterThan(asked);
-      // Past the reconnect wait it still asks now and then: a slower gateway is found too.
-      await page.clock.fastForward(45_000);
+      // Past the reconnect wait it asks only now and then, not every five seconds: a slower
+      // gateway is found too.
+      await page.clock.runFor(40_000);
       const later = await refreshes(page);
-      await page.clock.fastForward(30_000);
-      await expect.poll(() => refreshes(page)).toBeGreaterThan(later);
+      await page.clock.runFor(25_000);
+      expect(await refreshes(page)).toBe(later);
+      await page.clock.runFor(6_000);
+      await expect.poll(() => refreshes(page)).toBe(later + 1);
       await readAgain(page, ["Workshop", "Studio"]);
       const account = dialog.getByRole("combobox", { name: "Account" });
       await expect(account).toHaveValue("");
@@ -523,14 +653,142 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(dialog.getByRole("textbox", { name: "Name" })).toBeDisabled();
     });
 
-    test("F-504: a gateway with zero bots can create the first one from an existing account", async ({
+    test("F-504: a gateway with zero bots creates the first one from the existing account chosen among several", async ({
       page,
     }) => {
       await openFixture(page, "scene=first-bot-zero&access=admin");
       await page.getByRole("button", { name: "Get started" }).click();
-      await expect(
-        page.getByTestId("new-bot").getByRole("button", { name: "Create bot" }),
-      ).toBeEnabled();
+      const dialog = page.getByTestId("new-bot");
+      // Several usable accounts and none chosen: nothing is sent through one picked unseen.
+      const account = dialog.getByRole("combobox", { name: "Account" });
+      await expect(account).toHaveValue("");
+      const create = dialog.getByRole("button", { name: "Create bot" });
+      await expect(create).toHaveCount(0);
+      await account.selectOption({ label: "OpenAI · Home" });
+      await expect(dialog.getByText("Uses OpenAI · Home.")).toBeVisible();
+      await create.click();
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      expect(await createdWith(page)).toEqual(["openai:home"]);
+    });
+
+    test("F-504: a saved account that is gone gives way to one that can still run a model", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected`);
+      const dialog = await signIn(page);
+      await expect(dialog.getByRole("button", { name: "Create bot" })).toBeEnabled();
+      await dialog.getByRole("button", { name: "Close" }).click();
+      // The account setup kept is removed; another one is on the gateway.
+      await readAgain(page, ["Workshop"]);
+      await page.getByRole("button", { name: "Get started" }).click();
+      await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      expect(await createdWith(page)).toEqual(["openai:outside-0"]);
+    });
+
+    test("F-504: a kept account that gains its model on a later read after a reconnect moves setup on", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected`);
+      const dialog = await signIn(page);
+      await expect(dialog.getByRole("button", { name: "Create bot" })).toBeEnabled();
+      await dialog.getByRole("button", { name: "Close" }).click();
+      await firstModels(page, false);
+      await page.getByRole("button", { name: "Get started" }).click();
+      await providers(page);
+      // The returned gateway's first read still has no model for it; a later one does.
+      await restart(page);
+      await providers(page);
+      await firstModels(page, true);
+      await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      expect(await createdWith(page)).toEqual(["openai:second"]);
+    });
+
+    test("F-504: a saved choice survives an empty read after a reconnect, and setup moves on when it returns", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected`);
+      const dialog = await signIn(page);
+      await expect(dialog.getByRole("button", { name: "Create bot" })).toBeEnabled();
+      await dialog.getByRole("button", { name: "Close" }).click();
+      // Reopened while a complete read can't offer the saved account.
+      await listed(page, []);
+      await page.getByRole("button", { name: "Get started" }).click();
+      await providers(page);
+      // The gateway restarts; its first read is empty, a later one has the account again.
+      await restart(page);
+      await providers(page);
+      await listed(page, ["openai:second"]);
+      await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      expect(await createdWith(page)).toEqual(["openai:second"]);
+    });
+
+    test("F-504: a read under way after a failed one keeps the waiting line and its Try again", async ({
+      page,
+    }) => {
+      await page.clock.install({ time: NOW });
+      await openFixture(page, FIRST);
+      const dialog = await providers(page);
+      await outsideAccounts(page, false, []);
+      await outsideAccounts(page, true, []);
+      await readAgain(page, [], true);
+      await page.clock.runFor(45_000);
+      const stalled = dialog.getByText(
+        "Your gateway hasn’t reconnected. Try again to finish setup.",
+      );
+      await expect(stalled).toBeVisible();
+      // The next read starts: the error is cleared and the accounts load.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: { ...state.accounts, status: "loading", error: null },
+        }));
+      });
+      await expect(stalled).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Show more" })).toHaveCount(0);
+    });
+
+    test("F-504: the account a sign-in confirmed across a reconnect is used over the one chosen before", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected&create=account-unusable`);
+      const dialog = await signIn(page);
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await expect(dialog.getByText("This account can’t run a model here.")).toBeVisible();
+      await dialog.getByRole("button", { name: "Connect another account" }).click();
+      await dialog.getByRole("button", { name: /^OpenAI/ }).click();
+      await dialog.getByRole("button", { name: "Use a device code", exact: false }).click();
+      await expect(dialog.locator(".b-code code")).toBeVisible();
+      await restart(page, { ids: ["openai:second", "openai:third"], ended: "openai:third" });
+      await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
+      await expect(dialog.getByText("Uses OpenAI · third.")).toBeVisible();
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      expect(await createdWith(page)).toEqual(["openai:second", "openai:third"]);
+    });
+
+    test("F-504: a sign-in setup moved on from is let go, so Connect another account starts afresh", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&create=account-unusable`);
+      await signIn(page);
+      await restart(page, { ids: ["openai:unusable"], ended: "openai:unusable" });
+      const dialog = page.getByTestId("new-bot");
+      await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await expect(dialog.getByText("This account can’t run a model here.")).toBeVisible();
+      await dialog.getByRole("button", { name: "Connect another account" }).click();
+      // The provider tiles, not the old sign-in choosing the same account again.
+      await expect(dialog.getByRole("button", { name: /^OpenAI/ })).toBeVisible();
+      await expect(dialog.getByRole("heading", { name: "Connect an account" })).toBeVisible();
     });
   });
 }

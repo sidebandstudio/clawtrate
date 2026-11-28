@@ -105,7 +105,8 @@ export function NewBot({
   const [pictureBusy, setPictureBusy] = useState(false);
   const [firstConnect, setFirstConnect] = useState<boolean | null>(null);
   const [connectReadAt, setConnectReadAt] = useState(connection.connectedAt);
-  const [chooseAfterReconnect, setChooseAfterReconnect] = useState(false);
+  // An account setup moved on to by itself, not one the person picked: it is named in full.
+  const [foundForThem, setFoundForThem] = useState(false);
   const [signedIn, setSignedIn] = useState<string | null>(
     () => (first ? firstDraftFor(connection)?.account : null) ?? null,
   );
@@ -211,14 +212,16 @@ export function NewBot({
     accounts.readOn?.gatewayId === openedOn &&
     accounts.readOn?.target === target &&
     accounts.readOn?.connectedAt === connection.connectedAt;
-  const firstChoice =
-    first && ready && (!chooseAfterReconnect || signedIn !== null)
-      ? firstBotModel(accounts, signedIn)
-      : null;
   const candidates =
     first && ready
       ? accounts.accounts.filter((account) => firstBotModel(accounts, account.id))
       : [];
+  // With several usable accounts and none chosen or confirmed, the person chooses: Create never
+  // sends its real request through an account picked for them unseen. One goes straight on.
+  const firstChoice =
+    first && ready && (signedIn !== null || candidates.length <= 1)
+      ? firstBotModel(accounts, signedIn)
+      : null;
   const keptAccount = accounts.accounts.find(
     (account) =>
       account.keptBy !== null &&
@@ -229,13 +232,30 @@ export function NewBot({
   const [knownAtConnect, setKnownAtConnect] = useState<readonly string[]>([]);
   // The connection whose first reads after a reconnect found nothing usable: read again on it.
   const [rereadOn, setRereadOn] = useState<number | null>(null);
+  // A settled sign-in setup moved on from, let go once.
+  const [usedSignIns, setUsedSignIns] = useState(0);
+  useEffect(() => {
+    if (usedSignIns > 0) void bridge.send({ type: "dismissSignIn" }).catch(() => {});
+  }, [bridge, usedSignIns]);
   if (first && firstConnect === null && ready && canSubmitHere && admin) {
+    // A saved choice that can no longer run a model gives way to the accounts that still can,
+    // offered as for a choice never made, before any sign-in is asked for.
+    const gone = signedIn !== null && firstChoice === null && candidates.length > 0;
+    if (gone) {
+      setSignedIn(null);
+      keepFirstDraft(draft.name, null);
+    }
     setConnectReadAt(connection.connectedAt);
     setKnownAtConnect(candidates.map((account) => account.id));
-    setFirstConnect(firstChoice === null && !keptAccount);
+    setFirstConnect(!gone && firstChoice === null && candidates.length <= 1 && !keptAccount);
   }
   const returning = firstConnect === true && connectReadAt !== connection.connectedAt;
   const accountReadFailed = accounts.status === "error" || accounts.modelsStatus === "error";
+  // How the last finished read ended: a read under way after a failed one keeps the waiting line
+  // (and its Try again) instead of showing the tiles while it loads.
+  const [lastReadFailed, setLastReadFailed] = useState(false);
+  if (accountReadFailed !== lastReadFailed && (accountReadFailed || ready))
+    setLastReadFailed(accountReadFailed);
   // A sign-in of this sheet's still under way, or one whose own ending decides what comes next,
   // is the sign-in's to finish. One that ended, failed, expired or was cancelled holds nothing.
   const signInSettled =
@@ -249,21 +269,28 @@ export function NewBot({
     if (rereadOn !== connection.connectedAt) setRereadOn(connection.connectedAt);
   }
   // Every complete read on the current connection is looked at, not only the first after a
-  // reconnect: an account with a model that wasn't there when the tiles opened moves setup on by
-  // itself (one), or is offered with the others (several). The account confirmed in this sheet,
-  // if any, stays the one used.
+  // reconnect. The account this sheet's own sign-in confirmed wins, over an earlier choice too.
+  // Else an account chosen earlier is taken up again once it has a model it lacked when the tiles
+  // opened, or on a returned connection; with none chosen, an account with a model that wasn't
+  // there when the tiles opened moves setup on by itself (one), or is offered with the others.
   if (first && firstConnect === true && ready && canSubmitHere && admin && signInSettled) {
     if (returning) setConnectReadAt(connection.connectedAt);
     const fresh = candidates.filter((account) => !knownAtConnect.includes(account.id));
     const ended = accounts.signIn && accounts.signIn.stage === "ended" ? accounts.signIn : null;
-    const confirmed = ended ? recoveredSignInAccount(ended, ended.method) : null;
-    if (signedIn ? returning && firstChoice !== null : fresh.length > 0) {
-      if (signedIn === null) {
-        if (confirmed && fresh.some((account) => account.id === confirmed))
-          chooseFirstAccount(confirmed);
-        else if (fresh.length === 1) chooseFirstAccount(fresh[0]!.id);
-        setChooseAfterReconnect(true);
-      }
+    const recovered = ended ? recoveredSignInAccount(ended, ended.method) : null;
+    const confirmed = candidates.some((account) => account.id === recovered) ? recovered : null;
+    const moveOn = confirmed
+      ? true
+      : signedIn
+        ? firstChoice !== null && (returning || !knownAtConnect.includes(signedIn))
+        : fresh.length > 0;
+    if (moveOn) {
+      if (confirmed) chooseFirstAccount(confirmed);
+      else if (signedIn === null && fresh.length === 1) chooseFirstAccount(fresh[0]!.id);
+      if (confirmed || signedIn === null) setFoundForThem(true);
+      // The settled sign-in is used up here, so Connect another account starts afresh instead of
+      // restoring it and choosing the same account again.
+      if (accounts.signIn) setUsedSignIns((count) => count + 1);
       setFirstConnect(false);
     } else if (returning && rereadOn !== connection.connectedAt) {
       setRereadOn(connection.connectedAt);
@@ -303,7 +330,7 @@ export function NewBot({
     (showFirstConnect
       ? !canSubmitHere ||
         (returning && !ready && !accountReadFailed) ||
-        (rereading && accountReadFailed)
+        (rereading && lastReadFailed)
       : connection.status === "reconnecting" ||
         connection.status === "connecting" ||
         connection.status === "error");
@@ -602,7 +629,7 @@ export function NewBot({
           </Note>
         ) : !ready ? (
           <p role="status">Checking which models your gateway can use…</p>
-        ) : chooseAfterReconnect && signedIn === null && candidates.length > 0 ? (
+        ) : signedIn === null && candidates.length > 1 ? (
           <label className="b-field">
             Account
             <select
@@ -636,7 +663,7 @@ export function NewBot({
             </label>
             <p className="b-hint">
               Uses{" "}
-              {chooseAfterReconnect ||
+              {foundForThem ||
               accounts.accounts.filter(
                 (account) => account.provider === firstChoice.account.provider,
               ).length > 1
@@ -1111,7 +1138,7 @@ export function NewBot({
           onDone={(account) => {
             if (first) {
               if (account) chooseFirstAccount(account);
-              setChooseAfterReconnect(false);
+              setFoundForThem(false);
               setFirstConnect(false);
               focusStep();
               return;
