@@ -647,6 +647,28 @@ h3 {
 .loop-toggle:active {
   transform: scale(0.92);
 }
+/* A clip whose file did not load: its poster stays, and the button becomes a struck-through
+   play mark that says so. */
+.loop-toggle[data-state="broken"] {
+  opacity: 1;
+  cursor: default;
+}
+.loop-toggle[data-state="broken"] .i-play {
+  display: block;
+  opacity: 0.55;
+}
+.loop-toggle[data-state="broken"]::after {
+  content: "";
+  position: absolute;
+  width: 20px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: rotate(-45deg);
+}
+.loop-toggle[data-state="broken"]:active {
+  transform: none;
+}
 :hover > .loop-toggle,
 .loop-toggle:focus-visible,
 .loop-toggle:not([data-state="playing"]) {

@@ -361,69 +361,7 @@
     still.addEventListener("change", () => still.matches && end());
   }
 
-  // The clips: each tile's poster loads as it comes near, and its clip plays only while it is
-  // on screen and the page is visible. Under reduced motion a clip waits for its play button.
   const tiles = document.querySelector("[data-tiles]");
-  const words = tiles ? tiles.dataset : { pause: "Pause {title}", play: "Play {title}" };
-  const loops = [...document.querySelectorAll("[data-loop][data-video]")].map((fig) => {
-    const media = fig.querySelector(".tile-media");
-    const button = media.querySelector(".loop-toggle");
-    const title = (
-      fig.querySelector(".tile-title") || fig.closest("section").querySelector("h2")
-    ).textContent.trim();
-    const loop = { fig, media, button, title, video: null, wanted: !still.matches, near: false };
-    button.hidden = false;
-    button.addEventListener("click", () => {
-      loop.wanted = !loop.wanted;
-      sync(loop);
-    });
-    return loop;
-  });
-  function sync(loop) {
-    const go = loop.wanted && loop.near && !document.hidden;
-    if (go && !loop.video) {
-      const video = document.createElement("video");
-      const img = loop.media.querySelector("img");
-      video.muted = true;
-      video.loop = true;
-      video.playsInline = true;
-      video.preload = "auto";
-      video.width = img.width;
-      video.height = img.height;
-      video.setAttribute("aria-hidden", "true");
-      video.addEventListener("playing", () => (video.dataset.ready = ""));
-      video.src = loop.fig.dataset.video;
-      loop.media.insertBefore(video, loop.button);
-      loop.video = video;
-    }
-    if (go) loop.video.play().catch(() => {});
-    else if (loop.video && !loop.video.paused) loop.video.pause();
-    loop.button.dataset.state = loop.wanted ? "playing" : "paused";
-    loop.button.setAttribute(
-      "aria-label",
-      (loop.wanted ? words.pause : words.play).replace("{title}", loop.title),
-    );
-  }
-  if ("IntersectionObserver" in window) {
-    const watch = new IntersectionObserver(
-      (entries) =>
-        entries.forEach((entry) => {
-          const loop = loops.find((each) => each.fig === entry.target);
-          loop.near = entry.isIntersecting;
-          sync(loop);
-        }),
-      { rootMargin: "80px" },
-    );
-    loops.forEach((loop) => watch.observe(loop.fig));
-  }
-  loops.forEach(sync);
-  document.addEventListener("visibilitychange", () => loops.forEach(sync));
-  still.addEventListener("change", () =>
-    loops.forEach((loop) => {
-      loop.wanted = !still.matches;
-      sync(loop);
-    }),
-  );
 
   // On a phone the tiles are a row to swipe; then the row itself takes focus, so a keyboard
   // can scroll it too.
@@ -441,9 +379,10 @@
     }).observe(tiles);
   }
 
-  // The Claws that watch: the one on the film's ledge and the one peeking over a tile. Their
-  // eyes follow the pointer while they are on screen; off screen they hold still.
-  const watchers = [...document.querySelectorAll(".peek, .claw-perch")].map((el) => {
+  // The Claws that watch: the one on the film's ledge, the one peeking over a tile and the
+  // two beside headings. Their eyes follow the pointer while they are on screen and motion
+  // is allowed; otherwise no frame is asked for, and off screen they hold still.
+  const watchers = [...document.querySelectorAll(".peek, .claw-perch, .claw-side")].map((el) => {
     const art = el.querySelector(".claw-art");
     let gaze = art.dataset.gaze;
     if (!gaze) {
@@ -487,23 +426,22 @@
   }
   function onPointer(event) {
     pointer = { x: event.clientX, y: event.clientY };
-    if (!frame) frame = requestAnimationFrame(look);
+    if (!frame && !still.matches && watchers.some((w) => w.seen))
+      frame = requestAnimationFrame(look);
   }
   window.addEventListener(hover.matches ? "pointermove" : "pointerdown", onPointer, {
     passive: true,
   });
 
-  // The peeking Claw comes up when a tile is hovered or focused, waves when it is its own
-  // tile, and cheers when pressed.
+  // The peeking Claw comes up when a tile is hovered or focused, and hops when it is its own
+  // tile. It is only a picture: nothing to press, and hidden from screen readers.
   const peek = document.querySelector("[data-peek]");
   if (peek && tiles) {
     const art = peek.querySelector(".claw-art");
     const home = peek.closest(".tile");
-    let beat = 0;
     let over = null;
     const settle = () => {
-      if (beat) return;
-      art.dataset.state = over === home ? "waiting" : "idle";
+      art.dataset.state = over === home ? "done" : "idle";
     };
     const set = (tile) => {
       over = tile;
@@ -516,14 +454,6 @@
     tiles.addEventListener("focusin", (event) => set(event.target.closest(".tile")));
     tiles.addEventListener("focusout", (event) => {
       if (!tiles.contains(event.relatedTarget)) set(null);
-    });
-    peek.addEventListener("click", () => {
-      clearTimeout(beat);
-      art.dataset.state = "done";
-      beat = setTimeout(() => {
-        beat = 0;
-        settle();
-      }, 1700);
     });
   }
 })();

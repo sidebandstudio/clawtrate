@@ -374,6 +374,7 @@
               data-film-toggle
               data-pause="Pause the walkthrough video"
               data-play="Play the walkthrough video"
+              data-broken="The walkthrough video did not load"
               aria-label="Pause the walkthrough video"
               hidden
             >
@@ -464,6 +465,7 @@
           data-tiles
           data-pause="Pause clip for {title}"
           data-play="Play clip for {title}"
+          data-broken="Clip did not load for {title}"
         >
           <figure class="tile tile-wide rise" data-loop="work" data-video="media/loops/work.mp4">
             <div class="tile-media">
@@ -685,7 +687,7 @@
                 height="1000"
                 loading="lazy"
                 decoding="async"
-                alt="A Messaged T3 Code card in Clawtrate's dark theme, showing T3 Code's logo as coding work handed to T3 Code appears and updates its state."
+                alt='A Messaged T3 Code card in dark mode. Otto&apos;s request shows "Call made". Then the call returns with T3 Code&apos;s reply, a file chip, and "Open thread".'
               />
               <button class="loop-toggle" type="button" hidden>
                 <svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true">
@@ -698,7 +700,7 @@
             </div>
             <figcaption>
               <span class="pill">T3 Code</span>
-              <span class="tile-title">Coding handed to T3 Code</span>
+              <span class="tile-title">Cards for T3 Code calls</span>
             </figcaption>
           </figure>
           <figure class="tile rise" data-loop="usage" data-video="media/loops/usage.mp4">
@@ -2581,6 +2583,7 @@
     <script src="claw-draw.js" defer></script>
     <script src="claws.js" defer></script>
     <script src="parade.js" defer></script>
+    <script src="clips.js" defer></script>
     <script src="live.js" defer></script>
   </body>
 </html>
