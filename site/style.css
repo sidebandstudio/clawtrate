@@ -1397,6 +1397,13 @@ html:not(.js) .hero .cmd {
   .tiles [data-loop="routines"] .tile-media :is(img, video) {
     object-position: 0 50%;
   }
+  /* The setup clip keeps its middle, where the setup screen sits, so its words stay readable. */
+  .start-tile .tile-media {
+    aspect-ratio: 4 / 5;
+  }
+  .start-tile .tile-media :is(img, video) {
+    object-position: 50% 50%;
+  }
   .tile-title {
     font-size: 15px;
   }
