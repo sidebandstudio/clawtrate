@@ -12,16 +12,21 @@
   };
 
   // Which build leads: only when the browser itself reports this Mac's chip. Safari and Firefox
-  // never do, so there both stay even, with the line that says how to find out.
+  // never do, so there both stay even, with the line that says how to find out. An answer that
+  // comes after someone has started on the buttons changes nothing: a control in use never moves.
   const get = document.querySelector("[data-get]");
   const chip = document.querySelector("[data-chip]");
+  let started = false;
+  ["focusin", "pointerover", "pointerdown"].forEach((type) =>
+    get.addEventListener(type, () => (started = true)),
+  );
   const ua = navigator.userAgentData;
   if (ua && ua.platform === "macOS" && ua.getHighEntropyValues) {
     ua.getHighEntropyValues(["architecture"]).then(
       ({ architecture }) => {
         const lead = get.querySelector(`[data-arch="${architecture}"]`);
         const words = chip.dataset[architecture];
-        if (!lead || !words) return;
+        if (!lead || !words || started) return;
         get.prepend(lead);
         get.querySelectorAll("[data-arch]").forEach((link) => {
           if (link === lead) return;
@@ -102,84 +107,152 @@
     choose("brew");
   });
 
-  // The setup clip plays, muted and looping, only while it is on screen and the page is visible.
-  // It is fetched only then: a clip that leaves the screen before it has all arrived stops
-  // downloading. Under reduced motion, or when the browser refuses to play it, it waits on its
-  // poster with its play button showing.
+  // The setup clip shows its poster until it plays. It loads only while it is near the screen,
+  // and plays, muted and looping, only while a third of it is on screen and the page is
+  // visible. It lets go of its file when it leaves that area or the page is hidden, and picks up
+  // where it was when it comes back. The visitor's own play or pause is kept apart from the
+  // system's motion setting: under reduced motion the clip waits on its poster until pressed,
+  // and turning reduced motion on puts the poster back but never restarts a clip the visitor
+  // paused. A play the browser refuses leaves the poster and a working play button.
   const fig = document.querySelector("[data-clip]");
   if (fig) {
     const media = fig.querySelector(".tile-media");
     const img = media.querySelector("img");
     const button = media.querySelector(".loop-toggle");
     const title = document.getElementById("next-title").textContent.trim();
-    let wanted = !still.matches;
-    let near = false;
+    const watch = "IntersectionObserver" in window;
+    let choice = null; // the visitor's own: "play" or "pause"
+    let refused = false;
+    let near = !watch;
+    let seen = !watch;
+    let playing = false;
+    let pending = false;
+    let time = 0;
+    let dwell = 0;
     let video = null;
-    const label = () => {
-      button.dataset.state = wanted ? "playing" : "paused";
+    const want = () => (choice ? choice === "play" : watch && !still.matches && !refused);
+    const render = () => {
+      const on = playing || (pending && want());
+      button.dataset.state = on ? "playing" : "paused";
       button.setAttribute(
         "aria-label",
-        (wanted ? fig.dataset.pause : fig.dataset.play).replace("{title}", title),
+        (on ? fig.dataset.pause : fig.dataset.play).replace("{title}", title),
       );
     };
-    const drop = () => {
-      video.removeAttribute("src");
-      video.load();
-      video.remove();
-      video = null;
+    const attach = () => {
+      if (video) return;
+      const v = document.createElement("video");
+      // The source's own size, as the poster's attributes give it.
+      v.width = Number(img.getAttribute("width"));
+      v.height = Number(img.getAttribute("height"));
+      v.setAttribute("aria-hidden", "true");
+      v.muted = true;
+      v.loop = true;
+      v.playsInline = true;
+      v.preload = "auto";
+      v.addEventListener("playing", () => {
+        playing = true;
+        v.dataset.ready = "";
+        render();
+      });
+      ["pause", "emptied"].forEach((type) =>
+        v.addEventListener(type, () => {
+          playing = false;
+          render();
+        }),
+      );
+      if (time) v.addEventListener("loadedmetadata", () => (v.currentTime = time), { once: true });
+      v.src = fig.dataset.video;
+      media.insertBefore(v, button);
+      video = v;
     };
-    const whole = () =>
-      video.buffered.length > 0 &&
-      video.buffered.end(video.buffered.length - 1) >= video.duration - 0.1;
+    // Lets go of the file: the poster shows again, and nothing more is fetched.
+    const release = () => {
+      if (!video) return;
+      const v = video;
+      video = null;
+      playing = false;
+      time = v.currentTime || time;
+      v.pause();
+      v.removeAttribute("src");
+      v.load();
+      v.remove();
+    };
+    const start = () => {
+      const v = video;
+      pending = true;
+      v.play().then(
+        () => {
+          pending = false;
+          render();
+        },
+        (error) => {
+          pending = false;
+          // A start cut short by a pause or by letting go of the file is not a refusal.
+          if (v !== video || (error && error.name === "AbortError")) return render();
+          refused = true;
+          if (choice === "play") choice = null;
+          sync();
+        },
+      );
+    };
     const sync = () => {
-      const go = wanted && near && !document.hidden;
-      if (go && !video) {
-        video = document.createElement("video");
-        video.muted = true;
-        video.loop = true;
-        video.playsInline = true;
-        video.preload = "auto";
-        video.poster = img.currentSrc || img.src;
-        video.width = img.width;
-        video.height = img.height;
-        video.setAttribute("aria-hidden", "true");
-        video.addEventListener("playing", () => (video.dataset.ready = ""));
-        video.src = fig.dataset.video;
-        media.insertBefore(video, button);
-      }
-      if (go) {
-        const playing = video;
-        video.play().catch((error) => {
-          // A pause or a drop interrupts a play on purpose; anything else is a refusal.
-          if (error.name === "AbortError" || playing !== video) return;
-          wanted = false;
-          label();
-        });
+      const show = !document.hidden;
+      const run = want() && seen && show;
+      const load = want() && near && show;
+      if (run || load) attach();
+      if (run) {
+        if (video.paused && !pending) start();
       } else if (video) {
-        video.pause();
-        if (!near && !whole()) drop();
+        if (!video.paused) video.pause();
+        // Keep the frame the visitor paused on while it is near; otherwise back to the poster.
+        if (!load && !(near && show && choice === "pause")) release();
       }
-      label();
+      render();
     };
     button.hidden = false;
     button.addEventListener("click", () => {
-      wanted = !wanted;
+      refused = false;
+      choice = playing || (pending && want()) ? "pause" : "play";
+      // A press counts as near and seen: the visitor is looking at it.
+      if (choice === "play") near = seen = true;
       sync();
     });
+    // The setting wins over a play the visitor chose before it; a pause stays theirs.
     still.addEventListener("change", () => {
-      wanted = !still.matches;
+      if (still.matches && choice === "play") choice = null;
       sync();
     });
     document.addEventListener("visibilitychange", sync);
-    if ("IntersectionObserver" in window)
+    // Near enough to load is a margin around the window; on screen enough to play is a third of
+    // the clip in view for a moment, so a clip passed over by a quick scroll does not start.
+    if (watch) {
       new IntersectionObserver(
         (entries) => {
           near = entries[entries.length - 1].isIntersecting;
           sync();
         },
-        { rootMargin: "80px" },
+        { rootMargin: "240px" },
       ).observe(fig);
-    label();
+      new IntersectionObserver(
+        (entries) => {
+          const entry = entries[entries.length - 1];
+          const now = entry.isIntersecting && entry.intersectionRatio >= 0.33;
+          clearTimeout(dwell);
+          if (now && !seen)
+            dwell = setTimeout(() => {
+              seen = true;
+              sync();
+            }, 220);
+          else if (!now) {
+            seen = false;
+            sync();
+          }
+        },
+        { threshold: [0, 0.33, 0.66] },
+      ).observe(fig);
+    }
+    render();
   }
 
   // What's new: open from the start while its lists are short, so the newest changes show
@@ -187,12 +260,21 @@
   const news = document.querySelector(".whats-new");
   if (news && news.querySelectorAll("li").length <= 12) news.open = true;
 
-  // Entrances: the parts below the first screen rise in turn, once.
+  // Entrances: the parts below the first screen rise in turn, once. A part that takes focus
+  // first is shown at once (style.css) and stays.
   const parts = [...document.querySelectorAll(".dl-rise")];
   if (!("IntersectionObserver" in window)) {
     document.documentElement.classList.remove("dl-entrances");
     return;
   }
+  document.addEventListener("focusin", (event) =>
+    event.target.closest?.(".dl-rise")?.classList.add("in"),
+  );
+  // The first screen's snow and the Lantern's drift wait while it is out of view.
+  const hero = document.querySelector(".dl-hero");
+  new IntersectionObserver((entries) =>
+    hero.classList.toggle("dl-away", !entries[entries.length - 1].isIntersecting),
+  ).observe(hero);
   const watcher = new IntersectionObserver(
     (entries) => {
       entries

@@ -1649,6 +1649,11 @@ html:not(.js) .dl-cmd {
 :root[data-theme="light"] .dl-hero .snow i {
   background: rgba(8, 60, 90, 0.22);
 }
+/* While the first screen is out of view, its snow and the Lantern wait (download.js). This
+   outranks every rule that starts a motion there. */
+.dl-hero.dl-away * {
+  animation-play-state: paused !important;
+}
 @keyframes dl-snow {
   from {
     transform: translate(0, 0);
@@ -1860,6 +1865,15 @@ html:not(.js) .dl-cmd {
   opacity: 1;
   transform: none;
 }
+/* Anything that takes focus shows at once, risen or not. */
+.dl-lantern-zone:focus-within {
+  animation: none;
+}
+.dl-entrances .dl-rise:focus-within {
+  opacity: 1;
+  transform: none;
+  transition: none;
+}
 @media (prefers-reduced-motion: reduce) {
   .dl-lantern-zone {
     animation: none;
@@ -2022,20 +2036,20 @@ html:not(.js) .dl-cmd {
     grid-template-columns: minmax(0, 1fr);
     text-align: center;
   }
+  /* The Clawling first, as in the page, on a hill wide enough to hold the line below it. */
   .dl-later .shore {
     left: 50%;
-    width: 360px;
+    width: 560px;
     bottom: auto;
-    top: 96px;
-    height: 360px;
+    top: 116px;
+    height: 560px;
     translate: -50% 0;
   }
   .dl-later-text {
-    order: -1;
-    padding: 28px 24px 4px;
+    padding: 14px 24px 30px;
   }
   .claw-clawling.dl-clawling {
-    margin-top: 4px;
+    margin-top: 22px;
   }
 }
 @media (max-width: 640px) {
