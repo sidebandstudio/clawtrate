@@ -163,10 +163,15 @@ code {
 html:not(.js) :is([data-theme-toggle], [data-copy]) {
   display: none;
 }
-/* Read aloud, not shown: the full stop between the name and the slogan. It stays in the
-   line, at no width, so a screen reader reads "Clawtrate." as one word. */
-.name-stop {
-  font-size: 0;
+/* Read aloud, not shown: the heading's one sentence. What is shown, the name and the slogan
+   with its highlighted halves, is hidden from screen readers. */
+.read {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .skip {
   position: absolute;
@@ -330,21 +335,22 @@ html:not(.js) :is([data-theme-toggle], [data-copy]) {
   line-height: 0.92;
   letter-spacing: -0.045em;
 }
-.name-logo {
+.name-replay {
   flex: none;
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 0.21em;
+  background: none;
+}
+.name-logo {
+  display: block;
   width: 0.78em;
   height: 0.78em;
   border-radius: 0.21em;
 }
-.name {
+.hero-title {
   position: relative;
-}
-/* While the name comes in, live.js flies a copy of each half; the word itself stays one
-   word of plain text. */
-.name-half {
-  position: absolute;
-  white-space: pre;
-  pointer-events: none;
 }
 .slogan {
   font-size: clamp(24px, 2.8vw, 40px);
@@ -649,6 +655,28 @@ h3 {
 .loop-toggle:active {
   transform: scale(0.92);
 }
+/* A clip whose file did not load: its poster stays, and the button becomes a struck-through
+   play mark that says so. */
+.loop-toggle[data-state="broken"] {
+  opacity: 1;
+  cursor: default;
+}
+.loop-toggle[data-state="broken"] .i-play {
+  display: block;
+  opacity: 0.55;
+}
+.loop-toggle[data-state="broken"]::after {
+  content: "";
+  position: absolute;
+  width: 20px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: rotate(-45deg);
+}
+.loop-toggle[data-state="broken"]:active {
+  transform: none;
+}
 :hover > .loop-toggle,
 .loop-toggle:focus-visible,
 .loop-toggle:not([data-state="playing"]) {
@@ -765,9 +793,6 @@ h3 {
   transform: translateY(-58%);
   transition: transform 460ms cubic-bezier(0.3, 1.5, 0.5, 1);
   -webkit-tap-highlight-color: transparent;
-}
-.js .peek {
-  cursor: pointer;
 }
 .peek[data-up] {
   transform: translateY(-82%);
@@ -1018,11 +1043,10 @@ h3 {
   padding-left: 18px;
 }
 
-/* The close: the brand's deep green, with the bots along its foot. */
+/* The close: the brand's deep green. */
 .close {
   max-width: none;
-  margin-top: var(--gap-section);
-  padding: clamp(64px, 8vw, 112px) var(--edge) 0;
+  padding: clamp(64px, 8vw, 112px) var(--edge) clamp(56px, 7vw, 96px);
   background: var(--close-bg);
   color: var(--close-ink);
   overflow: hidden;
@@ -1106,37 +1130,73 @@ h3 {
 .close a:not(.btn):hover {
   color: inherit;
 }
-.cast {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  max-width: 960px;
-  height: clamp(64px, 7vw, 104px);
-  margin: clamp(56px, 6vw, 96px) auto 0;
-  overflow: hidden;
-  pointer-events: none;
+/* The Claws' band: eight Claws from the avatar spec, big, on one line (two rows of four
+   on a phone). parade.js brings them in, dresses them and sends a wave down the line as
+   the band scrolls by. The band clips sideways, so a Claw coming in from the window's
+   edge never widens the page. */
+.claws {
+  max-width: none;
+  padding: var(--gap-section) 0 clamp(56px, 7vw, 104px);
+  overflow-x: clip;
 }
-/* The parade: Claws from the avatar spec peek over the band's lower edge, each
-   with its own habit (parade.js). Their eyes follow the pointer while it is
-   near the page's end. */
-.pc {
-  --sink: 16%;
-  flex: none;
-  width: clamp(52px, 7vw, 104px);
-  transform: translateY(var(--sink));
-  pointer-events: auto;
+.claws h2 {
+  text-align: center;
+}
+.cast-stage {
+  max-width: calc(var(--max) + 2 * var(--edge));
+  margin: clamp(28px, 4vw, 56px) auto 0;
+  padding: 0 var(--edge);
+}
+.cast {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: clamp(8px, 1.4vw, 24px);
+  align-items: end;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pc-press {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 24px;
+  background: none;
+  color: inherit;
   -webkit-tap-highlight-color: transparent;
 }
-.js .pc {
+.pc-press:enabled {
   cursor: pointer;
 }
-.pc:nth-child(odd) {
-  --sink: 11%;
-  width: clamp(46px, 5.8vw, 88px);
+.pc-press:focus-visible {
+  outline-offset: 6px;
+}
+/* .pc-go carries the arrival, .pc-hop the wave and the hop that notices the pointer. */
+.pc-go,
+.pc-hop {
+  position: relative;
+  display: block;
+  transform-origin: 50% 100%;
+}
+/* A soft shadow on the floor, which stays down while the Claw hops. */
+.pc-go::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 18%;
+  right: 18%;
+  bottom: 4%;
+  height: 7%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(0, 0, 0, 0.32), transparent);
+}
+:root[data-theme="light"] .pc-go::after {
+  background: radial-gradient(closest-side, rgba(0, 0, 0, 0.14), transparent);
 }
 .pc .claw-art {
   display: block;
-  /* Where a Shellfolk squashes from as it ducks in or out (parade.js). */
+  /* Where a Claw squashes from when it scrambles. */
   transform-origin: 50% 88%;
 }
 /* The eyes: the pupils move toward the pointer, set by parade.js in grid units. */
@@ -1147,69 +1207,62 @@ h3 {
 .pc .claw-art:not([data-state="idle"]) [data-part="pupil"] {
   translate: none;
 }
-/* A thinker's dots rise one after another. */
-.pc-dots circle {
-  opacity: 0;
-  animation: pc-dot 1500ms ease-in-out infinite;
-}
-.pc-dots circle:nth-child(2) {
-  animation-delay: 200ms;
-}
-.pc-dots circle:nth-child(3) {
-  animation-delay: 400ms;
-}
-@keyframes pc-dot {
-  0%,
-  100% {
-    opacity: 0;
-  }
-  30%,
-  70% {
-    opacity: 1;
-  }
-}
-/* A doze: lids down, a slow breath and drifting Zs, until the pointer comes near. */
-.pc-zs {
-  display: none;
-}
-.pc [data-doze] .pc-zs {
-  display: inline;
-}
-.pc [data-doze] .pc-zs path {
-  opacity: 0;
+/* What a Claw wears pops on from where it sits; before its turn it is not there yet. */
+.claw-art .wear {
   transform-box: fill-box;
-  animation: pc-z 2600ms ease-out infinite;
+  transform-origin: 50% 100%;
 }
-.pc [data-doze] .pc-zs path:nth-child(2) {
-  animation-delay: 1300ms;
-}
-@keyframes pc-z {
-  0% {
-    opacity: 0;
-    translate: 0 1px;
-  }
-  30% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-    translate: 1.5px -3px;
-  }
-}
-.pc [data-doze] [data-part="lid"] {
-  animation: none !important;
-  translate: 0 5.4px;
-}
-.pc [data-doze] [data-s="idle"] > [data-part="creature"] {
-  animation: av-lean 4200ms cubic-bezier(0.45, 0, 0.55, 1) infinite !important;
+.claw-art[data-bare] .wear {
+  opacity: 0;
 }
 /* Off screen or in a hidden tab, nothing moves. */
-.cast[data-paused] *,
-.cast[data-paused] {
+.cast-stage[data-paused] *,
+.cast-stage[data-paused] {
   animation-play-state: paused !important;
 }
-.cast[data-paused] [data-part="pupil"] {
+.cast-stage[data-paused] [data-part="pupil"] {
   transition: none;
+}
+
+/* The Claws beside two headings: a Lantern in glasses by the questions and a Shellfolk in a
+   party hat by the download. Each comes up when its section scrolls in (claws.js). */
+.faq-head,
+.close-head {
+  display: flex;
+  align-items: flex-end;
+  gap: clamp(10px, 1.4vw, 18px);
+}
+.claw-side {
+  flex: none;
+  width: clamp(52px, 5vw, 72px);
+  margin-bottom: -0.1em;
+}
+.claw-side .claw-art {
+  display: block;
+}
+.close-head .claw-side {
+  width: clamp(60px, 6vw, 88px);
+}
+/* Hidden only once claws.js has found it out of sight, so a late script never hides one
+   already on screen. */
+.js .claw-side[data-wake][data-asleep] {
+  opacity: 0;
+  transform: translateY(40%) scale(0.7);
+  transform-origin: 50% 100%;
+}
+.js .claw-side[data-wake][data-woke] {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 300ms var(--ease),
+    transform 620ms cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+:is(.claw-side, .claw-perch) [data-part="pupil"] {
+  translate: var(--look-x, 0px) var(--look-y, 0px);
+  transition: translate 260ms cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+:is(.claw-side, .claw-perch) .claw-art:not([data-state="idle"]) [data-part="pupil"] {
+  translate: none;
 }
 
 /* The footer: one quiet line. */
@@ -1306,16 +1359,40 @@ html:not(.js) .hero .cmd {
   text-align: left;
 }
 
-/* The name, once, on load: the slogan's Claw and trate light up, then each flies up into the
-   name (live.js), and the logo lands beside them. Without live.js it shows after a moment. */
+/* The name's entrance (live.js). Until it starts, what it brings in is not shown; without
+   live.js everything shows after a moment. The logo shows from the first frame. */
 .intro .name-word,
-.intro .name-logo {
+.intro .slogan {
   opacity: 0;
   animation: intro-show 1ms 1800ms forwards;
 }
-.intro .frag::before {
-  transform: scaleX(0);
-  animation: intro-show 1ms 1800ms forwards;
+/* The letters it moves: copies laid over the real text at the real text's places, removed
+   when it ends. */
+.intro-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.intro-layer > span {
+  position: absolute;
+  inset: 0;
+}
+.intro-layer .g {
+  position: absolute;
+  inset: auto;
+  left: 0;
+  top: 0;
+  white-space: pre;
+  letter-spacing: 0;
+}
+.intro-layer .lit {
+  color: var(--accent);
+}
+.intro-plain .frag {
+  color: inherit;
+}
+.name-replay {
+  -webkit-tap-highlight-color: transparent;
 }
 @keyframes intro-show {
   to {
@@ -1355,8 +1432,9 @@ html:not(.js) .hero .cmd {
     height: 26px;
     margin-left: 3px;
   }
-  .pc[data-wide] {
-    display: none;
+  .cast {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    row-gap: 28px;
   }
   /* A phone shows the clips in a row to swipe, the next one showing at the edge. The row's
      top padding is room for the peeking Claw. */
@@ -2073,6 +2151,28 @@ html:not(.js) .hero .cmd {
     opacity: 1;
   }
 }
+@keyframes av-tip {
+  0% {
+    translate: 0px 0px;
+    rotate: 0deg;
+  }
+  5% {
+    translate: 0px 0px;
+    rotate: 0deg;
+  }
+  11% {
+    translate: 0px -1.6px;
+    rotate: -12deg;
+  }
+  18% {
+    translate: 0px 0px;
+    rotate: 0deg;
+  }
+  100% {
+    translate: 0px 0px;
+    rotate: 0deg;
+  }
+}
 
 /* The home page's Clawling sits on the film window's ledge. The window's top
    edge cuts it off: the button shows only the part above, in front of the
@@ -2111,11 +2211,13 @@ html:not(.js) .hero .cmd {
   .claw-art .av-still {
     rotate: var(--av-still) !important;
   }
-  .pc {
-    animation: none !important;
-  }
-  .pc [data-part="pupil"] {
+  .pc [data-part="pupil"],
+  .claw-side [data-part="pupil"] {
     translate: none !important;
+  }
+  .js .claw-side[data-wake][data-asleep] {
+    opacity: 1;
+    transform: none;
   }
   .lantern [data-part="ping"],
   .snow {

@@ -286,6 +286,19 @@ describe("F-557: reading a person's picture back from the gateway", () => {
       const { fetch } = route(meta, bytes);
       expect((await fetchInboundPicture(ctxOf(fetch), KEY, SHOT.url)).status).toBe("failed");
     }
+    // An answer that failed the read keeps its status, read from the response, on either request.
+    for (const [meta, bytes, answered] of [
+      [() => response(503, {}, []), png, 503],
+      [() => response(429, {}, []), png, 429],
+      [() => ticket(), () => response(401, {}, []), 401],
+    ] as Array<[() => HttpResponseLike, () => HttpResponseLike, number]>) {
+      const { fetch } = route(meta, bytes);
+      expect(await fetchInboundPicture(ctxOf(fetch), KEY, SHOT.url)).toEqual({
+        status: "failed",
+        message: `The gateway answered ${answered} for this picture.`,
+        answered,
+      });
+    }
     const offline: HttpFetch = async () => {
       throw new TypeError("fetch failed", { cause: new Error("ECONNREFUSED") });
     };
