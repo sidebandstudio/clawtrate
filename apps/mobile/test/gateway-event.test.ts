@@ -288,8 +288,10 @@ const VIEW = 500;
  */
 function openInChat(raw: unknown, at: { height: number; offset: number; added: number }) {
   const { scroll, body, row, event, jumpShown } = eventInChat(raw);
-  const frames: FrameRequestCallback[] = [];
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
+  const frames: ((time: number) => void)[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: (time: number) => void) =>
+    frames.push(callback),
+  );
   const scrollTo = vi.fn<ScrollTo>();
   const scrollToEnd = vi.fn<ScrollToEnd>();
   scroll.ref.current = { scrollTo, scrollToEnd };
