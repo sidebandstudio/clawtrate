@@ -163,10 +163,15 @@ code {
 html:not(.js) :is([data-theme-toggle], [data-copy]) {
   display: none;
 }
-/* Read aloud, not shown: the full stop between the name and the slogan. It stays in the
-   line, at no width, so a screen reader reads "Clawtrate." as one word. */
-.name-stop {
-  font-size: 0;
+/* Read aloud, not shown: the heading's one sentence. What is shown, the name and the slogan
+   with its highlighted halves, is hidden from screen readers. */
+.read {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .skip {
   position: absolute;
@@ -336,15 +341,8 @@ html:not(.js) :is([data-theme-toggle], [data-copy]) {
   height: 0.78em;
   border-radius: 0.21em;
 }
-.name {
+.hero-title {
   position: relative;
-}
-/* While the name comes in, live.js flies a copy of each half; the word itself stays one
-   word of plain text. */
-.name-half {
-  position: absolute;
-  white-space: pre;
-  pointer-events: none;
 }
 .slogan {
   font-size: clamp(24px, 2.8vw, 40px);
@@ -1329,16 +1327,41 @@ html:not(.js) .hero .cmd {
   text-align: left;
 }
 
-/* The name, once, on load: the slogan's Claw and trate light up, then each flies up into the
-   name (live.js), and the logo lands beside them. Without live.js it shows after a moment. */
+/* The name's entrance (live.js). Until it starts, what it brings in is not shown; without
+   live.js everything shows after a moment. Take 1 keeps the logo from the first frame. */
 .intro .name-word,
-.intro .name-logo {
+.intro .slogan,
+.intro-2 .name-logo {
   opacity: 0;
   animation: intro-show 1ms 1800ms forwards;
 }
-.intro .frag::before {
-  transform: scaleX(0);
-  animation: intro-show 1ms 1800ms forwards;
+/* The letters it moves: copies laid over the real text at the real text's places, removed
+   when it ends. */
+.intro-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.intro-layer > span {
+  position: absolute;
+  inset: 0;
+}
+.intro-layer .g {
+  position: absolute;
+  inset: auto;
+  left: 0;
+  top: 0;
+  white-space: pre;
+  letter-spacing: 0;
+}
+.intro-layer .lit {
+  color: var(--accent);
+}
+.intro-plain .frag {
+  color: inherit;
+}
+.name-logo {
+  -webkit-tap-highlight-color: transparent;
 }
 @keyframes intro-show {
   to {

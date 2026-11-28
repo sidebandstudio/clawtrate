@@ -45,9 +45,13 @@
           document.documentElement.dataset.theme = "light";
       } catch (e) {}
       document.documentElement.classList.add("js");
-      // The name assembles once on load, unless motion is reduced.
+      // The name comes in once on load, unless motion is reduced: take 1, or take 2 with
+      // ?intro=2 (live.js).
       if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
-        document.documentElement.classList.add("intro");
+        document.documentElement.classList.add(
+          "intro",
+          /[?&]intro=2(&|$)/.test(location.search) ? "intro-2" : "intro-1",
+        );
     </script>
   </head>
   <body>
@@ -94,13 +98,14 @@
            download, and the launch film playing by itself. -->
       <section class="hero" aria-labelledby="hero-title">
         <h1 id="hero-title" class="hero-title" data-name>
-          <span class="name"
+          <span class="read">Clawtrate. Your OpenClaw agents, orchestrated.</span>
+          <span class="name" aria-hidden="true"
             ><img class="name-logo" src="logo.webp" width="160" height="160" alt="" /><span
               class="name-word"
-              >Clawtrate<span class="name-stop">.</span></span
+              >Clawtrate</span
             ></span
           >
-          <span class="slogan"
+          <span class="slogan" aria-hidden="true"
             >Your Open<span class="frag frag-claw">Claw</span> agents, orches<span
               class="frag frag-trate"
               >trate</span
