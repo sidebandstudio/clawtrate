@@ -37,13 +37,23 @@ function sources(dir: string): string[] {
 function site(node: ts.Node): string | undefined {
   // The method's name wherever it is: sent straight or through a constant, as `voice.ts` sends one.
   if (ts.isStringLiteralLike(node)) return node.text === "chat.send" ? "chat.send" : undefined;
+  if (ts.isCallExpression(node)) {
+    let callee: ts.Expression = node.expression;
+    while (ts.isParenthesizedExpression(callee)) callee = callee.expression;
+    if (
+      (ts.isIdentifier(callee) && callee.text === "chatSendParams") ||
+      (ts.isPropertyAccessExpression(callee) && callee.name.text === "chatSendParams") ||
+      (ts.isElementAccessExpression(callee) &&
+        ts.isStringLiteralLike(callee.argumentExpression) &&
+        callee.argumentExpression.text === "chatSendParams")
+    )
+      return "chatSendParams";
+    return undefined;
+  }
   if (!ts.isIdentifier(node)) return undefined;
   if (node.text === "CLAWTRATE_WORK_CONTEXT") return "marker";
   // The field however it is named: set, taken off, or declared.
   if (node.text === "workContext") return "workContext";
-  const call = node.parent;
-  if (node.text === "chatSendParams" && ts.isCallExpression(call) && call.expression === node)
-    return "chatSendParams";
   return undefined;
 }
 
@@ -149,6 +159,31 @@ describe("what isn't a person's message never carries the mark", () => {
         'throw new Error("Invalid workContext: expected an object");\n',
       );
       expect(sites(dir)).toEqual({});
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("counts chatSendParams called directly, through a namespace import, or by element access", () => {
+    const dir = mkdtempSync(join(tmpdir(), "send-marker-sources-"));
+    try {
+      mkdirSync(join(dir, "packages/core/src"), { recursive: true });
+      mkdirSync(join(dir, "apps"));
+      writeFileSync(
+        join(dir, "packages/core/src/routines.ts"),
+        [
+          'import * as sendSize from "./send-size.ts";',
+          'import { chatSendParams } from "./send-size.ts";',
+          "chatSendParams({}, [], true);",
+          "sendSize.chatSendParams({}, [], true);",
+          'sendSize["chatSendParams"]({}, [], true);',
+          "sendSize[`chatSendParams`]({}, [], true);",
+          "",
+        ].join("\n"),
+      );
+      expect(sites(dir)).toEqual({
+        "packages/core/src/routines.ts: chatSendParams": 4,
+      });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
