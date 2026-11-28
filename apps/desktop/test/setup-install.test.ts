@@ -1254,12 +1254,12 @@ describe("F-501 F-503: what may run, and where", () => {
     expect(installTarget("linux", "arm", true)).toBeNull();
   });
 
-  it("F-503: the pins are OpenClaw 2026.11.10's published integrity and Node.js 24.22.1's published SHA-256", () => {
-    expect(PINS.version).toBe("2026.11.10");
-    expect(PINS.openclaw.url).toBe("https://registry.npmjs.org/openclaw/-/openclaw-2026.11.10.tgz");
+  it("F-503: the pins are OpenClaw 2026.11.11's published integrity and Node.js 24.22.1's published SHA-256", () => {
+    expect(PINS.version).toBe("2026.11.11");
+    expect(PINS.openclaw.url).toBe("https://registry.npmjs.org/openclaw/-/openclaw-2026.11.11.tgz");
     // Written out in full here, from the registry's dist.integrity and nodejs.org's SHASUMS256.txt.
     expect(PINS.openclaw.integrity).toBe(
-      "sha512-/FKDjxY1ZdUSXHx1a9b4EUpPRZywM3uv4181g22XImJfp/5+h+fFUZ7B7HthNrdYzq//05zH0Yf7mefzIlWFaQ==",
+      "sha512-WtdcNM9j4J65Uv/+0qoy44ydBLno1M2BN5S93kOZ1YYHGBJG9VsHT2TPmx1K1HnzjBbfMfEzL5RjTlRXN3TqTA==",
     );
     expect(PINS.nodeVersion).toBe("24.22.1");
     const published: Record<string, string> = {
