@@ -847,6 +847,68 @@ describe("F-502 F-503: each failure, named, with what the attempt left", () => {
     expect(stand.calls().filter((line) => line.includes("gateway install"))).toHaveLength(1);
   });
 
+  it("F-502: on Linux, a unit-state probe whose program outlives it never lets setup succeed, even when the gateway answers", async () => {
+    const stand = await make({ platform: "linux" });
+    // An earlier run: the unit is written and running, and the service install's answer was lost.
+    const interrupted = installer(stand, {
+      run: async (request, check) => {
+        const result = await runner.run(request, check);
+        return request.args.slice(2, 4).join(" ") === "gateway install"
+          ? { ...result, exitCode: 1 }
+          : result;
+      },
+    });
+    await runAll(interrupted);
+    const pending = await installer(stand).recovery();
+    expect(pending?.action).toBe("continue");
+    let probes = 0;
+    const lingeringProbe = (extra: Partial<InstallOptions> = {}) =>
+      installer(stand, {
+        ...extra,
+        run: async (request, check) => {
+          const result = await runner.run(request, check);
+          if (!request.args.includes("--property=ActiveState")) return result;
+          probes += 1;
+          return { ...result, lingering: true };
+        },
+      });
+    // Without the rule: the probe reads as a running unit, the gateway answers, and setup
+    // ends as installed while the probe's program may still run.
+    expect(await lingeringProbe().run(() => {}, "continue", pending?.id)).toMatchObject({
+      ok: false,
+      failure: { kind: "not-answering", step: 3, retry: false, cleanup: "running" },
+    });
+    expect(probes).toBe(1);
+    // Once the runner says the probe's program has ended, the gateway that answers finishes it.
+    expect(
+      await lingeringProbe({ programsLeft: () => false }).run(() => {}, "continue", pending?.id),
+    ).toMatchObject({ ok: true });
+    expect(probes).toBe(2);
+  });
+
+  it("F-505: a service install whose program outlived it and has since ended says its files were removed, not that a program still runs", async () => {
+    const stand = await make({ scenario: "service-fails" });
+    const { outcome } = await runAll(
+      installer(stand, {
+        // The runner's own answer: the group has ended by the time the failure is handled.
+        programsLeft: () => false,
+        run: async (request, check) => {
+          const result = await runner.run(request, check);
+          return request.args.slice(2, 4).join(" ") === "gateway install"
+            ? { ...result, lingering: true }
+            : result;
+        },
+      }),
+    );
+    // Without the rule: "still running" and the files kept, though both folders went to the Trash.
+    expect(outcome).toMatchObject({
+      ok: false,
+      failure: { kind: "service", step: 2, retry: true, cleanup: "removed" },
+    });
+    expect(existsSync(stand.place.stateDir)).toBe(false);
+    expect(existsSync(stand.place.programDir)).toBe(false);
+  });
+
   it("F-504: the service starts with Bonjour, wide-area discovery and Tailscale exposure off", async () => {
     const stand = await make();
     const checked = installer(stand, {

@@ -1940,9 +1940,15 @@ export class Installer {
   ): Promise<InstallOutcome> {
     const outcome = await this.steps(progress, action, expectedId);
     // Whichever step it was (the service's install, onboarding, its settings, the service's
-    // start): once a command of this attempt outlived itself, a failure keeps the files and
-    // says a program is still running, so no Continue or Remove is offered beside it.
-    if (!outcome.ok && this.lingering && outcome.failure.cleanup !== "running")
+    // start): while a command of this attempt that outlived itself may still run, a failure keeps
+    // the files and says so, so no Continue or Remove is offered beside it. Once its group has
+    // ended (the runner says none is left), the failure says what happened to the files.
+    if (
+      !outcome.ok &&
+      this.lingering &&
+      this.programsLeft() &&
+      outcome.failure.cleanup !== "running"
+    )
       return { ok: false, failure: { ...outcome.failure, cleanup: "running", retry: false } };
     return outcome;
   }
@@ -2261,6 +2267,10 @@ export class Installer {
       if (now() >= until || this.closing) return kept("not-answering", {}, 3);
       await sleep(Math.min(STATUS_EVERY_MS, Math.max(0, until - now())));
     }
+    // Never "installed" while a command of this attempt that outlived itself may still run,
+    // whichever step it was: the files are kept, and the card says a program is still running.
+    if (this.lingering && this.programsLeft())
+      return kept("not-answering", { cleanup: "running" }, 3);
     try {
       await this.writeStage(id, "installed", port);
     } catch {
