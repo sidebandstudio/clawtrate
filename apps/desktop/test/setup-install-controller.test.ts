@@ -83,7 +83,11 @@ function harness(
     /** Called as the world is opened after the dialog. */
     afterDialogOpen?: () => void;
     withoutLocal?: boolean;
-    recovery?: { id: string; action: "continue" | "replace" };
+    recovery?: {
+      id: string;
+      action: "continue" | "replace" | "staged";
+      location?: "staging";
+    };
     recoveryCalls?: unknown[];
     /** Whether a program an install started may still be running. */
     running?: () => boolean;
@@ -567,6 +571,57 @@ describe("F-502 F-505: the steps, then the look of the gateway just set up", () 
     left = false;
     await fake.setup.look();
     expect(fake.setup.current).toMatchObject({ install: { recovery: "continue" } });
+  });
+
+  it("F-502: an install the installer refuses as still running offers no recovery on its card (r4728102024)", async () => {
+    const failure = {
+      kind: "running" as const,
+      step: -1,
+      exitCode: null,
+      classification: null,
+      retry: false,
+      cleanup: "none" as const,
+    };
+    const fake = harness({
+      outcome: { ok: false, failure },
+      recovery: { id: "attempt", action: "continue" },
+    });
+    await fake.setup.lookAtStart();
+    expect(fake.setup.current).toMatchObject({ install: { recovery: "continue" } });
+    await fake.setup.install("continue");
+    expect(fake.setup.current).toMatchObject({ phase: "install-failed", install: { failure } });
+    // Without the fix: Continue again, which the installer would refuse.
+    expect(fake.setup.current.install?.recovery).toBeUndefined();
+  });
+
+  it("F-502: while setup is held, another profile's answering gateway is offered as usual, with no recovery (r4728102021)", async () => {
+    const fake = harness({
+      running: () => true,
+      recovery: { id: "attempt", action: "staged", location: "staging" },
+    });
+    vi.mocked(lookLocally).mockResolvedValueOnce({
+      look: {
+        outcome: "running",
+        canStart: false,
+        others: [],
+        profile: "default",
+        port: PORT,
+        access: null,
+        version: null,
+        listens: null,
+        service: null,
+        authMode: null,
+        reason: null,
+      },
+      found: null,
+    });
+    await fake.setup.look();
+    // Without the fix: the staged removal's card in place of the gateway's.
+    expect(fake.setup.current).toMatchObject({
+      phase: "found",
+      look: { outcome: "running", profile: "default" },
+    });
+    expect(fake.setup.current.install?.recovery).toBeUndefined();
   });
 
   it("F-502: a look that finds the clawtrate profile stopped, while an earlier setup's program may still run, shows that card and offers no Continue", async () => {
