@@ -13,7 +13,8 @@
 // message (presentation/reading-place.ts). Beside the list with no task open,
 // the chat pane says so (`NoChat`). A task whose reload or live updates failed says
 // which, with Try again: above what was loaded, or in the status strip after a drop
-// (`refreshNoteShown`).
+// (`failureInChat`), one place at a time. Pressed, it says "Retrying…" there until
+// the task settles. The note coming or going keeps the reader at the same message.
 
 import {
   LIVE_UPDATES_NOT_STARTED,
@@ -26,7 +27,14 @@ import {
   emptyBody,
   readOnlyWords,
 } from "../presentation/conversation-words.ts";
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+} from "react";
 import {
   finishesReturn,
   keptPlace,
@@ -43,14 +51,14 @@ import { GatewayEvent } from "../components/GatewayEvent.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { SentFiles } from "../components/SentFiles.tsx";
 import { EyeIcon } from "../components/icons.tsx";
-import { useSyncPhase } from "../components/Strip.tsx";
+import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Button, Dot, Txt } from "../components/ui.tsx";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { canLoadFiles } from "../presentation/bot-files.ts";
 import { rowsOnScreen } from "../presentation/sent-files.ts";
-import { refreshNoteShown, refreshNoteWords, reloadCommand } from "../presentation/strip.ts";
+import { failureInChat, refreshNoteShown, refreshNoteWords } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { chatRows, runningWords, type ChatRow } from "../transcript.ts";
 
@@ -428,11 +436,20 @@ export function Chat({
     if (ready) onRead(task);
   }, [ready, task, onRead]);
 
-  // The strip's phase: after a drop it says what failed, and the note doesn't repeat it.
+  // The strip's phase: after a drop it says what failed, and the chat doesn't repeat it.
   const phase = useSyncPhase(state, task.key);
-  const reload = () => {
-    void send(reloadCommand(task.key, transcript)).catch(() => {});
-  };
+  // The one Try again, shared with the strip; `failed` is the task as its failure is said.
+  const retry = useTaskRetry(task.key, transcript);
+  const failed = retry.shown;
+  const inChat = failureInChat(state, phase);
+  const tryAgain = (testID: string) => (
+    <Button
+      label={retry.pending ? W.retrying : W.tryAgain}
+      busy={retry.pending}
+      onPress={retry.retry}
+      testID={testID}
+    />
+  );
 
   const items = transcript?.items.length ?? 0;
   const rows = transcript
@@ -440,6 +457,21 @@ export function Chat({
     : [];
   const hasConversation = items > 0 || rows.some((row) => row.kind === "bot");
   const running = rows.find((row) => row.kind === "running");
+  const note = refreshNoteShown(state, phase, failed) ? refreshNoteWords(failed) : null;
+  // The note is above every row: when it comes, goes or changes, the rows move at the same width,
+  // and the reader goes back to the same place as after a change of width. Before the rows
+  // report where they moved, so the first of them already goes back.
+  const shownNote = useRef(note);
+  useLayoutEffect(() => {
+    if (shownNote.current === note) return;
+    shownNote.current = note;
+    returning.current = nextReturning(returning.current, {
+      kind: "moved-above",
+      width: extent.current.width,
+      following: following.current,
+      place: place.current,
+    });
+  }, [note]);
   const laidOut = (): RowBox[] =>
     [TASK_LINE, ...rows.map(rowKey)].flatMap((key) => {
       const box = boxes.current.get(key);
@@ -546,6 +578,17 @@ export function Chat({
         {last && <RowView row={redactRow({ kind: "running", id: "running", ...last }, redact)} />}
       </View>
     );
+  } else if (transcript && failed?.status === "error" && (!hasConversation || rows.length === 0)) {
+    // Its history may have loaded empty while its live updates didn't start (#592), or hold only
+    // items that draw nothing, such as thinking. After a drop the strip offers Try again.
+    body = (
+      <Empty
+        title={failed.error === LIVE_UPDATES_NOT_STARTED ? W.liveNotStarted : W.loadFailed}
+        body={failed.error === null ? null : redact(failed.error)}
+      >
+        {inChat && tryAgain("chat-try-again")}
+      </Empty>
+    );
   } else if (!transcript || (transcript.status === "loading" && !hasConversation)) {
     body = (
       <View
@@ -580,17 +623,6 @@ export function Chat({
         />
       </View>
     );
-  } else if (transcript.status === "error" && (!hasConversation || rows.length === 0)) {
-    // Its history may have loaded empty while its live updates didn't start (#592), or hold only
-    // items that draw nothing, such as thinking.
-    body = (
-      <Empty
-        title={transcript.error === LIVE_UPDATES_NOT_STARTED ? W.liveNotStarted : W.loadFailed}
-        body={transcript.error === null ? null : redact(transcript.error)}
-      >
-        <Button label={W.tryAgain} onPress={reload} testID="chat-try-again" />
-      </Empty>
-    );
   } else if (rows.length === 0) {
     body = <Empty title={W.emptyTitle} body={redact(emptyBody(bot.name))} />;
   } else {
@@ -602,7 +634,7 @@ export function Chat({
           returnToPlace();
         }}
       >
-        {refreshNoteShown(state, phase, transcript) && (
+        {note !== null && (
           <View
             testID="refresh-note"
             accessibilityRole="alert"
@@ -613,8 +645,8 @@ export function Chat({
               gap: S["space-2"],
             }}
           >
-            <Txt size={S["text-sm"]}>{refreshNoteWords(transcript)}</Txt>
-            <Button label={W.tryAgain} onPress={reload} testID="refresh-try-again" />
+            <Txt size={S["text-sm"]}>{note}</Txt>
+            {tryAgain("refresh-try-again")}
           </View>
         )}
         {rows.map((row, index) => {
@@ -766,6 +798,7 @@ export function Chat({
           overlay
           state={state}
           taskKey={task.key}
+          retry={retry}
           bot={bot}
           left={<BackButton label={redact(`Back to ${bot.name}'s tasks`)} onPress={onBack} />}
         />

@@ -9,6 +9,7 @@ import {
 } from "@clawtrate/core";
 import { gatewayLabel } from "../../../../packages/ui/src/format.ts";
 import { detailText } from "../../../../packages/ui/src/strip-detail.ts";
+import { SIZE_TOKENS as S } from "../theme/tokens.ts";
 import { CONVERSATION_WORDS } from "./conversation-words.ts";
 
 /**
@@ -27,18 +28,21 @@ export function refreshFailed(transcript: Transcript | undefined): boolean {
 }
 
 /**
- * The chat notes, above what it shows of the open task, that the task failed to reload: always
- * without a drop, and after one when bots and tasks failed too, since the strip then says that
- * instead (#592). The strip and the note never say it together.
+ * Whether the chat itself says the open task failed and offers its Try again: always without a
+ * drop, and after one when bots and tasks failed too, since the strip then says that instead
+ * (#592). Otherwise the strip says it, with the one Try again: never both.
  */
+export function failureInChat(state: ClawtrateState, phase: SyncPhase): boolean {
+  return phase !== "dropped" || state.discovery.status === "error";
+}
+
+/** The chat notes, above what it shows of the open task, that the task failed to reload. */
 export function refreshNoteShown(
   state: ClawtrateState,
   phase: SyncPhase,
   transcript: Transcript | undefined,
 ): boolean {
-  return (
-    (phase !== "dropped" || state.discovery.status === "error") && transcript?.status === "error"
-  );
+  return failureInChat(state, phase) && transcript?.status === "error";
 }
 
 /** The note's words: what failed, the task's live updates or its reload. */
@@ -185,6 +189,30 @@ export function stripDetail(strip: Strip, redact: (text: string) => string): str
 
 /** The disclosure's name, as the desktop's: its button and its panel. */
 export const STRIP_DETAIL_LABEL = "Gateway's message";
+
+/** The strip's height at the usual text size (visual-language.md, section 11), in points. */
+export const STRIP_HEIGHT = 34;
+/** The strip's buttons are 26 points tall; each one's touch reaches 44 (`tap-min`). */
+export const STRIP_BUTTON_HEIGHT = 26;
+export const ACTION_SLOP = (S["tap-min"] - STRIP_BUTTON_HEIGHT) / 2;
+/** The disclosure is its chevron alone, as on the desktop's phone layout. */
+export const DETAIL_TOGGLE = { width: 28, height: STRIP_BUTTON_HEIGHT };
+export const DETAIL_TOGGLE_SLOP = {
+  top: ACTION_SLOP,
+  bottom: ACTION_SLOP,
+  left: (S["tap-min"] - DETAIL_TOGGLE.width) / 2,
+  right: (S["tap-min"] - DETAIL_TOGGLE.width) / 2,
+};
+/** Room after the chevron so its touch and the action's don't overlap. */
+export const DETAIL_TOGGLE_CLEAR = DETAIL_TOGGLE_SLOP.right + ACTION_SLOP - S["space-2"];
+/**
+ * How far the buttons' touch reaches past the 34-point strip, above, below and at its end. Native
+ * hit testing looks for a touch only inside a view's frame unless its layout overflows it, so the
+ * strip carries an empty, untouchable box that far out (`Strip.tsx`).
+ */
+export const STRIP_REACH = ACTION_SLOP - (STRIP_HEIGHT - STRIP_BUTTON_HEIGHT) / 2;
+/** The open message's most, as a share of the window's height; longer, it scrolls within. */
+export const DETAIL_MAX_SHARE = 0.4;
 
 /** The strip's action, in words. */
 export const STRIP_ACTION_WORDS: Record<NonNullable<Strip["action"]>, string> = {

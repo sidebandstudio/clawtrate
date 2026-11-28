@@ -1,6 +1,7 @@
 // Transcript stamps and the copy for empty, loading and failed states.
 
 import { daysAgo } from "../../../../packages/ui/src/format.ts";
+import { CONNECT_WORDS } from "./connect-words.ts";
 
 /** More than this between two messages puts a stamp between them. */
 export const STAMP_GAP_MS = 10 * 60_000;
@@ -24,6 +25,8 @@ export const CONVERSATION_WORDS = {
   /** A task whose history loaded empty while its live updates didn't start: the desktop's title. */
   liveNotStarted: "Live updates didn't start",
   tryAgain: "Try again",
+  /** Try again while its read is under way: the app's words for a retry in progress. */
+  retrying: CONNECT_WORDS.retrying,
   emptyTitle: "Nothing here yet",
   refreshFailed: "Couldn't refresh this conversation. Showing what was loaded before.",
   loading: "Loading conversation",

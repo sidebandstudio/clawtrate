@@ -1,8 +1,10 @@
 // #652: the iPhone says what #595 made core keep. A task whose live updates couldn't be started
 // says so with Try again, in the chat's note, in the strip after a drop or as its empty state; bots
 // and tasks that failed to load put the gateway's own message behind the strip's "Gateway's
-// message" disclosure; and only the connection says offline. The Simulator can't make the
-// gateway give every answer, so the screens are drawn here without a native runtime.
+// message" disclosure; and only the connection says offline. One place at a time offers Try
+// again, says "Retrying…" until the task settles, and the note's coming or going keeps the reader
+// at the same message. The Simulator can't make the gateway give every answer, so the screens are
+// drawn here without a native runtime.
 
 import {
   actionWords,
@@ -20,17 +22,25 @@ import {
 } from "@clawtrate/core";
 import type * as ReactModule from "react";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DETAIL_SHOWN_CHARS } from "../../../packages/ui/src/strip-detail.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { homeModel } from "../src/lists.ts";
 import { CONVERSATION_WORDS } from "../src/presentation/conversation-words.ts";
 import { GATEWAY_APPEARANCE, gatewayState } from "../src/presentation/gateway-state.ts";
 import {
+  ACTION_SLOP,
+  DETAIL_MAX_SHARE,
+  DETAIL_TOGGLE,
+  DETAIL_TOGGLE_SLOP,
+  failureInChat,
   refreshNoteShown,
   refreshNoteWords,
   reloadCommand,
+  STRIP_BUTTON_HEIGHT,
   STRIP_DETAIL_LABEL,
+  STRIP_HEIGHT,
+  STRIP_REACH,
   stripDetail,
   stripFor,
   type Strip,
@@ -39,29 +49,39 @@ import {
 import type * as ThemeModule from "../src/theme/index.ts";
 import { SIZE_TOKENS } from "../src/theme/tokens.ts";
 
-// Every state a component asks for, kept by the order it asks in, so a later draw shows what a
-// press set. `phase` is the strip's phase as the chat reads it.
+// Every state and ref a component asks for, kept by the order it asks in, so a later draw shows
+// what a press or a layout set. `phase` is the strip's phase as the chat reads it. A layout effect
+// runs as the draw does, before any layout is reported.
 const state = vi.hoisted(() => ({ slots: [] as unknown[], next: 0, phase: "none" as string }));
 const send = vi.hoisted(() => vi.fn<(command: unknown) => Promise<unknown>>());
 const redact = vi.hoisted(() => vi.fn<(text: string) => string>());
+const announce = vi.hoisted(() => vi.fn<(words: string) => void>());
 const WINDOW = vi.hoisted(() => ({ width: 402, height: 874, scale: 3, fontScale: 1 }));
-vi.mock("react", async (load) => ({
-  ...(await load<typeof ReactModule>()),
-  useState: (initial: unknown) => {
+vi.mock("react", async (load) => {
+  const slot = (initial: unknown) => {
     const index = state.next++;
     if (!(index in state.slots))
       state.slots[index] = typeof initial === "function" ? initial() : initial;
-    return [
-      state.slots[index],
-      (next: unknown) => {
-        state.slots[index] = typeof next === "function" ? next(state.slots[index]) : next;
-      },
-    ];
-  },
-  useRef: (initial: unknown) => ({ current: initial }),
-  useEffect: () => {},
-}));
+    return index;
+  };
+  return {
+    ...(await load<typeof ReactModule>()),
+    useState: (initial: unknown) => {
+      const index = slot(initial);
+      return [
+        state.slots[index],
+        (next: unknown) => {
+          state.slots[index] = typeof next === "function" ? next(state.slots[index]) : next;
+        },
+      ];
+    },
+    useRef: (initial: unknown) => state.slots[slot(() => ({ current: initial }))],
+    useEffect: () => {},
+    useLayoutEffect: (effect: () => void) => effect(),
+  };
+});
 vi.mock("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibility: announce },
   Pressable: "Pressable",
   Text: "Text",
   View: "View",
@@ -107,12 +127,14 @@ const { Chat } = await vi.importActual<{
     onRead: (task: Task) => void;
   }): Element;
 }>("../src/screens/Chat.tsx");
+type Retry = { pending: boolean; shown: Transcript | undefined; retry: () => void };
 const Strip = await vi.importActual<{
-  StatusStrip(props: { state: ClawtrateState; taskKey: string | null }): Element | null;
-  DETAIL_TOGGLE: { width: number; height: number };
-  DETAIL_TOGGLE_SLOP: { top: number; bottom: number; left: number; right: number };
-  DETAIL_TOGGLE_CLEAR: number;
-  DETAIL_MAX_SHARE: number;
+  StatusStrip(props: {
+    state: ClawtrateState;
+    taskKey: string | null;
+    retry?: Retry;
+  }): Element | null;
+  useTaskRetry(key: string, transcript: Transcript | undefined): Retry;
 }>("../src/components/Strip.tsx");
 const { SettingsButton, Top } = await vi.importActual<{
   SettingsButton(props: { state: ClawtrateState; onPress: () => void }): Element;
@@ -122,10 +144,16 @@ const { SettingsButton, Top } = await vi.importActual<{
 beforeEach(() => {
   state.slots.length = 0;
   state.phase = "none";
+  WINDOW.fontScale = 1;
   send.mockReset();
   send.mockResolvedValue(undefined);
+  announce.mockReset();
   redact.mockReset();
   redact.mockImplementation((text) => text);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 /** `node` with every component drawn but the top band, down to the native elements. */
@@ -179,6 +207,34 @@ const press = (element: Element | undefined) => {
   expect(element?.props.onPress).toBeTypeOf("function");
   (element!.props.onPress as () => void)();
 };
+
+/** A style as one object, however it was given. */
+function flat(style: unknown): Record<string, unknown> {
+  if (Array.isArray(style)) return Object.assign({}, ...style.map(flat));
+  return typeof style === "object" && style !== null ? (style as Record<string, unknown>) : {};
+}
+
+/**
+ * Where VoiceOver stops under `node`, in order: a group made one element, a button, or a text
+ * outside both. Each is read once, by its own words.
+ */
+function stops(node: ReactNode): Element[] {
+  const found: Element[] = [];
+  const visit = (each: ReactNode) => {
+    for (const child of Children.toArray(each)) {
+      if (!isValidElement<Props>(child)) continue;
+      if (child.props.accessible === true || child.type === "Pressable" || child.type === "Text")
+        found.push(child);
+      else visit(child.props.children);
+    }
+  };
+  visit(node);
+  return found;
+}
+
+/** What VoiceOver says at a stop: its name, or the text it holds. */
+const said = (stop: Element) =>
+  (stop.props.accessibilityLabel as string | undefined) ?? strings(stop).join("");
 
 const KEY = "agent:otto:disk-space";
 const TASK: Task = {
@@ -263,6 +319,18 @@ const strip =
   (shown: ClawtrateState, taskKey: string | null = null) =>
   () =>
     Strip.StatusStrip({ state: shown, taskKey });
+/** The strip as the chat draws it: with the chat's Try again for the open task. */
+const stripWithRetry = (shown: ClawtrateState) => () =>
+  Strip.StatusStrip({
+    state: shown,
+    taskKey: KEY,
+    retry: Strip.useTaskRetry(KEY, shown.transcripts[KEY]),
+  });
+/** A connection that dropped: drawn first, the strip's phase is "dropped" from then on. */
+const reconnecting = () => ({
+  ...connected(),
+  connection: { ...connected().connection, status: "reconnecting" as const },
+});
 
 /** The strip's own frame: its state, its chevron and its action. */
 const stripRow = (drawnStrip: Element) => byId(drawnStrip, "status-strip")!;
@@ -355,12 +423,7 @@ describe("#652: a task whose live updates couldn't be started, on iPhone", () =>
   it("in the strip after a drop, says the task couldn't sync and why, and Try again asks as the chat does", () => {
     const task = unsubscribed();
     // The strip was there for the drop; back on the connection the task's live updates failed.
-    draw(
-      strip(
-        { ...connected(), connection: { ...connected().connection, status: "reconnecting" } },
-        KEY,
-      ),
-    );
+    draw(strip(reconnecting(), KEY));
     const after = draw(strip(withTask(connected(), task), KEY));
     expect(strings(stripRow(after))).toEqual([
       "Couldn't sync this task",
@@ -382,11 +445,13 @@ describe("#652: a task whose live updates couldn't be started, on iPhone", () =>
   });
 
   it("when the retry works, the words go and the chat is live", () => {
-    // Try again: core reads again, the task loading while what was loaded stays.
+    // Try again: core reads again, the task loading while what was loaded stays, and the note
+    // says it is retrying.
+    press(byId(draw(chat(withTask(connected(), unsubscribed()))), "refresh-try-again"));
     const retrying = draw(
       chat(withTask(connected(), unsubscribed({ status: "loading", error: null }))),
     );
-    expect(byId(retrying, "refresh-note")).toBeUndefined();
+    expect(strings(byId(retrying, "refresh-note"))).toContain(CONVERSATION_WORDS.retrying);
     const live = withTask(connected(), transcript());
     const screen = draw(chat(live));
     expect(byId(screen, "refresh-note")).toBeUndefined();
@@ -417,10 +482,12 @@ describe("#652: the gateway's message in the iPhone's strip", () => {
     const plain = draw(strip(discoveryFailed()));
     const row = stripRow(plain);
     // The whole state is read; the phone shows its shorter words, as the desktop's phone does.
-    expect(row.props.accessibilityLabel).toBe("Couldn't load bots and tasks");
+    expect(byId(row, "status-strip-text")?.props.accessibilityLabel).toBe(
+      "Couldn't load bots and tasks",
+    );
     expect(strings(byId(row, "status-strip-text"))).toEqual(["Couldn't load bots"]);
     const notReady = stripRow(draw(strip(discoveryFailed(DISCOVERY_NOT_READY))));
-    expect(notReady.props.accessibilityLabel).toBe(
+    expect(byId(notReady, "status-strip-text")?.props.accessibilityLabel).toBe(
       `Couldn't load bots and tasks · ${DISCOVERY_NOT_READY}`,
     );
     expect(strings(byId(notReady, "status-strip-text"))).toEqual([
@@ -451,12 +518,12 @@ describe("#652: the gateway's message in the iPhone's strip", () => {
     expect(strings(toggle)).toEqual([]);
     expect(all(toggle, (e) => e.type === "ChevronIcon")).toHaveLength(1);
     const { width = 0, height = 0 } = restStyle(toggle);
-    const slop = toggle.props.hitSlop as typeof Strip.DETAIL_TOGGLE_SLOP;
+    const slop = toggle.props.hitSlop as typeof DETAIL_TOGGLE_SLOP;
     expect(width + slop.left + slop.right).toBeGreaterThanOrEqual(SIZE_TOKENS["tap-min"]);
     expect(height + slop.top + slop.bottom).toBeGreaterThanOrEqual(SIZE_TOKENS["tap-min"]);
     // Its touch ends before Retry now's begins.
     const action = byId(closed, "status-strip-action")!;
-    const gap = (stripRow(closed).props.style as { gap: number }).gap;
+    const gap = flat(stripRow(closed).props.style).gap as number;
     expect(gap + restStyle(toggle).marginRight!).toBeGreaterThanOrEqual(
       slop.right + (action.props.hitSlop as number),
     );
@@ -482,7 +549,7 @@ describe("#652: the gateway's message in the iPhone's strip", () => {
     expect(panel?.props.testID).toBe("status-strip-detail");
     // Nothing of it is in the strip's own words or name.
     expect(strings(row).join(" ")).not.toContain("logs");
-    expect(String(row?.props.accessibilityLabel)).not.toContain("logs");
+    expect(String(byId(row, "status-strip-text")?.props.accessibilityLabel)).not.toContain("logs");
     // Its words as written, in one text, never Markdown or a link.
     const text = byId(panel, "status-strip-detail-text")!;
     expect(text.type).toBe("Text");
@@ -492,7 +559,7 @@ describe("#652: the gateway's message in the iPhone's strip", () => {
     // Whole on screen at any text size: at most this share of the window, scrolling within.
     expect(panel?.type).toBe("ScrollView");
     const style = panel?.props.style as { maxHeight: number };
-    expect(style.maxHeight).toBe(WINDOW.height * Strip.DETAIL_MAX_SHARE);
+    expect(style.maxHeight).toBe(WINDOW.height * DETAIL_MAX_SHARE);
     expect(style.maxHeight).toBeLessThanOrEqual(WINDOW.height / 2);
     // Nothing above it takes touches meant for the chat beside the strip.
     expect(open.props.pointerEvents).toBe("box-none");
@@ -599,5 +666,323 @@ describe("#652: on iPhone, only the connection says offline", () => {
         expect(strings(screen).join(" "), `${name}, ${taskName}`).not.toMatch(OFFLINE);
       }
     }
+  });
+});
+
+describe("#652: Try again on iPhone, in one place at a time", () => {
+  /** A Button as drawn: its words, and whether it says it is busy. */
+  const button = (element: Element | undefined) => ({
+    words: strings(element).join(""),
+    label: element?.props.accessibilityLabel,
+    busy: (element?.props.accessibilityState as { busy?: boolean } | undefined)?.busy ?? false,
+  });
+
+  it("in the note, says it is retrying, to the eye and to VoiceOver, until the task settles, and a second press sends nothing", () => {
+    const failed = unsubscribed();
+    press(byId(draw(chat(withTask(connected(), failed))), "refresh-try-again"));
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      type: "reloadSession",
+      key: KEY,
+      failed: LIVE_UPDATES_NOT_STARTED,
+    });
+    expect(announce).toHaveBeenCalledExactlyOnceWith(CONVERSATION_WORDS.retrying);
+    expect(CONVERSATION_WORDS.retrying).toBe("Retrying…");
+    // Before core's next snapshot, and while it reads again, the words stay and it says it tries.
+    for (const shown of [failed, unsubscribed({ status: "loading", error: null })]) {
+      const screen = draw(chat(withTask(connected(), shown)));
+      const note = byId(screen, "refresh-note");
+      expect(strings(note)).toContain(LIVE_UPDATES_NOT_STARTED);
+      expect(button(byId(note, "refresh-try-again"))).toEqual({
+        words: "Retrying…",
+        label: "Retrying…",
+        busy: true,
+      });
+      press(byId(note, "refresh-try-again"));
+    }
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(announce).toHaveBeenCalledTimes(1);
+    // It failed again: Try again is back, and asks again.
+    const again = byId(draw(chat(withTask(connected(), unsubscribed()))), "refresh-try-again");
+    expect(button(again)).toEqual({ words: "Try again", label: "Try again", busy: false });
+    press(again);
+    expect(send).toHaveBeenCalledTimes(2);
+    // It worked: the words go.
+    expect(byId(draw(chat(withTask(connected(), transcript()))), "refresh-note")).toBeUndefined();
+  });
+
+  it("with nothing loaded, keeps the empty state's words while it retries rather than a blank skeleton", () => {
+    const failed = unsubscribed({ items: [] });
+    press(byId(draw(chat(withTask(connected(), failed))), "chat-try-again"));
+    const retrying = draw(
+      chat(withTask(connected(), unsubscribed({ items: [], status: "loading", error: null }))),
+    );
+    expect(byId(retrying, "chat-loading")).toBeUndefined();
+    expect(strings(byId(retrying, "chat-empty"))).toEqual([
+      CONVERSATION_WORDS.liveNotStarted,
+      LIVE_UPDATES_NOT_STARTED,
+      CONVERSATION_WORDS.retrying,
+    ]);
+    expect(button(byId(retrying, "chat-try-again")).busy).toBe(true);
+    // Settled with nothing in it: the task's own empty state.
+    const settled = draw(chat(withTask(connected(), transcript({ items: [] }))));
+    expect(strings(byId(settled, "chat-empty"))[0]).toBe(CONVERSATION_WORDS.emptyTitle);
+  });
+
+  it("after a drop, leaves Try again to the strip, which shares the chat's retry and says it is retrying", () => {
+    state.phase = "dropped";
+    const failed = unsubscribed({ items: [] });
+    const screen = draw(chat(withTask(connected(), failed)));
+    // The empty chat still says why it is empty, without a second Try again.
+    expect(strings(byId(screen, "chat-empty"))).toEqual([
+      CONVERSATION_WORDS.liveNotStarted,
+      LIVE_UPDATES_NOT_STARTED,
+    ]);
+    expect(byId(screen, "chat-try-again")).toBeUndefined();
+    // With messages, no note either.
+    expect(byId(draw(chat(withTask(connected(), unsubscribed()))), "refresh-note")).toBeUndefined();
+    // The strip, given the chat's Try again, offers it.
+    const top = all(screen, (e) => e.type === Top)[0];
+    expect(top?.props.retry).toMatchObject({ pending: false, retry: expect.any(Function) });
+    expect(failureInChat(withTask(connected(), failed), "dropped")).toBe(false);
+    state.slots.length = 0;
+    draw(stripWithRetry(reconnecting()));
+    const offered = draw(stripWithRetry(withTask(connected(), failed)));
+    expect(strings(stripRow(offered))).toEqual([
+      "Couldn't sync this task",
+      ` · ${LIVE_UPDATES_NOT_STARTED}`,
+      "Try again",
+    ]);
+    press(byId(offered, "status-strip-action"));
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      type: "reloadSession",
+      key: KEY,
+      failed: LIVE_UPDATES_NOT_STARTED,
+    });
+    expect(announce).toHaveBeenCalledWith(CONVERSATION_WORDS.retrying);
+    // While core reads again, the strip keeps its words and says it tries; a press sends nothing.
+    const loading = unsubscribed({ items: [], status: "loading", error: null });
+    const trying = draw(stripWithRetry(withTask(connected(), loading)));
+    expect(strings(stripRow(trying))).toEqual([
+      "Couldn't sync this task",
+      ` · ${LIVE_UPDATES_NOT_STARTED}`,
+      "Retrying…",
+    ]);
+    const action = byId(trying, "status-strip-action")!;
+    expect(action.props.accessibilityLabel).toBe("Retrying…");
+    expect(action.props.accessibilityState).toEqual({ busy: true });
+    press(action);
+    expect(send).toHaveBeenCalledTimes(1);
+    // Read again since the connection came back: the strip says the task is synced. React draws
+    // again at once when a draw sets the phase; so does this.
+    const loadedEmpty = withTask(connected(), transcript({ items: [] }));
+    draw(stripWithRetry(loadedEmpty));
+    const synced = draw(stripWithRetry(loadedEmpty));
+    expect(strings(stripRow(synced))).toEqual(["Synced"]);
+  });
+});
+
+describe("#652: the reader's place on iPhone when the note comes or goes", () => {
+  const VIEW = 500;
+  const ROW = 100;
+  const NOTE = 96;
+  const BODY_TOP = 130;
+  /** Six messages half an hour apart: a stamp before each, twelve rows. */
+  const MESSAGES: TranscriptItem[] = Array.from({ length: 6 }, (_, i) => ({
+    id: `u${i}`,
+    role: "user" as const,
+    timestamp: 1_800_000_000_000 + i * 30 * 60_000,
+    blocks: [{ kind: "text" as const, text: `Message ${i}` }],
+    model: null,
+  }));
+  type Layout = {
+    nativeEvent: { layout: { x: number; y: number; width: number; height: number } };
+  };
+  const layout = (y: number, height: number): Layout => ({
+    nativeEvent: { layout: { x: 0, y, width: 390, height } },
+  });
+  type Handler<T> = (event: T) => void;
+
+  /** The chat on screen, laid out as the native views would lay it out after each draw. */
+  function onScreen() {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+      frames.push(callback),
+    );
+    const scrollTo = vi.fn<(to: { y: number; animated: boolean }) => void>();
+    const scrollToEnd = vi.fn<(to: { animated: boolean }) => void>();
+    let height = 0;
+    let first = true;
+    let screen: Element;
+    const scroller = () => byId(screen, "transcript")!;
+    /** Draw `shown`; then the rows report where they are, the content its size, and a frame runs. */
+    const show = (shown: ClawtrateState, before?: () => void) => {
+      screen = draw(chat(shown));
+      const view = scroller();
+      (view.props.ref as { current: unknown }).current = { scrollTo, scrollToEnd };
+      const [line, body] = Children.toArray(view.props.children).filter(isValidElement<Props>);
+      const note = byId(body, "refresh-note") !== undefined;
+      const rows = Children.toArray(body!.props.children)
+        .filter(isValidElement<Props>)
+        .filter((row) => row.props.testID !== "refresh-note");
+      expect(rows).toHaveLength(12);
+      const top = note ? NOTE + 4 : 0;
+      height = BODY_TOP + top + rows.length * ROW + 24;
+      if (first) {
+        (view.props.onLayout as Handler<Layout>)(layout(0, VIEW));
+        (line!.props.onLayout as Handler<Layout>)(layout(98, 24));
+        first = false;
+      }
+      before?.();
+      (body!.props.onLayout as Handler<Layout>)(layout(BODY_TOP, height - BODY_TOP - 24));
+      rows.forEach((row, i) =>
+        (row.props.onLayout as Handler<Layout>)(layout(top + i * ROW, ROW - 8)),
+      );
+      (view.props.onContentSizeChange as (width: number, height: number) => void)(390, height);
+      for (const frame of frames.splice(0)) frame(0);
+    };
+    /** The reader scrolls to `y`. */
+    const scroll = (y: number) =>
+      (view().props.onScroll as Handler<unknown>)({
+        nativeEvent: {
+          contentOffset: { y },
+          contentSize: { height },
+          layoutMeasurement: { height: VIEW },
+        },
+      });
+    const view = scroller;
+    return {
+      show,
+      scroll,
+      scrollTo,
+      scrollToEnd,
+      drag: () => (view().props.onScrollBeginDrag as () => void)(),
+    };
+  }
+
+  const failed = withTask(connected(), unsubscribed({ items: MESSAGES }));
+  const loaded = withTask(connected(), transcript({ items: MESSAGES }));
+
+  it("keeps the message being read where it was when the note goes after a retry", () => {
+    const chatShown = onScreen();
+    chatShown.show(failed);
+    // Away from the end: the fifth row, 70 points into it, is at the top of the view.
+    chatShown.scroll(700);
+    chatShown.scrollTo.mockClear();
+    chatShown.show(loaded);
+    // The rows moved up by the note's 100 points; the view goes up with them.
+    expect(chatShown.scrollTo).toHaveBeenLastCalledWith({ y: 600, animated: false });
+    // Once settled, a later change of the rows moves nothing.
+    chatShown.scrollTo.mockClear();
+    chatShown.show(loaded);
+    expect(chatShown.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("keeps it when the note comes", () => {
+    const chatShown = onScreen();
+    chatShown.show(loaded);
+    chatShown.scroll(600);
+    chatShown.scrollTo.mockClear();
+    chatShown.show(failed);
+    expect(chatShown.scrollTo).toHaveBeenLastCalledWith({ y: 700, animated: false });
+  });
+
+  it("keeps a reader who follows the end at the end", () => {
+    const chatShown = onScreen();
+    chatShown.show(failed);
+    chatShown.scroll(BODY_TOP + NOTE + 4 + 12 * ROW + 24 - VIEW);
+    chatShown.scrollTo.mockClear();
+    chatShown.show(loaded);
+    expect(chatShown.scrollToEnd).toHaveBeenLastCalledWith({ animated: false });
+    expect(chatShown.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("leaves a reader who scrolls meanwhile where they scroll to", () => {
+    const chatShown = onScreen();
+    chatShown.show(failed);
+    chatShown.scroll(700);
+    chatShown.scrollTo.mockClear();
+    // The reader's finger comes down as the note goes, before the rows have moved.
+    chatShown.show(loaded, chatShown.drag);
+    expect(chatShown.scrollTo).not.toHaveBeenCalled();
+  });
+});
+
+describe("#652: the iPhone strip for VoiceOver and at large text sizes", () => {
+  /** The strip after a drop, its task's live updates not started. */
+  const afterDrop = () => {
+    draw(strip(reconnecting(), KEY));
+    return draw(strip(withTask(discoveryFailed(DISCOVERY_NOT_READY), unsubscribed()), KEY));
+  };
+
+  it("is read once: its whole words, then the chevron with its state, then the action", () => {
+    const row = stripRow(draw(strip(discoveryFailed(DISCOVERY_NOT_READY))));
+    // The strip itself is not a stop of its own.
+    expect(row.props.accessible).toBeUndefined();
+    expect(row.props.accessibilityLabel).toBeUndefined();
+    const found = stops(row);
+    expect(found.map(said)).toEqual([
+      `Couldn't load bots and tasks · ${DISCOVERY_NOT_READY}`,
+      STRIP_DETAIL_LABEL,
+      "Retry now",
+    ]);
+    expect(found[0]?.props.testID).toBe("status-strip-text");
+    expect(found[1]?.props.accessibilityState).toEqual({ expanded: false });
+    expect(found[2]?.props.accessibilityRole).toBe("button");
+  });
+
+  it("at the usual size is one 34-point line whose explanation gives way before the state", () => {
+    const row = stripRow(afterDrop());
+    const style = flat(row.props.style);
+    expect(style).toMatchObject({ flexDirection: "row", minHeight: STRIP_HEIGHT });
+    const [stateText, reason] = all(byId(row, "status-strip-text"), (e) => e.type === "Text");
+    // The state is never cut: on a narrow column it takes a second line instead.
+    expect(stateText?.props.numberOfLines).toBeUndefined();
+    expect(reason?.props.numberOfLines).toBe(1);
+    expect(flat(reason?.props.style).flexShrink as number).toBeGreaterThan(
+      flat(stateText?.props.style).flexShrink as number,
+    );
+  });
+
+  it("at the larger sizes gives the explanation and the buttons lines of their own, nothing cut", () => {
+    WINDOW.fontScale = 2;
+    const row = stripRow(afterDrop());
+    expect(flat(row.props.style).flexDirection).toBeUndefined();
+    const words = byId(row, "status-strip-text")!;
+    const texts = all(words, (e) => e.type === "Text");
+    expect(texts.map((text) => strings(text).join(""))).toEqual([
+      "Couldn't load bots",
+      DISCOVERY_NOT_READY,
+    ]);
+    for (const text of texts) expect(text.props.numberOfLines).toBeUndefined();
+    // The chevron and the action are on their own line, after the words.
+    const [, buttons] = Children.toArray(row.props.children)
+      .filter(isValidElement<Props>)
+      .filter((child) => child.props.pointerEvents !== "none");
+    expect(buttons).not.toBe(words);
+    expect(stops(buttons).map(said)).toEqual([STRIP_DETAIL_LABEL, "Retry now"]);
+    // The action grows with its words.
+    const action = byId(buttons, "status-strip-action")!;
+    expect(flat(action.props.style)).toMatchObject({ minHeight: STRIP_BUTTON_HEIGHT });
+    expect(flat(action.props.style).height).toBeUndefined();
+  });
+
+  it("lets a touch on the buttons' reach past the 34-point line be found", () => {
+    const row = stripRow(afterDrop());
+    const [reach] = Children.toArray(row.props.children).filter(isValidElement<Props>);
+    expect(reach?.props.pointerEvents).toBe("none");
+    expect(stops(reach)).toEqual([]);
+    expect(flat(reach?.props.style)).toMatchObject({
+      position: "absolute",
+      top: -STRIP_REACH,
+      bottom: -STRIP_REACH,
+      right: -STRIP_REACH,
+    });
+    // Each button's touch, above, below and at the strip's end, is inside it.
+    const paddingRight = flat(row.props.style).paddingRight as number;
+    expect(DETAIL_TOGGLE_SLOP.top - (STRIP_HEIGHT - DETAIL_TOGGLE.height) / 2).toBeLessThanOrEqual(
+      STRIP_REACH,
+    );
+    expect(ACTION_SLOP - (STRIP_HEIGHT - STRIP_BUTTON_HEIGHT) / 2).toBeLessThanOrEqual(STRIP_REACH);
+    expect(ACTION_SLOP - paddingRight).toBeLessThanOrEqual(STRIP_REACH);
   });
 });

@@ -43,6 +43,7 @@ vi.mock("react", async (load) => ({
   useState,
   useRef: (initial: unknown) => ({ current: initial }),
   useEffect: () => {},
+  useLayoutEffect: () => {},
 }));
 vi.mock("react-native", () => ({
   Pressable: "Pressable",
