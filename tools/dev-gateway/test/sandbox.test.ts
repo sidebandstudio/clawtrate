@@ -393,9 +393,8 @@ describe("a gateway's PATH (#933)", () => {
     );
     // The scripted provider never gets them.
     expect(providerEnv({ ...shell, [STAND_INS_ENV]: standIns }).PATH).toBe(SYSTEM);
-    // A folder the test makes outside the temporary folder, so it exists wherever this runs.
-    const outside = made(join(import.meta.dirname, "../.run"), "outside-");
-    expect(() => gatewayPath({ [STAND_INS_ENV]: outside })).toThrow(/must name a folder inside/);
+    // A folder outside the temporary folder wherever this runs: the root contains it.
+    expect(() => gatewayPath({ [STAND_INS_ENV]: "/" })).toThrow(/must name a folder inside/);
     expect(() => gatewayPath({ [STAND_INS_ENV]: tmpdir() })).toThrow(/must name a folder inside/);
   });
 
