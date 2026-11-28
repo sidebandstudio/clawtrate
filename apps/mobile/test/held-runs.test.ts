@@ -64,6 +64,14 @@ describe("a run a check holds open", () => {
   );
 
   it.each(HELD_RUNS.map((run) => [run.name, run] as const))(
+    "%s: a driver that takes ten minutes to start in the held run still fits its --timeout",
+    (_, run) => {
+      const { heldMs, releasedMs, timeoutS } = runLimit(run);
+      expect(timeoutS * 1000).toBeGreaterThanOrEqual(heldMs + releasedMs + 10 * 60_000);
+    },
+  );
+
+  it.each(HELD_RUNS.map((run) => [run.name, run] as const))(
     "%s: its --timeout is never shorter than the one every check used before",
     (_, run) => {
       expect(runLimit(run).timeoutS).toBeGreaterThanOrEqual(MIN_TIMEOUT_S);

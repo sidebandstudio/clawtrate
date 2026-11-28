@@ -17,6 +17,12 @@ export const FLOW_START_MS = 60_000;
  * screen reads, screenshots and relaunches between flows, and the run's end after release.
  */
 export const RUN_OWN_MS = 180_000;
+/**
+ * An allowance for one start of Maestro's driver in a held run: `steps` gives a driver ten minutes
+ * to start on a loaded machine. Its retry isn't counted: a second start in one held run is beyond
+ * what a run should wait for, and the check then fails by its steps.
+ */
+export const DRIVER_START_MS = 10 * 60_000;
 /** How much longer than `--timeout` OpenClaw's CLI waits for the run's end (990 s for 960). */
 export const CLI_PAST_TIMEOUT_S = 30;
 /** No run's `--timeout` is shorter than this, the one every check used before, as its margin is. */
@@ -45,14 +51,15 @@ export function flowsLimitMs(flows: Flows): number {
 
 /**
  * A held run's `--timeout`: its flows' limits while held and after release, and the margin, one
- * `FLOW_START_MS` for each flow and `RUN_OWN_MS`, never less than `MIN_TIMEOUT_S`. `neededS` is the
- * part of it that is derived, and `cliWaitS` how long the CLI waits.
+ * `FLOW_START_MS` for each flow, `RUN_OWN_MS` and one `DRIVER_START_MS`, never less than
+ * `MIN_TIMEOUT_S`. `neededS` is the part of it that is derived, and `cliWaitS` how long the CLI
+ * waits.
  */
 export function runLimit(run: HeldRun) {
   const heldMs = flowsLimitMs(run.held);
   const releasedMs = flowsLimitMs(run.released);
   const flows = Object.keys(run.held).length + Object.keys(run.released).length;
-  const marginMs = flows * FLOW_START_MS + RUN_OWN_MS;
+  const marginMs = flows * FLOW_START_MS + RUN_OWN_MS + DRIVER_START_MS;
   const neededS = Math.ceil((heldMs + releasedMs + marginMs) / 1000);
   const timeoutS = Math.max(neededS, MIN_TIMEOUT_S);
   return {
