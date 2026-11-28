@@ -52,6 +52,7 @@ import {
   type KeyProvider,
   type LockCheck,
   type LockEvidence,
+  MAX_PUT_BACK_MODEL_CHARS,
   type SignInMethod,
   type SignInResult,
   type SignInState,
@@ -1322,6 +1323,11 @@ const signInResult = object<SignInResult>()({
   keptBy: ID,
   readFailed: FLAG,
   locks: list(MAX_LOCK_CHECKS, lockCheck),
+  modelChange: object<NonNullable<SignInResult["modelChange"]>>()({
+    before: id(MAX_PUT_BACK_MODEL_CHARS),
+    after: id(MAX_PUT_BACK_MODEL_CHARS),
+  }),
+  model: ID,
 });
 const signIn = object<SignInState>()({
   id: ID,
@@ -1341,6 +1347,7 @@ const signIn = object<SignInState>()({
   byKey: FLAG,
   known: list(MAX_ACCOUNTS, ID),
   cancelUnknown: FLAG,
+  unsure: FLAG,
 });
 const botCreation = object<BotCreationState>()({
   name: NAME,
