@@ -36,7 +36,7 @@ import { MAX_TASK_LABEL_CHARS, type ArchivedList, type ArchiveResult } from "./t
 import { MAX_MESSAGE_LINE_CHARS } from "./state-bounds.ts";
 import type { ClawtrateState, GatewayStamp, TranscriptItem } from "./types.ts";
 import type { MissingStep } from "./accounts.ts";
-import type { SetupHost, SetupOffer } from "./setup.ts";
+import type { InstallAction, SetupHost, SetupOffer } from "./setup.ts";
 import {
   CHECKIN_EVERY,
   MAX_CHECKIN_EVERY_CHARS,
@@ -110,7 +110,10 @@ export type BridgeCommand =
   | { type: "setupLook" }
   | { type: "setupCancel" }
   | { type: "setupConnect" }
+  | { type: "setupStart" }
   | { type: "setupReset" }
+  /** Set OpenClaw up on the host's computer, after the host's own dialog (`setup.ts`). */
+  | { type: "setupInstall"; action?: InstallAction }
   /** Close the connection and keep the gateway and the pairing, until `retry` reconnects. */
   | { type: "suspend" }
   | { type: "retry" }
@@ -379,12 +382,13 @@ export type BridgeCommand =
       provider: string;
       model: string;
       effort: string | null;
+      verifyAccountModel?: boolean;
       /** Where New bot was read (`GatewayStamp`); nothing is created anywhere else. */
       stamp: GatewayStamp;
     }
   | { type: "dismissBotCreation" }
   /** Finish a bot whose creation is partial, by its id, on the gateway New bot was showing. */
-  | { type: "finishBot"; botId: string; stamp: GatewayStamp }
+  | { type: "finishBot"; botId: string; stamp: GatewayStamp; account?: string }
   /** A bot's account, model and fallbacks: `stamp` is where its settings were read. */
   | {
       type: "changeBotAccount";
@@ -1468,6 +1472,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "finishBot",
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
+        ...(command.account === undefined ? {} : { account: profileId(command.account) }),
       };
     case "startSignIn":
       return {
@@ -1513,6 +1518,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
             : profileId(command.account),
         provider: providerId(command.provider),
         model: modelId(command.model),
+        ...(command.verifyAccountModel === true ? { verifyAccountModel: true } : {}),
         effort:
           command.effort === null || command.effort === undefined
             ? null
@@ -1588,8 +1594,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setupLook":
     case "setupCancel":
     case "setupConnect":
+    case "setupStart":
     case "setupReset":
       return { type: command.type };
+    case "setupInstall":
+      if (command.action === undefined) return { type: "setupInstall" };
+      if (command.action === "continue" || command.action === "replace")
+        return { type: "setupInstall", action: command.action };
+      throw new Error("Invalid setup install action.");
     case "sendMessage": {
       const ids = command.attachmentIds ?? [];
       if (
@@ -2282,11 +2294,15 @@ class ViewerSession implements BridgeSession {
       case "setupLook":
       case "setupCancel":
       case "setupConnect":
-      case "setupReset": {
+      case "setupStart":
+      case "setupReset":
+      case "setupInstall": {
         const setup = policy.setup;
         if (!setup) throw new Error("This host doesn't set up OpenClaw on its computer.");
         if (command.type === "setupLook") return setup.look();
         if (command.type === "setupConnect") return setup.connect();
+        if (command.type === "setupInstall") return setup.install(command.action);
+        if (command.type === "setupStart") return setup.start();
         if (command.type === "setupCancel") return setup.cancel();
         return setup.reset();
       }
@@ -2403,13 +2419,14 @@ class ViewerSession implements BridgeSession {
             provider: command.provider,
             model: command.model,
             effort: command.effort,
+            ...(command.verifyAccountModel ? { verifyAccountModel: true } : {}),
           },
           command.stamp,
         );
       case "dismissBotCreation":
         return client.dismissBotCreation();
       case "finishBot":
-        return client.finishBot(command.botId, command.stamp);
+        return client.finishBot(command.botId, command.stamp, command.account);
       case "changeBotAccount":
         return client.changeBotAccount(
           command.botId,

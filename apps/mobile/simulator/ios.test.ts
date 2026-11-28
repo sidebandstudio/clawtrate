@@ -101,6 +101,8 @@ import {
   steps,
   switcherSnapshot,
   tap,
+  tapsTaken,
+  tapUntilGone,
   textSize,
   transcriptLinkTap,
   typeInto,
@@ -109,6 +111,7 @@ import {
   waitGone,
   workspaceFor,
   type FrontRequest,
+  type ReportLine,
   type Step,
 } from "./harness.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
@@ -195,6 +198,13 @@ async function creaturesAtFoot(screenId: string): Promise<boolean> {
 
 const hostOf = (url: string) => url.replace(/^ws:\/\//, "");
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * How long a scroll may take while the text is at its largest size. Each row is then several
+ * times taller, so reaching a row takes several times as many swipes, and on a hosted runner
+ * each look, swipe and settle takes about four times as long as locally (#541). Like the
+ * licenses step's five swipes, these scrolls get 180 s instead of `scrollTo`'s 30 s.
+ */
+const LARGEST_TEXT_SCROLL_MS = 180_000;
 
 function expectSwitcherCover({
   data,
@@ -940,6 +950,8 @@ describe("the iOS app", () => {
       waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
       tap({ id: `task-${lit(reading.key)}` }),
       waitFor({ id: "task-line", text: lit(reading.title) }, 60_000),
+      // The title shows while the history still loads; the first message shows once it has.
+      waitFor({ id: "turn-bot" }, 60_000),
       see({ id: "stamp", text: stampPattern(firstNoteAt) }),
       see(lit(FIRST_NOTE)),
       // Jump to latest goes to the end, and goes.
@@ -1212,7 +1224,7 @@ describe("the iOS app", () => {
       await steps("largest-home", [
         waitFor({ id: "home" }),
         // At this size Otto's row may be below the fold.
-        scrollTo({ id: "bot-name-otto" }, "DOWN"),
+        scrollTo({ id: "bot-name-otto" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
       ]);
       // Wait for the rows to take the new size: Otto's time under its name.
       await until("the rows at the largest size", async () => {
@@ -1238,7 +1250,11 @@ describe("the iOS app", () => {
         tap({ id: "bot-otto" }),
         waitFor({ id: "bot-tasks-otto" }, 20_000),
         // At this size a task may be below the fold too.
-        scrollTo({ id: `task-title-${lit("agent:otto:disk-space")}` }, "DOWN"),
+        scrollTo(
+          { id: `task-title-${lit("agent:otto:disk-space")}` },
+          "DOWN",
+          LARGEST_TEXT_SCROLL_MS,
+        ),
       ]);
       const tasks = await layout();
       const titles = [...tasks.keys()].filter((id) => id.startsWith("task-title-"));
@@ -1514,9 +1530,13 @@ describe("the iOS app", () => {
     // app has caught up and shown Synced for four seconds without a drop, but those states can
     // pass between two of Maestro's looks, so they aren't asserted on their own. Reconnect opened
     // one socket that got the gateway's hello, and no other since, so nothing dropped and
-    // reconnected. On a slow hosted runner the app can give up on a first connect the gateway
-    // hasn't answered and open another (#611), so one such abandoned connect before it is allowed;
-    // two that each got hello are a drop and a reconnect, and fail. The list is logged either way.
+    // reconnected. On a slow hosted runner the app can give up on several connects the gateway
+    // hasn't answered and open another each time (#611, #1032), so up to three such abandoned
+    // connects before it are allowed: none of them dropped. #678's run had two. The 180 s wait
+    // above is Maestro's wait for the connected dot and only limits how long they can go on; the
+    // list is read after the wait of up to 120 s below for the strip to go. Neither bounds how many,
+    // so the rule caps them, and a fourth fails as a retry storm. Two that each got hello are a
+    // drop and a reconnect, and fail. The list is logged either way.
     await steps("reconnect-settles", [
       waitGone({ id: "status-strip" }, 120_000),
       see({ id: "connection-dot-connected" }),
@@ -1832,7 +1852,9 @@ describe("the iOS app", () => {
 
       textSize("accessibility-extra-extra-extra-large");
       // At the largest size each long text wraps: taller than two lines of its control.
-      await steps("long-tasks-largest", [scrollTo({ id: `task-title-${lit(DISK)}` }, "DOWN")]);
+      await steps("long-tasks-largest", [
+        scrollTo({ id: `task-title-${lit(DISK)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+      ]);
       await until("the task rows at the largest size", async () => {
         const at = await layout();
         const title = at.get(`task-title-${DISK}`)?.[0];
@@ -1840,7 +1862,9 @@ describe("the iOS app", () => {
         return title && time && time.y1 >= title.y2 - 1 ? true : null;
       });
       const title = await heightOf(`task-title-${DISK}`, LONG_TITLE);
-      await steps("long-control-title", [scrollTo({ id: `task-title-${lit(BACKUP)}` }, "DOWN")]);
+      await steps("long-control-title", [
+        scrollTo({ id: `task-title-${lit(BACKUP)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+      ]);
       expect(title).toBeGreaterThan(1.8 * (await heightOf(`task-title-${BACKUP}`, "Log")));
       await shoot("long-tasks-largest");
       await steps("long-home-largest", [
@@ -1848,7 +1872,7 @@ describe("the iOS app", () => {
         waitFor({ id: "home" }, 20_000),
         // The long pinned name can be taller than the screen: its short neighbour brings the
         // row of tiles into view, and the layout reads both.
-        scrollTo({ id: "pin-name-marlow" }, "UP"),
+        scrollTo({ id: "pin-name-marlow" }, "UP", LARGEST_TEXT_SCROLL_MS),
       ]);
       const pin = await heightOf("pin-name-pip", LONG_PIN);
       expect(pin).toBeGreaterThan(1.8 * (await heightOf("pin-name-marlow", "Mo")));
@@ -1858,13 +1882,15 @@ describe("the iOS app", () => {
           scrollUntilVisible: {
             element: { id: "bot-name-otto" },
             direction: "DOWN",
-            timeout: 30_000,
+            timeout: LARGEST_TEXT_SCROLL_MS,
             visibilityPercentage: 10,
           },
         },
       ]);
       const name = await heightOf("bot-name-otto", LONG_BOT);
-      await steps("long-control-row", [scrollTo({ id: `bot-name-${MAIN_BOT}` }, "DOWN")]);
+      await steps("long-control-row", [
+        scrollTo({ id: `bot-name-${MAIN_BOT}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+      ]);
       expect(name).toBeGreaterThan(1.8 * (await heightOf(`bot-name-${MAIN_BOT}`, "Jo")));
       await shoot("home-long-largest");
     } finally {
@@ -2211,7 +2237,9 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-115: on iPhone, a file a bot attaches shows under its message with a document icon, its name and size, and Save opens the share sheet for it at once, from a file of the app's own that is gone once the sheet closes", async () => {
+  it("F-115: on iPhone, a file a bot attaches shows under its message with a document icon, its name and size, and Save opens the share sheet for it at once, from a file of the app's own that is gone once the sheet closes", async ({
+    annotate,
+  }) => {
     // The scripted bot writes a two-page PDF and a text note and hands both over (`#attach`).
     const own = await gatewayTask("pip", "File check");
     let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
@@ -2276,7 +2304,9 @@ describe("the iOS app", () => {
       await steps("file-sheet", [
         tap(save),
         waitFor("Save to Files", 60_000),
-        see("reviews-draft"),
+        // The header's name and size are iOS's own caption, filled in after the sheet is up:
+        // waited for, as the size below is, never assumed at once.
+        waitFor("reviews-draft", 20_000),
         // While the sheet is open the row says nothing: no failure, no outcome yet.
         notSee({ id: "bot-file-note" }),
         // iOS reads the size from the file once it has the sheet up: given a moment, never
@@ -2295,17 +2325,27 @@ describe("the iOS app", () => {
       expect(asked[0]!.method).toBe("GET");
       expect(asked[0]!.cookie).toBeUndefined();
 
-      // A person closes the sheet with a tap outside it. The tap is at a point with no control
-      // under it, near the top beside the title: the centre of the sheet's full-screen dismiss
-      // region lands on the row's own Save button, and that tap didn't close it.
-      const tapOutside: Step = { tapOn: { point: "75%,11%" } };
+      // A person closes the sheet with a tap outside it, at a point with no control under it,
+      // near the top beside the title. On iOS 27 that tap also reaches the screen under the
+      // sheet, so it isn't the centre of the sheet's full-screen dismiss region, which is the
+      // row's own Save button. On a loaded runner a tap now and then didn't close it, and the
+      // sheet stayed up and at rest (#1025), so the check taps again, as a person would.
+      const closeSheet = tapUntilGone(
+        { point: "75%,11%" },
+        "Save to Files",
+        "Tap outside the share sheet",
+      );
       // Closed without choosing: the row is ready again and the file is gone.
-      await steps("file-sheet-closed", [
-        tapOutside,
-        waitGone("Save to Files", 30_000),
+      const closing = await steps("file-sheet-closed", [
+        ...closeSheet,
         see(save),
         notSee({ id: "bot-file-note", text: lit(BOT_FILE_WORDS.saved) }),
       ]);
+      // Which tap closed it, said in the run's report (a notice on CI), read from the flow that
+      // tapped. A person's first tap has to close it: a later tap on run after run is the app
+      // dropping that tap, not the runner (#1025).
+      const closed = tapsTaken(closeSheet, closing, "the share sheet");
+      await annotate(closed.message, closed.type);
       await until("the shared file deleted", async () => containerHits([inPdf])[0] === 0);
       expect(sharedFolders()).not.toContain(folder);
 
@@ -2322,14 +2362,42 @@ describe("the iOS app", () => {
       expect(more).toEqual([]);
       expect(again).toBeDefined();
       expect(again).not.toBe(folder);
-      await steps("file-save-to-files-cancelled", [
-        tap("Save to Files"),
-        // On the Simulator iOS can end Save to Files without a picker; where one shows, it is
-        // cancelled, and a sheet left up to choose again is closed with a tap outside it.
+      // On the Simulator iOS can end Save to Files without a picker; where one shows, it is
+      // cancelled, and a sheet left up to choose again is closed with a tap outside it.
+      const choose = "Choose Save to Files";
+      const cancelPicker = "Cancel the Save to Files picker";
+      const closeLeft = "Close the share sheet left up";
+      const saving = await steps("file-save-to-files-cancelled", [
+        { tapOn: { text: "Save to Files", label: choose } },
         { extendedWaitUntil: { visible: "Cancel", timeout: 15_000, optional: true } },
-        { runFlow: { when: { visible: "Cancel" }, commands: [tap("Cancel")] } },
-        { runFlow: { when: { visible: "Save to Files" }, commands: [tapOutside] } },
+        {
+          runFlow: {
+            when: { visible: "Cancel" },
+            commands: [{ tapOn: { text: "Cancel", label: cancelPicker } }],
+          },
+        },
+        { runFlow: { when: { visible: "Save to Files" }, commands: closeSheet, label: closeLeft } },
       ]);
+      // Which of the two this run tested, said in the run's report (a notice on CI). It is read
+      // from the flow that taps, whose output names each command that ran, so a picker that
+      // shows late is still told right. Every assertion below holds whichever it was.
+      const ran = (label: string) => saving.includes(`${label}... COMPLETED`);
+      await annotate(
+        !ran(choose)
+          ? "Maestro's output didn't say which path Save to Files took"
+          : ran(cancelPicker)
+            ? "the picker was shown and cancelled"
+            : "Save to Files ended without a picker",
+        ran(choose) ? "notice" : "warning",
+      );
+      // And which tap closed a sheet left up, as above, or that none was needed.
+      const left: ReportLine = saving.includes(`${closeLeft}... SKIPPED`)
+        ? {
+            message: "the share sheet had gone after Save to Files, so no tap was needed",
+            type: "notice",
+          }
+        : tapsTaken(closeSheet, saving, "the share sheet left up after Save to Files");
+      await annotate(left.message, left.type);
       await steps("file-save-to-files-closed", [
         waitGone("Save to Files", 30_000),
         see(save),
