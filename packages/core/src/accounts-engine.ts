@@ -65,6 +65,8 @@ import {
   defaultsModelOf,
   resolveDefaultsModel,
   usableDefaultsAccount,
+  defaultsCut,
+  PUT_BACK_CUT,
   MAX_FALLBACKS,
   type DefaultsChange,
   type DefaultsBackupEdit,
@@ -299,10 +301,13 @@ export class AccountsEngine {
    */
   private refusalWrites = 0;
   /**
-   * Times Settings › Models published the defaults from a read of its own: an accounts read begun
-   * before one of them keeps those, which are newer than its own config.
+   * The default model, backups and thinking on screen come from one config read. Every read that
+   * can show them is numbered as it is sent; its values are shown only while no read sent after it
+   * has been shown (`showsDefaults`). The change record is replaced only by its own save.
    */
-  private defaultsWrites = 0;
+  private defaultsReads = 0;
+  /** The number of the read whose defaults are shown. */
+  private defaultsShown = 0;
   /** The gateway, by identity, the refused models in the state were read from (#799). */
   private refusedOn: string | null = null;
   /**
@@ -403,7 +408,7 @@ export class AccountsEngine {
     const startedAt = ctx.now();
     // A write that publishes refusals from a later read, while this one is out, has the newer.
     const refusalWrites = this.refusalWrites;
-    const defaultsWrites = this.defaultsWrites;
+    let configSeq = 0;
     const bots = ctx.bots();
     // Each bot whose order this read failed to read, as a failed Check now would say it.
     const failed: BotReadFailure[] = [];
@@ -421,7 +426,10 @@ export class AccountsEngine {
         });
       const configRead = settle(
         ctx
-          .readAgain(() => ctx.request("config.get", {}), current)
+          .readAgain(() => {
+            configSeq = this.nextDefaultsRead();
+            return ctx.request("config.get", {});
+          }, current)
           .then(asRecord, (error) => {
             configFailed = true;
             throw error;
@@ -479,6 +487,7 @@ export class AccountsEngine {
       const refusals = appliedConfig(config) && refusalWrites === this.refusalWrites;
       if (config && appliedConfig(config)) this.appliedReads += 1;
       if (refusals) this.refusedOn = read.gatewayId;
+      const showDefaults = this.showsDefaults(configSeq);
       ctx.update((a) => {
         // The catalog is kept only for the same gateway, named on both reads: one read on
         // another (an answer at the same address after a reconnect) is never shown beside this
@@ -496,11 +505,8 @@ export class AccountsEngine {
           gateway,
           sent,
         );
-        // A Models save published its read-back since this read began: its defaults are newer.
-        const defaults =
-          defaultsWrites === this.defaultsWrites
-            ? {}
-            : { defaults: a.defaults, defaultModel: a.defaultModel };
+        // A read sent after this one is shown: its defaults are newer.
+        const defaults = showDefaults ? {} : { defaults: a.defaults, defaultModel: a.defaultModel };
         return settleClear({
           ...composed,
           ...defaults,
@@ -3564,6 +3570,8 @@ export class AccountsEngine {
       throw new Error("This change is no longer waiting to save.");
     // A held change saves what it holds: its values and its own backup edit, nothing new.
     if (held && edit) throw new Error("A change waiting to save can't take another backup edit.");
+    if (held && (defaultsCut(held, "after") || defaultsCut(held, "backupEdit")))
+      throw new Error("This change is too long for Clawtrate to keep, so it can't be saved here.");
     if (!held) this.checkDefaults(values, edit);
     await this.writeDefaults(
       held?.after ?? values,
@@ -3584,6 +3592,8 @@ export class AccountsEngine {
     const last = this.currentDefaultsChange(changeId, "saved");
     if (!last || last.canPutBack === false)
       throw new Error("This change is no longer available to put back.");
+    // A cut value is a digest, not a model: it is never written back.
+    if (defaultsCut(last, "before")) throw new Error(PUT_BACK_CUT);
     await this.writeDefaults(last.before, restart, last, beforeSend);
   }
 
@@ -3633,7 +3643,13 @@ export class AccountsEngine {
       return state.accounts.some((a) => a.id === account && a.keptBy);
     };
     if (!edit && Object.keys(values).length === 0) throw new Error("Nothing to change.");
-    if ([values.primary ?? null, ...(values.fallbacks ?? [])].some((ref) => ref && keptByOne(ref)))
+    // A backup already in the list may stay as it is: only what this edit adds is checked.
+    const added = (values.fallbacks ?? []).filter((ref) => !currentFallbacks.includes(ref));
+    const key = (ref: string) => {
+      const parsed = resolveDefaultsModel(ref, state.models);
+      return parsed ? `${parsed.provider}/${parsed.model}` : ref;
+    };
+    if ([values.primary ?? null, ...added].some((ref) => ref && keptByOne(ref)))
       throw new Error("That account is one bot's own, so the other bots can't use it.");
     if (values.primary !== undefined && (values.primary === null || !listed(values.primary)))
       throw new Error("Choose a model available to every bot.");
@@ -3642,11 +3658,19 @@ export class AccountsEngine {
     if (values.fallbacks !== undefined && values.fallbacks !== null) {
       if (values.fallbacks.length > MAX_FALLBACKS)
         throw new Error(`At most ${MAX_FALLBACKS} backup models.`);
-      if (new Set(values.fallbacks).size !== values.fallbacks.length)
+      // The same model twice, by provider and model, as one add compares it.
+      if (
+        added.some((ref) =>
+          values.fallbacks!.some((other) => other !== ref && key(other) === key(ref)),
+        ) ||
+        new Set(added).size !== added.length
+      )
         throw new Error("A backup model is listed twice.");
-      // A backup added by a whole list meets the single add's rule; one already there may stay.
-      if (!values.fallbacks.every((ref) => listed(ref, !currentFallbacks.includes(ref))))
+      if (!added.every((ref) => listed(ref, true)))
         throw new Error("Choose backup models available to every bot.");
+      const primary = values.primary ?? defaultPrimary;
+      if (primary && added.some((ref) => key(ref) === key(primary)))
+        throw new Error("Choose a backup different from the default model.");
     }
     if (values.thinking !== undefined && values.thinking !== null) {
       const primary = resolveDefaultsModel(values.primary ?? defaultPrimary, state.models);
@@ -3688,6 +3712,7 @@ export class AccountsEngine {
       if (!active()) throw new Error("This change is no longer available.");
     };
     assertReady();
+    const readSeq = this.nextDefaultsRead();
     const read = asRecord(await ctx.request("config.get", {}));
     assertReady();
     if (!read?.config || read.valid === false || typeof read.hash !== "string" || !read.hash)
@@ -3699,8 +3724,7 @@ export class AccountsEngine {
     const editingBackups = edit !== undefined || "fallbacks" in requested;
     const list = found.fallbacks ?? [];
     if (editingBackups && (found.backupsUnread || list.length > MAX_FALLBACKS)) {
-      this.defaultsWrites += 1;
-      ctx.update((a) => ({ ...a, defaults: found, defaultModel: found.primary }));
+      this.showDefaults(found, readSeq);
       throw new Error("Lists with more than 16 backup models can't be edited here.");
     }
     // Whole-list callers can replace only the list the host had read when they asked.
@@ -3710,8 +3734,7 @@ export class AccountsEngine {
       editingBackups &&
       !sameDefaults({ fallbacks: shownFallbacks }, { fallbacks: found.fallbacks })
     ) {
-      this.defaultsWrites += 1;
-      ctx.update((a) => ({ ...a, defaults: found, defaultModel: found.primary }));
+      this.showDefaults(found, readSeq);
       throw new Error("Changed on another device. Choose the change again to save.");
     }
     let after = requested;
@@ -3747,13 +3770,24 @@ export class AccountsEngine {
     const fields = Object.keys(after) as Array<keyof DefaultsValues>;
     const before = defaultsValues(found, fields);
     const expected = previous?.status === "saved" ? previous.after : previous?.before;
-    if (previous && expected && !sameDefaults(expected, before) && (!edit || undoing)) {
-      this.publishDefaults(found, {
-        ...previous,
-        status: "changedSince",
-        current: before,
-        at: ctx.now(),
-      });
+    const authored = Object.hasOwn(read, "parsed") ? readModelDefaults(read.parsed) : found;
+    // Put back also compares what is written: a substitution another device wrote since, which
+    // resolves to the same model, is still theirs.
+    const rewritten =
+      previous?.status === "saved" &&
+      expected !== undefined &&
+      !sameDefaults(expected, defaultsValues(authored, fields));
+    if (
+      previous &&
+      expected &&
+      (!sameDefaults(expected, before) || rewritten) &&
+      (!edit || undoing)
+    ) {
+      this.publishDefaults(
+        found,
+        { ...previous, status: "changedSince", current: before, at: ctx.now() },
+        readSeq,
+      );
       return;
     }
     const unchanged = sameDefaults(before, after);
@@ -3761,7 +3795,6 @@ export class AccountsEngine {
     // A merge patch treats a scalar model as an empty object. Carry its primary when this patch
     // introduces fallbacks, and compare it when reading back. The Undo only owns the backup list.
     const preservePrimary = editingBackups && typeof rawModel === "string" && !("primary" in after);
-    const authored = Object.hasOwn(read, "parsed") ? readModelDefaults(read.parsed) : found;
     if (preservePrimary && found.primary !== authored.primary)
       throw new Error(
         "OpenClaw supplies the default model indirectly. The backup list can't be edited here.",
@@ -3769,6 +3802,9 @@ export class AccountsEngine {
     const patchValues = preservePrimary ? { ...after, primary: found.primary } : after;
     const restart = !unchanged && (found.reloadOff || (await this.restartBound(ctx, fields)));
     assertReady();
+    // The accounts may have changed during the lookup.
+    if (!undoing)
+      this.checkDefaults(edit ? {} : requested, edit, found.primary, found.fallbacks ?? []);
     const change: DefaultsChange = {
       id: ctx.randomId(),
       status: "saving",
@@ -3784,7 +3820,7 @@ export class AccountsEngine {
       gatewayId,
     };
     if (restart && !restartPressed) {
-      this.publishDefaults(found, { ...change, status: "held" });
+      this.publishDefaults(found, { ...change, status: "held" }, readSeq);
       return;
     }
     this.setDefaultsChange(change);
@@ -3812,6 +3848,7 @@ export class AccountsEngine {
         const said = errorText(error);
         const stale = /changed since last load|config changed/i.test(said);
         const epoch = ctx.socketEpoch?.();
+        const latestSeq = this.nextDefaultsRead();
         const latest =
           stale && ctx.connected() && named() && !retired()
             ? await ctx.request("config.get", {}).then(asRecord, () => null)
@@ -3826,7 +3863,7 @@ export class AccountsEngine {
             at: ctx.now(),
           };
           if (latest?.config && ctx.connected() && named() && epoch === ctx.socketEpoch?.())
-            this.publishDefaults(readModelDefaults(latest.config), failed);
+            this.publishDefaults(readModelDefaults(latest.config), failed, latestSeq);
           else this.setDefaultsChange(failed);
         }
         throw error;
@@ -3884,13 +3921,11 @@ export class AccountsEngine {
     const restartMs =
       ctx.restartWaitMs ?? (version && !openClawAtLeast(version, 2026, 11, 10) ? 360_000 : 60_000);
     let goneAt: number | null = null;
-    let pending: { defaults: ModelDefaults; epoch: number | undefined } | null = null;
+    let pending: { defaults: ModelDefaults; epoch: number | undefined; seq: number } | null = null;
     const pause = () => new Promise<void>((done) => setTimeout(done, restart ? 500 : 200));
     const fields = Object.keys(change.after) as Array<keyof DefaultsValues>;
     for (let reads = 0; reads < 2_000; reads += 1) {
       if (retired()) return;
-      // A newer change is the screen's: its own read-back shows the values, never this older one.
-      if (ctx.get().defaultsChange?.id !== change.id) return;
       if (ctx.now() - (goneAt ?? started) > (restart ? restartMs : 20_000)) break;
       if (!ctx.connected() || !named()) {
         goneAt ??= ctx.now();
@@ -3899,7 +3934,7 @@ export class AccountsEngine {
         continue;
       }
       const epoch = ctx.socketEpoch?.();
-      const recordAtRead = ctx.get().defaultsChange;
+      const seq = this.nextDefaultsRead();
       const read = await ctx.request("config.get", {}).then(asRecord, () => null);
       if (retired()) return;
       if (
@@ -3907,10 +3942,15 @@ export class AccountsEngine {
         read.valid !== false &&
         ctx.connected() &&
         named() &&
-        epoch === ctx.socketEpoch?.() &&
-        ctx.get().defaultsChange === recordAtRead
+        epoch === ctx.socketEpoch?.()
       ) {
         const found = readModelDefaults(read.config);
+        // Another change is the screen's now (a newer save, or one refused): this save's values
+        // still reach the screen, unless a read sent after this one is shown; its line doesn't.
+        if (ctx.get().defaultsChange?.id !== change.id) {
+          this.showDefaults(found, seq);
+          return;
+        }
         const matches =
           !(found.backupsUnread && "fallbacks" in expected) &&
           sameDefaults(
@@ -3925,7 +3965,9 @@ export class AccountsEngine {
           read.configRevisionHash === undefined ||
           (reported && read.appliedConfigHash === revision);
         pending =
-          reported && settledRevision && matches && !applied ? { defaults: found, epoch } : null;
+          reported && settledRevision && matches && !applied
+            ? { defaults: found, epoch, seq }
+            : null;
         if (settledRevision && applied && (acknowledged || matches)) {
           const at = ctx.now();
           this.publishDefaults(
@@ -3938,6 +3980,7 @@ export class AccountsEngine {
                   at,
                 }
               : { ...change, status: "changedSince", current: defaultsValues(found, fields), at },
+            seq,
             change.id,
           );
           return;
@@ -3948,22 +3991,47 @@ export class AccountsEngine {
     if (retired() || ctx.get().defaultsChange?.id !== change.id) return;
     const at = ctx.now();
     if (pending && ctx.connected() && named() && ctx.socketEpoch?.() === pending.epoch) {
-      this.publishDefaults(pending.defaults, { ...change, status: "notApplied", at }, change.id);
+      this.publishDefaults(
+        pending.defaults,
+        { ...change, status: "notApplied", at },
+        pending.seq,
+        change.id,
+      );
     } else {
       this.setDefaultsChange({ ...change, status: "unconfirmed", at });
     }
   }
 
+  /** A number for a config read about to be sent, in the order reads are sent. */
+  private nextDefaultsRead(): number {
+    this.defaultsReads += 1;
+    return this.defaultsReads;
+  }
+
+  /** Whether read `seq` may show its defaults: no read sent after it has been shown. */
+  private showsDefaults(seq: number): boolean {
+    if (seq < this.defaultsShown) return false;
+    this.defaultsShown = seq;
+    return true;
+  }
+
+  /** The defaults from read `seq`, if it is the newest shown. */
+  private showDefaults(defaults: ModelDefaults, seq: number): void {
+    if (!this.showsDefaults(seq)) return;
+    this.ctx.update((a) => ({ ...a, defaults, defaultModel: defaults.primary }));
+  }
+
+  /** The change record (only while `activeId` is the screen's), and read `seq`'s defaults. */
   private publishDefaults(
     defaults: ModelDefaults,
     change: DefaultsChange,
+    seq: number,
     activeId?: string,
   ): void {
-    this.defaultsWrites += 1;
+    const show = this.showsDefaults(seq);
     this.ctx.update((a) => ({
       ...a,
-      defaults,
-      defaultModel: defaults.primary,
+      ...(show ? { defaults, defaultModel: defaults.primary } : {}),
       defaultsChange:
         activeId === undefined || a.defaultsChange?.id === activeId ? change : a.defaultsChange,
     }));

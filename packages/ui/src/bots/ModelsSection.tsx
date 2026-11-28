@@ -9,6 +9,8 @@ import {
   MAX_FALLBACKS,
   resolveDefaultsModel,
   usableDefaultsAccount,
+  defaultsCut,
+  PUT_BACK_CUT,
   type DefaultsBackupEdit,
   type AccountsState,
   type Bot,
@@ -216,7 +218,7 @@ export function useModelsSection({
   const disabled = !admin || busy || defaults === null;
 
   const line =
-    refused && refused.over === (change?.at ?? null) ? (
+    refused && refused.over === (change?.at ?? null) && change?.status !== "held" ? (
       <div className="b-models-line" role="status" data-status="failed">
         <span>{refused.text}</span>
       </div>
@@ -225,6 +227,7 @@ export function useModelsSection({
         {change.status !== "held" && <span>{changeLine(change, accounts)}</span>}
         {change.status === "held" && (
           <>
+            {refused && refused.over === change.at && <span>{refused.text}</span>}
             <button
               type="button"
               className="button"
@@ -256,6 +259,11 @@ export function useModelsSection({
         {change.status === "saved" &&
           change.id &&
           change.canPutBack !== false &&
+          defaultsCut(change, "before") && <span>{PUT_BACK_CUT}</span>}
+        {change.status === "saved" &&
+          change.id &&
+          change.canPutBack !== false &&
+          !defaultsCut(change, "before") &&
           (!longBackups || !("fallbacks" in change.before)) && (
             <>
               <button

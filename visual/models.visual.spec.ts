@@ -27,6 +27,14 @@ async function changed(page: Page) {
   await expect(page.getByRole("button", { name: /^Put back / })).toBeVisible();
 }
 
+/** Models, held, after Save and restart failed before it was sent. */
+async function heldFailed(page: Page) {
+  await models(page);
+  const line = page.getByRole("status").filter({ hasText: "Cancel" });
+  await line.getByRole("button", { name: "Save and restart", exact: true }).click();
+  await expect(line).toContainText("The connection changed before saving.");
+}
+
 const SCENES: Scene[] = [
   { name: "settings-openclaw", query: ADMIN, ready: models },
   { name: "settings-openclaw-changed", query: ADMIN, ready: changed },
@@ -40,6 +48,14 @@ const SCENES: Scene[] = [
     ready: models,
   },
   { name: "settings-openclaw-long-backups", query: `${ADMIN}&models=long`, ready: models },
+  // What a change replaced was too long to keep: the line says why there is no Put back.
+  { name: "settings-openclaw-cut", query: `${ADMIN}&models=cut`, ready: models },
+  // Save and restart failed before it was sent: why, beside the same two buttons.
+  {
+    name: "settings-openclaw-held-failed",
+    query: `${ADMIN}&models=held&modelsave=fail`,
+    ready: heldFailed,
+  },
   { name: "settings-openclaw-read", query: `scene=main&${OTTO_DISK}&access=read`, ready: models },
 ];
 
@@ -111,6 +127,49 @@ test.describe("Settings › Models in the fixture", () => {
     await expect(
       line.getByRole("button", { name: "Save and restart", exact: true }),
     ).toBeDisabled();
+  });
+
+  test("Save and restart that fails before it is sent keeps both buttons, with why", async ({
+    page,
+  }) => {
+    await openFixture(page, `${ADMIN}&models=held&modelsave=fail`);
+    await models(page);
+    const line = page.getByRole("status").filter({ hasText: "Cancel" });
+    await line.getByRole("button", { name: "Save and restart", exact: true }).click();
+    await expect(line).toContainText("The connection changed before saving.");
+    await expect(line.getByRole("button", { name: "Save and restart", exact: true })).toBeEnabled();
+    await expect(line.getByRole("button", { name: "Cancel", exact: true })).toBeEnabled();
+  });
+
+  test("an account added while it runs is offered for the default model, as the host's next read does", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN);
+    await page.keyboard.press("ControlOrMeta+n");
+    await page.getByRole("button", { name: "Next" }).click();
+    await page.getByRole("button", { name: "Connect another account" }).click();
+    const newBot = page.getByTestId("new-bot");
+    await newBot.getByText("Use an API key instead").click();
+    await newBot.getByRole("combobox", { name: "Provider" }).selectOption("openai");
+    await page.getByTestId("api-key").fill("made-up-key-for-a-check");
+    await newBot.getByRole("button", { name: "Save key" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          (
+            window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
+          ).clawtrateFixture.sent.some((each) => each.type === "saveApiKey"),
+        ),
+      )
+      .toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(newBot).toHaveCount(0);
+    await models(page);
+    await expect(
+      page
+        .getByRole("combobox", { name: /Default model/ })
+        .locator('option[value$="@openai:manual"]'),
+    ).not.toHaveCount(0);
   });
 
   test("the pickers offer only accounts every bot sees, not one a single bot keeps", async ({

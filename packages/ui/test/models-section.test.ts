@@ -176,6 +176,18 @@ describe("F-569: Settings › Models", () => {
     expect(html).toContain("Put back Swift 1, on Acme · Work");
   });
 
+  it("no Put back when what the change replaced was too long to keep, and the line says why", () => {
+    const html = render({
+      ...accounts,
+      defaultsChange: change({ before: { primary: "digest" }, cut: ["before.primary"] }),
+    });
+    expect(html).toContain("Default model is now Swift 2, on Acme · Work.");
+    expect(html).toContain(
+      "What this change replaced is too long for Clawtrate to keep, so it can&#x27;t be put back.",
+    );
+    expect(html).not.toContain("Put back ");
+  });
+
   it("no Put back once another device changed the setting", () => {
     const since = change({
       status: "changedSince",

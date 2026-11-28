@@ -51,8 +51,11 @@
 //   models=<state>            Settings › Models (gateway-settings.md section 4.1): held (a change
 //                             that waits for Save and restart, with the gateway's reload off) or
 //                             since (the read-back found another device's value), or refused
-//                             (a change is refused before it is sent, as for another gateway)
-//   modelsave=hold            a Models save is never answered, as while OpenClaw restarts
+//                             (a change is refused before it is sent, as for another gateway),
+//                             long (17 backups) or cut (a saved change whose earlier value was
+//                             too long to keep)
+//   modelsave=hold            a Models save is never answered, as while OpenClaw restarts;
+//                             fail: it fails before it is sent, and the change stays held
 //   clear=<status>            how Unlock or Clear order ends (default cleared): refused, unanswered,
 //                             kept, unread, moved (the order is Home's alone), unsent, or hold
 //                             (sending until releaseClear(), then cleared)
@@ -126,9 +129,11 @@ export type AccountParams = {
   /** How Unlock or Clear order ends, when the address names it. */
   clear: string | null;
   /** Settings › Models' last change, when the address names one: held or since. */
-  models: "held" | "since" | "refused" | "long" | null;
+  models: "held" | "since" | "refused" | "long" | "cut" | null;
   /** A Models save is never answered. */
   modelsHold: boolean;
+  /** A Models save fails before it is sent, as when the connection changes. */
+  modelsFail: boolean;
   /**
    * The open bot's model and its model list (#799): `refused`, the list doesn't allow the bot's
    * own model; `added`, Clawtrate has just added it, with Undo.
@@ -195,10 +200,11 @@ export function accountParams(params: URLSearchParams): AccountParams {
       ? params.get("version")
       : null,
     clear: params.get("clear"),
-    models: ["held", "since", "refused", "long"].includes(params.get("models") ?? "")
-      ? (params.get("models") as "held" | "since" | "refused" | "long")
+    models: ["held", "since", "refused", "long", "cut"].includes(params.get("models") ?? "")
+      ? (params.get("models") as "held" | "since" | "refused" | "long" | "cut")
       : null,
     modelsHold: params.get("modelsave") === "hold",
+    modelsFail: params.get("modelsave") === "fail",
   };
 }
 
@@ -230,6 +236,7 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   clear: null,
   models: null,
   modelsHold: false,
+  modelsFail: false,
   modellist: null,
   undo: null,
 };
@@ -322,6 +329,10 @@ const bound = (
 };
 
 /** The accounts and bindings every fixture scene has, read at `now`. */
+/** The accounts every bot sees: not one a single bot keeps. */
+const sharedAccountIds = (accounts: AccountsState["accounts"]) =>
+  accounts.filter((account) => !account.keptBy).map((account) => account.id);
+
 export function fixtureAccounts(now: number, params: AccountParams): AccountsState {
   if (params.accounts === "loading") return { ...initialAccountsState, status: "loading" };
   if (params.accounts === "error")
@@ -395,10 +406,17 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         ? null
         : {
             id: "fixture-models-change",
-            status: params.models === "held" ? "held" : "changedSince",
+            status:
+              params.models === "held"
+                ? "held"
+                : params.models === "cut"
+                  ? "saved"
+                  : "changedSince",
             before: { primary: "openai/gpt-5.5" },
             after: { primary: "openai/gpt-5.5-mini@openai:home" },
             current: params.models === "since" ? { primary: "openai/gpt-5.5@openai:work" } : null,
+            // What it replaced was longer than Clawtrate keeps: no Put back.
+            ...(params.models === "cut" ? { canPutBack: true, cut: ["before.primary"] } : {}),
             restart: params.models === "held",
             putBack: false,
             error: null,
@@ -409,9 +427,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
       ? { whole: [], wildcards: false, prefixWildcards: false }
       : null,
     mainShared: !params.kept,
-    defaultModelAccounts: accounts
-      .filter((account) => !account.keptBy)
-      .map((account) => account.id),
+    defaultModelAccounts: sharedAccountIds(accounts),
     accounts,
     methods: [
       {
@@ -1143,8 +1159,17 @@ export function accountCommand(
   deferred: (run: () => void, ms: number) => void,
 ): Promise<unknown> | undefined {
   const accounts = () => get().accounts;
-  const put = (change: (a: AccountsState) => AccountsState) =>
-    set({ ...get(), accounts: change(accounts()) });
+  // As the host does on each read: Models offers the shared accounts there are now.
+  const put = (change: (a: AccountsState) => AccountsState) => {
+    const next = change(accounts());
+    set({
+      ...get(),
+      accounts:
+        next.accounts === accounts().accounts
+          ? next
+          : { ...next, defaultModelAccounts: sharedAccountIds(next.accounts) },
+    });
+  };
   const later = (ms: number, run: () => void) => setTimeout(run, ms);
   const signIn = (patch: Partial<SignInState>) =>
     put((a) => (a.signIn ? { ...a, signIn: { ...a.signIn, ...patch } } : a));
@@ -1934,6 +1959,8 @@ export function accountCommand(
           new Error("This change was made for another gateway, so nothing was sent."),
         );
       if (params.modelsHold) return new Promise(() => {});
+      if (params.modelsFail)
+        return Promise.reject(new Error("The connection changed before saving."));
       // Applied and read back as written: the fixture's gateway is the only writer.
       const current = accounts();
       const held = current.defaultsChange;

@@ -311,46 +311,216 @@ describe("F-569: Settings › Models: the defaults every bot uses", () => {
     }
   });
 
-  it("a first save's read-back that reads again after a newer save publishes nothing", async () => {
+  it("a save that succeeded shows its values after another tab's save is refused", async () => {
     const { client, fake, stamp, accounts } = await models();
     const patch = fake.gateway.handlers["config.patch"]!;
     const get = fake.gateway.handlers["config.get"]!;
     const started = deferred<void>();
     const release = deferred<void>();
-    let older: unknown = null;
     fake.gateway.handlers["config.patch"] = (params) => {
       fake.gateway.handlers["config.patch"] = patch;
       const response = patch(params);
-      // The first save's first read-back read waits until a newer save has settled.
+      // The first save's read-back read is out while the other tab's save is refused.
       fake.gateway.handlers["config.get"] = async (params) => {
         fake.gateway.handlers["config.get"] = get;
-        older = get(params);
+        const read = get(params);
         started.resolve();
         await release.promise;
-        return older;
+        return read;
       };
       return response;
     };
-    const first = client.setModelDefaults({ primary: "acme/dev-1@acme:home" }, false, stamp);
+    const first = client.setModelDefaults({ primary: "acme/dev-2" }, false, stamp);
     await started.promise;
     try {
-      await client.setModelDefaults({ thinking: "high" }, false, stamp);
-      const second = accounts().defaultsChange?.id;
-      expect(accounts().defaults?.thinking).toBe("high");
-      // Its next read, begun after the newer save, would be answered with the older config.
-      fake.gateway.handlers["config.get"] = () => {
-        fake.gateway.handlers["config.get"] = get;
-        return older;
-      };
+      fake.failPatch = "invalid config: agents.defaults.model.primary: refused";
+      await expect(
+        client.setModelDefaults({ primary: "acme/dev-1@acme:work" }, false, stamp),
+      ).rejects.toThrow();
+      const refused = accounts().defaultsChange;
+      expect(refused?.status).toBe("failed");
+      expect(accounts().defaults?.primary).toBe("acme/dev-1");
       release.resolve();
       await first;
-      expect(accounts().defaultsChange?.id).toBe(second);
-      expect(accounts().defaults?.thinking).toBe("high");
+      expect(primaryOf(fake)).toBe("acme/dev-2");
+      expect(accounts().defaults?.primary).toBe("acme/dev-2");
+      expect(accounts().defaultsChange).toEqual(refused);
     } finally {
-      fake.gateway.handlers["config.get"] = get;
       release.resolve();
       await first;
     }
+  });
+
+  it("a save's read-back read before an accounts refresh shows nothing older than it", async () => {
+    const { client, fake, stamp, accounts } = await models();
+    const patch = fake.gateway.handlers["config.patch"]!;
+    const get = fake.gateway.handlers["config.get"]!;
+    const started = deferred<void>();
+    const release = deferred<void>();
+    fake.gateway.handlers["config.patch"] = (params) => {
+      fake.gateway.handlers["config.patch"] = patch;
+      const response = patch(params);
+      fake.gateway.handlers["config.get"] = async (params) => {
+        fake.gateway.handlers["config.get"] = get;
+        const read = get(params);
+        started.resolve();
+        await release.promise;
+        return read;
+      };
+      return response;
+    };
+    const saving = client.setModelDefaults({ primary: "acme/dev-2" }, false, stamp);
+    await started.promise;
+    try {
+      // Another device writes, and a whole accounts read shows it.
+      (fake.config.agents as { defaults: Record<string, unknown> }).defaults.model = {
+        primary: "acme/dev-3",
+      };
+      fake.revision += 1;
+      await client.refreshAccounts();
+      expect(accounts().defaults?.primary).toBe("acme/dev-3");
+      release.resolve();
+      await saving;
+      expect(accounts().defaults?.primary).toBe("acme/dev-3");
+      expect(accounts().defaultModel).toBe("acme/dev-3");
+    } finally {
+      release.resolve();
+      await saving;
+    }
+  });
+
+  it("a change held after its restart lookup shows nothing older than a refresh during it", async () => {
+    const { client, fake, stamp, accounts } = await models({
+      ...HOT,
+      "agents.defaults.model": "restart",
+    });
+    const lookup = fake.gateway.handlers["config.schema.lookup"]!;
+    const started = deferred<void>();
+    const release = deferred<void>();
+    fake.gateway.handlers["config.schema.lookup"] = async (params) => {
+      fake.gateway.handlers["config.schema.lookup"] = lookup;
+      started.resolve();
+      await release.promise;
+      return lookup(params);
+    };
+    const holding = client.setModelDefaults({ primary: "acme/dev-2" }, false, stamp);
+    await started.promise;
+    try {
+      (fake.config.agents as { defaults: Record<string, unknown> }).defaults.model = {
+        primary: "acme/dev-3",
+      };
+      fake.revision += 1;
+      await client.refreshAccounts();
+      expect(accounts().defaults?.primary).toBe("acme/dev-3");
+      release.resolve();
+      await holding;
+      expect(accounts().defaultsChange).toMatchObject({ status: "held" });
+      expect(accounts().defaults?.primary).toBe("acme/dev-3");
+      expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+    } finally {
+      release.resolve();
+      await holding;
+    }
+  });
+
+  it("an account that stops being usable during the restart lookup is refused before sending", async () => {
+    const fake = withLookup(new AccountsGateway());
+    const run = await accountsClient({ gateway: fake });
+    const stamp = gatewayStamp(run.client.state.connection);
+    const lookup = fake.gateway.handlers["config.schema.lookup"]!;
+    const started = deferred<void>();
+    const release = deferred<void>();
+    fake.gateway.handlers["config.schema.lookup"] = async (params) => {
+      fake.gateway.handlers["config.schema.lookup"] = lookup;
+      started.resolve();
+      await release.promise;
+      return lookup(params);
+    };
+    const saving = run.client.setModelDefaults({ primary: "acme/dev-2@acme:work" }, false, stamp);
+    await started.promise;
+    acmeExpiredForOtto(fake);
+    await run.client.refreshAccounts();
+    expect(run.accounts().defaultModelAccounts).not.toContain("acme:work");
+    release.resolve();
+    await expect(saving).rejects.toThrow("Choose a model available to every bot.");
+    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+  });
+
+  it("Put back leaves a substitution another device wrote since, though it resolves alike", async () => {
+    const { client, fake, stamp, accounts } = await models();
+    await client.setModelDefaults({ primary: "acme/dev-2" }, false, stamp);
+    const saved = accounts().defaultsChange;
+    expect(saved).toMatchObject({ status: "saved", canPutBack: true });
+    // The config now says `${MODEL_REF}`, which resolves to the same model.
+    const get = fake.gateway.handlers["config.get"]!;
+    fake.gateway.handlers["config.get"] = (params) => ({
+      ...(get(params) as object),
+      parsed: { agents: { defaults: { model: { primary: "${MODEL_REF}" } } } },
+    });
+    const sent = fake.gateway.calls("config.patch").length;
+    await client.putBackModelDefaults(stamp, saved?.id);
+    expect(fake.gateway.calls("config.patch")).toHaveLength(sent);
+    expect(accounts().defaultsChange).toMatchObject({ status: "changedSince" });
+    expect(primaryOf(fake)).toBe("acme/dev-2");
+  });
+
+  it("Put back is refused when what the change replaced was cut to its bound", async () => {
+    const long = `acme/${"x".repeat(1_100)}`;
+    for (const [model, change] of [
+      [{ primary: long }, { primary: "acme/dev-2" }],
+      [{ primary: "acme/dev-1", fallbacks: [long, "acme/dev-2"] }, null],
+    ] as const) {
+      const fake = withLookup(new AccountsGateway());
+      fake.config.agents = { ...(fake.config.agents as object), defaults: { model } };
+      const run = await accountsClient({ gateway: fake });
+      const stamp = gatewayStamp(run.client.state.connection);
+      if (change) await run.client.setModelDefaults(change, false, stamp);
+      else
+        await run.client.setModelDefaults({}, false, stamp, { operation: "remove", model: long });
+      const saved = run.accounts().defaultsChange;
+      expect(saved?.status).toBe("saved");
+      expect(saved?.cut?.some((path) => path.startsWith("before"))).toBe(true);
+      const sent = fake.gateway.calls("config.patch").length;
+      await expect(run.client.putBackModelDefaults(stamp, saved?.id)).rejects.toThrow(
+        "What this change replaced is too long for Clawtrate to keep, so it can't be put back.",
+      );
+      expect(fake.gateway.calls("config.patch")).toHaveLength(sent);
+    }
+  });
+
+  it("a whole list may keep a backup whose own account expired, but adds none", async () => {
+    const fake = withLookup(new AccountsGateway());
+    fake.config.agents = {
+      ...(fake.config.agents as object),
+      defaults: {
+        model: { primary: "acme/dev-1", fallbacks: ["acme/dev-2@acme:work", "globex/dev-1"] },
+      },
+    };
+    acmeExpiredForOtto(fake);
+    const { client } = await accountsClient({ gateway: fake });
+    const stamp = gatewayStamp(client.state.connection);
+    await client.setModelDefaults({ fallbacks: ["acme/dev-2@acme:work"] }, false, stamp);
+    expect(fallbacksOf(fake)).toEqual(["acme/dev-2@acme:work"]);
+    const sent = fake.gateway.calls("config.patch").length;
+    await expect(
+      client.setModelDefaults(
+        { fallbacks: ["acme/dev-2@acme:work", "acme/dev-1@acme:home"] },
+        false,
+        stamp,
+      ),
+    ).rejects.toThrow("Choose backup models available to every bot.");
+    expect(fake.gateway.calls("config.patch")).toHaveLength(sent);
+  });
+
+  it("a whole list adds neither the same model twice nor the default model", async () => {
+    const { client, fake, stamp } = await models();
+    await expect(
+      client.setModelDefaults({ fallbacks: ["acme/dev-2", "acme/dev-2@acme:work"] }, false, stamp),
+    ).rejects.toThrow("A backup model is listed twice.");
+    await expect(
+      client.setModelDefaults({ fallbacks: ["acme/dev-1@acme:work"] }, false, stamp),
+    ).rejects.toThrow("Choose a backup different from the default model.");
+    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
   });
 
   it("requires a usable shared account in every bot's auth view", async () => {

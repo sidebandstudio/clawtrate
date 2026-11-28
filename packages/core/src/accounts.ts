@@ -9,6 +9,7 @@
 // one request each; no field of the state, no collection and no error message
 // holds them (`withoutSecret`).
 
+import { MAX_CUT_PATHS } from "./bounds.ts";
 import { cleanLine } from "./gateway-names.ts";
 import { openClawAtLeast } from "./gateway-version.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
@@ -1433,6 +1434,25 @@ export function resolveDefaultsModel(
   return aliased
     ? { provider: aliased.provider, model: aliased.id, account: parsed?.account ?? null }
     : parsed;
+}
+
+/** Why a Models change whose earlier values were cut to their bound can't be put back. */
+export const PUT_BACK_CUT =
+  "What this change replaced is too long for Clawtrate to keep, so it can't be put back.";
+
+/**
+ * Whether part of a Models change record was cut to its bound (`cut`), so that a value there is a
+ * digest and not what the gateway had. A full list of cut paths may have let one go.
+ */
+export function defaultsCut(
+  change: DefaultsChange,
+  part: "before" | "after" | "backupEdit",
+): boolean {
+  const cut = change.cut ?? [];
+  return (
+    cut.length >= MAX_CUT_PATHS ||
+    cut.some((path) => path === part || path.startsWith(`${part}.`) || path.startsWith(`${part}[`))
+  );
 }
 
 /** Credential statuses the gateway reports as usable, including non-expiring API keys. */
