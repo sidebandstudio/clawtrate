@@ -21,6 +21,8 @@ export const CONVERSATION_WORDS = {
   waitingTitle: "Waiting for the gateway",
   waitingBody: "This conversation loads when the connection returns.",
   loadFailed: "Could not load this conversation",
+  /** A task whose history loaded empty while its live updates didn't start: the desktop's title. */
+  liveNotStarted: "Live updates didn't start",
   tryAgain: "Try again",
   emptyTitle: "Nothing here yet",
   refreshFailed: "Couldn't refresh this conversation. Showing what was loaded before.",

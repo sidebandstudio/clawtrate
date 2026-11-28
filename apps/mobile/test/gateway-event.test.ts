@@ -54,7 +54,12 @@ vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
-vi.mock("../src/components/Strip.tsx", () => ({ StatusStrip: "StatusStrip" }));
+// The chat reads the strip's phase; the strip itself isn't drawn here. Untyped, as the screens
+// are loaded below: the module's types would bring Expo's globals into the Node project.
+vi.mock("../src/components/Strip.tsx", async (load) => ({
+  ...(await load<object>()),
+  StatusStrip: "StatusStrip",
+}));
 vi.mock("../src/components/icons.tsx", () => ({
   BackIcon: "BackIcon",
   ChevronIcon: "ChevronIcon",

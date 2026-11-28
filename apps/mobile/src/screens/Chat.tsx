@@ -11,9 +11,16 @@
 // carries a credential the gateway sent back. When the chat changes width
 // (iPhone Duo folding, unfolding or turning), the reader stays at the same
 // message (presentation/reading-place.ts). Beside the list with no task open,
-// the chat pane says so (`NoChat`).
+// the chat pane says so (`NoChat`). A task whose reload or live updates failed says
+// which, with Try again: above what was loaded, or in the status strip after a drop
+// (`refreshNoteShown`).
 
-import type { Bot, ClawtrateState, Task } from "@clawtrate/core";
+import {
+  LIVE_UPDATES_NOT_STARTED,
+  type Bot,
+  type ClawtrateState,
+  type Task,
+} from "@clawtrate/core";
 import {
   CONVERSATION_WORDS as W,
   emptyBody,
@@ -36,12 +43,14 @@ import { GatewayEvent } from "../components/GatewayEvent.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { SentFiles } from "../components/SentFiles.tsx";
 import { EyeIcon } from "../components/icons.tsx";
+import { useSyncPhase } from "../components/Strip.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Button, Dot, Txt } from "../components/ui.tsx";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { canLoadFiles } from "../presentation/bot-files.ts";
 import { rowsOnScreen } from "../presentation/sent-files.ts";
+import { refreshNoteShown, refreshNoteWords, reloadCommand } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { chatRows, runningWords, type ChatRow } from "../transcript.ts";
 
@@ -419,10 +428,10 @@ export function Chat({
     if (ready) onRead(task);
   }, [ready, task, onRead]);
 
+  // The strip's phase: after a drop it says what failed, and the note doesn't repeat it.
+  const phase = useSyncPhase(state, task.key);
   const reload = () => {
-    void send({ type: "closeSession", key: task.key })
-      .then(() => send({ type: "openSession", key: task.key }))
-      .catch(() => {});
+    void send(reloadCommand(task.key, transcript)).catch(() => {});
   };
 
   const items = transcript?.items.length ?? 0;
@@ -572,9 +581,10 @@ export function Chat({
       </View>
     );
   } else if (transcript.status === "error" && !hasConversation) {
+    // Its history may have loaded empty while its live updates didn't start (#592).
     body = (
       <Empty
-        title={W.loadFailed}
+        title={transcript.error === LIVE_UPDATES_NOT_STARTED ? W.liveNotStarted : W.loadFailed}
         body={transcript.error === null ? null : redact(transcript.error)}
       >
         <Button label={W.tryAgain} onPress={reload} testID="chat-try-again" />
@@ -591,8 +601,9 @@ export function Chat({
           returnToPlace();
         }}
       >
-        {transcript.status === "error" && (
+        {refreshNoteShown(state, phase, transcript) && (
           <View
+            testID="refresh-note"
             accessibilityRole="alert"
             style={{
               backgroundColor: c["danger-soft"],
@@ -601,8 +612,8 @@ export function Chat({
               gap: S["space-2"],
             }}
           >
-            <Txt size={S["text-sm"]}>{W.refreshFailed}</Txt>
-            <Button label={W.tryAgain} onPress={reload} />
+            <Txt size={S["text-sm"]}>{refreshNoteWords(transcript)}</Txt>
+            <Button label={W.tryAgain} onPress={reload} testID="refresh-try-again" />
           </View>
         )}
         {rows.map((row, index) => {
