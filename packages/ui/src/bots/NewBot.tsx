@@ -264,8 +264,15 @@ export function NewBot({
     accounts.signIn.stage === "failed" ||
     accounts.signIn.stage === "expired" ||
     accounts.signIn.stage === "cancelled";
-  if (first && returning && canSubmitHere && admin && accountReadFailed) {
-    // The read failed on the returned connection: shown as the wait, and read again.
+  // A failed read is read again by itself: on the tiles after a reconnect (shown as the wait), and
+  // past them, where the account chosen is waiting for a read that works.
+  if (
+    first &&
+    (returning || firstConnect === false) &&
+    canSubmitHere &&
+    admin &&
+    accountReadFailed
+  ) {
     if (rereadOn !== connection.connectedAt) setRereadOn(connection.connectedAt);
   }
   // Every complete read on the current connection is looked at, not only the first after a
@@ -298,7 +305,7 @@ export function NewBot({
   }
   const rereading =
     first &&
-    firstConnect === true &&
+    (firstConnect === true || (firstConnect === false && lastReadFailed)) &&
     rereadOn !== null &&
     rereadOn === connection.connectedAt &&
     canSubmitHere;
@@ -565,7 +572,8 @@ export function NewBot({
   );
 
   if (first && !showFirstConnect) {
-    const failed = accountReadFailed;
+    // A read under way after a failed one keeps the failure shown while it loads.
+    const failed = accountReadFailed || (rereading && lastReadFailed && !ready);
     const signedInAccount = accounts.accounts.find((account) => account.id === signedIn);
     const legacyCheck =
       partial?.missing.includes("account-model") && !partial.missing.includes("task");

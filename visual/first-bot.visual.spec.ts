@@ -750,6 +750,31 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(await createdWith(page)).toEqual(["openai:second"]);
     });
 
+    test("F-504: past the tiles, a failed read after a reconnect is read again by itself", async ({
+      page,
+    }) => {
+      await page.clock.install({ time: NOW });
+      await openFixture(page, `${FIRST}&signin=connected`);
+      const dialog = await signIn(page);
+      const create = dialog.getByRole("button", { name: "Create bot" });
+      await expect(create).toBeEnabled();
+      // The gateway restarts, and its first read fails while it starts.
+      await restart(page);
+      await readAgain(page, [], true);
+      await expect(
+        dialog.getByText("Couldn’t load this gateway’s accounts and models."),
+      ).toBeVisible();
+      const asked = await refreshes(page);
+      await page.clock.runFor(5_000);
+      await expect.poll(() => refreshes(page)).toBeGreaterThan(asked);
+      // Nothing pressed: the next read has the account, and setup carries on with it.
+      await listed(page, ["openai:second"]);
+      await expect(create).toBeEnabled();
+      await create.click();
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      expect(await createdWith(page)).toEqual(["openai:second"]);
+    });
+
     test("F-504: a read under way after a failed one keeps the waiting line and its Try again", async ({
       page,
     }) => {
