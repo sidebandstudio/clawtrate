@@ -96,9 +96,11 @@ if (
   throw new Error("Select a hosted account timing case.");
 }
 const checkSavedChoice = restartWithSheetOpen || timing === "saved-closed";
+const returnSaveOffset = Number(process.env.FIRST_RUN_ACCOUNT_OFFSET ?? "9");
 type ReconnectSamples = { reconnectNoticeAt: number | null; connectedAt: number | null };
 const accountTiming = {
   case: timing,
+  offsetFromNotice: timing === "at-return" ? returnSaveOffset : null,
   configAt: null as number | null,
   saveInputAt: null as number | null,
   savedAt: null as number | null,
@@ -468,7 +470,7 @@ async function configureAccount(profile: string, appData: string) {
         timing === "at-return" &&
         !saving &&
         notice !== null &&
-        seconds(performance.now() - start) >= notice + 9
+        seconds(performance.now() - start) >= notice + returnSaveOffset
       ) {
         saving = save();
         void saving.catch(() => undefined);

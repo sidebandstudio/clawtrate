@@ -35,6 +35,7 @@ jobs:
       fail-fast: false
       matrix:
         timing: [at-return]
+        offset: [0, 3, 6]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -87,12 +88,13 @@ jobs:
       - name: Drive the packaged app
         env:
           FIRST_RUN_ACCOUNT_TIMING: ${{ matrix.timing }}
+          FIRST_RUN_ACCOUNT_OFFSET: ${{ matrix.offset }}
         run: node e2e-packaged/first-run/check.ts "$APP" "$RUNNER_TEMP/first-run"
       - name: Upload the result and screenshots
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: packaged-first-run-${{ matrix.timing }}
+          name: packaged-first-run-${{ matrix.timing }}-${{ matrix.offset }}
           if-no-files-found: error
           path: ${{ runner.temp }}/first-run/
           retention-days: 7
