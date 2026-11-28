@@ -386,6 +386,8 @@ export class AccountsEngine {
     const failed: BotReadFailure[] = [];
     // Each bot's request, by the number its chunk took as it was sent (`readViews`).
     const sent = new Map<string, number>();
+    // Each bot's entry in the config its chunk read beside its status (`readViews`).
+    const readEntries = new Map<string, RawRecord | null>();
     let configFailed = false;
     try {
       // Every read asked is answered before the account read ends, a failed one too: a Refresh
@@ -396,27 +398,24 @@ export class AccountsEngine {
           failure ??= { error };
           return null;
         });
-      const configRead = settle(
-        ctx
-          .readAgain(() => ctx.request("config.get", {}), current)
-          .then(asRecord, (error) => {
-            configFailed = true;
-            throw error;
-          }),
-      );
+      const firstConfig = ctx
+        .readAgain(() => ctx.request("config.get", {}), current)
+        .then(asRecord, (error) => {
+          configFailed = true;
+          throw error;
+        });
+      const configRead = settle(firstConfig);
       // Each bot's reading is shown as it arrives, whatever becomes of the others': a press on the
       // bot is held back only by a read of its own still out or failed.
-      const arrived = async (botId: string, view: BotView, own: number) => {
-        const config = await configRead;
-        if (config === null || resets !== this.resets) return;
-        const entry = asRecord(asRecord(asRecord(config.config)?.agents)?.entries)?.[botId];
+      const arrived = (botId: string, view: BotView, own: number, entry: RawRecord | null) => {
+        if (resets !== this.resets) return;
         const gateway = answeredBy(readOn, ctx.readStamp());
         ctx.update((a) =>
           settleClear(
             this.patchBinding(a, botId, (b) =>
               b.evidence.attemptSeq !== null && b.evidence.attemptSeq > own
                 ? b
-                : this.binding(botId, asRecord(entry), view, b, startedAt, own, gateway),
+                : this.binding(botId, entry, view, b, startedAt, own, gateway),
             ),
           ),
         );
@@ -428,7 +427,9 @@ export class AccountsEngine {
             bots.length > 0 ? bots.map((bot) => bot.id) : [""],
             failed,
             sent,
-            configRead,
+            firstConfig,
+            current,
+            readEntries,
             arrived,
           ),
         ),
@@ -472,6 +473,7 @@ export class AccountsEngine {
           seq,
           gateway,
           sent,
+          readEntries,
         );
         return settleClear({
           ...composed,
@@ -746,14 +748,18 @@ export class AccountsEngine {
    * Every bot's view, in chunks; each one read goes to `arrived` as it answers, and each bot whose
    * read fails or is unavailable goes in `failed`. Each chunk takes its number as it is sent, and
    * stamps its bots with it (`sent`): a later chunk goes out after the earlier ones settle, maybe
-   * after a press's read before its send.
+   * after a press's read before its send. Each later chunk reads `config.get` beside its statuses,
+   * as `readOrder` does, so a binding never pairs an older model with a newer order (#944); the
+   * first chunk uses the load's `config`.
    */
   private async readViews(
     botIds: string[],
-    failed: BotReadFailure[] = [],
-    sent: Map<string, number> = new Map(),
+    failed: BotReadFailure[],
+    sent: Map<string, number>,
     config: Promise<RawRecord | null>,
-    arrived: (botId: string, view: BotView, seq: number) => Promise<void>,
+    current: () => boolean,
+    entries: Map<string, RawRecord | null>,
+    arrived: (botId: string, view: BotView, seq: number, entry: RawRecord | null) => void,
   ): Promise<Map<string, BotView>> {
     const views = new Map<string, BotView>();
     // A few bots at a time. Sharing is decided only from refreshed answers (row 33).
@@ -761,20 +767,34 @@ export class AccountsEngine {
       const chunk = botIds.slice(i, i + ACCOUNT_READ_CONCURRENCY);
       // Every request of the chunk is answered before a failure ends the read, so nothing of it
       // is still out when a Refresh that waits for the read asks (#565); no later chunk starts.
-      const { seq, out } = this.statusRead(this.ctx, chunk, () =>
-        Promise.allSettled(
-          chunk.map((agentId) =>
-            this.ctx
-              .request("models.authStatus", { ...(agentId ? { agentId } : {}), refresh: true })
-              .then(async (answer) => {
+      const { seq, out } = this.statusRead(this.ctx, chunk, () => {
+        const statuses = chunk.map((agentId) =>
+          this.ctx.request("models.authStatus", { ...(agentId ? { agentId } : {}), refresh: true }),
+        );
+        const settings =
+          i === 0
+            ? config
+            : this.ctx.readAgain(() => this.ctx.request("config.get", {}), current).then(asRecord);
+        return Promise.all([
+          Promise.allSettled(
+            chunk.map((agentId, index) =>
+              statuses[index]!.then(async (answer) => {
+                const resolved = await settings;
+                const entry = entryOf(resolved, agentId);
                 // The bot's own provider first, so its account stays within the caps (#823).
-                const view = readBotView(answer, providerOf(entryOf(await config, agentId)));
-                if (agentId && !view.unavailable) await arrived(agentId, view, seq);
-                return view;
+                const view = readBotView(answer, providerOf(entry));
+                if (resolved !== null && agentId && !view.unavailable)
+                  arrived(agentId, view, seq, entry);
+                return { view, entry };
               }),
+            ),
           ),
-        ),
-      );
+          settings.then(
+            () => undefined,
+            () => undefined,
+          ),
+        ]).then(([settled]) => settled);
+      });
       for (const botId of chunk) sent.set(botId, seq);
       const settled = await out;
       let first: unknown = null;
@@ -782,9 +802,10 @@ export class AccountsEngine {
         const botId = chunk[j]!;
         const each = settled[j]!;
         let view: BotView;
+        let entry: RawRecord | null;
         try {
           if (each.status === "rejected") throw each.reason;
-          view = each.value;
+          ({ view, entry } = each.value);
         } catch (error) {
           failed.push({ botId, seq, status: "failed", error: this.scrub(errorText(error)) });
           first ??= error;
@@ -799,6 +820,7 @@ export class AccountsEngine {
           continue;
         }
         views.set(botId, view);
+        entries.set(botId, entry);
       }
       if (first !== null) throw first;
     }
@@ -838,6 +860,7 @@ export class AccountsEngine {
     seq: number | null = null,
     gateway: string | null = null,
     sent: ReadonlyMap<string, number> | null = null,
+    readEntries: ReadonlyMap<string, RawRecord | null> | null = null,
   ): AccountsState {
     const root = asRecord(config?.config) ?? {};
     const agents = asRecord(root.agents) ?? {};
@@ -864,7 +887,7 @@ export class AccountsEngine {
         return before;
       return this.binding(
         botId,
-        asRecord(entries[botId]),
+        readEntries?.has(botId) ? readEntries.get(botId)! : asRecord(entries[botId]),
         views.get(botId)!,
         before,
         startedAt,

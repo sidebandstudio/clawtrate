@@ -1455,6 +1455,104 @@ describe("F-592: never clear what the person didn't confirm", () => {
     client.stop();
   });
 
+  it("a later chunk of an account load reads fresh config beside its statuses, never pairing an older model with a newer order", async () => {
+    const { client, fake, accounts } = await locked("unlock", (fake) => {
+      // Three bots after Juniper and before Otto: Otto's request goes in the load's second chunk.
+      fake.bots.splice(1, 0, ...["ada", "bea", "cal"].map((id) => ({ id, name: id })));
+    });
+    const restore = fixedClock();
+    try {
+      const first = holdStatusOf(fake, "main");
+      const loading = client.refreshAccounts();
+      await until(() => first.asked());
+      // Meanwhile on the gateway, Otto's model and order both move from Work to Home.
+      const entries = (fake.config.agents as { entries: Record<string, { model: unknown }> })
+        .entries;
+      entries.otto!.model = { primary: "acme/dev-1@acme:home", fallbacks: [] };
+      fake.orders.otto = { acme: ["acme:home"] };
+      await client.checkLock("otto");
+      expect(otto(accounts())).toMatchObject({
+        primary: "acme/dev-1@acme:home",
+        account: "acme:home",
+        order: { ids: ["acme:home"], stored: true },
+        evidence: { status: "matched", lostAt: null },
+      });
+      first.release();
+      await loading;
+      expect(otto(accounts())).toMatchObject({
+        primary: "acme/dev-1@acme:home",
+        account: "acme:home",
+        order: { ids: ["acme:home"], stored: true },
+        evidence: { status: "matched", lostAt: null },
+      });
+      expect(accountWord(otto(accounts()))).toBe("locked");
+    } finally {
+      restore();
+    }
+    client.stop();
+  });
+
+  it("a later chunk whose bot lost its own model entry between chunks shows default-model, not the earlier config's model", async () => {
+    const { client, fake, accounts } = await locked("unlock", (fake) => {
+      fake.bots.splice(1, 0, ...["ada", "bea", "cal"].map((id) => ({ id, name: id })));
+    });
+    const first = holdStatusOf(fake, "main");
+    const loading = client.refreshAccounts();
+    await until(() => first.asked());
+    const entries = (fake.config.agents as { entries: Record<string, unknown> }).entries;
+    delete entries.otto;
+    delete fake.orders.otto;
+    first.release();
+    await loading;
+    expect(otto(accounts())).toMatchObject({
+      mode: "default-model",
+      primary: null,
+      account: null,
+      order: null,
+    });
+    client.stop();
+  });
+
+  it("a later chunk whose config read fails waits for its status reads to settle and leaves earlier chunks' bots as read", async () => {
+    const { client, fake, accounts } = await locked("unlock", (fake) => {
+      fake.bots.splice(1, 0, ...["ada", "bea", "cal"].map((id) => ({ id, name: id })));
+    });
+    const before = accounts().bindings.find((each) => each.botId === "main")!.evidence;
+    const first = holdStatusOf(fake, "main");
+    const second = holdStatusOf(fake, "otto");
+    let settled = false;
+    const loading = client.refreshAccounts().finally(() => {
+      settled = true;
+    });
+    await until(() => first.asked());
+    // Fail the second chunk's config read while Otto's status request is still out.
+    let failedSecondConfig = false;
+    fake.gateway.handlers["config.get"] = () => {
+      failedSecondConfig = true;
+      throw new GatewayError({ code: "UNAVAILABLE", message: "config down" });
+    };
+    first.release();
+    await until(() => second.asked() && failedSecondConfig);
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    second.release();
+    await loading;
+    expect(accounts().status).toBe("error");
+    const main = accounts().bindings.find((each) => each.botId === "main")!;
+    expect(main.evidence.readSeq).toBe(main.evidence.startedSeq);
+    expect(main.evidence.readSeq).toBeGreaterThan(before.readSeq ?? 0);
+    expect(main.evidence.error).toBeNull();
+    for (const botId of ["otto", "pip"]) {
+      const b = accounts().bindings.find((each) => each.botId === botId)!;
+      expect(b.evidence).toMatchObject({
+        status: "failed",
+        error: "config down",
+        attemptSeq: b.evidence.startedSeq,
+      });
+    }
+    client.stop();
+  });
+
   it("a newer read that failed and a newer one that succeeded since, finding Work alone: the press goes on", async () => {
     const { client, fake, accounts, press } = await locked();
     const get = fake.gateway.handlers["config.get"]!;
