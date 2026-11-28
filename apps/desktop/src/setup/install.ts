@@ -1202,6 +1202,8 @@ export class Installer {
   private readonly at: ReturnType<typeof layout>;
   /** Set when a program's group couldn't be confirmed ended: its attempt's files are then left. */
   private lingering = false;
+  /** The attempt this run made or took up: its programs are known to this app's runner. */
+  private ownAttempt: string | null = null;
   /** While this run holds the attempt's lock whole: how deep (`withLock`). */
   private holding = 0;
   /** Whether Clawtrate's app data is on this computer's own disk, once asked. */
@@ -1246,8 +1248,10 @@ export class Installer {
   }
 
   /** Runs one of this install's own commands; anything else is refused before it starts. */
-  private exec(request: InstallRequest, port: number | null): Promise<InstallResult> {
+  private async exec(request: InstallRequest, port: number | null): Promise<InstallResult> {
     const allowed = commands(this.options.place, this.options.pins, port);
+    // Off this computer's own disk the lock can't be trusted: commands run without a keeper.
+    const lock = this.holding > 0 || !(await this.onLocalDisk()) ? undefined : this.lockFile;
     return this.options
       .run(
         request,
@@ -1261,7 +1265,7 @@ export class Installer {
           if (!known) throw new Error("refusing a command the install doesn't run");
         },
         // While this run holds the lock whole, its own command runs under that hold.
-        this.holding > 0 ? undefined : this.lockFile,
+        lock,
       )
       .then((result) => {
         if (result.lingering) {
@@ -1458,28 +1462,28 @@ export class Installer {
 
   /**
    * Whether the attempt's lock says a program of it may still run, in this app process or an
-   * earlier one: tried without keeping it. Also held: an attempt of a build without the lock,
-   * until nothing of it has changed for `LEGACY_QUIET_MS`, and any attempt whose folders aren't
-   * on this computer's own disk, where the lock can't be trusted. Nothing is held when there is
-   * no attempt, or while this run holds the lock itself.
+   * earlier one: tried without keeping it. Where the lock can't tell (an older build's attempt,
+   * whose programs hold none, or app data that isn't on this computer's own disk, where a lock
+   * can't be trusted), an unfinished attempt with files of its own is held until nothing of it
+   * has changed for `LEGACY_QUIET_MS`, then treated as `main` treats it. Nothing is held when
+   * there is no attempt, or while this run holds the lock itself.
    */
   private async lockHeld(): Promise<boolean> {
     if (this.holding > 0) return false;
     const { place } = this.options;
     const record = await readOwn(place.recordFile);
     if (!record && (await presence(place.programDir)) === "absent") return false;
-    if (!(await this.onLocalDisk())) return true;
-    if ((await testLock(this.lockFile, this.lockPlatform)) !== "free") return true;
-    // An older build's unfinished attempt with files of its own: its programs hold no lock.
     const kept = record ? parsed(record.text) : null;
-    return (
+    // This run's own attempt: its programs are this app's runner's to know.
+    const unfinished = async () =>
       kept !== null &&
-      kept.lock !== 1 &&
+      kept.id !== this.ownAttempt &&
       typeof kept.stage === "string" &&
       kept.stage !== "installed" &&
-      (await presence(place.programDir)) !== "absent" &&
-      (await this.changedLately())
-    );
+      (await presence(place.programDir)) !== "absent";
+    if (!(await this.onLocalDisk())) return (await unfinished()) && (await this.changedLately());
+    if ((await testLock(this.lockFile, this.lockPlatform)) !== "free") return true;
+    return kept?.lock !== 1 && (await unfinished()) && (await this.changedLately());
   }
 
   private onLocalDisk(): Promise<boolean> {
@@ -1516,7 +1520,10 @@ export class Installer {
       }
     }
     if (await this.attemptHeld()) return "held";
-    const lock: HeldLock | string = await takeLock(this.lockFile, this.lockPlatform);
+    // Off this computer's own disk nothing is taken: past the check above, the moves go on.
+    const lock: HeldLock | string = (await this.onLocalDisk())
+      ? await takeLock(this.lockFile, this.lockPlatform)
+      : { release: async () => {} };
     if (typeof lock === "string") return "held";
     this.holding = 1;
     try {
@@ -2174,6 +2181,7 @@ export class Installer {
     if (this.closing) return stopped("download", -1);
 
     const id = (this.options.newId ?? randomUUID)();
+    this.ownAttempt = id;
     const refused = await this.reserve(id);
     if (refused) return { ok: false, failure: refused };
 
@@ -2305,6 +2313,7 @@ export class Installer {
     checkExisting = false,
   ): Promise<InstallOutcome> {
     const { place, pins } = this.options;
+    this.ownAttempt = id;
     const stopped = (
       kind: InstallFailureKind,
       step: number,

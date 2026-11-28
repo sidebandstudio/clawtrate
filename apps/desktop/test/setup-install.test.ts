@@ -2009,19 +2009,35 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
       expect(await locking(stand).run(() => {}, "continue", id)).toMatchObject({ ok: true });
     });
 
-    it("F-502: an attempt whose app data isn't on this computer's own disk holds, since its lock can't be trusted", async () => {
+    it("F-502: off this computer's own disk, where the lock can't be trusted, an unfinished attempt holds until nothing of it has changed for 16 minutes, then is offered as on main", async () => {
       const stand = await make();
       const id = await quitAfterOnboarding(stand);
       const shared = { onLocalDisk: async () => false };
-      // Without the rule: no holder is seen, and Continue goes on.
+      // Changed within the bound: no holder can be seen, so it holds.
       expect(await installer(stand, shared).running()).toBe(true);
+      expect(await installer(stand, shared).recovery()).toBeNull();
       expect(await locking(stand, shared).run(() => {}, "continue", id)).toMatchObject({
         ok: false,
         failure: { kind: "running", step: -1 },
       });
-      // Nothing of an attempt there: nothing to hold.
-      const clean = await make();
-      expect(await installer(clean, shared).running()).toBe(false);
+      // Nothing of it changed for longer than the bound. Without the rule it holds for ever.
+      const then = new Date(Date.now() - LEGACY_QUIET_MS - 60_000);
+      for (const path of [stand.place.recordFile, stand.place.programDir, stand.place.stateDir])
+        utimesSync(path, then, then);
+      expect(await installer(stand, shared).running()).toBe(false);
+      expect(await installer(stand, shared).recovery()).toMatchObject({ id, action: "replace" });
+      expect(await locking(stand, shared).run(() => {}, "continue", id)).toMatchObject({
+        ok: true,
+      });
+    });
+
+    it("F-502: off this computer's own disk, a setup with no earlier attempt runs as before, its commands without a keeper", async () => {
+      const stand = await make();
+      const shared = { onLocalDisk: async () => false };
+      expect(await installer(stand, shared).running()).toBe(false);
+      expect((await runAll(locking(stand, shared))).outcome).toMatchObject({ ok: true });
+      // No keeper ever made the lock file.
+      expect(existsSync(lockOf(stand))).toBe(false);
     });
 
     it("F-502: the early clean-up moves nothing while a program of the attempt holds the lock", async () => {
