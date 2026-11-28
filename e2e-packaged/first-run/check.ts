@@ -458,7 +458,7 @@ async function configureAccount(profile: string, appData: string) {
         timing === "at-return" &&
         !saving &&
         notice !== null &&
-        seconds(performance.now() - start) >= notice + 11
+        seconds(performance.now() - start) >= notice + 9
       ) {
         saving = save();
         void saving.catch(() => undefined);
