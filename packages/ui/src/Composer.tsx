@@ -1151,14 +1151,17 @@ export function ShelfRow({
           <b>Not sent</b> {message.error && <span>{message.error}</span>}{" "}
           <span>{message.text}</span>
         </span>
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          onClick={() => send("retryMessage")}
-        >
-          Send
-        </button>
+        {/* Its files are gone: Send could only fail. The words say how to send it again. */}
+        {message.notSentReason !== "files-unavailable" && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            onClick={() => send("retryMessage")}
+          >
+            Send
+          </button>
+        )}
         <button
           type="button"
           className="button"

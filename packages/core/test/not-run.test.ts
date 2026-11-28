@@ -7,6 +7,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { ADMIN_SCOPES } from "../src/scopes.ts";
+import { MAX_ID_CHARS } from "../src/state-bounds.ts";
 import { mapHistory, mergeSessionRow } from "../src/mapping.ts";
 import {
   applyAgentEvent,
@@ -105,6 +106,41 @@ const beforeReplyRow = (runId: string) => ({
   timestamp: T0 + 1,
   __openclaw: { runId },
 });
+
+/** The plain line on a message whose files were attached for another gateway. */
+const WRITTEN_FOR_ANOTHER =
+  "It was written for another gateway, so its files stay on this device. Send it once you're connected to that gateway again.";
+
+/** The sends that carried a message, by its key. */
+const sendsOf = (gateway: FakeGateway, id: string) =>
+  (gateway.calls("chat.send") as Array<{ idempotencyKey: string; attachments?: unknown[] }>).filter(
+    (send) => send.idempotencyKey === id,
+  );
+
+/**
+ * A message with a file, written for "first-gateway" while the connection is down: it waits for
+ * access. The address then answers as `other`.
+ */
+async function fileWaitingForAccess(other: string) {
+  const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
+  let gatewayId = "first-gateway";
+  gateway.handlers["gateway.identity.get"] = () => ({ deviceId: gatewayId });
+  const opened = await openTask({ gateway });
+  await until(() => opened.client.state.connection.gatewayId === "first-gateway");
+  gateway.refuseConnections = true;
+  gateway.dropAll();
+  await until(() => opened.client.state.connection.status !== "connected");
+  const id = opened.client.sendMessage(KEY, "Read this.", {
+    attachments: [{ type: "file", fileName: "a.txt", mimeType: "text/plain", content: "Zmlyc3Q=" }],
+  });
+  await sleep(50);
+  gatewayId = other;
+  gateway.refuseConnections = false;
+  const setGateway = (next: string) => {
+    gatewayId = next;
+  };
+  return { ...opened, gateway, id, setGateway };
+}
 
 describe("why the gateway couldn't run a message, from its own words", () => {
   it("names the kind of account a model needs, from the text both versions throw", () => {
@@ -1835,7 +1871,7 @@ describe("F-480 #988: recovering a message that never ran", () => {
     }
   });
 
-  it("a queued message whose files went with a replaced gateway waits, says why, and never goes without them", async () => {
+  it("a queued message with files for a replaced gateway waits as Not sent, its files kept, and never goes here", async () => {
     const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
     let gatewayId = "first-gateway";
     gateway.handlers["gateway.identity.get"] = () => ({ deviceId: gatewayId });
@@ -1859,66 +1895,128 @@ describe("F-480 #988: recovering a message that never ran", () => {
       await until(() => client.state.connection.gatewayId === gatewayId);
       expect(transcript().outbox.find((message) => message.id === id)).toMatchObject({
         status: "not-sent",
-        error:
-          "It was written for another gateway and its files aren't kept. To send it here, attach them to a new message.",
+        notSentReason: "another-gateway",
+        error: WRITTEN_FOR_ANOTHER,
       });
-      // Sending it anyway never sends its words without its files.
+      // Send here parks it again; nothing of it leaves.
       client.retryMessage(KEY, id);
       await until(
-        () => transcript().outbox.find((message) => message.id === id)?.status === "failed",
+        () => transcript().outbox.find((message) => message.id === id)?.status === "not-sent",
       );
-      expect(transcript().outbox.find((message) => message.id === id)?.error).toBe(
-        "Its files are no longer held; attach them again.",
-      );
-      expect(
-        gateway.calls("chat.send").filter((send) => (send as Row).idempotencyKey === id),
-      ).toHaveLength(0);
+      await sleep(50);
+      expect(transcript().outbox.find((message) => message.id === id)?.status).toBe("not-sent");
+      expect(sendsOf(gateway, id)).toHaveLength(0);
     } finally {
       client.stop();
     }
   });
 
-  it("files sent before the gateway's identity is read belong to that connection's gateway", async () => {
+  it("files attached for one gateway never go to another that answers at the same address", async () => {
+    const { client, gateway, transcript, id } = await fileWaitingForAccess("second-gateway");
+    try {
+      await until(
+        () => transcript().outbox.find((message) => message.id === id)?.status === "not-sent",
+      );
+      expect(transcript().outbox.find((message) => message.id === id)).toMatchObject({
+        notSentReason: "another-gateway",
+        error: WRITTEN_FOR_ANOTHER,
+      });
+      expect(sendsOf(gateway, id)).toHaveLength(0);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("a message parked for its files' gateway keeps its files on this device", async () => {
+    const { client, transcript, id } = await fileWaitingForAccess("second-gateway");
+    try {
+      await until(
+        () => transcript().outbox.find((message) => message.id === id)?.status === "not-sent",
+      );
+      const kept = (client as unknown as { attachmentContent: Map<string, { files: unknown[] }> })
+        .attachmentContent;
+      expect(kept.get(id)?.files).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("a message parked for its files' gateway goes, with its files, once that gateway is back", async () => {
+    const { client, gateway, transcript, id, setGateway } =
+      await fileWaitingForAccess("second-gateway");
+    try {
+      await until(
+        () => transcript().outbox.find((message) => message.id === id)?.status === "not-sent",
+      );
+      setGateway("first-gateway");
+      gateway.dropAll();
+      await until(() => client.state.connection.gatewayId === "first-gateway");
+      client.retryMessage(KEY, id);
+      await until(() => sendsOf(gateway, id).length === 1);
+      expect(sendsOf(gateway, id)[0]?.attachments).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("files attached before a connection's identity was read are bound to that connection, never a later one", async () => {
     const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 - 60_000 }]);
-    let identify: (() => void) | null = null;
     const { client, transcript } = await openTask({ gateway });
     try {
-      // The next connection's identity is read late.
-      gateway.handlers["gateway.identity.get"] = () =>
-        new Promise((resolve) => {
-          identify = () => resolve({ deviceId: "gateway" });
-        });
+      // The next connection never says who it is.
+      gateway.handlers["gateway.identity.get"] = () => new Promise(() => {});
       gateway.dropAll();
-      await until(() => client.state.connection.status === "connected" && identify !== null);
+      await until(() => client.state.connection.status === "connected");
+      const id = client.sendMessage(KEY, "Read this.", {
+        attachments: [
+          { type: "file", fileName: "a.txt", mimeType: "text/plain", content: "Zmlyc3Q=" },
+        ],
+      });
+      // It waits for that identity; the connection ends first, and another gateway answers: its
+      // files are let go, never sent there.
+      await sleep(50);
+      expect(sendsOf(gateway, id)).toHaveLength(0);
+      gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "another-gateway" });
+      gateway.dropAll();
+      await until(() => client.state.connection.gatewayId === "another-gateway");
+      await until(
+        () =>
+          transcript().outbox.find((message) => message.id === id)?.notSentReason ===
+          "files-unavailable",
+      );
+      expect(transcript().outbox.find((message) => message.id === id)).toMatchObject({
+        status: "not-sent",
+        error:
+          "Clawtrate couldn't tell which gateway its files were for, so it didn't send them. To send it, attach them to a new message.",
+      });
+      expect(sendsOf(gateway, id)).toHaveLength(0);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("an identity past the id bound is never kept, so no file is bound to it", async () => {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "g".repeat(MAX_ID_CHARS + 1) });
+    const { client } = await openTask({ gateway });
+    try {
+      const id = client.sendMessage(KEY, "Read this.", {
+        attachments: [
+          { type: "file", fileName: "a.txt", mimeType: "text/plain", content: "Zmlyc3Q=" },
+        ],
+      });
+      await sleep(100);
       expect(client.state.connection.gatewayId).toBeNull();
-      const id = client.sendMessage(KEY, "Read this.", {
-        attachments: [
-          { type: "file", fileName: "a.txt", mimeType: "text/plain", content: "Zmlyc3Q=" },
-        ],
-      });
-      await until(() => transcript().runs.find((run) => run.id === id)?.bound === true);
-      gateway.emit("chat", {
-        runId: id,
-        sessionKey: KEY,
-        seq: 1,
-        state: "error",
-        errorMessage: "Backend unavailable.",
-      });
-      await until(() => transcript().runs.find((run) => run.id === id)?.state === "failed");
-      identify!();
-      await until(() => client.state.connection.gatewayId === "gateway");
-      const next = client.retryNotRun(KEY, id);
-      await until(() => gateway.calls("chat.send").length === 2);
-      const [first, second] = gateway.calls("chat.send") as Array<{ attachments: unknown[] }>;
-      expect(next).not.toBe(id);
-      expect(second?.attachments).toEqual(first?.attachments);
-      expect(second?.attachments).toHaveLength(1);
+      const kept = (client as unknown as { attachmentContent: Map<string, { gatewayId: unknown }> })
+        .attachmentContent;
+      expect(kept.get(id)?.gatewayId ?? null).toBeNull();
+      expect(sendsOf(gateway, id)).toHaveLength(0);
     } finally {
       client.stop();
     }
   });
 
-  it("files history takes before the gateway's identity is read stay held for that connection's gateway", async () => {
+  it("a file send waits for its connection's identity, then goes, and keeps its retry copy", async () => {
     const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 - 60_000 }]);
     let identify: (() => void) | null = null;
     const { client, transcript } = await openTask({ gateway });
@@ -1934,6 +2032,9 @@ describe("F-480 #988: recovering a message that never ran", () => {
           { type: "file", fileName: "a.txt", mimeType: "text/plain", content: "Zmlyc3Q=" },
         ],
       });
+      await sleep(50);
+      expect(sendsOf(gateway, id)).toHaveLength(0);
+      identify!();
       await until(() => transcript().runs.find((run) => run.id === id)?.bound === true);
       gateway.emit("chat", {
         runId: id,
@@ -1942,17 +2043,12 @@ describe("F-480 #988: recovering a message that never ran", () => {
         state: "error",
         errorMessage: "Backend unavailable.",
       });
-      // History has the message, and the outbox lets it go, before the identity is read.
       gateway.handlers["chat.history"] = () => ({
         messages: [userRow(id, "Read this."), beforeReplyRow(id)],
         hasMore: false,
       });
       gateway.emit("session.message", { sessionKey: KEY, messageSeq: 1 });
-      await until(() => transcript().outbox.length === 0);
-      expect(transcript().runs.find((run) => run.id === id)?.retryFiles).toBe("held");
-      identify!();
-      await until(() => client.state.connection.gatewayId === "gateway");
-      expect(transcript().runs.find((run) => run.id === id)?.retryFiles).toBe("held");
+      await until(() => transcript().runs.find((run) => run.id === id)?.retryFiles === "held");
       client.retryNotRun(KEY, id);
       await until(() => gateway.calls("chat.send").length === 2);
       const [first, second] = gateway.calls("chat.send") as Array<{ attachments: unknown[] }>;
@@ -2506,6 +2602,36 @@ describe("F-480 #988: Computer Use recovery", () => {
         unsubscribe();
       }
       expect(gateway.calls("config.patch")).toEqual([patch(false, "hash-1")]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("a disable sends nothing when the run's late start arrives while its read is out", async () => {
+    const { client, gateway, runId, change } = await recovery();
+    const read = gateway.handlers["config.get"]!;
+    let answer: (() => void) | null = null;
+    // Only the read before the write is held.
+    gateway.handlers["config.get"] = (params) =>
+      answer
+        ? read(params)
+        : new Promise((resolve) => {
+            answer = () => resolve(read(params));
+          });
+    try {
+      const pending = change(false);
+      await until(() => answer !== null);
+      // The gateway says the run started after all.
+      gateway.emit(
+        "agent",
+        agentEvent(runId, 2, "lifecycle", { phase: "error", error: reason, providerStarted: true }),
+      );
+      await until(
+        () => !neverRan(client.state.transcripts[KEY]!.runs.find((run) => run.id === runId)!),
+      );
+      answer!();
+      expect(await pending).toBe("not-sent");
+      expect(gateway.calls("config.patch")).toHaveLength(0);
     } finally {
       client.stop();
     }

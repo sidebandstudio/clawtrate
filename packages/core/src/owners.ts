@@ -305,7 +305,7 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     max: MAX_NOT_RUN_FILE_MESSAGES,
     each:
       7 * ID +
-      3 * N +
+      2 * N +
       worstCase(OUTGOING) +
       MAX_ATTACHMENTS_PER_MESSAGE * (3 * MAX_FILE_NAME_CHARS + 4),
     row: "notRunFiles",

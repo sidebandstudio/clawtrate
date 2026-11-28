@@ -510,6 +510,7 @@ const attachmentInfo = object<OutgoingAttachmentInfo>()({
 export const OUTGOING: Bound = object<OutgoingMessage>()({
   id: ID,
   retryGatewayId: ID,
+  notSentReason: ENUM,
   text: text(MAX_MESSAGE_JSON_CHARS),
   mode: ENUM,
   status: ENUM,

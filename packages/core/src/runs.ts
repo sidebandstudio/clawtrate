@@ -732,6 +732,12 @@ export type OutgoingMessage = {
   id: string;
   /** A retry of a not-run message can only go to the gateway that held the first send. */
   retryGatewayId?: string;
+  /**
+   * Why a Not sent message waits, when it is about its files: `another-gateway`, they were
+   * attached for a gateway this connection isn't, and are kept for it (Send works there again);
+   * `files-unavailable`, they are gone, so it can only be written again with them.
+   */
+  notSentReason?: "another-gateway" | "files-unavailable";
   text: string;
   /**
    * How it was delivered: a new run, a steer into the active run, or queued

@@ -61,6 +61,8 @@ export const LIVE_SCENES = [
   "send-failed",
   "send-unknown",
   "stopped-not-sent",
+  "not-sent-another-gateway",
+  "not-sent-files-unavailable",
   "queued-refused",
   "offline-send",
   "message-actions",
@@ -940,6 +942,33 @@ export function liveScene(
         })),
         steps: [],
       };
+    // A message with a file held as Not sent: written for another gateway (its files kept, Send
+    // works there again), or its files' gateway unknown (they're gone: no Send).
+    case "not-sent-another-gateway":
+    case "not-sent-files-unavailable": {
+      const unavailable = name === "not-sent-files-unavailable";
+      return {
+        initial: withRun(
+          base,
+          now,
+          { state: "completed", endedAt: now - 2 * SECOND, text: REPLY },
+          {
+            outbox: [
+              message("msg-3", "Here are the logs from last night.", now - 3 * SECOND, {
+                status: "not-sent",
+                runId: null,
+                attachments: [{ fileName: "backup.log", mimeType: "text/plain", sizeBytes: 2048 }],
+                notSentReason: unavailable ? "files-unavailable" : "another-gateway",
+                error: unavailable
+                  ? "Clawtrate couldn't tell which gateway its files were for, so it didn't send them. To send it, attach them to a new message."
+                  : "It was written for another gateway, so its files stay on this device. Send it once you're connected to that gateway again.",
+              }),
+            ],
+          },
+        ),
+        steps: [],
+      };
+    }
     case "stopped-not-sent":
       return {
         initial: withRun(
@@ -1197,11 +1226,16 @@ export function liveCommand(
       const run = transcript?.runs.find((each) => each.id === command.runId);
       if (!transcript || !run) return Promise.resolve();
       const plan = retryPlan(run, transcript);
-      const original =
+      // As the host: the same words, files and reply target.
+      const original: Pick<OutgoingMessage, "text" | "attachments" | "replyToId"> | undefined =
         plan?.kind === "again"
           ? transcript.outbox.find((each) => each.id === plan.messageId)
           : plan?.kind === "text"
-            ? { text: plan.text, attachments: [] }
+            ? {
+                text: plan.text,
+                attachments: [],
+                ...(plan.replyToId ? { replyToId: plan.replyToId } : {}),
+              }
             : undefined;
       if (!original) return Promise.resolve();
       const id = notRunRetryKey(command.key, run.id);
@@ -1216,6 +1250,7 @@ export function liveCommand(
             runId: id,
             attachments: original.attachments,
             status: "sending",
+            ...(original.replyToId ? { replyToId: original.replyToId } : {}),
           }),
         ],
         runs: [

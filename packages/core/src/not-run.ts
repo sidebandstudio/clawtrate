@@ -362,9 +362,7 @@ export const MAX_NOT_RUN_FILE_EVIDENCE = 256;
 
 type RetryFiles = {
   task: string;
-  /** Empty until the identity of the connection it was sent on (`epoch`) is read. */
   gatewayId: string;
-  epoch?: number;
   bot: string | null;
   runId: string;
   message: OutgoingMessage;
@@ -374,14 +372,7 @@ type RetryFiles = {
 };
 
 /** Files and original text for a send preparing to run or known to have failed before running. */
-type FilesOf = {
-  task: string;
-  bot: string | null;
-  runId: string;
-  retriedAs?: string;
-  gatewayId?: string;
-  epoch?: number;
-};
+type FilesOf = { task: string; bot: string | null; runId: string; retriedAs?: string };
 
 export class NotRunFiles {
   private readonly entries = new Map<string, RetryFiles>();
@@ -441,15 +432,6 @@ export class NotRunFiles {
     for (const entry of this.entries.values())
       if (matches(entry)) this.drop(entry.task, entry.runId);
     for (const [key, entry] of this.hadFiles) if (matches(entry)) this.hadFiles.delete(key);
-  }
-
-  /** Copies sent on connection `epoch` before its identity was read belong to gateway `id`. */
-  bind(epoch: number, id: string): void {
-    for (const entry of this.entries.values())
-      if (!entry.gatewayId && entry.epoch === epoch) {
-        entry.gatewayId = id;
-        delete entry.epoch;
-      }
   }
 
   clear(): void {

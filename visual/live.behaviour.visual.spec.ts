@@ -2325,6 +2325,41 @@ test("F-480 #988: Try again is disabled while the retry is in flight", async ({ 
   await expect(again).toBeDisabled();
 });
 
+test("F-480 #988: Try again on a reply goes as the same reply", async ({ page }) => {
+  await open(page, "not-run-other");
+  type Fixture = {
+    clawtrateFixture: {
+      setState: (update: (state: ClawtrateState) => ClawtrateState) => void;
+      getState: () => ClawtrateState;
+    };
+  };
+  await page.evaluate(() =>
+    (window as unknown as Fixture).clawtrateFixture.setState((state) => {
+      const key = "agent:otto:disk-space";
+      const transcript = state.transcripts[key]!;
+      return {
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [key]: {
+            ...transcript,
+            outbox: transcript.outbox.map((each) => ({ ...each, replyToId: "msg-parent" })),
+          },
+        },
+      };
+    }),
+  );
+  const card = page.getByTestId("turn-error");
+  await card.getByRole("button", { name: "Try again" }).click();
+  const retried = await page.evaluate(() =>
+    (window as unknown as Fixture).clawtrateFixture
+      .getState()
+      .transcripts["agent:otto:disk-space"]!.outbox.filter((each) => each.id.startsWith("retry_"))
+      .map((each) => each.replyToId ?? null),
+  );
+  expect(retried).toEqual(["msg-parent"]);
+});
+
 test("F-480 #988: Try again comes back once its queued retry is cancelled", async ({ page }) => {
   await open(page, "not-run-other");
   const card = page.getByTestId("turn-error");
@@ -2529,49 +2564,24 @@ test("F-480 #988: after Put back's week, Turn it back on turns the check on and 
   await expect(turnOn).toHaveCount(0);
 });
 
-test("F-480 #988: a message held when its gateway was replaced says why on its row", async ({
+test("F-480 #988: a message held for its files' gateway says why, and Send goes only where the files can", async ({
   page,
 }) => {
-  await open(page, "not-run-other");
-  await page.evaluate(() =>
-    (
-      window as unknown as {
-        clawtrateFixture: { setState: (update: (state: ClawtrateState) => ClawtrateState) => void };
-      }
-    ).clawtrateFixture.setState((state) => {
-      const key = "agent:otto:disk-space";
-      const transcript = state.transcripts[key]!;
-      return {
-        ...state,
-        transcripts: {
-          ...state.transcripts,
-          [key]: {
-            ...transcript,
-            outbox: [
-              ...transcript.outbox,
-              {
-                id: "msg-held-for-gateway",
-                text: "Read the attached notes.",
-                mode: "queue" as const,
-                status: "not-sent" as const,
-                runId: null,
-                messageSeq: null,
-                leftAt: null,
-                createdAt: Date.now(),
-                error:
-                  "It was written for another gateway and its files aren't kept. To send it here, attach them to a new message.",
-                attachments: [{ fileName: "notes.txt", mimeType: "text/plain", sizeBytes: 5 }],
-              },
-            ],
-          },
-        },
-      };
-    }),
+  await open(page, "not-sent-another-gateway");
+  const kept = page.getByTestId("shelf-row");
+  await expect(kept).toContainText(
+    "Not sent It was written for another gateway, so its files stay on this device. Send it once you're connected to that gateway again.",
   );
-  const row = page.getByTestId("shelf-row").filter({ hasText: "Read the attached notes." });
-  await expect(row).toContainText(
-    "Not sent It was written for another gateway and its files aren't kept. To send it here, attach them to a new message.",
+  await expect(kept.getByRole("button", { name: "Send" })).toBeVisible();
+  await expect(kept.getByRole("button", { name: "Remove" })).toBeVisible();
+  await open(page, "not-sent-files-unavailable");
+  const gone = page.getByTestId("shelf-row");
+  await expect(gone).toContainText(
+    "Not sent Clawtrate couldn't tell which gateway its files were for, so it didn't send them. To send it, attach them to a new message.",
   );
+  // Its files are gone: Send could only fail.
+  await expect(gone.getByRole("button", { name: "Send" })).toHaveCount(0);
+  await expect(gone.getByRole("button", { name: "Remove" })).toBeVisible();
 });
 
 test("F-480 #988: a Turn it back on the gateway refuses leaves the card off and says so", async ({

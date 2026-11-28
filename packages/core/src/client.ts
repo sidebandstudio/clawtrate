@@ -494,9 +494,12 @@ const ANOTHER_GATEWAY = "This change was made for another gateway, so nothing wa
 /** A not-run retry the gateway withdrew from a turn: its one key is spent there. */
 const RETRY_WITHDRAWN =
   "The gateway withdrew this retry and won't take it again. Send the message as a new one.";
-/** A queued message whose files went when its gateway was replaced at the same address. */
-const QUEUED_FOR_ANOTHER_GATEWAY =
-  "It was written for another gateway and its files aren't kept. To send it here, attach them to a new message.";
+/** A message whose files were attached for a gateway this connection isn't: they stay here. */
+const WRITTEN_FOR_ANOTHER_GATEWAY =
+  "It was written for another gateway, so its files stay on this device. Send it once you're connected to that gateway again.";
+/** Files attached on a connection that ended before its gateway's identity was read. */
+const FILES_GATEWAY_UNKNOWN =
+  "Clawtrate couldn't tell which gateway its files were for, so it didn't send them. To send it, attach them to a new message.";
 /** A message that declares files this device no longer holds never goes without them. */
 const FILES_NOT_HELD = "Its files are no longer held; attach them again.";
 const UNNAMED_GATEWAY = "The gateway hasn't said which gateway it is, so nothing was sent.";
@@ -4297,12 +4300,21 @@ export class ClawtrateClient {
             ),
         ),
       };
-      const next = updateMessage(cleared, messageId, {
+      const patched = updateMessage(cleared, messageId, {
         mode,
         status,
         error: null,
         runId: mode === "steer" ? active!.id : null,
       });
+      // Sent again, it no longer waits for a reason.
+      const next = {
+        ...patched,
+        outbox: patched.outbox.map((each) => {
+          if (each.id !== messageId || !each.notSentReason) return each;
+          const { notSentReason: _, ...rest } = each;
+          return rest;
+        }),
+      };
       const updated = next.outbox.find((each) => each.id === messageId)!;
       if (status === "sending" && !active) return startLocalRun(next, updated, this.now());
       if (status === "queued") return queueLocalRun(next, updated, this.now());
@@ -4499,10 +4511,7 @@ export class ClawtrateClient {
         return "not-sent";
     } else if (
       (turnOn && undo?.taskKey === key && undo.runId === runId && undo.expiresAt > this.now()) ||
-      !run ||
-      !transcript ||
-      notRunCause(run.error?.message)?.kind !== "computer-use-timeout" ||
-      !repeatedNotRun(run, transcript.runs, transcript.items)
+      !this.computerUseCardStands(key, runId)
     ) {
       return "not-sent";
     }
@@ -4555,6 +4564,9 @@ export class ClawtrateClient {
       sameConnection(false);
       if (!admin()) throw new AdminNeededError("Changing Computer Use");
       this.checkNotWithdrawn(owner);
+      // A late start can arrive while the read is out: then the run started, and nothing is
+      // turned off for it.
+      if (!restore && !turnOn && !this.computerUseCardStands(key, runId)) return "not-sent";
       const pending =
         restore || turnOn
           ? null
@@ -4647,6 +4659,18 @@ export class ClawtrateClient {
         return rest;
       }),
     }));
+  }
+
+  /** The card still stands: the run never ran, with the Computer Use timeout, a second time. */
+  private computerUseCardStands(key: string, runId: string): boolean {
+    const transcript = this.state.transcripts[key];
+    const run = transcript?.runs.find((each) => each.id === runId);
+    return (
+      run !== undefined &&
+      (neverRan(run) || neverStarted(run)) &&
+      notRunCause(run.error?.message)?.kind === "computer-use-timeout" &&
+      repeatedNotRun(run, transcript!.runs, transcript!.items)
+    );
   }
 
   private clearComputerUseWrite(): void {
@@ -5121,6 +5145,9 @@ export class ClawtrateClient {
     // Every delivery is enqueued while its message is sending; one cancelled meanwhile asks for
     // nothing, not even access.
     if (!waiting()) return;
+    // Its files go only to the gateway they were attached for: bound before any wait for access.
+    const boundFiles = this.attachmentContent.get(messageId)?.gatewayId ?? null;
+    const boundTarget = this.target;
     if (!this.state.connection.canWrite) {
       this.updateActivity(key, (activity) =>
         updateMessage(activity, messageId, { status: "awaiting-access" }),
@@ -5134,8 +5161,21 @@ export class ClawtrateClient {
     }
     let message = this.outgoing(key, messageId);
     if (!message || (message.status !== "sending" && message.status !== "awaiting-access")) return;
-    const retryStamp = message.retryGatewayId
-      ? { gatewayId: message.retryGatewayId, target: this.target }
+    // Files this device no longer holds (their gateway was replaced) are never left out of a send.
+    if (message.attachments.length > 0 && !this.attachmentContent.has(messageId)) {
+      this.failDelivery(key, messageId, new Error(FILES_NOT_HELD), false);
+      return;
+    }
+    const filesGateway = await this.filesGatewayOf(key, messageId, boundFiles);
+    if (filesGateway === "parked") return;
+    message = this.outgoing(key, messageId);
+    if (!message || !waiting()) return;
+    const bound = message.retryGatewayId ?? filesGateway;
+    const retryStamp = bound
+      ? {
+          gatewayId: bound,
+          target: filesGateway && !message.retryGatewayId ? boundTarget : this.target,
+        }
       : null;
     let checkRetryConnection: ((sent: boolean) => void) | undefined;
     if (retryStamp) {
@@ -5143,20 +5183,16 @@ export class ClawtrateClient {
         await this.requireSameGateway(retryStamp);
         checkRetryConnection = this.sameConnection(retryStamp);
       } catch (error) {
-        if (waiting()) this.failDelivery(key, messageId, error, false);
+        if (!waiting()) return;
+        // Files attached for another gateway stay here, and the message waits for it.
+        if (!message.retryGatewayId && errorMessage(error) === ANOTHER_GATEWAY)
+          this.parkNotSent(key, messageId, "another-gateway", WRITTEN_FOR_ANOTHER_GATEWAY);
+        else this.failDelivery(key, messageId, error, false);
         return;
       }
       message = this.outgoing(key, messageId);
       if (!message || !waiting()) return;
     }
-    const files = this.attachmentContent.get(messageId);
-    // Files this device no longer holds (their gateway was replaced) are never left out of a send.
-    if (message.attachments.length > 0 && !files) {
-      this.failDelivery(key, messageId, new Error(FILES_NOT_HELD), false);
-      return;
-    }
-    // Unbound files go out on this connection: its identity, once read, is theirs.
-    if (files && !files.gatewayId) files.epoch = this.epoch;
 
     // A pending question holds every send, whatever run it was meant for and whether or not
     // a run is still shown as active: the question's own state is the guard.
@@ -5406,6 +5442,55 @@ export class ClawtrateClient {
     // Accepted: the message a task waits to be named from may be shown to a model now.
     else this.nameAccepted(key, messageId, message.text);
     this.scheduleHistory(key);
+  }
+
+  /**
+   * The gateway a message's files belong to, null when it has none. Files attached before their
+   * connection's identity was read wait for that read; if that connection has ended, nobody can
+   * say which gateway they were for, so they are let go and the message waits with that reason.
+   */
+  private async filesGatewayOf(
+    key: string,
+    messageId: string,
+    bound: string | null,
+  ): Promise<string | null | "parked"> {
+    if (bound) return bound;
+    const files = this.attachmentContent.get(messageId);
+    if (!files) return null;
+    if (!files.gatewayId && files.epoch === this.epoch) {
+      const epoch = this.epoch;
+      const here = await this.readGatewayIdentity();
+      this.confirmGatewayIdentity(here, () => this.epoch === epoch);
+    }
+    if (files.gatewayId) return files.gatewayId;
+    if (files.epoch === this.epoch) {
+      this.failDelivery(key, messageId, new Error(IDENTITY_UNREAD), false);
+      return "parked";
+    }
+    this.dropAttachments(messageId);
+    this.parkNotSent(key, messageId, "files-unavailable", FILES_GATEWAY_UNKNOWN);
+    return "parked";
+  }
+
+  /** A message that won't go here waits as Not sent, with its reason; nothing of it leaves. */
+  private parkNotSent(
+    key: string,
+    messageId: string,
+    reason: NonNullable<OutgoingMessage["notSentReason"]>,
+    words: string,
+  ): void {
+    this.updateActivity(key, (activity) =>
+      updateMessage(
+        dropUnboundRun(cancelQueuedRun(activity, messageId, this.now()), messageId),
+        messageId,
+        {
+          status: "not-sent",
+          runId: null,
+          error: words,
+          notSentReason: reason,
+        },
+      ),
+    );
   }
 
   /**
@@ -10926,7 +11011,6 @@ export class ClawtrateClient {
         kept.gatewayId = id;
         delete kept.epoch;
       }
-    this.notRunFiles.bind(this.epoch, id);
     this.accounts.onGateway(id);
     // Clearing another gateway's creation can notify a host that stops the connection.
     if (current() && this.state.connection.gatewayId !== id) this.setConnection({ gatewayId: id });
@@ -10943,8 +11027,7 @@ export class ClawtrateClient {
   }
 
   private clearNotRunForGatewayChange(): void {
-    // Copies sent on this connection before its identity was read are this gateway's own.
-    this.notRunFiles.dropWhere((entry) => entry.gatewayId !== "" || entry.epoch !== this.epoch);
+    this.notRunFiles.clear();
     const undo = this.computerUseWrite?.undo;
     this.computerUseWrite = null;
     const transcripts = { ...this.state.transcripts };
@@ -10954,20 +11037,25 @@ export class ClawtrateClient {
       return kept !== undefined && !kept.gatewayId && kept.epoch === this.epoch;
     };
     for (const [key, before] of Object.entries(transcripts)) {
-      // A message still waiting here whose files go with the old gateway waits too, never sent
-      // without them; it says why. (Other waiting messages and a gateway's identity: #1026.)
+      // A message still waiting here with files for the old gateway waits as Not sent, its files
+      // kept on this device for that gateway. (Other waiting messages and a gateway's identity:
+      // #1026.)
       let transcript = before;
       for (const message of before.outbox) {
         if (!notLeft(message) || !this.attachmentContent.has(message.id) || sentHere(message.id))
           continue;
-        this.dropAttachments(message.id);
         transcript = {
           ...transcript,
-          ...updateMessage(cancelQueuedRun(transcript, message.id, this.now()), message.id, {
-            status: "not-sent",
-            runId: null,
-            error: QUEUED_FOR_ANOTHER_GATEWAY,
-          }),
+          ...updateMessage(
+            dropUnboundRun(cancelQueuedRun(transcript, message.id, this.now()), message.id),
+            message.id,
+            {
+              status: "not-sent",
+              runId: null,
+              error: WRITTEN_FOR_ANOTHER_GATEWAY,
+              notSentReason: "another-gateway",
+            },
+          ),
         };
       }
       const runs = transcript.runs.map((run): Run => {
@@ -10976,8 +11064,7 @@ export class ClawtrateClient {
           startSeen(run) ||
           run.ranInHistory ||
           run.state === "cancelled" ||
-          sentHere(run.messageId) ||
-          this.notRunFiles.get(key, run.id) !== undefined
+          sentHere(run.messageId)
         )
           return run;
         const hadFiles =
@@ -11149,7 +11236,8 @@ export class ClawtrateClient {
     const gatewayId = this.request("gateway.identity.get", {}).then(
       (result) => {
         const id = asRecord(result)?.deviceId;
-        return typeof id === "string" && id ? id : null;
+        // Past the id bound it isn't kept, compared or published: it reads as unread.
+        return typeof id === "string" && id && jsonTextLength(id) <= MAX_ID_CHARS ? id : null;
       },
       () => null,
     );
@@ -12023,13 +12111,11 @@ export class ClawtrateClient {
         ) {
           if (message.attachments.length > 0)
             this.notRunFiles.noteFiles({ task: key, bot: kept.bot, runId: run.id });
-          // Sent on this connection before its identity was read: kept until that identity binds it.
-          const unboundHere = !kept.gatewayId && kept.epoch === this.epoch;
-          if (kept.gatewayId ? kept.gatewayId === this.state.connection.gatewayId : unboundHere) {
+          if (kept.gatewayId && kept.gatewayId === this.state.connection.gatewayId) {
             evicted.push(
               ...this.notRunFiles.hold({
                 ...kept,
-                gatewayId: kept.gatewayId ?? "",
+                gatewayId: kept.gatewayId,
                 runId: run.id,
                 message,
               }),

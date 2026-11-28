@@ -248,6 +248,20 @@ export const LIVE_VIEWS: Array<{
     ready: (page) => expect(page.getByTestId("shelf-row")).toContainText("Not sent"),
   },
   {
+    scene: "not-sent-another-gateway",
+    rows: "F-480",
+    ready: (page) =>
+      expect(page.getByTestId("shelf-row")).toContainText("It was written for another gateway"),
+  },
+  {
+    scene: "not-sent-files-unavailable",
+    rows: "F-480",
+    ready: (page) =>
+      expect(page.getByTestId("shelf-row")).toContainText(
+        "Clawtrate couldn't tell which gateway its files were for",
+      ),
+  },
+  {
     scene: "queued-refused",
     rows: "F-061",
     // The one refused start on the shelf, and the frame final around it.
