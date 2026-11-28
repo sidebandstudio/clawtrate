@@ -149,9 +149,47 @@ describe("the Simulator check stopped early", () => {
       ["xcrun", ["simctl", "delete", io.device]],
       gatewayCommand("reset"),
     ]);
-    // Each setup step is killed outright at its limit: a hung simctl may ignore SIGTERM.
-    for (const [, , options] of io.spawnSync.mock.calls.slice(0, 3))
+    // Each setup step is killed outright at its limit, and so is each cleanup step: a hung simctl
+    // may ignore SIGTERM.
+    const steps = io.spawnSync.mock.calls.filter(([command]) => command === "xcrun");
+    expect(steps).toHaveLength(5);
+    for (const [, , options] of steps)
       expect(options).toMatchObject({ timeout: expect.any(Number), killSignal: "SIGKILL" });
+  });
+
+  it("goes on with the device's deletion and the instance's reset when the cleanup's shutdown is stopped at its limit", async () => {
+    io.spawn.mockImplementation(() => {
+      const child = new EventEmitter();
+      setImmediate(() => child.emit("exit", 0));
+      return child;
+    });
+    const original = io.spawnSync.getMockImplementation()!;
+    const stoppedRun = {
+      status: null,
+      stdout: "",
+      stderr: "",
+      error: new Error("spawnSync xcrun ETIMEDOUT"),
+    };
+    io.spawnSync.mockImplementation((...call: unknown[]) =>
+      call[0] === "xcrun" && (call[1] as string[])[1] === "shutdown"
+        ? (stoppedRun as unknown as ReturnType<typeof original>)
+        : original(),
+    );
+    const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await main()).not.toBe(0);
+      expect(printed).toHaveBeenCalledWith(
+        `Could not shut down ${io.name}: spawnSync xcrun ETIMEDOUT`,
+      );
+      expect(calls().slice(-3)).toEqual([
+        ["xcrun", ["simctl", "shutdown", io.device]],
+        ["xcrun", ["simctl", "delete", io.device]],
+        gatewayCommand("reset"),
+      ]);
+    } finally {
+      io.spawnSync.mockImplementation(original);
+      printed.mockRestore();
+    }
   });
 
   it("recovers the named device when creation was interrupted before recording its identifier", async () => {

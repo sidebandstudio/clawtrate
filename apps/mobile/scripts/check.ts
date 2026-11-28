@@ -129,6 +129,12 @@ async function closedPort(): Promise<number> {
 }
 
 /**
+ * A cleanup command's limit, after which it is killed outright, so that a hung CoreSimulator can't
+ * hold the job in its cleanup. The shutdown and the delete took up to 3 min 37 s together on CI.
+ */
+const CLEANUP = { timeout: 6 * 60_000, killSignal: "SIGKILL" } as const;
+
+/**
  * Remove what a record names, each only once it is proven the run's own: the
  * device by its recorded identity, the instance through the
  * dev tool with the run's id. A step that fails is reported and the record kept.
@@ -163,15 +169,24 @@ function clean(record: CheckRecord, env: NodeJS.ProcessEnv): boolean {
         const shut = spawnSync("xcrun", ["simctl", "shutdown", found.udid], {
           env,
           encoding: "utf8",
+          ...CLEANUP,
         });
         if (shut.status !== 0) {
-          console.error(`Could not shut down ${found.name}: ${shut.stderr.trim()}`);
+          console.error(
+            `Could not shut down ${found.name}: ${shut.error?.message ?? shut.stderr.trim()}`,
+          );
           ok = false;
         }
       }
-      const gone = spawnSync("xcrun", ["simctl", "delete", found.udid], { env, encoding: "utf8" });
+      const gone = spawnSync("xcrun", ["simctl", "delete", found.udid], {
+        env,
+        encoding: "utf8",
+        ...CLEANUP,
+      });
       if (gone.status !== 0) {
-        console.error(`Could not delete ${found.name} (${found.udid}): ${gone.stderr.trim()}`);
+        console.error(
+          `Could not delete ${found.name} (${found.udid}): ${gone.error?.message ?? gone.stderr.trim()}`,
+        );
         ok = false;
       } else console.log(`Removed the Simulator device ${found.name}.`);
     }

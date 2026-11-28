@@ -2,8 +2,8 @@
 // device was booted while the next command found it shut down. That happens only by chance, so the
 // rule's cases are proven here with a stand-in for `xcrun simctl`.
 
-import { describe, expect, it } from "vitest";
-import { bootDevice, type SimctlResult } from "../scripts/boot.ts";
+import { describe, expect, it, vi } from "vitest";
+import { bootDevice, type SimctlResult, type SimctlRun } from "../scripts/boot.ts";
 
 const UDID = "5D7C1B9A-3E2F-4A6B-8C0D-1E2F3A4B5C6D";
 
@@ -147,7 +147,10 @@ describe("bootDevice", () => {
       ok(),
     );
     expect(simctl.boot).toThrow(
-      new Error(`simctl boot ${UDID}: Unable to boot device because it cannot be located on disk.`),
+      new Error(
+        `simctl boot ${UDID}: Unable to boot device because it cannot be located on disk, ` +
+          `after ${LIGHT} found it shut down after its boot.`,
+      ),
     );
     expect(simctl.runs).toHaveLength(4);
   });
@@ -218,7 +221,10 @@ describe("bootDevice when the wait is stopped at its limit", () => {
       ok(),
     );
     expect(simctl.boot).toThrow(
-      new Error(`simctl shutdown ${UDID}: Invalid device or device pair.`),
+      new Error(
+        `simctl shutdown ${UDID}: Invalid device or device pair, ` +
+          `after ${stop(WAIT, 360, WAITING_LAST)}.`,
+      ),
     );
     expect(simctl.runs).toHaveLength(3);
   });
@@ -264,7 +270,21 @@ describe("bootDevice when the wait is stopped at its limit", () => {
     expect(simctl.boot).toThrow(new Error(`${NO_ANSWER}: ${stop(WAIT)}, then ${stop(WAIT)}.`));
   });
 
-  it("quotes nothing a stopped boot, shutdown or appearance command printed", () => {
+  it.each([
+    ["a boot", [stopped(ok(`${HOME} ${TOKEN}`))], `${NO_ANSWER}: ${stop(BOOT)}.`],
+    [
+      "a shutdown",
+      [ok(), stopped(ok()), stopped(ok(`${HOME} ${TOKEN}`))],
+      `${NO_ANSWER}: ${stop(WAIT)}, then ${stop(SHUTDOWN)}.`,
+    ],
+  ] as const)("quotes nothing a stopped %s printed", (_step, results, said) => {
+    const simctl = simulator(...results);
+    expect(simctl.boot).toThrow(new Error(said));
+    for (const secret of [HOME, HOME_DIR, TOKEN])
+      expect([...simctl.logged, said].join("\n")).not.toContain(secret);
+  });
+
+  it("quotes nothing a stopped appearance command printed", () => {
     const simctl = simulator(
       ok(),
       ok(ALREADY),
@@ -459,6 +479,39 @@ describe("bootDevice within its 30-minute budget", () => {
     );
     expect(simctl.runs.at(-1)).toEqual([UI[0], 60_000]);
     expect(simctl.runs).toHaveLength(6);
+  });
+
+  it("fails naming the budget when a step's own limit and the time left run out together", () => {
+    const simctl = simulator(
+      after(10, ok()),
+      after(5, ok(ALREADY)),
+      after(3, SHUT_DOWN),
+      after(4, ok()),
+      after(2, ok(ALREADY)),
+      stopped(ok()),
+      ok(),
+    );
+    // Exactly the 6 minutes the appearance command may take are left when it starts.
+    expect(simctl.boot).toThrow(
+      new Error(`${OUT_OF_TIME}: ${LIGHT} found it shut down after its boot, then ${stop(UI)}.`),
+    );
+    expect(simctl.runs).toEqual([BOOT, WAIT, UI, BOOT, WAIT, UI]);
+  });
+
+  it("measures the budget on a clock the system clock can't move", () => {
+    let elapsed = 0;
+    const monotonic = vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+    const system = vi.spyOn(Date, "now").mockReturnValue(0);
+    const run: SimctlRun = () => {
+      elapsed += 31 * 60_000;
+      return ok();
+    };
+    try {
+      expect(() => bootDevice(UDID, UI[0], run, () => {})).toThrow(OUT_OF_TIME);
+    } finally {
+      monotonic.mockRestore();
+      system.mockRestore();
+    }
   });
 
   it("fails naming the budget and every state when no time is left for the next step", () => {

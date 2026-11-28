@@ -188,11 +188,18 @@ export function bootDevice(
   command: string[],
   run: SimctlRun,
   log: (line: string) => void = console.log,
-  now: () => number = Date.now,
+  // Monotonic, so a change of the system clock can't move the budget, in whole milliseconds.
+  now: () => number = () => Math.floor(performance.now()),
 ): void {
   const deadline = now() + BUDGET_MS;
   const seen: string[] = [];
-  const failure = (what: string) => new Error(`${what}: ${seen.join(", then ")}.`);
+  /** Failures that already say what was seen. */
+  const said = new WeakSet<Error>();
+  const failure = (what: string) => {
+    const error = new Error(`${what}: ${seen.join(", then ")}.`);
+    said.add(error);
+    return error;
+  };
   const noAnswer = () => failure(`CoreSimulator did not answer for the Simulator device ${udid}`);
   const notBooted = () => failure(`The Simulator device ${udid} is not booted`);
   const outOfTime = () =>
@@ -217,7 +224,7 @@ export function bootDevice(
       `${simctl} stopped after ${Math.round(limitMs / 1000)} s with no answer` +
         printed(args, result.stdout),
     );
-    if (limitMs < limit(args)) throw outOfTime();
+    if (left <= limit(args)) throw outOfTime();
     return undefined;
   };
   let mayRunAgain = true;
@@ -232,7 +239,7 @@ export function bootDevice(
 
   // At most twice: the second time round is the one boot more.
   let rebooted = false;
-  for (;;) {
+  const bootAndRun = (): boolean => {
     boot(udid, step);
     if (!waitForBoot(udid, runStep, log)) {
       if (rebooted) throw noAnswer();
@@ -242,12 +249,12 @@ export function bootDevice(
           "shutting it down and booting it once more…",
       );
       shutDown(udid, step);
-      continue;
+      return false;
     }
     const result = step(command, true);
     if (!foundShutDown(result)) {
       output(command, result);
-      return;
+      return true;
     }
     seen.push(
       `simctl ${command.join(" ")} found it shut down after ` +
@@ -256,5 +263,16 @@ export function bootDevice(
     if (rebooted) throw notBooted();
     rebooted = true;
     log(`The device ${udid} is not booted (${seen.at(-1)}); booting it once more…`);
+    return false;
+  };
+  try {
+    while (!bootAndRun());
+  } catch (error) {
+    // A step that failed for another reason keeps what was seen before it, the reason a boot more
+    // was tried among it.
+    if (!(error instanceof Error) || said.has(error) || seen.length === 0) throw error;
+    throw new Error(`${error.message.replace(/\.$/, "")}, after ${seen.join(", then ")}.`, {
+      cause: error,
+    });
   }
 }
