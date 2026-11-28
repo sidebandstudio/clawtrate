@@ -19,8 +19,16 @@ import { dirname, sep } from "node:path";
 const O_SHLOCK = 0x10;
 const O_EXLOCK = 0x20;
 const FLOCK = "/usr/bin/flock";
-/** The keeper: holds what it was given while the group `$1` has a member, and sends nothing. */
-const KEEP = 'while kill -0 -- "-$1" 2>/dev/null; do sleep 0.1; done';
+/**
+ * The keeper: holds what it was given while the group `$1` has a member, and sends nothing.
+ * It lets go only on `kill`'s "no such process" (status 1); any other answer, a shell that
+ * can't take the call included, keeps it holding: one that can't ask fails closed. A group id
+ * that isn't a number is never asked about (bash answers a call it can't make with 1 too), and
+ * holds. No `--`: dash, `/bin/sh` on Debian and Ubuntu, refuses it.
+ */
+export const KEEPER_LOOP =
+  'case $1 in ""|*[!0-9]*) while :; do sleep 60; done ;; esac; ' +
+  'while :; do kill -0 "-$1" 2>/dev/null; case $? in 1) exit 0 ;; esac; sleep 0.1; done';
 const LOOKUP_MS = 5_000;
 
 /** `free`: nothing holds it. `held`: a keeper (a program of an attempt) or a clean-up does. `unknown`: it couldn't be tried. */
@@ -141,11 +149,11 @@ export function startKeeper(
   const options = { env: { PATH: "/usr/bin:/bin" }, detached: true } as const;
   const keeper =
     platform === "darwin" && fd !== null
-      ? spawn("/bin/sh", ["-c", KEEP, "clawtrate-keeper", String(pgid)], {
+      ? spawn("/bin/sh", ["-c", KEEPER_LOOP, "clawtrate-keeper", String(pgid)], {
           ...options,
           stdio: ["ignore", "ignore", "ignore", fd],
         })
-      : spawn(FLOCK, ["-s", file, "/bin/sh", "-c", KEEP, "clawtrate-keeper", String(pgid)], {
+      : spawn(FLOCK, ["-s", file, "/bin/sh", "-c", KEEPER_LOOP, "clawtrate-keeper", String(pgid)], {
           ...options,
           stdio: "ignore",
         });

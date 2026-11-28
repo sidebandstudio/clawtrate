@@ -3,6 +3,7 @@ import { closeSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  KEEPER_LOOP,
   mountIsLocal,
   openShared,
   startKeeper,
@@ -120,6 +121,31 @@ describe.skipIf(!lockable)("the attempt's lock (#1043)", () => {
     }
     expect(await testLock(file, platform)).toBe("free");
   }, 20_000);
+
+  const shells = ["/bin/sh", "/bin/dash", "/bin/bash"].filter((shell) => existsSync(shell));
+  for (const shell of shells)
+    it(`F-502: the keeper's loop, run by ${shell}, watches the group until it has ended, and holds when it can't ask`, async () => {
+      const exits = (child: ChildProcess) =>
+        new Promise<number | null>((done) => child.once("exit", (code) => done(code)));
+      const group = spawn("/bin/sleep", ["1"], { stdio: "ignore", detached: true });
+      const keeper = spawn(shell, ["-c", KEEPER_LOOP, "clawtrate-keeper", String(group.pid)], {
+        stdio: "ignore",
+      });
+      const kept = exits(keeper);
+      // Without the shell-safe call (dash refuses `kill -0 --`), it exits at once.
+      await pause(400);
+      expect(keeper.exitCode).toBeNull();
+      expect(await kept).toBe(0);
+      // A call it can't make: it keeps holding rather than letting go.
+      const blind = spawn(shell, ["-c", KEEPER_LOOP, "clawtrate-keeper", "not-a-number"], {
+        stdio: "ignore",
+      });
+      const ended = exits(blind);
+      await pause(400);
+      expect(blind.exitCode).toBeNull();
+      blind.kill("SIGKILL");
+      await ended;
+    }, 20_000);
 
   it("F-502: a lock on a mount that isn't local isn't trusted, by the mount that holds the folder", () => {
     const table = [
