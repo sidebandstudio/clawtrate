@@ -47,6 +47,18 @@ describe("reconnectedOnce", () => {
     ).toBe(true);
   });
 
+  it("fails four connects closed without hello, then one with hello still open: a retry storm", () => {
+    expect(
+      reconnectedOnce([
+        at(false, true),
+        at(false, true),
+        at(false, true),
+        at(false, true),
+        at(true, false),
+      ]),
+    ).toBe(false);
+  });
+
   it("fails two connects closed without hello, then one that got hello and closed: it dropped", () => {
     expect(reconnectedOnce([at(false, true), at(false, true), at(true, true)])).toBe(false);
   });

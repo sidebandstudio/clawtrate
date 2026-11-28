@@ -54,13 +54,14 @@ import type { Installer } from "../src/setup/install.ts";
 import { SetupController } from "../src/setup/controller.ts";
 import { localPortAllowed, provedRouteFor, type LocalConnect } from "../src/setup/local-connect.ts";
 import { OPENCLAW_PINS } from "../src/setup/openclaw-pins.ts";
-import { HeldToken } from "../src/setup/settings-reader.ts";
+import { HeldToken, PARSE_RETRIES } from "../src/setup/settings-reader.ts";
 import { productionWorld, SetupRefusedError } from "../src/setup/world.ts";
 import {
   FOLDER,
   freePort,
   openclawBin,
   standIn,
+  standInParseWorker,
   startGateway,
   type DevGateway,
 } from "./fixtures/local-gateway.ts";
@@ -485,6 +486,123 @@ describe.skipIf(!mac)(
         }
       },
     );
+
+    it.each(["slow-once", "never"] as const)(
+      "F-505: after the install, a settings read whose worker gives no answer is read again by itself before any card (worker: %s)",
+      async (mode) => {
+        const home = newHome();
+        const gateway = silentGateway();
+        const server = await bridged(gateway);
+        const local: LocalConnect = {
+          home,
+          helper: standInHelper(home),
+          platform,
+          sandboxed: true,
+          deadlineMs: 2_000,
+        };
+        const folder = ".openclaw-clawtrate";
+        const worker = standInParseWorker(mkdtempSync(join(scratch, "worker-")), mode);
+        const installer = () =>
+          ({
+            leftoverProgram: async () => null,
+            run: async () => {
+              settingsFile(home, folder, tokenSettings(server.port, "new-gateway-token"));
+              proofFile(home, folder, provedAnswer(home, folder, server.port, "2026.11.10"));
+              return { ok: true, port: server.port, env: {}, program: join(home, "stand-in") };
+            },
+          }) as unknown as Installer;
+        const { client, setup } = localApp(local, { installer, worker: worker.url });
+        // Every screen setup published, read for a "can't tell" card.
+        const published = vi.spyOn(client, "setSetup");
+        const cards = () =>
+          published.mock.calls
+            .map(([state]) => state?.look)
+            .filter((look) => look?.outcome === "cant-tell")
+            .map((look) => look?.reason);
+        try {
+          await client.start({ resume: false });
+          await setup.lookAtStart();
+          expect(setup.current.look?.outcome).toBe("not-found");
+          // Nothing was parsed before the install wrote its profile's settings.
+          expect(worker.starts()).toBe(0);
+          await setup.install();
+          if (mode === "slow-once") {
+            // Without the read again: the unfinished read's card, and no Connect.
+            await until(() => setup.current.phase === "done", 60_000);
+            expect(cards()).toEqual([]);
+            expect(gateway.connects).toHaveLength(1);
+          } else {
+            expect(setup.current).toMatchObject({
+              phase: "found",
+              look: { outcome: "cant-tell", reason: "settings-unfinished" },
+            });
+            expect(new Set(cards())).toEqual(new Set(["settings-unfinished"]));
+            expect(worker.starts()).toBe(PARSE_RETRIES + 1);
+            expect(gateway.connects).toHaveLength(0);
+          }
+        } finally {
+          published.mockRestore();
+          client.stop();
+          await server.close();
+        }
+      },
+    );
+
+    it("F-602: a Connect whose read of the settings gives no answer lands on the unfinished read's card, not a change", async () => {
+      const home = newHome();
+      const gateway = silentGateway();
+      const server = await bridged(gateway);
+      const local: LocalConnect = {
+        home,
+        helper: standInHelper(home),
+        platform,
+        sandboxed: true,
+        deadlineMs: 1_000,
+      };
+      settingsFile(home, ".openclaw", tokenSettings(server.port, "a-gateway-token"));
+      proofFile(home, ".openclaw", provedAnswer(home, ".openclaw", server.port));
+      // The look's parse answers; Connect's never does.
+      const worker = standInParseWorker(mkdtempSync(join(scratch, "worker-")), "answers-once");
+      const { client, setup } = localApp(local, { worker: worker.url });
+      try {
+        await client.start({ resume: false });
+        await setup.look();
+        expect(setup.current.look).toMatchObject({ outcome: "running", port: server.port });
+        await setup.connect();
+        // Without the rule: "This changed since you looked."
+        expect(setup.current).toMatchObject({
+          phase: "found",
+          failure: null,
+          look: { outcome: "cant-tell", reason: "settings-unfinished" },
+        });
+        expect(worker.starts()).toBe(1 + PARSE_RETRIES + 1);
+        expect(gateway.connects).toHaveLength(0);
+      } finally {
+        client.stop();
+        await server.close();
+      }
+    });
+
+    it("F-602: Back during a look's unanswered parse starts no further attempt", async () => {
+      const home = newHome();
+      settingsFile(home, ".openclaw", tokenSettings(await freePort(), "a-gateway-token"));
+      const worker = standInParseWorker(mkdtempSync(join(scratch, "worker-")), "never");
+      const { client, setup } = localApp(
+        { home, helper: standInHelper(home), platform, sandboxed: true, deadlineMs: 1_000 },
+        { worker: worker.url },
+      );
+      try {
+        const looking = setup.look();
+        await until(() => worker.starts() === 1, 10_000);
+        setup.cancel();
+        await looking;
+        // Past the time a second and a third attempt would have started.
+        await sleep(4_000);
+        expect(worker.starts()).toBe(1);
+      } finally {
+        client.stop();
+      }
+    });
 
     it("F-602: without secure storage, the same Connect asks for read only", async () => {
       const home = newHome();

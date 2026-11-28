@@ -61,6 +61,7 @@ import {
   containerHits,
   deadPort,
   describeConnections,
+  describeFrontRequests,
   devGateway,
   devices,
   displays,
@@ -82,6 +83,7 @@ import {
   operator,
   relay,
   pasteboard,
+  pictureFailure,
   protectedFront,
   protocolFiveGateway,
   Proxy,
@@ -198,6 +200,13 @@ async function creaturesAtFoot(screenId: string): Promise<boolean> {
 
 const hostOf = (url: string) => url.replace(/^ws:\/\//, "");
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * How long a scroll may take while the text is at its largest size. Each row is then several
+ * times taller, so reaching a row takes several times as many swipes, and on a hosted runner
+ * each look, swipe and settle takes about four times as long as locally (#541). Like the
+ * licenses step's five swipes, these scrolls get 180 s instead of `scrollTo`'s 30 s.
+ */
+const LARGEST_TEXT_SCROLL_MS = 180_000;
 
 function expectSwitcherCover({
   data,
@@ -1188,7 +1197,7 @@ describe("the iOS app", () => {
       await steps("largest-home", [
         waitFor({ id: "home" }),
         // At this size Otto's row may be below the fold.
-        scrollTo({ id: "bot-name-otto" }, "DOWN"),
+        scrollTo({ id: "bot-name-otto" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
       ]);
       // Wait for the rows to take the new size: Otto's time under its name.
       await until("the rows at the largest size", async () => {
@@ -1214,7 +1223,11 @@ describe("the iOS app", () => {
         tap({ id: "bot-otto" }),
         waitFor({ id: "bot-tasks-otto" }, 20_000),
         // At this size a task may be below the fold too.
-        scrollTo({ id: `task-title-${lit("agent:otto:disk-space")}` }, "DOWN"),
+        scrollTo(
+          { id: `task-title-${lit("agent:otto:disk-space")}` },
+          "DOWN",
+          LARGEST_TEXT_SCROLL_MS,
+        ),
       ]);
       const tasks = await layout();
       const titles = [...tasks.keys()].filter((id) => id.startsWith("task-title-"));
@@ -1491,10 +1504,12 @@ describe("the iOS app", () => {
     // pass between two of Maestro's looks, so they aren't asserted on their own. Reconnect opened
     // one socket that got the gateway's hello, and no other since, so nothing dropped and
     // reconnected. On a slow hosted runner the app can give up on several connects the gateway
-    // hasn't answered and open another each time (#611, #1032), so any number of such abandoned
-    // connects before it are allowed: none of them dropped, and the 180 s wait above bounds how
-    // many. Two that each got hello are a drop and a reconnect, and fail. The list is logged either
-    // way.
+    // hasn't answered and open another each time (#611, #1032), so up to three such abandoned
+    // connects before it are allowed: none of them dropped. #678's run had two. The 180 s wait
+    // above is Maestro's wait for the connected dot and only limits how long they can go on; the
+    // list is read after the wait of up to 120 s below for the strip to go. Neither bounds how many,
+    // so the rule caps them, and a fourth fails as a retry storm. Two that each got hello are a
+    // drop and a reconnect, and fail. The list is logged either way.
     await steps("reconnect-settles", [
       waitGone({ id: "status-strip" }, 120_000),
       see({ id: "connection-dot-connected" }),
@@ -1810,7 +1825,9 @@ describe("the iOS app", () => {
 
       textSize("accessibility-extra-extra-extra-large");
       // At the largest size each long text wraps: taller than two lines of its control.
-      await steps("long-tasks-largest", [scrollTo({ id: `task-title-${lit(DISK)}` }, "DOWN")]);
+      await steps("long-tasks-largest", [
+        scrollTo({ id: `task-title-${lit(DISK)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+      ]);
       await until("the task rows at the largest size", async () => {
         const at = await layout();
         const title = at.get(`task-title-${DISK}`)?.[0];
@@ -1818,7 +1835,9 @@ describe("the iOS app", () => {
         return title && time && time.y1 >= title.y2 - 1 ? true : null;
       });
       const title = await heightOf(`task-title-${DISK}`, LONG_TITLE);
-      await steps("long-control-title", [scrollTo({ id: `task-title-${lit(BACKUP)}` }, "DOWN")]);
+      await steps("long-control-title", [
+        scrollTo({ id: `task-title-${lit(BACKUP)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+      ]);
       expect(title).toBeGreaterThan(1.8 * (await heightOf(`task-title-${BACKUP}`, "Log")));
       await shoot("long-tasks-largest");
       await steps("long-home-largest", [
@@ -1826,7 +1845,7 @@ describe("the iOS app", () => {
         waitFor({ id: "home" }, 20_000),
         // The long pinned name can be taller than the screen: its short neighbour brings the
         // row of tiles into view, and the layout reads both.
-        scrollTo({ id: "pin-name-marlow" }, "UP"),
+        scrollTo({ id: "pin-name-marlow" }, "UP", LARGEST_TEXT_SCROLL_MS),
       ]);
       const pin = await heightOf("pin-name-pip", LONG_PIN);
       expect(pin).toBeGreaterThan(1.8 * (await heightOf("pin-name-marlow", "Mo")));
@@ -1836,13 +1855,15 @@ describe("the iOS app", () => {
           scrollUntilVisible: {
             element: { id: "bot-name-otto" },
             direction: "DOWN",
-            timeout: 30_000,
+            timeout: LARGEST_TEXT_SCROLL_MS,
             visibilityPercentage: 10,
           },
         },
       ]);
       const name = await heightOf("bot-name-otto", LONG_BOT);
-      await steps("long-control-row", [scrollTo({ id: `bot-name-${MAIN_BOT}` }, "DOWN")]);
+      await steps("long-control-row", [
+        scrollTo({ id: `bot-name-${MAIN_BOT}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+      ]);
       expect(name).toBeGreaterThan(1.8 * (await heightOf(`bot-name-${MAIN_BOT}`, "Jo")));
       await shoot("home-long-largest");
     } finally {
@@ -2119,11 +2140,27 @@ describe("the iOS app", () => {
         waitFor({ id: "pairing" }, 90_000),
       ]);
       devGateway("approve");
-      await steps("picture-far", [
-        ...openTask(lineFor("moved.png")),
-        waitFor({ id: "sent-picture", text: lit(alt) }, 60_000),
-        see({ id: "sent-picture", text: lineFor("moved.png") }),
-      ]);
+      const farSince = Date.now();
+      try {
+        await steps("picture-far", [
+          ...openTask(lineFor("moved.png")),
+          waitFor({ id: "sent-picture", text: lit(alt) }, 60_000),
+          see({ id: "sent-picture", text: lineFor("moved.png") }),
+        ]);
+      } catch (error) {
+        // What the front was asked and answered, and the app's reason, each read in a minute at
+        // most; Maestro's failure is the one that stands.
+        const bound = 60_000;
+        throw await pictureFailure(
+          error,
+          {
+            screen: () => screenText(bound),
+            front: () => describeFrontRequests(front!.requests),
+            log: () => appLog(Math.ceil((Date.now() - farSince) / 1000) + 30, bound),
+          },
+          bound,
+        );
+      }
       await shoot("sent-picture-protected");
       // The exact picture sent, drawn from the bytes the gateway gave.
       const at = await layout();
