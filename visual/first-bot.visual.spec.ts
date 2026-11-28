@@ -778,15 +778,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("F-504: a sign-in setup moved on from is let go, so Connect another account starts afresh", async ({
       page,
     }) => {
-      await openFixture(page, `${FIRST}&create=account-unusable`);
-      await signIn(page);
-      await restart(page, { ids: ["openai:unusable"], ended: "openai:unusable" });
-      const dialog = page.getByTestId("new-bot");
-      await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
-      await dialog.getByRole("button", { name: "Create bot" }).click();
+      // The sheet's own sign-in ends with a reconnect, and the read after it finds the account.
+      await openFixture(page, `${FIRST}&signin=reconnected&create=account-unusable`);
+      const dialog = await signIn(page);
+      const create = dialog.getByRole("button", { name: "Create bot" });
+      await expect(create).toBeEnabled();
+      await create.click();
       await expect(dialog.getByText("This account can’t run a model here.")).toBeVisible();
       await dialog.getByRole("button", { name: "Connect another account" }).click();
-      // The provider tiles, not the old sign-in choosing the same account again.
+      // The provider tiles at the first press, not the old sign-in choosing the same account again.
       await expect(dialog.getByRole("button", { name: /^OpenAI/ })).toBeVisible();
       await expect(dialog.getByRole("heading", { name: "Connect an account" })).toBeVisible();
     });
