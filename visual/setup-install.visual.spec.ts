@@ -135,6 +135,25 @@ test.describe("behaviour", () => {
     expect(await sent(page)).not.toContain("setupConnect");
   });
 
+  test("F-504 F-505: the install's account read carries the connection's target when it advanced during the install", async ({
+    page,
+  }) => {
+    await openFixture(page, "setup=install-ready", "dark");
+    await page.getByRole("button", { name: "Set up OpenClaw here" }).click();
+    // Another connection is asked for while the install runs: the host's target moves on.
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          clawtrateFixture: { send(command: { type: string }): Promise<unknown> };
+        }
+      ).clawtrateFixture.send({ type: "suspend" }),
+    );
+    await expect(page.getByTestId("setup")).toHaveCount(0);
+    await expect(
+      page.getByTestId("new-bot").getByRole("heading", { name: "Connect an account" }),
+    ).toBeVisible();
+  });
+
   test("F-504 F-505: once the install connects, Connect an account opens by itself on a gateway with no account", async ({
     page,
   }) => {

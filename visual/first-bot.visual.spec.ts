@@ -276,6 +276,28 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(dialog.getByRole("button", { name: "Create bot" })).toBeEnabled();
     });
 
+    test("F-504: a disconnect while the fixture's sign-in reconnects is not undone by it", async ({
+      page,
+    }) => {
+      await page.clock.install({ time: NOW });
+      await openFixture(page, `${FIRST}&signin=reconnected`);
+      const dialog = await signIn(page);
+      await page.clock.runFor(800);
+      await expect(dialog.getByText(/Waiting for your gateway to reconnect/)).toBeVisible();
+      await page.evaluate(() =>
+        (
+          window as unknown as {
+            clawtrateFixture: { send(command: BridgeCommand): Promise<unknown> };
+          }
+        ).clawtrateFixture.send({ type: "disconnect", gatewayUrl: "ws://127.0.0.1:18789" }),
+      );
+      await expect(page.getByTestId("bot-list")).toHaveCount(0);
+      // The reconnect's own delay passes: the disconnect stands.
+      await page.clock.runFor(1_500);
+      await expect(page.getByTestId("bot-list")).toHaveCount(0);
+      await expect(dialog).toHaveCount(0);
+    });
+
     test("F-504: reconnect reads an account saved elsewhere and advances without another press", async ({
       page,
     }) => {

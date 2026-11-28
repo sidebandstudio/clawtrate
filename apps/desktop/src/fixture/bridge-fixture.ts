@@ -1198,7 +1198,9 @@ export function createFixtureBridge(
           if (command.type !== "setupInstall") return loaded(at);
           // As a fresh install answers once its bots are read: only `main`, full control, and
           // no account saved yet (onboarding skipped sign-in), the accounts read on this hello.
+          // On the fixture's target as it is now, so the account read's stamp matches it.
           const installed = withConnection(scene("first-bot", at).initial, {
+            target,
             scopes: [...FULL_SCOPES],
             requestedScopes: [...FULL_SCOPES],
             canWrite: true,

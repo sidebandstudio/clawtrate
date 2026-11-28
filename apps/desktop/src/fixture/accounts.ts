@@ -1236,6 +1236,10 @@ export function accountCommand(
             set({ ...get(), connection: { ...connection, status: "reconnecting" } });
             signIn({ stage: "ended", step: null });
             later(1_000, () => {
+              // Only while this reconnect still owns the state: a disconnect or another
+              // connection since is left as it is.
+              const now = get().connection;
+              if (now.status !== "reconnecting" || now.target !== connection.target) return;
               const connectedAt = (connection.connectedAt ?? Date.now()) + 1;
               const state = get();
               set({
