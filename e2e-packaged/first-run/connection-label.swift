@@ -6,9 +6,11 @@ request.recognitionLevel = .accurate
 request.regionOfInterest = CGRect(x: 0, y: 0, width: 0.30, height: 0.16)
 let frame = URL(fileURLWithPath: CommandLine.arguments[1])
 try VNImageRequestHandler(url: frame, options: [:]).perform([request])
-let connected = request.results?.contains {
-    $0.topCandidates(1).first?.string
-        .split(whereSeparator: \.isNewline)
-        .contains(where: { $0.trimmingCharacters(in: .whitespaces).lowercased() == "connected" }) == true
-} ?? false
-print(connected ? "Connected" : "")
+let labels = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+    .flatMap { $0.split(whereSeparator: \.isNewline) }
+    .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+if labels.contains("connected") {
+    print("Connected")
+} else if labels.contains(where: { $0.hasPrefix("reconnecting") || $0.hasPrefix("restarting openclaw") }) {
+    print("Reconnecting")
+}

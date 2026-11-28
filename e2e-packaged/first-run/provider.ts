@@ -52,13 +52,14 @@ export async function scriptedProvider(
     const health = await fetch(`${base}/health`, { signal: AbortSignal.timeout(3000) });
     if (!health.ok) throw new Error("The scripted provider did not answer its health check.");
     note(`Started the scripted development provider on ${base}.`);
-    function applyConfig() {
+    function applyConfig(restartOnWrite: boolean) {
       const current = JSON.parse(readFileSync(configFile, "utf8"));
       if (current.gateway?.mode !== "local" || current.gateway?.bind !== "loopback") {
         throw new Error("The installed gateway is no longer configured for loopback.");
       }
       const next = {
         ...current,
+        ...(restartOnWrite ? { proxy: { proxyUrl: base } } : {}),
         update: { ...current.update, checkOnStart: false },
         models: {
           ...current.models,
