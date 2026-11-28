@@ -1,8 +1,19 @@
+- banner: Clawtrate
 - status
 - dialog "Settings":
+  - navigation "Settings":
+    - heading "Settings" [level=2]
+    - button "Gateway"
+    - button "Accounts"
+    - button "OpenClaw"
+    - button "Conversation"
+    - button "Usage"
+    - button "Machines"
+    - button "Check-ins"
+    - button "Updates"
+    - button "Advanced"
   - region "OpenClaw":
     - button "Close settings"
-    - button "Back to settings"
     - heading "OpenClaw" [level=3]
     - heading "For every bot" [level=4]
     - text: Default model
@@ -17,20 +28,17 @@
       - option "grok-build-0.1 · xAI · Personal"
       - option "gpt-5.5 · GitHub Copilot github-copilot:github"
       - option "claude-sonnet-5.5 · Anthropic · Lab key"
-    - text: If it can't answer
+    - text: If it can't answer Bots that use the default model try these in order using their own accounts.
     - list "If it can't answer":
       - listitem:
-        - text: gpt-5.5-mini, on OpenAI · Home
-        - button "Remove gpt-5.5-mini, on OpenAI · Home from the backups": Remove
+        - text: gpt-5.5-mini, OpenAI
+        - button "Remove gpt-5.5-mini, OpenAI from the backups": Remove
     - combobox "Add a backup model":
       - option "Add another" [selected]
-      - option "gpt-5.5 · OpenAI · Work"
-      - option "gpt-5.5-mini · OpenAI · Work"
-      - option "gpt-5.5 · OpenAI · Home"
-      - option "grok-4.7 · xAI · Personal"
-      - option "grok-build-0.1 · xAI · Personal"
-      - option "gpt-5.5 · GitHub Copilot github-copilot:github"
-      - option "claude-sonnet-5.5 · Anthropic · Lab key"
+      - option "grok-4.7 · xAI"
+      - option "grok-build-0.1 · xAI"
+      - option "claude-sonnet-5.5 · Anthropic"
+      - option "gpt-5.5 · GitHub Copilot"
     - text: Thinking
     - combobox "Thinking":
       - option "The model's own" [selected]
@@ -39,9 +47,9 @@
       - option "medium"
       - option "high"
     - status:
-      - text: OpenClaw applies changes like this when it restarts. Save now, and it uses this the next time it starts.
-      - button "Save"
+      - button "Save and restart"
       - button "Cancel"
+      - text: A restart interrupts running tasks.
     - heading "Each bot" [level=4]
     - list:
       - listitem: Juniper gpt-5.5, OpenAI
@@ -50,9 +58,46 @@
       - listitem: Pip gpt-5.5-mini, on OpenAI · Home
       - listitem: "Quartermaster of the Family Calendar and Errands The default: gpt-5.5, OpenAI"
   - status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, 1 task, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
 - region "Conversation":
-  - button "Back to bots"
-  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"
   - region "Transcript":
     - heading "Disk almost full on the media box" [level=1]
