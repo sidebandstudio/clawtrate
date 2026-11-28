@@ -758,6 +758,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const dialog = await signIn(page);
       const create = dialog.getByRole("button", { name: "Create bot" });
       await expect(create).toBeEnabled();
+      // As the gateway lists it now (kept for the read that has it again).
+      await listed(page, ["openai:second"]);
       // The gateway restarts, and its first read fails while it starts.
       await restart(page);
       await readAgain(page, [], true);
