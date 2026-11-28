@@ -18,6 +18,7 @@ import {
 import { randomBytes } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
@@ -344,11 +345,31 @@ export function startWebHost(options: WebHostOptions) {
   const publicOrigin = privateAccess?.publicOrigin ?? null;
   const attempts = createAttemptLimit();
   const secure = publicOrigin ? "; Secure" : "";
+  const boundPort = () => (server.address() as AddressInfo).port;
+  // Browsers scope a cookie by host name, not port, so two hosts on one loopback address would
+  // replace each other's; the private host's name carries its port.
+  const cookieName = () => (privateAccess ? `${ACCESS_COOKIE}_${boundPort()}` : ACCESS_COOKIE);
+  /**
+   * A private host answers only to its own names: a page that rebinds its own name to this
+   * address sends that name as `Host`, and the origin checks would take it as same-origin.
+   * `localhost` is resolved by the browser itself, so no page can rebind it.
+   */
+  const hostAllowed = (req: IncomingMessage): boolean => {
+    if (!privateAccess) return true;
+    const port = boundPort();
+    const own = options.host.includes(":") ? `[${options.host}]` : options.host;
+    const given = req.headers.host;
+    return (
+      given === `${own}:${port}` ||
+      given === `localhost:${port}` ||
+      (publicOrigin !== null && given === new URL(publicOrigin).host)
+    );
+  };
 
   /** Until when the request's cookie admits it, in milliseconds, or null when it admits nothing. */
   const admittedUntil = (req: IncomingMessage): number | null => {
     if (accessToken === null) return Infinity;
-    const fromCookie = readCookie(req, ACCESS_COOKIE);
+    const fromCookie = readCookie(req, cookieName());
     if (!fromCookie) return null;
     if (typeof accessToken !== "string") return verifySession(accessToken.secret, fromCookie);
     return safeEqual(fromCookie, accessToken) ? Infinity : null;
@@ -361,8 +382,9 @@ export function startWebHost(options: WebHostOptions) {
     const fromQuery = url.searchParams.get("token");
     return fromQuery !== null && safeEqual(fromQuery, accessToken);
   };
+  // The token in the URL is looked at first, so the startup link always redirects to the clean URL.
   const authorized = (req: IncomingMessage, url: URL): "ok" | "redirect" | "denied" =>
-    cookieValid(req) ? "ok" : tokenInUrl(url) ? "redirect" : "denied";
+    tokenInUrl(url) ? "redirect" : cookieValid(req) ? "ok" : "denied";
 
   const signIn = async (req: IncomingMessage, res: ServerResponse, secret: string) => {
     const answer = (status: number, problem: string, extra: Record<string, string> = {}) => {
@@ -408,7 +430,7 @@ export function startWebHost(options: WebHostOptions) {
     res.writeHead(303, {
       ...SECURITY_HEADERS,
       "cache-control": "no-store",
-      "set-cookie": `${ACCESS_COOKIE}=${signSession(secret)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MAX_AGE_S}${secure}`,
+      "set-cookie": `${cookieName()}=${signSession(secret)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MAX_AGE_S}${secure}`,
       location: "/",
     });
     res.end();
@@ -427,7 +449,7 @@ export function startWebHost(options: WebHostOptions) {
     res.writeHead(204, {
       ...SECURITY_HEADERS,
       "cache-control": "no-store",
-      "set-cookie": `${ACCESS_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`,
+      "set-cookie": `${cookieName()}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`,
     });
     res.end();
   };
@@ -456,6 +478,11 @@ export function startWebHost(options: WebHostOptions) {
 
   const server = createServer((req, res) => {
     void (async () => {
+      if (!hostAllowed(req)) {
+        res.writeHead(421, { ...SECURITY_HEADERS, connection: "close" }).end();
+        req.resume();
+        return;
+      }
       const url = new URL(req.url ?? "/", "http://placeholder");
       if (url.pathname === "/healthz") {
         res.writeHead(200, { ...SECURITY_HEADERS, "content-type": "text/plain" }).end("ok");
@@ -626,7 +653,7 @@ export function startWebHost(options: WebHostOptions) {
     let until: number | null = null;
     try {
       const url = new URL(req.url ?? "/", "http://placeholder");
-      if (url.pathname === "/bridge" && sameOrigin(req, publicOrigin))
+      if (url.pathname === "/bridge" && hostAllowed(req) && sameOrigin(req, publicOrigin))
         until = admittedUntil(req) ?? (tokenInUrl(url) ? Infinity : null);
     } catch {
       refuseUpgrade(socket, "400 Bad Request");

@@ -4,9 +4,11 @@
 import {
   ACCESS_REFUSED_CLOSE_CODE,
   AttachmentStore,
+  createRemoteBridge,
   createStore,
   initialState,
   type ClawtrateClient,
+  type WebSocketLike,
 } from "@clawtrate/core";
 import { chmodSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
@@ -36,7 +38,7 @@ afterEach(async () => {
 
 async function start(
   dataDir: string,
-  options: { publicOrigin?: string | null; rotate?: boolean; token?: string } = {},
+  options: { publicOrigin?: string | null; rotate?: boolean; token?: string; port?: number } = {},
 ) {
   const staticDir = tempDir("clawtrate-static-");
   writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>Clawtrate app</title>");
@@ -57,12 +59,13 @@ async function start(
     runtime,
     staticDir,
     host: "127.0.0.1",
-    port: 0,
+    port: options.port ?? 0,
     accessToken: options.token ?? { secret, publicOrigin: options.publicOrigin ?? null },
   });
   hosts.push(host);
   await new Promise((resolve) => host.server.once("listening", resolve));
-  return { secret, base: `http://127.0.0.1:${(host.server.address() as AddressInfo).port}` };
+  const port = (host.server.address() as AddressInfo).port;
+  return { secret, port, base: `http://127.0.0.1:${port}`, cookieName: `${ACCESS_COOKIE}_${port}` };
 }
 
 function post(
@@ -132,7 +135,8 @@ describe("private web host", () => {
 
     const again = loadAccessSecret(dataDir);
     expect(again).toEqual({ secret: first.secret, created: false });
-    const second = await start(dataDir);
+    // The same port, as a bookmark names it: the cookie's name carries the port.
+    const second = await start(dataDir, { port: first.port });
     const bookmark = await page(second.base, pair(signedIn.cookie));
     expect(bookmark.status).toBe(200);
     expect(await bookmark.text()).toContain("Clawtrate app");
@@ -170,7 +174,7 @@ describe("private web host", () => {
   });
 
   it("serves a sign-in form at the bare URL and signs in with the secret, never putting it in the cookie", async () => {
-    const { base, secret } = await start(tempDir("clawtrate-private-"));
+    const { base, secret, cookieName } = await start(tempDir("clawtrate-private-"));
     const signInPage = await page(base);
     expect(signInPage.status).toBe(401);
     expect(signInPage.headers.get("cache-control")).toBe("no-store");
@@ -181,7 +185,7 @@ describe("private web host", () => {
 
     const ok = await signIn(base, `  ${secret}\n`);
     expect(ok.status).toBe(303);
-    expect(ok.cookie).toMatch(new RegExp(`^${ACCESS_COOKIE}=`));
+    expect(ok.cookie).toMatch(new RegExp(`^${cookieName}=`));
     expect(ok.cookie).toMatch(/HttpOnly/);
     expect(ok.cookie).toMatch(/SameSite=Strict/);
     expect(ok.cookie).toMatch(/Path=\//);
@@ -190,7 +194,7 @@ describe("private web host", () => {
     expect(ok.cookie).not.toContain(secret);
     expect((await page(base, pair(ok.cookie))).status).toBe(200);
 
-    expect((await page(base, `${ACCESS_COOKIE}=${secret}`)).status).toBe(401);
+    expect((await page(base, `${cookieName}=${secret}`)).status).toBe(401);
     const forged = pair(ok.cookie).replace(/=\d+\./, "=9999999999.");
     expect((await page(base, forged)).status).toBe(401);
   });
@@ -216,7 +220,7 @@ describe("private web host", () => {
   });
 
   it("signs one browser out and leaves the others signed in", async () => {
-    const { base, secret } = await start(tempDir("clawtrate-private-"));
+    const { base, secret, cookieName } = await start(tempDir("clawtrate-private-"));
     const one = pair((await signIn(base, secret)).cookie);
     const other = pair((await signIn(base, secret)).cookie);
     expect(
@@ -224,7 +228,7 @@ describe("private web host", () => {
     ).toBe(403);
     const out = await post(`${base}/logout`, { cookie: one, origin: base });
     expect(out.status).toBe(204);
-    expect(out.cookie).toMatch(new RegExp(`^${ACCESS_COOKIE}=;`));
+    expect(out.cookie).toMatch(new RegExp(`^${cookieName}=;`));
     expect(out.cookie).toMatch(/Max-Age=0/);
     expect((await page(base, pair(out.cookie))).status).toBe(401);
     expect((await page(base, other)).status).toBe(200);
@@ -235,7 +239,7 @@ describe("private web host", () => {
     const before = await start(dataDir);
     const cookie = pair((await signIn(before.base, before.secret)).cookie);
     await hosts.pop()!.close();
-    const after = await start(dataDir, { rotate: true });
+    const after = await start(dataDir, { rotate: true, port: before.port });
     expect(after.secret).not.toBe(before.secret);
     expect((await page(after.base, cookie)).status).toBe(401);
     expect(await openBridge(after.base, { cookie, origin: after.base })).toBe(401);
@@ -244,9 +248,9 @@ describe("private web host", () => {
   });
 
   it("closes a bridge socket when its session expires, and admits it no more", async () => {
-    const { base, secret } = await start(tempDir("clawtrate-private-"));
+    const { base, secret, cookieName } = await start(tempDir("clawtrate-private-"));
     // Signed almost a whole session ago, so it has about a second left.
-    const cookie = `${ACCESS_COOKIE}=${signSession(secret, Date.now() - SESSION_MAX_AGE_S * 1000 + 1500)}`;
+    const cookie = `${cookieName}=${signSession(secret, Date.now() - SESSION_MAX_AGE_S * 1000 + 1500)}`;
     const socket = new WebSocket(`${base.replace("http", "ws")}/bridge`, {
       headers: { cookie, origin: base },
     });
@@ -257,10 +261,10 @@ describe("private web host", () => {
   });
 
   it("a session that expires while its bridge is admitted gets a closing socket, never an open-ended one", async () => {
-    const { base, secret } = await start(tempDir("clawtrate-private-"));
+    const { base, secret, cookieName } = await start(tempDir("clawtrate-private-"));
     const real = Date.now();
     // Two seconds left at the first look; every look after it, ten seconds later.
-    const cookie = `${ACCESS_COOKIE}=${signSession(secret, real - SESSION_MAX_AGE_S * 1000 + 2000)}`;
+    const cookie = `${cookieName}=${signSession(secret, real - SESSION_MAX_AGE_S * 1000 + 2000)}`;
     let looks = 0;
     const clock = vi
       .spyOn(Date, "now")
@@ -295,6 +299,12 @@ describe("private web host", () => {
       "hello",
     );
     expect(upload.status).toBe(200);
+    const signedOut = await post(
+      `${base}/attachments?name=a.txt&type=text%2Fplain`,
+      { origin: PUBLIC },
+      "hello",
+    );
+    expect(signedOut.status).toBe(401);
     const elsewhere = await post(
       `${base}/attachments?name=a.txt&type=text%2Fplain`,
       { cookie, origin: "https://other.example" },
@@ -303,6 +313,79 @@ describe("private web host", () => {
     expect(elsewhere.status).toBe(401);
     expect(await openBridge(base, { cookie, origin: PUBLIC })).toBe("open");
     expect(await openBridge(base, { cookie, origin: "https://other.example" })).toBe(401);
+  });
+
+  it("answers only to its own names, so a page that rebinds its name here cannot spend the sign-ins", async () => {
+    const { base, secret, port } = await start(tempDir("clawtrate-private-"), {
+      publicOrigin: PUBLIC,
+    });
+    const rebound = `rebound.example:${port}`;
+    for (let i = 0; i <= MAX_AUTH_ATTEMPTS; i += 1) {
+      const refused = await post(
+        `${base}/auth`,
+        { ...form, host: rebound, origin: `http://${rebound}` },
+        "secret=wrong",
+      );
+      expect(refused.status).toBe(421);
+    }
+    expect(
+      await openBridge(base, { host: rebound, origin: `http://${rebound}`, cookie: "x=y" }),
+    ).toBe(401);
+    const local = `localhost:${port}`;
+    expect((await signIn(base, secret)).status).toBe(303);
+    expect(
+      (await post(`${base}/auth`, { ...form, host: local, origin: `http://${local}` }, "secret=x"))
+        .status,
+    ).toBe(401);
+    expect(
+      (
+        await post(
+          `${base}/auth`,
+          { ...form, host: "clawtrate.example", origin: PUBLIC },
+          "secret=x",
+        )
+      ).status,
+    ).toBe(401);
+  });
+
+  it("keeps its sign-in when another host on the same address sets its own cookie", async () => {
+    const own = await start(tempDir("clawtrate-private-"));
+    const disposable = await start(tempDir("clawtrate-token-"), { token: "a-token" });
+    // A browser keeps one cookie per name for 127.0.0.1, whatever the port.
+    const jar = new Map<string, string>();
+    const keep = (setCookie: string) => {
+      const [name, value] = pair(setCookie).split("=") as [string, string];
+      jar.set(name, value);
+    };
+    keep((await signIn(own.base, own.secret)).cookie);
+    const link = await fetch(`${disposable.base}/?token=a-token`, { redirect: "manual" });
+    keep(link.headers.get("set-cookie")!);
+    const cookies = [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
+    expect((await page(own.base, cookies)).status).toBe(200);
+    expect((await page(disposable.base, cookies)).status).toBe(200);
+  });
+
+  it("tells the page its session ended when the host closes an admitted bridge with 4401", async () => {
+    const { base, secret, cookieName } = await start(tempDir("clawtrate-private-"));
+    const cookie = `${cookieName}=${signSession(secret, Date.now() - SESSION_MAX_AGE_S * 1000 + 1500)}`;
+    let opened = 0;
+    let ended!: () => void;
+    const sessionEnded = new Promise<void>((resolve) => (ended = resolve));
+    await createRemoteBridge({
+      open: () => {
+        opened += 1;
+        return new WebSocket(`${base.replace("http", "ws")}/bridge`, {
+          headers: { cookie, origin: base },
+        }) as unknown as WebSocketLike;
+      },
+      attach: async () => {
+        throw new Error("unused");
+      },
+      accessEnded: ended,
+    });
+    await sessionEnded;
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(opened).toBe(1);
   });
 });
 
@@ -331,6 +414,13 @@ describe("web host listen choice", () => {
     expect(link.headers.get("set-cookie")).toBe(
       `${ACCESS_COOKIE}=a-token; HttpOnly; SameSite=Strict; Path=/`,
     );
+    // A browser that already holds the cookie still has the token taken out of its address bar.
+    const reopened = await fetch(`${base}/?token=a-token`, {
+      redirect: "manual",
+      headers: { cookie: `${ACCESS_COOKIE}=a-token` },
+    });
+    expect(reopened.status).toBe(302);
+    expect(reopened.headers.get("location")).toBe("/");
   });
 
   it("listens on loopback in private mode and refuses any other plain-HTTP bind", () => {
