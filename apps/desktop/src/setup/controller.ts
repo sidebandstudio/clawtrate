@@ -1140,6 +1140,9 @@ export class SetupController implements SetupHost {
     let token: HeldToken | null = null;
     try {
       const read = await readToken(scoped, scoped.worker, found, () => !current());
+      // A token read is the clean-up's from here, so one that returns after Connect moved on
+      // is dropped too.
+      if (read !== "unfinished") token = read;
       if (!current()) return;
       // The settings' parse gave no answer, after its retries: nothing was seen to change, so
       // the card is the look's unfinished read, with Look again first.
@@ -1153,7 +1156,6 @@ export class SetupController implements SetupHost {
         });
         return;
       }
-      token = read;
       if (!token) return this.fail({ kind: "changed" });
       // The earlier gateway isn't let go: the client replaces it only once this device is
       // paired here, and selects it again if this attempt fails or is let go.
