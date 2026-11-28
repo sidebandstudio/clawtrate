@@ -1023,8 +1023,11 @@ describe.skipIf(!posix)(
       ]);
     }, 30_000);
 
-    /** `terminate` that waits `ms` first (or forever, with null), noting when each worker has exited. */
-    function slowExit(ms: number | null) {
+    /**
+     * `terminate` that waits `ms` first (or forever, with null), noting when each worker has
+     * exited. `exiting` is called just before a worker is really ended, while it is still there.
+     */
+    function slowExit(ms: number | null, exiting: () => void = () => {}) {
       const terminate = Worker.prototype.terminate;
       const ended: Worker[] = [];
       const exits: number[] = [];
@@ -1034,6 +1037,7 @@ describe.skipIf(!posix)(
         ended.push(this);
         if (ms === null) return new Promise<number>(() => {});
         await new Promise((done) => setTimeout(done, ms));
+        exiting();
         const code = await terminate.call(this);
         exits.push(Date.now());
         return code;
@@ -1064,12 +1068,10 @@ describe.skipIf(!posix)(
     it("F-602: a later read waits for a worker that answered and is still exiting, then reads (r4727672987)", async () => {
       const { path } = home();
       const worker = standInParseWorker(path, "lingers");
-      const exit = slowExit(1_000);
-      // How many workers had started when the first one exited.
-      let startsAtFirstExit = -1;
-      void vi
-        .waitFor(() => expect(exit.exits.length).toBeGreaterThan(0), { timeout: 10_000 })
-        .then(() => (startsAtFirstExit = worker.starts()));
+      // How many workers had started just before the first one exited: until it has, the
+      // reader starts no other.
+      const startsAtExit: number[] = [];
+      const exit = slowExit(1_000, () => startsAtExit.push(worker.starts()));
       try {
         const [first] = await readWith(path, worker.url, { deadlineMs: 10_000 });
         expect(first!.outcome).toMatchObject({ kind: "found" });
@@ -1078,7 +1080,7 @@ describe.skipIf(!posix)(
         expect(second!.outcome).toMatchObject({ kind: "found" });
         expect(worker.starts()).toBe(2);
         // Without the fix: the second worker starts while the first is still exiting.
-        expect(startsAtFirstExit).toBe(1);
+        expect(startsAtExit[0]).toBe(1);
       } finally {
         await exit.restore();
       }
