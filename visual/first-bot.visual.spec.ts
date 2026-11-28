@@ -808,15 +808,21 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("F-504: the account a sign-in confirmed across a reconnect is used over the one chosen before", async ({
       page,
     }) => {
+      await page.clock.install({ time: NOW });
       await openFixture(page, `${FIRST}&signin=connected&create=account-unusable`);
       const dialog = await signIn(page);
       await dialog.getByRole("button", { name: "Create bot" }).click();
       await expect(dialog.getByText("This account can’t run a model here.")).toBeVisible();
+      // The fixture would finish the next sign-in by itself; its clock stops, so the reconnect
+      // ends it instead.
+      await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
       await dialog.getByRole("button", { name: "Connect another account" }).click();
       await dialog.getByRole("button", { name: /^OpenAI/ }).click();
       await dialog.getByRole("button", { name: "Use a device code", exact: false }).click();
+      await page.clock.runFor(300);
       await expect(dialog.locator(".b-code code")).toBeVisible();
       await restart(page, { ids: ["openai:second", "openai:third"], ended: "openai:third" });
+      await page.clock.resume();
       await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
       await expect(dialog.getByText("Uses OpenAI · third.")).toBeVisible();
       await dialog.getByRole("button", { name: "Create bot" }).click();
