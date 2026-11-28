@@ -185,6 +185,17 @@ describe("a run a signal ended", () => {
     expect(simctl.pauses).toEqual([]);
   });
 
+  it("counts a run with no exit status as no exit, even from a runner that reports no signal", () => {
+    const simctl = standIn(
+      { status: null, stdout: "", stderr: TIMED_OUT },
+      answer("https://example.com/report"),
+    );
+    expect(() => simctlRead(["pbpaste", "booted"], simctl.run, simctl.pause)).toThrow(
+      new Error(`simctl pbpaste booted: ${TIMED_OUT}`),
+    );
+    expect(simctl.runs).toHaveLength(1);
+  });
+
   it("is never taken by quit for an app with nothing to close", () => {
     vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
     vi.stubEnv("CLAWTRATE_IOS_BUNDLE", "com.example.app");
