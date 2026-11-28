@@ -54,6 +54,15 @@ export type BotsContext = {
 
 /** What the plugin answers a refused call with (plugins/clawtrate-bots, lib/holds.js). */
 const NOT_DONE = "Not done:";
+/**
+ * How long a check waits after `cron.update` for the plugin's copy of the routine
+ * to take the change. The gateway runs the plugins' `cron_changed` hook detached
+ * from the update that caused it (2026.10.6 dist/server-cron-CyxgB4A1.mjs:3117-3125
+ * and 3498, `runCronChangedHook`), and no answer shows the plugin's copy, so there
+ * is nothing to wait on. The plugin's handler does no I/O for an update, so once
+ * scheduled it takes milliseconds; three seconds covers its scheduling on a busy machine.
+ */
+const PLUGIN_COPY_SETTLE_MS = 3_000;
 
 type World = { stamp: string; counter: number; jobs: Set<string> };
 
@@ -941,6 +950,9 @@ export const BOTS_CHECKS: BotsCheck[] = [
         const on = (await kept(ctx))[0];
         expect(on && on.enabled !== false, `the owner's routine: ${show(await kept(ctx))}`);
         await admin.request("cron.update", { id: on!.id, patch: { enabled: false } });
+        // A copy that still reads on would let the run through, and a retry can't
+        // undo a run: wait for the plugin to take the change first.
+        await sleep(PLUGIN_COPY_SETTLE_MS);
         const refused = await runNow(String(on!.id), ownerKey);
         expect(refused?.text.includes(NOT_DONE), `run after it was turned off: ${show(refused)}`);
         expect(

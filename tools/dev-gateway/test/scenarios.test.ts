@@ -123,6 +123,25 @@ describe("scenario selection", () => {
     ]);
   });
 
+  it.each([
+    ["#run-routine-id first #run-routine-id second", { jobId: "first" }, { jobId: "second" }],
+    ["#end-routine j1 #end-routine j2", { jobId: "j1" }, { jobId: "j2" }],
+    ["#end-routine-mixed j1 #end-routine-mixed j2", { job_id: "j1" }, { job_id: "j2" }],
+    [
+      "#notes-set first notes #notes-set second notes",
+      { action: "scratch_set", content: "first notes" },
+      { action: "scratch_set", content: "second notes" },
+    ],
+  ])("reads each occurrence's own argument: %s", (prompt, first, second) => {
+    const routineCtx = { ...ctx(), prompt, sessionKey: "agent:pip:cron:j0:run:r1" };
+    const calls = scenarioRounds(selectScenarios(prompt))
+      .flatMap((round) => resolveRound(round, routineCtx, "x"))
+      .filter((step) => step.kind === "tool" && step.name === "automations")
+      .map((step) => (step as { arguments: Record<string, unknown> }).arguments)
+      .filter((args) => args.action !== "scratch_get");
+    expect(calls).toMatchObject([first, second]);
+  });
+
   it("ends the path #edit-path names before the next directive on its line", () => {
     const readOf = (prompt: string) =>
       resolveRound(scenarioRounds(selectScenarios(prompt))[0]!, { ...ctx(), prompt }, "x");

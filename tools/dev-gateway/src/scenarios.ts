@@ -354,15 +354,18 @@ export const KEPT_ROUTINE = { name: "Morning reminder", message: "Remind me to s
 export const INSTRUCTION_LINE = "Always answer in one short paragraph.";
 
 /**
- * The path an `#edit-path` names, from the message after that occurrence: the
- * rest of its line, spaces kept, up to the next directive, where
- * selectScenarios finds one (a known name after a space).
+ * The text a directive takes, from the message after that occurrence: the rest
+ * of its line, spaces kept, up to the next directive, where selectScenarios
+ * finds one (a known name after a space). `#edit-path`'s path, `#notes-set`'s notes.
  */
-const editPath = (after: string) => {
+const lineArg = (after: string) => {
   const rest = after.match(/^[ \t]+([^\r\n]+)/)?.[1] ?? "";
   const next = [...rest.matchAll(/(?:^|\s)#([a-z][a-z-]*)/g)].find((m) => BY_NAME.has(m[1]!));
   return (next ? rest.slice(0, next.index) : rest).trim() || null;
 };
+
+/** The id a directive takes, from the message after that occurrence: its next word. */
+const idArg = (after: string) => /^[ \t]+([\w-]+)/.exec(after)?.[1] ?? null;
 
 /** What `#hand-off-snake` starts under the partner. */
 export const HAND_OFF_SNAKE = {
@@ -976,13 +979,13 @@ export const SCENARIOS: Scenario[] = [
     phrase: "run that routine now",
     summary:
       "Runs the routine whose id follows the directive (`#run-routine-id <id>`) now, with `run` and `runMode: force`, reading nothing first.",
-    steps: () => [
+    steps: (_arg, after = "") => [
       {
         kind: "tool-from",
-        build: (ctx) =>
+        build: () =>
           tool("automations", {
             action: "run",
-            jobId: /#run-routine-id[ \t]+([\w-]+)/.exec(ctx.prompt ?? "")?.[1] ?? "none",
+            jobId: idArg(after) ?? "none",
             runMode: "force",
           }),
       },
@@ -994,14 +997,14 @@ export const SCENARIOS: Scenario[] = [
     phrase: "keep this in your notes",
     summary:
       "In a routine's own run on 2026.11.10: reads its notes (`automations` `scratch_get`), then replaces them with the text after the directive (`scratch_set` with the revision it read).",
-    steps: () => [
+    steps: (_arg, after = "") => [
       tool("automations", { action: "scratch_get" }),
       {
         kind: "tool-from",
         build: (ctx) =>
           tool("automations", {
             action: "scratch_set",
-            content: /#notes-set[ \t]+(.+)$/m.exec(ctx.prompt ?? "")?.[1]?.trim() ?? "notes",
+            content: lineArg(after) ?? "notes",
             expectedRevision: Number(lastResult(ctx, "automations")?.currentRevision ?? 0),
           }),
       },
@@ -1044,11 +1047,11 @@ export const SCENARIOS: Scenario[] = [
     phrase: "end this routine and another",
     summary:
       "In a routine's own run: a remove naming another routine with `job_id` (the id after the directive) and its own with `id`.",
-    steps: () => [
+    steps: (_arg, after = "") => [
       {
         kind: "tool-from",
         build: (ctx) => {
-          const other = /#end-routine-mixed[ \t]+([\w-]+)/.exec(ctx.prompt ?? "")?.[1] ?? "none";
+          const other = idArg(after) ?? "none";
           const own = /^agent:[^:]+:cron:([^:]+)/.exec(ctx.sessionKey ?? "")?.[1] ?? "none";
           return tool("automations", { action: "remove", job_id: other, id: own });
         },
@@ -1116,14 +1119,14 @@ export const SCENARIOS: Scenario[] = [
       {
         kind: "tool-from",
         build: () => {
-          const path = editPath(after);
+          const path = lineArg(after);
           return path ? tool("read", { path }) : say("I need a file path.");
         },
       },
       {
         kind: "tool-from",
         build: (ctx) => {
-          const path = editPath(after);
+          const path = lineArg(after);
           if (!path) return say("I need a file path.");
           const read = [...ctx.results].reverse().find((r) => r.name === "read")?.text ?? "";
           const first = read.split("\n").find((line) => line.trim().length > 0);
@@ -1145,13 +1148,13 @@ export const SCENARIOS: Scenario[] = [
     phrase: "end this routine",
     summary:
       "In a routine's own run: removes that routine, by the id its session's key names, as a one-off routine does when its work is done; `#end-routine <id>` names another routine instead.",
-    steps: () => [
+    steps: (_arg, after = "") => [
       {
         kind: "tool-from",
         build: (ctx) => {
           // A routine's own run is in the session `agent:<bot>:cron:<id>:run:<run>`; an id
           // after the directive names another routine instead.
-          const named = /#end-routine[ \t]+([\w-]+)/.exec(ctx.prompt ?? "")?.[1];
+          const named = idArg(after);
           const id = named ?? /^agent:[^:]+:cron:([^:]+)/.exec(ctx.sessionKey ?? "")?.[1];
           return id
             ? tool("automations", { action: "remove", jobId: id })
