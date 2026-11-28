@@ -1865,8 +1865,10 @@ html:not(.js) .dl-cmd {
   opacity: 1;
   transform: none;
 }
-/* Anything that takes focus shows at once, risen or not. */
-.dl-lantern-zone:focus-within {
+/* Anything that takes focus shows at once, risen or not. The Lantern's rise is over once it
+   has ended or taken focus (download.js marks it), so it never plays a second time. */
+.dl-lantern-zone:focus-within,
+.dl-lantern-zone.dl-surfaced {
   animation: none;
 }
 .dl-entrances .dl-rise:focus-within {

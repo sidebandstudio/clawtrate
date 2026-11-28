@@ -11,6 +11,17 @@
     if (lantern && !lantern.disabled) lantern.click();
   };
 
+  // The Lantern's rise plays once. When it ends, or when focus first comes to the Lantern, it is
+  // over for good, so moving focus on never plays it again.
+  const zone = document.querySelector(".dl-lantern-zone");
+  if (zone) {
+    const surfaced = () => zone.classList.add("dl-surfaced");
+    zone.addEventListener("animationend", (event) => {
+      if (event.target === zone) surfaced();
+    });
+    zone.addEventListener("focusin", surfaced);
+  }
+
   // Which build leads: only when the browser itself reports this Mac's chip. Safari and Firefox
   // never do, so there both stay even, with the line that says how to find out. An answer that
   // comes after someone has started on the buttons changes nothing: a control in use never moves.
@@ -129,6 +140,7 @@
     let pending = false;
     let time = 0;
     let dwell = 0;
+    let inView = false;
     let video = null;
     const want = () => (choice ? choice === "play" : watch && !still.matches && !refused);
     const render = () => {
@@ -205,8 +217,9 @@
         if (video.paused && !pending) start();
       } else if (video) {
         if (!video.paused) video.pause();
-        // Keep the frame the visitor paused on while it is near; otherwise back to the poster.
-        if (!load && !(near && show && choice === "pause")) release();
+        // Keep the frame the visitor paused on while it is near and motion is allowed;
+        // otherwise back to the poster.
+        if (!load && !(near && show && choice === "pause" && !still.matches)) release();
       }
       render();
     };
@@ -223,7 +236,20 @@
       if (still.matches && choice === "play") choice = null;
       sync();
     });
-    document.addEventListener("visibilitychange", sync);
+    // On screen enough to play: a moment in view with the page showing. Time while the page is
+    // hidden does not count, so the wait starts over when it shows again.
+    const arm = () => {
+      clearTimeout(dwell);
+      if (inView && !seen && !document.hidden)
+        dwell = setTimeout(() => {
+          seen = true;
+          sync();
+        }, 220);
+    };
+    document.addEventListener("visibilitychange", () => {
+      arm();
+      sync();
+    });
     // Near enough to load is a margin around the window; on screen enough to play is a third of
     // the clip in view for a moment, so a clip passed over by a quick scroll does not start.
     if (watch) {
@@ -237,14 +263,9 @@
       new IntersectionObserver(
         (entries) => {
           const entry = entries[entries.length - 1];
-          const now = entry.isIntersecting && entry.intersectionRatio >= 0.33;
-          clearTimeout(dwell);
-          if (now && !seen)
-            dwell = setTimeout(() => {
-              seen = true;
-              sync();
-            }, 220);
-          else if (!now) {
+          inView = entry.isIntersecting && entry.intersectionRatio >= 0.33;
+          arm();
+          if (!inView) {
             seen = false;
             sync();
           }
