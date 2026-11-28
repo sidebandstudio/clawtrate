@@ -32,12 +32,13 @@ export type SimctlRun = (args: string[], limitMs: number) => SimctlResult;
  * How long one step may take. In 79 iPhone jobs on main's check.ts `simctl boot` took up to
  * 7 min 30 s and the wait after it 0 to 4 s; 40 jobs on 28 November agree, with boots up to
  * 4 min 43 s and waits up to 6 s. So a boot gets 10 minutes. In this pull request's runs the
- * device's data migration sometimes went on past the boot, and the wait took 62 s in one job and
- * between 1 min 15 s and 3 min 15 s in another. A wait that runs longer means a boot that stuck,
- * as one did for over 6 minutes in run 46157878102, so the wait gets 4 minutes and then spends the
- * one boot more. The appearance and install commands after the wait took 48 s to 4 min 47 s
- * together (19 jobs), and a shutdown and the delete after it at most 3 min 37 s in run
- * 46153027597, so the appearance command and a shutdown get 6.
+ * device's data migration sometimes went on past the boot, and the wait took 62 s in one job,
+ * between 1 min 15 s and 3 min 15 s in another, and 81 s to 2 min 56 s in the four jobs of run
+ * 46161865658, whose boots took 4 to 22 s. A wait that runs longer means a boot that stuck, as one
+ * did for over 6 minutes in run 46157878102, so the wait gets 4 minutes and then spends the one
+ * boot more. The appearance command took 76 s to 3 min 33 s in run 46161865658; on main it and
+ * the install after it took 48 s to 4 min 47 s together (19 jobs). A shutdown and the delete after
+ * it took at most 3 min 37 s in run 46153027597. So the appearance command and a shutdown get 6.
  */
 function limit(args: string[]): number {
   switch (args[0]) {
@@ -51,14 +52,18 @@ function limit(args: string[]): number {
 }
 
 /**
- * How long the whole boot may take, from its first step to the command's last run. A job that
- * recovers must still end within the iPhone job's 150-minute limit, and main's job 4 took 107 and
- * 116 minutes on two recent runs. The longest recovery on the figures above boots for 7 min 30 s,
- * waits 4 minutes until the wait is stopped, shuts down for 3 min 37 s, boots and waits for
- * 7 min 34 s, and runs the appearance and install commands for 4 min 47 s: 27 min 28 s. Thirty
- * leaves 2 and a half to spare.
+ * How long the whole boot may take, from its first step to the command's last run. The install
+ * runs after it, outside it. A job that recovers must still end within the iPhone job's 150-minute
+ * limit, and job 4 took 107 to 116 minutes on recent runs. The boot and the wait together took at
+ * most 7 min 34 s on main and 3 minutes in run 46161865658. So the longest recovery on the figures
+ * above boots for 7 min 30 s, waits 4 minutes until the wait is stopped, shuts down for
+ * 3 min 37 s, boots and waits for 7 min 34 s, and runs the appearance command for 3 min 33 s:
+ * 26 min 14 s. Twenty-eight leaves 1 min 46 s to spare, and the recovery would still fit if the
+ * appearance command took all of main's 4 min 47 s for it and the install (27 min 28 s). A boot
+ * more that also has a stopped appearance command may not fit at these figures, and then fails
+ * saying the budget ran out.
  */
-const BUDGET_MS = 30 * 60_000;
+const BUDGET_MS = 28 * 60_000;
 
 /** Whether its time limit stopped this run, whatever its status. */
 function stopped(result: SimctlResult): boolean {

@@ -64,7 +64,7 @@ const SHUTDOWN: Run = [["shutdown", UDID], 6 * 60_000];
 const UI: Run = [["ui", UDID, "appearance", "light"], 6 * 60_000];
 const LIGHT = `simctl ${UI[0].join(" ")}`;
 const NO_ANSWER = `CoreSimulator did not answer for the Simulator device ${UDID}`;
-const OUT_OF_TIME = `The 30-minute budget for booting the Simulator device ${UDID} ran out`;
+const OUT_OF_TIME = `The 28-minute budget for booting the Simulator device ${UDID} ran out`;
 /**
  * How a step stopped at its limit, or at `seconds`, is noted: for the wait, with the status lines
  * it printed last.
@@ -413,23 +413,24 @@ describe("bootDevice with a run stopped at its limit", () => {
   });
 });
 
-describe("bootDevice within its 30-minute budget", () => {
-  it("fits the longest recovery on CI's figures: a 7.5-minute boot, a stuck wait, a shutdown and a boot more", () => {
+describe("bootDevice within its 28-minute budget", () => {
+  it("fits the longest recovery on CI's figures: a 7.5-minute boot, a stuck wait, a shutdown, a boot more and the slowest appearance command", () => {
     const simctl = simulator(
       after(7.5, ok()),
       stopped(ok(WAITING)),
-      after(3.6, ok()),
+      after(3.625, ok()),
       after(7.5, ok()),
-      after(0.07, ok(ALREADY)),
-      after(4.8, ok()),
+      after(0.125, ok(ALREADY)),
+      after(3.5625, ok()),
     );
     simctl.boot();
-    expect(simctl.runs).toEqual([BOOT, WAIT, SHUTDOWN, BOOT, WAIT, UI]);
+    // 22.75 minutes in, the appearance command has the 5.25 the budget has left.
+    expect(simctl.runs).toEqual([BOOT, WAIT, SHUTDOWN, BOOT, WAIT, [UI[0], 315_000]]);
   });
 
   it("cuts each step's limit to the time left, and passes when the steps answer within it", () => {
     const simctl = simulator(
-      after(9, ok()),
+      after(7, ok()),
       after(3.5, ok(ALREADY)),
       after(5, SHUT_DOWN),
       after(9, ok()),
@@ -442,7 +443,7 @@ describe("bootDevice within its 30-minute budget", () => {
 
   it("fails naming the budget and every state when a recovery runs past it, with no second try", () => {
     const simctl = simulator(
-      after(9, ok()),
+      after(7, ok()),
       after(3.5, ok(ALREADY)),
       after(5, SHUT_DOWN),
       after(9, ok()),
@@ -461,7 +462,7 @@ describe("bootDevice within its 30-minute budget", () => {
 
   it("fails naming the budget and every state when no time is left for the next step", () => {
     const simctl = simulator(
-      after(9, ok()),
+      after(7, ok()),
       after(3.5, ok(ALREADY)),
       after(5, SHUT_DOWN),
       after(9, ok()),
