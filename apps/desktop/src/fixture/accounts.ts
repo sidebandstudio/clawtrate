@@ -1489,10 +1489,16 @@ export function accountCommand(
       });
       return Promise.resolve();
     }
-    case "recheckSignIn":
+    case "recheckSignIn": {
+      // Its answer is this sign-in's only: one dismissed or replaced meanwhile is left alone.
+      const checked = accounts().signIn?.id;
       signIn({ stage: "checking", result: null });
-      later(300, () => connected());
+      later(300, () => {
+        const current = accounts().signIn;
+        if (current && current.id === checked && current.stage === "checking") connected();
+      });
       return Promise.resolve();
+    }
     case "saveApiKey": {
       const keyed = accounts().keyProviders.find((k) => k.provider === command.provider);
       if (keyed?.method) {

@@ -2163,6 +2163,47 @@ test("F-474: a sign-in whose read afterwards failed says so, and Check again rea
   expect((await sent(page)).some((each) => each.type === "recheckSignIn")).toBe(true);
 });
 
+test("F-474 #932: the fixture's Check again answers only the sign-in it was pressed for", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await openFixture(page, `${ADMIN}&signin=unverified`, "light");
+  await connectFromNewBot(page);
+  await newBot(page)
+    .getByRole("button", { name: /^xAI\b/ })
+    .click();
+  await expect(page.getByRole("heading", { name: "Signed in, not confirmed" })).toBeVisible();
+  await page.getByRole("button", { name: "Check again" }).click();
+  // Before its answer, another sign-in takes its place.
+  const stage = () =>
+    page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      let now: string | null = null;
+      clawtrateFixture.setState((state) => {
+        now = state.accounts.signIn?.stage ?? null;
+        return state;
+      });
+      return now;
+    });
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        signIn: state.accounts.signIn && { ...state.accounts.signIn, id: "made-up-replacement" },
+      },
+    }));
+  });
+  expect(await stage()).toBe("checking");
+  await page.clock.runFor(1_000);
+  expect(await stage()).toBe("checking");
+});
+
 test("F-474: a cancel the gateway did not confirm stays on screen and says so; Back does not let it go", async ({
   page,
 }) => {
