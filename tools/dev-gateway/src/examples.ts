@@ -4,6 +4,7 @@
 // the approval with `exec.approval.resolve`, then checks the run's outcome and
 // the session's durable history.
 
+import { GatewayClientRequestTimeoutError } from "@openclaw/gateway-client";
 import { CODING_AGENT_SERVER } from "./coding-agent-mcp.ts";
 import { TERMINAL_CHAT_STATES, type GatewayEvent, type OperatorSession } from "./operator.ts";
 import {
@@ -20,6 +21,7 @@ import {
   sessionKeyFor,
   type ExampleResult,
   type ScenarioExample,
+  type SeedBot,
 } from "./seed-data.ts";
 
 type JsonRecord = Record<string, unknown>;
@@ -163,6 +165,17 @@ export function resultProblems(rows: HistoryRow[], expected: ExampleResult[]): s
   return problems;
 }
 
+/**
+ * The gateway's notice that a task the bot's main task watches changed: a user row it writes
+ * itself, after the seed (#576), so a seeded instance's main task has one (#1062). The notice's
+ * text alone, marked as the gateway's own. A person's copy of the text has no such mark.
+ */
+export const isGatewayNotice = (row: HistoryRow) =>
+  row.role === "user" &&
+  rec(row.provenance).kind === "internal_system" &&
+  rec(row.provenance).sourceTool === "session" &&
+  isSessionStateNotice(textOf(row));
+
 /** Check an example session's history against what it should hold. Returns what is wrong. */
 export function checkExampleHistory(rows: HistoryRow[], example: ScenarioExample): string[] {
   const problems: string[] = [];
@@ -179,15 +192,9 @@ export function checkExampleHistory(rows: HistoryRow[], example: ScenarioExample
       `expected the scripted calls and arguments ${JSON.stringify(scripted.calls)}, found ${JSON.stringify(found.calls)}`,
     );
   }
-  // The person's own turn; a message from another bot is not a user row in chat.history. The
-  // gateway's notice that a task the bot's main task watches changed is a user row it writes
-  // itself, after the seed (#576), so a seeded instance's main task has one (#1062): the notice's
-  // text alone, marked as the gateway's own. A person's copy of the text has no such mark.
-  const isNotice = (row: HistoryRow) =>
-    rec(row.provenance).kind === "internal_system" &&
-    rec(row.provenance).sourceTool === "session" &&
-    isSessionStateNotice(textOf(row));
-  const users = rows.filter((row) => row.role === "user" && !isNotice(row)).length;
+  // The person's own turn; a message from another bot is not a user row in chat.history, and
+  // the gateway's notice is a user row it writes itself (#1062).
+  const users = rows.filter((row) => row.role === "user" && !isGatewayNotice(row)).length;
   if (users !== 1) problems.push(`expected one user turn, found ${users}`);
   const calls = rows.flatMap((row) =>
     row.role === "assistant" && Array.isArray(row.content)
@@ -225,12 +232,12 @@ async function history(op: OperatorSession, sessionKey: string): Promise<History
   return out.messages ?? [];
 }
 
-/** Play one example as the user and verify it. Throws with what went wrong. */
+/** Play one example as the user and verify it; returns its run. Throws with what went wrong. */
 export async function seedExample(
   op: OperatorSession,
   example: ScenarioExample,
   log: (line: string) => void,
-): Promise<void> {
+): Promise<SeededRun> {
   const key = sessionKeyFor(example.botId, example.slug);
   const where = `${example.botId} / ${example.label}`;
   await op.request("sessions.messages.subscribe", { key, includeApprovals: true });
@@ -293,6 +300,8 @@ export async function seedExample(
   }
 
   const end = await within("end of the run", op.terminal(runId, SEED_RUN_MS));
+  // The run's end, before the checks below: a wait for what the gateway does next counts from it.
+  const endedAt = Date.now();
   if (end.state !== "final") {
     throw new Error(`${where}: run ended ${String(end.state)} (${String(end.errorMessage ?? "")})`);
   }
@@ -342,6 +351,7 @@ export async function seedExample(
   }
   await verifyExample(op, example);
   await op.request("sessions.patch", { key, label: example.label });
+  return { runId, endedAt };
 }
 
 /**
@@ -403,6 +413,145 @@ export async function verifyExample(op: OperatorSession, example: ScenarioExampl
   }
   if (problems.length > 0) {
     throw new ExampleMismatch(`${example.botId} / ${example.label}: ${problems.join("; ")}`);
+  }
+}
+
+/**
+ * The gateway's notice turn in a main task, counted from the end of the seed's own last run there
+ * (#1146, #1149). OpenClaw starts it 20 s after it queued it, during that run's prompt preparation,
+ * and does not say when it is admitted; on loaded runners it started 20 to 26 s after the run ended
+ * and ran for 2 to 10 s. With no run in progress at `NOTICE_TURN_BOUND_MS` the seed goes on; a run
+ * in progress then has until `NOTICE_TURN_LIMIT_MS`, and the seed stops. Every read and pause of the
+ * wait ends by `NOTICE_TURN_LIMIT_MS`, so the most it can add is 120 s after that run's end, less
+ * the time the examples in between took.
+ */
+export const NOTICE_TURN_BOUND_MS = 60_000;
+export const NOTICE_TURN_LIMIT_MS = 120_000;
+
+/** One of the seed's runs: its id, and when it ended. */
+export type SeededRun = { runId: string; endedAt: number };
+
+/** The seed's own runs in a task, and when the last of them ended. */
+export type OwnRuns = { runIds: readonly string[]; endedAt: number };
+
+/**
+ * Wait until the gateway's notice turn in task `key` has ended, before a step that writes there
+ * (#1146, #1149). The seed's first run in Marlow's main task takes in the notices its Marlow
+ * conversations queued, and OpenClaw queues one more for the changes since, which it runs there
+ * as a turn of its own. A message sent into the task while that turn was admitted collided with
+ * it: one of the two failed.
+ *
+ * Done once the task's history holds the gateway's notice and its latest run, not one of the
+ * seed's, has ended. Only two things stop the seed: that run having ended badly, in the final
+ * wait's words, and a run still in progress at the limit. A task with no run in progress at the
+ * bound goes on, as the seed did before this wait: a notice that never came is no failure. A read
+ * of the wait's own that fails or runs out of time goes on too, and says the turn was not
+ * confirmed.
+ */
+export async function awaitNoticeTurn(
+  op: Pick<OperatorSession, "request">,
+  key: string,
+  own: OwnRuns,
+  log: (line: string) => void,
+  options: { boundMs?: number; limitMs?: number; pollMs?: number } = {},
+): Promise<void> {
+  const boundMs = options.boundMs ?? NOTICE_TURN_BOUND_MS;
+  const limitMs = options.limitMs ?? NOTICE_TURN_LIMIT_MS;
+  const pollMs = options.pollMs ?? 1_000;
+  const boundAt = own.endedAt + boundMs;
+  const limitAt = own.endedAt + limitMs;
+  const agentId = key.split(":")[1];
+  const unconfirmed = (why: string) =>
+    log(`    the gateway's notice turn in ${key} could not be confirmed (${why}); going on`);
+  /** A read with the time left until the limit; what went wrong when it could not be made. */
+  const read = async <T>(method: string, params: unknown): Promise<T | { failed: string }> => {
+    const left = limitAt - Date.now();
+    if (left <= 0) return { failed: `no time left for ${method}` };
+    try {
+      return await op.request<T>(method, params, left);
+    } catch (error) {
+      return { failed: `${method}: ${error instanceof Error ? error.message : String(error)}` };
+    }
+  };
+  const failed = (answer: object): answer is { failed: string } => "failed" in answer;
+  /** The task's row at the last read, when it had a run in progress. */
+  let busy: TaskRow | undefined;
+  for (;;) {
+    if (Date.now() >= limitAt) {
+      if (busy) {
+        throw new Error(
+          `${key} still had a run in progress (latest run ${busy.lastRunId ?? "(no id)"}) ${seconds(limitMs)} s after the seed's own run there ended`,
+        );
+      }
+      unconfirmed(`no answer within ${seconds(limitMs)} s of the seed's run there`);
+      return;
+    }
+    const listed = await read<{ sessions?: TaskRow[] }>("sessions.list", { agentId, search: key });
+    if (failed(listed)) return unconfirmed(listed.failed);
+    const row = listed.sessions?.find((r) => r.key === key);
+    busy =
+      row?.hasActiveRun === true || row?.status === "running" || row?.status === "queued"
+        ? row
+        : undefined;
+    const gatewayRun = row?.lastRunId !== undefined && !own.runIds.includes(row.lastRunId);
+    if (row && !busy && gatewayRun) {
+      if (endedBadly(row)) throw new Error(failedRunLine(row));
+      const rows = await read<{ messages?: HistoryRow[] }>("chat.history", {
+        sessionKey: key,
+        limit: 200,
+      });
+      if (failed(rows)) return unconfirmed(rows.failed);
+      if ((rows.messages ?? []).some(isGatewayNotice)) {
+        log(`    the gateway's notice turn in ${key} has ended`);
+        return;
+      }
+    }
+    if (!busy && Date.now() >= boundAt) {
+      log(
+        `    no notice turn came in ${key} within ${seconds(boundMs)} s of the seed's run there; going on`,
+      );
+      return;
+    }
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.max(0, Math.min(pollMs, limitAt - Date.now()))),
+    );
+  }
+}
+
+/**
+ * Play the live examples in order, as the user (#1146, #1149). An example already seeded is only
+ * verified. Before an example that messages another task, the seed waits for the gateway's notice
+ * turn there, when the seed ran something in that task this time; otherwise it does not wait.
+ */
+export async function seedExamples(
+  op: OperatorSession,
+  examples: readonly ScenarioExample[],
+  steps: {
+    seeded: (example: ScenarioExample, key: string) => boolean;
+    seed: (example: ScenarioExample) => Promise<SeededRun>;
+    log: (line: string) => void;
+    verify?: (example: ScenarioExample) => Promise<void>;
+  },
+): Promise<void> {
+  const verify = steps.verify ?? ((example: ScenarioExample) => verifyExample(op, example));
+  const ownRuns = new Map<string, OwnRuns>();
+  for (const example of examples) {
+    const key = sessionKeyFor(example.botId, example.slug);
+    const bot = SEED_BOTS.find((b) => b.id === example.botId)?.name ?? example.botId;
+    if (steps.seeded(example, key)) {
+      await verify(example);
+      steps.log(`  ${bot}: ${example.label} (already seeded, verified)`);
+      continue;
+    }
+    steps.log(`  ${bot}: ${example.label}`);
+    const own = example.recipientSession ? ownRuns.get(example.recipientSession) : undefined;
+    if (example.recipientSession && own)
+      await awaitNoticeTurn(op, example.recipientSession, own, steps.log);
+    const run = await steps.seed(example);
+    ownRuns.set(key, {
+      runIds: [...(ownRuns.get(key)?.runIds ?? []), run.runId],
+      endedAt: run.endedAt,
+    });
   }
 }
 
@@ -485,9 +634,9 @@ export async function seedExampleExplained(
   example: ScenarioExample,
   log: (line: string) => void,
   offeredTools: OfferedTools,
-): Promise<void> {
+): Promise<SeededRun> {
   try {
-    await seedExample(op, example, log);
+    return await seedExample(op, example, log);
   } catch (error) {
     if (!(error instanceof ExampleMismatch)) throw error;
     if (example.toolCalls.every((name) => !name.startsWith(`${CODING_AGENT_SERVER}__`)))
@@ -498,13 +647,49 @@ export async function seedExampleExplained(
   }
 }
 
-/** The bots' main tasks the seed opens: a scripted conversation's or an example's. */
-export const SEEDED_MAIN_TASKS = [
-  ...SEED_BOTS.flatMap((bot) =>
+/**
+ * The bots' main tasks a seed of these bots and examples opens: a scripted conversation's or an
+ * example's.
+ */
+const seededMainTasks = (bots: SeedBot[], examples: ScenarioExample[]) => [
+  ...bots.flatMap((bot) =>
     bot.tasks.filter((task) => task.main).map((task) => sessionKeyFor(bot.id, task.slug)),
   ),
-  ...SCENARIO_EXAMPLES.filter((e) => e.slug === "main").map((e) => sessionKeyFor(e.botId, e.slug)),
+  ...examples.filter((e) => e.slug === "main").map((e) => sessionKeyFor(e.botId, e.slug)),
 ];
+
+/** The bots' main tasks the seed opens. */
+export const SEEDED_MAIN_TASKS = seededMainTasks(SEED_BOTS, SCENARIO_EXAMPLES);
+
+/**
+ * The main tasks among those a seed opens that can get the gateway's "Session … changed (other
+ * actor)" notice as a turn of its own after the seed's runs, the ones the seed waits on (#576,
+ * #1066). A bot's main task is the parent of each task made with `sessions.create` for that bot,
+ * and a person's message in such a task queues a notice for its parent. A message sent into one of
+ * the bot's tasks from another bot's task changes it from outside as well, so it counts too. The
+ * gateway runs a notice only in a main task that exists, so a bot whose main task the seed never
+ * opens has nothing to wait on.
+ *
+ * With today's seed data this is Marlow's main task alone. "Notes for Pip" opens it, Marlow's
+ * scripted tasks are made with `sessions.create`, and Pip's "Ask Marlow about the plan" writes to
+ * it. The gateway's own `main` has no other task. Juniper, Otto and Pip have created tasks but no
+ * main task the seed opens. A new seeded bot with either kind of task is picked up here.
+ */
+export function noticedMainTasks(bots: SeedBot[], examples: ScenarioExample[]): string[] {
+  const botOf = (key: string) => key.split(":")[1];
+  return seededMainTasks(bots, examples).filter((key) => {
+    const bot = botOf(key);
+    const created = bots.some((b) => b.id === bot && b.tasks.some((task) => !task.main));
+    const messaged = examples.some(
+      (e) =>
+        e.recipientSession !== undefined && botOf(e.recipientSession) === bot && e.botId !== bot,
+    );
+    return created || messaged;
+  });
+}
+
+/** The main tasks the seed waits on, from the seed's own data. */
+export const NOTICED_MAIN_TASKS = noticedMainTasks(SEED_BOTS, SCENARIO_EXAMPLES);
 
 /**
  * How long a main task must have had no run before the seed counts it settled (#576). The seed's
@@ -526,6 +711,10 @@ type TaskRow = {
   suppressErrorNotice?: boolean;
 };
 
+/** The final wait's words for a task whose latest run did not end well. */
+const failedRunLine = (row: TaskRow) =>
+  `${row.key}: its latest run ${row.lastRunId ?? "(no id)"} ended ${row.status ?? "with no status"}${row.lastRunError ? ` (${row.lastRunError})` : ""}, after the seed's own runs there ended well`;
+
 /**
  * A row whose latest run did not end well. An end the gateway marked not to show (2026.11.10's
  * for a turn no person asked for that answered nothing) is no failure, as in the app.
@@ -537,7 +726,8 @@ const endedBadly = (row: TaskRow) =>
 /**
  * Wait until none of these tasks has had a run for `quietMs`, then throw for each whose latest
  * run did not end well: a turn the gateway started there on its own ends, and ends well, before
- * the seed does (#576). Throws as well when they are not quiet within `limitMs`.
+ * the seed does (#576). Throws as well when they are not quiet within `limitMs`, and no later: no
+ * read starts once that time is up, and each read has only the time left (#1066).
  */
 export async function settleTasks(
   op: Pick<OperatorSession, "request">,
@@ -547,24 +737,46 @@ export async function settleTasks(
   const quietMs = options.quietMs ?? MAIN_TASK_QUIET_MS;
   const limitMs = options.limitMs ?? quietMs + SEED_RUN_MS;
   const pollMs = options.pollMs ?? 1_000;
-  const started = Date.now();
+  const deadline = Date.now() + limitMs;
+  /** The tasks that had a run at the last read that answered. */
+  let busy: TaskRow[] = [];
+  const timeUp = (cause?: unknown) =>
+    new Error(
+      busy.length > 0
+        ? `${busy.map((row) => row.key).join(", ")} still had a run after ${seconds(limitMs)} s`
+        : `the bots' main tasks were not quiet for ${seconds(quietMs)} s within ${seconds(limitMs)} s`,
+      cause === undefined ? undefined : { cause },
+    );
   for (;;) {
     // The tasks are all asked at this moment. A row says nothing about the time after it was
     // read, so quiet time counts to here, not to when the slowest answer came back.
     const askedAt = Date.now();
-    const rows = (
-      await Promise.all(
-        keys.map(async (key) => {
-          const agentId = key.split(":")[1];
-          const listed = await op.request<{ sessions?: TaskRow[] }>("sessions.list", {
-            agentId,
-            search: key,
-          });
-          return listed.sessions?.find((row) => row.key === key);
-        }),
-      )
-    ).filter((row): row is TaskRow => row !== undefined);
-    const busy = rows.filter(
+    const left = deadline - askedAt;
+    if (left <= 0) throw timeUp();
+    let rows: TaskRow[];
+    try {
+      rows = (
+        await Promise.all(
+          keys.map(async (key) => {
+            const agentId = key.split(":")[1];
+            const listed = await op.request<{ sessions?: TaskRow[] }>(
+              "sessions.list",
+              { agentId, search: key },
+              left,
+            );
+            return listed.sessions?.find((row) => row.key === key);
+          }),
+        )
+      ).filter((row): row is TaskRow => row !== undefined);
+    } catch (error) {
+      // A read the deadline cut off is the wait's own time running out. Each read's limit is the
+      // time left, so the client's timeout is that cut-off even when its timer fires a moment
+      // before the clock reaches the deadline.
+      if (Date.now() >= deadline || error instanceof GatewayClientRequestTimeoutError)
+        throw timeUp(error);
+      throw error;
+    }
+    busy = rows.filter(
       (row) => row.hasActiveRun === true || row.status === "running" || row.status === "queued",
     );
     const lastEnd = Math.max(0, ...rows.map((row) => row.endedAt ?? row.updatedAt ?? 0));
@@ -572,25 +784,13 @@ export async function settleTasks(
     if (busy.length === 0 && quietFor >= quietMs) {
       const failed = rows.filter(endedBadly);
       if (failed.length === 0) return;
-      throw new Error(
-        failed
-          .map(
-            (row) =>
-              `${row.key}: its latest run ${row.lastRunId ?? "(no id)"} ended ${row.status ?? "with no status"}${row.lastRunError ? ` (${row.lastRunError})` : ""}, after the seed's own runs there ended well`,
-          )
-          .join("; "),
-      );
-    }
-    const left = limitMs - (Date.now() - started);
-    if (left <= 0) {
-      throw new Error(
-        busy.length > 0
-          ? `${busy.map((row) => row.key).join(", ")} still had a run after ${seconds(limitMs)} s`
-          : `the bots' main tasks were not quiet for ${seconds(quietMs)} s within ${seconds(limitMs)} s`,
-      );
+      throw new Error(failed.map(failedRunLine).join("; "));
     }
     await new Promise((resolve) =>
-      setTimeout(resolve, Math.min(left, busy.length > 0 ? pollMs : quietMs - quietFor)),
+      setTimeout(
+        resolve,
+        Math.min(deadline - Date.now(), busy.length > 0 ? pollMs : quietMs - quietFor),
+      ),
     );
   }
 }

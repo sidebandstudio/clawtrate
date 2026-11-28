@@ -294,6 +294,9 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     each: MAX_NAMED_ADDRESS_CHARS + 2 * MAX_GATEWAY_NAME_CHARS + N,
     row: "bookkeeping",
   },
+  // Outgoing messages written on a connection that hadn't named its gateway yet: by id, their task
+  // key and that connection's number. Only messages still in an outbox stay.
+  unnamedSends: { max: T * MAX_OUTBOX, each: 2 * ID + N, row: "bookkeeping" },
   // Files of outgoing messages: their content is `outboxFiles`; these are the names kept beside it.
   attachmentContent: {
     max: T * MAX_OUTBOX,
