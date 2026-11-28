@@ -78,6 +78,7 @@ import {
   MAX_LEGACY_KEY_CHARS,
   MAX_NAME_CARDS,
   MAX_NAME_ERROR_CHARS,
+  MAX_PENDING_ENDS,
   MAX_SENT_RUNS,
   MAX_SENT_TEXT_CHARS,
 } from "./bot-names.ts";
@@ -442,6 +443,12 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   "botNames.checkedRuns": {
     max: MAX_CHECKED_RUNS,
     each: MAX_CHECKED_RUN_CHARS,
+    row: "bookkeeping",
+  },
+  // Run ends kept while a check was under way, one per run: its id, its bot and its task's key.
+  "botNames.pendingEnds": {
+    max: MAX_PENDING_ENDS,
+    each: 6 * MAX_CHECKED_RUN_CHARS + 2 + 2 * ID,
     row: "bookkeeping",
   },
   // Waiting devices (`device-approval.ts`): requests a pick here approved nothing for, requests

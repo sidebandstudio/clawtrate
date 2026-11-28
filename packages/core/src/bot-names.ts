@@ -43,6 +43,11 @@ export const MAX_IDENTITY_CHARS = 16_384;
 export const MAX_NAME_CARDS = 32;
 /** Runs whose end was checked, the latest kept: a repeated end of one of them reads nothing. */
 export const MAX_CHECKED_RUNS = 64;
+/**
+ * Run ends kept while their bot's check, or every check, was under way, the latest kept: one per
+ * run, each checked once a check ends with its bot free. Past this, the oldest isn't checked.
+ */
+export const MAX_PENDING_ENDS = 32;
 /** A run id longer than this isn't kept: its end is checked each time it comes. */
 export const MAX_CHECKED_RUN_CHARS = 256;
 /** What a line says of a rename that didn't land, at most. */
@@ -638,6 +643,12 @@ export class BotNames {
   private readonly skipped = new Set<string>();
   /** Runs already checked (`MAX_CHECKED_RUNS`), so one run reads the file once. */
   private readonly checkedRuns = new Set<string>();
+  /**
+   * Run ends that came while their bot's check was under way, or while `MAX_NAME_CARDS` were
+   * (`MAX_PENDING_ENDS`), by run id in the order they came: each is checked once a check ends with
+   * its bot free, so a run that renamed the bot then still gets its line and Undo.
+   */
+  private readonly pendingEnds = new Map<string, { botId: string; sessionKey: string }>();
   /** Runs this device started, by id: their task, the text sent, its files, and a steer of its own. */
   private readonly sentRuns = new Map<
     string,
@@ -748,11 +759,16 @@ export class BotNames {
    * say why not. A run already checked (its end delivered twice) reads nothing again.
    */
   async afterRun(botId: string, sessionKey: string, runId?: string): Promise<void> {
-    // At most `MAX_NAME_CARDS` checks under way, whatever bots have left the roster meanwhile.
-    if (this.reading.has(botId) || this.skipped.has(botId) || this.reading.size >= MAX_NAME_CARDS)
-      return;
+    if (this.skipped.has(botId)) return;
     const counted = runId !== undefined && runId.length <= MAX_CHECKED_RUN_CHARS;
     if (counted && this.checkedRuns.has(runId)) return;
+    // One check per bot, and at most `MAX_NAME_CARDS` under way, whatever bots have left the
+    // roster meanwhile. An end that comes meanwhile is kept and checked once a check ends: a
+    // second run of the bot may have renamed it while the first one's check was under way.
+    if (this.reading.has(botId) || this.reading.size >= MAX_NAME_CARDS) {
+      if (counted) this.keepEnd(runId, botId, sessionKey);
+      return;
+    }
     const bot = this.ctx.bots().find((each) => each.id === botId);
     // The gateway's default bot takes its name in OpenClaw's own first run, which saves the config
     // too, and the gateway renames an implicit `main` only through its config (R13, R16).
@@ -851,6 +867,26 @@ export class BotNames {
     } finally {
       if (this.reading.get(botId) === token) this.reading.delete(botId);
       release();
+      this.checkKeptEnds();
+    }
+  }
+
+  /** Keep a run's end that came while a check was under way (`pendingEnds`). */
+  private keepEnd(runId: string, botId: string, sessionKey: string): void {
+    this.pendingEnds.delete(runId);
+    this.pendingEnds.set(runId, { botId, sessionKey });
+    if (this.pendingEnds.size > MAX_PENDING_ENDS)
+      this.pendingEnds.delete(this.pendingEnds.keys().next().value!);
+  }
+
+  /** Check the kept ends whose bot is free now, the earliest first, each once. */
+  private checkKeptEnds(): void {
+    for (const [runId, end] of [...this.pendingEnds]) {
+      if (this.reading.size >= MAX_NAME_CARDS) return;
+      if (this.reading.has(end.botId)) continue;
+      this.pendingEnds.delete(runId);
+      // Its check takes the bot before its first wait: a later end of the same bot stays kept.
+      void this.afterRun(end.botId, end.sessionKey, runId);
     }
   }
 
@@ -1374,6 +1410,7 @@ export class BotNames {
     this.starts.clear();
     this.skipped.clear();
     this.checkedRuns.clear();
+    this.pendingEnds.clear();
     this.published = null;
     this.ctx.publishRecord(null);
     if (this.lines.size === 0) return;
