@@ -2239,6 +2239,8 @@ export class Installer {
         },
         port,
       );
+      // A status read whose group outlived it: no later read may finish setup while it runs.
+      if (status.lingering) return kept("not-answering", { cleanup: "running" }, 3);
       if (ok(status) && now() <= until && readAnswering(status.stdout, port, pins.version)) break;
       if (now() >= until || this.closing) return kept("not-answering", {}, 3);
       await sleep(Math.min(STATUS_EVERY_MS, Math.max(0, until - now())));
