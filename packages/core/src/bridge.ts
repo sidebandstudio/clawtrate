@@ -19,6 +19,7 @@ import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
 import type { ChatFileRead } from "./chat-files.ts";
 import { MAX_BOT_NAME_CHARS } from "./bot-names.ts";
 import { modelIdProblem, type ModelList, type ModelRefresh } from "./accounts.ts";
+import { allowRefProblem } from "./model-allow.ts";
 import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
 import type { MachineFacts } from "./machine.ts";
 import { FULL_SCOPES } from "./scopes.ts";
@@ -35,7 +36,7 @@ import { MAX_TASK_LABEL_CHARS, type ArchivedList, type ArchiveResult } from "./t
 import { MAX_MESSAGE_LINE_CHARS } from "./state-bounds.ts";
 import type { ClawtrateState, GatewayStamp, TranscriptItem } from "./types.ts";
 import type { MissingStep } from "./accounts.ts";
-import type { SetupHost, SetupOffer } from "./setup.ts";
+import type { InstallAction, SetupHost, SetupOffer } from "./setup.ts";
 import {
   CHECKIN_EVERY,
   MAX_CHECKIN_EVERY_CHARS,
@@ -109,7 +110,10 @@ export type BridgeCommand =
   | { type: "setupLook" }
   | { type: "setupCancel" }
   | { type: "setupConnect" }
+  | { type: "setupStart" }
   | { type: "setupReset" }
+  /** Set OpenClaw up on the host's computer, after the host's own dialog (`setup.ts`). */
+  | { type: "setupInstall"; action?: InstallAction }
   /** Close the connection and keep the gateway and the pairing, until `retry` reconnects. */
   | { type: "suspend" }
   | { type: "retry" }
@@ -378,12 +382,13 @@ export type BridgeCommand =
       provider: string;
       model: string;
       effort: string | null;
+      verifyAccountModel?: boolean;
       /** Where New bot was read (`GatewayStamp`); nothing is created anywhere else. */
       stamp: GatewayStamp;
     }
   | { type: "dismissBotCreation" }
   /** Finish a bot whose creation is partial, by its id, on the gateway New bot was showing. */
-  | { type: "finishBot"; botId: string; stamp: GatewayStamp }
+  | { type: "finishBot"; botId: string; stamp: GatewayStamp; account?: string }
   /** A bot's account, model and fallbacks: `stamp` is where its settings were read. */
   | {
       type: "changeBotAccount";
@@ -402,6 +407,28 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   | { type: "removeBotFallbacks"; botId: string; stamp: GatewayStamp }
+  /**
+   * The Effort menu (#799): the bot's effort alone, for the model the menu was drawn for, which
+   * the host checks is still the bot's.
+   */
+  | {
+      type: "setBotEffort";
+      botId: string;
+      provider: string;
+      model: string;
+      effort: string;
+      stamp: GatewayStamp;
+    }
+  /**
+   * "Allow <model>" (#799): the model the button names, `provider` and `model` as the refusal
+   * read them, onto the model list that refuses it, while the bot still runs on it.
+   */
+  | { type: "allowBotModel"; botId: string; provider: string; model: string; stamp: GatewayStamp }
+  /**
+   * Undo of the line that says a model was added to a bot's model list (#799), for the addition
+   * shown: its bot and its id.
+   */
+  | { type: "undoModelAllowed"; botId: string; id: string; stamp: GatewayStamp }
   /**
    * Unlock, or Clear a kept order, after its confirmation (#660): `account` is the one account
    * the order named on screen, and nothing is sent unless it still does, on the gateway `stamp`
@@ -904,6 +931,16 @@ function modelId(value: unknown): string {
   return value;
 }
 
+/**
+ * A model as a gateway's config names it, which may hold what a typed id can't (an `@` of its own,
+ * as `example@q4_k_m`), under the one rule its refusal is read by (`allowRefProblem`, #799).
+ */
+function configuredModel(provider: string, value: unknown): string {
+  if (typeof value !== "string" || allowRefProblem({ provider, model: value }) !== null)
+    throw new Error("invalid model");
+  return value;
+}
+
 function id(value: unknown, what: string): string {
   if (
     typeof value !== "string" ||
@@ -1370,6 +1407,34 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "allowBotModel": {
+      const provider = providerId(command.provider);
+      return {
+        type: "allowBotModel",
+        botId: botId(command.botId),
+        provider,
+        // As the gateway's config names it: a quantization suffix (`@q4_k_m`) may be its own.
+        model: configuredModel(provider, command.model),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
+    case "setBotEffort":
+      return {
+        type: "setBotEffort",
+        botId: botId(command.botId),
+        provider: providerId(command.provider),
+        // The bot's model as the config names it (an `@q4_k_m` may be its own), as for Allow.
+        model: configuredModel(providerId(command.provider), command.model),
+        effort: id(command.effort, "effort"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "undoModelAllowed":
+      return {
+        type: "undoModelAllowed",
+        botId: botId(command.botId),
+        id: id(command.id, "addition"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "clearBotOrder":
       return {
         type: "clearBotOrder",
@@ -1407,6 +1472,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "finishBot",
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
+        ...(command.account === undefined ? {} : { account: profileId(command.account) }),
       };
     case "startSignIn":
       return {
@@ -1452,6 +1518,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
             : profileId(command.account),
         provider: providerId(command.provider),
         model: modelId(command.model),
+        ...(command.verifyAccountModel === true ? { verifyAccountModel: true } : {}),
         effort:
           command.effort === null || command.effort === undefined
             ? null
@@ -1527,8 +1594,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setupLook":
     case "setupCancel":
     case "setupConnect":
+    case "setupStart":
     case "setupReset":
       return { type: command.type };
+    case "setupInstall":
+      if (command.action === undefined) return { type: "setupInstall" };
+      if (command.action === "continue" || command.action === "replace")
+        return { type: "setupInstall", action: command.action };
+      throw new Error("Invalid setup install action.");
     case "sendMessage": {
       const ids = command.attachmentIds ?? [];
       if (
@@ -2221,11 +2294,15 @@ class ViewerSession implements BridgeSession {
       case "setupLook":
       case "setupCancel":
       case "setupConnect":
-      case "setupReset": {
+      case "setupStart":
+      case "setupReset":
+      case "setupInstall": {
         const setup = policy.setup;
         if (!setup) throw new Error("This host doesn't set up OpenClaw on its computer.");
         if (command.type === "setupLook") return setup.look();
         if (command.type === "setupConnect") return setup.connect();
+        if (command.type === "setupInstall") return setup.install(command.action);
+        if (command.type === "setupStart") return setup.start();
         if (command.type === "setupCancel") return setup.cancel();
         return setup.reset();
       }
@@ -2342,13 +2419,14 @@ class ViewerSession implements BridgeSession {
             provider: command.provider,
             model: command.model,
             effort: command.effort,
+            ...(command.verifyAccountModel ? { verifyAccountModel: true } : {}),
           },
           command.stamp,
         );
       case "dismissBotCreation":
         return client.dismissBotCreation();
       case "finishBot":
-        return client.finishBot(command.botId, command.stamp);
+        return client.finishBot(command.botId, command.stamp, command.account);
       case "changeBotAccount":
         return client.changeBotAccount(
           command.botId,
@@ -2362,6 +2440,21 @@ class ViewerSession implements BridgeSession {
         return client.setBotModel(command.botId, command.model, command.effort, command.stamp);
       case "removeBotFallbacks":
         return client.removeBotFallbacks(command.botId, command.stamp);
+      case "setBotEffort":
+        return client.setBotEffort(
+          command.botId,
+          { provider: command.provider, model: command.model },
+          command.effort,
+          command.stamp,
+        );
+      case "allowBotModel":
+        return client.allowBotModel(
+          command.botId,
+          { provider: command.provider, model: command.model },
+          command.stamp,
+        );
+      case "undoModelAllowed":
+        return client.undoModelAllowed({ botId: command.botId, id: command.id }, command.stamp);
       case "clearBotOrder":
         return client.clearBotOrder(
           command.press,
