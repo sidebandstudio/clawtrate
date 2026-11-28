@@ -1840,7 +1840,11 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
       const file = lockOf(stand);
       const child =
         process.platform === "linux"
-          ? nodeSpawn("/usr/bin/flock", ["-s", file, "/bin/sleep", "60"], { stdio: "ignore" })
+          ? // Its own group: the sleep flock starts holds the lock too, and ends with it.
+            nodeSpawn("/usr/bin/flock", ["-s", file, "/bin/sleep", "60"], {
+              stdio: "ignore",
+              detached: true,
+            })
           : nodeSpawn(
               process.execPath,
               [
@@ -1856,8 +1860,19 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
       return {
         stop: async () => {
           const gone = new Promise((done) => child.once("exit", done));
-          child.kill("SIGKILL");
+          // On Linux the whole group the test started; on macOS the one process.
+          if (process.platform === "linux") process.kill(-child.pid!, "SIGKILL");
+          else child.kill("SIGKILL");
           await gone;
+          if (process.platform === "linux")
+            for (
+              let waited = 0;
+              (await testLock(file, process.platform)) !== "free";
+              waited += 25
+            ) {
+              if (waited > 5_000) throw new Error("the stand-in's lock was never let go");
+              await pause(25);
+            }
         },
       };
     }
