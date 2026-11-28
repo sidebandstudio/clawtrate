@@ -2549,7 +2549,21 @@ describe("F-552: through the client", () => {
       await until(() => gw.calls("agents.files.get").length > reads);
       await sleep(20);
     };
-    return { client, gw, files, bots, edit, begin, sent };
+    // Each name check the client begins, with its run: a test waits for the one it asserts on.
+    const names = client["botNames"];
+    const checks: Array<{ runId: string | undefined; done: Promise<void> }> = [];
+    const afterRun = names.afterRun.bind(names);
+    names.afterRun = (botId: string, sessionKey: string, runId?: string) => {
+      const done = afterRun(botId, sessionKey, runId);
+      checks.push({ runId, done });
+      return done;
+    };
+    /** The name check of run `id` has begun and ended, as has any begun meanwhile. */
+    const checked = async (id: string) => {
+      await until(() => checks.some((each) => each.runId === id), 10_000);
+      for (let n = 0; n < checks.length; n += 1) await checks[n]!.done;
+    };
+    return { client, gw, files, bots, edit, begin, sent, checked };
   }
 
   it("F-552: a name the bot writes in a run this device sent is the person's ask, applied with the picture kept out of its file, and Undo puts back the name it names", async () => {
@@ -2577,22 +2591,15 @@ describe("F-552: through the client", () => {
     }
   });
 
-  /** The run's end was checked: its file and history read, and whatever it led to done. */
-  async function settledEnd(gw: { calls: (method: string) => unknown[] }, reads: number) {
-    await until(() => gw.calls("agents.files.get").length > reads, 10_000);
-    await sleep(200);
-  }
-
   it("F-552: a run whose message the gateway didn't store as the owner's renames nothing", async () => {
-    const { client, gw, edit, begin } = await namingClient({ owner: false });
+    const { client, gw, edit, begin, checked } = await namingClient({ owner: false });
     try {
       const id = client.sendMessage("agent:new-bot:main", "call yourself Johnny");
       await until(() => gw.calls("chat.send").length === 1);
       await begin(id);
       edit(id, "Johnny", 2);
-      const reads = gw.calls("agents.files.get").length;
       gw.emit("agent", agentEvent(id, 4, "lifecycle", { phase: "end" }, "agent:new-bot:main"));
-      await settledEnd(gw, reads);
+      await checked(id);
       expect(gw.calls("agents.update")).toEqual([]);
       expect(client.state.botNames ?? []).toEqual([]);
     } finally {
@@ -2601,7 +2608,7 @@ describe("F-552: through the client", () => {
   });
 
   it("F-552: a start read served after the run wrote the file finds the run's own name: nothing is renamed", async () => {
-    const { client, gw, edit } = await namingClient();
+    const { client, gw, edit, checked } = await namingClient();
     try {
       const id = client.sendMessage("agent:new-bot:main", "call yourself Johnny");
       await until(() => gw.calls("chat.send").length === 1);
@@ -2620,7 +2627,7 @@ describe("F-552: through the client", () => {
       held.resolve();
       await sleep(20);
       gw.emit("agent", agentEvent(id, 4, "lifecycle", { phase: "end" }, "agent:new-bot:main"));
-      await settledEnd(gw, 1);
+      await checked(id);
       expect(gw.calls("agents.update")).toEqual([]);
       expect(client.state.botNames ?? []).toEqual([]);
     } finally {
@@ -2629,7 +2636,7 @@ describe("F-552: through the client", () => {
   });
 
   it("F-552: a name another writer put in the file before the run started isn't this run's change", async () => {
-    const { client, gw, files, edit, begin } = await namingClient();
+    const { client, gw, files, edit, begin, checked } = await namingClient();
     try {
       // Someone else wrote Johnny into the file; the bot's own name is still New bot.
       files.content = "- **Name:** Johnny\n";
@@ -2638,9 +2645,8 @@ describe("F-552: through the client", () => {
       await begin(id);
       // The run writes the file, leaving the name as it found it.
       edit(id, "Johnny", 2);
-      const reads = gw.calls("agents.files.get").length;
       gw.emit("agent", agentEvent(id, 4, "lifecycle", { phase: "end" }, "agent:new-bot:main"));
-      await settledEnd(gw, reads);
+      await checked(id);
       expect(gw.calls("agents.update")).toEqual([]);
     } finally {
       client.stop();
@@ -2799,7 +2805,7 @@ describe("F-552: through the client", () => {
   });
 
   it("F-552: a run whose history can't be read at its end renames nothing: who sent it isn't known", async () => {
-    const { client, gw, edit, begin } = await namingClient();
+    const { client, gw, edit, begin, checked } = await namingClient();
     try {
       const id = client.sendMessage("agent:new-bot:main", "call yourself Johnny");
       await until(() => gw.calls("chat.send").length === 1);
@@ -2808,9 +2814,8 @@ describe("F-552: through the client", () => {
       gw.handlers["chat.history"] = () => {
         throw new Error("the gateway was busy");
       };
-      const reads = gw.calls("agents.files.get").length;
       gw.emit("agent", agentEvent(id, 4, "lifecycle", { phase: "end" }, "agent:new-bot:main"));
-      await settledEnd(gw, reads);
+      await checked(id);
       await sleep(300);
       expect(gw.calls("agents.update")).toEqual([]);
       expect(client.state.botNames ?? []).toEqual([]);
@@ -2820,7 +2825,7 @@ describe("F-552: through the client", () => {
   });
 
   it("F-552: a task without live updates has no history read shown to cover the run's end: it renames nothing", async () => {
-    const { client, gw, edit, begin } = await namingClient();
+    const { client, gw, edit, begin, checked } = await namingClient();
     const key = "agent:new-bot:main";
     try {
       // A read fails, and Try again can't start the task's live updates: a read at the run's end
@@ -2842,9 +2847,8 @@ describe("F-552: through the client", () => {
       await until(() => gw.calls("chat.send").length === 1);
       await begin(id);
       edit(id, "Johnny", 2);
-      const reads = gw.calls("agents.files.get").length;
       gw.emit("agent", agentEvent(id, 4, "lifecycle", { phase: "end" }, key));
-      await settledEnd(gw, reads);
+      await checked(id);
       expect(gw.calls("agents.update")).toEqual([]);
       expect(client.state.botNames ?? []).toEqual([]);
     } finally {
@@ -2853,7 +2857,7 @@ describe("F-552: through the client", () => {
   });
 
   it("F-552: a history read that failed and was tried again at once isn't read: it renames nothing", async () => {
-    const { client, gw, edit, begin } = await namingClient();
+    const { client, gw, edit, begin, checked } = await namingClient();
     const key = "agent:new-bot:main";
     let stop = () => {};
     let tries = 0;
@@ -2877,7 +2881,6 @@ describe("F-552: through the client", () => {
       };
       client.reloadSession(key);
       await until(() => reads === 1);
-      const fileReads = gw.calls("agents.files.get").length;
       gw.emit("agent", agentEvent(id, 4, "lifecycle", { phase: "end" }, key));
       // The history read is queued behind the one on its way.
       await until(() => (client["loads"].get(key)?.again ?? null) !== null);
@@ -2889,7 +2892,7 @@ describe("F-552: through the client", () => {
         client.reloadSession(key);
       });
       held.resolve();
-      await settledEnd(gw, fileReads);
+      await checked(id);
       await until(() => !client["loads"].has(key));
       expect(tries).toBe(1);
       expect(gw.calls("agents.update")).toEqual([]);
