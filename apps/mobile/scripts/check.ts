@@ -246,7 +246,7 @@ export async function main(): Promise<number> {
       `Starting the development gateway instance ${record.instance} (it seeds its bots; a few minutes)…`,
     );
     if (devGateway("start", "--instance", record.instance, "--run-id", run) !== 0)
-      throw new Error("The development gateway did not start.");
+      throw new Error("pnpm dev-gateway start failed; its output above says which step.");
     const gateway = readDevConnection(REPO, { instance: record.instance });
     if (!gateway) throw new Error(`The instance ${record.instance} is not running.`);
     const driverEnv = maestroEnv(await closedPort());
