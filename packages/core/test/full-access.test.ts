@@ -184,6 +184,8 @@ describe("full access, with no switch", () => {
     // by core at once, and no request reaches the gateway (docs/decisions.md, 2026-11-25).
     const gateway = grantingGateway(READ_SCOPES);
     gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "never" });
+    // Named, so the send isn't refused first as written for an unnamed gateway.
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-test" });
     const { client } = fullClient(gateway);
     await client.start();
     await client.connect({ url: URL, token: SHARED });
