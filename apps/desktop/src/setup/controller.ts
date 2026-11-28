@@ -482,7 +482,7 @@ export class SetupController implements SetupHost {
     }
     // A program an install started may still be running: setting up isn't offered, since it
     // would move that attempt's files. A step's own card stays; Try again looks once more.
-    if (look.outcome === "not-found" && this.installer?.().running?.()) {
+    if (look.outcome === "not-found" && (await this.installer?.().running?.())) {
       if (attempt !== this.attempt) return;
       this.publish({
         ...initialSetupState,

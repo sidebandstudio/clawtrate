@@ -8,7 +8,8 @@
 // started, descendants too, before an attempt's files are removed or the app
 // quits. A gateway a service manager starts is that manager's, never in it.
 
-import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn as nodeSpawn, type ChildProcess } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 
 export type InstallRequest = {
@@ -37,7 +38,16 @@ export type InstallResult = {
    * bounded wait: what it may still write is never removed on its account.
    */
   lingering: boolean;
+  /** The group that may still run, when `lingering`: what an attempt's record keeps of it. */
+  group?: GroupMark | null;
 };
+
+/**
+ * A process group an install started whose end couldn't be confirmed: its id, which is its
+ * leader's PID, and that leader's start time as the system reports it, or null when it couldn't
+ * be read. Kept in the attempt's record, so that a later app process knows it too.
+ */
+export type GroupMark = { pgid: number; start: string | null };
 
 export type RunInstallProgram = (request: InstallRequest) => Promise<InstallResult>;
 
@@ -61,6 +71,47 @@ export function checkShape(request: InstallRequest): void {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || !SAFE_ENV_VALUE.test(value) || value.length > 4096)
       throw new Error("refusing an environment variable the install doesn't pass");
   }
+}
+
+/**
+ * When the process `pid` started, as the system reports it, or null when there is no such
+ * process or it can't be read: `/proc/<pid>/stat`'s start time on Linux, `ps`'s on macOS. With
+ * the PID it tells one process from a later one given the same number.
+ */
+export async function processStart(pid: number): Promise<string | null> {
+  if (!Number.isInteger(pid) || pid <= 1) return null;
+  if (process.platform === "linux") {
+    const stat = await readFile(`/proc/${pid}/stat`, "utf8").catch(() => null);
+    // The fields after the command's closing parenthesis; the start time is the 22nd field.
+    const start = stat?.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    return start && /^\d+$/.test(start) ? start : null;
+  }
+  return new Promise((done) => {
+    execFile(
+      "/bin/ps",
+      ["-o", "lstart=", "-p", String(pid)],
+      { env: { PATH: "/usr/bin:/bin", LC_ALL: "C" }, timeout: 5_000, maxBuffer: 4096 },
+      (error, stdout) => done(error ? null : stdout.trim() || null),
+    );
+  });
+}
+
+/**
+ * Whether a group an earlier app process recorded may still run. Its leader is looked up by its
+ * PID first, which sends it nothing: the same start time is the same process, still running; a
+ * process with another start time holds that number now, so the recorded leader ended, and the
+ * group with it, since a PID isn't given out again while a group of that id has a member left.
+ * Only with no process of that PID is the group asked, with signal 0, which delivers nothing,
+ * whether any member is left. A leader whose start couldn't be recorded is taken as running.
+ */
+export async function markedGroupRuns(
+  mark: GroupMark,
+  start: (pid: number) => Promise<string | null> = processStart,
+  alive: (pgid: number) => boolean = groupAlive,
+): Promise<boolean> {
+  const leader = await start(mark.pgid);
+  if (leader !== null) return mark.start === null || leader === mark.start;
+  return alive(mark.pgid);
 }
 
 /** Whether any process of the group `pgid` is still there. */
@@ -117,6 +168,7 @@ export class InstallRunner {
   private readonly unended = new Set<number>();
   private readonly spawnImpl: typeof nodeSpawn;
   private readonly timing: GroupTiming;
+  private readonly identify: (pid: number) => Promise<string | null>;
   private closed = false;
 
   constructor(
@@ -126,9 +178,12 @@ export class InstallRunner {
       alive?: (pgid: number) => boolean;
       graceMs?: number;
       killWaitMs?: number;
+      /** For the host's tests: when a process started (`processStart`). */
+      identify?: (pid: number) => Promise<string | null>;
     } = {},
   ) {
     this.spawnImpl = options.spawn ?? nodeSpawn;
+    this.identify = options.identify ?? processStart;
     this.timing = {
       alive: options.alive ?? groupAlive,
       graceMs: options.graceMs ?? STOP_GRACE_MS,
@@ -171,6 +226,9 @@ export class InstallRunner {
         child.once("error", () => resolve(notStarted));
         return;
       }
+      // Read while the leader is surely there: what a record keeps if the group outlives its step.
+      const started = this.identify(pgid).catch(() => null);
+      const mark = async (): Promise<GroupMark> => ({ pgid, start: await started });
       let ended: Promise<boolean> | null = null;
       /** Ends the whole group once, and remembers the wait. */
       const end = () => (ended ??= endGroup(pgid, this.timing));
@@ -223,7 +281,7 @@ export class InstallRunner {
         child.stdout?.destroy();
         child.stderr?.destroy();
         // Resolved only once nothing of the group is left.
-        void drained.then((gone) =>
+        void drained.then(async (gone) =>
           resolve({
             exitCode: code,
             stdout: tooLarge ? "" : kept.join("\n"),
@@ -232,6 +290,7 @@ export class InstallRunner {
             stopped,
             failed,
             lingering: !gone,
+            group: gone ? null : await mark(),
           }),
         );
       };
@@ -240,12 +299,13 @@ export class InstallRunner {
        * still running: no exit may ever come. The group stays tracked until it is gone, and a late
        * exit changes nothing.
        */
-      const stopFailed = (gone: boolean) => {
+      const stopFailed = async (gone: boolean) => {
         if (gone || settled) return;
         settled = true;
         clearTimeout(timer);
         child.stdout?.destroy();
         child.stderr?.destroy();
+        const group = await mark();
         resolve({
           exitCode: null,
           stdout: tooLarge ? "" : kept.join("\n"),
@@ -254,6 +314,7 @@ export class InstallRunner {
           stopped,
           failed: false,
           lingering: true,
+          group,
         });
       };
       const timer = setTimeout(() => {

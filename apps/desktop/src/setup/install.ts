@@ -64,7 +64,13 @@ import { Readable } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { pipeline } from "node:stream/promises";
 import type { InstallPins, InstallTarget } from "./install-pins.ts";
-import { safeValue, type InstallRequest, type InstallResult } from "./install-runner.ts";
+import {
+  markedGroupRuns,
+  safeValue,
+  type GroupMark,
+  type InstallRequest,
+  type InstallResult,
+} from "./install-runner.ts";
 
 /**
  * On Linux, a user service is reached through the session's bus: only these two, each of the
@@ -1072,6 +1078,11 @@ export type InstallRecord = {
   ownerIdentity?: string;
   /** A later attempt can clear only an early leftover. The active attempt can prove its own profile. */
   stage: Stage;
+  /**
+   * The attempt's process groups whose end couldn't be confirmed: nothing of any attempt moves
+   * while one may still run, in this app process or a later one.
+   */
+  groups?: GroupMark[];
 };
 
 /** The program folder's record: the same id, version and profile as Clawtrate's, written once. */
@@ -1081,6 +1092,17 @@ type FolderRecord = { id: string; version: string; profile: string };
 type ProfileProof = { dir: Stats; owner: Stats };
 
 const identity = (stat: Stats) => `${stat.dev}:${stat.ino}`;
+
+/** A group mark as a record keeps it; anything else in its place is passed over. */
+const isMark = (value: unknown): value is GroupMark => {
+  const { pgid, start } = (value ?? {}) as Record<string, unknown>;
+  return (
+    typeof pgid === "number" &&
+    Number.isInteger(pgid) &&
+    pgid > 1 &&
+    (start === null || (typeof start === "string" && start.length <= 128))
+  );
+};
 
 type PendingInstall = {
   id: string;
@@ -1137,6 +1159,11 @@ export type InstallOptions = {
    * attempt's own steps count.
    */
   programsLeft?: () => boolean;
+  /**
+   * Whether a group a record kept may still run (`markedGroupRuns`); the host's tests give a
+   * stand-in.
+   */
+  groupRuns?: (mark: GroupMark) => Promise<boolean>;
   /** For the host's tests: asked before each file the install makes is opened, then before it is written; may throw. */
   beforeWrite?: (path: string, at: "open" | "write") => void | Promise<void>;
   log?: (line: string) => void;
@@ -1182,6 +1209,15 @@ export class Installer {
   private lingering = false;
   /** The id whose staging folder this run created itself: the only staging folder it may remove as its own. */
   private stagingMade: string | null = null;
+  /** This attempt's groups whose end couldn't be confirmed, kept in its record. */
+  private readonly marks: GroupMark[] = [];
+  /** Where this attempt's record stands, once reserved: what a mark is written with. */
+  private written: {
+    id: string;
+    stage: Stage;
+    port: number | null;
+    profile?: ProfileProof;
+  } | null = null;
 
   constructor(options: InstallOptions) {
     this.options = options;
@@ -1232,13 +1268,30 @@ export class Installer {
         );
         if (!known) throw new Error("refusing a command the install doesn't run");
       })
-      .then((result) => {
+      .then(async (result) => {
         if (result.lingering) {
           this.lingering = true;
           this.log("a program's process group couldn't be confirmed ended");
+          if (result.group) await this.keepMark(result.group);
         }
         return result;
       });
+  }
+
+  /**
+   * Keeps a group that may still run in this attempt's record, so a later app process holds
+   * every clean-up and move until it is gone. Before the record exists there is nothing of the
+   * attempt's to hold, and this app's runner keeps it meanwhile.
+   */
+  private async keepMark(mark: GroupMark): Promise<void> {
+    this.marks.push(mark);
+    const at = this.written;
+    if (!at) return;
+    try {
+      await this.writeStage(at.id, at.stage, at.port, at.profile);
+    } catch {
+      this.log("a group that may still run couldn't be kept in the record");
+    }
   }
 
   private env(extra: Record<string, string> = {}): Record<string, string> {
@@ -1403,13 +1456,23 @@ export class Installer {
   }
 
   /** Whether a program an attempt started may still be running; nothing of any attempt is moved then. */
-  running(): boolean {
+  running(): Promise<boolean> {
     return this.programsLeft();
   }
 
-  /** The app's runner when there is one, so a group found ended clears it; else this attempt's steps. */
-  private programsLeft(): boolean {
-    return this.options.programsLeft ? this.options.programsLeft() : this.lingering;
+  /**
+   * The app's runner when there is one, so a group found ended clears it; else this attempt's
+   * steps. Then every group the attempt's record keeps, which an earlier app process may have
+   * left running.
+   */
+  private async programsLeft(): Promise<boolean> {
+    if (this.options.programsLeft ? this.options.programsLeft() : this.lingering) return true;
+    const record = await readOwn(this.options.place.recordFile);
+    const kept = record ? parsed(record.text)?.groups : undefined;
+    const marks = [...this.marks, ...(Array.isArray(kept) ? kept.filter(isMark) : [])];
+    const runs = this.options.groupRuns ?? ((mark: GroupMark) => markedGroupRuns(mark));
+    for (const mark of marks) if (await runs(mark)) return true;
+    return false;
   }
 
   /** Removes an early attempt, before any profile was created. */
@@ -1641,7 +1704,7 @@ export class Installer {
       !proof ||
       proof.id !== id ||
       proof.staging ||
-      this.programsLeft() ||
+      (await this.programsLeft()) ||
       !trashSetup ||
       !(await this.serviceAbsent()) ||
       !(await this.sameProfile(place.stateDir, id, profile))
@@ -1682,7 +1745,12 @@ export class Installer {
     const { place, trashSetup } = this.options;
     const { bundle } = this.removalPaths;
     let removal = await this.removal();
-    if (!removal || removal.id !== id || !(await this.serviceAbsent()) || this.programsLeft())
+    if (
+      !removal ||
+      removal.id !== id ||
+      !(await this.serviceAbsent()) ||
+      (await this.programsLeft())
+    )
       return "kept";
     if (removal.bundleGone) {
       if (
@@ -1707,7 +1775,7 @@ export class Installer {
         removal.bundleGone ||
         removal.moves.some((move) => !move.staged) ||
         !(await this.serviceAbsent()) ||
-        this.programsLeft()
+        (await this.programsLeft())
       )
         throw new Error("setup changed");
       await trashSetup(bundle);
@@ -1766,6 +1834,7 @@ export class Installer {
       ...(profile
         ? { profileIdentity: identity(profile.dir), ownerIdentity: identity(profile.owner) }
         : {}),
+      ...(this.marks.length ? { groups: this.marks } : {}),
     };
   }
 
@@ -1784,6 +1853,7 @@ export class Installer {
       await unlinkIfSame(next, made);
       throw error;
     }
+    this.written = { id, stage, port, ...(profile ? { profile } : {}) };
   }
 
   /**
@@ -1840,6 +1910,7 @@ export class Installer {
         [this.at.record, marker],
       ]);
     }
+    this.written = { id, stage: "installing", port: null };
     // Reserved. A scratch link that stays is the same file as the record, removed with the attempt.
     if (!(await unlinkIfSame(next, scratch))) this.log("the record's scratch link stayed");
     return null;
@@ -1958,7 +2029,7 @@ export class Installer {
     });
 
     // Before anything is made or moved: no program an earlier attempt started may still write.
-    if (this.programsLeft()) return stopped("running", -1);
+    if (await this.programsLeft()) return stopped("running", -1);
     // Then the user manager, then the place again.
     if (!(await this.userManager())) return stopped("user-service", -1);
     if (action) {
@@ -2013,7 +2084,7 @@ export class Installer {
       extra: Partial<InstallFailure> = {},
     ) => {
       // A program that may still write there: nothing of the attempt is removed under it.
-      const running = this.programsLeft();
+      const running = await this.programsLeft();
       const removed = !running && (await this.discard(id));
       const cleanup: InstallCleanup = running ? "running" : removed ? "removed" : "unproven";
       return stopped(kind, step, {
@@ -2202,7 +2273,7 @@ export class Installer {
         this.log(
           `the service wasn't confirmed installed: exit=${installed.exitCode} timedOut=${installed.timedOut} definition=${written}`,
         );
-        if (written === "absent" && !this.programsLeft()) {
+        if (written === "absent" && !(await this.programsLeft())) {
           const discarded = (await this.prepareRemoval(id, profile))
             ? await this.finishRemoval(id)
             : "kept";

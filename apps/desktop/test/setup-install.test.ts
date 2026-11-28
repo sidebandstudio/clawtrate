@@ -29,7 +29,7 @@ import { rename } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CHECKED_INSTALL_NODE,
   DARWIN_GIT,
@@ -58,7 +58,12 @@ import {
   type InstallOptions,
 } from "../src/setup/install.ts";
 import { installTarget, PINS } from "../src/setup/install-pins.ts";
-import { InstallRunner, type InstallRequest } from "../src/setup/install-runner.ts";
+import {
+  InstallRunner,
+  processStart,
+  type GroupMark,
+  type InstallRequest,
+} from "../src/setup/install-runner.ts";
 import { standIn, type StandIn } from "./fixtures/install-stand-in.ts";
 
 let open: StandIn[] = [];
@@ -1832,6 +1837,8 @@ describe("F-502 F-503: the CodeRabbit round's cases", () => {
       () => {},
     );
     expect(result).toMatchObject({ timedOut: true, lingering: true });
+    // What an attempt's record keeps of it: the group's id and its leader's start, read at its start.
+    expect(result.group).toEqual({ pgid: expect.any(Number), start: expect.any(String) });
     // Its step is over and the runner no longer tracks it as one; it is still reported.
     for (let waited = 0; own.running().length > 0; waited += 50) {
       expect(waited, "the group's step ends").toBeLessThan(10_000);
@@ -1968,6 +1975,87 @@ describe("F-502 F-503: the CodeRabbit round's cases", () => {
     expect(json(stand.place.recordFile)).toMatchObject({ stage: "onboarded" });
     expect(existsSync(stand.place.programDir)).toBe(true);
     expect(existsSync(stand.place.stateDir)).toBe(true);
+  });
+
+  describe("after the app restarts, a group an earlier attempt left may still run (r4726579205)", () => {
+    /** A process of the test's own, leading its own group: the earlier attempt's survivor. */
+    const survivor = () => nodeSpawn("/bin/sleep", ["60"], { detached: true, stdio: "ignore" });
+    /** The earlier app process: its installer step's group outlives the step, as `mark`. */
+    async function earlier(stand: StandIn, mark: GroupMark) {
+      const { outcome } = await runAll(
+        installer(stand, {
+          run: async (request, check) => {
+            const result = await runner.run(request, check);
+            return request.args.includes("--runtime-only")
+              ? { ...result, lingering: true, group: mark }
+              : result;
+          },
+        }),
+      );
+      expect(outcome).toMatchObject({
+        ok: false,
+        failure: { kind: "installer", cleanup: "running" },
+      });
+      expect(json(stand.place.recordFile)).toMatchObject({ stage: "installing", groups: [mark] });
+    }
+
+    it("F-502: with the group alive, a new app process moves nothing and says it is still running", async () => {
+      const stand = await make();
+      const left = survivor();
+      try {
+        const mark = { pgid: left.pid!, start: await processStart(left.pid!) };
+        expect(mark.start).not.toBeNull();
+        await earlier(stand, mark);
+        const where = () => {
+          const { dev, ino } = statSync(stand.place.programDir);
+          return `${dev}:${ino} ${readFileSync(stand.place.recordFile, "utf8")}`;
+        };
+        const before = where();
+        // A new installer knows nothing of the earlier runner: only the record.
+        const after = installer(stand);
+        expect(await after.running()).toBe(true);
+        expect((await runAll(after)).outcome).toMatchObject({
+          ok: false,
+          failure: { kind: "running", step: -1, cleanup: "none" },
+        });
+        expect(where()).toBe(before);
+      } finally {
+        left.kill("SIGKILL");
+      }
+    });
+
+    it("F-502: with the group gone, a new app process clears the earlier attempt and sets up", async () => {
+      const stand = await make();
+      const left = survivor();
+      const mark = { pgid: left.pid!, start: await processStart(left.pid!) };
+      await earlier(stand, mark);
+      const gone = new Promise((done) => left.once("exit", done));
+      left.kill("SIGKILL");
+      await gone;
+      const after = installer(stand);
+      expect(await after.running()).toBe(false);
+      expect((await runAll(after)).outcome).toMatchObject({ ok: true });
+      expect(json(stand.place.recordFile)).toMatchObject({ stage: "installed" });
+      expect(json(stand.place.recordFile).groups).toBeUndefined();
+    });
+
+    it("F-502: when the recorded number belongs to another process now, nothing is sent to it and setup goes on", async () => {
+      const stand = await make();
+      const other = survivor();
+      const kills = vi.spyOn(process, "kill");
+      try {
+        // The recorded leader started at another time: this process only has its number.
+        await earlier(stand, { pgid: other.pid!, start: "a start of another process" });
+        expect((await runAll(installer(stand))).outcome).toMatchObject({ ok: true });
+        const sent = kills.mock.calls.filter(([pid]) => Math.abs(pid) === other.pid);
+        expect(sent).toEqual([]);
+        expect(other.exitCode).toBeNull();
+        expect(other.signalCode).toBeNull();
+      } finally {
+        kills.mockRestore();
+        other.kill("SIGKILL");
+      }
+    });
   });
 
   it("F-502: a reader of the output that throws stops the step instead of leaving it unresolved", async () => {
