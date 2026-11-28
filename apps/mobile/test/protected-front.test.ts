@@ -28,6 +28,7 @@ import {
   trackAnswer,
   type FrontRequest,
   KILLED_MS,
+  maestroRun,
   type MaestroChild,
   type MaestroRun,
   type PictureFailureReads,
@@ -498,6 +499,38 @@ describe("F-557: the protected front keeps the gateway's side of what it passed 
     await new Promise<void>((resolve) => gateway.server.close(() => resolve()));
   });
 
+  it("F-557: described as it was when the step failed, an answer the gateway gave afterwards is told as later, and its log is cut there", async () => {
+    const start = Date.UTC(2026, 10, 28, 12, 0, 0);
+    const clock = clockAt(start);
+    const gateway = await holdingGateway();
+    const server = createServer();
+    servers.push(server);
+    const front = await serveFront(server, "127.0.0.1", gateway.port);
+    const app = request({ host: "127.0.0.1", port: front.port, path: "/ticket", agent: phone });
+    app.on("error", () => {});
+    app.end();
+    await expect.poll(() => gateway.held.length).toBe(1);
+    // The step fails 60 s on, with the gateway's answer still to come.
+    clock.set(start + 60_000);
+    const failed = front.snapshot();
+    // 5 s later, during the reads that explain the failure, the gateway answers.
+    clock.set(start + 65_000);
+    gateway.held[0]!.writeHead(200, { "content-type": "application/json" }).end("{}");
+    await expect.poll(() => front.requests[0]!.ended).toBe("sent");
+    const log = [
+      "2026-11-28T12:00:30.000Z [sqlite/transaction] slow SQLite transaction step",
+      "2026-11-28T12:01:03.000Z [ws] after the step failed",
+    ].join("\n");
+    expect(front.describe(log, failed).split("\n")).toEqual([
+      "+0.0 s GET elsewhere -> no answer yet; the gateway hadn't answered after 60000 ms; it answered 200 after 65000 ms, after the step failed",
+      "  The gateway's log then:",
+      "    +30.0 s 12:00:30.000Z [sqlite/transaction]",
+    ]);
+    // Described as it is now, the same request was answered.
+    expect(front.describe(log).split("\n")).toEqual(["+0.0 s GET elsewhere -> 200 in 65000 ms"]);
+    await front.close();
+  });
+
   it("F-557: a close bounded in time leaves no timer once it is done", async () => {
     const timers = () => process.getActiveResourcesInfo().filter((each) => each === "Timeout");
     // Done at once, so nothing but the close runs in between: no other timer comes or goes.
@@ -572,11 +605,11 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
       await new Promise((resolve) => setImmediate(resolve));
     return existsSync(file);
   }
-  afterEach(() => {
+  afterEach(async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
-    for (const cleanup of cleanups.splice(0)) cleanup();
+    for (const cleanup of cleanups.splice(0)) await cleanup();
   });
   /** Whether a process runs, by its PID: one killed and reaped is gone. */
   const alive = (pid: number) => {
@@ -604,13 +637,17 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
     Object.assign(new Error("hierarchy failed"), { stderr: "iOS driver not ready in time" });
 
   /**
-   * Maestro, standing in for `screenText`'s runner. Its first run says at once that the driver
-   * didn't start, with `first`, or runs until it is killed; any later run runs until killed.
-   * `killed` says what a SIGKILL does to a run: by default its process exits and the run ends at
-   * once. `runs` keeps what each run was asked, and whether it still runs.
+   * Maestro, standing in for `screenText`'s runner. Its first run says that the driver didn't
+   * start, at once with `first`, or when the test calls `tell`, or else runs until it is killed;
+   * any later run runs until killed. `killed` says what a SIGKILL does to a run: by default its
+   * process exits and the run ends at once. `runs` keeps what each run was asked, and whether it
+   * still runs.
    */
   function standIn(
-    options: { first?: "driver didn't start"; killed?: (run: FakeRun) => void } = {},
+    options: {
+      first?: "driver didn't start" | "driver didn't start, when told";
+      killed?: (run: FakeRun) => void;
+    } = {},
   ) {
     vi.stubEnv("CLAWTRATE_IOS_MAESTRO", "maestro");
     vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
@@ -639,16 +676,19 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
         };
       });
       if (runs.length === 1 && options.first === "driver didn't start") run.end(driverNotStarted());
+      if (runs.length === 1 && options.first === "driver didn't start, when told")
+        tell = () => run.end(driverNotStarted());
       return { child, done };
     };
-    return { runs, maestro };
+    let tell = () => {};
+    return { runs, maestro, tell: () => tell() };
   }
 
   it("F-557: a screen read past its time is stopped before the guard returns, its second try included", async () => {
     printed();
     const { runs, maestro } = standIn({ first: "driver didn't start" });
     const error = new Error(MAESTRO);
-    const screen = (signal: AbortSignal) => screenText(signal, maestro);
+    const screen = (signal: AbortSignal, deadline: number) => screenText(signal, deadline, maestro);
     expect(await pictureFailure(error, reads({ screen }), 50)).toBe(error);
     // The driver didn't start, so the screen was read again, and that read ended with the guard.
     expect(runs.map(({ args }) => args.at(-1))).toEqual([
@@ -663,10 +703,33 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
     // Killed, the first try says the driver didn't start, as a try would that hadn't yet.
     const { runs, maestro } = standIn({ killed: (run) => run.end(driverNotStarted()) });
     const error = new Error(MAESTRO);
-    const screen = (signal: AbortSignal) => screenText(signal, maestro);
+    const screen = (signal: AbortSignal, deadline: number) => screenText(signal, deadline, maestro);
     expect(await pictureFailure(error, reads({ screen }), 50)).toBe(error);
     expect(runs).toHaveLength(1);
     expect(runs[0]!.running).toBe(false);
+  });
+
+  it("F-557: a first try that fails past the guard's deadline, before its timer has run, starts no second try", async () => {
+    const out = printed();
+    // A clock only the test moves, and a guard whose timer won't run during the test.
+    const start = Date.UTC(2026, 10, 28, 12, 0, 0);
+    const clock = clockAt(start);
+    const { runs, maestro, tell } = standIn({ first: "driver didn't start, when told" });
+    const error = new Error(MAESTRO);
+    const guard = pictureFailure(
+      error,
+      reads({ screen: (signal, deadline) => screenText(signal, deadline, maestro) }),
+      60_000,
+    );
+    await vi.waitFor(() => expect(runs).toHaveLength(1));
+    // The deadline passes, and the first try says the driver didn't start before the timer runs.
+    clock.set(start + 60_000);
+    tell();
+    // A second try would start before anything else ran: once the queue is empty, there is none.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(runs).toHaveLength(1);
+    expect(await guard).toBe(error);
+    expect(out.text()).toContain("F-557: the screen couldn't be read (it timed out).");
   });
 
   it("F-557: the guard waits for a stopped screen read until its run has ended, though that takes longer than the read's time", async () => {
@@ -684,7 +747,7 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
     let returned = false;
     const guard = pictureFailure(
       error,
-      reads({ screen: (signal) => screenText(signal, maestro) }),
+      reads({ screen: (signal, deadline) => screenText(signal, deadline, maestro) }),
       1_000,
     ).finally(() => (returned = true));
     // The read's time runs out, and the run is killed; the read's time passes once more.
@@ -718,7 +781,7 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
       let returned = false;
       const guard = pictureFailure(
         error,
-        reads({ screen: (signal) => screenText(signal, maestro) }),
+        reads({ screen: (signal, deadline) => screenText(signal, deadline, maestro) }),
         1_000,
       ).finally(() => (returned = true));
       await vi.advanceTimersByTimeAsync(1_000 + KILLED_MS - 1);
@@ -733,42 +796,87 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
     }
   });
 
-  it(
+  /**
+   * Maestro, standing in as a real process: a shell script in a temporary folder that ignores
+   * SIGTERM, as a process can, and says it runs, by its PID, in `started`, unless `silent`, then
+   * runs on far longer than a test may. Each run is launched by the harness's own runner, and
+   * owned from its launch: the test's cleanup kills one still running and waits for it to end,
+   * then removes the folder.
+   */
+  function realStandIn(options: { silent?: true } = {}) {
+    const dir = mkdtempSync(join(tmpdir(), "clawtrate-maestro-"));
+    const started = join(dir, "started");
+    const script = join(dir, "maestro");
+    const says = options.silent
+      ? ""
+      : `echo $$ > "${started}.part" && mv "${started}.part" "${started}"\n`;
+    writeFileSync(script, `#!/bin/sh\ntrap '' TERM\n${says}exec sleep 600\n`, { mode: 0o755 });
+    vi.stubEnv("CLAWTRATE_IOS_MAESTRO", script);
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    const launched: Array<ReturnType<MaestroRun>> = [];
+    const maestro: MaestroRun = (file, args, runOptions) => {
+      const run = maestroRun(file, args, runOptions);
+      launched.push(run);
+      return run;
+    };
+    cleanups.push(async () => {
+      for (const { child, done } of launched) {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        await done.catch(() => {});
+      }
+      rmSync(dir, { recursive: true, force: true });
+    });
+    return { dir, started, maestro, launched };
+  }
+
+  // A shell script with a shebang runs on POSIX alone.
+  it.skipIf(process.platform === "win32")(
     "F-557: a real screen read past its time is killed though it ignores SIGTERM, and has exited before the guard returns",
     { timeout: 15_000 },
     async () => {
       printed();
-      const dir = mkdtempSync(join(tmpdir(), "clawtrate-maestro-"));
-      cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-      const started = join(dir, "started");
-      // Maestro, standing in: it ignores SIGTERM, as a process can, says it runs, by its PID,
-      // and runs on far longer than this test may: only a kill ends it in time.
-      const script = join(dir, "maestro");
-      writeFileSync(
-        script,
-        `#!/bin/sh\ntrap '' TERM\necho $$ > "${started}.part" && mv "${started}.part" "${started}"\nexec sleep 600\n`,
-        { mode: 0o755 },
-      );
-      vi.stubEnv("CLAWTRATE_IOS_MAESTRO", script);
-      vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+      const { started, maestro } = realStandIn();
       // The guard's time runs out only once the stand-in runs: no timer decides the order.
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const error = new Error(MAESTRO);
       let returned = false;
       const guard = pictureFailure(
         error,
-        reads({ screen: (signal) => screenText(signal) }),
+        reads({ screen: (signal, deadline) => screenText(signal, deadline, maestro) }),
         60_000,
       ).finally(() => (returned = true));
       // Waited for until it runs, and no longer once the guard has returned, as it would if the
       // stand-in didn't start.
       expect(await appeared(started, () => returned), "the stand-in Maestro started").toBe(true);
       const pid = Number(readFileSync(started, "utf8"));
-      cleanups.push(() => alive(pid) && process.kill(pid, "SIGKILL"));
       expect(alive(pid)).toBe(true);
       vi.advanceTimersByTime(60_000);
       expect(await guard).toBe(error);
       expect(alive(pid)).toBe(false);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "F-557: a real stand-in whose start is never seen is killed and waited for by the test's cleanup",
+    { timeout: 15_000 },
+    async () => {
+      printed();
+      const { dir, started, maestro, launched } = realStandIn({ silent: true });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const guard = pictureFailure(
+        new Error(MAESTRO),
+        reads({ screen: (signal, deadline) => screenText(signal, deadline, maestro) }),
+        60_000,
+      );
+      // The start isn't seen in time.
+      expect(await appeared(started, () => false, 200)).toBe(false);
+      expect(launched).toHaveLength(1);
+      // The test's cleanup leaves no process and no folder.
+      for (const cleanup of cleanups.splice(0)) await cleanup();
+      const [run] = launched;
+      expect(run!.child.exitCode !== null || run!.child.signalCode !== null).toBe(true);
+      expect(existsSync(dir)).toBe(false);
+      await guard;
     },
   );
 
@@ -780,7 +888,7 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
     returned = true;
     expect(await byGuard).toBe(false);
     const byCleanup = appeared(missing, () => false, 60_000);
-    for (const cleanup of cleanups.splice(0)) cleanup();
+    for (const cleanup of cleanups.splice(0)) await cleanup();
     expect(await byCleanup).toBe(false);
   });
 

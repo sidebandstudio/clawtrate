@@ -2157,12 +2157,15 @@ describe("the iOS app", () => {
       } catch (error) {
         // What the front was asked and answered, the gateway's side and its log's lines then, and
         // the app's reason, each read in a minute at most; Maestro's failure is the one that stands.
+        // The front is described as it was when the steps failed: what the gateway does during the
+        // reads below is told apart as later.
+        const failed = front!.snapshot();
         const bound = 60_000;
         throw await pictureFailure(
           error,
           {
-            screen: (signal) => screenText(signal),
-            front: () => front!.describe(gatewayLog()),
+            screen: (signal, deadline) => screenText(signal, deadline),
+            front: () => front!.describe(gatewayLog(), failed),
             log: () => appLog(Math.ceil((Date.now() - farSince) / 1000) + 30, bound),
           },
           bound,

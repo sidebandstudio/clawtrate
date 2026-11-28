@@ -309,7 +309,7 @@ export type MaestroRun = (
 ) => { child: MaestroChild; done: Promise<{ stdout: string; stderr: string }> };
 
 /** `execFile`, whose promise settles once the process has exited and its output has closed. */
-const maestroRun: MaestroRun = (file, args, options) => {
+export const maestroRun: MaestroRun = (file, args, options) => {
   const running = run(file, args, options);
   return { child: running.child, done: running };
 };
@@ -365,8 +365,14 @@ function killedOnAbort<T>(done: Promise<T>, child: MaestroChild, signal: AbortSi
  * not start is no result of the app's: it is asked once more, with the runner
  * installed afresh. With `signal`, the read ends when it is aborted: the try
  * running then is killed (`killedOnAbort`) and waited for, and no try starts after it.
+ * Nor does one start once `deadline` (a time as `Date.now()` gives it) has passed, though
+ * the timer that aborts `signal` may not have run yet.
  */
-async function hierarchy(signal?: AbortSignal, maestro: MaestroRun = maestroRun): Promise<string> {
+async function hierarchy(
+  signal?: AbortSignal,
+  deadline?: number,
+  maestro: MaestroRun = maestroRun,
+): Promise<string> {
   for (let attempt = 1; ; attempt += 1) {
     signal?.throwIfAborted();
     const { child, done } = maestro(
@@ -383,8 +389,8 @@ async function hierarchy(signal?: AbortSignal, maestro: MaestroRun = maestroRun)
       const { stdout } = await (signal ? killedOnAbort(done, child, signal) : done);
       return stdout;
     } catch (error) {
-      // Stopped: no second try, whatever the first one said.
-      if (signal?.aborted) throw error;
+      // Stopped, or out of time: no second try, whatever the first one said.
+      if (signal?.aborted || (deadline !== undefined && Date.now() >= deadline)) throw error;
       const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
       if (attempt === 1 && DRIVER_DID_NOT_START.test(`${stdout}${stderr}`)) continue;
       throw error;
@@ -428,7 +434,8 @@ export async function layout(): Promise<
  * is stopped after two minutes rather than hold back the failure it explains.
  */
 async function fieldTexts(): Promise<Map<string, string>> {
-  const stdout = await hierarchy(AbortSignal.timeout(2 * 60_000));
+  const limit = 2 * 60_000;
+  const stdout = await hierarchy(AbortSignal.timeout(limit), Date.now() + limit);
   const tree = JSON.parse(stdout.slice(stdout.indexOf("{"))) as Node;
   const found = new Map<string, string>();
   const walk = (node: Node) => {
@@ -1521,8 +1528,17 @@ export function gatewayLines(log: string, from: number, to: number, opened: numb
   ];
 }
 
-/** When the front's requests are described: its opening and now, as `Date.now()` gave them. */
-export type FrontMoment = { opened: number; now: number; gatewayLog: string };
+/**
+ * When the front's requests are described: its opening and `now`, as `Date.now()` gave them, and
+ * the gateway's log. With `afterwards`, the requests are as they were at `now` (`Front.snapshot`)
+ * and `afterwards` holds them as they are since: an answer the gateway gave later is told apart.
+ */
+export type FrontMoment = {
+  opened: number;
+  now: number;
+  gatewayLog: string;
+  afterwards?: readonly FrontRequest[];
+};
 
 /**
  * The front's requests, one line each, for a failure's message: when each came, its method, its
@@ -1530,7 +1546,8 @@ export type FrontMoment = { opened: number; now: number; gatewayLog: string };
  * time. No path or query is ever printed: they are public in CI, a query holds the ticket, and
  * Clawtrate's outgoing media path holds a task's session key. A request passed to the gateway
  * whose answer the app didn't get whole also says when the gateway answered, or that it hadn't
- * by `moment`, and is followed by the gateway log's lines from that time (`gatewayLines`).
+ * by `moment`, and is followed by the gateway log's lines from that time (`gatewayLines`), up to
+ * `moment` at most. One the gateway answered only after `moment` says so after that.
  */
 export function describeFrontRequests(
   requests: readonly FrontRequest[],
@@ -1538,7 +1555,7 @@ export function describeFrontRequests(
 ): string {
   if (requests.length === 0) return "(no requests)";
   return requests
-    .map((request) => {
+    .map((request, index) => {
       const method = FRONT_METHODS.has(request.method) ? request.method : "other";
       const answer =
         request.ended === "sent"
@@ -1555,12 +1572,22 @@ export function describeFrontRequests(
         : gateway.status !== undefined
           ? `the gateway answered ${gateway.status} after ${gateway.ms} ms`
           : `the gateway hadn't answered ${waited === undefined ? "yet" : `after ${waited} ms`}`;
+      // What the gateway did after `moment`, as a later fact.
+      const later = moment?.afterwards?.[index]?.gateway;
+      const unanswered = !gateway.failed && gateway.status === undefined;
+      const after =
+        !unanswered || later?.ms === undefined
+          ? ""
+          : later.failed
+            ? `; its connection failed after ${later.ms} ms, after the step failed`
+            : `; it answered ${later.status} after ${later.ms} ms, after the step failed`;
       if (!moment) return `${line}; ${side}`;
       const from = moment.opened + request.at;
       const to = from + (gateway.ms ?? moment.now - from);
-      return [`${line}; ${side}`, ...gatewayLines(moment.gatewayLog, from, to, moment.opened)].join(
-        "\n",
-      );
+      return [
+        `${line}; ${side}${after}`,
+        ...gatewayLines(moment.gatewayLog, from, to, moment.opened),
+      ].join("\n");
     })
     .join("\n");
 }
@@ -1584,18 +1611,21 @@ export function pictureReasons(log: string): string[] {
 
 /**
  * A read for a failure's message, given `ms`: what it gave, or that it threw or ran past `ms`.
- * Once `ms` has passed, the read's `signal` is aborted. A `stoppable` read (the screen's, whose
+ * The read is also given its `deadline`, `ms` from now: the timer that aborts its signal can
+ * run late, so the read can check the time itself. A read that fails past its deadline ran past
+ * `ms`. Once `ms` has passed, the read's `signal` is aborted. A `stoppable` read (the screen's, whose
  * run is killed and waited for, `killedOnAbort`) is then waited for until it has ended, so it
  * isn't running when this returns; one that didn't end says why (`NotStopped`), and is never
  * taken as ended. Any other read is given as long again to end, and left to itself after that.
  */
 async function within<T>(
-  read: (signal: AbortSignal) => T | Promise<T>,
+  read: (signal: AbortSignal, deadline: number) => T | Promise<T>,
   ms: number,
   stoppable = false,
 ): Promise<{ ok: true; value: T } | { ok: false; why: "threw" | "timed out" | NotStopped["why"] }> {
   const stop = new AbortController();
-  const reading = Promise.resolve().then(() => read(stop.signal));
+  const deadline = Date.now() + ms;
+  const reading = Promise.resolve().then(() => read(stop.signal, deadline));
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((resolve) => {
     timer = setTimeout(() => resolve(null), ms);
@@ -1618,7 +1648,8 @@ async function within<T>(
     );
     return { ok: false, why: "timed out" };
   } catch {
-    return { ok: false, why: "threw" };
+    // Failed once its time had passed, before the timer ran: out of time, as one that ran past it.
+    return { ok: false, why: Date.now() >= deadline ? "timed out" : "threw" };
   } finally {
     clearTimeout(timer);
   }
@@ -1627,10 +1658,10 @@ async function within<T>(
 /** What F-557's check reads to explain a failure at the protected address. */
 export type PictureFailureReads = {
   /**
-   * Maestro's view of the screen, as text, read until `signal` is aborted (`screenText`): once
-   * it is, the read ends, or fails with `NotStopped`.
+   * Maestro's view of the screen, as text, read until `signal` is aborted, and by `deadline`
+   * (`screenText`): once it is aborted, the read ends, or fails with `NotStopped`.
    */
-  screen: (signal: AbortSignal) => Promise<string>;
+  screen: (signal: AbortSignal, deadline: number) => Promise<string>;
   /** The front's requests, described (`describeFrontRequests`). */
   front: () => string;
   /** The app's log since the steps began. */
@@ -1779,11 +1810,19 @@ export type Front = {
   requests: FrontRequest[];
   /** The device token the gateway last issued over this address, or null. */
   issued: () => string | null;
-  /** The requests, described now (`describeFrontRequests`), with lines from `gatewayLog`. */
-  describe: (gatewayLog: string) => string;
+  /** The requests as they are now, copied: what comes after is kept apart from them. */
+  snapshot: () => FrontSnapshot;
+  /**
+   * The requests, described (`describeFrontRequests`) with lines from `gatewayLog`: as they are
+   * now, or as they were at `asOf`, with what the gateway did since told apart.
+   */
+  describe: (gatewayLog: string, asOf?: FrontSnapshot) => string;
   /** Closes the front, and ends each request to the gateway still running. */
   close: () => Promise<void>;
 };
+
+/** The front's requests as they were `at` (as `Date.now()` gave it). */
+export type FrontSnapshot = { at: number; requests: FrontRequest[] };
 
 /**
  * The protected front's serving, on `server` at `address` (`protectedFront` gives it TLS): it
@@ -1869,8 +1908,16 @@ export async function serveFront(
     port,
     requests,
     issued: () => issued.at(-1) ?? null,
-    describe: (gatewayLog) =>
-      describeFrontRequests(requests, { opened, now: Date.now(), gatewayLog }),
+    snapshot: () => ({ at: Date.now(), requests: structuredClone(requests) }),
+    describe: (gatewayLog, asOf) =>
+      asOf
+        ? describeFrontRequests(asOf.requests, {
+            opened,
+            now: asOf.at,
+            gatewayLog,
+            afterwards: requests,
+          })
+        : describeFrontRequests(requests, { opened, now: Date.now(), gatewayLog }),
     close: async () => {
       for (const each of relays) each.terminate();
       for (const socket of sockets) socket.destroy();
@@ -2066,10 +2113,15 @@ export async function relay(
 
 /**
  * Maestro's whole view of the screen as text: every label and value the app exposes. With
- * `signal`, the read, its second try included, is stopped and fails once it is aborted.
+ * `signal`, the read, its second try included, is stopped and fails once it is aborted, and
+ * no second try starts past `deadline` (`hierarchy`).
  */
-export async function screenText(signal?: AbortSignal, maestro?: MaestroRun): Promise<string> {
-  return hierarchy(signal, maestro);
+export async function screenText(
+  signal?: AbortSignal,
+  deadline?: number,
+  maestro?: MaestroRun,
+): Promise<string> {
+  return hierarchy(signal, deadline, maestro);
 }
 
 /** How many of the app's own data files hold each needle, as UTF-8 or UTF-16. */
