@@ -311,6 +311,48 @@ describe("F-569: Settings › Models: the defaults every bot uses", () => {
     }
   });
 
+  it("a first save's read-back that reads again after a newer save publishes nothing", async () => {
+    const { client, fake, stamp, accounts } = await models();
+    const patch = fake.gateway.handlers["config.patch"]!;
+    const get = fake.gateway.handlers["config.get"]!;
+    const started = deferred<void>();
+    const release = deferred<void>();
+    let older: unknown = null;
+    fake.gateway.handlers["config.patch"] = (params) => {
+      fake.gateway.handlers["config.patch"] = patch;
+      const response = patch(params);
+      // The first save's first read-back read waits until a newer save has settled.
+      fake.gateway.handlers["config.get"] = async (params) => {
+        fake.gateway.handlers["config.get"] = get;
+        older = get(params);
+        started.resolve();
+        await release.promise;
+        return older;
+      };
+      return response;
+    };
+    const first = client.setModelDefaults({ primary: "acme/dev-1@acme:home" }, false, stamp);
+    await started.promise;
+    try {
+      await client.setModelDefaults({ thinking: "high" }, false, stamp);
+      const second = accounts().defaultsChange?.id;
+      expect(accounts().defaults?.thinking).toBe("high");
+      // Its next read, begun after the newer save, would be answered with the older config.
+      fake.gateway.handlers["config.get"] = () => {
+        fake.gateway.handlers["config.get"] = get;
+        return older;
+      };
+      release.resolve();
+      await first;
+      expect(accounts().defaultsChange?.id).toBe(second);
+      expect(accounts().defaults?.thinking).toBe("high");
+    } finally {
+      fake.gateway.handlers["config.get"] = get;
+      release.resolve();
+      await first;
+    }
+  });
+
   it("requires a usable shared account in every bot's auth view", async () => {
     const fake = withLookup(new AccountsGateway());
     const auth = fake.gateway.handlers["models.authStatus"]!;

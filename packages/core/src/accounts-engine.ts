@@ -3889,6 +3889,8 @@ export class AccountsEngine {
     const fields = Object.keys(change.after) as Array<keyof DefaultsValues>;
     for (let reads = 0; reads < 2_000; reads += 1) {
       if (retired()) return;
+      // A newer change is the screen's: its own read-back shows the values, never this older one.
+      if (ctx.get().defaultsChange?.id !== change.id) return;
       if (ctx.now() - (goneAt ?? started) > (restart ? restartMs : 20_000)) break;
       if (!ctx.connected() || !named()) {
         goneAt ??= ctx.now();
