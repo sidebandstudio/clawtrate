@@ -54,8 +54,13 @@ import {
   defaultsValues,
   sameDefaults,
   defaultsPatch,
+  defaultsModelOf,
+  resolveDefaultsModel,
+  usableDefaultsAccount,
   MAX_FALLBACKS,
   type DefaultsChange,
+  type DefaultsBackupEdit,
+  type ModelDefaults,
   type DefaultsValues,
   readStep,
   SIGNIN_WAIT_MS,
@@ -118,6 +123,8 @@ export type AccountsContext = {
   /** The bots the client lists: ids, names, which is the default, and their pictures. */
   bots(): Array<{ id: string; name: string; isDefault: boolean; avatarUrl: string | null }>;
   connected(): boolean;
+  /** Changes when the socket opens or closes, including reconnects to the same gateway. */
+  socketEpoch?: () => number;
   /** The connection holds `operator.admin`. */
   admin(): boolean;
   /** Read the bot list again (`agents.list`). */
@@ -770,6 +777,23 @@ export class AccountsEngine {
     const defaultModel = readModelConfig(defaults.model).primary;
     const modelDefaults = readModelDefaults(root);
     const accounts = mergeAccounts(views, this.kinds);
+    const roster = this.ctx.bots();
+    const defaultModelAccounts = accounts
+      .filter(
+        (account) =>
+          !account.keptBy &&
+          roster.length > 0 &&
+          roster.every((bot) => {
+            const view = views.get(bot.id);
+            return (
+              view?.unavailable === null &&
+              view.profiles.some(
+                (profile) => profile.id === account.id && usableDefaultsAccount(profile.status),
+              )
+            );
+          }),
+      )
+      .map((account) => account.id);
     const main = asRecord(entries.main);
     const anyView = views.get("main") ?? [...views.values()][0];
     const bindings = [...views.keys()].map((botId) => {
@@ -798,6 +822,7 @@ export class AccountsEngine {
       labels: this.ctx.admin(),
       defaultModel,
       defaults: modelDefaults,
+      defaultModelAccounts,
       // A `main` listed on the gateway, with no folder of its own configured (row 33).
       mainShared: views.has("main") && (main === null || typeof main.agentDir !== "string"),
       accounts,
@@ -2789,151 +2814,277 @@ export class AccountsEngine {
 
   // Settings › Models: the defaults every bot uses (gateway-settings.md sections 4.1, 6, 7) ------
 
-  /**
-   * Change the default model, its backups or the thinking level. A change that restarts OpenClaw
-   * (reload `off`, or a setting whose `reloadKind` isn't `hot` or `none`, or can't be read) is held
-   * until the person presses Save and restart (`restart`). After the write it is read back, and
-   * counts as made only when each setting holds the value this device wrote.
-   */
+  /** Change one default or apply a backup edit to the list from the hash-bearing read. */
   async setDefaults(
     values: DefaultsValues,
     restart: boolean,
     beforeSend?: (sent: boolean) => void,
+    edit?: DefaultsBackupEdit,
+    changeId?: string,
   ): Promise<void> {
     this.requireAdmin("Changing the default model");
-    this.checkDefaults(values);
-    await this.writeDefaults(values, restart, null, beforeSend);
+    const held = changeId === undefined ? null : this.currentDefaultsChange(changeId, "held");
+    if (changeId !== undefined && !held)
+      throw new Error("This change is no longer waiting to save.");
+    if (!held) this.checkDefaults(values, edit);
+    await this.writeDefaults(
+      held?.after ?? values,
+      restart,
+      held,
+      beforeSend,
+      held?.backupEdit ?? edit,
+    );
   }
 
-  /**
-   * Put back what the last change replaced, only while every setting it wrote still holds what it
-   * wrote (section 6: evidence of matching content). Otherwise nothing is written, and the line
-   * says what is there now.
-   */
-  async putBackDefaults(beforeSend?: (sent: boolean) => void): Promise<void> {
+  /** Put back the record the viewer saw, while its settings still hold what it wrote. */
+  async putBackDefaults(
+    beforeSend?: (sent: boolean) => void,
+    changeId?: string,
+    restart = false,
+  ): Promise<void> {
     this.requireAdmin("Changing the default model");
-    const last = this.ctx.get().defaultsChange;
-    if (!last || last.status !== "saved") throw new Error("There is nothing to put back.");
-    await this.writeDefaults(last.before, true, last, beforeSend);
+    const last = this.currentDefaultsChange(changeId, "saved");
+    if (!last || last.canPutBack === false)
+      throw new Error("This change is no longer available to put back.");
+    await this.writeDefaults(last.before, restart, last, beforeSend);
+  }
+
+  private currentDefaultsChange(id: string | undefined, status: DefaultsChange["status"]) {
+    const change = this.ctx.get().defaultsChange;
+    return id !== undefined && change?.id === id && change.status === status ? change : null;
   }
 
   /** The values a person can set here: models the gateway lists, a level the model offers. */
-  private checkDefaults(values: DefaultsValues): void {
+  private checkDefaults(
+    values: DefaultsValues,
+    edit?: DefaultsBackupEdit,
+    defaultPrimary = this.ctx.get().defaults?.primary ?? null,
+  ): void {
     const state = this.ctx.get();
-    const listed = (ref: string) => {
+    const listed = (ref: string, forBackup = false) => {
       const parsed = parseModelRef(ref);
       if (!parsed) return false;
-      if (!state.models.some((m) => m.provider === parsed.provider && m.id === parsed.model))
+      if (
+        !state.models.some(
+          (m) => m.available && m.provider === parsed.provider && m.id === parsed.model,
+        )
+      )
         return false;
-      return parsed.account === null || state.accounts.some((a) => a.id === parsed.account);
+      if (parsed.account !== null)
+        return state.accounts.some(
+          (a) =>
+            a.id === parsed.account &&
+            !a.keptBy &&
+            usableDefaultsAccount(a.status) &&
+            state.defaultModelAccounts?.includes(a.id),
+        );
+      return (
+        !forBackup ||
+        state.accounts.some(
+          (a) =>
+            a.provider === parsed.provider &&
+            !a.keptBy &&
+            usableDefaultsAccount(a.status) &&
+            state.defaultModelAccounts?.includes(a.id),
+        )
+      );
     };
-    // Every bot reads the defaults: an account one bot's own store keeps isn't one they all see.
     const keptByOne = (ref: string) => {
       const account = parseModelRef(ref)?.account;
       return state.accounts.some((a) => a.id === account && a.keptBy);
     };
-    if (Object.keys(values).length === 0) throw new Error("Nothing to change.");
+    if (!edit && Object.keys(values).length === 0) throw new Error("Nothing to change.");
     if ([values.primary ?? null, ...(values.fallbacks ?? [])].some((ref) => ref && keptByOne(ref)))
       throw new Error("That account is one bot's own, so the other bots can't use it.");
     if (values.primary !== undefined && (values.primary === null || !listed(values.primary)))
-      throw new Error("Choose a model the gateway lists.");
+      throw new Error("Choose a model available to every bot.");
+    if (edit?.operation === "add" && !listed(edit.model, true))
+      throw new Error("Choose a backup model available to every bot.");
     if (values.fallbacks !== undefined && values.fallbacks !== null) {
       if (values.fallbacks.length > MAX_FALLBACKS)
         throw new Error(`At most ${MAX_FALLBACKS} backup models.`);
       if (new Set(values.fallbacks).size !== values.fallbacks.length)
         throw new Error("A backup model is listed twice.");
-      if (!values.fallbacks.every(listed))
-        throw new Error("Choose backup models the gateway lists.");
+      if (!values.fallbacks.every((ref) => listed(ref)))
+        throw new Error("Choose backup models available to every bot.");
     }
     if (values.thinking !== undefined && values.thinking !== null) {
-      const primary = parseModelRef(values.primary ?? state.defaults?.primary ?? null);
-      const model = primary
-        ? state.models.find((m) => m.provider === primary.provider && m.id === primary.model)
-        : undefined;
+      const primary = resolveDefaultsModel(values.primary ?? defaultPrimary, state.models);
+      const model = state.models.find(
+        (m) => m.provider === primary?.provider && m.id === primary?.model,
+      );
       if (!model?.levels.includes(values.thinking))
         throw new Error("The default model doesn't offer that thinking level.");
     }
   }
 
-  /**
-   * `undoing` is the change Put back reverses: it writes only if the read whose hash the patch
-   * carries still holds what that change wrote, so a write between the two can't be overwritten.
-   */
+  /** Every comparison and the replacement list come from the read that supplies baseHash. */
   private async writeDefaults(
-    after: DefaultsValues,
+    requested: DefaultsValues,
     restartPressed: boolean,
-    undoing: DefaultsChange | null,
+    previous: DefaultsChange | null,
     beforeSend?: (sent: boolean) => void,
+    edit?: DefaultsBackupEdit,
   ): Promise<void> {
-    const fields = Object.keys(after) as Array<keyof DefaultsValues>;
-    const gatewayId = this.ctx.gatewayNow();
-    // The change belongs to the gateway and the target it was asked of: once another gateway is
-    // confirmed here, or the client stopped (a new target without a reset), it is retired. While a
-    // reconnect reads the identity again, the gateway is unknown: the change waits, and neither
-    // reads nor publishes, so a restart of the same gateway is still read back.
+    const ctx = this.ctx;
+    const gatewayId = ctx.gatewayNow();
     const resets = this.resets;
-    const target = this.ctx.target();
+    const target = ctx.target();
     const retired = () => {
-      const here = this.ctx.gatewayNow();
+      const here = ctx.gatewayNow();
       return (
         this.resets !== resets ||
-        this.ctx.target() !== target ||
+        ctx.target() !== target ||
         (gatewayId !== null && here !== null && here !== gatewayId)
       );
     };
-    const named = () => gatewayId === null || this.ctx.gatewayNow() === gatewayId;
-    const publish = (change: DefaultsChange) => {
-      if (!retired() && named()) this.setDefaultsChange(change);
+    const named = () => gatewayId === null || ctx.gatewayNow() === gatewayId;
+    const active = () => !previous || ctx.get().defaultsChange?.id === previous.id;
+    const assertReady = () => {
+      beforeSend?.(false);
+      if (retired() || !named() || !ctx.connected())
+        throw new Error("The connection changed before saving.");
+      if (!active()) throw new Error("This change is no longer available.");
     };
-    const { ctx, check } = this.checked(beforeSend);
+    assertReady();
     const read = asRecord(await ctx.request("config.get", {}));
-    const found = readModelDefaults(read?.config);
+    assertReady();
+    if (!read?.config || read.valid === false || typeof read.hash !== "string" || !read.hash)
+      throw new Error("OpenClaw didn't provide a configuration revision to save against.");
+    const found = readModelDefaults(read.config);
+    const undoing = previous?.status === "saved" || previous?.putBack === true;
+    if (!undoing) this.checkDefaults(edit ? {} : requested, edit, found.primary);
+    const editingBackups = edit !== undefined || "fallbacks" in requested;
+    const list = found.fallbacks ?? [];
+    if (editingBackups && (found.backupsUnread || list.length > MAX_FALLBACKS)) {
+      ctx.update((a) => ({ ...a, defaults: found, defaultModel: found.primary }));
+      throw new Error("Lists with more than 16 backup models can't be edited here.");
+    }
+    let after = requested;
+    if (edit) {
+      const key = (ref: string) => {
+        const parsed = resolveDefaultsModel(ref, ctx.get().models);
+        return parsed ? `${parsed.provider}/${parsed.model}` : ref;
+      };
+      const exists = list.some((ref) => key(ref) === key(edit.model));
+      if (edit.operation === "add" && !exists && list.length >= MAX_FALLBACKS)
+        throw new Error(`At most ${MAX_FALLBACKS} backup models.`);
+      if (
+        edit.operation === "add" &&
+        !exists &&
+        found.primary &&
+        key(found.primary) === key(edit.model)
+      )
+        throw new Error("Choose a backup different from the default model.");
+      const index = list.indexOf(edit.model);
+      const fallbacks =
+        edit.operation === "remove" && index >= 0
+          ? list.toSpliced(index, 1)
+          : edit.operation === "add" && !exists
+            ? [...list, key(edit.model)]
+            : found.fallbacks;
+      after = { fallbacks };
+    }
+    const fields = Object.keys(after) as Array<keyof DefaultsValues>;
     const before = defaultsValues(found, fields);
-    if (undoing && !sameDefaults(undoing.after, before)) {
-      publish({ ...undoing, status: "changedSince", current: before, at: this.ctx.now() });
+    const expected = previous?.status === "saved" ? previous.after : previous?.before;
+    if (previous && expected && !sameDefaults(expected, before) && (!edit || undoing)) {
+      this.publishDefaults(found, {
+        ...previous,
+        status: "changedSince",
+        current: before,
+        at: ctx.now(),
+      });
       return;
     }
-    const baseHash = typeof read?.hash === "string" ? read.hash : undefined;
-    const restart = found.reloadOff || (await this.restartBound(ctx, fields));
+    const unchanged = sameDefaults(before, after);
+    const rawModel = defaultsModelOf(read.config);
+    // A merge patch treats a scalar model as an empty object. Carry its primary when this patch
+    // introduces fallbacks, and compare it when reading back. The Undo only owns the backup list.
+    const preservePrimary = editingBackups && typeof rawModel === "string" && !("primary" in after);
+    const authored = Object.hasOwn(read, "parsed") ? readModelDefaults(read.parsed) : found;
+    if (preservePrimary && found.primary !== authored.primary)
+      throw new Error(
+        "OpenClaw supplies the default model indirectly. The backup list can't be edited here.",
+      );
+    const patchValues = preservePrimary ? { ...after, primary: found.primary } : after;
+    const restart = !unchanged && (found.reloadOff || (await this.restartBound(ctx, fields)));
+    assertReady();
     const change: DefaultsChange = {
+      id: ctx.randomId(),
       status: "saving",
       before,
       after,
       current: null,
       restart,
-      putBack: undoing !== null,
+      putBack: undoing,
+      canPutBack: !unchanged && sameDefaults(before, defaultsValues(authored, fields)),
+      ...(edit ? { backupEdit: edit } : {}),
       error: null,
-      at: this.ctx.now(),
+      at: ctx.now(),
       gatewayId,
     };
     if (restart && !restartPressed) {
-      publish({ ...change, status: "held" });
+      this.publishDefaults(found, { ...change, status: "held" });
       return;
     }
-    publish(change);
+    this.setDefaultsChange(change);
+    let acknowledged = false;
+    let noop = false;
+    let sent = false;
     try {
-      await ctx.request("config.patch", {
-        raw: JSON.stringify(defaultsPatch(after)),
-        ...(baseHash ? { baseHash } : {}),
-        // Writing the backup list, or taking it out, removes entries: both versions refuse that
-        // without its path here ("config.patch would remove entries from array path(s)").
-        ...("fallbacks" in after ? { replacePaths: ["agents.defaults.model.fallbacks"] } : {}),
-      });
-      check();
+      beforeSend?.(false);
+      sent = true;
+      const reply = asRecord(
+        await ctx.request("config.patch", {
+          raw: JSON.stringify(edit && unchanged ? {} : defaultsPatch(patchValues)),
+          baseHash: read.hash,
+          ...(editingBackups ? { replacePaths: ["agents.defaults.model.fallbacks"] } : {}),
+        }),
+      );
+      acknowledged = true;
+      noop = reply?.noop === true;
     } catch (error) {
-      const said = errorText(error);
-      publish({
-        ...change,
-        status: "failed",
-        error: /changed since last load|config changed/i.test(said)
-          ? "Changed on another device just now. Your change is still here to save."
-          : this.scrub(said),
-        at: this.ctx.now(),
-      });
-      throw error;
+      if (
+        !sent ||
+        isCertainRefusal(error) ||
+        (error instanceof Error && error.name === "NotSentError")
+      ) {
+        const said = errorText(error);
+        const stale = /changed since last load|config changed/i.test(said);
+        const epoch = ctx.socketEpoch?.();
+        const latest =
+          stale && ctx.connected() && named() && !retired()
+            ? await ctx.request("config.get", {}).then(asRecord, () => null)
+            : null;
+        if (!retired() && ctx.get().defaultsChange?.id === change.id) {
+          const failed: DefaultsChange = {
+            ...change,
+            status: "failed",
+            error: stale
+              ? "Changed on another device. Choose the change again to save."
+              : this.scrub(said),
+            at: ctx.now(),
+          };
+          if (latest?.config && ctx.connected() && named() && epoch === ctx.socketEpoch?.())
+            this.publishDefaults(readModelDefaults(latest.config), failed);
+          else this.setDefaultsChange(failed);
+        }
+        throw error;
+      }
     }
-    if (restart) publish({ ...change, status: "restarting", at: this.ctx.now() });
-    await this.readBackDefaults(change, restart, read?.configRevisionHash, retired, named);
+    if (retired()) return;
+    if (restart && !noop && acknowledged && named() && ctx.get().defaultsChange?.id === change.id)
+      this.setDefaultsChange({ ...change, status: "restarting", at: ctx.now() });
+    await this.readBackDefaults(
+      change,
+      patchValues,
+      read.configRevisionHash,
+      acknowledged,
+      noop,
+      retired,
+      named,
+    );
   }
 
   /** Whether any setting changed restarts OpenClaw, by `config.schema.lookup`'s `reloadKind`. */
@@ -2957,87 +3108,103 @@ export class AccountsEngine {
     return false;
   }
 
-  /**
-   * Read the change back until the saved revision is applied, and compare each setting with the
-   * value written: a revision applied with another value is another device's (section 7).
-   * Through a restart it waits for the gateway to come back: on 2026.10.6 for its fixed 5-minute
-   * drain and a minute to start, otherwise 60 seconds from when the gateway went away.
-   */
+  /** Reconcile on the original gateway. Each answer belongs to the socket that read it. */
   private async readBackDefaults(
     change: DefaultsChange,
-    restart: boolean,
+    expected: DefaultsValues,
     revisionBefore: unknown,
+    acknowledged: boolean,
+    noop: boolean,
     retired: () => boolean,
     named: () => boolean,
   ): Promise<void> {
     const ctx = this.ctx;
+    const { restart } = change;
     const started = ctx.now();
-    const older = !openClawAtLeast(ctx.serverVersion?.() ?? null, 2026, 11, 10);
-    const known = ctx.serverVersion?.() != null;
-    const restartMs = ctx.restartWaitMs ?? (older && known ? 360_000 : 60_000);
+    const version = ctx.serverVersion?.();
+    const restartMs =
+      ctx.restartWaitMs ?? (version && !openClawAtLeast(version, 2026, 11, 10) ? 360_000 : 60_000);
     let goneAt: number | null = null;
-    let savedOnly = false;
-    const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+    let pending: { defaults: ModelDefaults; epoch: number | undefined } | null = null;
+    const pause = () => new Promise<void>((done) => setTimeout(done, restart ? 500 : 200));
+    const fields = Object.keys(change.after) as Array<keyof DefaultsValues>;
     for (let reads = 0; reads < 2_000; reads += 1) {
-      const elapsed = ctx.now() - started;
-      if (!restart && elapsed > 20_000) break;
-      if (restart && ctx.now() - (goneAt ?? started) > restartMs) break;
       if (retired()) return;
-      // Away, or back and not yet named: wait for the gateway written to, reading nothing.
+      if (ctx.now() - (goneAt ?? started) > (restart ? restartMs : 20_000)) break;
       if (!ctx.connected() || !named()) {
         goneAt ??= ctx.now();
-        await pause(restart ? 500 : 200);
+        pending = null;
+        await pause();
         continue;
       }
+      const epoch = ctx.socketEpoch?.();
+      const recordAtRead = ctx.get().defaultsChange;
       const read = await ctx.request("config.get", {}).then(asRecord, () => null);
       if (retired()) return;
-      if (read && named()) {
-        // Saved with this device's values, not yet applied: with reload off, 2026.11.10 keeps it
-        // so until OpenClaw next restarts, and doesn't restart by itself (2026.10.6 does).
-        const saved =
-          read.configRevisionHash !== revisionBefore &&
+      if (
+        read?.config &&
+        read.valid !== false &&
+        ctx.connected() &&
+        named() &&
+        epoch === ctx.socketEpoch?.() &&
+        ctx.get().defaultsChange === recordAtRead
+      ) {
+        const found = readModelDefaults(read.config);
+        const matches =
+          !(found.backupsUnread && "fallbacks" in expected) &&
           sameDefaults(
-            change.after,
-            defaultsValues(
-              readModelDefaults(read.config),
-              Object.keys(change.after) as Array<keyof DefaultsValues>,
-            ),
+            expected,
+            defaultsValues(found, Object.keys(expected) as Array<keyof DefaultsValues>),
           );
-        savedOnly = saved && read.appliedConfigHash !== read.configRevisionHash;
+        const revision = read.configRevisionHash;
+        const reported = typeof revision === "string";
+        const changed = revision !== revisionBefore;
+        const settledRevision = !reported || changed || (noop && matches);
         const applied =
           read.configRevisionHash === undefined ||
-          (read.configRevisionHash !== revisionBefore &&
-            read.appliedConfigHash === read.configRevisionHash);
-        if (applied) {
-          const found = readModelDefaults(read.config);
-          const now = defaultsValues(
-            found,
-            Object.keys(change.after) as Array<keyof DefaultsValues>,
-          );
-          // One update: a subscriber told of it may stop the client, and nothing follows it.
+          (reported && read.appliedConfigHash === revision);
+        pending =
+          reported && settledRevision && matches && !applied ? { defaults: found, epoch } : null;
+        if (settledRevision && applied && (acknowledged || matches)) {
           const at = ctx.now();
-          ctx.update((a) => ({
-            ...a,
-            defaults: found,
-            defaultModel: found.primary,
-            defaultsChange: sameDefaults(change.after, now)
-              ? { ...change, status: "saved", at }
-              : { ...change, status: "changedSince", current: now, at },
-          }));
+          this.publishDefaults(
+            found,
+            matches
+              ? {
+                  ...change,
+                  status: "saved",
+                  canPutBack: change.canPutBack === true && acknowledged && !noop,
+                  at,
+                }
+              : { ...change, status: "changedSince", current: defaultsValues(found, fields), at },
+            change.id,
+          );
           return;
         }
       }
-      await pause(restart ? 500 : 200);
+      await pause();
     }
-    // Out of time: said as unconfirmed even while the gateway is still unnamed, so the line never
-    // stays at "restarting"; a gateway confirmed as another retires it first.
-    if (retired()) return;
-    this.setDefaultsChange({
-      ...change,
-      // The gateway never went away and holds the values saved: they wait for its next restart.
-      status: savedOnly && goneAt === null ? "notApplied" : "unconfirmed",
-      at: ctx.now(),
-    });
+    if (retired() || ctx.get().defaultsChange?.id !== change.id) return;
+    const at = ctx.now();
+    if (pending && ctx.connected() && named() && ctx.socketEpoch?.() === pending.epoch) {
+      this.publishDefaults(pending.defaults, { ...change, status: "notApplied", at }, change.id);
+    } else {
+      this.setDefaultsChange({ ...change, status: "unconfirmed", at });
+    }
+  }
+
+  private publishDefaults(
+    defaults: ModelDefaults,
+    change: DefaultsChange,
+    activeId?: string,
+  ): void {
+    this.ctx.update((a) => ({
+      ...a,
+      defaults,
+      defaultModel: defaults.primary,
+      defaultsChange:
+        activeId === undefined || a.defaultsChange?.id === activeId ? change : a.defaultsChange,
+    }));
   }
 
   private setDefaultsChange(change: DefaultsChange): void {

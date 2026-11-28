@@ -23,6 +23,7 @@ let host: { child: ChildProcess; url: string; data: string } | null = null;
 let page: Page;
 let admin: OperatorSession;
 let before: string | null = null;
+let initialModel: unknown;
 
 async function approve(): Promise<void> {
   await expect
@@ -80,6 +81,7 @@ test.beforeAll(async ({ accountsInstance, browser }) => {
     [...ACCOUNT_CLIENTS.admin.scopes],
     [...ACCOUNT_CLIENTS.admin.caps],
   );
+  initialModel = (await admin.request<ConfigRead>("config.get", {})).config.agents?.defaults?.model;
   before = await primary();
   const data = mkdtempSync(join(tmpdir(), "clawtrate-models-"));
   const started = startHost(INSTANCE, STATIC, data);
@@ -102,15 +104,34 @@ test.beforeAll(async ({ accountsInstance, browser }) => {
 
 test.afterAll(async () => {
   // The instance is shared with the other accounts specs: its default model goes back.
-  if (admin && before !== null) await otherDeviceWrites(before).catch(() => {});
-  await admin?.close();
-  if (host) {
-    await stopChild(host.child);
-    rmSync(host.data, { recursive: true, force: true });
+  try {
+    if (admin) {
+      const original = initialModel as { fallbacks?: string[]; primary?: string } | null;
+      const model =
+        original && typeof original === "object"
+          ? {
+              ...original,
+              primary: original.primary ?? null,
+              fallbacks: original.fallbacks ?? null,
+            }
+          : (initialModel ?? null);
+      const read = await admin.request<ConfigRead>("config.get", {});
+      await admin.request("config.patch", {
+        raw: JSON.stringify({ agents: { defaults: { model } } }),
+        baseHash: read.hash,
+        replacePaths: ["agents.defaults.model.fallbacks"],
+      });
+    }
+  } finally {
+    await admin?.close();
+    if (host) {
+      await stopChild(host.child);
+      rmSync(host.data, { recursive: true, force: true });
+    }
   }
 });
 
-test("the default model changes, is read back as written, and Put back restores it", async () => {
+test("F-613: the default model changes, is read back as written, and Put back restores it", async () => {
   test.setTimeout(120_000);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
@@ -128,7 +149,7 @@ test("the default model changes, is read back as written, and Put back restores 
   await expect.poll(primary, { timeout: 30_000 }).toBe(before);
 });
 
-test("after another device writes it, Put back writes nothing and says what is there", async () => {
+test("F-613: after another device writes it, Put back writes nothing and says what is there", async () => {
   test.setTimeout(120_000);
   const settings = page.getByRole("dialog", { name: "Settings" });
   const choice = settings.getByRole("combobox", { name: /Default model/ });
@@ -144,4 +165,42 @@ test("after another device writes it, Put back writes nothing and says what is t
     settings.getByText(/^Changed on another device since: default model is now /),
   ).toBeVisible({ timeout: 30_000 });
   expect(await primary()).toBe("acme/dev-1@acme:work");
+});
+
+test("F-613: a backup added to a string default keeps its primary, and removal keeps another device's backup", async () => {
+  test.setTimeout(120_000);
+  const first = "acme/dev-1";
+  const backup = "acme/dev-2";
+  const model = async () =>
+    (await admin.request<ConfigRead>("config.get", {})).config.agents?.defaults?.model;
+  const patch = async (value: unknown) => {
+    const read = await admin.request<ConfigRead>("config.get", {});
+    await admin.request("config.patch", {
+      raw: JSON.stringify({ agents: { defaults: { model: value } } }),
+      baseHash: read.hash,
+      replacePaths: ["agents.defaults.model.fallbacks"],
+    });
+  };
+  await patch(first);
+  await expect.poll(model).toBe(first);
+  await page.reload();
+  await expect(page.getByTestId("bot").first()).toBeVisible({ timeout: 30_000 });
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
+  const add = settings.getByRole("combobox", { name: "Add a backup model" });
+  await expect(add).toBeEnabled({ timeout: 30_000 });
+  await add.selectOption(backup);
+  await expect(
+    settings.getByRole("status").filter({ hasText: "Backup models are now" }),
+  ).toBeVisible();
+  await expect.poll(model).toMatchObject({ primary: first, fallbacks: [backup] });
+
+  const concurrent = "globex/dev-1";
+  await patch({ fallbacks: [backup, concurrent] });
+  await settings
+    .getByRole("button", { name: /^Remove .* from the backups$/ })
+    .first()
+    .click();
+  await expect.poll(model).toMatchObject({ primary: first, fallbacks: [concurrent] });
 });

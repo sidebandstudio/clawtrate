@@ -1986,6 +1986,15 @@ button.b-open > .icon {
   min-width: 0;
 }
 
+.b-models-line > .b-models-restart-note {
+  flex-basis: 100%;
+}
+
+.b-models-backups li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* Settings › OpenClaw's parts, once there are two (gateway-settings.md section 3). */
 .b-parts {
   display: flex;

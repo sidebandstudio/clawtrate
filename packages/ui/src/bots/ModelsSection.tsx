@@ -6,8 +6,10 @@
 
 import {
   gatewayBotHidden,
-  openClawAtLeast,
-  parseModelRef,
+  MAX_FALLBACKS,
+  resolveDefaultsModel,
+  usableDefaultsAccount,
+  type DefaultsBackupEdit,
   type AccountsState,
   type Bot,
   type ConnectionState,
@@ -24,45 +26,24 @@ import { accountName, providerName } from "./words.ts";
 import type { SectionView } from "./AccountsSection.tsx";
 
 /** A model reference as a person reads it: the model's name, and the account it runs on. */
-export function modelWords(ref: string | null, accounts: AccountsState): string {
-  const parsed = parseModelRef(ref);
-  if (!parsed) return "None";
+export function modelWords(ref: string | null, accounts: AccountsState, backup = false): string {
+  const parsed = resolveDefaultsModel(ref, accounts.models);
+  if (!parsed) return ref ?? "None";
   const model = accounts.models.find(
     (m) => m.provider === parsed.provider && m.id === parsed.model,
   );
   const name = model?.name ?? parsed.model;
-  const account = parsed.account ? accounts.accounts.find((a) => a.id === parsed.account) : null;
+  const account =
+    !backup && parsed.account ? accounts.accounts.find((a) => a.id === parsed.account) : null;
   if (account) return `${name}, on ${accountName(account, accounts)}`;
   return `${name}, ${providerName(parsed.provider)}`;
 }
 
-/** What a restart does to running work, by the gateway's version (section 7). */
-export function restartWords(
-  serverVersion: string | null,
-  reloadOff: boolean,
-): { line: string; button: string } {
-  const newer = openClawAtLeast(serverVersion, 2026, 11, 10);
-  // With reload off, 2026.11.10 saves the change and applies it when OpenClaw next starts; it
-  // doesn't restart by itself (ran on a development gateway). 2026.10.6 restarts.
-  if (reloadOff && newer)
-    return {
-      line: "OpenClaw applies changes like this when it restarts. Save now, and it uses this the next time it starts.",
-      button: "Save",
-    };
-  if (serverVersion !== null && !newer)
-    return {
-      line: "Saving restarts OpenClaw once its bots finish what they're doing, which can take up to 5 minutes.",
-      button: "Save and restart",
-    };
-  if (newer)
-    return {
-      line: "Saving restarts OpenClaw. Conversations pick up where they left off; tasks a bot started stop and may need starting again.",
-      button: "Save and restart",
-    };
-  return {
-    line: "Saving may restart OpenClaw. Work running now may be interrupted.",
-    button: "Save and restart",
-  };
+/** Models writes from this UI restart on either supported gateway when reload is off. */
+export function restartWords(restart: boolean): { line: string; button: string } {
+  return restart
+    ? { line: "A restart interrupts running tasks.", button: "Save and restart" }
+    : { line: "", button: "Save" };
 }
 
 const FIELD_NAMES: Record<keyof DefaultsValues, string> = {
@@ -83,35 +64,35 @@ function valueWords(
     const list = (value as string[] | null) ?? [];
     return list.length === 0
       ? "none"
-      : list.map((ref) => modelWords(ref, accounts)).join(", then ");
+      : list.map((ref) => modelWords(ref, accounts, true)).join(", then ");
   }
   return (value as string | null) ?? "the model's own";
 }
 
 /** The line a change leaves, as `section 6` and `section 7` word it. */
-export function changeLine(
-  change: DefaultsChange,
-  accounts: AccountsState,
-  serverVersion: string | null,
-): string {
-  const field = (Object.keys(change.after)[0] ?? "primary") as keyof DefaultsValues;
+export function changeLine(change: DefaultsChange, accounts: AccountsState): string {
+  const field = change.backupEdit
+    ? "fallbacks"
+    : ((Object.keys(change.after)[0] ?? "primary") as keyof DefaultsValues);
   const name = FIELD_NAMES[field];
   const after = valueWords(field, change.after, accounts);
   switch (change.status) {
     case "held":
-      return restartWords(serverVersion, accounts.defaults?.reloadOff ?? false).line;
+      return restartWords(change.restart).line;
     case "saving":
       return `Saving ${name.toLowerCase()}…`;
     case "restarting":
       return `OpenClaw is restarting to apply ${name.toLowerCase()}.`;
     case "saved":
-      return `${name} is now ${after}.`;
+      return `${name} ${field === "fallbacks" ? "are" : "is"} now ${after}.`;
     case "changedSince":
+      if (field === "fallbacks")
+        return "OpenClaw reported different model settings. Review the current models before saving.";
       return `Changed on another device since: ${name.toLowerCase()} is now ${valueWords(field, change.current ?? {}, accounts)}.`;
     case "notApplied":
-      return "Saved. OpenClaw applies it when it next restarts.";
+      return "Saved. OpenClaw hasn't applied it yet.";
     case "unconfirmed":
-      return "Clawtrate can't reach OpenClaw yet, so it can't confirm the change applied.";
+      return "Clawtrate couldn't confirm whether OpenClaw applied the change.";
     case "failed":
       return change.error ?? "That change wasn't saved.";
   }
@@ -150,7 +131,6 @@ export function useModelsSection({
   const [refused, setRefused] = useState<{ text: string; over: number | null } | null>(null);
   const defaults = accounts.defaults;
   const change = accounts.defaultsChange;
-  const version = connection.serverVersion;
 
   const run = async (command: Parameters<typeof bridge.invoke>[0]) => {
     const over = change?.at ?? null;
@@ -165,30 +145,42 @@ export function useModelsSection({
       setBusy(false);
     }
   };
-  const set = async (values: DefaultsValues, restart = false) => {
+  const set = async (values: DefaultsValues, edit?: DefaultsBackupEdit, changeId?: string) => {
     setSetAside(null);
     await run({
       type: "setModelDefaults",
       values,
-      restart,
+      restart: changeId !== undefined,
+      ...(edit ? { edit } : {}),
+      ...(changeId ? { changeId } : {}),
       stamp: await screenStamp(bridge, shownOn),
     });
   };
-  const putBack = async () =>
-    run({ type: "putBackModelDefaults", stamp: await screenStamp(bridge, shownOn) });
+  const putBackRestarts = defaults?.reloadOff === true || change?.restart === true;
+  const putBack = async () => {
+    if (!change?.id) return;
+    await run({
+      type: "putBackModelDefaults",
+      changeId: change.id,
+      restart: putBackRestarts,
+      stamp: await screenStamp(bridge, shownOn),
+    });
+  };
 
-  // Each signed-in account's models, named for the person: "Swift 2 · Acme · Work". Only the
-  // shared store's: every bot reads the defaults, and an account one bot keeps is only its own.
-  const choices = accounts.accounts
-    .filter((account) => !account.keptBy)
-    .flatMap((account) =>
-      accounts.models
-        .filter((m) => m.provider === account.provider && m.available)
-        .map((m) => ({
-          ref: `${m.provider}/${m.id}@${account.id}`,
-          words: `${m.name ?? m.id} · ${accountName(account, accounts)}`,
-        })),
-    );
+  const shared = accounts.accounts.filter(
+    (account) =>
+      !account.keptBy &&
+      usableDefaultsAccount(account.status) &&
+      accounts.defaultModelAccounts?.includes(account.id),
+  );
+  const choices = shared.flatMap((account) =>
+    accounts.models
+      .filter((model) => model.provider === account.provider && model.available)
+      .map((model) => ({
+        ref: `${model.provider}/${model.id}@${account.id}`,
+        words: `${model.name ?? model.id} · ${accountName(account, accounts)}`,
+      })),
+  );
   const options = (current: string | null) => {
     const listed = choices.some((c) => c.ref === current);
     return (
@@ -204,11 +196,23 @@ export function useModelsSection({
       </>
     );
   };
-  const primary = parseModelRef(defaults?.primary ?? null);
+  const primary = resolveDefaultsModel(defaults?.primary ?? null, accounts.models);
   const levels =
     accounts.models.find((m) => m.provider === primary?.provider && m.id === primary?.model)
       ?.levels ?? [];
   const fallbacks = defaults?.fallbacks ?? [];
+  const longBackups = fallbacks.length > MAX_FALLBACKS || defaults?.backupsUnread === true;
+  const backupChoiceModels = longBackups
+    ? []
+    : accounts.models.filter((model) => {
+        if (!model.available || !shared.some((account) => account.provider === model.provider))
+          return false;
+        if (primary?.provider === model.provider && primary.model === model.id) return false;
+        return !fallbacks.some((ref) => {
+          const parsed = resolveDefaultsModel(ref, accounts.models);
+          return parsed?.provider === model.provider && parsed.model === model.id;
+        });
+      });
   const disabled = !admin || busy || defaults === null;
 
   const line =
@@ -218,7 +222,7 @@ export function useModelsSection({
       </div>
     ) : change && !(change.status === "held" && setAside === change.at) ? (
       <div className="b-models-line" role="status" data-status={change.status}>
-        <span>{changeLine(change, accounts, version)}</span>
+        {change.status !== "held" && <span>{changeLine(change, accounts)}</span>}
         {change.status === "held" && (
           <>
             <button
@@ -226,10 +230,10 @@ export function useModelsSection({
               className="button"
               data-variant="primary"
               data-size="sm"
-              disabled={!admin || busy}
-              onClick={() => void set(change.after, true)}
+              disabled={!admin || busy || !change.id}
+              onClick={() => void set({}, undefined, change.id)}
             >
-              {restartWords(version, defaults?.reloadOff ?? false).button}
+              {change.putBack ? "Put back and restart" : restartWords(change.restart).button}
             </button>
             <button
               type="button"
@@ -243,26 +247,37 @@ export function useModelsSection({
             >
               Cancel
             </button>
+            {change.restart && (
+              <span className="b-models-restart-note">{restartWords(true).line}</span>
+            )}
           </>
         )}
-        {change.status === "saved" && (
-          <button
-            type="button"
-            className="button"
-            data-variant="quiet"
-            data-size="sm"
-            disabled={!admin || busy}
-            onClick={() => void putBack()}
-          >
-            Put back{" "}
-            {valueWords(
-              (Object.keys(change.before)[0] ?? "primary") as keyof DefaultsValues,
-              change.before,
-              accounts,
-            )}
-            {change.restart ? " and restart" : ""}
-          </button>
-        )}
+        {change.status === "saved" &&
+          change.id &&
+          change.canPutBack !== false &&
+          (!longBackups || !("fallbacks" in change.before)) && (
+            <>
+              <button
+                type="button"
+                className="button"
+                data-variant="quiet"
+                data-size="sm"
+                disabled={!admin || busy}
+                onClick={() => void putBack()}
+              >
+                Put back{" "}
+                {valueWords(
+                  (Object.keys(change.before)[0] ?? "primary") as keyof DefaultsValues,
+                  change.before,
+                  accounts,
+                )}
+                {putBackRestarts ? " and restart" : ""}
+              </button>
+              {putBackRestarts && (
+                <span className="b-models-restart-note">{restartWords(true).line}</span>
+              )}
+            </>
+          )}
       </div>
     ) : null;
 
@@ -297,21 +312,27 @@ export function useModelsSection({
           </div>
           <div className="b-field">
             <span id="b-models-backups">If it can't answer</span>
+            <span className="b-hint">
+              Bots that use the default model try these in order using their own accounts.
+            </span>
+            {longBackups && (
+              <span className="b-hint">
+                Lists with more than 16 backup models can't be edited here.
+              </span>
+            )}
             <ul className="b-models-backups" aria-labelledby="b-models-backups">
-              {fallbacks.map((ref) => (
-                <li key={ref}>
-                  <span>{modelWords(ref, accounts)}</span>
-                  {admin && (
+              {fallbacks.map((ref, index) => (
+                <li key={`${index}:${ref}`}>
+                  <span>{modelWords(ref, accounts, true)}</span>
+                  {admin && !longBackups && (
                     <button
                       type="button"
                       className="button"
                       data-variant="quiet"
                       data-size="sm"
                       disabled={disabled}
-                      aria-label={`Remove ${modelWords(ref, accounts)} from the backups`}
-                      onClick={() =>
-                        void set({ fallbacks: fallbacks.filter((each) => each !== ref) })
-                      }
+                      aria-label={`Remove ${modelWords(ref, accounts, true)} from the backups`}
+                      onClick={() => void set({}, { operation: "remove", model: ref })}
                     >
                       Remove
                     </button>
@@ -319,28 +340,32 @@ export function useModelsSection({
                 </li>
               ))}
             </ul>
-            <select
-              className="input"
-              aria-label="Add a backup model"
-              value=""
-              disabled={disabled}
-              onChange={(event) =>
-                event.target.value && void set({ fallbacks: [...fallbacks, event.target.value] })
-              }
-            >
-              <option value="">
-                {fallbacks.length === 0 ? "Add a backup model" : "Add another"}
-              </option>
-              {choices
-                .filter((c) => c.ref !== defaults.primary && !fallbacks.includes(c.ref))
-                .map((c) => (
-                  <option key={c.ref} value={c.ref}>
-                    {c.words}
-                  </option>
-                ))}
-            </select>
+            {!longBackups && (
+              <select
+                className="input"
+                aria-label="Add a backup model"
+                value=""
+                disabled={disabled || fallbacks.length >= MAX_FALLBACKS}
+                onChange={(event) =>
+                  event.target.value &&
+                  void set({}, { operation: "add", model: event.target.value })
+                }
+              >
+                <option value="">
+                  {fallbacks.length === 0 ? "Add a backup model" : "Add another"}
+                </option>
+                {backupChoiceModels.map((model) => {
+                  const ref = `${model.provider}/${model.id}`;
+                  return (
+                    <option key={ref} value={ref}>
+                      {model.name ?? model.id} · {providerName(model.provider)}
+                    </option>
+                  );
+                })}
+              </select>
+            )}
           </div>
-          {levels.length > 0 && (
+          {(levels.length > 0 || defaults.thinking !== null) && (
             <label className="b-field">
               <span>Thinking</span>
               <select
@@ -350,6 +375,9 @@ export function useModelsSection({
                 onChange={(event) => void set({ thinking: event.target.value || null })}
               >
                 <option value="">The model's own</option>
+                {defaults.thinking !== null && !levels.includes(defaults.thinking) && (
+                  <option value={defaults.thinking}>{defaults.thinking}</option>
+                )}
                 {levels.map((level) => (
                   <option key={level} value={level}>
                     {level}
@@ -365,14 +393,16 @@ export function useModelsSection({
               .filter((bot) => !gatewayBotHidden(bot, bots, showGatewayBot))
               .map((bot) => {
                 const binding = accounts.bindings.find((b) => b.botId === bot.id);
-                const own = binding && binding.mode !== "default-model" ? binding.primary : null;
+                const own = binding?.primary ?? null;
                 return (
                   <li key={bot.id}>
                     <span className="b-models-bot">{bot.name}</span>
                     <span className="b-hint">
-                      {own
-                        ? modelWords(own, accounts)
-                        : `The default: ${modelWords(defaults.primary, accounts)}`}
+                      {binding?.mode === "default-model" && !own
+                        ? `The default: ${modelWords(defaults.primary, accounts)}`
+                        : own
+                          ? modelWords(own, accounts)
+                          : "Model unavailable"}
                     </span>
                   </li>
                 );

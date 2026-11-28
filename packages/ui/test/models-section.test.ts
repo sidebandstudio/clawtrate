@@ -34,14 +34,26 @@ const accounts: AccountsState = {
   ...initialAccountsState,
   status: "ready",
   labels: true,
+  defaultModelAccounts: ["acme:work", "globex:team"],
   accounts: [
-    { id: "acme:work", provider: "acme", label: "Work" } as AccountsState["accounts"][number],
-    { id: "globex:team", provider: "globex", label: "Team" } as AccountsState["accounts"][number],
+    {
+      id: "acme:work",
+      provider: "acme",
+      label: "Work",
+      status: "static",
+    } as AccountsState["accounts"][number],
+    {
+      id: "globex:team",
+      provider: "globex",
+      label: "Team",
+      status: "ok",
+    } as AccountsState["accounts"][number],
   ],
   models: [
     {
       provider: "acme",
       id: "swift-1",
+      alias: "Swift",
       name: "Swift 1",
       available: true,
       levels: ["low", "high"],
@@ -73,6 +85,7 @@ const accounts: AccountsState = {
 };
 
 const change = (over: Partial<DefaultsChange>): DefaultsChange => ({
+  id: "models-change",
   status: "saved",
   before: { primary: "acme/swift-1@acme:work" },
   after: { primary: "acme/swift-2@acme:work" },
@@ -109,22 +122,26 @@ function render(state: AccountsState, connection: ConnectionState = admin): stri
   );
 }
 
-describe("Settings › Models", () => {
+describe("F-613: Settings › Models", () => {
   it("names a model with the account it runs on", () => {
     expect(modelWords("acme/swift-2@acme:work", accounts)).toBe("Swift 2, on Acme · Work");
     expect(modelWords(null, accounts)).toBe("None");
   });
 
-  it("shows the default, the backups, thinking and each bot's model", () => {
+  it("shows the default, the backups and thinking, and names a bot without a binding as unavailable", () => {
     const html = render(accounts);
     expect(html).toContain("Default model");
     expect(html).toContain(
       '<option value="acme/swift-1@acme:work" selected="">Swift 1 · Acme · Work</option>',
     );
-    expect(html).toContain("Globex One, on Globex · Team");
+    expect(html).toContain("Globex One, Globex");
+    expect(html).toContain(
+      "Bots that use the default model try these in order using their own accounts.",
+    );
     expect(html).toContain("If it can&#x27;t answer");
     expect(html).toContain("Thinking");
-    expect(html).toContain("The default: Swift 1, on Acme · Work");
+    expect(html).toContain("Model unavailable");
+    expect(html).not.toContain("The default:");
   });
 
   it("puts Default model's explanation behind its i, and the picker is described by it", () => {
@@ -152,7 +169,7 @@ describe("Settings › Models", () => {
       status: "changedSince",
       current: { primary: "globex/one@globex:team" },
     });
-    expect(changeLine(since, accounts, "2026.11.10")).toBe(
+    expect(changeLine(since, accounts)).toBe(
       "Changed on another device since: default model is now Globex One, on Globex · Team.",
     );
     expect(render({ ...accounts, defaultsChange: since })).not.toContain("Put back");
@@ -175,41 +192,70 @@ describe("Settings › Models", () => {
     expect(html).toContain(">Juniper<");
   });
 
-  it("a change that restarts OpenClaw waits for one press, with the version's words", () => {
-    const held = change({ status: "held", restart: true });
-    const html = render({ ...accounts, defaultsChange: held });
-    expect(html).toContain(
-      "Saving restarts OpenClaw. Conversations pick up where they left off; tasks a bot started stop and may need starting again.",
-    );
-    expect(html).toContain(">Save and restart</button>");
-    const older = render(
-      { ...accounts, defaultsChange: held },
-      { ...admin, serverVersion: "2026.10.6" },
-    );
-    expect(older).toContain(
-      "Saving restarts OpenClaw once its bots finish what they&#x27;re doing, which can take up to 5 minutes.",
-    );
+  it.each(["2026.10.6", "2026.11.10"])(
+    "reload off shows Save and restart on %s",
+    (serverVersion) => {
+      const html = render(
+        { ...accounts, defaultsChange: change({ status: "held", restart: true }) },
+        { ...admin, serverVersion },
+      );
+      expect(html).toContain("A restart interrupts running tasks.");
+      expect(html).toContain(">Save and restart</button>");
+      expect(restartWords(false).button).toBe("Save");
+    },
+  );
+
+  it("labels Put back with the currently reported reload mode", () => {
+    const html = render({
+      ...accounts,
+      defaults: { ...accounts.defaults!, reloadOff: true },
+      defaultsChange: change({}),
+    });
+    expect(html).toContain("Put back Swift 1, on Acme · Work and restart");
+    expect(html).toContain("A restart interrupts running tasks.");
   });
 
-  it("with reload off on 2026.11.10, Save says it applies at the next start, and doesn't claim a restart", () => {
-    expect(restartWords("2026.11.10", true)).toEqual({
-      line: "OpenClaw applies changes like this when it restarts. Save now, and it uses this the next time it starts.",
-      button: "Save",
+  it("displays the whole backup list and leaves an oversized list read-only", () => {
+    const fallbacks = Array.from({ length: 17 }, (_, i) => `acme/backup-${i + 1}`);
+    const html = render({ ...accounts, defaults: { ...accounts.defaults!, fallbacks } });
+    expect(html).toContain("backup-17, Acme");
+    expect(html).toContain("Lists with more than 16 backup models can&#x27;t be edited here.");
+    expect(html).not.toContain('aria-label="Add a backup model"');
+    expect(html).not.toContain(">Remove<");
+  });
+
+  it("resolves the gateway's alias and displays a stored thinking level outside the catalog", () => {
+    const html = render({
+      ...accounts,
+      defaults: { ...accounts.defaults!, primary: "SWIFT", thinking: "adaptive" },
     });
-    expect(restartWords(null, false)).toEqual({
-      line: "Saving may restart OpenClaw. Work running now may be interrupted.",
-      button: "Save and restart",
+    expect(html).toContain('<option value="SWIFT" selected="">Swift 1, Acme</option>');
+    expect(html).toContain('<option value="adaptive" selected="">adaptive</option>');
+    expect(html).toContain('<option value="high">high</option>');
+  });
+
+  it("skips expired and missing accounts in the default picker and shows backup models without account choices", () => {
+    const html = render({
+      ...accounts,
+      accounts: accounts.accounts.map((account) => ({
+        ...account,
+        status: account.id === "globex:team" ? "expired" : account.status,
+      })),
+      defaults: { ...accounts.defaults!, fallbacks: [] },
     });
+    expect(html).not.toContain('<option value="globex/one@globex:team">');
+    expect(html).not.toContain('<option value="globex/one">');
+    expect(html).toContain('<option value="acme/swift-2">Swift 2 · Acme</option>');
   });
 
   it("the other outcomes say what Clawtrate knows, and never that a restart failed", () => {
-    expect(changeLine(change({ status: "notApplied" }), accounts, null)).toBe(
-      "Saved. OpenClaw applies it when it next restarts.",
+    expect(changeLine(change({ status: "notApplied" }), accounts)).toBe(
+      "Saved. OpenClaw hasn't applied it yet.",
     );
-    expect(changeLine(change({ status: "unconfirmed" }), accounts, null)).toBe(
-      "Clawtrate can't reach OpenClaw yet, so it can't confirm the change applied.",
+    expect(changeLine(change({ status: "unconfirmed" }), accounts)).toBe(
+      "Clawtrate couldn't confirm whether OpenClaw applied the change.",
     );
-    expect(changeLine(change({ status: "restarting" }), accounts, null)).toBe(
+    expect(changeLine(change({ status: "restarting" }), accounts)).toBe(
       "OpenClaw is restarting to apply default model.",
     );
   });

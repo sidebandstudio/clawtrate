@@ -41,6 +41,7 @@ import {
   type AccountsState,
   type AccountWrite,
   type DefaultsChange,
+  MAX_DEFAULT_BACKUPS_JSON,
   type DefaultsValues,
   type ModelDefaults,
   type OrderClear,
@@ -1233,6 +1234,7 @@ const signInMethod = object<SignInMethod>()({
 });
 const keyProvider = object<KeyProvider>()({ provider: ID, hasKey: FLAG, method: ID });
 const catalogModel = object<CatalogModel>()({
+  alias: ID,
   provider: ID,
   id: ID,
   name: NAME,
@@ -1353,11 +1355,18 @@ const defaultsValues = object<DefaultsValues>()({
 });
 const modelDefaults = object<ModelDefaults>()({
   primary: ID,
-  fallbacks: list(MAX_FALLBACKS, ID),
+  fallbacks: { kind: "json", max: MAX_DEFAULT_BACKUPS_JSON },
+  backupsUnread: FLAG,
   thinking: ENUM,
   reloadOff: FLAG,
 });
 const defaultsChange = object<DefaultsChange>()({
+  id: ID,
+  canPutBack: FLAG,
+  backupEdit: object<NonNullable<DefaultsChange["backupEdit"]>>()({
+    operation: ENUM,
+    model: ID,
+  }),
   status: ENUM,
   before: defaultsValues,
   after: defaultsValues,
@@ -1377,6 +1386,7 @@ export const ACCOUNTS: Bound = object<AccountsState>()({
   defaultModel: ID,
   defaults: modelDefaults,
   defaultsChange,
+  defaultModelAccounts: list(MAX_ACCOUNTS, ID),
   mainShared: FLAG,
   accounts: list(MAX_ACCOUNTS, account),
   methods: list(MAX_SIGNIN_METHODS, signInMethod),

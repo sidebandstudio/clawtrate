@@ -36,6 +36,8 @@ export const MAX_EFFORT_LEVELS = 12;
 export const MAX_ORDER_IDS = 16;
 /** Fallback models a bot's model lists, as kept. */
 export const MAX_FALLBACKS = 16;
+/** A gateway frame can carry more backups than the editor can edit. Keep the list whole. */
+export const MAX_DEFAULT_BACKUPS_JSON = 26_214_400;
 /** Bots whose lock a sign-in re-checks. */
 export const MAX_LOCK_CHECKS = 32;
 /** Bots whose `models.authStatus` is read at once. */
@@ -164,6 +166,8 @@ export type KeyProvider = {
 };
 
 export type CatalogModel = {
+  /** The alias projected by the gateway's catalog. */
+  alias?: string;
   provider: string;
   id: string;
   name: string | null;
@@ -563,12 +567,14 @@ export const ORDER_CLEAR_WAIT_MS = 20_000;
 export type ModelDefaults = {
   /** `agents.defaults.model.primary`. */
   primary: string | null;
-  /** `agents.defaults.model.fallbacks`, at most `MAX_FALLBACKS`. */
+  /** The complete configured backup list, including lists longer than the editor supports. */
   fallbacks: string[] | null;
   /** `agents.defaults.thinkingDefault`. */
   thinking: string | null;
   /** `gateway.reload.mode` is "off": every change restarts OpenClaw (section 7). */
   reloadOff: boolean;
+  /** The list did not fit in a gateway frame's worth of retained state. */
+  backupsUnread?: boolean;
 };
 
 /** The settings a Models change sets: each is written, or `null` to take it out of the config. */
@@ -578,11 +584,17 @@ export type DefaultsValues = {
   thinking?: string | null;
 };
 
+/** A single edit of the backup list, applied to the list from a fresh gateway read. */
+export type DefaultsBackupEdit = { operation: "add" | "remove"; model: string };
+
 /**
  * The last change made in Settings › Models from this device, with what it put back
  * (gateway-settings.md sections 6 and 7). Kept in the state only: Put back is this device's.
  */
 export type DefaultsChange = {
+  id?: string;
+  canPutBack?: boolean;
+  backupEdit?: DefaultsBackupEdit;
   /**
    * `held`: it restarts OpenClaw and waits for Save and restart. `saving`: sent. `restarting`:
    * written; OpenClaw restarts to apply it. `saved`: read back as written. `changedSince`: read
@@ -628,6 +640,8 @@ export type AccountsState = {
   defaults: ModelDefaults | null;
   /** The last change made there from this device. */
   defaultsChange: DefaultsChange | null;
+  /** Shared accounts that every bot's current auth read shows it can use. */
+  defaultModelAccounts?: string[];
   /** A sign-in for `main` lands in the shared store: there is a `main` with no folder of its own. */
   mainShared: boolean;
   accounts: GatewayAccount[];
@@ -1220,6 +1234,9 @@ function modelRows(answer: unknown): CatalogModel[] {
       id,
       name: str(model.name),
       available: model.available !== false,
+      ...(typeof model.alias === "string" && model.alias.trim()
+        ? { alias: model.alias.trim() }
+        : {}),
       levels,
       defaultLevel: str(model.thinkingDefault),
     });
@@ -1246,12 +1263,47 @@ export function readModelDefaults(root: unknown): ModelDefaults {
   const config = asRecord(root) ?? {};
   const defaults = asRecord(asRecord(config.agents)?.defaults) ?? {};
   const model = readModelConfig(defaults.model);
+  const raw = asRecord(defaults.model)?.fallbacks;
+  const fallbacks = Array.isArray(raw)
+    ? raw.filter((each): each is string => typeof each === "string")
+    : null;
+  const backupsUnread =
+    fallbacks !== null && JSON.stringify(fallbacks).length > MAX_DEFAULT_BACKUPS_JSON;
   return {
     primary: model.primary,
-    fallbacks: model.fallbacks,
+    fallbacks: backupsUnread ? null : fallbacks,
+    ...(backupsUnread ? { backupsUnread } : {}),
     thinking: str(defaults.thinkingDefault),
     reloadOff: asRecord(asRecord(config.gateway)?.reload)?.mode === "off",
   };
+}
+
+/** The raw model field whose shape determines how a merge patch will apply. */
+export function defaultsModelOf(root: unknown): unknown {
+  return asRecord(asRecord(asRecord(root)?.agents)?.defaults)?.model;
+}
+
+/** Resolve the aliases OpenClaw exposes through the model catalog without changing stored refs. */
+export function resolveDefaultsModel(
+  ref: string | null,
+  models: readonly CatalogModel[],
+): ModelRef | null {
+  if (!ref) return null;
+  const parsed = parseModelRef(ref);
+  if (parsed && models.some((m) => m.provider === parsed.provider && m.id === parsed.model))
+    return parsed;
+  const key = (parsed?.model ?? ref).trim().toLowerCase();
+  const aliased = models.findLast(
+    (m) => m.alias?.toLowerCase() === key && (!parsed || m.provider === parsed.provider),
+  );
+  return aliased
+    ? { provider: aliased.provider, model: aliased.id, account: parsed?.account ?? null }
+    : parsed;
+}
+
+/** Credential statuses the gateway reports as usable, including non-expiring API keys. */
+export function usableDefaultsAccount(status: string | null): boolean {
+  return status === "ok" || status === "expiring" || status === "static";
 }
 
 /** The values of `fields` as `defaults` holds them. */

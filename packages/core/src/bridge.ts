@@ -23,6 +23,7 @@ import {
   modelIdProblem,
   parseModelRef,
   type DefaultsValues,
+  type DefaultsBackupEdit,
   type ModelList,
   type ModelRefresh,
 } from "./accounts.ts";
@@ -410,8 +411,15 @@ export type BridgeCommand =
     }
   | { type: "removeBotFallbacks"; botId: string; stamp: GatewayStamp }
   /** Settings › Models: the defaults every bot uses (gateway-settings.md section 4.1). */
-  | { type: "setModelDefaults"; values: DefaultsValues; restart: boolean; stamp: GatewayStamp }
-  | { type: "putBackModelDefaults"; stamp: GatewayStamp }
+  | {
+      type: "setModelDefaults";
+      values: DefaultsValues;
+      restart: boolean;
+      stamp: GatewayStamp;
+      edit?: DefaultsBackupEdit;
+      changeId?: string;
+    }
+  | { type: "putBackModelDefaults"; stamp: GatewayStamp; changeId?: string; restart?: boolean }
   /**
    * Unlock, or Clear a kept order, after its confirmation (#660): `account` is the one account
    * the order named on screen, and nothing is sent unless it still does, on the gateway `stamp`
@@ -935,7 +943,6 @@ function defaultsValuesOf(value: unknown): DefaultsValues {
   }
   if ("thinking" in record)
     out.thinking = record.thinking === null ? null : id(record.thinking, "thinking level");
-  if (Object.keys(out).length === 0) throw new Error("invalid defaults");
   return out;
 }
 
@@ -1411,15 +1418,45 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
       };
-    case "setModelDefaults":
+    case "setModelDefaults": {
+      const edit =
+        command.edit && typeof command.edit === "object" && !Array.isArray(command.edit)
+          ? (command.edit as Record<string, unknown>)
+          : null;
+      if (
+        command.edit !== undefined &&
+        (!edit || (edit.operation !== "add" && edit.operation !== "remove"))
+      )
+        throw new Error("invalid backup edit");
+      const changeId =
+        command.changeId === undefined ? undefined : id(command.changeId, "change id");
+      const values = defaultsValuesOf(command.values);
+      if (edit && Object.keys(values).length !== 0) throw new Error("invalid defaults");
+      if (!edit && !changeId && Object.keys(values).length === 0)
+        throw new Error("invalid defaults");
       return {
         type: "setModelDefaults",
-        values: defaultsValuesOf(command.values),
+        values,
+        ...(edit
+          ? {
+              edit: {
+                operation: edit.operation as DefaultsBackupEdit["operation"],
+                model: edit.operation === "add" ? modelRef(edit.model) : id(edit.model, "model"),
+              },
+            }
+          : {}),
+        ...(changeId ? { changeId } : {}),
         restart: command.restart === true,
         stamp: gatewayStampOf(command.stamp),
       };
+    }
     case "putBackModelDefaults":
-      return { type: "putBackModelDefaults", stamp: gatewayStampOf(command.stamp) };
+      return {
+        type: "putBackModelDefaults",
+        stamp: gatewayStampOf(command.stamp),
+        changeId: id(command.changeId, "change id"),
+        restart: command.restart === true,
+      };
     case "clearBotOrder":
       return {
         type: "clearBotOrder",
@@ -2413,9 +2450,15 @@ class ViewerSession implements BridgeSession {
       case "removeBotFallbacks":
         return client.removeBotFallbacks(command.botId, command.stamp);
       case "setModelDefaults":
-        return client.setModelDefaults(command.values, command.restart, command.stamp);
+        return client.setModelDefaults(
+          command.values,
+          command.restart,
+          command.stamp,
+          command.edit,
+          command.changeId,
+        );
       case "putBackModelDefaults":
-        return client.putBackModelDefaults(command.stamp);
+        return client.putBackModelDefaults(command.stamp, command.changeId, command.restart);
       case "clearBotOrder":
         return client.clearBotOrder(
           command.press,

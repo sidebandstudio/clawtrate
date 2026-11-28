@@ -50,7 +50,13 @@ import {
   type CreatedBot,
 } from "./accounts-engine.ts";
 import { BotNames } from "./bot-names.ts";
-import type { DefaultsValues, ModelList, ModelRefresh, OrderClear } from "./accounts.ts";
+import type {
+  DefaultsBackupEdit,
+  DefaultsValues,
+  ModelList,
+  ModelRefresh,
+  OrderClear,
+} from "./accounts.ts";
 import {
   dismissCheckInSave,
   loadCheckIns,
@@ -1975,6 +1981,7 @@ export class ClawtrateClient {
     gateway: () => this.readGatewayIdentity(),
     gatewayNow: () => this.state.connection.gatewayId,
     serverVersion: () => this.state.connection.serverVersion,
+    socketEpoch: () => this.epoch,
     readStamp: () => ({
       gatewayId: this.state.connection.gatewayId,
       target: this.target,
@@ -7416,15 +7423,21 @@ export class ClawtrateClient {
     values: DefaultsValues,
     restart: boolean,
     stamp: GatewayStamp,
+    edit?: DefaultsBackupEdit,
+    changeId?: string,
   ): Promise<void> {
     await this.requireSameGateway(stamp);
-    return this.accounts.setDefaults(values, restart, this.sameConnection(stamp));
+    return this.accounts.setDefaults(values, restart, this.sameConnection(stamp), edit, changeId);
   }
 
   /** Put back what the last Models change replaced, while its settings still match (section 6). */
-  async putBackModelDefaults(stamp: GatewayStamp): Promise<void> {
+  async putBackModelDefaults(
+    stamp: GatewayStamp,
+    changeId?: string,
+    restart = false,
+  ): Promise<void> {
     await this.requireSameGateway(stamp);
-    return this.accounts.putBackDefaults(this.sameConnection(stamp));
+    return this.accounts.putBackDefaults(this.sameConnection(stamp), changeId, restart);
   }
 
   /** With `stamp`, as for `changeBotAccount`. */

@@ -33,12 +33,13 @@ const SCENES: Scene[] = [
   { name: "settings-openclaw-since", query: `${ADMIN}&models=since`, ready: models },
   // OpenClaw 2026.10.6 restarts by itself after a change with reload off.
   { name: "settings-openclaw-held", query: `${ADMIN}&models=held`, ready: models },
-  // OpenClaw 2026.11.10 saves it and applies it at its next start.
+  // The same action on the newer gateway also schedules a restart.
   {
-    name: "settings-openclaw-held-next-start",
+    name: "settings-openclaw-held-newer",
     query: `${ADMIN}&models=held&version=2026.11.10`,
     ready: models,
   },
+  { name: "settings-openclaw-long-backups", query: `${ADMIN}&models=long`, ready: models },
   { name: "settings-openclaw-read", query: `scene=main&${OTTO_DISK}&access=read`, ready: models },
 ];
 
@@ -82,6 +83,7 @@ test.describe("Settings › Models in the fixture", () => {
       restart: false,
       stamp: { gatewayId: expect.any(String) },
     });
+    expect(sent[1]).toMatchObject({ changeId: expect.any(String), restart: false });
   });
 
   test("a change refused before it is sent says why, in its line", async ({ page }) => {

@@ -124,7 +124,7 @@ export type AccountParams = {
   /** How Unlock or Clear order ends, when the address names it. */
   clear: string | null;
   /** Settings › Models' last change, when the address names one: held or since. */
-  models: "held" | "since" | "refused" | null;
+  models: "held" | "since" | "refused" | "long" | null;
 };
 
 export function accountParams(params: URLSearchParams): AccountParams {
@@ -176,8 +176,8 @@ export function accountParams(params: URLSearchParams): AccountParams {
       ? params.get("version")
       : null,
     clear: params.get("clear"),
-    models: ["held", "since", "refused"].includes(params.get("models") ?? "")
-      ? (params.get("models") as "held" | "since" | "refused")
+    models: ["held", "since", "refused", "long"].includes(params.get("models") ?? "")
+      ? (params.get("models") as "held" | "since" | "refused" | "long")
       : null,
   };
 }
@@ -360,14 +360,18 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
     // Settings › Models (gateway-settings.md section 4.1): the same default, with one backup.
     defaults: {
       primary: params.defacct ? "openai/gpt-5.5@openai:work" : "openai/gpt-5.5",
-      fallbacks: ["openai/gpt-5.5-mini@openai:home"],
+      fallbacks:
+        params.models === "long"
+          ? Array.from({ length: 17 }, (_, i) => `openai/backup-${i + 1}`)
+          : ["openai/gpt-5.5-mini@openai:home"],
       thinking: null,
       reloadOff: params.models === "held",
     },
     defaultsChange:
-      params.models === null || params.models === "refused"
+      params.models === null || params.models === "refused" || params.models === "long"
         ? null
         : {
+            id: "fixture-models-change",
             status: params.models === "held" ? "held" : "changedSince",
             before: { primary: "openai/gpt-5.5" },
             after: { primary: "openai/gpt-5.5-mini@openai:home" },
@@ -382,6 +386,9 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
       ? { whole: [], wildcards: false, prefixWildcards: false }
       : null,
     mainShared: !params.kept,
+    defaultModelAccounts: accounts
+      .filter((account) => !account.keptBy)
+      .map((account) => account.id),
     accounts,
     methods: [
       {
@@ -1755,17 +1762,33 @@ export function accountCommand(
           new Error("This change was made for another gateway, so nothing was sent."),
         );
       // Applied and read back as written: the fixture's gateway is the only writer.
+      const current = accounts();
+      const held = current.defaultsChange;
+      if (command.changeId && (held?.id !== command.changeId || held.status !== "held"))
+        return Promise.reject(new Error("This change is no longer waiting to save."));
+      const list = current.defaults?.fallbacks ?? [];
+      const values = command.edit
+        ? {
+            fallbacks:
+              command.edit.operation === "add"
+                ? [...list, command.edit.model]
+                : list.filter((ref) => ref !== command.edit?.model),
+          }
+        : command.changeId && held
+          ? held.after
+          : command.values;
       const before: DefaultsValues = {};
-      for (const key of Object.keys(command.values) as Array<keyof DefaultsValues>)
+      for (const key of Object.keys(values) as Array<keyof DefaultsValues>)
         before[key] = (accounts().defaults?.[key] ?? null) as never;
       put((a) => ({
         ...a,
-        defaultModel: command.values.primary ?? a.defaultModel,
-        defaults: a.defaults ? { ...a.defaults, ...command.values } : a.defaults,
+        defaultModel: values.primary ?? a.defaultModel,
+        defaults: a.defaults ? { ...a.defaults, ...values } : a.defaults,
         defaultsChange: {
+          id: `fixture-models-${Date.now()}`,
           status: "saved",
           before,
-          after: command.values,
+          after: values,
           current: null,
           restart: false,
           putBack: false,
@@ -1778,13 +1801,15 @@ export function accountCommand(
     }
     case "putBackModelDefaults": {
       const last = accounts().defaultsChange;
-      if (!last || last.status !== "saved") return Promise.resolve();
+      if (!last || last.status !== "saved" || last.id !== command.changeId)
+        return Promise.reject(new Error("This change is no longer available to put back."));
       put((a) => ({
         ...a,
         defaultModel: last.before.primary ?? a.defaultModel,
         defaults: a.defaults ? { ...a.defaults, ...last.before } : a.defaults,
         defaultsChange: {
           ...last,
+          id: `fixture-models-${Date.now()}`,
           before: last.after,
           after: last.before,
           putBack: true,
