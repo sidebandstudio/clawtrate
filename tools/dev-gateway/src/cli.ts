@@ -56,6 +56,7 @@ import {
   processState,
   processVerdict,
   readMarker,
+  readOnlyIdentity,
   readRunRecord,
   recordPending,
   recordProcess,
@@ -153,7 +154,16 @@ import {
   type DevPlugin,
   type PluginRule,
 } from "./dev-plugins.ts";
-import { SEED_ANSWER_MS, SEED_CAPS, SEED_SCOPES, seedExample, verifyExample } from "./examples.ts";
+import {
+  SEED_ANSWER_MS,
+  SEED_CAPS,
+  SEED_SCOPES,
+  offeredInAnswer,
+  seedExampleExplained,
+  verifyExample,
+  type OfferedTools,
+} from "./examples.ts";
+import { OFFERED_TOOLS_PATH } from "./fake-provider.ts";
 import {
   CLI_DEFAULT_MS,
   GIVE_UP_PAUSE_MS,
@@ -2832,6 +2842,13 @@ async function seedScenarioExamples(
   // On a loaded hosted runner this connect took about 40 s of its 60, most of it the approval's
   // CLI call; on a loaded Mac one `sessions.patch` took the gateway 55 s (#883).
   const op = await openOperator(inst, SEED_CLIENT, SEED_SCOPES, SEED_CAPS, SEED_ANSWER_MS);
+  // Read only to explain a failed coding-agent example; whatever it throws is ignored there.
+  const offeredTools: OfferedTools = async (session, signal) => {
+    const { providerPort } = instancePorts(inst);
+    const url = `http://127.0.0.1:${providerPort}${OFFERED_TOOLS_PATH}?session=${encodeURIComponent(session)}`;
+    const answer = await fetch(url, { signal });
+    return offeredInAnswer(answer.status, await answer.json(), session);
+  };
   try {
     for (const example of SCENARIO_EXAMPLES) {
       const key = sessionKeyFor(example.botId, example.slug);
@@ -2842,7 +2859,7 @@ async function seedScenarioExamples(
         continue;
       }
       console.log(`  ${bot}: ${example.label}`);
-      await seedExample(op, example, console.log);
+      await seedExampleExplained(op, example, console.log, offeredTools);
     }
   } finally {
     await op.close();
@@ -3359,7 +3376,8 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
         `${command} covers every instance on this machine; it does not take --instance or CLAWTRATE_DEV_INSTANCE`,
       );
     }
-    if (command === "list") list({ json: values.json });
+    // `list` only reads markers and prints, so it alone may identify live processes everywhere.
+    if (command === "list") list({ json: values.json, identify: readOnlyIdentity });
     else await prune();
     return;
   }
