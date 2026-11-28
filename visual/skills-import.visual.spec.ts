@@ -138,6 +138,9 @@ test.describe("skills import behaviour", () => {
     await expect(settings.getByTestId("skills-list")).toContainText("deploy-checklist");
     await expect(settings.getByTestId("skills-import-button")).toHaveCount(0);
     await expect(settings.getByTestId("skills-access-bar")).toContainText(/Write access needed/i);
+    await expect(settings.getByTestId("skills-access-bar")).toContainText(
+      /approvals and questions/i,
+    );
   });
 
   test("F-361: fixture keeps attachment ids unique after importing an earlier attachment", async ({

@@ -2,17 +2,21 @@
 // default-selection notices, file-picker read invalidation, and draft-scoped save completions.
 
 import {
+  initialState,
   parseSkillMarkdown,
   utf8Bytes,
   type BridgeCommand,
   type ClawtrateBridge,
+  type ConnectionState,
   type GatewayStamp,
+  type HostInfo,
   type SkillLibraryList,
   type SkillLibrarySaveResult,
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
 import {
   applyDraftSaveConflict,
   applyDraftSaveError,
@@ -22,6 +26,7 @@ import {
   readPickedSkillFile,
   SkillLibraryView,
   skillsLoadView,
+  WriteAccessBar,
   type ImportDraft,
 } from "../src/skills/SkillsSection.tsx";
 
@@ -233,6 +238,49 @@ describe("Settings → Skills load states and notices", () => {
     expect(noProfile).toContain("unowned-view");
     expect(noProfile).not.toContain("Team skill");
     expect(noProfile).not.toContain("Your skill");
+  });
+
+  it("F-361: names write access, approvals and questions before the Request access button", () => {
+    const info: HostInfo = { kind: "desktop", version: "test", devGateway: null };
+    const renderBar = (connection: ConnectionState) =>
+      renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: { info } as ClawtrateBridge,
+          children: createElement(WriteAccessBar, { connection, info }),
+        }),
+      );
+
+    const readOnlyConnected: ConnectionState = {
+      ...initialState.connection,
+      status: "connected",
+      scopes: ["operator.read"],
+      canWrite: false,
+      fullPairing: false,
+    };
+    const idleHtml = renderBar(readOnlyConnected);
+    const buttonIndex = idleHtml.indexOf("<button");
+    expect(buttonIndex).toBeGreaterThan(-1);
+    const beforeButton = idleHtml.slice(0, buttonIndex);
+    expect(beforeButton).toMatch(/write/i);
+    expect(beforeButton).toMatch(/approvals/i);
+    expect(beforeButton).toMatch(/questions/i);
+    expect(idleHtml).toContain("Request access");
+
+    const requestingHtml = renderBar({
+      ...readOnlyConnected,
+      upgrade: { ...readOnlyConnected.upgrade, status: "requesting" },
+    });
+    expect(requestingHtml).toMatch(/write/i);
+    expect(requestingHtml).toMatch(/approvals/i);
+    expect(requestingHtml).toMatch(/questions/i);
+
+    const pendingHtml = renderBar({
+      ...readOnlyConnected,
+      upgrade: { ...readOnlyConnected.upgrade, status: "pending" },
+    });
+    expect(pendingHtml).toMatch(/write/i);
+    expect(pendingHtml).toMatch(/approvals/i);
+    expect(pendingHtml).toMatch(/questions/i);
   });
 });
 

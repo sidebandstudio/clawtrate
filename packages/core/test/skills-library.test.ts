@@ -235,6 +235,50 @@ describe("SKILL.md validation and preview", () => {
     });
   });
 
+  it("F-361: decodes YAML double-quoted escapes and refuses unknown or malformed escapes", () => {
+    const escaped =
+      '---\nname: "Caf\\u00E9"\ndescription: "Caf\\u00E9 \\x26 \\U0001F30A\\tline\\n\\a\\b\\e\\f\\v\\_\\N\\L\\P\\ \\/\\\\\\"\\0"\n---\nBody.\n';
+    const parsed = parseSkillMarkdown(utf8Bytes(escaped));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.preview.name).toBe("Café");
+    expect(parsed.preview.slug).toBe("caf");
+    expect(parsed.preview.description).toBe(
+      'Café & 🌊\tline\n\x07\b\x1b\f\v\u00a0\u0085\u2028\u2029 /\\"\0',
+    );
+
+    const unknownEscape = '---\nname: Tide Table\ndescription: "Bad \\q escape"\n---\nBody.\n';
+    expect(parseSkillMarkdown(utf8Bytes(unknownEscape))).toEqual({
+      ok: false,
+      error: expect.stringMatching(/description.*escape/i),
+    });
+
+    for (const badHex of ['"\\u00E"', '"\\u00GG"', '"\\xZ1"', '"\\U00110000"']) {
+      const doc = `---\nname: Tide Table\ndescription: ${badHex}\n---\nBody.\n`;
+      expect(parseSkillMarkdown(utf8Bytes(doc))).toEqual({
+        ok: false,
+        error: expect.stringMatching(/description.*escape/i),
+      });
+    }
+  });
+
+  it("F-361: parses plain front matter values with long runs of spaces in linear time", () => {
+    const spaces = " ".repeat(32_000);
+    const doc = `---\nname: Tide Table\ndescription: Checks tides.\nmetadata: a${spaces}b\n---\nBody.\n`;
+    const bytes = utf8Bytes(doc);
+    const started = Date.now();
+    const parsed = parseSkillMarkdown(bytes);
+    const elapsedMs = Date.now() - started;
+    expect(parsed.ok).toBe(true);
+    expect(elapsedMs).toBeLessThan(1_000);
+
+    const tabComment =
+      "---\nname: Tide Table\t# comment after tab\ndescription: Checks tides.\n---\nBody.\n";
+    const parsedTab = parseSkillMarkdown(utf8Bytes(tabComment));
+    expect(parsedTab.ok).toBe(true);
+    if (parsedTab.ok) expect(parsedTab.preview.name).toBe("Tide Table");
+  });
+
   it("F-361: rejects empty, oversized, non-UTF-8, binary and invalid front matter files at the trust boundary", () => {
     expect(parseSkillMarkdown(new Uint8Array(0))).toEqual({
       ok: false,

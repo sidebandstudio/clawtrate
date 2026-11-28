@@ -195,6 +195,28 @@ export function skillSlugProblem(slug: string): string | null {
   return null;
 }
 
+// YAML 1.2 double-quoted single-character escapes (matching OpenClaw's `yaml` parser).
+const YAML_DOUBLE_QUOTE_ESCAPES: Record<string, string> = {
+  "0": "\0",
+  a: "\x07",
+  b: "\b",
+  t: "\t",
+  "\t": "\t",
+  n: "\n",
+  v: "\v",
+  f: "\f",
+  r: "\r",
+  e: "\x1b",
+  " ": " ",
+  '"': '"',
+  "/": "/",
+  "\\": "\\",
+  N: "\u0085",
+  _: "\u00a0",
+  L: "\u2028",
+  P: "\u2029",
+};
+
 function unquoteYaml(
   raw: string,
   key: string,
@@ -245,11 +267,30 @@ function unquoteYaml(
             error: `SKILL.md front matter "${key}" has an incomplete escape sequence.`,
           };
         const next = raw[++i]!;
-        if (next === "n") out += "\n";
-        else if (next === "r") out += "\r";
-        else if (next === "t") out += "\t";
-        else if (next === '"' || next === "\\" || next === "/") out += next;
-        else out += next;
+        if (Object.hasOwn(YAML_DOUBLE_QUOTE_ESCAPES, next)) {
+          out += YAML_DOUBLE_QUOTE_ESCAPES[next]!;
+        } else if (next === "x" || next === "u" || next === "U") {
+          const hexLen = next === "x" ? 2 : next === "u" ? 4 : 8;
+          const hex = raw.slice(i + 1, i + 1 + hexLen);
+          if (hex.length !== hexLen || !/^[0-9a-fA-F]+$/.test(hex))
+            return {
+              ok: false,
+              error: `SKILL.md front matter "${key}" has an invalid escape sequence.`,
+            };
+          const codePoint = Number.parseInt(hex, 16);
+          if (codePoint > 0x10ffff)
+            return {
+              ok: false,
+              error: `SKILL.md front matter "${key}" has an invalid escape sequence.`,
+            };
+          out += String.fromCodePoint(codePoint);
+          i += hexLen;
+        } else {
+          return {
+            ok: false,
+            error: `SKILL.md front matter "${key}" has an invalid escape sequence "\\${next}".`,
+          };
+        }
       } else if (ch === '"') {
         if (!TRAILING_YAML_COMMENT.test(raw.slice(i + 1)))
           return {
@@ -389,12 +430,22 @@ function scanFlowValue(
   };
 }
 
+// Linear scan: an unanchored `/[ \t]+#.*$/` backtracks quadratically on long runs of spaces.
+function stripTrailingYamlComment(value: string): string {
+  for (let i = 1; i < value.length; i += 1) {
+    if (value[i] === "#" && (value[i - 1] === " " || value[i - 1] === "\t")) {
+      return value.slice(0, i).trim();
+    }
+  }
+  return value.trim();
+}
+
 function parsePlainYamlValue(
   rest: string,
   key: string,
   allowFreeformColon: boolean,
 ): { ok: true; value: string } | { ok: false; error: string } {
-  const plain = rest.replace(/[ \t]+#.*$/, "").trim();
+  const plain = stripTrailingYamlComment(rest);
   if (/^[\]},@`%*&!]/.test(plain))
     return { ok: false, error: `SKILL.md front matter "${key}" has invalid YAML syntax.` };
   if (!allowFreeformColon && /(?:^|[^\\]):(?:[ \t]|$)/.test(plain))

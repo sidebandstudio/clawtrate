@@ -303,7 +303,13 @@ export function SkillLibraryView({
   );
 }
 
-function WriteAccessBar({ connection, info }: { connection: ConnectionState; info: HostInfo }) {
+export function WriteAccessBar({
+  connection,
+  info,
+}: {
+  connection: ConnectionState;
+  info: HostInfo;
+}) {
   const send = useCommand();
   const upgrade = connection.upgrade;
   const status = upgrade.status;
@@ -322,17 +328,19 @@ function WriteAccessBar({ connection, info }: { connection: ConnectionState; inf
       </>
     );
   } else if (status === "requesting") {
-    body = "Asking the gateway for write access…";
+    body = "Asking the gateway for write access, approvals and questions…";
   } else if (status === "pending") {
     body = (
       <>
-        <b>Waiting for the gateway&apos;s owner</b> to approve write access.
+        <b>Waiting for the gateway&apos;s owner</b> to approve write access, approvals and
+        questions.
       </>
     );
   } else {
     body = (
       <>
-        <b>Write access needed</b> to import skills into your library.
+        <b>Write access needed</b> to import skills into your library. Requesting access asks for
+        write access, approvals and questions.
       </>
     );
     if (connection.status === "connected") {
