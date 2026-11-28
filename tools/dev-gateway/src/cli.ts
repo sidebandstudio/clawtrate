@@ -159,14 +159,14 @@ import {
 } from "./dev-plugins.ts";
 import {
   MAIN_TASK_QUIET_MS,
+  NOTICED_MAIN_TASKS,
   SEED_ANSWER_MS,
   SEED_CAPS,
   SEED_SCOPES,
-  SEEDED_MAIN_TASKS,
   offeredInAnswer,
   seedExampleExplained,
+  seedExamples,
   settleTasks,
-  verifyExample,
   type OfferedTools,
 } from "./examples.ts";
 import { OFFERED_TOOLS_PATH } from "./fake-provider.ts";
@@ -2361,6 +2361,17 @@ export const REGISTRY_ANSWERS: readonly string[] = [
  * one, it is null, and the failure is handled as it was before #1075.
  */
 function gatewayError(error: unknown): Record<string, unknown> | null {
+  const failures = commandFailures(error).filter(
+    (failure) => failure.type === "gateway_request_error",
+  );
+  return failures.length === 1 ? failures[0]! : null;
+}
+
+/**
+ * The `error` of each top-level JSON object with `ok: false` that a failed OpenClaw command
+ * printed, as `must` throws it, in order; `{}` for one without an `error` object.
+ */
+function commandFailures(error: unknown): Record<string, unknown>[] {
   const text = error instanceof Error ? error.message : String(error);
   const failures: Record<string, unknown>[] = [];
   // Each top-level object begins a line: the command's line comes first, and its `--params`
@@ -2368,19 +2379,23 @@ function gatewayError(error: unknown): Record<string, unknown> | null {
   const starts = /^\{/gm;
   for (let match = starts.exec(text); match; match = starts.exec(text)) {
     for (let end = text.indexOf("}", match.index); end >= 0; end = text.indexOf("}", end + 1)) {
-      let answer: { ok?: unknown; error?: { type?: unknown } } | null;
+      let answer: { ok?: unknown; error?: unknown } | null;
       try {
         answer = JSON.parse(text.slice(match.index, end + 1));
       } catch {
         continue;
       }
-      if (answer?.ok === false && answer.error?.type === "gateway_request_error")
-        failures.push(answer.error as Record<string, unknown>);
+      if (answer?.ok === false)
+        failures.push(
+          typeof answer.error === "object" && answer.error !== null
+            ? (answer.error as Record<string, unknown>)
+            : {},
+        );
       starts.lastIndex = end + 1;
       break;
     }
   }
-  return failures.length === 1 ? failures[0]! : null;
+  return failures;
 }
 
 /** A `gateway call` the gateway answered with one of `REGISTRY_ANSWERS`, as `must` throws it. */
@@ -2480,6 +2495,42 @@ export function neverReachedGateway(error: unknown): boolean {
   const text = error instanceof Error ? error.message : String(error);
   if (/Gateway agent call timed out|\(accepted run /.test(text)) return false;
   return /Gateway not reachable at |connect timeout|Opening handshake has timed out/.test(text);
+}
+
+/**
+ * The gateway's answer to a turn whose preparation outlasted one of its worker tasks (#1119). In
+ * OpenClaw 2026.10.6, 2026.11.10 and 2026.11.11 a worker task that doesn't settle within the
+ * pool's own 60 s fails with `WorkerTaskError("worker task timed out", "timeout")`; the `agent`
+ * handler answers it with `UNAVAILABLE` and the message with its code after " | ", and the command
+ * prints that as its `cli_error`. No run comes of the request, but the person's message may or may
+ * not have been staged in the task, and the gateway offers no read that proves it wasn't. So the
+ * seed never sends the turn again; it stops and says so.
+ */
+export const TURN_WORKER_TIMED_OUT = "worker task timed out | timeout";
+
+/**
+ * A turn's `agent` command that failed with `TURN_WORKER_TIMED_OUT`: its output holds exactly one
+ * top-level `ok: false` failure, of any type, and that one is a `cli_error` with exactly those
+ * words. Output with more than one failure is ambiguous and matches nothing.
+ */
+export function isTurnWorkerTimeout(error: unknown): boolean {
+  const failures = commandFailures(error);
+  return (
+    failures.length === 1 &&
+    failures[0]!.type === "cli_error" &&
+    failures[0]!.message === TURN_WORKER_TIMED_OUT
+  );
+}
+
+/**
+ * `error`, with what it means and what to do in front when it is `TURN_WORKER_TIMED_OUT`; any
+ * other failure as it is.
+ */
+function explainTurnWorkerTimeout(error: unknown, what: string, reset: string): unknown {
+  if (!isTurnWorkerTimeout(error)) return error;
+  return new Error(
+    `the gateway's worker timed out on ${what}: OpenClaw's own 60 s limit for a worker task, which a slow machine can reach. The turn's message may or may not have been staged, so the seed doesn't send it again. Reset this instance (\`${reset}\`) and seed it again; in CI, rerun the job (#1119).\n${error instanceof Error ? error.message : String(error)}`,
+  );
 }
 
 /** A history message's text, from a plain string or its text blocks. */
@@ -2877,9 +2928,10 @@ export async function seedConversations(
       });
     }
     for (const [index, turn] of (alreadySeeded ? [] : task.turns).entries()) {
-      const send = async () =>
-        parseJsonOutput<AgentRunOutput>(
-          await must(inst, [
+      const send = async () => {
+        let result: string;
+        try {
+          result = await must(inst, [
             "agent",
             "--agent",
             bot.id,
@@ -2890,8 +2942,16 @@ export async function seedConversations(
             "--thinking",
             "low",
             "--json",
-          ]),
-        );
+          ]);
+        } catch (error) {
+          throw explainTurnWorkerTimeout(
+            error,
+            `turn ${index + 1} of ${key}`,
+            `pnpm dev-gateway reset${instanceFlag(inst)}`,
+          );
+        }
+        return parseJsonOutput<AgentRunOutput>(result);
+      };
       const allowance = registryAllowance(clock);
       const history = async () =>
         (
@@ -3086,22 +3146,17 @@ async function seedScenarioExamples(
     return offeredInAnswer(answer.status, await answer.json(), session);
   };
   try {
-    for (const example of SCENARIO_EXAMPLES) {
-      const key = sessionKeyFor(example.botId, example.slug);
-      const bot = SEED_BOTS.find((b) => b.id === example.botId)?.name ?? example.botId;
-      if (keys.get(example.botId)?.has(key)) {
-        await verifyExample(op, example);
-        console.log(`  ${bot}: ${example.label} (already seeded, verified)`);
-        continue;
-      }
-      console.log(`  ${bot}: ${example.label}`);
-      await seedExampleExplained(op, example, console.log, offeredTools);
-    }
-    // The gateway runs turns of its own in a bot's main task, after the seed's (#576).
+    await seedExamples(op, SCENARIO_EXAMPLES, {
+      seeded: (example, key) => keys.get(example.botId)?.has(key) === true,
+      seed: (example) => seedExampleExplained(op, example, console.log, offeredTools),
+      log: console.log,
+    });
+    // The gateway runs turns of its own in a bot's main task, after the seed's (#576), in the
+    // main tasks NOTICED_MAIN_TASKS names (#1066).
     console.log(
-      `Waiting until the bots' main tasks have had no run for ${MAIN_TASK_QUIET_MS / 1000} s`,
+      `Waiting until ${NOTICED_MAIN_TASKS.join(", ")} ${NOTICED_MAIN_TASKS.length === 1 ? "has" : "have"} had no run for ${MAIN_TASK_QUIET_MS / 1000} s`,
     );
-    await settleTasks(op, SEEDED_MAIN_TASKS);
+    await settleTasks(op, NOTICED_MAIN_TASKS);
   } finally {
     await op.close();
     // The seed's device is not left paired.

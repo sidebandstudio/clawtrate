@@ -3,13 +3,16 @@
 // card's words come from the same selection and wording the interface uses.
 import {
   applyAgentEvent,
+  applyChatEvent,
   emptyActivity,
   initialState,
+  linkedRunOf,
   applyApprovalRequested,
   applyQuestionRequested,
   parseExecApproval,
   parsePluginApproval,
   RawTable,
+  runsFromHistory,
   selectMessageCards,
   type TaskActivity,
   type ApprovalCard,
@@ -330,7 +333,7 @@ describe("Messaged cards from the engine's state", () => {
     ["messaged-sent", "sent"],
     ["messaged-working", "working"],
     ["messaged-recipient-waiting", "recipient-waiting"],
-    ["messaged-no-reply", "no-reply"],
+    ["messaged-no-reply", "finished"],
     ["messaged-no-reply-timeout", "no-reply"],
     ["messaged-replied", "replied"],
     ["messaged-recipient-stopped", "recipient-stopped"],
@@ -379,6 +382,7 @@ describe("Messaged cards from the engine's state", () => {
       "This message waits for your approval. Nothing has been sent.",
     );
     expect(say("messaged-sent")).toBe("Marlow received it. No reply yet.");
+    expect(say("messaged-no-reply")).toBe("Finished. The answer is in Marlow's task.");
     expect(say("messaged-no-reply-timeout")).toMatch(
       /^The message was sent, and no reply came in time\./,
     );
@@ -392,6 +396,162 @@ describe("Messaged cards from the engine's state", () => {
     expect(say("messaged-blocked")).toBe(
       "A messaging rule stopped this: Otto may not message Marlow's tasks. Nothing was sent.",
     );
+  });
+
+  it("F-309: Finished follows an accepted send's own completed run, and names where the answer is only when it produced one", () => {
+    const raw = new RawTable();
+    const ctx = (sessionKey: string) => ({ sessionKey, now: NOW, raw });
+    const send = (status: string, runId = "run_m42b") => {
+      let activity: TaskActivity = emptyActivity;
+      activity = applyAgentEvent(
+        activity,
+        {
+          runId: "run_s",
+          seq: 1,
+          stream: "tool",
+          data: {
+            phase: "start",
+            name: "sessions_send",
+            toolCallId: "call_msg",
+            args: { sessionKey: RECEIVING_TASK, message: "Check the log." },
+          },
+        },
+        ctx(CARD_TASK),
+      ).activity;
+      return applyAgentEvent(
+        activity,
+        {
+          runId: "run_s",
+          seq: 2,
+          stream: "tool",
+          data: {
+            phase: "result",
+            name: "sessions_send",
+            toolCallId: "call_msg",
+            isError: false,
+            result: {
+              content: [{ type: "text", text: "{}" }],
+              details: { status, runId, sessionKey: RECEIVING_TASK },
+            },
+          },
+        },
+        ctx(CARD_TASK),
+      ).activity;
+    };
+    const chatFinal = (runId: string, message?: Record<string, unknown>) =>
+      applyChatEvent(
+        emptyActivity,
+        {
+          runId,
+          sessionKey: RECEIVING_TASK,
+          seq: 2,
+          state: "final",
+          ...(message ? { message } : {}),
+        },
+        null,
+        ctx(RECEIVING_TASK),
+      ).runs[0]!;
+    const view = (
+      activity: TaskActivity,
+      linkedRuns: Transcript["linkedRuns"],
+      options: { previous?: ReturnType<typeof selectMessageCards>; task?: string } = {},
+    ) => {
+      const selected = selectMessageCards(
+        { runs: activity.runs, approvals: [], linkedRuns },
+        options.previous ? { previous: options.previous } : {},
+      );
+      const card = selected.botMessages[0]!;
+      const key = botMessageKey(card);
+      const note = botMessageNote(
+        key,
+        card,
+        { sender: "Otto", recipient: "Marlow", task: options.task ?? null },
+        [],
+        activity.runs[0],
+      );
+      return { selected, card, key, note };
+    };
+
+    const accepted = send("accepted");
+    const answered = chatFinal("run_m42b", {
+      role: "assistant",
+      content: [{ type: "text", text: "Nov 16 — Weekly backup finished cleanly." }],
+    });
+    const withAnswer = view(accepted, { run_m42b: linkedRunOf(answered, RECEIVING_TASK) });
+    expect([withAnswer.key, withAnswer.note]).toEqual([
+      "finished",
+      "Finished. The answer is in Marlow's task.",
+    ]);
+    expect(
+      view(
+        accepted,
+        { run_m42b: linkedRunOf(answered, RECEIVING_TASK) },
+        { task: "Compare trail maps" },
+      ).note,
+    ).toBe("Finished. The answer is in Compare trail maps.");
+
+    // A chat final with no message (or blank text) completes the run with no readable answer.
+    const emptyFinal = chatFinal("run_m42b");
+    const withoutAnswer = view(accepted, { run_m42b: linkedRunOf(emptyFinal, RECEIVING_TASK) });
+    expect([withoutAnswer.key, withoutAnswer.note]).toEqual(["finished", "Finished."]);
+    const blankFinal = chatFinal("run_m42b", {
+      role: "assistant",
+      content: [{ type: "text", text: "   " }],
+    });
+    expect(view(accepted, { run_m42b: linkedRunOf(blankFinal, RECEIVING_TASK) }).note).toBe(
+      "Finished.",
+    );
+
+    // History-rebuilt recipient runs follow the same rule.
+    const historyAnswered = runsFromHistory(
+      [
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "Nov 16 — Weekly backup finished cleanly." }],
+          stopReason: "stop",
+          __openclaw: { id: "a1", seq: 1, runId: "run_m42b" },
+        },
+      ],
+      null,
+      ctx(RECEIVING_TASK),
+    )[0]!;
+    expect(view(accepted, { run_m42b: linkedRunOf(historyAnswered, RECEIVING_TASK) }).note).toBe(
+      "Finished. The answer is in Marlow's task.",
+    );
+    const historyThinkingOnly = runsFromHistory(
+      [
+        {
+          role: "assistant",
+          content: [{ type: "thinking", thinking: "Nothing to report." }],
+          stopReason: "stop",
+          __openclaw: { id: "a2", seq: 1, runId: "run_m42b" },
+        },
+      ],
+      null,
+      ctx(RECEIVING_TASK),
+    )[0]!;
+    expect(
+      view(accepted, { run_m42b: linkedRunOf(historyThinkingOnly, RECEIVING_TASK) }).note,
+    ).toBe("Finished.");
+
+    // Another run in the recipient task never sets Finished; a send that waited stays No reply yet.
+    const otherRun = chatFinal("run_other", {
+      role: "assistant",
+      content: [{ type: "text", text: "Unrelated." }],
+    });
+    expect(view(accepted, { run_other: linkedRunOf(otherRun, RECEIVING_TASK) }).key).toBe("sent");
+    expect(view(send("ok"), { run_m42b: linkedRunOf(answered, RECEIVING_TASK) }).key).toBe(
+      "no-reply",
+    );
+
+    // Leaving linkedRuns keeps both Finished and whether the run had a readable answer.
+    const evictedAnswered = view(accepted, {}, { previous: withAnswer.selected });
+    expect([evictedAnswered.key, evictedAnswered.note]).toEqual([
+      "finished",
+      "Finished. The answer is in Marlow's task.",
+    ]);
+    const evictedSilent = view(accepted, {}, { previous: withoutAnswer.selected });
+    expect([evictedSilent.key, evictedSilent.note]).toEqual(["finished", "Finished."]);
   });
 
   it("F-439 F-120 F-125: the card sits under the message that started its run; an incoming message is a card or a line", () => {
@@ -937,6 +1097,7 @@ describe("the Messaged cards claim only what an event established", () => {
       "working",
       "recipient-waiting",
       "no-reply",
+      "finished",
       "replied",
       "recipient-stopped",
       "recipient-failed",
