@@ -31,8 +31,12 @@ export type Proc = { pid: number; identity: string };
 export type RunRecord = {
   run: string;
   runner: Proc;
-  /** Each instance with the run id this run gave it, written before its start. */
-  instances: { name: string; runId: string }[];
+  /**
+   * Each instance with the run id this run gave it, written before its start, and the home folder
+   * the tool started it under when that is one of the run's own folders rather than the runner's
+   * home (e2e/dev-gateway-path.spec.ts): its state folder is there, so its reset runs there too.
+   */
+  instances: { name: string; runId: string; home?: string }[];
   /** Written before the preview host is spawned; it is gated until `host` is written. */
   hostPending?: true;
   host: Proc | null;
@@ -59,6 +63,24 @@ const isProc = (p: unknown): p is Proc =>
   typeof (p as Proc).identity === "string" &&
   (p as Proc).identity !== "";
 
+/**
+ * What follows `e2e-<run>` in the name of each instance a run starts: the run's own and the
+ * sentinel (e2e/global-setup.ts), and each spec's own instance, named in that spec.
+ */
+export const INSTANCE_SUFFIXES = [
+  "",
+  "-other",
+  "-acct",
+  "-computer",
+  "-voice",
+  "-setup",
+  "-skills",
+  "-firstrun",
+  "-gwbot",
+  "-tools",
+  "-path",
+] as const;
+
 export function readRecord(path: string): RunRecord | null {
   try {
     const record = JSON.parse(readFileSync(path, "utf8")) as RunRecord;
@@ -69,23 +91,17 @@ export function readRecord(path: string): RunRecord | null {
       (record.successor === undefined || isProc(record.successor)) &&
       (record.hostPending === undefined || record.hostPending === true) &&
       Array.isArray(record.instances) &&
-      // Only this run's own instances, each with a run id of the tool's format.
+      Array.isArray(record.dirs) &&
+      // Only this run's own instances, each with a run id of the tool's format, and a home only
+      // when it is one of the run's own temporary folders.
       record.instances.every(
         (entry) =>
-          (entry?.name === `e2e-${record.run}` ||
-            entry?.name === `e2e-${record.run}-other` ||
-            entry?.name === `e2e-${record.run}-acct` ||
-            entry?.name === `e2e-${record.run}-computer` ||
-            // The bot voice check's own instance (e2e/bot-voice.spec.ts).
-            entry?.name === `e2e-${record.run}-voice` ||
-            // The setup checks' own instance, recorded by e2e/setup.spec.ts.
-            entry?.name === `e2e-${record.run}-setup` ||
-            // The skill-review instance, recorded by e2e/skill-notes.spec.ts.
-            entry?.name === `e2e-${record.run}-skills`) &&
+          INSTANCE_SUFFIXES.some((suffix) => entry?.name === `e2e-${record.run}${suffix}`) &&
           typeof entry.runId === "string" &&
-          /^[0-9a-f]{48}$/.test(entry.runId),
-      ) &&
-      Array.isArray(record.dirs)
+          /^[0-9a-f]{48}$/.test(entry.runId) &&
+          (entry.home === undefined ||
+            (record.dirs.includes(entry.home) && isRunTempDir(entry.home))),
+      )
     ) {
       return record;
     }
@@ -144,22 +160,22 @@ export const isRunTempDir = (dir: unknown): dir is string =>
 /**
  * Remove everything a record lists, synchronously, so it also works from a
  * signal or exit handler. The preview host is signalled only while it is
- * still the recorded process, and its folders are removed only once it is
- * proven gone; if that cannot be determined, nothing of it is touched. Each
- * instance goes through `reset` by name and run id, which proves
- * its processes itself. Returns what could not be cleaned up; the record is
- * removed only when nothing is left.
+ * still the recorded process. Each instance goes through `reset` by name and
+ * run id, which proves its processes itself, under the home it was started in.
+ * The run's folders go last, only once the host is proven gone and every reset
+ * has succeeded: an instance's home is one of them. If that cannot be
+ * determined, they are kept. Returns what could not be cleaned up; the record
+ * is removed only when nothing is left.
  */
 export function cleanUp(
   dir: string,
   record: RunRecord,
-  reset: (name: string, runId: string) => void,
+  reset: (name: string, runId: string, home?: string) => void,
   identify: Identify = processIdentity,
   hostStopMs = 10_000,
 ): string[] {
   const problems: string[] = [];
   // A pending host without a record never ran: its gate opens only after the record.
-  let hostGone = true;
   const hosts = [
     ...(record.host ? [{ proc: record.host, label: "the preview host" }] : []),
     ...(record.successor ? [{ proc: record.successor, label: "the newer build" }] : []),
@@ -177,7 +193,6 @@ export function cleanUp(
       }
     }
     if (verdict.state !== "dead") {
-      hostGone = false;
       problems.push(
         verdict.state === "alive"
           ? `${label} (pid ${pid}) did not exit after SIGTERM; its folders are kept`
@@ -185,19 +200,19 @@ export function cleanUp(
       );
     }
   }
-  if (hostGone) {
-    for (const path of record.dirs) {
-      if (isRunTempDir(path)) rmSync(path, { recursive: true, force: true });
-    }
-  }
-  for (const { name, runId } of [...record.instances].reverse()) {
+  for (const { name, runId, home } of [...record.instances].reverse()) {
     try {
-      reset(name, runId);
+      reset(name, runId, home);
     } catch (error) {
       problems.push(`reset ${name}: ${String(error)}`);
     }
   }
-  if (problems.length === 0) rmSync(recordPath(dir, record.run), { force: true });
+  if (problems.length === 0) {
+    for (const path of record.dirs) {
+      if (isRunTempDir(path)) rmSync(path, { recursive: true, force: true });
+    }
+    rmSync(recordPath(dir, record.run), { force: true });
+  }
   return problems;
 }
 
@@ -208,7 +223,7 @@ export function cleanUp(
  */
 export function recoverDeadRuns(
   dir: string,
-  reset: (name: string, runId: string) => void,
+  reset: (name: string, runId: string, home?: string) => void,
   log: (line: string) => void = console.log,
   identify: Identify = processIdentity,
 ): void {

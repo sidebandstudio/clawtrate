@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -18,6 +19,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   cleanUp,
+  INSTANCE_SUFFIXES,
   pruneRunOutputs,
   readRecord,
   recordPath,
@@ -131,7 +133,7 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
     });
   }
 
-  it("cleans up a run whose runner is proven gone: host first, then its folders, instances and record", () => {
+  it("cleans up a run whose runner is proven gone: host first, then its instances, folders and record", () => {
     const host = liveProcess();
     const run = aRun(deadProcess(), host);
     recoverDeadRuns(run.records, run.reset, run.log);
@@ -305,6 +307,67 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
     expect(processState(host.pid, host.identity, processIdentity)).toBe("dead");
     expect(run.gone()).toBe(true);
     expect(run.resets).toContainEqual(expect.stringContaining(`e2e-${run.record.run}-skills`));
+  });
+
+  it("recovers every instance a spec or the set-up names for its run", () => {
+    const e2e = join(import.meta.dirname, "../../../e2e");
+    const named = new Set<string>();
+    for (const file of readdirSync(e2e).filter((name) => name.endsWith(".ts")))
+      for (const [, suffix] of readFileSync(join(e2e, file), "utf8").matchAll(
+        /`e2e-\$\{(?:record\.run|run|RUN)\}(-[a-z]+)?`/g,
+      ))
+        named.add(suffix ?? "");
+    expect([...named].sort()).toEqual([...INSTANCE_SUFFIXES].sort());
+    const run = aRun(deadProcess());
+    for (const suffix of named)
+      run.record.instances.push({ name: `e2e-${run.record.run}${suffix}`, runId: newRunId() });
+    saveRecord(run.records, run.record);
+    recoverDeadRuns(run.records, run.reset, run.log);
+    expect(run.gone()).toBe(true);
+    for (const suffix of named)
+      expect(run.resets).toContainEqual(expect.stringContaining(`e2e-${run.record.run}${suffix} `));
+  });
+
+  it("resets an instance in the home it was started in, before that home is removed", () => {
+    const run = aRun(deadProcess());
+    const home = run.record.dirs[0]!;
+    run.record.instances.push({ name: `e2e-${run.record.run}-path`, runId: newRunId(), home });
+    saveRecord(run.records, run.record);
+    const seen: string[] = [];
+    const reset = (name: string, _runId: string, at?: string) =>
+      void seen.push(`${name} ${at ?? "(own home)"} ${at !== undefined && existsSync(at)}`);
+    recoverDeadRuns(run.records, reset, run.log);
+    expect(seen).toEqual([
+      `e2e-${run.record.run}-path ${home} true`,
+      `e2e-${run.record.run} (own home) false`,
+      `e2e-${run.record.run}-other (own home) false`,
+    ]);
+    expect(run.gone()).toBe(true);
+  });
+
+  it("keeps the folders and the record when a reset fails, so the next run tries again", () => {
+    const run = aRun(deadProcess());
+    const problems = cleanUp(run.records, run.record, (name) => {
+      if (name.endsWith("-other")) throw new Error("still running");
+    });
+    expect(problems).toEqual([`reset e2e-${run.record.run}-other: Error: still running`]);
+    expect(run.kept()).toBe(true);
+  });
+
+  it("leaves alone a record whose instance names a home that isn't one of the run's folders", () => {
+    const run = aRun(deadProcess());
+    const elsewhere = own(tempDir("clawtrate-home-"));
+    run.record.instances.push({
+      name: `e2e-${run.record.run}-path`,
+      runId: newRunId(),
+      home: elsewhere,
+    });
+    saveRecord(run.records, run.record);
+    expect(readRecord(recordPath(run.records, run.record.run))).toBeNull();
+    run.record.dirs.push(elsewhere);
+    saveRecord(run.records, run.record);
+    // One of its folders, but not a run's temporary folder.
+    expect(readRecord(recordPath(run.records, run.record.run))).toBeNull();
   });
 
   it("leaves alone a record that names instances other than its run's own", () => {
