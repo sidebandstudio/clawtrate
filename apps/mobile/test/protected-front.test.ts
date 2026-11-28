@@ -121,9 +121,12 @@ describe("F-557: the protected front keeps each answer's end", () => {
       requests.push(each);
       trackAnswer(each, res, opened);
       if (req.url === "/slow")
-        setTimeout(() => {
-          if (!res.destroyed) res.writeHead(200).end("late");
-        }, wait).unref();
+        // The mobile typecheck sees React Native's setTimeout, which returns a number; this is Node's.
+        (
+          setTimeout(() => {
+            if (!res.destroyed) res.writeHead(200).end("late");
+          }, wait) as unknown as NodeJS.Timeout
+        ).unref();
       else res.writeHead(201).end("ok");
     });
     await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
