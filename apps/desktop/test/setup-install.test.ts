@@ -2084,16 +2084,17 @@ describe("F-502 F-503: the CodeRabbit round's cases", () => {
       ["both removed, before its hidden folder went", ["root"]],
     ] as const)(
       "F-502: stopped with %s: the next look finds the attempt, and setting up goes on",
-      async (_, done) => {
+      async (_, stops: readonly string[]) => {
+        const done = new Set(stops);
         const stand = await make();
         await leftover(stand);
         const root = hidden(stand);
         const early = join(root, "early");
-        if (done.includes("root")) mkdirSync(root, { mode: 0o700 });
-        if (done.includes("early")) mkdirSync(early, { mode: 0o700 });
-        if (done.includes("program")) renameSync(stand.place.programDir, join(early, "program"));
-        if (done.includes("record")) renameSync(stand.place.recordFile, join(early, "record"));
-        const removed = !done.includes("early");
+        if (done.has("root")) mkdirSync(root, { mode: 0o700 });
+        if (done.has("early")) mkdirSync(early, { mode: 0o700 });
+        if (done.has("program")) renameSync(stand.place.programDir, join(early, "program"));
+        if (done.has("record")) renameSync(stand.place.recordFile, join(early, "record"));
+        const removed = !done.has("early");
         if (removed) {
           // What the removal itself took: the attempt's program folder and record.
           renameSync(stand.place.programDir, join(stand.root, "taken-program"));
