@@ -61,10 +61,10 @@ import {
   freePort,
   openclawBin,
   standIn,
+  standInParseWorker,
   startGateway,
   type DevGateway,
 } from "./fixtures/local-gateway.ts";
-import { standInParseWorker } from "./fixtures/stand-in-parse-worker.ts";
 
 const platform = process.platform;
 const mac = platform === "darwin";

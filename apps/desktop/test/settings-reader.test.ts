@@ -46,7 +46,7 @@ import {
   SETTINGS_LIMIT,
 } from "../src/setup/settings-reader.ts";
 import { accountHome, packagedApp, SetupRefusedError } from "../src/setup/world.ts";
-import { standInParseWorker } from "./fixtures/stand-in-parse-worker.ts";
+import { standInParseWorker } from "./fixtures/local-gateway.ts";
 
 const ROOT = join(import.meta.dirname, "../../..");
 const WORKER = new URL("../src/setup/settings-parse.ts", import.meta.url);
