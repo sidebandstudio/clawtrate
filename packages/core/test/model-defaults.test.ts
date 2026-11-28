@@ -53,7 +53,7 @@ function acmeExpiredForOtto(fake: AccountsGateway) {
   };
 }
 
-describe("F-613: Settings › Models: the defaults every bot uses", () => {
+describe("F-569: Settings › Models: the defaults every bot uses", () => {
   it("reads the default model, its backups, the thinking level and the reload mode", async () => {
     const fake = withLookup(new AccountsGateway());
     fake.config.agents = {
@@ -814,6 +814,31 @@ describe("F-613: Settings › Models: the defaults every bot uses", () => {
       status: "saved",
       after: { fallbacks: ["acme/dev-2@acme:work"] },
     });
+  });
+
+  it("an accounts read begun before a backup's save leaves the saved list on the screen", async () => {
+    // As in CI with many bots: the whole accounts read, its config read first, lands after the
+    // save's own read-back, and its config doesn't have the new backup.
+    const { client, fake, stamp, accounts } = await models();
+    const held = deferred<void>();
+    const prefs = fake.gateway.handlers["users.prefs.get"]!;
+    fake.gateway.handlers["users.prefs.get"] = (params) => {
+      fake.gateway.handlers["users.prefs.get"] = prefs;
+      return held.promise.then(() => prefs(params));
+    };
+    const reads = fake.gateway.calls("config.get").length;
+    const reading = client.refreshAccounts();
+    await expect.poll(() => fake.gateway.calls("config.get").length).toBeGreaterThan(reads);
+    await client.setModelDefaults({}, false, stamp, { operation: "add", model: "acme/dev-2" });
+    expect(accounts().defaults?.fallbacks).toEqual(["acme/dev-2"]);
+    held.resolve();
+    await reading;
+    expect(accounts().defaultsChange?.status).toBe("saved");
+    expect(accounts().defaults?.fallbacks).toEqual(["acme/dev-2"]);
+    expect(accounts().defaultModel).toBe("acme/dev-1");
+    // The next accounts read, begun after the save, is the screen's again.
+    await client.refreshAccounts();
+    expect(accounts().defaults?.fallbacks).toEqual(["acme/dev-2"]);
   });
 
   it("a read-back that finds more than 16 backups says its list was cut", () => {

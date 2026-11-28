@@ -298,6 +298,11 @@ export class AccountsEngine {
    * begun before one of them publishes none of its own, which would be older.
    */
   private refusalWrites = 0;
+  /**
+   * Times Settings › Models published the defaults from a read of its own: an accounts read begun
+   * before one of them keeps those, which are newer than its own config.
+   */
+  private defaultsWrites = 0;
   /** The gateway, by identity, the refused models in the state were read from (#799). */
   private refusedOn: string | null = null;
   /**
@@ -398,6 +403,7 @@ export class AccountsEngine {
     const startedAt = ctx.now();
     // A write that publishes refusals from a later read, while this one is out, has the newer.
     const refusalWrites = this.refusalWrites;
+    const defaultsWrites = this.defaultsWrites;
     const bots = ctx.bots();
     // Each bot whose order this read failed to read, as a failed Check now would say it.
     const failed: BotReadFailure[] = [];
@@ -490,8 +496,14 @@ export class AccountsEngine {
           gateway,
           sent,
         );
+        // A Models save published its read-back since this read began: its defaults are newer.
+        const defaults =
+          defaultsWrites === this.defaultsWrites
+            ? {}
+            : { defaults: a.defaults, defaultModel: a.defaultModel };
         return settleClear({
           ...composed,
+          ...defaults,
           // Otherwise the refusals read before stay (for the bots still listed).
           modelsRefused: refusals
             ? this.refusedIn(config, composed.bindings)
@@ -3687,6 +3699,7 @@ export class AccountsEngine {
     const editingBackups = edit !== undefined || "fallbacks" in requested;
     const list = found.fallbacks ?? [];
     if (editingBackups && (found.backupsUnread || list.length > MAX_FALLBACKS)) {
+      this.defaultsWrites += 1;
       ctx.update((a) => ({ ...a, defaults: found, defaultModel: found.primary }));
       throw new Error("Lists with more than 16 backup models can't be edited here.");
     }
@@ -3697,6 +3710,7 @@ export class AccountsEngine {
       editingBackups &&
       !sameDefaults({ fallbacks: shownFallbacks }, { fallbacks: found.fallbacks })
     ) {
+      this.defaultsWrites += 1;
       ctx.update((a) => ({ ...a, defaults: found, defaultModel: found.primary }));
       throw new Error("Changed on another device. Choose the change again to save.");
     }
@@ -3943,6 +3957,7 @@ export class AccountsEngine {
     change: DefaultsChange,
     activeId?: string,
   ): void {
+    this.defaultsWrites += 1;
     this.ctx.update((a) => ({
       ...a,
       defaults,
