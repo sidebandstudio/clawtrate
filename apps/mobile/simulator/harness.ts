@@ -168,37 +168,141 @@ export function tapUntilGone(
   label: string,
   { tries = 3, ms = 10_000 }: { tries?: number; ms?: number } = {},
 ): Step[] {
+  return tapUntil(target, "notVisible", gone, label, tries, ms);
+}
+
+/**
+ * Tap `target` until `shown` shows, as `tapUntilGone` taps until something goes: the tap, then a
+ * wait of up to `ms` for it, at most `tries` times, and only while it isn't there, since a tap at
+ * the same point once it shows lands on it instead (a viewer's backdrop, which closes it). The last
+ * wait is the check's: not there then, the steps fail. `tapsTaken` tells which tap took.
+ */
+export function tapUntilShown(
+  target: Selector,
+  shown: Selector | string,
+  label: string,
+  { tries = 3, ms = 5_000 }: { tries?: number; ms?: number } = {},
+): Step[] {
+  return tapUntil(target, "visible", shown, label, tries, ms);
+}
+
+/**
+ * The taps and waits of `tapUntilGone` and `tapUntilShown`: each tap after the first only while
+ * `what` isn't yet `until`.
+ */
+function tapUntil(
+  target: Selector,
+  until: "visible" | "notVisible",
+  what: Selector | string,
+  label: string,
+  tries: number,
+  ms: number,
+): Step[] {
   const labels = Array.from({ length: tries }, (_, at) => `${label} (${at + 1} of ${tries})`);
   const tapAt = (each: number): Step => ({ tapOn: { ...target, label: labels[each - 1] } });
   const wait = (last: boolean): Step => ({
-    extendedWaitUntil: { notVisible: gone, timeout: ms, ...(last ? {} : { optional: true }) },
+    extendedWaitUntil: { [until]: what, timeout: ms, ...(last ? {} : { optional: true }) },
   });
+  const yet = until === "visible" ? "notVisible" : "visible";
   const commands: Step[] = [tapAt(1), wait(tries === 1)];
   for (let each = 2; each <= tries; each += 1)
     commands.push({
-      runFlow: { when: { visible: gone }, commands: [tapAt(each), wait(each === tries)] },
+      runFlow: { when: { [yet]: what }, commands: [tapAt(each), wait(each === tries)] },
     });
   tapLabels.set(commands, labels);
   return commands;
+}
+
+/**
+ * How many of a `tapUntilGone`'s or `tapUntilShown`'s taps ran, read from Maestro's output, which
+ * names each tap that ran as "<label>... COMPLETED". Null when the output doesn't tell, because it
+ * names a tap without the tap before it.
+ */
+function tapsRan(taps: Step[], output: string): number | null {
+  const ran = (tapLabels.get(taps) ?? []).map((label) => output.includes(`${label}... COMPLETED`));
+  const count = ran.includes(false) ? ran.indexOf(false) : ran.length;
+  return ran.slice(count).includes(true) ? null : count;
 }
 
 /** A line for the run's report, which CI shows as a notice or a warning even when it passes. */
 export type ReportLine = { message: string; type: "notice" | "warning" };
 
 /**
- * Which of a `tapUntilGone`'s taps closed `what`, for the run's report, read from Maestro's
- * output of steps that passed with them. Maestro names each tap that ran as "<label>...
- * COMPLETED", and steps that passed ended on the last tap that ran. When the output doesn't tell,
- * because it names no tap, or names one without the tap before it, a warning says so.
+ * Which of a `tapUntilGone`'s taps closed `what` (or a `tapUntilShown`'s opened it, as `done`
+ * says), for the run's report, read from Maestro's output of steps that passed with them. Steps
+ * that passed ended on the last tap that ran. When the output doesn't tell, because it names no
+ * tap, or names one without the tap before it, a warning says so.
  */
-export function tapsTaken(close: Step[], output: string, what: string): ReportLine {
-  const labels = tapLabels.get(close) ?? [];
-  const ran = labels.map((label) => output.includes(`${label}... COMPLETED`));
-  const taps = ran.includes(false) ? ran.indexOf(false) : ran.length;
-  if (taps === 0 || ran.slice(taps).includes(true))
-    return { message: `Maestro's output didn't say which tap closed ${what}`, type: "warning" };
-  const of = taps === 1 ? "" : ` of ${labels.length}`;
-  return { message: `${what} closed on tap ${taps}${of}`, type: "notice" };
+export function tapsTaken(
+  taps: Step[],
+  output: string,
+  what: string,
+  done: "closed" | "opened" = "closed",
+): ReportLine {
+  const count = tapsRan(taps, output);
+  if (!count)
+    return { message: `Maestro's output didn't say which tap ${done} ${what}`, type: "warning" };
+  const of = count === 1 ? "" : ` of ${tapLabels.get(taps)!.length}`;
+  return { message: `${what} ${done} on tap ${count}${of}`, type: "notice" };
+}
+
+/** A view controller as UIKit's log names one: its class and address, or `<private>`. */
+const CONTROLLER = /<(?:[A-Za-z_][\w.]*: 0x[\da-f]+|private)>/g;
+/** UIKit's line about a screen it didn't present or dismiss, captured from its first word. */
+const PRESENTATION_LINE =
+  /(?:^|\s)((?:Warning: )?(?:Attempt to (?:present|dismiss)|Presenting view controllers) .*)$/;
+/** The most of the app's lines about presentation a failure's message holds. */
+const PRESENTATION_LINES_SHOWN = 10;
+
+/**
+ * UIKit's lines about presenting a screen, from the app's log: each line that ends with a record
+ * that starts "Attempt to present", "Attempt to dismiss" or "Presenting view controllers", and
+ * only that record. The record is kept only when, past its first word and the view controllers it
+ * names (`CONTROLLER`), it holds nothing but lowercase words and plain punctuation, so no path,
+ * URL, token or session key can be in it. Any other line is dropped.
+ */
+export function presentationLines(log: string): string[] {
+  return log.split(/\r?\n/).flatMap((line) => {
+    const record = PRESENTATION_LINE.exec(line)?.[1];
+    if (!record || record.length > 400) return [];
+    const rest = record.replace(/^(?:Warning: )?\w+/, "").replace(CONTROLLER, "");
+    return /^[a-z ().,!]*$/.test(rest) ? [record] : [];
+  });
+}
+
+/**
+ * What F-557's check throws when its steps that open the picture viewer failed with `error`,
+ * Maestro's failure: its message, how many of `taps` ran, and the app's lines about presentation
+ * (`presentationLines`, the first `PRESENTATION_LINES_SHOWN` of them) from `log`, which is given
+ * `ms` and noted in a fixed line when it throws or runs past that. `error` is the cause.
+ */
+export async function viewerFailure(
+  error: unknown,
+  taps: Step[],
+  log: () => string | Promise<string>,
+  ms = 60_000,
+): Promise<Error> {
+  const maestro = error instanceof Error ? error.message : String(error);
+  const count = tapsRan(taps, maestro);
+  const tapped = count
+    ? `${count} of ${tapLabels.get(taps)!.length}`
+    : "Maestro's output didn't say";
+  const read = await within(log, ms);
+  const lines = read.ok ? presentationLines(read.value) : [];
+  const more = lines.length - PRESENTATION_LINES_SHOWN;
+  const why = [
+    `Taps on the picture: ${tapped}`,
+    "The app's lines about presentation since the first tap:",
+    ...(!read.ok
+      ? [`(the app's log couldn't be read: it ${read.why})`]
+      : lines.length === 0
+        ? ["(no presentation lines)"]
+        : [
+            ...lines.slice(0, PRESENTATION_LINES_SHOWN),
+            ...(more > 0 ? [`(and ${more} more)`] : []),
+          ]),
+  ];
+  return new Error(`${maestro}\n${why.join("\n")}`, { cause: error });
 }
 /**
  * Swipe until the element is wholly on screen. Maestro looks before each swipe
