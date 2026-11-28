@@ -1918,6 +1918,51 @@ describe("F-480 #988: recovering a message that never ran", () => {
     }
   });
 
+  it("files history takes before the gateway's identity is read stay held for that connection's gateway", async () => {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 - 60_000 }]);
+    let identify: (() => void) | null = null;
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      gateway.handlers["gateway.identity.get"] = () =>
+        new Promise((resolve) => {
+          identify = () => resolve({ deviceId: "gateway" });
+        });
+      gateway.dropAll();
+      await until(() => client.state.connection.status === "connected" && identify !== null);
+      const id = client.sendMessage(KEY, "Read this.", {
+        attachments: [
+          { type: "file", fileName: "a.txt", mimeType: "text/plain", content: "Zmlyc3Q=" },
+        ],
+      });
+      await until(() => transcript().runs.find((run) => run.id === id)?.bound === true);
+      gateway.emit("chat", {
+        runId: id,
+        sessionKey: KEY,
+        seq: 1,
+        state: "error",
+        errorMessage: "Backend unavailable.",
+      });
+      // History has the message, and the outbox lets it go, before the identity is read.
+      gateway.handlers["chat.history"] = () => ({
+        messages: [userRow(id, "Read this."), beforeReplyRow(id)],
+        hasMore: false,
+      });
+      gateway.emit("session.message", { sessionKey: KEY, messageSeq: 1 });
+      await until(() => transcript().outbox.length === 0);
+      expect(transcript().runs.find((run) => run.id === id)?.retryFiles).toBe("held");
+      identify!();
+      await until(() => client.state.connection.gatewayId === "gateway");
+      expect(transcript().runs.find((run) => run.id === id)?.retryFiles).toBe("held");
+      client.retryNotRun(KEY, id);
+      await until(() => gateway.calls("chat.send").length === 2);
+      const [first, second] = gateway.calls("chat.send") as Array<{ attachments: unknown[] }>;
+      expect(second?.attachments).toEqual(first?.attachments);
+      expect(second?.attachments).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+
   it("scrubs the device credential from a live failure before keeping Details or its payload", async () => {
     const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
     const secret = 'make-believe-"device"-credential';

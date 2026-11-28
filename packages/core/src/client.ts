@@ -10926,6 +10926,7 @@ export class ClawtrateClient {
         kept.gatewayId = id;
         delete kept.epoch;
       }
+    this.notRunFiles.bind(this.epoch, id);
     this.accounts.onGateway(id);
     // Clearing another gateway's creation can notify a host that stops the connection.
     if (current() && this.state.connection.gatewayId !== id) this.setConnection({ gatewayId: id });
@@ -10942,7 +10943,8 @@ export class ClawtrateClient {
   }
 
   private clearNotRunForGatewayChange(): void {
-    this.notRunFiles.clear();
+    // Copies sent on this connection before its identity was read are this gateway's own.
+    this.notRunFiles.dropWhere((entry) => entry.gatewayId !== "" || entry.epoch !== this.epoch);
     const undo = this.computerUseWrite?.undo;
     this.computerUseWrite = null;
     const transcripts = { ...this.state.transcripts };
@@ -10974,7 +10976,8 @@ export class ClawtrateClient {
           startSeen(run) ||
           run.ranInHistory ||
           run.state === "cancelled" ||
-          sentHere(run.messageId)
+          sentHere(run.messageId) ||
+          this.notRunFiles.get(key, run.id) !== undefined
         )
           return run;
         const hadFiles =
@@ -12020,11 +12023,13 @@ export class ClawtrateClient {
         ) {
           if (message.attachments.length > 0)
             this.notRunFiles.noteFiles({ task: key, bot: kept.bot, runId: run.id });
-          if (kept.gatewayId && kept.gatewayId === this.state.connection.gatewayId) {
+          // Sent on this connection before its identity was read: kept until that identity binds it.
+          const unboundHere = !kept.gatewayId && kept.epoch === this.epoch;
+          if (kept.gatewayId ? kept.gatewayId === this.state.connection.gatewayId : unboundHere) {
             evicted.push(
               ...this.notRunFiles.hold({
                 ...kept,
-                gatewayId: kept.gatewayId,
+                gatewayId: kept.gatewayId ?? "",
                 runId: run.id,
                 message,
               }),
