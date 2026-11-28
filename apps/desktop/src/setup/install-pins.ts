@@ -21,7 +21,7 @@ const nodeUrl = (target: InstallTarget) =>
   `https://nodejs.org/dist/v${INSTALL_NODE_VERSION}/node-v${INSTALL_NODE_VERSION}-${target}.tar.gz`;
 
 /**
- * OpenClaw 2026.11.10 and Node.js 24.22.1, the Node.js its installer defaults to
+ * OpenClaw 2026.11.11 and Node.js 24.22.1, the Node.js its installer defaults to
  * (`DEFAULT_NODE_VERSION` in `install-cli.sh`). The tarball's integrity is the registry's
  * `dist.integrity`, checked against the tarball itself; Node.js's are nodejs.org's
  * `SHASUMS256.txt`.
@@ -31,7 +31,7 @@ export const PINS: InstallPins = {
   openclaw: {
     url: `https://registry.npmjs.org/openclaw/-/openclaw-${INSTALL_OPENCLAW_VERSION}.tgz`,
     integrity:
-      "sha512-/FKDjxY1ZdUSXHx1a9b4EUpPRZywM3uv4181g22XImJfp/5+h+fFUZ7B7HthNrdYzq//05zH0Yf7mefzIlWFaQ==",
+      "sha512-WtdcNM9j4J65Uv/+0qoy44ydBLno1M2BN5S93kOZ1YYHGBJG9VsHT2TPmx1K1HnzjBbfMfEzL5RjTlRXN3TqTA==",
   },
   nodeVersion: INSTALL_NODE_VERSION,
   node: {
