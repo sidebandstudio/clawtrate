@@ -19,6 +19,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   rmdirSync,
   statSync,
   utimesSync,
@@ -1142,12 +1143,8 @@ describe("F-501 F-502: nothing there before, and the narrowed retry", () => {
     expect(outcome.ok).toBe(true);
     expect(json(stand.place.recordFile).id).not.toBe(record.id);
     expect(existsSync(stagingDir(stand.place, record.id))).toBe(false);
-    // The clean-up made the attempt's lock file to hold it while it moved; it stays, empty.
-    expect(readdirSync(stand.appData).sort()).toEqual([
-      "openclaw",
-      "openclaw-install.json",
-      "openclaw-install.lock",
-    ]);
+    // The clean-up's lock file went with the attempt it guarded.
+    expect(readdirSync(stand.appData).sort()).toEqual(["openclaw", "openclaw-install.json"]);
   });
 
   it("F-502: an attempt whose records disagree on id, version or stage, or that reached onboarding, is never removed", async () => {
@@ -1763,8 +1760,8 @@ describe("F-501 F-502 F-503: the review's closing cases", () => {
     expect(existsSync(stand.place.programDir)).toBe(false);
     expect(existsSync(stand.place.recordFile)).toBe(false);
     expect(existsSync(stand.place.stateDir)).toBe(false);
-    // Only the attempt's lock file, empty, which the clean-up made to hold the lock.
-    expect(readdirSync(stand.appData)).toEqual(["openclaw-install.lock"]);
+    // The lock file the clean-up made and held went with the attempt.
+    expect(readdirSync(stand.appData)).toEqual([]);
   });
 
   it("F-502: an earlier attempt moved aside while the service manager is asked is never removed in its replacement's place", async () => {
@@ -2118,55 +2115,99 @@ describe.skipIf(
     expect(await installer(stand).discard()).toBe(true);
   });
 
-  it.skipIf(process.platform !== "darwin")(
-    "F-505: a clean-up that finds no lock file makes and holds it, so no command starts while it moves (on Linux a keeper waits instead)",
-    async () => {
-      const stand = await make();
-      // An earlier attempt whose commands held no lock: no lock file was ever made.
-      const stop = new AbortController();
-      await runAll(
-        installer(stand, {
-          signal: stop.signal,
-          run: async (request, check) => {
-            const result = await runner.run(request, check);
-            if (request.args.includes("onboard")) stop.abort();
-            return result;
-          },
-        }),
-      );
-      // No look before it either: a look's own clean-up would make the file.
-      const id = json(stand.place.recordFile).id as string;
-      expect(existsSync(lockOf(stand))).toBe(false);
-      const started: InstallResult[] = [];
-      const marker = join(stand.root, "ran-during-the-move");
-      const result = await installer(stand, {
-        // While the folders move: a command of another app process starts on the same lock.
-        trashSetup: async (bundle) => {
-          started.push(
-            await runner.run(
-              {
-                program: "/usr/bin/touch",
-                args: [marker],
-                env: { PATH: "/usr/bin:/bin" },
-                cwd: stand.root,
-                timeoutMs: 5_000,
-                maxBytes: 1024,
-              },
-              () => {},
-              lockOf(stand),
-            ),
-          );
-          const trash = join(stand.root, "Trash");
-          mkdirSync(trash, { recursive: true });
-          await rename(bundle, join(trash, basename(bundle)));
+  it("F-505: a clean-up that finds no lock file makes and holds it, so no command starts while it moves", async () => {
+    const stand = await make();
+    // An earlier attempt whose commands held no lock: no lock file was ever made.
+    const stop = new AbortController();
+    await runAll(
+      installer(stand, {
+        signal: stop.signal,
+        run: async (request, check) => {
+          const result = await runner.run(request, check);
+          if (request.args.includes("onboard")) stop.abort();
+          return result;
         },
-      }).run(() => {}, "replace", id);
-      expect(result).toMatchObject({ ok: true });
-      // Without the fix: no lock was held, the command took it shared and ran.
-      expect(started).toMatchObject([{ failed: true }]);
-      expect(existsSync(marker)).toBe(false);
-    },
-  );
+      }),
+    );
+    // No look before it either: a look's own clean-up would make the file.
+    const id = json(stand.place.recordFile).id as string;
+    expect(existsSync(lockOf(stand))).toBe(false);
+    const started: InstallResult[] = [];
+    const marker = join(stand.root, "ran-during-the-move");
+    const result = await installer(stand, {
+      // While the folders move: a command of another app process starts on the same lock.
+      trashSetup: async (bundle) => {
+        started.push(
+          await runner.run(
+            {
+              program: "/usr/bin/touch",
+              args: [marker],
+              env: { PATH: "/usr/bin:/bin" },
+              cwd: stand.root,
+              timeoutMs: 5_000,
+              maxBytes: 1024,
+            },
+            () => {},
+            lockOf(stand),
+          ),
+        );
+        const trash = join(stand.root, "Trash");
+        mkdirSync(trash, { recursive: true });
+        await rename(bundle, join(trash, basename(bundle)));
+      },
+    }).run(() => {}, "replace", id);
+    expect(result).toMatchObject({ ok: true });
+    // Without the fix: no lock was held, the command took it shared and ran.
+    expect(started).toMatchObject([{ failed: true }]);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("F-505: once a removal has taken everything of the attempt, its lock file goes too", async () => {
+    const stand = await make({ scenario: "service-fails" });
+    // The commands' keepers made the lock file; the failed service install is rolled back.
+    const { outcome } = await runAll(locking(stand));
+    expect(outcome).toMatchObject({ ok: false, failure: { kind: "service", cleanup: "removed" } });
+    // Without the rule: the empty lock file is left in Clawtrate's app data.
+    expect(readdirSync(stand.appData)).toEqual([]);
+  });
+
+  it("F-502: an install, the look after it and an uninstall outside Clawtrate leave nothing in its app data, as the hosted install check removes it", async () => {
+    for (const commands of [installer, locking] as const) {
+      const stand = await make();
+      expect((await runAll(commands(stand))).outcome).toMatchObject({ ok: true });
+      // The controller's look after the install.
+      const look = installer(stand);
+      await look.running();
+      await look.recovery();
+      // The hosted check's own removal: OpenClaw's uninstall takes the profile and its service,
+      // then the program folder and Clawtrate's record are deleted.
+      rmSync(stand.place.stateDir, { recursive: true, force: true });
+      rmSync(stand.place.programDir, { recursive: true, force: true });
+      rmSync(stand.place.recordFile, { force: true });
+      if (commands === installer) {
+        // As the hosted check runs it (its runner takes no lock): nothing is left at once.
+        // Without the rule, the look's whole lock made a file that stays.
+        expect(readdirSync(stand.appData)).toEqual([]);
+      } else {
+        // With the app's keepers, their lock file is left until the next look takes it away.
+        await installer(stand).recovery();
+        expect(readdirSync(stand.appData)).toEqual([]);
+      }
+    }
+  });
+
+  it("F-502: a look with no attempt makes no lock file, and takes away one left after something else removed the attempt", async () => {
+    const stand = await make();
+    const look = installer(stand);
+    await look.running();
+    await look.recovery();
+    await look.leftoverProgram();
+    expect(existsSync(lockOf(stand))).toBe(false);
+    // An attempt removed by something else (as an uninstall does): only its lock file is left.
+    writeFileSync(lockOf(stand), "", { mode: 0o600 });
+    expect(await installer(stand).recovery()).toBeNull();
+    expect(readdirSync(stand.appData)).toEqual([]);
+  });
 
   it("F-505: a removal moves nothing while a program of the attempt holds the lock: no folder is staged or sent to the Trash", async () => {
     const stand = await make();

@@ -1524,14 +1524,10 @@ export class Installer {
     }
     if (await this.attemptHeld()) return "held";
     // Nothing is taken off this computer's own disk (past the check above, the moves go on),
-    // nor where no attempt is there at all: a look with nothing to move makes no lock file.
-    const { place } = this.options;
-    const nothing =
-      (await presence(place.recordFile)) === "absent" &&
-      (await presence(place.programDir)) === "absent" &&
-      (await presence(this.removalPaths.root)) === "absent";
+    // nor where neither an attempt nor its lock file is there: nothing to move, nothing made.
+    const nothing = !(await this.attemptThere());
     const lock: HeldLock | string =
-      !nothing && (await this.onLocalDisk())
+      (!nothing || (await presence(this.lockFile)) !== "absent") && (await this.onLocalDisk())
         ? await takeLock(this.lockFile, this.lockPlatform)
         : { release: async () => {} };
     if (lock === "held") return "held";
@@ -1542,8 +1538,29 @@ export class Installer {
       this.holding = 0;
       // A lock that couldn't be taken at all ("unknown") holds nothing: past the check above,
       // the moves went on as on `main`.
-      if (typeof lock !== "string") await lock.release();
+      if (typeof lock !== "string") {
+        // Nothing of the attempt is left: its lock file goes too, while it is held whole, so
+        // nothing of the install stays in Clawtrate's app data.
+        if (lock.remove && !(await this.attemptThere())) {
+          try {
+            lock.remove();
+          } catch {
+            // left for the next clean-up
+          }
+        }
+        await lock.release();
+      }
     }
+  }
+
+  /** Whether anything of an attempt is there: its record, program folder or removal folder. */
+  private async attemptThere(): Promise<boolean> {
+    const { place } = this.options;
+    return (
+      (await presence(place.recordFile)) !== "absent" ||
+      (await presence(place.programDir)) !== "absent" ||
+      (await presence(this.removalPaths.root)) !== "absent"
+    );
   }
 
   /** The app's runner when there is one, so a group found ended clears it; else this attempt's steps. */
@@ -2055,6 +2072,13 @@ export class Installer {
    * still run: its bookkeeping is cleared only while the lock is held whole.
    */
   async recovery(): Promise<InstallRecoveryFound | null> {
+    // Only a look that writes takes the lock whole: removal bookkeeping to clear, or a lock file
+    // left with no attempt (removed by something else), which it takes away. Any other look
+    // makes nothing.
+    const writes =
+      (await presence(this.removalPaths.root)) !== "absent" ||
+      (!(await this.attemptThere()) && (await presence(this.lockFile)) !== "absent");
+    if (!writes) return (await this.attemptHeld()) ? null : this.recoveryHeld();
     const found = await this.withLock(() => this.recoveryHeld());
     return found === "held" ? null : found;
   }
