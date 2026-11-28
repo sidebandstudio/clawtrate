@@ -19,6 +19,7 @@ import { grantingGateway, KEY, openTask } from "../../../packages/core/test/clie
 import { helloOk, until } from "../../../packages/core/test/fake-gateway.ts";
 import { GatewayEvent } from "../src/components/GatewayEvent.tsx";
 import { Txt } from "../src/components/ui.tsx";
+import type * as StripModule from "../src/components/Strip.tsx";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import type * as ThemeModule from "../src/theme/index.ts";
 import { chatRows, type ChatRow } from "../src/transcript.ts";
@@ -54,10 +55,9 @@ vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
-// The chat reads the strip's phase; the strip itself isn't drawn here. Untyped, as the screens
-// are loaded below: the module's types would bring Expo's globals into the Node project.
+// The chat reads the strip's phase; the strip itself isn't drawn here.
 vi.mock("../src/components/Strip.tsx", async (load) => ({
-  ...(await load<object>()),
+  ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
 }));
 vi.mock("../src/components/icons.tsx", () => ({
