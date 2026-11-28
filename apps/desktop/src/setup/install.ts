@@ -66,10 +66,12 @@ import { pipeline } from "node:stream/promises";
 import type { InstallPins, InstallTarget } from "./install-pins.ts";
 import {
   markedGroupRuns,
+  processGroup,
   safeValue,
   type GroupMark,
   type InstallRequest,
   type InstallResult,
+  type OnGroup,
 } from "./install-runner.ts";
 
 /**
@@ -1083,6 +1085,11 @@ export type InstallRecord = {
    * while one may still run, in this app process or a later one.
    */
   groups?: GroupMark[];
+  /**
+   * Written before a command starts and replaced by its group's mark once it has: while it is
+   * there, no group of the attempt is known yet, and every check holds as if one ran.
+   */
+  hold?: true;
 };
 
 /** The program folder's record: the same id, version and profile as Clawtrate's, written once. */
@@ -1092,6 +1099,89 @@ type FolderRecord = { id: string; version: string; profile: string };
 type ProfileProof = { dir: Stats; owner: Stats };
 
 const identity = (stat: Stats) => `${stat.dev}:${stat.ino}`;
+
+/**
+ * What a removal's receipt proves of Clawtrate's record: its text but for the groups and the
+ * hold it keeps, hashed. A mark or hold written while the removal is under way changes only
+ * those, so the receipt stays the record's. Null for text that isn't a record.
+ */
+const recordBody = (text: string): string | null => {
+  const record = parsed(text);
+  if (!record) return null;
+  const { groups: _groups, hold: _hold, ...rest } = record;
+  return `body:${createHash("sha256").update(JSON.stringify(rest)).digest("hex")}`;
+};
+
+/** Whether a receipt's `record` is this record: its body, or the file's identity (earlier receipts). */
+const receiptRecord = (saved: unknown, record: Owned) =>
+  typeof saved === "string" &&
+  (saved === identity(record.stat) ||
+    (saved.startsWith("body:") && saved === recordBody(record.text)));
+
+const STAGES: readonly string[] = ["installing", "onboarding", "onboarded", "installed"];
+
+/**
+ * Clawtrate's record for the groups it keeps: absent, another kind of file (a link, a folder,
+ * one too large), one that is there but can't be read, or its text.
+ */
+async function readRecord(path: string): Promise<Owned | "absent" | "other" | "unreadable"> {
+  let handle;
+  try {
+    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    const code = errorCode(error);
+    return code === "ENOENT" ? "absent" : code === "ELOOP" ? "other" : "unreadable";
+  }
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > 64 * 1024) return "other";
+    return { text: await handle.readFile("utf8"), stat };
+  } catch {
+    return "unreadable";
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
+/**
+ * The groups and hold of a record as `Installer.record` writes it for this place, whole: its id,
+ * version, profile, folders, service, port and stage, and every group a mark. Anything less is
+ * no record of Clawtrate's, and keeps no group.
+ */
+function keptBy(
+  record: Record<string, unknown> | null,
+  place: InstallPlace,
+): { groups: GroupMark[]; hold: boolean } | null {
+  if (!record) return null;
+  const { id, version, profile, programDir, stateDir, service, port, stage, groups, hold } = record;
+  if (
+    typeof id !== "string" ||
+    !ATTEMPT_ID.test(id) ||
+    typeof version !== "string" ||
+    profile !== INSTALL_PROFILE ||
+    programDir !== place.programDir ||
+    stateDir !== place.stateDir ||
+    service !== place.service ||
+    !(port === null || (typeof port === "number" && Number.isInteger(port))) ||
+    typeof stage !== "string" ||
+    !STAGES.includes(stage) ||
+    (groups !== undefined && !(Array.isArray(groups) && groups.every(isMark))) ||
+    (hold !== undefined && hold !== true)
+  )
+    return null;
+  return { groups: (groups as GroupMark[] | undefined) ?? [], hold: hold === true };
+}
+
+/** A command that wasn't started: its hold couldn't be written. */
+const NOT_STARTED: InstallResult = {
+  exitCode: null,
+  stdout: "",
+  timedOut: false,
+  tooLarge: false,
+  stopped: false,
+  failed: true,
+  lingering: false,
+};
 
 /** A group mark as a record keeps it; anything else in its place is passed over. */
 const isMark = (value: unknown): value is GroupMark => {
@@ -1138,6 +1228,7 @@ export type InstallOptions = {
   run: (
     request: InstallRequest,
     check: (request: InstallRequest) => void,
+    onGroup?: OnGroup,
   ) => Promise<InstallResult>;
   /** Whether this is a person's packaged app that nothing automates (`SETUP.kind === "production"`). */
   personsApp: boolean;
@@ -1211,8 +1302,14 @@ export class Installer {
   private stagingMade: string | null = null;
   /** This attempt's groups whose end couldn't be confirmed, kept in its record. */
   private readonly marks: GroupMark[] = [];
-  /** Set when such a group couldn't be written into the record. */
+  /** Set when such a group couldn't be written into the record, or a hold taken out of it. */
   private markLost = false;
+  /** Set when a hold couldn't be written before a command: that command and every later one aren't started. */
+  private holdLost = false;
+  /** Whether the record is to say a command is starting whose group isn't known yet. */
+  private hold = false;
+  /** This app's own process and its group: never one an install started, so never a mark's. */
+  private own: Promise<Set<number>> | null = null;
   /** Where this attempt's record stands, once reserved: what a mark is written with. */
   private written: {
     id: string;
@@ -1257,46 +1354,73 @@ export class Installer {
     }
   }
 
-  /** Runs one of this install's own commands; anything else is refused before it starts. */
-  private exec(request: InstallRequest, port: number | null): Promise<InstallResult> {
+  /**
+   * Runs one of this install's own commands; anything else is refused before it starts. Once
+   * the attempt's record exists, a hold is written into it first, so a later app process holds
+   * every clean-up and move even if this one stops before the command's group is known; a
+   * command whose hold can't be written isn't started. Once the program has started, its group's
+   * mark replaces the hold; once the group's end is confirmed, the mark is taken out again, and
+   * a group whose end couldn't be confirmed keeps it. Before the record exists there is nothing
+   * of the attempt's to hold, and this app's runner keeps each group meanwhile.
+   */
+  private async exec(request: InstallRequest, port: number | null): Promise<InstallResult> {
     const allowed = commands(this.options.place, this.options.pins, port);
-    return this.options
-      .run(request, (asked) => {
-        const known = allowed.some(
-          (command) =>
-            command.program === asked.program &&
-            command.args.length === asked.args.length &&
-            command.args.every((arg, index) => arg === asked.args[index]),
-        );
-        if (!known) throw new Error("refusing a command the install doesn't run");
-      })
-      .then(async (result) => {
-        if (result.lingering) {
-          this.lingering = true;
-          this.log("a program's process group couldn't be confirmed ended");
-          if (result.group) await this.keepMark(result.group);
-        }
-        return result;
-      });
+    const check = (asked: InstallRequest) => {
+      const known = allowed.some(
+        (command) =>
+          command.program === asked.program &&
+          command.args.length === asked.args.length &&
+          command.args.every((arg, index) => arg === asked.args[index]),
+      );
+      if (!known) throw new Error("refusing a command the install doesn't run");
+    };
+    if (this.holdLost) return NOT_STARTED;
+    const held = this.written !== null;
+    if (held) {
+      this.hold = true;
+      try {
+        await this.keepRecord();
+      } catch {
+        // A full disk, say: nothing starts that a later app process couldn't know of.
+        this.hold = false;
+        this.holdLost = true;
+        this.log("a command's hold couldn't be written into the record; it wasn't started");
+        return NOT_STARTED;
+      }
+    }
+    const seen: { mark?: GroupMark } = {};
+    const result = await this.options.run(request, check, async (mark) => {
+      seen.mark = mark;
+      this.marks.push(mark);
+      this.hold = false;
+      // If this can't be written, the hold stays in the record: still held.
+      await this.keepRecord().catch(() => this.log("a started group's mark couldn't be written"));
+    });
+    if (seen.mark) this.marks.splice(this.marks.indexOf(seen.mark), 1);
+    this.hold = false;
+    if (result.lingering) {
+      this.lingering = true;
+      this.log("a program's process group couldn't be confirmed ended");
+      if (result.group) this.marks.push(result.group);
+    }
+    if (held || (result.lingering && result.group)) {
+      try {
+        await this.keepRecord();
+      } catch {
+        // Only this app process knows where the group stands now, so the attempt stops as a
+        // write failure (`run`), not as one a later app process could go on from.
+        this.markLost = true;
+        this.log("the record couldn't be brought up to date after a command");
+      }
+    }
+    return result;
   }
 
-  /**
-   * Keeps a group that may still run in this attempt's record, so a later app process holds
-   * every clean-up and move until it is gone. Before the record exists there is nothing of the
-   * attempt's to hold, and this app's runner keeps it meanwhile.
-   */
-  private async keepMark(mark: GroupMark): Promise<void> {
-    this.marks.push(mark);
+  /** This attempt's record as it stands, with its groups and hold; nothing before it exists. */
+  private async keepRecord(): Promise<void> {
     const at = this.written;
     if (!at) return;
-    try {
-      await this.writeStage(at.id, at.stage, at.port, at.profile);
-    } catch {
-      // A full disk, say: only this app process knows the group now, so the attempt stops as
-      // a write failure (`run`), not as one a later app process could go on from.
-      this.markLost = true;
-      this.log("a group that may still run couldn't be kept in the record");
-    }
+    await this.writeStage(at.id, at.stage, at.port, at.profile, true);
   }
 
   private env(extra: Record<string, string> = {}): Record<string, string> {
@@ -1472,11 +1596,21 @@ export class Installer {
    */
   private async programsLeft(): Promise<boolean> {
     if (this.options.programsLeft ? this.options.programsLeft() : this.lingering) return true;
-    const record = await readOwn(this.options.place.recordFile);
-    const kept = record ? parsed(record.text)?.groups : undefined;
-    const marks = [...this.marks, ...(Array.isArray(kept) ? kept.filter(isMark) : [])];
+    // A record that is there but can't be read may keep a group: it holds. Only a whole record
+    // of Clawtrate's names groups to ask about, and one that holds counts as running.
+    const read = await readRecord(this.options.place.recordFile);
+    if (read === "unreadable") return true;
+    const kept = typeof read === "object" ? keptBy(parsed(read.text), this.options.place) : null;
+    if (kept?.hold) return true;
     const runs = this.options.groupRuns ?? ((mark: GroupMark) => markedGroupRuns(mark));
-    for (const mark of marks) if (await runs(mark)) return true;
+    for (const mark of [...this.marks, ...(kept?.groups ?? [])]) {
+      const own = await (this.own ??= processGroup(process.pid).then(
+        (group) => new Set(group === null ? [process.pid] : [process.pid, group]),
+      ));
+      // The app's own process or group: an earlier group of that number has ended.
+      if (own.has(mark.pgid)) continue;
+      if (await runs(mark)) return true;
+    }
     return false;
   }
 
@@ -1583,7 +1717,7 @@ export class Installer {
       record &&
       installed &&
       saved.id === installed.id &&
-      saved.record === identity(record.stat) &&
+      receiptRecord(saved.record, record) &&
       installed.stage === "onboarded" &&
       installed.version === pins.version &&
       installed.profile === INSTALL_PROFILE &&
@@ -1676,7 +1810,7 @@ export class Installer {
         !proof ||
         proof.id !== id ||
         saved.id !== id ||
-        saved.record !== identity(proof.record.stat) ||
+        !receiptRecord(saved.record, proof.record) ||
         saved.program !== identity(proof.dir) ||
         saved.marker !== identity(proof.marker.stat)
       )
@@ -1729,7 +1863,7 @@ export class Installer {
         receipt,
         JSON.stringify({
           id,
-          record: identity(proof.record.stat),
+          record: recordBody(proof.record.text),
           program: identity(proof.dir),
           marker: identity(proof.marker.stat),
           bundle: identity(await lstat(bundle)),
@@ -1747,7 +1881,7 @@ export class Installer {
   private async finishRemoval(
     id: string,
   ): Promise<"trashed" | "finished" | "kept" | "trash-failed"> {
-    const { place, trashSetup } = this.options;
+    const { trashSetup } = this.options;
     const { bundle } = this.removalPaths;
     let removal = await this.removal();
     if (
@@ -1759,7 +1893,7 @@ export class Installer {
       return "kept";
     if (removal.bundleGone) {
       if (
-        (removal.record && !(await unlinkIfSame(place.recordFile, removal.record.stat))) ||
+        (removal.record && !(await this.unlinkRecord(removal.record))) ||
         !(await this.clearRemoval(removal.receipt))
       )
         return "kept";
@@ -1790,12 +1924,24 @@ export class Installer {
       if (current?.id === id) await this.restoreRemoval(current);
       return "trash-failed";
     }
-    if (
-      !(await unlinkIfSame(place.recordFile, removal.record.stat)) ||
-      !(await this.clearRemoval(removal.receipt))
-    )
+    if (!(await this.unlinkRecord(removal.record)) || !(await this.clearRemoval(removal.receipt)))
       return "kept";
     return "trashed";
+  }
+
+  /**
+   * Removes Clawtrate's record once its removal is done: read again, since a probe's hold or mark
+   * may have replaced the file, and removed only with the same body as the removal proved.
+   */
+  private async unlinkRecord(proved: Owned): Promise<boolean> {
+    const { recordFile } = this.options.place;
+    const now = await readOwn(recordFile);
+    const body = recordBody(proved.text);
+    if (!now || body === null || recordBody(now.text) !== body) return false;
+    if (!(await unlinkIfSame(recordFile, now.stat))) return false;
+    // Nothing writes the record again for this attempt.
+    this.written = null;
+    return true;
   }
 
   /** In quarantine: the same folder, staging folder, marker and record, by identity and text. */
@@ -1815,9 +1961,12 @@ export class Installer {
     return true;
   }
 
-  /** Where Clawtrate's record at a stage is made whole before it is put in place: one path per stage. */
-  private scratch(id: string, stage: Stage): string {
-    return `${this.options.place.recordFile}.${id}.${stage}.next`;
+  /**
+   * Where Clawtrate's record at a stage is made whole before it is put in place: one path per
+   * stage, and one more for the same stage with its groups and hold brought up to date.
+   */
+  private scratch(id: string, stage: Stage, kept = false): string {
+    return `${this.options.place.recordFile}.${id}.${stage}${kept ? ".kept" : ""}.next`;
   }
 
   private record(
@@ -1840,6 +1989,7 @@ export class Installer {
         ? { profileIdentity: identity(profile.dir), ownerIdentity: identity(profile.owner) }
         : {}),
       ...(this.marks.length ? { groups: this.marks } : {}),
+      ...(this.hold ? { hold: true as const } : {}),
     };
   }
 
@@ -1849,8 +1999,9 @@ export class Installer {
     stage: Stage,
     port: number | null,
     profile?: ProfileProof,
+    kept = false,
   ): Promise<void> {
-    const next = this.scratch(id, stage);
+    const next = this.scratch(id, stage, kept);
     const made = await this.writeNew(next, JSON.stringify(this.record(id, stage, port, profile)));
     try {
       await rename(next, this.options.place.recordFile);
@@ -2016,6 +2167,9 @@ export class Installer {
     // A group that may still run and isn't in the record: said as the write that failed.
     if (!outcome.ok && this.markLost)
       return { ok: false, failure: { ...outcome.failure, kind: "write", retry: false } };
+    // A command that wasn't started, its hold unwritten: the same.
+    if (!outcome.ok && this.holdLost)
+      return { ok: false, failure: { ...outcome.failure, kind: "write" } };
     return outcome;
   }
 
@@ -2332,6 +2486,8 @@ export class Installer {
       );
       // A status read whose group outlived it: no later read may finish setup while it runs.
       if (status.lingering) return kept("not-answering", { cleanup: "running" }, 3);
+      // One that wasn't started, its hold unwritten: no later one starts either.
+      if (this.holdLost) return kept("write", {}, 3);
       if (ok(status) && now() <= until && readAnswering(status.stdout, port, pins.version)) break;
       if (now() >= until || this.closing) return kept("not-answering", {}, 3);
       await sleep(Math.min(STATUS_EVERY_MS, Math.max(0, until - now())));

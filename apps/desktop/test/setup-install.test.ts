@@ -61,6 +61,7 @@ import { installTarget, PINS } from "../src/setup/install-pins.ts";
 import {
   InstallRunner,
   markedGroupRuns,
+  processGroup,
   processStart,
   type GroupMark,
   type InstallRequest,
@@ -1679,12 +1680,10 @@ describe("F-501 F-502 F-503: the review's closing cases", () => {
 
   it("F-502: a disk that fills as the onboarding stage is written leaves one record at `installing`, and the attempt and its empty state folder are removed", async () => {
     const stand = await make();
-    let opened = 0;
     const full = (file: string, when: "open" | "write") => {
-      if (!file.startsWith(`${stand.place.recordFile}.`) || when !== "write") return;
-      // The first is the reservation; the second the stage `onboarding`.
-      opened += 1;
-      if (opened === 2) throw Object.assign(new Error("full"), { code: "ENOSPC" });
+      // The stage `onboarding`, as it is written.
+      if (file.endsWith(".onboarding.next") && when === "write")
+        throw Object.assign(new Error("full"), { code: "ENOSPC" });
     };
     const { outcome } = await runAll(installer(stand, { beforeWrite: full }));
     expect(outcome).toMatchObject({
@@ -2254,6 +2253,314 @@ describe("F-502 F-503: the CodeRabbit round's cases", () => {
         for (const child of children) child.kill("SIGKILL");
       }
     }, 20_000);
+
+    it("F-502: `ps` exiting 1 with a message of its own is not known; only its silent answer is no process", async () => {
+      const stand = await make();
+      const how = { platform: "darwin" as const, timeoutMs: 2_000 };
+      // What `ps` prints when it can't read the process table, with exit 1 and nothing on stdout.
+      const failing = script(
+        stand,
+        "ps-message",
+        "echo 'ps: sysctl: Cannot allocate memory' >&2\nexit 1",
+      );
+      // Without the rule: taken as no process, and the group is asked with signal 0.
+      expect(await processStart(process.pid, { ...how, ps: failing })).toBe("unknown");
+      expect(
+        await processStart(process.pid, { ...how, ps: script(stand, "ps-none", "exit 1") }),
+      ).toBe("absent");
+    });
+
+    it("F-502: on Linux, a read of the process's start that misses its deadline is not known (r4727709659)", async () => {
+      const how = { platform: "linux" as const, timeoutMs: 100 };
+      const stat = "4242 (sleep) S 1 4242 4242 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 987654 0 0";
+      expect(await processStart(4242, { ...how, readStat: async () => stat })).toEqual({
+        start: "ticks:987654",
+      });
+      expect(await processGroup(4242, { ...how, readStat: async () => stat })).toBe(4242);
+      const gone = Object.assign(new Error("no such file"), { code: "ENOENT" });
+      expect(await processStart(4242, { ...how, readStat: () => Promise.reject(gone) })).toBe(
+        "absent",
+      );
+      // A read that never ends: without the deadline, this never answers.
+      const stalled = processStart(4242, { ...how, readStat: () => new Promise<string>(() => {}) });
+      const late = pause(2_000).then(() => "no answer");
+      expect(await Promise.race([stalled, late])).toBe("unknown");
+    });
+
+    it("F-502: the runner looks its leader up again before SIGKILL too, and sends nothing once the number is another's", async () => {
+      const stand = await make();
+      const children: ReturnType<typeof nodeSpawn>[] = [];
+      const spawn = ((program: string, args: string[], options: object) => {
+        const child = nodeSpawn(program, args, options);
+        children.push(child);
+        return child;
+      }) as unknown as typeof nodeSpawn;
+      // The same start when it began and before SIGTERM; another process's before SIGKILL.
+      let reads = 0;
+      const identify = async (): Promise<Started> => ({
+        start: ++reads <= 2 ? "utc:first" : "utc:another",
+      });
+      const own = new InstallRunner({ spawn, identify, graceMs: 100, killWaitMs: 200 });
+      const kills = vi.spyOn(process, "kill");
+      try {
+        const step = own.run(
+          {
+            program: "/bin/sh",
+            // A group that ignores SIGTERM, so the end reaches its SIGKILL.
+            args: ["-c", "trap '' TERM; /bin/sleep 30"],
+            env: { PATH: "/usr/bin:/bin" },
+            cwd: stand.root,
+            timeoutMs: 200,
+            maxBytes: 1024,
+          },
+          () => {},
+        );
+        for (let waited = 0; reads < 3; waited += 50) {
+          expect(waited, "the end looks the leader up before SIGKILL").toBeLessThan(10_000);
+          await pause(50);
+        }
+        await pause(300);
+        const pid = children[0]!.pid!;
+        const sent = kills.mock.calls
+          .filter(([target, signal]) => target === -pid && signal !== 0 && signal !== undefined)
+          .map(([, signal]) => signal);
+        // SIGTERM while the number was the leader's; without the second check, SIGKILL too.
+        expect(sent).toEqual(["SIGTERM"]);
+        kills.mockRestore();
+        // The test ends its own child's group, by its number, and the step settles.
+        process.kill(-pid, "SIGKILL");
+        await step;
+      } finally {
+        kills.mockRestore();
+        for (const child of children) child.kill("SIGKILL");
+      }
+    }, 20_000);
+  });
+
+  describe("the record holds before each command, and what it keeps is read whole (r4727709665)", () => {
+    /** A process of the test's own, leading its own group: a step's survivor. */
+    const survivor = () => nodeSpawn("/bin/sleep", ["60"], { detached: true, stdio: "ignore" });
+    const full = () => Object.assign(new Error("no space left"), { code: "ENOSPC" });
+    /** An earlier app process that quit just after onboarding: the checkpoint Continue resumes. */
+    async function onboardedThenQuit(
+      stand: StandIn,
+      before: (request: InstallRequest) => void = () => {},
+    ) {
+      const stop = new AbortController();
+      await runAll(
+        installer(stand, {
+          signal: stop.signal,
+          run: async (request, check) => {
+            before(request);
+            const result = await runner.run(request, check);
+            if (request.args.includes("onboard")) stop.abort();
+            return result;
+          },
+        }),
+      );
+      const pending = await installer(stand).recovery();
+      expect(pending).toMatchObject({ action: "replace" });
+      return pending!.id!;
+    }
+
+    it("F-502: when Continue's group can't be written into the record, the hold stays: after a restart Continue is refused and nothing moves", async () => {
+      const stand = await make();
+      const id = await onboardedThenQuit(stand);
+      const left = survivor();
+      try {
+        let lingered = false;
+        const resumed = installer(stand, {
+          run: async (request, check) => {
+            const result = await runner.run(request, check);
+            if (!request.args.includes("status")) return result;
+            lingered = true;
+            return { ...result, lingering: true, group: { pgid: left.pid!, start: "utc:x" } };
+          },
+          // The disk is full by the time the group's mark is written.
+          beforeWrite: (path) => {
+            if (lingered && path.endsWith(".kept.next")) throw full();
+          },
+        });
+        expect(await resumed.run(() => {}, "continue", id)).toMatchObject({
+          ok: false,
+          failure: { kind: "write", step: 3, retry: false, cleanup: "running" },
+        });
+        // Without the hold: a valid `onboarded` record with no group, and Continue goes on.
+        expect(json(stand.place.recordFile)).toMatchObject({ stage: "onboarded", hold: true });
+        const reopened = installer(stand);
+        expect(await reopened.running()).toBe(true);
+        // The record alone still proves the checkpoint: only the hold stops Continue.
+        expect(await installer(stand).recovery()).toMatchObject({ id, action: "continue" });
+        const installs = stand.calls().filter((line) => line.includes("gateway install")).length;
+        expect(await reopened.run(() => {}, "continue", id)).toMatchObject({
+          ok: false,
+          failure: { kind: "running", step: -1 },
+        });
+        expect(stand.calls().filter((line) => line.includes("gateway install"))).toHaveLength(
+          installs,
+        );
+        expect(existsSync(stand.place.stateDir)).toBe(true);
+        expect(existsSync(stand.place.programDir)).toBe(true);
+      } finally {
+        left.kill("SIGKILL");
+      }
+    });
+
+    it("F-502: a command whose hold can't be written is never started, and setup stops as a write failure", async () => {
+      const stand = await make();
+      const { outcome } = await runAll(
+        installer(stand, {
+          beforeWrite: (path) => {
+            if (path.endsWith(".onboarding.kept.next")) throw full();
+          },
+        }),
+      );
+      expect(outcome).toMatchObject({ ok: false, failure: { kind: "write", step: 2 } });
+      // Without the rule: onboarding runs with nothing in the record to say so.
+      expect(stand.calls().filter((line) => line.includes("onboard"))).toEqual([]);
+      expect(existsSync(stand.place.recordFile)).toBe(false);
+    });
+
+    it("F-502: a command that ends cleanly leaves no hold and no group, and Continue goes on as before", async () => {
+      const stand = await make();
+      const during: Record<string, unknown>[] = [];
+      const id = await onboardedThenQuit(stand, (request) => {
+        if (request.args.includes("onboard")) during.push(json(stand.place.recordFile));
+      });
+      // While onboarding ran, the record held; once it ended, nothing is left of it.
+      expect(during).toMatchObject([{ stage: "onboarding", hold: true }]);
+      const record = json(stand.place.recordFile);
+      expect(record).toMatchObject({ stage: "onboarded" });
+      expect(record.hold).toBeUndefined();
+      expect(record.groups).toBeUndefined();
+      expect(await installer(stand).run(() => {}, "continue", id)).toMatchObject({ ok: true });
+      const done = json(stand.place.recordFile);
+      expect(done).toMatchObject({ stage: "installed" });
+      expect(done.hold).toBeUndefined();
+      expect(done.groups).toBeUndefined();
+    });
+
+    it("F-502: a run whose last command ends cleanly, with no stage written after it, leaves no hold", async () => {
+      const stand = await make({ scenario: "not-answering" });
+      let clock = 0;
+      const { outcome } = await runAll(
+        installer(stand, {
+          now: () => clock,
+          sleep: async (ms) => {
+            clock += ms;
+          },
+          statusWaitMs: 5_000,
+        }),
+      );
+      expect(outcome).toMatchObject({ ok: false, failure: { kind: "not-answering", step: 3 } });
+      // Without the rule: the last status read's hold stays, and setup is held for good.
+      expect(json(stand.place.recordFile).hold).toBeUndefined();
+      expect(await installer(stand).running()).toBe(false);
+    });
+
+    it("F-502: once a command has started, its group's mark replaces the hold, and is taken out when it ends", async () => {
+      const stand = await make();
+      const during: Record<string, unknown>[] = [];
+      const marks: GroupMark[] = [];
+      const { outcome } = await runAll(
+        installer(stand, {
+          run: (request, check, onGroup) =>
+            runner.run(request, check, async (mark) => {
+              await onGroup?.(mark);
+              if (!request.args.includes("onboard")) return;
+              marks.push(mark);
+              during.push(json(stand.place.recordFile));
+            }),
+        }),
+      );
+      expect(outcome).toMatchObject({ ok: true });
+      // A quit or force-quit now leaves a group a later app process can look up.
+      expect(marks).toHaveLength(1);
+      expect(marks[0]!.start).toMatch(/^(utc|ticks):/);
+      expect(during).toEqual([expect.objectContaining({ stage: "onboarding", groups: marks })]);
+      expect(during[0]!.hold).toBeUndefined();
+      expect(json(stand.place.recordFile).groups).toBeUndefined();
+    });
+
+    it("F-502: a record that is there but can't be read holds; one that isn't there doesn't (r4727709667)", async () => {
+      const stand = await make();
+      expect(await installer(stand).running()).toBe(false);
+      writeFileSync(stand.place.recordFile, "{}", { mode: 0o600 });
+      chmodSync(stand.place.recordFile, 0o000);
+      try {
+        // Without the rule: read as no groups, and setup moves on.
+        expect(await installer(stand).running()).toBe(true);
+        expect((await runAll(installer(stand))).outcome).toMatchObject({
+          ok: false,
+          failure: { kind: "running", step: -1 },
+        });
+      } finally {
+        chmodSync(stand.place.recordFile, 0o600);
+      }
+    });
+
+    it("F-502: the app's own process and group, and a mark in a record that isn't whole, are never asked about", async () => {
+      const stand = await make();
+      await onboardedThenQuit(stand);
+      const whole = json(stand.place.recordFile);
+      const asked: number[] = [];
+      const groupRuns = async (mark: GroupMark) => (asked.push(mark.pgid), true);
+      const own = await processGroup(process.pid);
+      expect(own).not.toBeNull();
+      const keep = (record: Record<string, unknown>) =>
+        writeFileSync(stand.place.recordFile, JSON.stringify(record), { mode: 0o600 });
+      keep({
+        ...whole,
+        groups: [
+          { pgid: process.pid, start: "utc:x" },
+          { pgid: own, start: null },
+        ],
+      });
+      // Without the rule: a group of this app's number is asked about, and holds.
+      expect(await installer(stand, { groupRuns }).running()).toBe(false);
+      expect(asked).toEqual([]);
+      const { profile: _profile, ...partial } = whole;
+      keep({ ...partial, groups: [{ pgid: 4242, start: "utc:x" }] });
+      expect(await installer(stand, { groupRuns }).running()).toBe(false);
+      keep({ groups: [{ pgid: 4242, start: "utc:x" }] });
+      expect(await installer(stand, { groupRuns }).running()).toBe(false);
+      expect(asked).toEqual([]);
+      // The same mark in the whole record is asked about.
+      keep({ ...whole, groups: [{ pgid: 4242, start: "utc:x" }] });
+      expect(await installer(stand, { groupRuns }).running()).toBe(true);
+      expect(asked).toEqual([4242]);
+    });
+
+    for (const [probe, when] of [
+      [2, "before the folders move"],
+      [3, "after the folders moved"],
+    ] as const)
+      it(`F-505: a removal's service check ${when} whose group outlives it leaves the receipt valid, and recovery clears it (r4727709662)`, async () => {
+        const stand = await make({ scenario: "service-fails" });
+        let installed = false;
+        let probes = 0;
+        const mark = { pgid: 999_999, start: "utc:x" };
+        const { outcome } = await runAll(
+          installer(stand, {
+            run: async (request, check) => {
+              const result = await runner.run(request, check);
+              if (request.args.slice(2, 4).join(" ") === "gateway install") installed = true;
+              else if (installed && request.program === stand.place.serviceManager)
+                if (++probes === probe) return { ...result, lingering: true, group: mark };
+              return result;
+            },
+          }),
+        );
+        expect(outcome).toMatchObject({ ok: false, failure: { kind: "service" } });
+        expect(json(stand.place.recordFile)).toMatchObject({ stage: "onboarded", groups: [mark] });
+        expect(existsSync(stand.place.stateDir)).toBe(true);
+        expect(existsSync(stand.place.programDir)).toBe(true);
+        // Once the group has ended, a later app process finds the attempt as it was. Without the
+        // fix: the receipt no longer matches the record, and the place can only be inspected.
+        const later = installer(stand, { groupRuns: async () => false });
+        expect(await later.recovery()).toMatchObject({ action: "replace" });
+        expect(existsSync(join(dirname(stand.place.programDir), ".openclaw-removing"))).toBe(false);
+      });
   });
 
   it("F-502: a reader of the output that throws stops the step instead of leaving it unresolved", async () => {

@@ -51,6 +51,13 @@ export type GroupMark = { pgid: number; start: string | null };
 
 export type RunInstallProgram = (request: InstallRequest) => Promise<InstallResult>;
 
+/**
+ * Told the group a program leads as soon as it has started, before its result: what a record
+ * keeps of it while it runs, so a later app process knows the group even if this one stops.
+ * The result waits until it has resolved.
+ */
+export type OnGroup = (mark: GroupMark) => void | Promise<void>;
+
 const STOP_GRACE_MS = 3_000;
 /** How long a group gets to be gone after SIGKILL before it is reported as lingering. */
 const KILL_WAIT_MS = 5_000;
@@ -93,39 +100,92 @@ const STAMP = /^(utc|ticks):\S/;
  */
 export async function processStart(
   pid: number,
-  /** For the host's tests: another `ps`, a shorter wait, or the macOS way on Linux. */
-  how: { ps?: string; timeoutMs?: number; platform?: NodeJS.Platform } = {},
+  /** For the host's tests: another `ps` or `/proc` read, a shorter wait, or another system's way. */
+  how: LookupHow = {},
 ): Promise<Started> {
   if (!Number.isInteger(pid) || pid <= 1) return "unknown";
   if ((how.platform ?? process.platform) === "linux") {
-    let stat: string;
-    try {
-      stat = await readFile(`/proc/${pid}/stat`, "utf8");
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unknown";
-    }
+    const stat = await procStat(pid, how);
+    if (typeof stat !== "object") return stat;
     // The fields after the command's closing parenthesis; the start time is the 22nd field.
-    const start = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    const start = stat.text.slice(stat.text.lastIndexOf(")") + 2).split(" ")[19];
     return start && /^\d+$/.test(start) ? { start: `ticks:${start}` } : "unknown";
   }
+  const read = await psField(pid, "lstart=", how);
+  if (typeof read !== "object") return read;
+  return read.text ? { start: `utc:${read.text}` } : "unknown";
+}
+
+type LookupHow = {
+  ps?: string;
+  timeoutMs?: number;
+  platform?: NodeJS.Platform;
+  readStat?: (path: string) => Promise<string>;
+};
+
+/** How long a lookup of one process may take before it is not known. */
+const LOOKUP_MS = 5_000;
+
+/** What a lookup read: its text, no process of that PID, or not known. */
+type Lookup = { text: string } | "absent" | "unknown";
+
+/** `/proc/<pid>/stat` within the lookup's deadline: a read that misses it is not known. */
+async function procStat(pid: number, how: LookupHow): Promise<Lookup> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<"unknown">((done) => {
+    timer = setTimeout(() => done("unknown"), how.timeoutMs ?? LOOKUP_MS);
+    timer.unref?.();
+  });
+  try {
+    const read = (how.readStat ?? ((path: string) => readFile(path, "utf8")))(`/proc/${pid}/stat`);
+    // A read that ends after the deadline is dropped, its failure too.
+    read.catch(() => {});
+    const text = await Promise.race([read, late]);
+    return text === "unknown" ? "unknown" : { text };
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unknown";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** One field of `ps` for `pid`, read in UTC: its text, no process of that PID, or not known. */
+function psField(pid: number, field: string, how: LookupHow): Promise<Lookup> {
   return new Promise((done) => {
     execFile(
       how.ps ?? "/bin/ps",
-      ["-o", "lstart=", "-p", String(pid)],
+      ["-o", field, "-p", String(pid)],
       {
         env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TZ: "UTC0" },
-        timeout: how.timeoutMs ?? 5_000,
+        timeout: how.timeoutMs ?? LOOKUP_MS,
         maxBuffer: 4096,
       },
-      (error, stdout) => {
+      (error, stdout, stderr) => {
         const text = stdout.trim();
-        // `ps` exits 1 and prints nothing for a PID with no process; a timeout or any other
-        // failure is not known.
-        if (error) done(error.code === 1 && !error.killed && text === "" ? "absent" : "unknown");
-        else done(text ? { start: `utc:${text}` } : "unknown");
+        // `ps` exits 1 and prints nothing, on either stream, for a PID with no process; a
+        // timeout, a message of its own or any other failure is not known.
+        if (error)
+          done(
+            error.code === 1 && !error.killed && text === "" && stderr.trim() === ""
+              ? "absent"
+              : "unknown",
+          );
+        else done({ text });
       },
     );
   });
+}
+
+/** The process group `pid` belongs to, or null when it couldn't be read. */
+export async function processGroup(pid: number, how: LookupHow = {}): Promise<number | null> {
+  const linux = (how.platform ?? process.platform) === "linux";
+  const read = linux ? await procStat(pid, how) : await psField(pid, "pgid=", how);
+  if (typeof read !== "object") return null;
+  // On Linux, after the command's closing parenthesis: the state, the parent, then the group.
+  const text = linux
+    ? (read.text.slice(read.text.lastIndexOf(")") + 2).split(" ")[2] ?? "")
+    : read.text.trim();
+  return /^\d+$/.test(text) ? Number(text) : null;
 }
 
 /**
@@ -247,7 +307,11 @@ export class InstallRunner {
   }
 
   /** Runs one request that `check` has accepted; `check` throws for any other. */
-  run(request: InstallRequest, check: (request: InstallRequest) => void): Promise<InstallResult> {
+  run(
+    request: InstallRequest,
+    check: (request: InstallRequest) => void,
+    onGroup?: OnGroup,
+  ): Promise<InstallResult> {
     checkShape(request);
     check(request);
     const notStarted: InstallResult = {
@@ -287,6 +351,10 @@ export class InstallRunner {
         const was = await started;
         return { pgid, start: typeof was === "object" ? was.start : null };
       };
+      // The group as soon as its leader's start is read; the result waits for it.
+      const reported = mark()
+        .then((group) => onGroup?.(group))
+        .catch(() => {});
       let ended: Promise<boolean> | null = null;
       /** Ends the whole group once, and remembers the wait. */
       const end = () => (ended ??= endGroup(pgid, this.timing, started));
@@ -339,7 +407,8 @@ export class InstallRunner {
         child.stdout?.destroy();
         child.stderr?.destroy();
         // Resolved only once nothing of the group is left.
-        void drained.then(async (gone) =>
+        void drained.then(async (gone) => {
+          await reported;
           resolve({
             exitCode: code,
             stdout: tooLarge ? "" : kept.join("\n"),
@@ -349,8 +418,8 @@ export class InstallRunner {
             failed,
             lingering: !gone,
             group: gone ? null : await mark(),
-          }),
-        );
+          });
+        });
       };
       /**
        * A stop that couldn't end the group (its leader survived SIGKILL) settles the step now, as
@@ -364,6 +433,7 @@ export class InstallRunner {
         child.stdout?.destroy();
         child.stderr?.destroy();
         const group = await mark();
+        await reported;
         resolve({
           exitCode: null,
           stdout: tooLarge ? "" : kept.join("\n"),
