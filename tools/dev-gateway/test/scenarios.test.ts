@@ -90,6 +90,21 @@ describe("scenario selection", () => {
     expect(rounds.slice(1, 6).every((round) => round.length === 1)).toBe(true);
   });
 
+  it("reads and edits the same full path, and asks for a path if one is missing", () => {
+    const path = "notes and plans/AGENTS.md";
+    const prompt = `#edit-path ${path}`;
+    const [read, edit] = scenarioRounds(selectScenarios(prompt));
+    expect(resolveRound(read!, { ...ctx(), prompt }, "x")).toMatchObject([
+      { kind: "tool", name: "read", arguments: { path } },
+    ]);
+    expect(
+      resolveRound(edit!, { ...ctx(), prompt, results: [{ name: "read", text: "# Notes" }] }, "x"),
+    ).toMatchObject([{ kind: "tool", name: "edit", arguments: { path } }]);
+    expect(resolveRound(read!, { ...ctx(), prompt: "#edit-path" }, "x")).toMatchObject([
+      { kind: "text", text: "I need a file path." },
+    ]);
+  });
+
   it("gives tool calls ids that differ between rounds and sessions", () => {
     const [round] = scenarioRounds(selectScenarios("#steps"));
     const id = (seed: string) =>

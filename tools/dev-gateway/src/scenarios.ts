@@ -344,7 +344,7 @@ export const INSTRUCTION_LINE = "Always answer in one short paragraph.";
 
 /** The path `#edit-path` names. */
 const editPath = (ctx: PlanContext) =>
-  /#edit-path[ \t]+(\S+)/.exec(ctx.prompt ?? "")?.[1] ?? "AGENTS.md";
+  ctx.prompt?.match(/#edit-path[ \t]+([^\r\n]+)/)?.[1]?.trim() || null;
 
 /** What `#hand-off-snake` starts under the partner. */
 export const HAND_OFF_SNAKE = {
@@ -1082,7 +1082,7 @@ export const SCENARIOS: Scenario[] = [
             timeoutSeconds: 30,
           }),
       },
-      say("I sent both."),
+      say("I attempted three sends."),
     ],
   },
   {
@@ -1092,21 +1092,29 @@ export const SCENARIOS: Scenario[] = [
     steps: () => [
       {
         kind: "tool-from",
-        build: (ctx) => tool("read", { path: editPath(ctx) }),
+        build: (ctx) => {
+          const path = editPath(ctx);
+          return path ? tool("read", { path }) : say("I need a file path.");
+        },
       },
       {
         kind: "tool-from",
         build: (ctx) => {
+          const path = editPath(ctx);
+          if (!path) return say("I need a file path.");
           const read = [...ctx.results].reverse().find((r) => r.name === "read")?.text ?? "";
           const first = read.split("\n").find((line) => line.trim().length > 0);
-          if (!first) return say(`I couldn't read ${editPath(ctx)}.`);
+          if (!first) return say(`I couldn't read ${path}.`);
           return tool("edit", {
-            path: editPath(ctx),
+            path,
             edits: [{ oldText: first, newText: `${first}\n\n${INSTRUCTION_LINE}` }],
           });
         },
       },
-      (ctx) => [say(answerOf(ctx, "edit", 1) || "I edited it.")],
+      (ctx) => {
+        const answer = answerOf(ctx, "edit", 1);
+        return answer ? [say(answer)] : [];
+      },
     ],
   },
   {
@@ -1376,7 +1384,8 @@ export const SCENARIOS: Scenario[] = [
     bots: "Marlow or Pip",
     summary:
       "A message to the other bot, which then tries to set up a routine (`#keep-routine`): a routine from a run another bot's message started.",
-    steps: () => message("#keep-routine", "Could you remind them every morning?", 30),
+    steps: () =>
+      message("#keep-routine", "Could you remind them every morning?", SAME_CALL_REPLY_SECONDS),
   },
   {
     name: "hand-off-same",

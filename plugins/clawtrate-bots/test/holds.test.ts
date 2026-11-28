@@ -209,6 +209,27 @@ describe("the bot's instruction files", () => {
     expect(heldFile("anything/TOOLS.md", "pip", {})).toEqual({ file: "tools.md", bot: "pip" });
   });
 
+  it("holds both the requested and resolved instruction file names and their workspaces", () => {
+    const own = tempDir("clawtrate-bots-own-workspace-");
+    const other = tempDir("clawtrate-bots-other-workspace-");
+    const workspaces = { pip: own, marlow: other };
+    writeFileSync(join(own, "AGENTS.md"), "");
+    writeFileSync(join(other, "instructions.txt"), "");
+    symlinkSync(join(other, "instructions.txt"), join(own, "TOOLS.md"));
+    symlinkSync(join(own, "AGENTS.md"), join(own, "IDENTITY.md"));
+    writeFileSync(join(own, "ordinary.txt"), "");
+    symlinkSync(join(own, "ordinary.txt"), join(other, "USER.md"));
+    for (const path of ["TOOLS.md", "IDENTITY.md", join(other, "USER.md")]) {
+      expect(on(call("write", { path }), B, { workspaces }), path).toMatchObject({ block: true });
+    }
+  });
+
+  it("allows an unread typed hand-off under a wildcard reach grant", () => {
+    const spawn = call("sessions_spawn", { agentId: "marlow", task: "Check the map" });
+    expect(on(spawn, B, { reach: ["*"] })).toEqual({ pass: true });
+    expect(on(spawn, Bread, { reach: ["*"] })).toMatchObject({ block: true });
+  });
+
   it("reads what a patch writes, beyond the host's hint", () => {
     const patch =
       "*** Begin Patch\n*** Update File: notes/a.md\n@@\n*** Add File: SOUL.md\n+x\n*** Update File: b.md\n*** Move to: USER.md\n*** End Patch";

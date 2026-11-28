@@ -93,7 +93,7 @@ const toolCtx = {
 };
 
 describe("the hooks", () => {
-  it("a typed run's new routine is stored off, and the run is then marked by the scheduler's result", async () => {
+  it("a typed run's new routine is stored off, and passing the add through the hook marks the run", async () => {
     const h = host();
     h.fire("before_prompt_build", {}, typed);
     const out = (await h.fire(
@@ -212,6 +212,23 @@ describe("a routine that ends itself", () => {
     });
   });
 
+  it("journals the bounded definition checked before the removal was admitted", async () => {
+    const h = host();
+    await h.fire("cron_changed", { action: "started", jobId: "j1", job });
+    await h.fire("before_prompt_build", {}, routine);
+    expect(await h.fire("before_tool_call", remove, {})).toBeUndefined();
+    await h.fire("cron_changed", {
+      action: "updated",
+      jobId: "j1",
+      job: { ...job, name: "Another name" },
+    });
+    await h.fire("cron_changed", { action: "removed", jobId: "j1" });
+    expect(await h.ended.lookup("j1:rr")).toMatchObject({
+      definition: { name: job.name },
+      complete: false,
+    });
+  });
+
   it("a removal the gateway refused leaves no entry", async () => {
     const h = host();
     h.fire("before_prompt_build", {}, routine);
@@ -236,53 +253,65 @@ describe("a routine that ends itself", () => {
     });
   });
 
-  it("is complete, and can be put back, when the plugin holds its own full copy from the call that made it", async () => {
-    const h = host();
-    const typedRun = {
-      runId: "r1",
-      sessionKey: "agent:pip:main",
-      agentId: "pip",
-      trigger: "user",
-      channel: "webchat",
-    };
-    h.fire("before_prompt_build", {}, typedRun);
-    const fullJob = {
-      name: "Morning check",
-      schedule: job.schedule,
-      payload: job.payload,
-      delivery: { mode: "none" },
-    };
-    const add = {
-      toolName: "automations",
-      params: { action: "add", job: fullJob },
-      runId: "r1",
-      toolCallId: "a1",
-    };
-    const passed = (await h.fire("before_tool_call", add, toolCtx)) as { params: Json };
-    await h.fire(
-      "after_tool_call",
-      { ...add, params: passed.params, result: { details: { id: "j1", enabled: false } } },
-      toolCtx,
-    );
-    h.fire("before_prompt_build", {}, routine);
-    await h.fire("before_tool_call", remove, {});
-    await h.fire("after_tool_call", removed(), {});
-    const kept = (await h.ended.lookup("j1:rr")) as Json;
-    expect(kept).toMatchObject({ complete: true, notReported: [] });
-    expect(kept.definition).toMatchObject({ id: "j1", delivery: { mode: "none" }, enabled: false });
-  });
+  it.each(["matching", "changed", "delivery-only", "updated-before-add-result"])(
+    "journals the current routine after a %s gateway report",
+    async (update) => {
+      const h = host();
+      await h.fire("before_prompt_build", {}, typed);
+      const fullJob = {
+        name: job.name,
+        schedule: job.schedule,
+        payload: job.payload,
+        delivery: { mode: "none" },
+      };
+      const add = call("automations", { action: "add", job: fullJob }, "a1");
+      const passed = (await h.fire("before_tool_call", add, toolCtx)) as { params: Json };
+      const initial = { ...job, enabled: false, updatedAtMs: 10 };
+      await h.fire("cron_changed", { action: "added", jobId: "j1", job: initial });
+      const updated = {
+        ...initial,
+        name: update === "changed" ? "Edited check" : initial.name,
+        updatedAtMs: update === "matching" ? 10 : 20,
+      };
+      const reportUpdate = () =>
+        h.fire("cron_changed", { action: "updated", jobId: "j1", job: updated });
+      const early = update === "updated-before-add-result";
+      if (early) await reportUpdate();
+      await h.fire(
+        "after_tool_call",
+        { ...add, params: passed.params, result: { details: initial } },
+        toolCtx,
+      );
+      if (!early) await reportUpdate();
+      await h.fire("before_prompt_build", {}, routine);
+      expect(await h.fire("before_tool_call", remove, {})).toBeUndefined();
+      await h.fire("after_tool_call", removed(), {});
+      const kept = (await h.ended.lookup("j1:rr")) as Json;
+      expect(kept).toMatchObject({ complete: update === "matching" });
+      expect(kept.definition).toMatchObject({ id: "j1", name: updated.name, enabled: false });
+      if (update === "matching")
+        expect(kept.definition).toMatchObject({ delivery: { mode: "none" } });
+      else expect(kept.definition).not.toHaveProperty("delivery");
+    },
+  );
 
-  it("a definition over 64 KiB is kept as unknown, and the routine still ends", async () => {
+  it("refuses to end a routine whose definition exceeds 64 KiB", async () => {
     const h = host();
-    h.fire("cron_changed", {
+    await h.fire("cron_changed", {
       action: "updated",
       jobId: "j1",
-      job: { ...job, payload: { kind: "agentTurn", message: "x".repeat(DEFINITION_MAX_BYTES) } },
+      job: {
+        ...job,
+        payload: { kind: "agentTurn", message: "é".repeat(DEFINITION_MAX_BYTES / 2) },
+      },
     });
-    h.fire("before_prompt_build", {}, routine);
-    expect(await h.fire("before_tool_call", remove, {})).toBeUndefined();
-    await h.fire("after_tool_call", removed(), {});
-    expect(await h.ended.lookup("j1:rr")).toMatchObject({ definition: null, complete: false });
+    await h.fire("before_prompt_build", {}, routine);
+    expect(await h.fire("before_tool_call", remove, {})).toMatchObject({
+      block: true,
+      blockReason: SAID.routineTooLarge,
+    });
+    await h.fire("cron_changed", { action: "removed", jobId: "j1" });
+    expect(await h.ended.lookup("j1:rr")).toBeUndefined();
   });
 
   it("knows whether a routine is on, for a run of it", async () => {

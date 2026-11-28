@@ -56,6 +56,8 @@ export const SAID = Object.freeze({
   notesTheirs:
     "Not done: these notes hold someone else's words, your person's or ones brought in. Clawtrate lets a bot replace only notes it wrote itself. Nothing was changed.",
   notesTooLong: "Not done: a bot's own notes are at most 2 KiB. Nothing was changed.",
+  routineTooLarge:
+    "Not done: this routine's definition is over 64 KiB and can't be kept for Undo. Nothing was changed.",
   notesUnseen:
     "Not done: Clawtrate couldn't see the notes this would replace, so it can't tell whose they are. Nothing was changed.",
 });
@@ -231,27 +233,43 @@ function real(path, pathApi = nodePath) {
 }
 
 /**
- * Which held file a path is, and whose: one of the bootstrap files or
- * HEARTBEAT.md at the top of a bot's workspace, compared without case, in any
- * of the forms the path can take (pathForms). `workspaces` maps each bot to its
- * workspace. With no workspace known for the caller, any path so named counts
- * as its own.
- *   { file, bot } | null
+ * The held names in a requested path and its target. Each name keeps the
+ * workspace of its own directory, even when a link points outside it.
+ * With no workspace known for the caller, a held name can be its own.
  * @param {{ platform?: string, pathApi?: typeof nodePath }} [forms]
  */
-export function heldFile(raw, caller, workspaces = {}, forms = {}) {
+function* heldFiles(raw, caller, workspaces = {}, forms = {}) {
   const pathApi = forms.pathApi ?? nodePath;
   const own = workspaces[caller] ?? null;
   for (const form of pathForms(raw, own, forms)) {
-    const full = real(form, pathApi);
-    const file = pathApi.basename(full).toLowerCase();
-    if (!HELD_FILES.has(file)) continue;
-    const dir = pathApi.dirname(full).toLowerCase();
-    for (const [bot, ws] of Object.entries(workspaces))
-      if (ws && real(ws, pathApi).toLowerCase() === dir) return { file, bot };
-    if (!own) return { file, bot: caller };
+    const name = pathApi.basename(form);
+    const paths = [
+      pathApi.resolve(form),
+      pathApi.join(real(pathApi.dirname(form), pathApi), name),
+      real(form, pathApi),
+    ];
+    for (const path of new Set(paths)) {
+      const file = pathApi.basename(path).toLowerCase();
+      if (!HELD_FILES.has(file)) continue;
+      const dir = pathApi.dirname(path).toLowerCase();
+      let matched = false;
+      for (const [bot, ws] of Object.entries(workspaces)) {
+        if (
+          ws &&
+          (pathApi.resolve(ws).toLowerCase() === dir || real(ws, pathApi).toLowerCase() === dir)
+        ) {
+          matched = true;
+          yield { file, bot };
+        }
+      }
+      if (!matched && !own) yield { file, bot: caller };
+    }
   }
-  return null;
+}
+
+/** The first held name for a single path. */
+export function heldFile(raw, caller, workspaces = {}, forms = {}) {
+  return heldFiles(raw, caller, workspaces, forms).next().value ?? null;
 }
 
 /**
@@ -414,9 +432,7 @@ function decideCall({
     }
 
     case "file": {
-      const files = writtenPaths(event)
-        .map((p) => heldFile(p, caller, workspaces))
-        .filter((f) => f !== null);
+      const files = writtenPaths(event).flatMap((path) => [...heldFiles(path, caller, workspaces)]);
       if (files.length === 0) return { pass: true };
       if (ownerNothingRead) return { pass: true };
       // Another bot's files (by path, or from a task another bot started in
@@ -459,7 +475,8 @@ function decideCall({
     case "hand-off": {
       if (ownerNothingRead) return { pass: true };
       const target = targetBot(event, caller, resolveLabel);
-      if (o === "B" && !read && target !== null && reach.includes(target)) return { pass: true };
+      if (o === "B" && !read && target !== null && (reach.includes("*") || reach.includes(target)))
+        return { pass: true };
       return no;
     }
 

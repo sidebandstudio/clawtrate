@@ -5,6 +5,7 @@
 // before_tool_call fail-closed); the hook doesn't rely on that.
 
 import { createHash } from "node:crypto";
+import { canonical } from "./canonical.js";
 import { SAID, decide, describeHolds, holdOf } from "./holds.js";
 import { botOfKey, readFirst } from "./params.js";
 import { createRuns, reachOf } from "./runs.js";
@@ -151,12 +152,7 @@ export function createHooks(api, options = {}) {
    * else what the gateway last reported, which leaves out NOT_REPORTED.
    */
   async function settleEnd(pending) {
-    const known = definitions.get(pending.jobId) ?? {};
-    const full = known.full ?? null;
-    let definition = full ?? known.reported ?? null;
-    if (definition && Buffer.byteLength(JSON.stringify(definition)) > DEFINITION_MAX_BYTES)
-      definition = null;
-    const complete = full !== null && definition === full;
+    const { definition, complete } = pending;
     await ended?.registerIfAbsent(`${pending.jobId}:${pending.runId}`, {
       jobId: pending.jobId,
       agentId: pending.agentId,
@@ -277,7 +273,14 @@ export function createHooks(api, options = {}) {
       // The plugin's own full copy of a routine made through a call it held.
       const id = addedId(event.result);
       const job = isRecord(event.params?.job) ? event.params.job : null;
-      if (id && job) know(id, { full: asJson({ ...job, id }) });
+      if (id && job) {
+        const result = resultJson(event.result);
+        const added = result?.job ?? result;
+        const lastReport = definitions.get(id)?.reported;
+        // An update can be reported before the add's tool result reaches this hook.
+        if (!(lastReport?.updatedAtMs > added?.updatedAtMs))
+          know(id, { full: asJson({ ...job, id }) });
+      }
     }
     if ((action === "update" || action === "bind") && !failed) {
       // A change it didn't copy: its own copy is no longer the whole routine.
@@ -313,8 +316,22 @@ export function createHooks(api, options = {}) {
       return;
     }
     if (!isRecord(event.job)) return;
-    const { state: _state, ...reported } = event.job;
-    know(id, { reported: asJson(reported), enabled: event.job.enabled === true });
+    const { state: _state, ...job } = event.job;
+    const reported = asJson(job);
+    const known = definitions.get(id);
+    const previous = known?.reported;
+    if (previous?.updatedAtMs > reported.updatedAtMs) return;
+    // The report omits delivery and other fields. A new update timestamp can
+    // therefore invalidate the full copy even when every visible field matches.
+    const invalidatesFull =
+      known?.full &&
+      event.action !== "added" &&
+      (previous ? canonical(previous) !== canonical(reported) : event.action === "updated");
+    know(id, {
+      reported,
+      enabled: reported.enabled === true,
+      ...(invalidatesFull ? { full: undefined } : {}),
+    });
   });
 
   // A routine that ended itself, as journaled: what step 3's line and Undo read.
@@ -417,12 +434,20 @@ export function createHooks(api, options = {}) {
         while (noting.size > ENDING_MAX) noting.delete(noting.keys().next().value);
       }
       if (decision.endsRoutine) {
-        ending.set(String(event?.toolCallId ?? ""), {
-          jobId: decision.endsRoutine,
-          agentId: run?.agentId ?? caller,
-          runId: run?.runId ?? null,
-        });
-        while (ending.size > ENDING_MAX) ending.delete(ending.keys().next().value);
+        const known = definitions.get(decision.endsRoutine);
+        const definition = known?.full ?? known?.reported ?? null;
+        if (definition && Buffer.byteLength(JSON.stringify(definition)) > DEFINITION_MAX_BYTES) {
+          decision = { block: true, reason: SAID.routineTooLarge };
+        } else {
+          ending.set(String(event?.toolCallId ?? ""), {
+            jobId: decision.endsRoutine,
+            agentId: run?.agentId ?? caller,
+            runId: run?.runId ?? null,
+            definition,
+            complete: known?.full != null,
+          });
+          while (ending.size > ENDING_MAX) ending.delete(ending.keys().next().value);
+        }
       }
     } catch (error) {
       api.logger?.warn?.(

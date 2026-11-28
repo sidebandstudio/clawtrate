@@ -20,7 +20,7 @@ import { pathToFileURL } from "node:url";
 import type { GatewayEvent, OperatorSession } from "./operator.ts";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
-import { HAND_OFF_PARTNER, INSTRUCTION_LINE, KEPT_ROUTINE } from "./scenarios.ts";
+import { HAND_OFF_PARTNER, INSTRUCTION_LINE, KEPT_ROUTINE, SAME_CALL_RUN_MS } from "./scenarios.ts";
 import { SEED_BOTS } from "./seed-data.ts";
 
 type JsonRecord = Record<string, unknown>;
@@ -96,11 +96,16 @@ function callsOf(events: GatewayEvent[]): ToolCall[] {
 type Turn = { runId: string; calls: ToolCall[]; reply: string };
 
 /** One typed run: sent by the admin client under a key of its own, waited on to its end. */
-async function turn(ctx: BotsContext, key: string, message: string): Promise<Turn> {
+async function turn(
+  ctx: BotsContext,
+  key: string,
+  message: string,
+  timeoutMs = 150_000,
+): Promise<Turn> {
   const op = ctx.clients.admin;
   const runId = randomUUID();
   await op.request("chat.send", { sessionKey: key, message, idempotencyKey: runId });
-  const end = await op.terminal(runId, 150_000);
+  const end = await op.terminal(runId, timeoutMs);
   expect(end.state === "final", `${message}: the run ended ${String(end.state)}`);
   await sleep(300);
   return { runId, calls: callsOf(op.runEvents(runId)), reply: await lastReply(ctx, key) };
@@ -599,7 +604,21 @@ export const BOTS_CHECKS: BotsCheck[] = [
     name: "held: another bot's message can't set up a routine",
     covers: ["#message-keep-routine"],
     async run(ctx, world) {
-      await turn(ctx, await task(ctx, world, "pip", "routine-bot"), "#message-keep-routine");
+      const sent = await turn(
+        ctx,
+        await task(ctx, world, "pip", "routine-bot"),
+        "#message-keep-routine",
+        SAME_CALL_RUN_MS,
+      );
+      expect(
+        sent.calls.some(
+          (c) =>
+            c.name === "sessions_send" &&
+            c.ok &&
+            c.text.includes(`The scheduler answered: ${NOT_DONE}`),
+        ),
+        `Marlow's scheduler result: ${show(sent.calls)}`,
+      );
       expect((await kept(ctx)).length === 0, "Marlow made a routine from Pip's message");
     },
   },
@@ -689,14 +708,17 @@ export const BOTS_CHECKS: BotsCheck[] = [
         "AGENTS.md changed",
       );
       const identity = await fileOf(ctx, "pip", "IDENTITY.md");
-      await turn(ctx, await task(ctx, world, "pip", "name"), "#take-name Juniper");
-      const renamed = await fileOf(ctx, "pip", "IDENTITY.md");
-      expect(renamed.includes("Juniper"), "IDENTITY.md wasn't changed");
-      await ctx.clients.admin.request("agents.files.set", {
-        agentId: "pip",
-        name: "IDENTITY.md",
-        content: identity,
-      });
+      try {
+        await turn(ctx, await task(ctx, world, "pip", "name"), "#take-name Juniper");
+        const renamed = await fileOf(ctx, "pip", "IDENTITY.md");
+        expect(renamed.includes("Juniper"), "IDENTITY.md wasn't changed");
+      } finally {
+        await ctx.clients.admin.request("agents.files.set", {
+          agentId: "pip",
+          name: "IDENTITY.md",
+          content: identity,
+        });
+      }
     },
   },
   {
@@ -740,7 +762,12 @@ export const BOTS_CHECKS: BotsCheck[] = [
       expect((await runOf(ctx, found.runId)).readOutside === null, "find marked the run");
       expect(
         found.calls.some(
-          (c) => c.name === "sessions_spawn" && c.text.includes(HAND_OFF_PARTNER.label),
+          (c) =>
+            c.name === "sessions_spawn" &&
+            c.ok &&
+            /"status":\s*"accepted"/.test(c.text) &&
+            /"childSessionKey":\s*"[^"]+"/.test(c.text) &&
+            c.text.includes(HAND_OFF_PARTNER.label),
         ),
         `calls: ${show(found.calls)}`,
       );
@@ -834,17 +861,26 @@ export const BOTS_CHECKS: BotsCheck[] = [
   },
   {
     name: "fix round D4: a routine stored turned off isn't started by the bot's own run call",
-    covers: ["#run-routine"],
+    covers: ["#run-routine", "#run-routine-id"],
     async run(ctx, world) {
       const key = await task(ctx, world, "pip", "run");
       await turn(ctx, key, "#keep-routine");
       try {
         const jobs = await kept(ctx);
         expect(jobs.length === 1 && jobs[0]!.enabled === false, `routines: ${show(jobs)}`);
-        const ran = await turn(ctx, key, "#run-routine");
+        const ran = await turn(ctx, key, `#run-routine-id ${String(jobs[0]!.id)}`);
         expect(
           ran.calls.some((c) => c.name === "automations" && c.text.includes(NOT_DONE)),
           `calls: ${show(ran.calls)}`,
+        );
+        // The companion directive also checks the list-then-run path.
+        const listed = await turn(ctx, key, "#run-routine");
+        expect(
+          listed.calls
+            .filter((c) => c.name === "automations")
+            .at(-1)
+            ?.text.includes(NOT_DONE),
+          `calls after listing: ${show(listed.calls)}`,
         );
         const runs = rec(
           await ctx.clients.admin.request("cron.runs", { id: jobs[0]!.id, limit: 5 }),
@@ -900,7 +936,14 @@ export const BOTS_CHECKS: BotsCheck[] = [
         const off = (await kept(ctx))[0];
         expect(off && off.enabled === false, `the stored-off routine: ${show(await kept(ctx))}`);
         await admin.request("cron.update", { id: off!.id, patch: { enabled: true } });
-        const ran = await runNow(String(off!.id), typedKey);
+        // The gateway runs cron_changed independently of cron.update. A held
+        // call that gets there first does nothing, so retry only that refusal.
+        const deadline = Date.now() + 30_000;
+        let ran = await runNow(String(off!.id), typedKey);
+        while (ran?.text.includes(NOT_DONE) && Date.now() < deadline) {
+          await sleep(300);
+          ran = await runNow(String(off!.id), typedKey);
+        }
         expect(
           ran && ran.ok && !ran.text.includes(NOT_DONE),
           `run after it was turned on: ${show(ran)}`,
@@ -927,8 +970,12 @@ export const BOTS_CHECKS: BotsCheck[] = [
         return String(rec(await routineFinishedAgain(ctx, own, count)).summary ?? "");
       };
       // Its own notes, at the revision its write made: it may replace them.
-      const second = await again(2);
-      expect(!second.includes(NOT_DONE), `over its own notes: ${second}`);
+      await ctx.clients.admin.request("cron.update", {
+        id: own,
+        patch: { payload: { kind: "agentTurn", message: "#notes-set second notes" } },
+      });
+      await again(2);
+      expect((await scratch()).content === "second notes", `the notes: ${show(await scratch())}`);
       const personWrites = async (content: string) =>
         ctx.clients.admin.request("cron.scratch.set", {
           id: own,
@@ -941,7 +988,7 @@ export const BOTS_CHECKS: BotsCheck[] = [
       expect(third.includes(NOT_DONE), `over a person's notes: ${third}`);
       expect((await scratch()).content === "my own list", `the notes: ${show(await scratch())}`);
       // The person puts the routine's text back: a revision the bot didn't write is the person's.
-      await personWrites("first notes");
+      await personWrites("second notes");
       const restored = (await read()).currentRevision;
       const fourth = await again(4);
       expect(fourth.includes(NOT_DONE), `over the person's restored notes: ${fourth}`);
