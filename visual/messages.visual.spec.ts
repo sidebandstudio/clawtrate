@@ -1345,6 +1345,35 @@ for (const width of [320, 390]) {
       });
     }
 
+    test("F-066 F-283: when four reactions come to a held message of yours just under the header, its actions move off them, each button and pill with its 44 px hit area", async ({
+      page,
+    }) => {
+      await open(page);
+      // Your message before Otto's progress bubble: on a phone it has no room beside it, and under
+      // the header none above it, so its actions show below it, where its reactions are to come.
+      const message = page.locator('[data-message="row-3"]');
+      const bubble = message.locator(".msg > .bubble");
+      await expect(message.getByTestId("reactions")).toHaveCount(0);
+      const header = (await page.locator(".conversation-header").boundingBox())!;
+      await topAt(bubble, header.y + header.height + 10);
+      await settle(page);
+      await holdOn(message);
+      const actions = message.getByTestId("message-actions");
+      await expect.poll(() => shown(actions)).toBe(true);
+      const box = (await bubble.boundingBox())!;
+      expect((await actions.boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height);
+      // The gateway's next event, while the actions show.
+      await react(page, { "row-3": FOUR });
+      const pills = message.getByTestId("reaction");
+      await expect(pills).toHaveCount(4);
+      for (const pill of await pills.all()) await expect.poll(() => unreached(pill)).toEqual([]);
+      await expect(actions).toHaveAttribute("data-open", "true");
+      const buttons = actions.getByRole("button");
+      await expect(buttons).toHaveCount(3);
+      for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
+      for (const pill of await pills.all()) expect(await unreached(pill)).toEqual([]);
+    });
+
     if (width === 320) {
       test("F-066: a held one-letter message at the foot keeps its actions on screen and off a 4 px link", async ({
         page,

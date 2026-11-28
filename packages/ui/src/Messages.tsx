@@ -334,17 +334,20 @@ export function MessageActions({
     );
   }, [turnRef, role]);
 
-  // A bar whose width changes while it shows, as when write access comes or goes, is placed
-  // again. It shows while the stylesheet lets it take the pointer.
+  // A bar is placed again while it shows when its width changes, as when write access comes or
+  // goes, and when its message's size does, as when reactions come under the bubble. It shows
+  // while the stylesheet lets it take the pointer.
   useEffect(() => {
     const toolbar = bar.current;
+    const turn = turnRef.current;
     if (!toolbar) return;
     const observer = new ResizeObserver(() => {
       if (getComputedStyle(toolbar).pointerEvents !== "none") measure();
     });
     observer.observe(toolbar);
+    if (turn) observer.observe(turn);
     return () => observer.disconnect();
-  }, [measure]);
+  }, [turnRef, measure]);
 
   // After the commit: the turn's own ref is set only once its children's layout effects ran.
   useEffect(() => {
