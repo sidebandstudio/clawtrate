@@ -253,21 +253,28 @@ async function endGroup(
 ): Promise<boolean> {
   const { alive } = timing;
   /**
-   * Just before a signal: the leader's number now belongs to a process that started at another
-   * time, so this group ended and the number was given out again. A leader that has exited
-   * can't be looked up; its group keeps the number while any member is left.
+   * Just before a signal: `gone` when the leader's number now belongs to a process that started
+   * at another time, so this group ended and the number was given out again; `hold` when the
+   * lookup gave no answer, so nothing is sent and the group counts as still running; else the
+   * signal goes. A leader that has exited can't be looked up; its group keeps the number while
+   * any member is left.
    */
-  const reused = async () => {
+  const before = async (): Promise<"signal" | "gone" | "hold"> => {
     const was = await started;
-    if (typeof was !== "object") return false;
+    if (typeof was !== "object") return "signal";
     const now = await timing.identify(pgid).catch((): Started => "unknown");
-    return typeof now === "object" && now.start !== was.start;
+    if (now === "unknown") return "hold";
+    return typeof now === "object" && now.start !== was.start ? "gone" : "signal";
   };
-  if (!alive(pgid) || (await reused())) return true;
+  if (!alive(pgid)) return true;
+  let next = await before();
+  if (next !== "signal") return next === "gone";
   signalGroup(pgid, "SIGTERM");
   const until = Date.now() + timing.graceMs;
   while (alive(pgid) && Date.now() < until) await pause(POLL_MS);
-  if (!alive(pgid) || (await reused())) return true;
+  if (!alive(pgid)) return true;
+  next = await before();
+  if (next !== "signal") return next === "gone";
   signalGroup(pgid, "SIGKILL");
   const last = Date.now() + timing.killWaitMs;
   while (alive(pgid) && Date.now() < last) await pause(POLL_MS);

@@ -1374,7 +1374,8 @@ export class Installer {
       );
       if (!known) throw new Error("refusing a command the install doesn't run");
     };
-    if (this.holdLost) return NOT_STARTED;
+    // After a hold or a mark that couldn't be written, nothing more starts.
+    if (this.holdLost || this.markLost) return NOT_STARTED;
     const held = this.written !== null;
     if (held) {
       this.hold = true;
@@ -1393,8 +1394,12 @@ export class Installer {
       seen.mark = mark;
       this.marks.push(mark);
       this.hold = false;
-      // If this can't be written, the hold stays in the record: still held.
-      await this.keepRecord().catch(() => this.log("a started group's mark couldn't be written"));
+      // If this can't be written, the hold stays in the record, still held, and the attempt
+      // stops as a write failure (`run`) once this command has settled.
+      await this.keepRecord().catch(() => {
+        this.markLost = true;
+        this.log("a started group's mark couldn't be written");
+      });
     });
     if (seen.mark) this.marks.splice(this.marks.indexOf(seen.mark), 1);
     this.hold = false;
@@ -2002,7 +2007,18 @@ export class Installer {
     kept = false,
   ): Promise<void> {
     const next = this.scratch(id, stage, kept);
-    const made = await this.writeNew(next, JSON.stringify(this.record(id, stage, port, profile)));
+    const data = JSON.stringify(this.record(id, stage, port, profile));
+    let made: Stats;
+    try {
+      made = await this.writeNew(next, data);
+    } catch (error) {
+      // A kept write stopped part way (the app quit between its open and its move) leaves its
+      // scratch file. It never is the record, so it proves nothing: it is removed and replaced.
+      const left =
+        kept && errorCode(error) === "EEXIST" ? await lstat(next).catch(() => null) : null;
+      if (!left?.isFile() || !(await unlinkIfSame(next, left))) throw error;
+      made = await this.writeNew(next, data);
+    }
     try {
       await rename(next, this.options.place.recordFile);
     } catch (error) {
@@ -2100,6 +2116,17 @@ export class Installer {
     if (!(await this.checkedProgram(pins.version))) return null;
     const written = await this.writtenService(port);
     if (written !== "absent" && written !== "ours") return null;
+    // The checkpoint is proved: from here every command, this check of the service manager
+    // included, is held in its record before it starts (`exec`), and isn't started if it can't
+    // be. Not while a removal is under way: an earlier build's receipt names the record by its
+    // file, which a write replaces.
+    if ((await presence(this.removalPaths.root)) === "absent")
+      this.written ??= {
+        id: proof.id,
+        stage: "onboarded",
+        port,
+        profile: { dir, owner: owner.stat },
+      };
     if (written === "absent" && !(await this.serviceAbsent())) return null;
     return {
       id: proof.id,
@@ -2486,8 +2513,9 @@ export class Installer {
       );
       // A status read whose group outlived it: no later read may finish setup while it runs.
       if (status.lingering) return kept("not-answering", { cleanup: "running" }, 3);
-      // One that wasn't started, its hold unwritten: no later one starts either.
-      if (this.holdLost) return kept("write", {}, 3);
+      // One that wasn't started, its hold unwritten, or whose mark couldn't be written: it never
+      // counts, and no later one starts.
+      if (this.holdLost || this.markLost) return kept("write", {}, 3);
       if (ok(status) && now() <= until && readAnswering(status.stdout, port, pins.version)) break;
       if (now() >= until || this.closing) return kept("not-answering", {}, 3);
       await sleep(Math.min(STATUS_EVERY_MS, Math.max(0, until - now())));
