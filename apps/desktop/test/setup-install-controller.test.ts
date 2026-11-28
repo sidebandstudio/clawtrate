@@ -333,6 +333,7 @@ describe("F-502 F-505: the steps, then the look of the gateway just set up", () 
       expect.anything(),
       expect.anything(),
       expect.objectContaining({ profile: "clawtrate", port: PORT }),
+      expect.any(Function),
     );
     expect(fake.asked).toEqual([]);
   });
