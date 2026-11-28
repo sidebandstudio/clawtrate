@@ -897,20 +897,22 @@ export async function backInFront(
   }
   const second = await missed("back-in-front-again");
   if (!second) {
+    // The process is read before the crash reports, as in `findings`, so a report written during
+    // that read is found. The process may have ended after it was asked about: one more launch
+    // then started it again, and Home shows as it would after any cold start.
+    const compared = continuity(leftAs, appProcess(run));
     const state = crashState(reports, since);
     await annotate(
       `Home showed after the app was launched once more, and ${state.said}.`,
       "notice",
     );
-    if (state.crash)
-      throw fail(first, found, `After one more launch Home showed, but ${state.said}.`);
-    // The process may have ended after it was asked about, its crash report not written yet. One
-    // more launch then started it again, and Home shows as it would after any cold start.
-    const compared = continuity(leftAs, appProcess(run));
+    // A new process is said first, with its crash since the app left if it has one.
     if (compared && "ended" in compared) {
       const ended = `iOS had ended the app while it was away. ${compared.ended} ${endedWhy(state)}`;
       throw fail(first, found, `After one more launch Home showed, but ${ended}`);
     }
+    if (state.crash)
+      throw fail(first, found, `After one more launch Home showed, but ${state.said}.`);
     if (compared) {
       const unknown = `whether iOS ended the app while it was away isn't known: ${compared.unknown}`;
       await annotate(`Home showed after one more launch, but ${unknown}.`, "notice");

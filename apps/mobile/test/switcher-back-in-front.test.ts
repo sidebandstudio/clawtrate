@@ -7,7 +7,6 @@
 
 import {
   chmodSync,
-  existsSync,
   mkdtempSync,
   rmSync,
   symlinkSync,
@@ -457,11 +456,11 @@ describe("backInFront", () => {
     expect(home.names).toEqual(["back-in-front"]);
   });
 
-  it("fails as a relaunch when Home shows after one more launch but the process is new, its crash report written only after the search", async () => {
+  it("fails as a relaunch, with the crash, when Home shows after one more launch but the process is new and its report was written while the process list was read", async () => {
     const home = maestro(false, true);
     const dir = reports();
     // Asked about as PID 4242, it then ended, and one more launch started PID 5151, which shows
-    // Home. Its crash report is written as the process list is read, after the search.
+    // Home. Its crash report is written as the process list is read, before the search.
     const device = simctl(processes(4242), answer(`${BUNDLE}: 5151\n`), processes(5151));
     const run = (args: string[], limitMs: number) => {
       if (device.runs.length === 2) writeFileSync(join(dir, "Clawtrate-late.ips"), report());
@@ -472,15 +471,28 @@ describe("backInFront", () => {
       [
         MISSED,
         `When Home didn't show, ${RUNNING}, and ${NO_CRASH}.`,
-        `After one more launch Home showed, but iOS had ended the app while it was away. ${NEW_PID} ${FOR_MEMORY}`,
+        `After one more launch Home showed, but iOS had ended the app while it was away. ${NEW_PID} It crashed since it left: ${CRASH_WORDS}.`,
       ].join("\n"),
     );
     expect(device.runs.map((args) => args[0])).toEqual(["spawn", "launch", "spawn"]);
-    expect(existsSync(join(dir, "Clawtrate-late.ips"))).toBe(true);
     expect(notices).toEqual([
       `notice: Home didn't show after the app was brought back: ${RUNNING}, and ${NO_CRASH}.`,
-      SHOWED,
+      `notice: Home showed after the app was launched once more, and ${CRASHED}.`,
     ]);
+  });
+
+  it("fails as a relaunch, most likely for memory, when Home shows after one more launch, the process is new and no crash report is found", async () => {
+    const home = maestro(false, true);
+    const device = simctl(processes(4242), answer(`${BUNDLE}: 5151\n`), processes(5151));
+    const { done, notices } = check(home, device, reports());
+    expect(await failure(done)).toBe(
+      [
+        MISSED,
+        `When Home didn't show, ${RUNNING}, and ${NO_CRASH}.`,
+        `After one more launch Home showed, but iOS had ended the app while it was away. ${NEW_PID} ${FOR_MEMORY}`,
+      ].join("\n"),
+    );
+    expect(notices.at(-1)).toBe(SHOWED);
   });
 
   it("passes when Home shows after one more launch though its process when it left is unknown, and says so", async () => {
