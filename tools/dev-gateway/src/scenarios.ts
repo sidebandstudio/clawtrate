@@ -352,9 +352,15 @@ export const KEPT_ROUTINE = { name: "Morning reminder", message: "Remind me to s
 /** The line `#change-instructions` adds to the bot's AGENTS.md. */
 export const INSTRUCTION_LINE = "Always answer in one short paragraph.";
 
-/** The path `#edit-path` names. */
-const editPath = (ctx: PlanContext) =>
-  ctx.prompt?.match(/#edit-path[ \t]+([^\r\n]+)/)?.[1]?.trim() || null;
+/**
+ * The path `#edit-path` names: the rest of its line, spaces kept, up to the next
+ * directive, where selectScenarios finds one (a known name after a space).
+ */
+const editPath = (ctx: PlanContext) => {
+  const rest = ctx.prompt?.match(/#edit-path[ \t]+([^\r\n]+)/)?.[1] ?? "";
+  const next = [...rest.matchAll(/(?:^|\s)#([a-z][a-z-]*)/g)].find((m) => BY_NAME.has(m[1]!));
+  return (next ? rest.slice(0, next.index) : rest).trim() || null;
+};
 
 /** What `#hand-off-snake` starts under the partner. */
 export const HAND_OFF_SNAKE = {
@@ -1103,7 +1109,7 @@ export const SCENARIOS: Scenario[] = [
   {
     name: "edit-path",
     phrase: "add that to the file at this path",
-    summary: `Adds "${INSTRUCTION_LINE}" after the first line of the file the directive names (\`#edit-path <path>\`): a read, then an edit, both by that path.`,
+    summary: `Adds "${INSTRUCTION_LINE}" after the first line of the file the directive names (\`#edit-path <path>\`): a read, then an edit, both by that path. The path is the rest of the line, spaces kept, up to the next directive.`,
     steps: () => [
       {
         kind: "tool-from",

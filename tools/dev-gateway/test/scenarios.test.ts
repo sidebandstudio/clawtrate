@@ -105,6 +105,23 @@ describe("scenario selection", () => {
     ]);
   });
 
+  it("ends the path #edit-path names before the next directive on its line", () => {
+    const readOf = (prompt: string) =>
+      resolveRound(scenarioRounds(selectScenarios(prompt))[0]!, { ...ctx(), prompt }, "x");
+    const prompt = "#edit-path notes and plans/AGENTS.md #search";
+    expect(selectScenarios(prompt).map((s) => s.scenario.name)).toEqual(["edit-path", "search"]);
+    expect(readOf(prompt)).toMatchObject([
+      { kind: "tool", name: "read", arguments: { path: "notes and plans/AGENTS.md" } },
+    ]);
+    // A "#" that isn't a directive stays part of the path.
+    expect(readOf("#edit-path plans #draft/AGENTS.md")).toMatchObject([
+      { kind: "tool", name: "read", arguments: { path: "plans #draft/AGENTS.md" } },
+    ]);
+    expect(readOf("#edit-path #search")).toMatchObject([
+      { kind: "text", text: "I need a file path." },
+    ]);
+  });
+
   it("gives tool calls ids that differ between rounds and sessions", () => {
     const [round] = scenarioRounds(selectScenarios("#steps"));
     const id = (seed: string) =>

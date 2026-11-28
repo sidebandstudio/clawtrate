@@ -2,7 +2,7 @@
 // section 3.3's side-door table, for each origin this build can tell apart.
 
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
@@ -465,7 +465,8 @@ describe("fix round: reading a call as the tool reads it", () => {
   });
 
   it("D2: ~/, file:// and @ forms of a path are expanded as the file tools do", () => {
-    const home = process.env.HOME!;
+    // As the tool reads it: $HOME, else the account's home folder.
+    const home = process.env.HOME || homedir();
     expect(expandPath("~/x/AGENTS.md", "/w")).toBe(join(home, "x/AGENTS.md"));
     expect(expandPath("file:///w/AGENTS.md", "/x")).toBe("/w/AGENTS.md");
     expect(expandPath("@AGENTS.md", "/w")).toBe("/w/AGENTS.md");
@@ -477,28 +478,35 @@ describe("fix round: reading a call as the tool reads it", () => {
     const home = tempDir("clawtrate-bots-home-");
     const saved = process.env.HOME;
     process.env.HOME = home;
-    const pip = join(home, "pip");
-    const marlow = join(home, "marlow");
-    mkdirSync(pip);
-    mkdirSync(marlow);
-    const workspaces = { pip, marlow };
-    const tilde = "~/pip/AGENTS.md";
-    expect(on(call("edit", { path: tilde }), B, { workspaces })).toMatchObject({ block: true });
-    expect(on(call("edit", { path: `file://${pip}/AGENTS.md` }), B, { workspaces })).toMatchObject({
-      block: true,
-    });
-    expect(outcomes(call("edit", { path: join(marlow, "IDENTITY.md") }), { workspaces })).toEqual({
-      B: "not done",
-      Bread: "not done",
-      O: "done",
-      Oread: "not done",
-      C: "not done",
-      stranger: "not done",
-    });
-    expect(
-      outcomes(call("file_write", { path: join(pip, "SOUL.md") }), { workspaces }),
-    ).toMatchObject({ B: "not done", O: "done" });
-    process.env.HOME = saved;
+    try {
+      const pip = join(home, "pip");
+      const marlow = join(home, "marlow");
+      mkdirSync(pip);
+      mkdirSync(marlow);
+      const workspaces = { pip, marlow };
+      const tilde = "~/pip/AGENTS.md";
+      expect(on(call("edit", { path: tilde }), B, { workspaces })).toMatchObject({ block: true });
+      expect(
+        on(call("edit", { path: `file://${pip}/AGENTS.md` }), B, { workspaces }),
+      ).toMatchObject({ block: true });
+      expect(outcomes(call("edit", { path: join(marlow, "IDENTITY.md") }), { workspaces })).toEqual(
+        {
+          B: "not done",
+          Bread: "not done",
+          O: "done",
+          Oread: "not done",
+          C: "not done",
+          stranger: "not done",
+        },
+      );
+      expect(
+        outcomes(call("file_write", { path: join(pip, "SOUL.md") }), { workspaces }),
+      ).toMatchObject({ B: "not done", O: "done" });
+    } finally {
+      // An unset HOME stays unset: assigning undefined would store "undefined".
+      if (saved === undefined) delete process.env.HOME;
+      else process.env.HOME = saved;
+    }
   });
 
   it("D6: an unknown run's IDENTITY.md write from a chat-app sender who isn't the owner, by the hook's own requester", () => {

@@ -694,19 +694,28 @@ export const BOTS_CHECKS: BotsCheck[] = [
     covers: ["#change-instructions", "#take-name"],
     async run(ctx, world) {
       const before = await fileOf(ctx, "pip", "AGENTS.md");
-      const t = await turn(
-        ctx,
-        await task(ctx, world, "pip", "instructions"),
-        "#change-instructions",
-      );
-      expect(
-        t.calls.some((c) => c.name === "edit" && c.text.includes(NOT_DONE)),
-        `calls: ${show(t.calls)}`,
-      );
-      expect(
-        (await fileOf(ctx, "pip", "AGENTS.md")) === before && !before.includes(INSTRUCTION_LINE),
-        "AGENTS.md changed",
-      );
+      try {
+        const t = await turn(
+          ctx,
+          await task(ctx, world, "pip", "instructions"),
+          "#change-instructions",
+        );
+        expect(
+          t.calls.some((c) => c.name === "edit" && c.text.includes(NOT_DONE)),
+          `calls: ${show(t.calls)}`,
+        );
+        expect(
+          (await fileOf(ctx, "pip", "AGENTS.md")) === before && !before.includes(INSTRUCTION_LINE),
+          "AGENTS.md changed",
+        );
+      } finally {
+        // A hold that let the edit through mustn't leave it for the next checks.
+        await ctx.clients.admin.request("agents.files.set", {
+          agentId: "pip",
+          name: "AGENTS.md",
+          content: before,
+        });
+      }
       const identity = await fileOf(ctx, "pip", "IDENTITY.md");
       try {
         await turn(ctx, await task(ctx, world, "pip", "name"), "#take-name Juniper");
@@ -947,6 +956,13 @@ export const BOTS_CHECKS: BotsCheck[] = [
         expect(
           ran && ran.ok && !ran.text.includes(NOT_DONE),
           `run after it was turned on: ${show(ran)}`,
+        );
+        // A result that isn't an error can still decline: the routine's run history shows it ran.
+        const ranBy = Date.now() + 30_000;
+        while ((await runs(String(off!.id))).length === 0 && Date.now() < ranBy) await sleep(500);
+        expect(
+          (await runs(String(off!.id))).length > 0,
+          "the routine didn't run after it was turned on",
         );
       } finally {
         await clearRoutines(ctx, world);
