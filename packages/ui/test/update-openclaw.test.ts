@@ -25,6 +25,7 @@ import {
 } from "../src/bots/UpdateOpenClaw.tsx";
 import { nextStep, updateLinkLine, updatingHere } from "../src/bots/update-words.ts";
 import { presenceWords } from "../src/Rail.tsx";
+import { connectionAway } from "../src/restarting.ts";
 import { stripFor } from "../src/StatusStrip.tsx";
 
 const info: HostInfo = { kind: "desktop", version: "test", devGateway: null };
@@ -412,7 +413,7 @@ describe("F-591: while OpenClaw updates, the strip and the footer say so", () =>
       ...(patch ? { openclawUpdating: updating(patch) } : {}),
     }) as ClawtrateState;
   const strip = (s: ClawtrateState) => stripFor(s, "dropped", null);
-  const footer = (s: ClawtrateState) => presenceWords(s.connection, false, updatingHere(s));
+  const footer = (s: ClawtrateState) => presenceWords(s.connection, false, connectionAway(s));
 
   it("F-591: a run this device follows, running on the gateway on screen: the version and saved messages, no countdown and no Retry", () => {
     const s = state({ run: run({ phase: "restarting" }) });

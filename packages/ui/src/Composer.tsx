@@ -183,7 +183,7 @@ export function Composer({
   taskKey,
   transcript,
   connected,
-  restarting = false,
+  away = null,
   notices,
   needsYou,
   onReview,
@@ -200,8 +200,8 @@ export function Composer({
   taskKey: string;
   transcript: Transcript | undefined;
   connected: boolean;
-  /** The gateway is restarting (`restarting.ts`): offline, the placeholder says so. */
-  restarting?: boolean;
+  /** The gateway updating or restarting, as a sentence starts (`connectionAway`): the placeholder says so. */
+  away?: string | null;
   notices: Notice[];
   needsYou: NeedsYou;
   onReview: () => void;
@@ -274,7 +274,7 @@ export function Composer({
     bot: bot.name,
     connected,
     chosen: chosen && chosen.run === runId ? chosen.mode : null,
-    restarting,
+    away,
   });
 
   // Checked as drawn, against the gateway's current policy: a reconnect that changed it

@@ -52,7 +52,7 @@ import { CommandLine, failureTitle } from "./ConnectScreen.tsx";
 import { gatewayTitle } from "./format.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { useForget } from "./forget.ts";
-import { RESTARTING_WORDS, restartingNow } from "./restarting.ts";
+import { connectionAway, type Away } from "./restarting.ts";
 import { thisComputer, ThisComputerStage } from "./this-computer.ts";
 import { DeviceRequestsList } from "./DeviceApproval.tsx";
 import { BackIcon, ChevronIcon, CloseIcon, ExternalIcon } from "./icons.tsx";
@@ -72,9 +72,15 @@ function useNarrow(): boolean {
   return useSyncExternalStore(onNarrowChange, isNarrow, () => false);
 }
 
-/** The connection's state, as the Gateway pane names it. */
-export function gatewayState(connection: ConnectionState): string {
-  if (restartingNow(connection)) return RESTARTING_WORDS;
+/**
+ * The connection's state, as the Gateway pane names it: while the gateway updates or restarts
+ * (`connectionAway`), in the words every place uses.
+ */
+export function gatewayState(
+  connection: ConnectionState,
+  away: Away | null = connectionAway({ connection }),
+): string {
+  if (away) return away.words;
   switch (connection.status) {
     case "connected":
       // Re-pairing: the gateway holds this device's new authorization until its owner decides.
@@ -96,11 +102,11 @@ export function gatewayState(connection: ConnectionState): string {
   }
 }
 
-/** The dot beside the gateway's state in words (`gatewayState`). */
-export function gatewayDot(state: string): string {
+/** The dot beside the gateway's state in words (`gatewayState`); coming back while it is away. */
+export function gatewayDot(state: string, away: Away | null = null): string {
   return state === "Connected"
     ? "connected"
-    : state === "Connecting" || state === "Pairing pending" || state === RESTARTING_WORDS
+    : away || state === "Connecting" || state === "Pairing pending"
       ? "connecting"
       : state === "Offline"
         ? "error"
@@ -120,9 +126,13 @@ export function thisComputerWayOn(connection: ConnectionState, info: HostInfo): 
   );
 }
 
-/** The pane's error line: pairing rejected or expired, unreachable, protocol incompatible. */
+/**
+ * The pane's error line: pairing rejected or expired, unreachable, protocol incompatible. While
+ * the gateway updates or restarts (`connectionAway`), not reaching it is what that is: no line.
+ */
 export function gatewayProblem(
   connection: ConnectionState,
+  away: Away | null = connectionAway({ connection }),
 ): { title: string; message: string } | null {
   const error = connection.error;
   if (!error) return null;
@@ -140,6 +150,7 @@ export function gatewayProblem(
       title: "Not connected",
       message: [error.message, error.hint].filter(Boolean).join(" "),
     };
+  if (away) return null;
   return {
     title: "Can't reach the gateway",
     message: [error.message, error.hint].filter(Boolean).join(" "),
@@ -895,8 +906,10 @@ export function Settings({
   const stageThisComputer = useContext(ThisComputerStage);
   const updateLine = useUpdateLinkLine();
   const gatewayUrl = connection.gatewayUrl;
-  const state = gatewayState(connection);
-  const problem = gatewayProblem(connection);
+  const { openclawUpdating } = useClawtrateState();
+  const away = connectionAway({ connection, ...(openclawUpdating ? { openclawUpdating } : {}) });
+  const state = gatewayState(connection, away);
+  const problem = gatewayProblem(connection, away);
   const canReconnect = state === "Offline" || state === "Disconnected";
   const canDisconnect =
     connection.status === "connected" ||
@@ -992,7 +1005,7 @@ export function Settings({
     )?.focus();
   });
 
-  const dot = gatewayDot(state);
+  const dot = gatewayDot(state, away);
 
   const toNav = (
     <button

@@ -34,6 +34,7 @@ import { gatewayLabel, gatewayTitle } from "./format.ts";
 import { BackIcon, CheckIcon, CopyIcon } from "./icons.tsx";
 import { SetupFlow, type SetupView } from "./setup/Setup.tsx";
 import { thisComputer, type StageThisComputer } from "./this-computer.ts";
+import { connectionAway } from "./restarting.ts";
 
 export const PRODUCT_NAME = "Clawtrate";
 export const SLOGAN = "Your OpenClaw agents, orchestrated.";
@@ -112,11 +113,15 @@ function SetupSteps({
   const address = gatewayLabel(connection.gatewayUrl);
   const gateway = connection.gatewayName ? `${connection.gatewayName} (${address})` : address;
   const pairing = connection.status === "pairing";
-  const reached = pairing || loadingBots;
+  // A restart said where the connection is said, in the same words (`connectionAway`).
+  const away = connectionAway({ connection });
+  const reached = !away && (pairing || loadingBots);
   const steps: Array<{ state: StepState; label: ReactNode; waiting?: boolean }> = [
-    reached
-      ? { state: "done", label: `Connected to ${gateway}` }
-      : { state: "current", label: `Connecting to ${gateway}` },
+    away
+      ? { state: "current", label: away.words }
+      : reached
+        ? { state: "done", label: `Connected to ${gateway}` }
+        : { state: "current", label: `Connecting to ${gateway}` },
     loadingBots || (connection.paired && !pairing)
       ? { state: "done", label: "This device is paired" }
       : pairing
@@ -472,7 +477,8 @@ function SetupPanel({
   const send = useCommand();
   const { forget, failure } = useForget();
   const gatewayUrl = connection.gatewayUrl;
-  const error = connection.error;
+  // While the gateway restarts, not reaching it is what that is (`connectionAway`): no alert.
+  const error = connectionAway({ connection }) ? null : connection.error;
   return (
     <section className="panel" aria-labelledby="setup-title">
       <h2 id="setup-title" className="visually-hidden">
@@ -696,7 +702,9 @@ export function ConnectScreen({
   const pairing = connection.status === "pairing" && connection.pairing;
   const host = `${info.kind === "web" ? "Web preview" : "Desktop"} ${info.version}`;
   const loadingBots = connection.status === "connected" && discovery.status === "loading";
-  const settingUp = loadingBots || connection.status === "connecting";
+  // A gateway restarting during the first connect keeps its steps on screen, saying so.
+  const settingUp =
+    loadingBots || connection.status === "connecting" || connectionAway({ connection }) !== null;
   // The first question, when the host offers setup and no gateway is saved (docs/design/setup.md §3).
   // A setup the host has under way (another window, or a reload) opens where it stands; a look the
   // host started by itself (local connect, at start) opens on the first screen, which offers a
