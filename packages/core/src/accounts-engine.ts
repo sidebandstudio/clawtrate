@@ -204,6 +204,22 @@ class WriteRetired extends Error {
 /** The new conversation's catalogue answered, and offers no model for the chosen account. */
 class AccountModelRefused extends Error {}
 
+/**
+ * A catalogue answer that can say no: it has rows, its refresh didn't fail, and it isn't still
+ * finding the provider's models. One that is only incomplete leaves the account to be checked again.
+ */
+function catalogueComplete(answer: unknown, provider: string): boolean {
+  const reply = asRecord(answer);
+  const rows = reply?.models;
+  const pending = reply?.pendingProviders;
+  return (
+    Array.isArray(rows) &&
+    rows.length > 0 &&
+    reply?.refreshFailed !== true &&
+    !(Array.isArray(pending) && pending.includes(provider))
+  );
+}
+
 /** A creation's steps after the bot is made, in the order they are written: one string, not a collection kept. */
 const STEP_ORDER = "identity preference fallbacks listed task account-model";
 
@@ -3040,7 +3056,10 @@ export class AccountsEngine {
       await ctx.request("sessions.patch", { key, model: formatModelRef(ref) });
       const answer = await ctx.request("models.list", { sessionKey: key, provider: ref.provider });
       const selected = modelForAccount(answer, ref);
-      if (!selected) throw new AccountModelRefused("Choose another account or check again.");
+      if (!selected)
+        throw catalogueComplete(answer, ref.provider)
+          ? new AccountModelRefused("Choose another account or check again.")
+          : new Error("The gateway's catalogue wasn't complete yet: check again.");
       if (selected.id !== ref.model) {
         const next = { ...ref, model: selected.id };
         const nextEffort = selected.defaultLevel ?? null;

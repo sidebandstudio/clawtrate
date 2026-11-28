@@ -1354,6 +1354,39 @@ describe("a bot left half-made", () => {
     client.stop();
   });
 
+  it.each(["pending", "refresh-failed", "no-rows"])(
+    "F-504: without the probe, a catalogue answer that isn't complete is no refusal (%s)",
+    async (why) => {
+      const { client, fake, accounts } = await accountsClient();
+      const list = fake.gateway.handlers["models.list"]!;
+      let complete = false;
+      fake.gateway.handlers["sessions.patch"] = () => ({ ok: true });
+      fake.gateway.handlers["models.list"] = (params) => {
+        if (!(params as { sessionKey?: string }).sessionKey) return list(params);
+        const selection = { kind: "shared", authProfileId: "acme:work" };
+        if (complete)
+          return {
+            accountSelection: selection,
+            models: [{ id: "dev-1", provider: "acme", available: true }],
+          };
+        // The account is projected, but the catalogue hasn't found its model yet.
+        return {
+          accountSelection: selection,
+          models: why === "no-rows" ? [] : [{ id: "other-1", provider: "globex", available: true }],
+          ...(why === "pending" ? { pendingProviders: ["acme"] } : {}),
+          ...(why === "refresh-failed" ? { refreshFailed: true } : {}),
+        };
+      };
+      const made = await client.createBot({ ...input, verifyAccountModel: true });
+      expect(made.missing).toEqual(["account-model"]);
+      expect(accounts().creation?.accountChecked).toBeUndefined();
+      complete = true;
+      expect(await client.finishBot("viral")).toEqual({ botId: "viral", missing: [] });
+      expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+      client.stop();
+    },
+  );
+
   it.each([true, false])(
     "F-504: without the probe, setup checks the task catalogue and won't repeat an unusable account (%s)",
     async (projected) => {
@@ -2024,6 +2057,13 @@ describe("how an account was made", () => {
 });
 
 describe("sign-ins, through the gateway's own methods", () => {
+  it("F-504: a sign-in carries the id the screen that started it sent, so that screen knows it", async () => {
+    const { client, accounts } = await accountsClient({ setupTokenSignIn: false });
+    await client.startSignIn(CHOICES.browser, null, "clawtrate-made-up-screen-2");
+    expect(accounts().signIn?.request).toBe("clawtrate-made-up-screen-2");
+    client.stop();
+  });
+
   it("keeps a reused viewer ID from attaching a failed sign-in's readback to its replacement", async () => {
     const fake = new AccountsGateway();
     fake.nextEnding = { outcome: "refuse" };
@@ -2820,6 +2860,16 @@ describe("a typed API key leaves no trace", () => {
     await client.refreshAccounts();
     return { client, storage, logs, fake };
   }
+
+  it("F-504: a key's sign-in carries the id the screen sent, and one without an id carries none", async () => {
+    const { client } = await keyClient();
+    await client.saveApiKey("acme", KEY, null, undefined, "clawtrate-made-up-screen-1");
+    expect(client.state.accounts.signIn?.request).toBe("clawtrate-made-up-screen-1");
+    await client.dismissSignIn();
+    await client.saveApiKey("acme", KEY, null);
+    expect(client.state.accounts.signIn).not.toHaveProperty("request");
+    client.stop();
+  });
 
   it("through the provider's key sign-in: saved, sent once, and absent afterwards", async () => {
     const { client, storage, logs, fake } = await keyClient();
