@@ -1019,7 +1019,7 @@ describe("outbox reconciliation (F-075, F-107)", () => {
     expect(once.outbox).toEqual([]);
   });
 
-  it("settles a message bound to a session only from history of that session (F-278)", () => {
+  it("settles a message bound to a session by its key from any history, and by its sequence number only from history of that session (F-278)", () => {
     const activity: TaskActivity = {
       ...emptyActivity,
       outbox: [
@@ -1027,16 +1027,26 @@ describe("outbox reconciliation (F-075, F-107)", () => {
         message("m2", { status: "unconfirmed", text: "Second", messageSeq: 8, sessionId: "s-A" }),
       ],
     };
-    // Another session's rows, by key or by sequence number, and a read that names none, are no
-    // evidence of it.
-    expect(reconcileOutbox(activity, rows, "s-B")).toBe(activity);
-    expect(reconcileOutbox(activity, rows, null)).toBe(activity);
-    expect(reconcileOutbox(activity, rows)).toBe(activity);
+    const left = (sessionId?: string | null) =>
+      reconcileOutbox(activity, rows, sessionId).outbox.map((each) => each.id);
+    // A key names one message, whichever session the gateway wrote it in: m1 is settled by any
+    // read. Another session's row at m2's sequence number, or a read that names none, is no
+    // evidence of m2.
+    expect(left("s-B")).toEqual(["m2"]);
+    expect(left(null)).toEqual(["m2"]);
+    expect(left()).toEqual(["m2"]);
     // Its own session's rows settle it as any message: by key, then by sequence number.
-    expect(reconcileOutbox(activity, rows, "s-A").outbox).toEqual([]);
+    expect(left("s-A")).toEqual([]);
+    // Not by a row at its sequence number whose key names another message, in its own session too.
+    const foreign = rows.map((row) =>
+      row.__openclaw.id === "u2"
+        ? { ...row, __openclaw: { ...row.__openclaw, idempotencyKey: "m9" } }
+        : row,
+    );
+    expect(reconcileOutbox(activity, foreign, "s-A").outbox.map((each) => each.id)).toEqual(["m2"]);
   });
 
-  it("settles a message written in a session past the id cap from no history (F-278)", () => {
+  it("settles a message written in a session past the id cap by its key alone (F-278)", () => {
     const activity: TaskActivity = {
       ...emptyActivity,
       outbox: [
@@ -1044,9 +1054,12 @@ describe("outbox reconciliation (F-075, F-107)", () => {
         message("m2", { status: "unconfirmed", text: "Second", messageSeq: 8, sessionId: "" }),
       ],
     };
-    // Kept as no id: neither a named session, nor none, nor an empty one stands in for it.
+    // Kept as no id: its key settles it from any history, and its sequence number from none, as
+    // neither a named session, nor none, nor an empty one stands in for it.
     for (const sessionId of ["s-A", null, ""]) {
-      expect(reconcileOutbox(activity, rows, sessionId)).toBe(activity);
+      expect(reconcileOutbox(activity, rows, sessionId).outbox.map((each) => each.id)).toEqual([
+        "m2",
+      ]);
     }
   });
 
@@ -1094,6 +1107,108 @@ describe("outbox reconciliation (F-075, F-107)", () => {
       outbox: [message("m1", { status: "sent", sessionId: "s-B" })],
     };
     expect(reconcileOutbox(keyed, rows, "s-B", []).outbox).toEqual([]);
+  });
+
+  it("clears by a row's key only the message whose own id it is, read after read: a send's answer naming another message's id as its run is not that message (F-075, F-278)", () => {
+    // A's send was answered with B's id as its run, and with the sequence number B's row has.
+    const a = message("a", { status: "sent", runId: "b", messageSeq: 1, sessionId: "s-A" });
+    const b = message("b", { status: "sent", sessionId: "s-A" });
+    const rowOfB = {
+      role: "user",
+      content: "Clear it.",
+      __openclaw: { id: "u-b", seq: 1, idempotencyKey: "b:user" },
+    };
+    const left = (activity: TaskActivity) => activity.outbox.map((each) => each.id);
+    for (const outbox of [
+      [a, b],
+      [b, a],
+    ]) {
+      const first = reconcileOutbox(
+        startLocalRun({ ...emptyActivity, outbox }, b, 1_000),
+        [rowOfB],
+        "s-A",
+      );
+      expect(left(first)).toEqual(["a"]);
+      expect(only(first, "b")).toMatchObject({ messageId: null, anchorItemId: "u-b:0" });
+      // The same history read again, B gone from the outbox: its row is still B's, never A's.
+      expect(left(reconcileOutbox(first, [rowOfB], "s-A"))).toEqual(["a"]);
+    }
+    // A's own evidence clears it: its own key, or a row with no key at its sequence number. A row
+    // there whose key names another message does not.
+    const alone: TaskActivity = { ...emptyActivity, outbox: [a] };
+    const at = (key?: string) => ({
+      role: "user",
+      content: "Clear it.",
+      __openclaw: { id: "u-a", seq: 1, ...(key ? { idempotencyKey: key } : {}) },
+    });
+    expect(left(reconcileOutbox(alone, [at("a:user")], "s-A"))).toEqual([]);
+    expect(left(reconcileOutbox(alone, [at()], "s-A"))).toEqual([]);
+    expect(left(reconcileOutbox(alone, [at("z:user")], "s-A"))).toEqual(["a"]);
+  });
+
+  it("never clears a message by a run id: not one its send's answer named, nor the run a steer joined (F-075)", () => {
+    const named = {
+      role: "user",
+      content: "Clear it.",
+      __openclaw: { id: "u-r", seq: 1, idempotencyKey: "r-1:user" },
+    };
+    const answered = message("m1", { status: "sent", runId: "r-1" });
+    const steer = message("s1", { status: "sent", mode: "steer", runId: "r-1" });
+    for (const outgoing of [answered, steer]) {
+      expect(reconcileOutbox({ ...emptyActivity, outbox: [outgoing] }, [named]).outbox).toEqual([
+        outgoing,
+      ]);
+    }
+    // Its own key clears it, and its run follows that row.
+    const own = {
+      role: "user",
+      content: "Clear it.",
+      __openclaw: { id: "u-m", seq: 2, idempotencyKey: "m1:user" },
+    };
+    const activity = startLocalRun({ ...emptyActivity, outbox: [answered] }, answered, 1_000);
+    const settled = reconcileOutbox(activity, [named, own]);
+    expect(settled.outbox).toEqual([]);
+    expect(only(settled, "m1")).toMatchObject({ messageId: null, anchorItemId: "u-m:1" });
+  });
+
+  it("anchors a run by its key to the person's row, never to a row the gateway wrote under that key (#686)", () => {
+    const system = {
+      role: "user",
+      content: "The gateway restarted.",
+      provenance: { kind: "internal_system" },
+      __openclaw: { id: "sys-1", seq: 1, idempotencyKey: "m1:user" },
+    };
+    const person = {
+      role: "user",
+      content: "Clear it.",
+      __openclaw: { id: "u-1", seq: 2, idempotencyKey: "m1:user" },
+    };
+    const reply = {
+      role: "assistant",
+      content: [{ type: "text", text: "Done." }],
+      stopReason: "stop",
+      __openclaw: { id: "a-1", seq: 3, runId: "m1" },
+    };
+    const rows = [system, person, reply];
+    expect(runsFromHistory(rows, null, ctx())[0]).toMatchObject({
+      id: "m1",
+      anchorItemId: "u-1:1",
+      anchorKeyed: true,
+    });
+    // The person's row settles the message, and its run stays on that row.
+    const sent = message("m1", { status: "sent" });
+    let activity = startLocalRun({ ...emptyActivity, outbox: [sent] }, sent, 1_000);
+    activity = {
+      ...activity,
+      runs: mergeHistoryRuns(activity.runs, runsFromHistory(rows, null, ctx()), ctx()).runs,
+    };
+    activity = reconcileOutbox(activity, rows);
+    expect(activity.outbox).toEqual([]);
+    expect(only(activity, "m1")).toMatchObject({ messageId: null, anchorItemId: "u-1:1" });
+    // The gateway's row alone settles nothing and anchors the run by its place only.
+    const alone = [system, reply];
+    expect(runsFromHistory(alone, null, ctx())[0]!.anchorKeyed).not.toBe(true);
+    expect(reconcileOutbox({ ...emptyActivity, outbox: [sent] }, alone).outbox).toEqual([sent]);
   });
 
   it("keeps, of the outbox a request is asked with, only ids, sequence numbers and sessions", () => {

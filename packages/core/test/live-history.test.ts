@@ -1107,6 +1107,7 @@ const FIRST = [
  * A task whose history names `sessionId` (none when undefined), and a message sent to it, answered
  * with `messageSeq` 3. The read its answer asks for is held: `answer` answers it with what
  * `history` holds by then, as a read that comes back after a slow network or a reconnect does.
+ * Each answer to a read of the task ends with the row that names that read (`readMark`).
  */
 async function sentIn(sessionId: string | undefined) {
   const gateway = grantingGateway();
@@ -1115,9 +1116,11 @@ async function sentIn(sessionId: string | undefined) {
     messages: FIRST,
   };
   let held: Promise<void> | null = null;
+  let marked = 0;
   gateway.handlers["chat.history"] = async () => {
+    const n = (marked += 1);
     if (held) await held;
-    return { ...history, hasMore: false };
+    return { ...history, messages: [...history.messages, readMark(n)], hasMore: false };
   };
   gateway.handlers["chat.send"] = () => ({ runId: "run-1", status: "started", messageSeq: 3 });
   const opened = await openTask({ gateway });
@@ -1125,9 +1128,10 @@ async function sentIn(sessionId: string | undefined) {
   held = read.promise;
   const reads = () => gateway.calls("chat.history").length;
   const before = reads();
-  const loaded = opened.transcript().loadedAt;
   const id = opened.client.sendMessage(KEY, "Free some space.");
   await until(() => opened.transcript().outbox[0]?.status === "sent" && reads() > before);
+  // The read the send's answer asked for.
+  const asked = marked;
   return {
     ...opened,
     history,
@@ -1136,7 +1140,7 @@ async function sentIn(sessionId: string | undefined) {
     run: () => opened.transcript().runs.find((each) => each.id === "run-1"),
     answer: async () => {
       read.resolve();
-      await until(() => opened.transcript().loadedAt !== loaded);
+      await until(() => appliedRead(opened.transcript()) >= asked);
       await sleep(50);
     },
   };
@@ -1153,7 +1157,7 @@ const REPLACEMENT = [
   { role: "user", content: "Another message.", __openclaw: { id: "b-3", seq: 3 } },
 ];
 
-describe("history settles a sent message only from the session it was written in (F-075, F-278)", () => {
+describe("history settles a sent message by its key from any session, and by its sequence number only from the session it was written in (F-075, F-278)", () => {
   it("a read of another session under the key, with a row at its sequence number, settles nothing: its words stay, unconfirmed", async () => {
     const { client, history, id, message, run, answer, transcript } = await sentIn("s-A");
     expect(message()).toMatchObject({ status: "sent", messageSeq: 3 });
@@ -1168,8 +1172,8 @@ describe("history settles a sent message only from the session it was written in
     client.stop();
   });
 
-  it("a read of another session that holds its key settles nothing either", async () => {
-    const { client, history, id, message, answer } = await sentIn("s-A");
+  it("a read of another session that holds its key settles it: a key names one message, whichever session the gateway wrote it in", async () => {
+    const { client, history, id, message, run, answer, transcript } = await sentIn("s-A");
     history.sessionId = "s-B";
     history.messages = [
       {
@@ -1179,7 +1183,51 @@ describe("history settles a sent message only from the session it was written in
       },
     ];
     await answer();
+    expect(message()).toBeUndefined();
+    expect(run()).toMatchObject({ messageId: null, anchorItemId: "b-1:0" });
+    expect(transcript().sessionId).toBe("s-B");
+    client.stop();
+  });
+
+  it("a read of another session whose row at its sequence number carries another message's key settles nothing", async () => {
+    const { client, history, id, message, run, answer } = await sentIn("s-A");
+    history.sessionId = "s-B";
+    history.messages = [
+      ...REPLACEMENT.slice(0, 2),
+      {
+        role: "user",
+        content: "Free some space.",
+        __openclaw: { id: "b-3", seq: 3, idempotencyKey: "other:user" },
+      },
+    ];
+    await answer();
+    expect(run()).toMatchObject({ messageId: id, anchorItemId: null });
     expect(message()).toMatchObject({ text: "Free some space.", status: "unconfirmed" });
+    client.stop();
+  });
+
+  it("another task's history that holds its key settles nothing: its key is looked for in its own task's history only", async () => {
+    const { client, gateway, id, message, answer } = await sentIn("s-A");
+    const other = "agent:otto:other-task";
+    const ownAnswer = gateway.handlers["chat.history"]!;
+    gateway.handlers["chat.history"] = (params) =>
+      (params as { sessionKey: string }).sessionKey === other
+        ? {
+            sessionId: "s-B",
+            messages: [
+              {
+                role: "user",
+                content: "Free some space.",
+                __openclaw: { id: "o-1", seq: 1, idempotencyKey: `${id}:user` },
+              },
+            ],
+            hasMore: false,
+          }
+        : ownAnswer(params);
+    client.openSession(other);
+    await until(() => client.state.transcripts[other]?.status === "ready");
+    await answer();
+    expect(message()).toMatchObject({ text: "Free some space.", sessionId: "s-A" });
     client.stop();
   });
 
@@ -1211,11 +1259,10 @@ describe("history settles a sent message only from the session it was written in
     client.stop();
   });
 
-  it("written in a session past the id cap, it is bound to no id: a short id equal to its digest settles nothing", async () => {
+  it("written in a session past the id cap, it is bound to no id: its key settles it from any session", async () => {
     const long = `s-${"x".repeat(MAX_ID_CHARS)}`;
-    const { client, history, id, message, answer } = await sentIn(long);
+    const { client, history, id, message, run, answer } = await sentIn(long);
     expect(message()).toMatchObject({ status: "sent", sessionId: "" });
-    // An ordinary session id that reads as the digest, with the message's key and its sequence.
     history.sessionId = capId(long, MAX_ID_CHARS);
     history.messages = [
       ...FIRST,
@@ -1226,6 +1273,23 @@ describe("history settles a sent message only from the session it was written in
       },
     ];
     await answer();
+    expect(message()).toBeUndefined();
+    expect(run()).toMatchObject({ messageId: null, anchorItemId: "a-3:2" });
+    client.stop();
+  });
+
+  it("written in a session past the id cap, it is bound to no id: a short id equal to its digest, with a row at its sequence number, settles nothing", async () => {
+    const long = `s-${"x".repeat(MAX_ID_CHARS)}`;
+    const { client, history, id, message, run, answer } = await sentIn(long);
+    expect(message()).toMatchObject({ status: "sent", sessionId: "" });
+    // An ordinary session id that reads as the digest, with a row of no key at its sequence.
+    history.sessionId = capId(long, MAX_ID_CHARS);
+    history.messages = [
+      ...FIRST,
+      { role: "user", content: "Free some space.", __openclaw: { id: "a-3", seq: 3 } },
+    ];
+    await answer();
+    expect(run()).toMatchObject({ messageId: id, anchorItemId: null });
     expect(message()).toMatchObject({
       text: "Free some space.",
       status: "unconfirmed",
@@ -1259,6 +1323,69 @@ describe("history settles a sent message only from the session it was written in
   });
 });
 
+describe("a message the gateway writes into the session that replaced the one the task showed (F-075, F-278)", () => {
+  it.each([
+    "send",
+    "Resend after a refusal",
+    "send whose answer was lost",
+    "send with a file",
+    "send to a session first named by a short id",
+  ] as const)(
+    "a %s is confirmed by its key, stays confirmed through a reload, and is sent no more",
+    async (scenario) => {
+      const gateway = grantingGateway();
+      let session = scenario.endsWith("short id") ? "abcd1234" : "s-A";
+      const messages: unknown[] = [];
+      let attempts = 0;
+      gateway.handlers["chat.history"] = () => ({ sessionId: session, messages, hasMore: false });
+      gateway.handlers["chat.send"] = (params) => {
+        const { idempotencyKey, message } = params as { idempotencyKey: string; message: string };
+        if ((attempts += 1) === 1 && scenario === "Resend after a refusal")
+          throw new GatewayError({ code: "INVALID_REQUEST", message: "The gateway is busy." });
+        // Another client replaced the session before this one read it again: the row is written there.
+        session = scenario.endsWith("short id") ? "abcd1234-abcd-4abc-abcd-abcd12345678" : "s-B";
+        messages.push({
+          role: "user",
+          content: message,
+          __openclaw: { id: "user-row", seq: 1, idempotencyKey: `${idempotencyKey}:user` },
+        });
+        if (scenario === "send whose answer was lost") return new Promise<never>(() => {});
+        return { status: "started", messageSeq: 1 };
+      };
+      const { client, transcript } = await openTask({ gateway });
+      const file = { type: "file", fileName: "note.txt", mimeType: "text/plain", content: "YQ==" };
+      const id = client.sendMessage(
+        KEY,
+        "Please check the disk.",
+        scenario === "send with a file" ? { attachments: [file] } : {},
+      );
+      if (scenario === "Resend after a refusal") {
+        await until(() => transcript().outbox[0]?.status === "failed");
+        client.retryMessage(KEY, id);
+      }
+      if (scenario === "send whose answer was lost") {
+        await until(() => messages.length === 1);
+        gateway.dropAll();
+      }
+      await until(() => transcript().items.some((item) => item.id === "user-row:0"));
+      await client.historyReadsSettled(KEY);
+      expect(transcript().outbox).toEqual([]);
+      for (let reload = 0; reload < 2; reload += 1) {
+        client.reloadSession(KEY);
+        await client.historyReadsSettled(KEY);
+        expect(transcript().outbox).toEqual([]);
+      }
+      await sleep(50);
+      expect(transcript().sessionId).toBe(session);
+      expect(transcript().items.filter((item) => item.id === "user-row:0")).toHaveLength(1);
+      expect(gateway.calls("chat.send")).toHaveLength(
+        scenario === "Resend after a refusal" ? 2 : 1,
+      );
+      client.stop();
+    },
+  );
+});
+
 /**
  * A task whose history names `s-A`, with a read asked and held before a message is sent to it,
  * answered with `messageSeq` 3. `release` waits for the oldest read to be asked and answers it with
@@ -1270,11 +1397,13 @@ async function sentDuringRead() {
     sessionId: "s-A",
     messages: FIRST,
   };
-  const held: Array<() => void> = [];
+  const held: Array<{ read: number; answer: () => void }> = [];
   let holding = false;
+  let marked = 0;
   gateway.handlers["chat.history"] = async () => {
-    if (holding) await new Promise<void>((resolve) => held.push(resolve));
-    return { ...history, hasMore: false };
+    const read = (marked += 1);
+    if (holding) await new Promise<void>((answer) => held.push({ read, answer }));
+    return { ...history, messages: [...history.messages, readMark(read)], hasMore: false };
   };
   gateway.handlers["chat.send"] = () => ({ runId: "run-1", status: "started", messageSeq: 3 });
   const opened = await openTask({ gateway });
@@ -1292,9 +1421,9 @@ async function sentDuringRead() {
     run: () => opened.transcript().runs.find((each) => each.id === "run-1"),
     release: async () => {
       await until(() => held.length > 0);
-      const loaded = opened.transcript().loadedAt;
-      held.shift()!();
-      await until(() => opened.transcript().loadedAt !== loaded);
+      const { read, answer } = held.shift()!;
+      answer();
+      await until(() => appliedRead(opened.transcript()) >= read);
     },
   };
 }
@@ -1361,11 +1490,13 @@ async function askedAgain() {
     sessionId: "s-A",
     messages: FIRST,
   };
-  const held: Array<{ resolve: () => void; reject: (error: unknown) => void }> = [];
+  const held: Array<{ read: number; resolve: () => void; reject: (error: unknown) => void }> = [];
   let holding = false;
+  let marked = 0;
   gateway.handlers["chat.history"] = async () => {
-    if (holding) await new Promise<void>((resolve, reject) => held.push({ resolve, reject }));
-    return { ...history, hasMore: false };
+    const read = (marked += 1);
+    if (holding) await new Promise<void>((resolve, reject) => held.push({ read, resolve, reject }));
+    return { ...history, messages: [...history.messages, readMark(read)], hasMore: false };
   };
   gateway.handlers["chat.send"] = () => ({ runId: "run-1", status: "started", messageSeq: 3 });
   const opened = await openTask({ gateway });
@@ -1393,9 +1524,9 @@ async function askedAgain() {
       await until(() => held.length === 1 && reads() === asked + 1);
     },
     answer: async () => {
-      const loaded = opened.transcript().loadedAt;
-      held.shift()!.resolve();
-      await until(() => opened.transcript().loadedAt !== loaded);
+      const { read, resolve } = held.shift()!;
+      resolve();
+      await until(() => appliedRead(opened.transcript()) >= read);
     },
   };
 }
@@ -1452,6 +1583,12 @@ const readMark = (n: number) => ({
   __openclaw: { id: `read-${n}` },
 });
 
+/** The read whose answer a transcript shows now, by the row it ends with (`readMark`), or 0. */
+function appliedRead(transcript: { items: Array<{ model: string | null }> }): number {
+  const model = transcript.items.at(-1)?.model;
+  return model?.startsWith("read ") ? Number(model.slice("read ".length)) : 0;
+}
+
 /**
  * A task whose history names `s-A`, and a message sent to it. `first` is the gateway's answer to
  * that send (a refusal when it throws); each later send is answered by the next of `later`, as
@@ -1488,10 +1625,7 @@ async function sentThenReplaced(
   const id = opened.client.sendMessage(KEY, "Free some space.");
   const message = () => opened.transcript().outbox.find((each) => each.id === id);
   /** The read whose answer the transcript shows now, by the row it ends with. */
-  const applied = () => {
-    const model = opened.transcript().items.at(-1)?.model;
-    return model?.startsWith("read ") ? Number(model.slice("read ".length)) : 0;
-  };
+  const applied = () => appliedRead(opened.transcript());
   /** Reads of the task one at a time: a read asked while one is out would wait for it, unasked. */
   const ask = async () => {
     await opened.client.historyReadsSettled(KEY);
@@ -1607,18 +1741,16 @@ describe.each([
       task.client.stop();
     });
 
-    it("not sent again, B's row with its exact key settles nothing: it stays as written for A", async () => {
+    it("not sent again, B's row with its exact key settles it: nothing is left to send again", async () => {
       const task = await sentThenReplaced(REFUSED);
       await until(() => task.message()?.status === "failed");
       task.history.sessionId = "s-B";
       task.history.messages = [...REPLACEMENT, keyedInB(task.id)];
       await task.reread();
+      expect(task.message()).toBeUndefined();
+      // Read again, it stays settled, and nothing was sent after the one the gateway refused.
       await task.reread();
-      expect(task.message()).toMatchObject({
-        text: "Free some space.",
-        status: "failed",
-        sessionId: "s-A",
-      });
+      expect(task.message()).toBeUndefined();
       expect(task.sends()).toBe(1);
       task.client.stop();
     });
@@ -1788,6 +1920,65 @@ describe.each([
     );
   },
 );
+
+describe("a send whose answer names a run, read with history that holds another message's row (F-075, F-278)", () => {
+  it.each([
+    ["the id of a message history confirmed already", true],
+    ["its own id", false],
+  ])(
+    "answered with %s as its run, it stays through identical reads until its own row is read, and is sent once",
+    async (_, foreign) => {
+      let second = "";
+      // B, the task's first message, answered at 3. A's answer names B's id, or its own, as its run,
+      // with the sequence number B's row has.
+      const task = await sentThenReplaced(
+        () => ({ status: "started", messageSeq: 3 }),
+        [() => ({ runId: foreign ? task.id : second, status: "started", messageSeq: 3 })],
+      );
+      const rowOfB = {
+        role: "user",
+        content: "Free some space.",
+        __openclaw: { id: "a-3", seq: 3, idempotencyKey: `${task.id}:user` },
+      };
+      const replyToB = {
+        role: "assistant",
+        content: [{ type: "text", text: "Done." }],
+        stopReason: "stop",
+        __openclaw: { id: "a-4", seq: 4, runId: task.id },
+      };
+      await until(() => task.message()?.status === "sent");
+      task.history.messages = [...FIRST, rowOfB, replyToB];
+      await task.reread();
+      // B is confirmed by its row, and its run is over.
+      expect(task.message()).toBeUndefined();
+      expect(task.transcript().runs.find((run) => run.id === task.id)?.state).toBe("completed");
+      second = task.client.sendMessage(KEY, "Free some more space.");
+      const a = () => task.transcript().outbox.find((each) => each.id === second);
+      await until(() => a()?.status === "sent");
+      expect(a()).toMatchObject({ mode: "new", runId: foreign ? task.id : second, messageSeq: 3 });
+      // The same history, read twice after A's answer: B's row is B's, and A stays.
+      await task.reread();
+      expect(a()).toMatchObject({ text: "Free some more space." });
+      await task.reread();
+      expect(a()).toMatchObject({ text: "Free some more space." });
+      // A's own row clears it.
+      task.history.messages = [
+        ...FIRST,
+        rowOfB,
+        replyToB,
+        {
+          role: "user",
+          content: "Free some more space.",
+          __openclaw: { id: "a-5", seq: 5, idempotencyKey: `${second}:user` },
+        },
+      ];
+      await task.reread();
+      expect(a()).toBeUndefined();
+      expect(task.sends()).toBe(2);
+      task.client.stop();
+    },
+  );
+});
 
 describe.each([
   ["", false],

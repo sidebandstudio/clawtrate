@@ -343,9 +343,14 @@ describe("the client keeps within the totals", () => {
         },
       ];
       gateway.emit("chat", { runId: "run-1", sessionKey: KEY, seq: 1, state: "final" });
-      // The same long id and the message's own key prove no exact session: its words stay.
-      await until(() => transcript().outbox[0]?.status === "unconfirmed");
-      expect(transcript().outbox[0]).toMatchObject({ id, text: "Free some space.", sessionId: "" });
+      // Its own key settles it whatever session history names: its run follows the keyed row, and
+      // the session stays kept as no id.
+      await until(() => transcript().outbox.length === 0);
+      expect(transcript().runs.find((run) => run.id === "run-1")).toMatchObject({
+        messageId: null,
+        anchorItemId: "u1:0",
+      });
+      expect(transcript().sessionId).toBe("");
       expect(JSON.stringify(client.state)).not.toContain(capId(long, MAX_ID_CHARS));
       expectWithinTotals(client.state);
     } finally {

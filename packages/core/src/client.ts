@@ -3985,7 +3985,8 @@ export class ClawtrateClient {
         sizeBytes: decodedBytes(attachment.content),
       })),
       ...(replyToId ? { replyToId } : {}),
-      // Written in the session the task's history last came from: only its history settles it.
+      // Written in the session the task's history last came from: only its history settles it by
+      // sequence number; its own key settles it in any session of the task.
       ...(transcript.sessionId !== undefined ? { sessionId: transcript.sessionId } : {}),
     };
     this.noteFirstSend(key, message);
@@ -4313,9 +4314,10 @@ export class ClawtrateClient {
         runId: mode === "steer" ? active!.id : null,
       });
       // The person's new attempt is written in the session the task's history last came from, as
-      // a new message is (`sendMessage`): only that session's history settles it from now on. A
-      // sequence number the session it was bound to gave it names no row of another session: it
-      // goes with that binding, whether or not this attempt is ever answered.
+      // a new message is (`sendMessage`): from now on only that session's history settles it by
+      // sequence number, while its own key settles it in any. A sequence number the session it was
+      // bound to gave it names no row of another session: it goes with that binding, whether or
+      // not this attempt is ever answered.
       const next = {
         ...changed,
         outbox: changed.outbox.map((each) => {
@@ -11608,7 +11610,8 @@ export class ClawtrateClient {
             (run.state === "stopped" && !run.outcomeKnown)),
       );
       // The session this history came from, as named. One past the id cap can't be kept as named,
-      // and its digest is no proof of the same session: such a read settles no bound message.
+      // and its digest is no proof of the same session: such a read settles a bound message by
+      // its own key alone, never by sequence number.
       const named =
         typeof history?.sessionId === "string" && history.sessionId ? history.sessionId : null;
       const sessionId = named !== null && jsonTextLength(named) <= MAX_ID_CHARS ? named : null;
@@ -11650,7 +11653,7 @@ export class ClawtrateClient {
       };
       // A message written from now on is bound to this session; after a read that names none,
       // to none, as no session is known; after one that names a session past the id cap, to "",
-      // which no read names, so no history settles it.
+      // which no read names: its own key settles it, a sequence number never does.
       if (named === null) delete rebuilt.sessionId;
       else rebuilt.sessionId = sessionId ?? "";
       this.retainTaskRaw(key, rebuilt);

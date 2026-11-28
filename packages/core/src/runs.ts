@@ -750,9 +750,11 @@ export type OutgoingMessage = {
   replyToId?: string;
   /**
    * The gateway's id of the session its task's history came from when it was written
-   * (`TaskActivity.sessionId`), kept through every retry: only history of that session settles it
-   * (`reconcileOutbox`). Empty when that session's id was past the id cap: no history settles it.
-   * Absent when no read had named one; such a message settles as before.
+   * (`TaskActivity.sessionId`), kept through this client's own sends of it, and set anew when the
+   * person sends it again (`retryMessage`). Only history of that session settles it by its
+   * sequence number, while its own key settles it in any session of the task (`reconcileOutbox`).
+   * Empty when that session's id was past the id cap: only its key settles it. Absent when no read
+   * had named one; such a message settles as before.
    */
   sessionId?: string;
   /**
@@ -3263,10 +3265,11 @@ export function runsFromHistory(
     if (!message) return;
     if (message.role === "user") {
       anchor = historyItemId(message, index);
-      // A steer's row is keyed by the steer's own id, never by the run it joined.
+      // A steer's row is keyed by the steer's own id, never by the run it joined. A row the
+      // gateway wrote itself is no person's message, whatever key it carries: it anchors by place.
       const key = rowIdempotencyKey(message);
       const keyed = key?.endsWith(":user") ? key.slice(0, -":user".length) : key;
-      if (keyed && !keyedBy.has(keyed)) keyedBy.set(keyed, anchor);
+      if (keyed && !keyedBy.has(keyed) && !gatewayAuthored(message)) keyedBy.set(keyed, anchor);
       return;
     }
     const provenance = asRecord(message.provenance) ?? asRecord(meta(message).provenance);
@@ -4060,14 +4063,12 @@ function rowIdempotencyKey(message: RawRecord): string | null {
 }
 
 /**
- * Whether a user row's key names this outgoing message. The gateway records
- * a user row under the run it started for the message, with `:user` after it
- * (`${clientRunId}:user` in OpenClaw 2026.10.6's chat-send-handler). For
- * `chat.send` that run id is the send's idempotency key (`clientRunId =
- * p.idempotencyKey`); for `sessions.create` it is the run the answer named,
- * kept as the message's `runId`. A steer's `runId` is the run it joined, which
- * names another message's row, so a steer is matched by its own key only.
- * The bare key is accepted too.
+ * Whether a row key names a message this client kept pictures of, to find that copy
+ * (`readSentPicture`): its own id, bare or with `:user` after it, or, for a message that isn't a
+ * steer, `:user` after the run id its send's answer named. This is a lookup of the client's own
+ * copy only; no row is taken as a message's delivery by it, which only the message's own key or a
+ * keyless row at its sequence number gives (`reconcileOutbox`). A steer's `runId` is the run it
+ * joined, another message's, so a steer is named by its own key only.
  */
 export function namesOutgoing(
   rowKey: string | null,
@@ -4111,14 +4112,19 @@ export function sequenceEvidence(outbox: readonly OutgoingMessage[]): SequenceEv
 /**
  * Match outgoing messages to the user rows history now holds, by identifiers
  * only: the row's idempotency key, or the `messageSeq` `chat.send` returned
- * when the row carries no contradicting key. Text is never evidence: a message
- * no identifier ties to a row stays visible, to be retried or deleted, rather
- * than being retired by a look-alike. Matched messages leave the outbox, and
- * their runs anchor to the row. A message bound to a session (`sessionId`) is
- * settled only by history that names that session (`sessionId` here, null
- * when the read named none or a session past the id cap): a row of another
- * session, whatever its key or sequence number, is no evidence of it, and one
- * bound to a session past the id cap (empty) is settled by none. `asked` is
+ * when the row carries no key. Text is never evidence: a message no identifier
+ * ties to a row stays visible, to be retried or deleted, rather than being
+ * retired by a look-alike. Matched messages leave the outbox, and their runs
+ * anchor to the row. A row's key is the id of the message it was sent as, bare
+ * or with `:user` after it (`chat.send` keys the row by the send's idempotency
+ * key, the message's id), so it is that message in whichever session of the
+ * task the gateway wrote it, and no other: a run id a send's answer named, or
+ * the run a steer joined, is not a message's identity. A message
+ * bound to a session (`sessionId`) is settled by sequence number only from
+ * history that names that session (`sessionId` here, null when the read named
+ * none or a session past the id cap): another session's row at its number is
+ * another message's, and one bound to a session past the id cap (empty) is
+ * settled by its key alone. `asked` is
  * what the outbox held when the read was asked (`sequenceEvidence`): only a
  * sequence number a message already held then, bound to the session it is
  * bound to now, is matched, since the read may have been answered from before
@@ -4151,17 +4157,18 @@ export function reconcileOutbox(
     ) {
       return true;
     }
-    if (
+    // Bound to a session this history doesn't name: its sequence number is no evidence here.
+    const elsewhere =
       outgoing.sessionId !== undefined &&
-      (outgoing.sessionId === "" || outgoing.sessionId !== sessionId)
-    )
-      return true;
-    const byKey = rows.find(
-      (row) => !used.has(row.index) && namesOutgoing(rowIdempotencyKey(row.message), outgoing),
-    );
+      (outgoing.sessionId === "" || outgoing.sessionId !== sessionId);
+    const byKey = rows.find((row) => {
+      const key = rowIdempotencyKey(row.message);
+      return !used.has(row.index) && (key === outgoing.id || key === `${outgoing.id}:user`);
+    });
     const bySeq =
       byKey ??
-      ((outgoing.status === "sent" || outgoing.status === "unconfirmed") &&
+      (!elsewhere &&
+      (outgoing.status === "sent" || outgoing.status === "unconfirmed") &&
       outgoing.messageSeq !== null &&
       asked.some(
         (each) =>
@@ -4169,12 +4176,12 @@ export function reconcileOutbox(
           each.messageSeq === outgoing.messageSeq &&
           each.sessionId === outgoing.sessionId,
       )
-        ? rows.find((row) => {
-            if (used.has(row.index) || num(meta(row.message).seq) !== outgoing.messageSeq)
-              return false;
-            const key = rowIdempotencyKey(row.message);
-            return key === null || namesOutgoing(key, outgoing);
-          })
+        ? rows.find(
+            (row) =>
+              !used.has(row.index) &&
+              num(meta(row.message).seq) === outgoing.messageSeq &&
+              rowIdempotencyKey(row.message) === null,
+          )
         : undefined);
     if (!bySeq) return true;
     used.add(bySeq.index);
