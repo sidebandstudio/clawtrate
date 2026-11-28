@@ -109,6 +109,8 @@ it("F-504: setup resumes only after its interrupted sign-in reads back one share
       keptBy: null,
       readFailed: false,
       locks: [],
+      modelChange: null,
+      model: null,
     },
   } as const;
   const confirmed = { ...signIn, result: { ...signIn.result, added: ["acme:new"], locks: [] } };

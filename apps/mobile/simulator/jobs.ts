@@ -10,33 +10,38 @@
 /** The describe block the checks are in: Vitest matches a pattern against "<block> > <title>". */
 export const SUITE = "the iOS app";
 
-/** Each job's checks, in job order. Minutes are from one run on GitHub's runner. */
+/**
+ * Each job's checks, in job order. Minutes are each check's median, then its fastest and slowest,
+ * over eleven passing runs on GitHub's runner in November 2026. A runner's pace moves all of a
+ * job's checks together, from about a third faster to half again as slow, and any job can get a
+ * slow one, so the lists even out the medians rather than one run's times.
+ */
 export const JOBS: readonly (readonly string[])[] = [
   [
-    "F-001 F-009 F-263:", // 23
-    "F-002 F-003 F-009:", // 23, waits for a pairing request to expire
-    "on iPhone, the app switcher shows the privacy cover", // 3
-    "on iPhone, the app switcher covers Settings", // 5
-    "on iPhone, a dropped connection", // 9
+    "F-001 F-009 F-263:", // 18 (10 to 23)
+    "F-002 F-003 F-009:", // 17 (12 to 22), waits for a pairing request to expire
+    "on iPhone, the app switcher shows the privacy cover", // 2 (1 to 4)
+    "on iPhone, the app switcher covers Settings", // 4 (3 to 6)
+    "F-427:", // 5 (3 to 8)
+    "on iPhone, a dropped connection", // 6 (3 to 14)
   ],
   [
-    "F-015 F-017 F-019 F-562:", // 5
-    "F-427:", // 6
-    "F-063 F-065:", // 24, waits ten minutes after its first message for a stamp
-    "F-020 F-323:", // 18
+    "F-015 F-017 F-019 F-562:", // 7 (6 to 10), with the job's pairing
+    "F-063 F-065:", // 26 (17 to 42), waits ten minutes after its first message for a stamp
+    "F-020 F-323:", // 16 (9 to 20)
   ],
   [
-    "on iPhone at the largest text size", // 10
-    "F-519:", // 17
-    "on iPhone, Settings shows", // 18
-    "on iPhone, a bot whose tasks the gateway failed", // 11
+    "on iPhone at the largest text size", // 12 (7 to 15), with the job's pairing
+    "F-519:", // 13 (8 to 21)
+    "on iPhone, Settings shows", // 17 (9 to 25)
+    "on iPhone, a bot whose tasks the gateway failed", // 6 (5 to 10)
+    "F-557:", // 12 (8 to 15)
   ],
   [
-    "on iPhone, a paired gateway that repeats", // 15
-    "on iPhone, a long bot name", // 23
-    "F-017:",
-    "F-557:", // not run there yet: about 15, from 3 on an M1 Max, four to five times as fast
-    "F-115:", // not run there yet: about 15, as F-557, whose protected address it sets up too
+    "on iPhone, a paired gateway that repeats", // 12 (8 to 16)
+    "on iPhone, a long bot name", // 16 (11 to 24)
+    "F-017:", // 13 (10 to 21)
+    "F-115:", // 13 (8 to 16)
   ],
 ];
 
