@@ -14,8 +14,9 @@ const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") a
 };
 
 type Step = { uses?: string; run?: string };
-const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8")) as {
-  on: { pull_request: { paths: string[] }; schedule?: unknown[] };
+const TEXT = readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8");
+const workflow = yaml.load(TEXT) as {
+  on: { pull_request: { paths: string[] }; schedule?: { cron: string }[] };
   jobs: { simulator: { steps: Step[] } };
 };
 const PATHS = workflow.on.pull_request.paths;
@@ -69,10 +70,33 @@ function reachedByChecks(): Set<string> {
 }
 
 describe("the iOS workflow's gate", () => {
-  it("runs on a pull request for its paths, and once a day on main", () => {
+  it("runs on a pull request for its paths, and nightly on main", () => {
     expect(PATHS).toContain(".github/workflows/ios.yml");
     expect(PATHS).toContain("apps/mobile/**");
     expect(workflow.on.schedule?.length).toBeGreaterThan(0);
+  });
+
+  it("tells the newest-version nightly by its cron line, in the places that need it", () => {
+    const newest = "0 6 * * *";
+    expect(workflow.on.schedule!.map((entry) => entry.cron)).toEqual(["0 9 * * *", newest]);
+    const jobs = workflow.jobs as unknown as {
+      resolve: { steps: { env?: Record<string, string> }[] };
+      report: { concurrency: { group: string }; env: Record<string, string> };
+    };
+    // The version resolve picks, and the report's concurrency group and issue.
+    const places = [
+      jobs.resolve.steps[0]!.env!.SPEC!,
+      jobs.report.concurrency.group,
+      jobs.report.env.NEWEST!,
+    ];
+    const uses = [...TEXT.matchAll(/\$\{\{[^}]*\}\}/g)]
+      .map((match) => match[0])
+      .filter((expression) => expression.includes("github.event.schedule"));
+    expect(uses.sort()).toEqual(places.map((place) => place.match(/\$\{\{.*\}\}/)![0]).sort());
+    for (const use of uses)
+      expect(use.match(/github\.event\.schedule[^&|)}]*/g)!.map((part) => part.trim())).toEqual([
+        `github.event.schedule == '${newest}'`,
+      ]);
   });
 
   it("finds what the Simulator job runs", () => {
