@@ -6,10 +6,13 @@
 
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
+  closeSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -508,7 +511,8 @@ export type SimctlRunner = (args: string[], limitMs: number) => SimctlResult;
 
 /**
  * `xcrun simctl`, stopped at `limitMs`. It is killed outright, since a hung run may ignore
- * SIGTERM. A run the limit stopped fails and says so, even when simctl exited 0 with its
+ * SIGTERM. A run the limit stopped, one that couldn't run or whose answer passed the buffer
+ * (`ENOBUFS`), and one a signal ended all fail and say so, even when simctl exited 0 with its
  * answer cut short.
  */
 export const simctlWithin: SimctlRunner = (args, limitMs) => {
@@ -518,8 +522,16 @@ export const simctlWithin: SimctlRunner = (args, limitMs) => {
     timeout: limitMs,
     killSignal: "SIGKILL",
   });
-  if ((result.error as NodeJS.ErrnoException | undefined)?.code !== "ETIMEDOUT") return result;
-  return { status: null, stdout: "", stderr: `stopped after ${limitMs / 1000} s with no answer\n` };
+  const code = (result.error as NodeJS.ErrnoException | undefined)?.code;
+  const ended =
+    code === "ETIMEDOUT"
+      ? `stopped after ${limitMs / 1000} s with no answer`
+      : result.error
+        ? `failed (${code ?? result.error.name})`
+        : result.signal
+          ? `ended by ${result.signal}`
+          : null;
+  return ended ? { status: null, stdout: "", stderr: `${ended}\n` } : result;
 };
 
 /** Block for `ms`, as the synchronous simctl runs around it do. */
@@ -594,7 +606,7 @@ const LAUNCH_LIMIT_MS = 2 * 60_000;
 /**
  * Where this Mac writes crash reports. The Simulator's apps run as this Mac's processes, so
  * their reports are written here too, and each names its device. The system later moves a
- * report it has dealt with to Retired.
+ * report it has dealt with to Retired, keeping its time, so both are searched.
  */
 const CRASH_REPORTS = ["", "Retired"].map((sub) =>
   join(homedir(), "Library/Logs/DiagnosticReports", sub),
@@ -603,64 +615,150 @@ const CRASH_REPORTS = ["", "Retired"].map((sub) =>
 /** A crash report's exception type and the names of its crashed thread's top frames. */
 type CrashSummary = { exception: string; frames: string[] };
 
-/** How many of the crashed thread's frames a summary names. */
+/** How many of the crashed thread's frames a summary names, and how long each name may be. */
 const CRASH_FRAMES = 5;
+const FRAME_NAME_LIMIT = 200;
+/** How much of a report's start is read for its header line, which is under 1 KiB. */
+const HEADER_LIMIT = 4 * 1024;
+/** How much of the app's own report is read past its header. One is a few hundred KiB. */
+const BODY_LIMIT = 1024 * 1024;
+
+/** A JSON object, or null for anything else. */
+const record = (value: unknown) =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+/** An exception type or signal as a summary prints it: a name such as `EXC_CRASH`, or null. */
+const codeName = (value: unknown) =>
+  typeof value === "string" && /^[A-Z_]+$/.test(value) ? value : null;
 
 /**
- * A crash report (`.ips`: a JSON header line, then a JSON body), summarised when it is the
- * app's crash on this device, or null. Only the exception type and the frames' names are
- * taken. A report also holds paths and the machine's details, and CI's log is public.
+ * A frame's name as a summary prints it, or null when none of it may be printed. CI's log is
+ * public: a name with a `/` may be a path and is dropped whole, addresses are taken out, and
+ * what remains is one line of the characters of C++, Objective-C and Swift symbols.
  */
-function crashSummary(text: string, device: string, bundle: string): CrashSummary | null {
-  const split = text.indexOf("\n");
-  let body: {
-    coalitionName?: string;
-    exception?: { type?: string; signal?: string };
-    faultingThread?: number;
-    threads?: Array<{ frames?: Array<{ symbol?: string; imageIndex?: number }> }>;
-    usedImages?: Array<{ name?: string }>;
-  };
-  try {
-    // Bug type 309 is a crash.
-    const header = JSON.parse(text.slice(0, split)) as { bug_type?: string; bundleID?: string };
-    if (header.bug_type !== "309" || header.bundleID !== bundle) return null;
-    body = JSON.parse(text.slice(split + 1)) as typeof body;
-  } catch {
-    return null;
-  }
-  // The Simulator puts each of a device's processes in a coalition named after the device.
-  if (body.coalitionName !== `com.apple.CoreSimulator.SimDevice.${device}`) return null;
-  const { type = "an unknown exception", signal } = body.exception ?? {};
-  const frames = (body.threads?.[body.faultingThread ?? 0]?.frames ?? [])
-    .slice(0, CRASH_FRAMES)
-    .map(
-      (frame) =>
-        frame.symbol ?? body.usedImages?.[frame.imageIndex ?? -1]?.name ?? "an unnamed frame",
-    );
-  return { exception: signal ? `${type} (${signal})` : type, frames };
+function frameName(value: unknown): string | null {
+  if (typeof value !== "string" || value.includes("/")) return null;
+  const kept = value
+    .replace(/0x[0-9a-f]*/gi, "")
+    .replace(/[^\w.$:<>~()[\]+,*&#\s-]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, FRAME_NAME_LIMIT)
+    .trim();
+  return kept || null;
 }
 
-/** The newest crash report of the app on this device written since `since`, summarised, or null. */
-function newestCrash(folders: string[], since: number): CrashSummary | null {
-  const found: Array<{ time: number; summary: CrashSummary }> = [];
+/** The app's crash from a report's body: its exception type and its top frames' names. */
+function crashSummary(body: Record<string, unknown>): CrashSummary {
+  const exception = record(body.exception);
+  const type = codeName(exception?.type) ?? "unknown type";
+  const signal = codeName(exception?.signal);
+  const images = Array.isArray(body.usedImages) ? body.usedImages : [];
+  const threads = Array.isArray(body.threads) ? body.threads : [];
+  const faulting = typeof body.faultingThread === "number" ? body.faultingThread : 0;
+  const frames = record(threads[faulting])?.frames;
+  return {
+    exception: signal ? `${type} (${signal})` : type,
+    frames: (Array.isArray(frames) ? frames : []).slice(0, CRASH_FRAMES).map((each) => {
+      const frame = record(each);
+      const index = frame?.imageIndex;
+      const image = typeof index === "number" ? record(images[index]) : null;
+      return frameName(frame?.symbol) ?? frameName(image?.name) ?? "an unnamed frame";
+    }),
+  };
+}
+
+/** Up to `length` bytes of an open file, from `position`. */
+function readAt(fd: number, position: number, length: number): Buffer {
+  const buffer = Buffer.alloc(length);
+  let size = 0;
+  while (size < length) {
+    const got = readSync(fd, buffer, size, length - size, position + size);
+    if (got === 0) break;
+    size += got;
+  }
+  return buffer.subarray(0, size);
+}
+
+/**
+ * One crash report (`.ips`: a JSON header line, then a JSON body): the app's crash on this
+ * device written since `since`, or null for any other report. Its header is read first, and
+ * only the app's own body is read, up to BODY_LIMIT. A report that may be the app's but can't be
+ * read, or whose fields have the wrong types, is "unreadable". One that is gone by the time it
+ * is read was moved to Retired, and is found there.
+ */
+function crashReport(
+  file: string,
+  since: number,
+): { time: number; summary: CrashSummary } | "unreadable" | null {
+  try {
+    const time = statSync(file).mtimeMs;
+    if (time < since) return null;
+    const fd = openSync(file, "r");
+    try {
+      const start = readAt(fd, 0, HEADER_LIMIT);
+      const end = start.indexOf("\n");
+      if (end < 0) return "unreadable";
+      const header = record(JSON.parse(start.toString("utf8", 0, end)));
+      // Bug type 309 is a crash. One with no bundle id is another process's.
+      if (typeof header?.bug_type !== "string") return "unreadable";
+      if (header.bug_type !== "309" || header.bundleID === undefined) return null;
+      if (typeof header.bundleID !== "string") return "unreadable";
+      if (header.bundleID !== env.bundle) return null;
+      const rest = readAt(fd, end + 1, BODY_LIMIT + 1);
+      if (rest.length > BODY_LIMIT) return "unreadable";
+      const body = record(JSON.parse(rest.toString("utf8")));
+      if (typeof body?.coalitionName !== "string") return "unreadable";
+      // The Simulator puts each of a device's processes in a coalition named after the device.
+      if (body.coalitionName !== `com.apple.CoreSimulator.SimDevice.${env.device}`) return null;
+      return { time, summary: crashSummary(body) };
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : "unreadable";
+  }
+}
+
+/**
+ * The app's newest crash on this device since `since`, from every report in `folders`. A report
+ * or a folder that can't be read is counted and skipped, and never hides the others.
+ */
+function crashState(
+  folders: string[],
+  since: number,
+): { crash: CrashSummary | null; said: string } {
+  let newest: { time: number; summary: CrashSummary } | null = null;
+  let unreadable = 0;
+  const unsearched: string[] = [];
   for (const folder of folders) {
     let names: string[];
     try {
       names = readdirSync(folder);
     } catch (error) {
-      // A folder that isn't there holds no reports.
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-      throw error;
+      // A folder that isn't there holds no reports. An error's message names the folder, so
+      // only its code is said.
+      const code = (error as NodeJS.ErrnoException).code ?? "an error";
+      if (code !== "ENOENT") unsearched.push(code);
+      continue;
     }
     for (const name of names.filter((each) => each.endsWith(".ips"))) {
-      const file = join(folder, name);
-      const time = statSync(file).mtimeMs;
-      if (time < since) continue;
-      const summary = crashSummary(readFileSync(file, "utf8"), env.device, env.bundle);
-      if (summary) found.push({ time, summary });
+      const found = crashReport(join(folder, name), since);
+      if (found === "unreadable") unreadable += 1;
+      else if (found && (!newest || found.time > newest.time)) newest = found;
     }
   }
-  return found.sort((a, b) => b.time - a.time)[0]?.summary ?? null;
+  const crash = newest?.summary ?? null;
+  const gaps = [
+    ...(unreadable ? [`${unreadable} unreadable report${unreadable === 1 ? "" : "s"}`] : []),
+    ...unsearched.map((code) => `a folder of reports couldn't be searched: ${code}`),
+  ];
+  const said = crash
+    ? `it crashed since the check began: ${crash.exception}, top frames ${crash.frames.join(" | ")}`
+    : "no crash report for it was found since the check began";
+  return { crash, said: gaps.length ? `${said} (${gaps.join("; ")})` : said };
 }
 
 /** What the device says of the app: whether its process runs and whether it crashed. No paths. */
@@ -688,19 +786,8 @@ function findings(
   } catch (error) {
     state = `the device's process list couldn't be read (${(error as Error).message.trim()})`;
   }
-  let crash: CrashSummary | null = null;
-  let crashed: string;
-  try {
-    crash = newestCrash(reports, since);
-    crashed = crash
-      ? `it crashed since the check began: ${crash.exception}, top frames ${crash.frames.join(" | ")}`
-      : "there's no crash report for it since the check began";
-  } catch (error) {
-    // An error's message names the folder, so only its code is said.
-    const code = (error as NodeJS.ErrnoException).code ?? "an error";
-    crashed = `the crash reports couldn't be searched (${code})`;
-  }
-  return { running, crash, said: `${state}, and ${crashed}` };
+  const { crash, said } = crashState(reports, since);
+  return { running, crash, said: `${state}, and ${said}` };
 }
 
 /**
@@ -709,8 +796,9 @@ function findings(
  * why: whether the app's process runs, and whether a crash report for it was written since
  * `since`. The run's report says what it said, and so does a failure. A crash is the app's own
  * failure, so it fails at once. An app that runs but stayed behind is launched once more and
- * waited for again, and a second miss fails. Anything else fails at once. A read that fails is
- * named instead, and never hides Maestro's own failure.
+ * waited for again, and a second miss fails. Even when Home shows then, a crash written since
+ * fails it. Anything else fails at once. A read that fails is named instead, and never hides
+ * Maestro's own failure.
  */
 export async function backInFront(
   wait: (name: string) => Promise<unknown>,
@@ -749,7 +837,9 @@ export async function backInFront(
   }
   const second = await missed("back-in-front-again");
   if (!second) {
-    await annotate("Home showed after the app was launched once more.", "notice");
+    const { crash, said } = crashState(reports, since);
+    await annotate(`Home showed after the app was launched once more, and ${said}.`, "notice");
+    if (crash) throw fail(first, found, `After one more launch Home showed, but ${said}.`);
     return;
   }
   const after = findings(run, reports, since);
