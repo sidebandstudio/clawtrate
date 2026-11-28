@@ -1052,6 +1052,67 @@ describe("a task titled from its first message", () => {
     }
   });
 
+  it.each(["before", "after"])(
+    "keeps a refused first message's title when the same gateway reconnects and is confirmed %s the history read",
+    async (order) => {
+      const gateway = grantingGateway();
+      gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-a" });
+      gateway.handlers["sessions.subscribe"] = () => ({
+        subscribed: true,
+        list: { sessions: [ROW_1110], hasMore: false },
+      });
+      gateway.handlers["chat.send"] = () => {
+        throw new GatewayError({ code: "INVALID_REQUEST", message: "refused" });
+      };
+      const empty = { sessionId: ROW_1110.sessionId, messages: [], hasMore: false };
+      gateway.handlers["chat.history"] = () => empty;
+      const { client } = await openTask({ gateway });
+      try {
+        client.openSession(KEY);
+        await until(
+          () =>
+            client.state.transcripts[KEY]?.status === "ready" &&
+            client.state.connection.gatewayId === "gateway-a",
+        );
+        client.sendMessage(KEY, "Plan the garden");
+        await until(() => client.state.transcripts[KEY]?.outbox[0]?.status === "failed");
+        expect(shownIn(client)).toBe("Plan the garden");
+
+        // The read and the identity answer in the order asked for: a first identity read that fails
+        // is asked again after the history is read.
+        const read = deferred<unknown>();
+        const named = deferred<unknown>();
+        let reads = 0;
+        gateway.handlers["chat.history"] = (params) => {
+          if ((params as { sessionKey: string }).sessionKey !== KEY) return empty;
+          reads += 1;
+          return read.promise;
+        };
+        let identities = 0;
+        gateway.handlers["gateway.identity.get"] = () => {
+          if (order === "before") return { deviceId: "gateway-a" };
+          if (++identities === 1) throw new GatewayError({ code: "UNAVAILABLE", message: "retry" });
+          return named.promise;
+        };
+        const was = client.state.connection.connectedAt;
+        gateway.dropAll();
+        await until(() => client.state.connection.connectedAt !== was && reads > 0);
+        if (order === "before") await until(() => client.state.connection.gatewayId !== null);
+        read.resolve(empty);
+        await client.historyReadsSettled(KEY);
+        named.resolve({ deviceId: "gateway-a" });
+        await until(() => client.state.connection.gatewayId === "gateway-a");
+        // Read again once it is named, as the task's next read is.
+        client.reloadSession(KEY);
+        await client.historyReadsSettled(KEY);
+        expect(client.state.transcripts[KEY]?.outbox[0]?.status).toBe("failed");
+        expect(shownIn(client)).toBe("Plan the garden");
+      } finally {
+        client.stop();
+      }
+    },
+  );
+
   it("is no search title from a connection never confirmed, once another confirms its gateway", async () => {
     const identity: { get: () => unknown } = {
       get: () => {

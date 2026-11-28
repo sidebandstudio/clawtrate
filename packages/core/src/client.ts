@@ -10795,6 +10795,10 @@ export class ClawtrateClient {
     if (current()) {
       const before = this.firstMessageGateway;
       this.firstMessageGateway = { id, epoch: this.epoch };
+      // So are the messages sent on it and still in an outbox, which those titles were made from.
+      if (before?.id === id)
+        for (const origin of this.outboxOrigins.values())
+          if (origin.epoch === before.epoch) origin.epoch = this.epoch;
       let changed = false;
       for (const [key, made] of this.firstMessageTitles) {
         if (made.epoch === this.epoch) continue;
