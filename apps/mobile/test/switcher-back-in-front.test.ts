@@ -263,6 +263,23 @@ describe("backInFront", () => {
     );
   });
 
+  it("fails at once when its limit stops the second launch, and doesn't launch the app a third time", async () => {
+    const home = maestro(false, true);
+    const device = simctl(processes(4242), stopped(), answer(`${BUNDLE}: 4242\n`));
+    const { done } = check(home, device, reports());
+    await expect(done).rejects.toThrow(
+      new Error(
+        [
+          MISSED,
+          `When Home didn't show, ${RUNNING}, and ${NO_CRASH}.`,
+          `Launching it once more failed: simctl launch ${DEVICE} ${BUNDLE}: stopped after 120 s with no answer`,
+        ].join("\n"),
+      ),
+    );
+    expect(device.runs.map((args) => args[0])).toEqual(["spawn", "launch"]);
+    expect(home.names).toEqual(["back-in-front"]);
+  });
+
   it.each([
     ["isn't running", undefined, "the app's process isn't running"],
     ["is running again", 4242, RUNNING],
