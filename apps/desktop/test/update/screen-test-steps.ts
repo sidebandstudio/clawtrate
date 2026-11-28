@@ -36,14 +36,8 @@ function threw(error: unknown): string {
   return "threw";
 }
 
-/** Runs one step, appending its start and then its end to the log in the app's profile folder. */
-export async function timeStep<T>(
-  profile: string,
-  step: string,
-  work: () => Promise<T>,
-  outcome: (value: T) => string,
-  now: () => number = Date.now,
-): Promise<T> {
+/** Appends a step's start to the log in the app's profile folder, and gives what appends its end. */
+function start(profile: string, step: string, now: () => number) {
   const write = (line: Line) => {
     try {
       // On a line of its own, even after an app that ended partway through writing one.
@@ -54,14 +48,28 @@ export async function timeStep<T>(
   };
   const at = now();
   write({ step, at });
+  // Timed from here, so a slow write of the start line on a Windows runner isn't blamed on the step.
+  const started = now();
+  return (outcome: string) => write({ step, at, ms: now() - started, outcome });
+}
+
+/** Runs one step, appending its start and then its end to the log in the app's profile folder. */
+export async function timeStep<T>(
+  profile: string,
+  step: string,
+  work: () => Promise<T>,
+  outcome: (value: T) => string,
+  now: () => number = Date.now,
+): Promise<T> {
+  const end = start(profile, step, now);
   let value: T;
   try {
     value = await work();
   } catch (error) {
-    write({ step, at, ms: now() - at, outcome: threw(error) });
+    end(threw(error));
     throw error;
   }
-  write({ step, at, ms: now() - at, outcome: outcome(value) });
+  end(outcome(value));
   return value;
 }
 
