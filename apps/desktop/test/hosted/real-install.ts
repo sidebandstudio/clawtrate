@@ -14,6 +14,7 @@ import {
   rmSync,
   statSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { connect } from "node:net";
@@ -36,6 +37,7 @@ import { productionWorld } from "../../src/setup/world.ts";
 import { FULL_SCOPES } from "@clawtrate/core";
 import { localGatewayBuild } from "../../packaging/config.ts";
 import { provedRouteFor, type LocalConnect } from "../../src/setup/local-connect.ts";
+import { uninstallWithOneRetry } from "./uninstall-retry.ts";
 
 const hostedEnv = { ...process.env };
 if (!onHostedRunner(hostedEnv) || !hostedEnv.RUNNER_TEMP) {
@@ -446,23 +448,42 @@ const trashEntries = () => {
   }
 };
 const trashBefore = trashEntries();
-const uninstall = spawnSync(
-  at.openclaw,
-  [
-    "--profile",
-    "clawtrate",
-    "uninstall",
-    "--service",
-    "--state",
-    "--workspace",
-    "--yes",
-    "--non-interactive",
-  ],
-  { env, stdio: ["ignore", "inherit", "inherit"], timeout: 180_000 },
+// The uninstall runs against the running gateway, so it stops the service itself. If its own log
+// append races its removal of the profile's logs folder, it is run once more (uninstall-retry.ts).
+const { run: uninstall, retried } = uninstallWithOneRetry(
+  () => {
+    const run = spawnSync(
+      at.openclaw,
+      [
+        "--profile",
+        "clawtrate",
+        "uninstall",
+        "--service",
+        "--state",
+        "--workspace",
+        "--yes",
+        "--non-interactive",
+      ],
+      { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 180_000 },
+    );
+    // Each attempt's output goes to the job's log, as it did when inherited, never to the artifact.
+    writeSync(1, run.stdout ?? "");
+    writeSync(2, run.stderr ?? "");
+    return {
+      status: run.status,
+      signal: run.signal,
+      error: run.error,
+      stdout: run.stdout ?? "",
+      stderr: run.stderr ?? "",
+    };
+  },
+  place.stateDir,
+  "clawtrate",
+  say,
 );
 check(
   uninstall.status === 0,
-  `openclaw --profile clawtrate uninstall exits 0 (${uninstall.status})`,
+  `openclaw --profile clawtrate uninstall exits 0 (${uninstall.status}${retried ? ", on its one retry" : ""})`,
 );
 await rm(place.programDir, { recursive: true, force: true });
 await rm(place.recordFile, { force: true });
