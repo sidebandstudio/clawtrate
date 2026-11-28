@@ -330,7 +330,12 @@ describe("a routine that ends itself", () => {
     expect([...h.notes.rows.keys()].filter((k) => k.startsWith("journal:"))).toHaveLength(1);
   });
 
-  it.each(["a reported edit", "a reported edit after its record was let go", "its own update"])(
+  it.each([
+    "a reported edit",
+    "a reported edit after its record was let go",
+    "a reported edit to delivery alone",
+    "its own update",
+  ])(
     "a routine changed by %s after its removal was admitted isn't journaled as complete",
     async (change) => {
       const h = host();
@@ -358,7 +363,10 @@ describe("a routine that ends itself", () => {
         // Other routines' reports push this one's record, and its full copy, out.
         for (let i = 0; i < DEFINITIONS_MAX; i++)
           await h.fire("cron_changed", { action: "added", jobId: `o${i}`, job: { id: `o${i}` } });
-      if (change.startsWith("a reported edit"))
+      if (change === "a reported edit to delivery alone")
+        // The report leaves delivery out: the same fields, at the same timestamp.
+        await h.fire("cron_changed", { action: "updated", jobId: "j1", job: initial });
+      else if (change.startsWith("a reported edit"))
         await h.fire("cron_changed", {
           action: "updated",
           jobId: "j1",

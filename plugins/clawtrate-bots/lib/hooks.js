@@ -167,10 +167,12 @@ export function createHooks(api, options = {}) {
    * A routine changed after its self-removal was admitted: the plugin's copy is
    * no longer the routine the call removes, so its entry isn't complete. It
    * keeps the copy checked at admission, less what the gateway doesn't report.
+   * A report from the removal's own run (`runId`) isn't a change by anyone else.
    */
-  function changedWhileEnding(id) {
+  function changedWhileEnding(id, runId) {
     for (const pending of ending.values()) {
       if (pending.jobId !== id || !pending.complete) continue;
+      if (typeof runId === "string" && runId === pending.runId) continue;
       pending.complete = false;
       pending.definition = Object.fromEntries(
         Object.entries(pending.definition).filter(([key]) => !NOT_REPORTED.includes(key)),
@@ -378,7 +380,7 @@ export function createHooks(api, options = {}) {
       // A late edit can still have changed fields missing from a newer report.
       if (edited) {
         know(id, { editedAt, full: undefined });
-        changedWhileEnding(id);
+        changedWhileEnding(id, event.runId);
       }
       return;
     }
@@ -398,7 +400,13 @@ export function createHooks(api, options = {}) {
       editedAt,
       ...(invalidatesFull ? { full: undefined } : {}),
     });
-    if (changed) changedWhileEnding(id);
+    // A pending removal takes any update report as a change. The reports omit
+    // NOT_REPORTED, so an edit to only those shows as the same fields, and the
+    // timestamp can't be relied on to move: 2026.10.6 stamps the update's clock
+    // (dist/service-Ct8asiQx.mjs:4466-4493, `finalizeUpdatedJob`), which two edits
+    // in one millisecond share, and 2026.11.10's contract isn't shown. It costs
+    // only the entry's completeness.
+    if (changed || edited) changedWhileEnding(id, event.runId);
   });
 
   // A routine that ended itself, as journaled: what step 3's line and Undo read.
