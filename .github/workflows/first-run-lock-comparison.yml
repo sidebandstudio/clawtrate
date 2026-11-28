@@ -22,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         walk: [1, 2, 3]
-        variant: [guard, main]
+        variant: [main]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,6 +39,8 @@ jobs:
         with:
           node-version: 26
           cache: pnpm
+      - name: Install driver dependencies
+        run: pnpm install --frozen-lockfile
       - run: pnpm install --frozen-lockfile
         working-directory: ${{ matrix.variant == 'main' && 'baseline' || '.' }}
       - name: Build the app under test
