@@ -876,8 +876,21 @@ parentPort.postMessage({ kind: "found", token, port: 1 });\n`;
 });
 
 describe.skipIf(!posix)("a parse that gives no answer is read again (#1079)", () => {
-  const readWith = (path: string, worker: URL, deadlineMs: number) =>
-    readLocalSettings({ home: path, platform, helper, sandboxed: true, worker, deadlineMs });
+  const readWith = (path: string, worker: URL, deadlineMs: number, log?: (line: string) => void) =>
+    readLocalSettings({
+      home: path,
+      platform,
+      helper,
+      sandboxed: true,
+      worker,
+      deadlineMs,
+      ...(log ? { log } : {}),
+    });
+  /** The host's log lines, each attempt's time written as `<ms>`. */
+  const logged = () => {
+    const lines: string[] = [];
+    return { log: (line: string) => lines.push(line.replace(/\d+ ms/, "<ms> ms")), lines };
+  };
   const deadlineMs = 1_000;
   /** Each start's deadline doubles: the whole wait of every start the bound allows. */
   const allStarts = Array.from({ length: PARSE_RETRIES + 1 }, (_, at) => deadlineMs * 2 ** at);
@@ -891,6 +904,33 @@ describe.skipIf(!posix)("a parse that gives no answer is read again (#1079)", ()
     expect(result!.outcome).toMatchObject({ kind: "found", port: 19555 });
     expect(worker.starts()).toBeGreaterThanOrEqual(2);
   });
+
+  it("F-602: the host's log says a parse was read again, and how it ended, with its attempt, why and time only", async () => {
+    const { path } = home();
+    const first = logged();
+    await readWith(path, standInParseWorker(path, "real").url, 10_000, first.log);
+    // A parse that answers at once writes nothing.
+    expect(first.lines).toEqual([]);
+    const again = logged();
+    const [result] = await readWith(
+      path,
+      standInParseWorker(path, "slow-once").url,
+      deadlineMs,
+      again.log,
+    );
+    expect(result!.outcome).toMatchObject({ kind: "found" });
+    expect(again.lines).toEqual([
+      "[setup] settings read: attempt 1 of 3 gave no answer (deadline) in <ms> ms; reading again",
+      "[setup] settings read: attempt 2 answered in <ms> ms",
+    ]);
+    const never = logged();
+    await readWith(path, standInParseWorker(path, "never").url, deadlineMs, never.log);
+    expect(never.lines).toEqual([
+      "[setup] settings read: attempt 1 of 3 gave no answer (deadline) in <ms> ms; reading again",
+      "[setup] settings read: attempt 2 of 3 gave no answer (deadline) in <ms> ms; reading again",
+      "[setup] settings read: attempt 3 of 3 gave no answer (deadline) in <ms> ms; giving up",
+    ]);
+  }, 30_000);
 
   it("F-602: a worker that never answers is the unfinished read once the bounded retries are spent, not before and not later", async () => {
     const { path } = home();

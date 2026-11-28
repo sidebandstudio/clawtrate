@@ -131,6 +131,8 @@ export type ReaderOptions = {
   worker: URL;
   deadlineMs?: number;
   retryHelperTimeout?: () => boolean;
+  /** The host's log: a parse read again says so, with fixed words, its attempt and its time only. */
+  log?: (line: string) => void;
 };
 
 const refused = (why: (typeof UNSAFE_WHY)[number]): Refusal => ({
@@ -307,9 +309,29 @@ async function readProfile(
   const text = opened.bytes.toString("utf8");
   opened.bytes.fill(0);
   const deadlineMs = options.deadlineMs ?? READ_DEADLINE_MS;
-  let parsed = await parseInWorker(text, profile, options.worker, deadlineMs);
-  for (let retry = 1; retry <= PARSE_RETRIES && unanswered(parsed); retry += 1)
-    parsed = await parseInWorker(text, profile, options.worker, deadlineMs * 2 ** retry);
+  const attempts = PARSE_RETRIES + 1;
+  let parsed: Parsed = { kind: "refused", reason: "unreadable", why: "worker" };
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const started = Date.now();
+    const answer = await parseWorker(
+      text,
+      profile,
+      options.worker,
+      deadlineMs * 2 ** (attempt - 1),
+    );
+    parsed = answer.parsed;
+    const ms = Date.now() - started;
+    if (!answer.noAnswer) {
+      if (attempt > 1)
+        options.log?.(`[setup] settings read: attempt ${attempt} answered in ${ms} ms`);
+      break;
+    }
+    options.log?.(
+      attempt < attempts
+        ? `[setup] settings read: attempt ${attempt} of ${attempts} gave no answer (${answer.noAnswer}) in ${ms} ms; reading again`
+        : `[setup] settings read: attempt ${attempt} of ${attempts} gave no answer (${answer.noAnswer}) in ${ms} ms; giving up`,
+    );
+  }
   if (parsed.kind !== "found") return parsed;
   return {
     kind: "found",
@@ -633,31 +655,40 @@ async function readThroughProc(home: FileHandle, folder: string, file: string): 
   }
 }
 
-/** The worker gave no answer: it crashed, met a limit or its deadline, or answered nothing usable. */
-const unanswered = (parsed: Parsed) =>
-  parsed.kind === "refused" && parsed.reason === "unreadable" && parsed.why === "worker";
+/** Why a parse worker gave no answer, in the host's log: each a fixed word. */
+type NoAnswer = "deadline" | "crash" | "resource limit" | "unusable answer";
 
 /** The lexer, `json5` and the rules, in a worker with resource limits and a deadline. */
-export function parseInWorker(
+export async function parseInWorker(
   text: string,
   profile: SettingsProfile,
   worker: URL,
   deadlineMs = READ_DEADLINE_MS,
 ): Promise<Parsed> {
+  return (await parseWorker(text, profile, worker, deadlineMs)).parsed;
+}
+
+/** `parseInWorker`, with why the worker gave no answer when it gave none. */
+function parseWorker(
+  text: string,
+  profile: SettingsProfile,
+  worker: URL,
+  deadlineMs: number,
+): Promise<{ parsed: Parsed; noAnswer?: NoAnswer }> {
   const failed = { kind: "refused", reason: "unreadable", why: "worker" } as const;
   if (Buffer.byteLength(text, "utf8") > SETTINGS_LIMIT)
-    return Promise.resolve({ kind: "refused", reason: "unreadable", why: "large" });
+    return Promise.resolve({ parsed: { kind: "refused", reason: "unreadable", why: "large" } });
   return new Promise((done) => {
     let settled = false;
     let thread: Worker | undefined;
-    const finish = (result: Parsed) => {
+    const finish = (parsed: Parsed | null, noAnswer: NoAnswer) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       void thread?.terminate();
-      done(result);
+      done(parsed ? { parsed } : { parsed: failed, noAnswer });
     };
-    const timer = setTimeout(() => finish(failed), deadlineMs);
+    const timer = setTimeout(() => finish(null, "deadline"), deadlineMs);
     try {
       thread = new Worker(worker, {
         workerData: { text, profile },
@@ -668,12 +699,16 @@ export function parseInWorker(
         stderr: true,
       });
     } catch {
-      finish(failed);
+      finish(null, "crash");
       return;
     }
-    thread.once("message", (message: unknown) => finish(validExtracted(message) ?? failed));
-    thread.once("error", () => finish(failed));
-    thread.once("exit", () => finish(failed));
+    thread.once("message", (message: unknown) =>
+      finish(validExtracted(message), "unusable answer"),
+    );
+    thread.once("error", (error: NodeJS.ErrnoException) =>
+      finish(null, error?.code === "ERR_WORKER_OUT_OF_MEMORY" ? "resource limit" : "crash"),
+    );
+    thread.once("exit", () => finish(null, "crash"));
   });
 }
 
