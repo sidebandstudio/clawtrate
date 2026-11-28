@@ -18,6 +18,9 @@ export default {
         "../inspect-update-file.ts": fileURLToPath(
           new URL("./screen-test-inspect.ts", import.meta.url),
         ),
+        "../update-file-watch.ts": fileURLToPath(
+          new URL("./screen-test-watch.ts", import.meta.url),
+        ),
         "./update/build-info.ts": fileURLToPath(new URL("./screen-test-host.ts", import.meta.url)),
       },
     },

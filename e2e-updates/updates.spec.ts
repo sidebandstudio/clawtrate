@@ -314,6 +314,22 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   await expect(line).toHaveText(checking);
   await expect(page.locator(".updates-section").getByRole("status")).toHaveText(checking);
   await expect(page.getByRole("button", { name: "Restart to Update" })).toHaveCount(0);
+  // The log shows the held inspection still running, after both read-backs and the watch (#577).
+  await expect
+    .poll(
+      () =>
+        readSteps(desktopApp.profile)?.map((each) =>
+          "step" in each ? [each.step, each.endUnknown ? "running" : each.outcome] : each,
+        ),
+      { timeout: 30_000 },
+    )
+    .toEqual([
+      ["folders", "made"],
+      ["read-back", "read"],
+      ["read-back", "read"],
+      ["watch", "watching"],
+      ["inspect", "running"],
+    ]);
   rmSync(hold);
   // Windows reads the file back in PowerShell, which first compiles its C# helper.
   await expect(line).toHaveText(

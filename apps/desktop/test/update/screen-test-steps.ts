@@ -1,8 +1,9 @@
-// Only linked by the standalone update check, and read by its runner. Times the
-// two steps Windows runs in PowerShell, making an offer's folders and reading a
-// download back, so every run's log says how long each took and a failure's host
-// state says which one it stopped in (#577). It keeps step names, times and
-// outcomes, never a path, an address or an error's message, which can name the file.
+// Only linked by the standalone update check, and read by its runner. Times
+// making an offer's folders and reading the file back, which Windows runs in
+// PowerShell, then setting up the file's watch and the installer's inspection.
+// Every run's log says how long each took, and a failure's host state says which
+// one it stopped in (#577). It keeps step names, times and outcomes, never a
+// path, an address or an error's message, which can name the file.
 import { appendFileSync, readFileSync } from "node:fs";
 import { constants } from "node:os";
 import { join } from "node:path";
@@ -65,6 +66,26 @@ export async function timeStep<T>(
   let value: T;
   try {
     value = await work();
+  } catch (error) {
+    end(threw(error));
+    throw error;
+  }
+  end(outcome(value));
+  return value;
+}
+
+/** The same for a step that finishes before it returns, such as starting a file watch. */
+export function timeStepSync<T>(
+  profile: string,
+  step: string,
+  work: () => T,
+  outcome: (value: T) => string,
+  now: () => number = Date.now,
+): T {
+  const end = start(profile, step, now);
+  let value: T;
+  try {
+    value = work();
   } catch (error) {
     end(threw(error));
     throw error;

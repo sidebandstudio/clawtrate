@@ -1,8 +1,17 @@
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { readSteps, timeStep } from "./screen-test-steps.ts";
+import { readSteps, timeStep, timeStepSync } from "./screen-test-steps.ts";
+import { watchUpdateFile } from "./screen-test-watch.ts";
 
 const profiles: string[] = [];
 const profile = () => {
@@ -142,20 +151,71 @@ it("starts a step's time once its start line is written", async () => {
   const dir = profile();
   const log = join(dir, "update-steps.jsonl");
   // Each line takes 4 s to write, as a synchronous write can on a busy Windows
-  // runner, and the step's own work 50 ms.
+  // runner, and each step's own work 50 ms.
   let worked = 0;
   const now = () =>
     (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).length : 0) * 4_000 +
     worked;
   await timeStep(
     dir,
-    "read-back",
+    "inspect",
     async () => {
       worked += 50;
-      return true;
     },
-    (proof) => (proof ? "read" : "wrong size"),
+    () => "installable",
     now,
   );
-  expect(readSteps(dir)).toEqual([{ step: "read-back", at: at(0), ms: 50, outcome: "read" }]);
+  timeStepSync(
+    dir,
+    "watch",
+    () => {
+      worked += 50;
+    },
+    () => "watching",
+    now,
+  );
+  expect(readSteps(dir)).toEqual([
+    { step: "inspect", at: at(0), ms: 50, outcome: "installable" },
+    { step: "watch", at: at(8_050), ms: 50, outcome: "watching" },
+  ]);
+});
+
+it("records a step that threw before returning by its code, never its message, and rethrows", () => {
+  const dir = profile();
+  const missing = Object.assign(new Error("ENOENT: lstat 'C:\\Users\\someone\\file.exe'"), {
+    code: "ENOENT",
+  });
+  expect(() =>
+    timeStepSync(
+      dir,
+      "watch",
+      () => {
+        throw missing;
+      },
+      () => "watching",
+      clock(5, 5, 7),
+    ),
+  ).toThrow(missing);
+  expect(readSteps(dir)).toEqual([{ step: "watch", at: at(5), ms: 2, outcome: "threw ENOENT" }]);
+});
+
+it("times the watch on a download in its profile's log, and returns the working watch", () => {
+  const dir = profile();
+  // The file is <profile>/updates/<offer>/<name>.
+  const offer = join(dir, "updates", "offer");
+  mkdirSync(offer, { recursive: true });
+  const file = join(offer, "Clawtrate.exe");
+  writeFileSync(file, "bytes");
+  const watch = watchUpdateFile(file, () => {});
+  try {
+    expect(watch.current()).toBe(true);
+  } finally {
+    watch.close();
+  }
+  expect(() => watchUpdateFile(join(offer, "missing.exe"), () => {})).toThrow();
+  expect(readSteps(dir)).toEqual([
+    { step: "watch", at: expect.any(String), ms: expect.any(Number), outcome: "watching" },
+    // Its code, never the path the error names.
+    { step: "watch", at: expect.any(String), ms: expect.any(Number), outcome: "threw ENOENT" },
+  ]);
 });
