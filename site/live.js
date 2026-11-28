@@ -234,11 +234,16 @@
       ),
       new Promise((done) => setTimeout(() => done(true), 700)),
     ]).then((late) => intro(true, late));
-    // Pressing the logo plays it again. It is a flourish for a pointer: the heading reads
-    // the same without it.
-    logo.addEventListener("click", () => !still.matches && intro(false));
+    // Pressing the logo, a button, plays it again. Under reduced motion there is nothing to
+    // play, so the button is off.
+    const replay = name.querySelector("[data-replay]");
+    replay.disabled = still.matches;
+    replay.addEventListener("click", () => !still.matches && intro(false));
     // Motion turned off mid-entrance: it stops, and the name is whole.
-    still.addEventListener("change", () => still.matches && end());
+    still.addEventListener("change", () => {
+      replay.disabled = still.matches;
+      if (still.matches) end();
+    });
   }
 
   const tiles = document.querySelector("[data-tiles]");
@@ -320,8 +325,9 @@
     const art = peek.querySelector(".claw-art");
     const home = peek.closest(".tile");
     let over = null;
+    // Its other poses are drawn by claw-draw.js, which may arrive after this script.
     const settle = () => {
-      art.dataset.state = over === home ? "done" : "idle";
+      art.dataset.state = over === home && art.querySelector('[data-s~="done"]') ? "done" : "idle";
     };
     const set = (tile) => {
       over = tile;

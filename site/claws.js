@@ -93,7 +93,13 @@
       }
       celebrate();
     });
-    if (claw.hasAttribute("data-wake")) wakers.push({ claw, celebrate });
+    if (claw.hasAttribute("data-wake")) {
+      // It waits out of sight only if it is out of sight now: one already on screen
+      // when this script arrives stays as drawn.
+      const box = claw.getBoundingClientRect();
+      if (box.bottom <= 0 || box.top >= window.innerHeight) claw.setAttribute("data-asleep", "");
+      wakers.push({ claw, celebrate });
+    }
     // A hidden page ends the moment where it is.
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) return;
@@ -115,10 +121,16 @@
     const film = claw.closest("[data-film]");
     if (film) {
       const poses = { idle: art.dataset.state, playing: "working", ended: "done" };
-      new MutationObserver(() => {
+      const follow = () => {
         rest = poses[film.dataset.state] || poses.idle;
         settle();
-      }).observe(film, { attributes: true, attributeFilter: ["data-state"] });
+      };
+      new MutationObserver(follow).observe(film, {
+        attributes: true,
+        attributeFilter: ["data-state"],
+      });
+      // The film may have started before this script ran.
+      follow();
     }
   });
 

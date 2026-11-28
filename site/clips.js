@@ -1,7 +1,8 @@
 // The home page's clips: the launch film and the six tiles. Each shows its poster until it
-// plays. A clip loads only while it is near the screen, and plays only while it is on
-// screen enough to watch and the page is visible. It lets go of its file when it leaves
-// that area or the page is hidden, and picks up where it was when it comes back.
+// plays. A clip loads and plays only while it is on screen enough to watch and the page
+// is visible. A clip the visitor paused keeps its frame while any of it is on screen.
+// Each lets go of its file once it is off screen or the page is hidden, and picks up
+// where it was when it plays again.
 //
 // The button in its corner follows real playback: it says "Pause" only while the clip
 // plays or is starting. The visitor's own choice is kept apart from the system's motion
@@ -24,7 +25,7 @@
       choice: null, // the visitor's own: "play" or "pause"
       refused: false,
       broken: false,
-      near: !watch,
+      shown: !watch,
       seen: !watch,
       playing: false,
       pending: false,
@@ -118,7 +119,7 @@
       } else {
         if (c.video && !c.video.paused) c.video.pause();
         // Keep the frame the visitor paused on; otherwise back to the poster.
-        if (!c.near || document.hidden || c.choice !== "pause") release();
+        if (!c.shown || document.hidden || c.choice !== "pause") release();
       }
       render();
     }
@@ -149,8 +150,8 @@
       if (c.broken) return;
       c.refused = false;
       c.choice = c.playing || (c.pending && want()) ? "pause" : "play";
-      // A press counts as near and seen, so it works without IntersectionObserver too.
-      if (c.choice === "play") c.near = c.seen = c.seen || !watch;
+      // A press counts as shown and seen, so it works without IntersectionObserver too.
+      if (c.choice === "play") c.shown = c.seen = c.seen || !watch;
       sync();
     }
     button.hidden = false;
@@ -231,24 +232,16 @@
     });
   });
 
-  // Near enough to load is a margin around the window; on screen enough to play is a third
-  // of the clip in view for a moment.
+  // Shown is any of the clip in the window; on screen enough to play is a third of the clip
+  // in view for a moment.
   if (watch) {
     const find = (target) => clips.find((c) => c.fig === target);
-    const near = new IntersectionObserver(
-      (entries) =>
-        entries.forEach((entry) => {
-          const c = find(entry.target);
-          c.near = entry.isIntersecting;
-          c.sync();
-        }),
-      { rootMargin: "240px" },
-    );
     const seen = new IntersectionObserver(
       (entries) =>
         entries.forEach((entry) => {
           const c = find(entry.target);
-          const seen = entry.isIntersecting && entry.intersectionRatio >= 0.33;
+          c.shown = entry.isIntersecting;
+          const seen = c.shown && entry.intersectionRatio >= 0.33;
           clearTimeout(c.dwell);
           // A clip passed over by a quick scroll, such as a jump to a section, is not
           // watched: it starts only once it has stayed in view a moment.
@@ -264,10 +257,7 @@
         }),
       { threshold: [0, 0.33, 0.66] },
     );
-    clips.forEach((c) => {
-      near.observe(c.fig);
-      seen.observe(c.fig);
-    });
+    clips.forEach((c) => seen.observe(c.fig));
   }
   document.addEventListener("visibilitychange", () => clips.forEach((c) => c.sync()));
   still.addEventListener("change", () =>

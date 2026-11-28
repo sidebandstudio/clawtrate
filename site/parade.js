@@ -62,6 +62,7 @@
       beat: 0,
       scramble: 0,
       notice: null,
+      squash: null,
       pops: [],
     };
   });
@@ -109,10 +110,13 @@
           fill: "forwards",
         }),
       );
-      claw.pops[0]?.finished.then(
+      const pops = claw.pops;
+      pops[0]?.finished.then(
         () => {
+          // Only if nothing has dressed it again since.
+          if (claw.pops !== pops) return;
           claw.art.setAttribute("data-bare", "");
-          claw.pops.forEach((pop) => pop.cancel());
+          pops.forEach((pop) => pop.cancel());
           claw.pops = [];
         },
         () => {},
@@ -139,8 +143,10 @@
       button.setAttribute("aria-label", draw.label(art, true));
       claw.dressed = true;
       art.removeAttribute("data-bare");
+      claw.pops.forEach((pop) => pop.cancel());
+      claw.pops = [];
       if (!running) return;
-      wear.forEach((el) =>
+      claw.pops = [...wear].map((el) =>
         el.animate(
           [
             { opacity: 0, translate: "0 -7px", scale: "0.3" },
@@ -245,20 +251,25 @@
   let lastT = 0;
   let pointer = null;
   let nearest = null;
+  // The pointer, the scroll or the layout moved since the eyes were last aimed.
+  let aim = false;
   function tick(force) {
     const y = window.scrollY;
     const now = performance.now();
     if (force === true || y !== last) {
+      aim = true;
       const p = (y - from) / span;
-      claws.forEach((claw) => {
-        const [a0, a1] = ARRIVE(claw.i);
-        const a = clamp((p - a0) / (a1 - a0));
-        if (!timeline) claw.arrive.currentTime = a * 1000;
-        // A Shellfolk comes out of its shell a little before it stops.
-        claw.travel = a > 0 && a < (claw.family === "shellfolk" ? 0.86 : 0.97);
-        dress(claw, p >= DRESS(claw.i), force !== true);
-        pose(claw);
-      });
+      // A band left as drawn (see update()) has no arrival to set.
+      if (claws[0].arrive)
+        claws.forEach((claw) => {
+          const [a0, a1] = ARRIVE(claw.i);
+          const a = clamp((p - a0) / (a1 - a0));
+          if (!timeline) claw.arrive.currentTime = a * 1000;
+          // A Shellfolk comes out of its shell a little before it stops.
+          claw.travel = a > 0 && a < (claw.family === "shellfolk" ? 0.86 : 0.97);
+          dress(claw, p >= DRESS(claw.i), force !== true);
+          pose(claw);
+        });
       // Fast scrolling: they scramble, one after another down the line.
       const speed = Math.abs(y - lastY) / Math.max(1, now - lastT);
       if (speed > 3.2 && force !== true)
@@ -270,7 +281,7 @@
               pose(claw);
             }, 900);
             pose(claw);
-            claw.art.animate([{ scale: "1.08 0.9" }, { scale: "1" }], {
+            claw.squash = claw.art.animate([{ scale: "1.08 0.9" }, { scale: "1" }], {
               duration: 320,
               easing: SPRING,
             });
@@ -282,7 +293,10 @@
     }
     lastY = y;
     lastT = now;
-    if (pointer) look();
+    if (pointer && aim) {
+      aim = false;
+      look();
+    }
     if (running) frame = requestAnimationFrame(tick);
   }
 
@@ -342,6 +356,7 @@
   }
   function onPointer(event) {
     pointer = { x: event.clientX, y: event.clientY };
+    aim = true;
   }
 
   // At rest: every so often one Claw takes up one of its family's poses for a few
@@ -372,7 +387,6 @@
     if (running) return;
     running = true;
     stage.removeAttribute("data-paused");
-    if (!claws[0].arrive) build();
     lastY = window.scrollY;
     lastT = performance.now();
     listening = hover.matches ? "pointermove" : "pointerdown";
@@ -399,6 +413,9 @@
       claw.waving = false;
       claw.habit = null;
       claw.notice?.cancel();
+      claw.squash?.cancel();
+      // An accessory still popping on or off lands where it was going.
+      claw.pops.forEach((pop) => pop.finish());
       claw.art.style.removeProperty("--look-x");
       claw.art.style.removeProperty("--look-y");
       pose(claw);
@@ -415,11 +432,15 @@
     });
   }
 
+  // A band the visitor is looking at is never reset: one that is on screen when this
+  // script arrives, or when motion is turned back on, stays as drawn, in place and
+  // dressed. Its show is set up once it is off screen, for the next time it is reached.
   let visible = false;
   function update() {
     if (still.matches) return rest();
-    if (visible && !document.hidden) start();
-    else stop();
+    if (visible && !document.hidden) return start();
+    stop();
+    if (!visible && !claws[0].arrive) build();
   }
   document.addEventListener("visibilitychange", update);
   still.addEventListener("change", update);
@@ -433,7 +454,14 @@
     "resize",
     () => {
       clearTimeout(resize);
-      resize = setTimeout(() => !still.matches && claws[0].arrive && build(), 150);
+      resize = setTimeout(() => {
+        if (still.matches) return;
+        if (claws[0].arrive) build();
+        else {
+          measure();
+          aim = true;
+        }
+      }, 150);
     },
     { passive: true },
   );
@@ -441,8 +469,10 @@
   // Without IntersectionObserver the band stays as it is drawn: in place and dressed.
   if (!("IntersectionObserver" in window)) return rest();
   if (!still.matches) {
+    const box = stage.getBoundingClientRect();
     // Until the band is reached, the Claws wait off stage and undressed.
-    build();
+    if (box.bottom <= 0 || box.top >= window.innerHeight) build();
+    else measure();
     stop();
   } else rest();
   new IntersectionObserver((entries) => {

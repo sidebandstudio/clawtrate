@@ -335,8 +335,16 @@ html:not(.js) :is([data-theme-toggle], [data-copy]) {
   line-height: 0.92;
   letter-spacing: -0.045em;
 }
-.name-logo {
+.name-replay {
   flex: none;
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 0.21em;
+  background: none;
+}
+.name-logo {
+  display: block;
   width: 0.78em;
   height: 0.78em;
   border-radius: 0.21em;
@@ -1235,7 +1243,9 @@ h3 {
 .close-head .claw-side {
   width: clamp(60px, 6vw, 88px);
 }
-.js .claw-side[data-wake] {
+/* Hidden only once claws.js has found it out of sight, so a late script never hides one
+   already on screen. */
+.js .claw-side[data-wake][data-asleep] {
   opacity: 0;
   transform: translateY(40%) scale(0.7);
   transform-origin: 50% 100%;
@@ -1381,7 +1391,7 @@ html:not(.js) .hero .cmd {
 .intro-plain .frag {
   color: inherit;
 }
-.name-logo {
+.name-replay {
   -webkit-tap-highlight-color: transparent;
 }
 @keyframes intro-show {
@@ -2205,7 +2215,7 @@ html:not(.js) .hero .cmd {
   .claw-side [data-part="pupil"] {
     translate: none !important;
   }
-  .js .claw-side[data-wake] {
+  .js .claw-side[data-wake][data-asleep] {
     opacity: 1;
     transform: none;
   }

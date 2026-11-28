@@ -92,14 +92,21 @@
     <main id="main">
       <!-- The first screen: the name, made of the slogan's two halves (OpenClaw + orchestrate), the
            download, and the launch film playing by itself. -->
-      <section class="hero" aria-labelledby="hero-title">
-        <h1 id="hero-title" class="hero-title" data-name>
-          <span class="read">Clawtrate. Your OpenClaw agents, orchestrated.</span>
-          <span class="name" aria-hidden="true"
-            ><img class="name-logo" src="logo.webp" width="160" height="160" alt="" /><span
-              class="name-word"
-              >Clawtrate</span
-            ></span
+      <section class="hero" aria-labelledby="hero-read">
+        <!-- The heading is named by its one sentence alone; the logo is the button that
+             plays the name's entrance again (live.js). -->
+        <h1 id="hero-title" class="hero-title" aria-labelledby="hero-read" data-name>
+          <span class="read" id="hero-read">Clawtrate. Your OpenClaw agents, orchestrated.</span>
+          <span class="name"
+            ><button
+              class="name-replay"
+              type="button"
+              aria-label="Replay opening animation"
+              disabled
+              data-replay
+            >
+              <img class="name-logo" src="logo.webp" width="160" height="160" alt="" /></button
+            ><span class="name-word" aria-hidden="true">Clawtrate</span></span
           >
           <span class="slogan" aria-hidden="true"
             >Your Open<span class="frag frag-claw">Claw</span> agents, orches<span
@@ -2575,11 +2582,11 @@
 
     <script src="theme.js" defer></script>
     <script src="main.js" defer onerror="document.documentElement.classList.remove('js')"></script>
+    <script src="clips.js" defer></script>
+    <script src="live.js" defer></script>
     <script src="creatures.js" defer></script>
     <script src="claw-draw.js" defer></script>
     <script src="claws.js" defer></script>
     <script src="parade.js" defer></script>
-    <script src="clips.js" defer></script>
-    <script src="live.js" defer></script>
   </body>
 </html>
