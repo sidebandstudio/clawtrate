@@ -1,16 +1,27 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FULL_SCOPES } from "../packages/core/src/scopes.ts";
 import {
   assertPublic,
   FIRST_MESSAGE,
+  headingId,
   publicResult,
-  screenOf,
+  withholdResult,
   type RawResult,
 } from "../e2e-packaged/first-run/public-result.ts";
+import {
+  composerLabel,
+  gatewayRows,
+  gatewayVersionOf,
+  grantedScopes,
+  pictureDecision,
+  privateText,
+  REQUIRED_SCOPES,
+  screenOf,
+} from "../e2e-packaged/first-run/screens.ts";
+import { tempDir } from "./temp-dir.ts";
 import { releaseDigest } from "../e2e-packaged/first-run/release-digest.ts";
 import {
   settingsReadCounts,
@@ -66,7 +77,6 @@ const passed = () =>
     seconds: 1,
     text: "Visible text",
     screenshot: "step.png",
-    screenScreenshot: "step-screen.png",
   }));
 
 describe("Packaged first run verdict", () => {
@@ -161,7 +171,11 @@ function rawResult(): RawResult {
       lastHeading: index === 5 ? seeded("Bot") : null,
       message: seeded("Could not read the Clawtrate window."),
       screenshot: `0${index + 1}-${step}.png`,
-      screenScreenshot: `0${index + 1}-${step}-screen.png`,
+    })),
+    pictures: STEPS.map((step, index) => ({
+      file: `0${index + 1}-${step}.png`,
+      screen: index === 0 ? null : "connect-an-account",
+      withheld: index === 0 ? "not-a-window-crop" : index === 5 ? "unrecognised-screen" : null,
     })),
     journey: {
       installFinishedAt: 100,
@@ -174,7 +188,7 @@ function rawResult(): RawResult {
       ],
     },
     gatewayVersion: { reported: "2026.11.10", expected: "2026.11.10" },
-    scopes: { inspected: true, seen: [...FULL_SCOPES, TOKEN, EMAIL] },
+    scopes: { inspected: true, seen: [...REQUIRED_SCOPES, TOKEN, EMAIL] },
     appOutput: [
       "[setup] settings read: attempt 1 of 3 gave no answer (deadline) in 2079 ms; reading again",
       `[setup] settings read: attempt 2 answered in 518 ms ${EMAIL}`,
@@ -189,7 +203,13 @@ function rawResult(): RawResult {
       secondsAvailable: 3,
     },
     accountProbe: { checkingScreenObserved: true, scriptedResponses: 1 },
-    accountTiming: { configAt: 120, savedAt: 121, connectedAt: 125, savedBeforeConnected: true },
+    accountTiming: {
+      configAt: 120,
+      savedAt: 121,
+      railReconnectingAt: 122,
+      railConnectedAt: 125,
+      savedBeforeConnected: true,
+    },
     pressCounts: { person: 4, inspection: 2, fixture: 0 },
     accessibility: { rereads: 1, recovered: 1 },
     trace: [
@@ -276,9 +296,37 @@ describe("Packaged first run public result", () => {
       givingUp: 0,
       recoveredAfterReadingAgain: true,
     });
-    expect(result.scopes).toEqual({ status: "verified", granted: [...FULL_SCOPES] });
+    expect(result.scopes).toEqual({ status: "verified", granted: [...REQUIRED_SCOPES] });
     expect(result.diagnostics.permissionWindowOwners).toEqual(["UserNotificationCenter", "other"]);
     expect(result.timings).toMatchObject({ installEndToWorkspace: 30, workspaceToReply: 60 });
+    expect(result.accountTiming).toMatchObject({
+      railConnectedAt: 125,
+      savedBeforeConnected: true,
+    });
+  });
+
+  it("names a step's picture only when it was published, and says why others were withheld", () => {
+    const result = publicResult(rawResult());
+    expect(result.steps.map(({ screenshot }) => screenshot)).toEqual([
+      null,
+      "02-openclaw-not-found.png",
+      "03-install-openclaw.png",
+      "04-connect-with-full-control.png",
+      "05-configure-scripted-provider.png",
+      null,
+    ]);
+    expect(result.pictures[0]).toEqual({
+      file: "01-clean-mac.png",
+      screen: null,
+      withheld: "not-a-window-crop",
+    });
+    expect(result.pictures[5]!.withheld).toBe("unrecognised-screen");
+    const raw = rawResult();
+    raw.pictures = [{ file: seeded("x"), screen: seeded("y"), withheld: null }];
+    raw.pictures.push({ file: "06-first-bot-replies.png", screen: seeded("y"), withheld: TOKEN });
+    expect(assertPublic(publicResult(raw)).pictures).toEqual([
+      { file: "06-first-bot-replies.png", screen: "unlisted", withheld: "unlisted" },
+    ]);
   });
 
   it("passes a full walk and records the version against the build's pin", () => {
@@ -290,6 +338,8 @@ describe("Packaged first run public result", () => {
       tested: { mode: "pull-request", commit: COMMIT },
       gatewayVersion: { reported: "2026.11.10", expected: "2026.11.10", matches: true },
     });
+    raw.mode = "push";
+    expect(publicResult(raw).tested.mode).toBe("push");
     raw.gatewayVersion.reported = "2026.11.11";
     expect(publicResult(raw).verdict).toBe("failed");
     raw.gatewayVersion = { reported: seeded("OpenClaw"), expected: null };
@@ -297,6 +347,21 @@ describe("Packaged first run public result", () => {
       verdict: "failed",
       gatewayVersion: { reported: null, matches: null },
     });
+  });
+
+  it("requires the six grants the check names, not the app's own list", () => {
+    expect(REQUIRED_SCOPES).toEqual([
+      "operator.read",
+      "operator.write",
+      "operator.approvals",
+      "operator.questions",
+      "operator.admin",
+      "operator.pairing",
+    ]);
+    const raw = rawResult();
+    raw.steps = raw.steps.map((step) => ({ ...step, status: "passed", outcome: "replied" }));
+    raw.scopes.seen = REQUIRED_SCOPES.filter((scope) => scope !== "operator.pairing");
+    expect(publicResult(raw)).toMatchObject({ verdict: "failed", scopes: { status: "missing" } });
   });
 
   it("reports scopes it did not inspect, and a lost view of the app apart from a stopped app", () => {
@@ -320,6 +385,9 @@ describe("Packaged first run public result", () => {
       assertPublic({ ...result, steps: [{ ...result.steps[0]!, screenshot: value }] }),
     ).toThrow(/unlisted value/);
     expect(() =>
+      assertPublic({ ...result, pictures: [{ file: value, screen: null, withheld: null }] }),
+    ).toThrow(/unlisted value/);
+    expect(() =>
       assertPublic({ ...result, settingsReads: { ...result.settingsReads, lines: [value] } }),
     ).toThrow(/unlisted value/);
     expect(() => assertPublic({ ...result, extra: { note: value } })).toThrow(/unlisted value/);
@@ -331,10 +399,146 @@ describe("Packaged first run public result", () => {
   });
 
   it("names known headings and nothing else", () => {
-    expect(screenOf("Make your first bot")).toBe("make-your-first-bot");
-    expect(screenOf("Checking this account…")).toBe("checking-account");
-    expect(screenOf("OpenClaw settings found for work")).toBe("unlisted");
-    for (const value of SEEDED) expect(screenOf(value)).toBe("unlisted");
+    expect(headingId("Make your first bot")).toBe("make-your-first-bot");
+    expect(headingId("Checking this account…")).toBe("checking-account");
+    expect(headingId("OpenClaw settings found for work")).toBe("unlisted");
+    for (const value of SEEDED) expect(headingId(value)).toBe("unlisted");
+  });
+
+  it("publishes no picture once the result is withheld", () => {
+    const out = tempDir("first-run-out-");
+    const raw = tempDir("first-run-raw-");
+    writeFileSync(join(out, "02-openclaw-not-found.png"), "png");
+    writeFileSync(join(out, "result.json"), JSON.stringify({ leaked: TOKEN }));
+    withholdResult(out, raw);
+    expect(readdirSync(out).sort()).toEqual(["result.json", "settings-read.log"]);
+    expect(JSON.parse(readFileSync(join(out, "result.json"), "utf8"))).toEqual({
+      verdict: "failed",
+      failure: "step-failed",
+      withheld: true,
+    });
+    expect(existsSync(join(raw, "02-openclaw-not-found.png"))).toBe(true);
+  });
+});
+
+const picker = [
+  { role: "AXStaticText", text: "Connect an account" },
+  { role: "AXButton", text: "Close" },
+  { role: "AXStaticText", text: "127.0.0.1:49271" },
+];
+
+describe("Packaged first run pictures", () => {
+  it("recognises the screens the walk captures, a sheet before what is under it", () => {
+    expect(screenOf(picker)).toBe("connect-an-account");
+    expect(
+      screenOf([
+        { role: "AXTextArea", text: "Message Juniper" },
+        { role: "AXStaticText", text: "Make your first bot" },
+        { role: "AXButton", text: "Create bot" },
+      ]),
+    ).toBe("make-your-first-bot");
+    expect(
+      screenOf([
+        { role: "AXTextArea", text: "Message Juniper" },
+        { role: "AXStaticText", text: "Granted scopes" },
+      ]),
+    ).toBe("gateway-settings");
+    expect(screenOf([{ role: "AXTextArea", text: "Message Juniper" }])).toBe("conversation");
+    expect(screenOf([{ role: "AXStaticText", text: "Something else" }])).toBeNull();
+  });
+
+  it("publishes a window crop of a recognised screen, the same before and after", () => {
+    expect(pictureDecision(picker, picker, true)).toEqual({
+      screen: "connect-an-account",
+      withheld: null,
+    });
+  });
+
+  it("keeps a whole-display capture on the runner", () => {
+    expect(pictureDecision(picker, picker, false).withheld).toBe("not-a-window-crop");
+  });
+
+  it("keeps a capture on the runner when a read around it failed", () => {
+    expect(pictureDecision(null, picker, true).withheld).toBe("read-failed");
+    expect(pictureDecision(picker, null, true).withheld).toBe("read-failed");
+  });
+
+  it("keeps a forbidden screen on the runner", () => {
+    const token = [...picker, { role: "AXSecureTextField", text: "Gateway token" }];
+    expect(pictureDecision(picker, token, true).withheld).toBe("forbidden-screen");
+    const prompt = [{ role: "SystemPermissionWindow", text: "macOS permission window" }];
+    expect(pictureDecision([...picker, ...prompt], picker, true).withheld).toBe("forbidden-screen");
+  });
+
+  it("keeps a screen with private-looking text on the runner", () => {
+    const address = [192, 0, 2, 7].join(".");
+    for (const text of [TOKEN, PRIVATE_PATH, EMAIL, `ws://${address}:18789`]) {
+      expect(privateText(text)).toBe(true);
+      const shown = [...picker, { role: "AXStaticText", text }];
+      expect(pictureDecision(shown, picker, true).withheld).toBe("private-text");
+    }
+    for (const text of [
+      "ws://127.0.0.1:49271",
+      "Clawtrate Desktop · 5967ae2d",
+      "Uses Acme acme:work.",
+    ])
+      expect(privateText(text)).toBe(false);
+  });
+
+  it("keeps an unrecognised or changing screen on the runner", () => {
+    const other = [{ role: "AXStaticText", text: "Something else" }];
+    expect(pictureDecision(other, other, true).withheld).toBe("unrecognised-screen");
+    const conversation = [{ role: "AXTextArea", text: "Message Juniper" }];
+    expect(pictureDecision(picker, conversation, true).withheld).toBe("screen-changed");
+  });
+});
+
+describe("Packaged first run Gateway page", () => {
+  const page = (version: string[]) => [
+    { role: "AXButton", text: "Gateway" },
+    { role: "AXHeading", text: "Gateway" },
+    { role: "AXStaticText", text: "Gateway" },
+    { role: "AXStaticText", text: "Address" },
+    { role: "AXStaticText", text: "ws://127.0.0.1:49271" },
+    { role: "AXStaticText", text: "Granted scopes" },
+    { role: "AXStaticText", text: REQUIRED_SCOPES.join(", ") },
+    { role: "AXStaticText", text: "Access" },
+    { role: "AXStaticText", text: "Full control" },
+    { role: "AXStaticText", text: "Gateway" },
+    ...version.map((text) => ({ role: "AXStaticText", text })),
+    { role: "AXButton", text: "Disconnect" },
+    { role: "AXStaticText", text: "operator.read 2026.1.1 elsewhere" },
+  ];
+
+  it("reads the scopes and the version from their own rows", () => {
+    for (const version of [
+      ["OpenClaw 2026.11.11 · protocol 4"],
+      ["OpenClaw", "2026.11.11", "· protocol", "4"],
+      ["OpenClaw 2026.11.11"],
+    ]) {
+      const rows = gatewayRows(page(version));
+      expect(grantedScopes(rows)).toEqual([...REQUIRED_SCOPES]);
+      expect(gatewayVersionOf(rows)).toBe("2026.11.11");
+      expect(rows.Address).toBe("ws://127.0.0.1:49271");
+    }
+  });
+
+  it("finds no version or scope outside their rows", () => {
+    const rows = gatewayRows([
+      { role: "AXStaticText", text: "2026.11.11" },
+      { role: "AXStaticText", text: "operator.read, operator.write" },
+      { role: "AXStaticText", text: "Gateway" },
+      { role: "AXButton", text: "Disconnect" },
+    ]);
+    expect(gatewayVersionOf(rows)).toBeNull();
+    expect(grantedScopes(rows)).toEqual([]);
+  });
+
+  it("names the conversation by its composer", () => {
+    expect(composerLabel([{ role: "AXTextArea", text: "Message Juniper" }])).toBe(
+      "Message Juniper",
+    );
+    expect(composerLabel([{ role: "AXStaticText", text: "Message Juniper" }])).toBeNull();
   });
 });
 
@@ -342,16 +546,28 @@ describe("Packaged first run artifact", () => {
   const yaml = createRequire(join(import.meta.dirname, "../apps/desktop/package.json"))(
     "js-yaml",
   ) as { load(text: string): unknown };
-  const workflow = yaml.load(
-    readFileSync(join(import.meta.dirname, "../.github/workflows/first-run.yml"), "utf8"),
-  ) as {
+  const text = readFileSync(
+    join(import.meta.dirname, "../.github/workflows/first-run.yml"),
+    "utf8",
+  );
+  type Step = {
+    uses?: string;
+    name?: string;
+    if?: string;
+    run?: string;
+    env?: Record<string, string>;
+    with?: Record<string, string>;
+  };
+  const workflow = yaml.load(text) as {
     permissions: unknown;
-    on: Record<string, unknown>;
-    jobs: {
-      "first-run": {
-        steps: { uses?: string; name?: string; run?: string; with?: Record<string, string> }[];
-      };
+    on: {
+      pull_request: { paths: string[] };
+      push: { branches: string[]; paths: string[] };
+      workflow_dispatch: unknown;
     };
+    concurrency: { group: string; "cancel-in-progress": string };
+    defaults: { run: { shell: string } };
+    jobs: { "first-run": { steps: Step[] } };
   };
   const steps = workflow.jobs["first-run"].steps;
 
@@ -370,15 +586,51 @@ describe("Packaged first run artifact", () => {
     );
   });
 
-  it("reads only, with no credential left on the runner and no secret", () => {
-    const text = readFileSync(
-      join(import.meta.dirname, "../.github/workflows/first-run.yml"),
-      "utf8",
-    );
+  it("reads only, with no credential left on the runner and the token in one dispatch step", () => {
     expect(workflow.permissions).toEqual({ contents: "read" });
-    expect(Object.keys(workflow.on).sort()).toEqual(["pull_request", "workflow_dispatch"]);
+    expect(Object.keys(workflow.on).sort()).toEqual(["pull_request", "push", "workflow_dispatch"]);
     expect(steps[0]!.with).toEqual({ "persist-credentials": false });
-    expect(text).not.toMatch(/secrets\.|github\.token|pull_request_target/);
+    expect(text).not.toMatch(/secrets\.|pull_request_target/);
+    const tokenSteps = steps.filter((step) => JSON.stringify(step).includes("github.token"));
+    expect(tokenSteps.map(({ name, if: when, env }) => [name, when, env?.GH_TOKEN])).toEqual([
+      [
+        "Get and verify the published app",
+        "github.event_name == 'workflow_dispatch'",
+        "${{ github.token }}",
+      ],
+    ]);
+  });
+
+  it("checks the version before anything exports it, and hides no failure behind a pipe", () => {
+    expect(workflow.defaults.run.shell).toBe("bash");
+    const users = steps.filter((step) => JSON.stringify(step).includes("inputs.version"));
+    expect(users.map(({ name }) => name)).toEqual(["Record what is tested"]);
+    const record = users[0]!.run!;
+    expect(record.indexOf("=~")).toBeLessThan(record.indexOf("FIRST_RUN_RELEASE_VERSION="));
+    for (const { run } of steps) expect(run ?? "").not.toMatch(/\|\s*tee\b|spctl[^\n]*\|/);
+  });
+
+  it("walks main again on a wider list, in runs that are never cancelled", () => {
+    const pr = workflow.on.pull_request.paths;
+    expect(pr).toEqual(
+      expect.arrayContaining([
+        "packages/ui/src/ConnectScreen.tsx",
+        "tools/dev-gateway/src/scripts.ts",
+      ]),
+    );
+    expect(workflow.on.push.branches).toEqual(["main"]);
+    expect(workflow.on.push.paths).toEqual([
+      ...pr,
+      "packages/ui/src/Settings.tsx",
+      "packages/core/src/client.ts",
+      "pnpm-lock.yaml",
+    ]);
+    for (const path of workflow.on.push.paths)
+      expect(path.includes("*") || existsSync(join(import.meta.dirname, "..", path))).toBe(true);
+    expect(workflow.concurrency).toEqual({
+      group: "first-run-${{ github.event.pull_request.number || github.run_id }}",
+      "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    });
   });
 });
 

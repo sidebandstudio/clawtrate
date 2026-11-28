@@ -9,12 +9,12 @@ if (
   process.arch !== "arm64" ||
   process.env.GITHUB_ACTIONS !== "true" ||
   process.env.RUNNER_ENVIRONMENT !== "github-hosted" ||
-  process.env.GITHUB_EVENT_NAME !== "pull_request" ||
+  !["pull_request", "push"].includes(process.env.GITHUB_EVENT_NAME ?? "") ||
   !app ||
   !isAbsolute(app) ||
   !app.endsWith(".app")
 ) {
-  throw new Error("This check only adds a helper to a pull request build on a hosted Mac.");
+  throw new Error("This check only adds a helper to a build from source on a hosted Mac.");
 }
 
 const contents = join(app, "Contents");

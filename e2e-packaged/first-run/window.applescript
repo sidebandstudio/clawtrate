@@ -90,6 +90,34 @@ on run argv
       return (leftEdge as text) & "," & topEdge & "," & windowWidth & "," & windowHeight
     end if
     set itemsInWindow to {appWindow} & (entire contents of appWindow)
+    -- Only the open conversation's messages: the text inside the region named Transcript.
+    if mode is "transcript" then
+      repeat with itemInList in itemsInWindow
+        set uiItem to contents of itemInList
+        set regionName to ""
+        try
+          set regionName to value of attribute "AXDescription" of uiItem as text
+        end try
+        if regionName is not "Transcript" then
+          try
+            set regionName to value of attribute "AXTitle" of uiItem as text
+          end try
+        end if
+        if regionName is "Transcript" then
+          repeat with innerItem in entire contents of uiItem
+            set innerElement to contents of innerItem
+            try
+              set innerRole to value of attribute "AXRole" of innerElement
+              if innerRole is in {"AXStaticText", "AXHeading"} then
+                set output to output & innerRole & tab & my flat(my labelOf(innerElement, innerRole)) & linefeed
+              end if
+            end try
+          end repeat
+          return output & "AXTranscript" & tab & "found"
+        end if
+      end repeat
+      return "AXTranscript" & tab & "missing"
+    end if
     repeat with itemInList in itemsInWindow
       set uiItem to contents of itemInList
       try

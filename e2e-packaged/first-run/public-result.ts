@@ -1,8 +1,10 @@
 // The uploaded result.json is public. It is built here only from fixed ids, numbers, booleans
 // and a few strictly shaped values, so no text the app shows, no log line and no path reaches
 // it. `assertPublic` checks the finished object again before it is written.
-import { FULL_SCOPES } from "../../packages/core/src/scopes.ts";
+import { readdirSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { isSettingsReadLine, settingsReadCounts, settingsReadLog } from "./settings-read-log.ts";
+import { PICTURE_SCREENS, REQUIRED_SCOPES, WITHHELD } from "./screens.ts";
 import { FORBIDDEN_KINDS, STEPS, verdict, type StepStatus } from "./verdict.ts";
 
 /** The message the check types. The public trace names it only as "first-message". */
@@ -27,7 +29,6 @@ export const OUTCOMES = [
   "action-failed",
   "screen-did-not-appear",
   "forbidden-screen",
-  "screenshot-failed",
   "system-observation-failed",
   "setup-could-not-tell",
   "gateway-keeps-account",
@@ -43,6 +44,8 @@ export const OUTCOMES = [
   "sheet-still-open",
   "sheet-closed-without-first-bot",
   "probe-no-scripted-response",
+  "create-pressed-more-than-once",
+  "transcript-not-found",
   "scopes-missing",
   "version-not-shown",
   "version-mismatch",
@@ -59,9 +62,9 @@ export const WAITS = [
   "install-end",
   "account-picker",
   "untouched-account-picker",
-  "first-conversation-or-first-bot",
+  "first-bot-form",
   "account-check-or-conversation",
-  "composer",
+  "new-conversation",
   "scripted-reply",
   "gateway-settings",
   "granted-scopes",
@@ -97,7 +100,8 @@ const SCREENS: readonly [string, RegExp][] = [
 ];
 export const SCREEN_IDS = [...SCREENS.map(([id]) => id), "unlisted"];
 
-export function screenOf(text: string): string {
+/** A heading's id, or "unlisted". */
+export function headingId(text: string): string {
   return SCREENS.find(([, pattern]) => pattern.test(text))?.[0] ?? "unlisted";
 }
 
@@ -120,7 +124,7 @@ export const FIXTURE_NOTES = [
 ] as const;
 export type FixtureNote = (typeof FIXTURE_NOTES)[number];
 
-const SCREENSHOTS = /^(?:0[1-6]-[a-z]+(?:-[a-z]+)*|after-connect-observation)(?:-screen)?\.png$/;
+const SCREENSHOTS = /^0[1-6]-[a-z]+(?:-[a-z]+)*\.png$/;
 const VERSION = /^\d{4}\.\d{1,2}\.\d{1,2}$/;
 const RELEASE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$/;
 const COMMIT = /^[0-9a-f]{40}$/;
@@ -144,14 +148,16 @@ export type RawStep = {
   /** The error's own message. It stays on the runner. */
   message?: string | null;
   screenshot: string | null;
-  screenScreenshot: string | null;
 };
+/** Each capture: published only when `withheld` is null. */
+export type RawPicture = { file: string; screen: string | null; withheld: string | null };
 export type RawResult = {
-  mode: "pull-request" | "release";
+  mode: "pull-request" | "push" | "release";
   testedCommit: string | null;
   pullRequestHead: string | null;
   releaseVersion: string | null;
   steps: RawStep[];
+  pictures: RawPicture[];
   journey: {
     installFinishedAt: number | null;
     workspaceAt: number | null;
@@ -212,6 +218,18 @@ const since = (from: number | null, to: number | null) =>
 const FAILURES = ["app-stopped", "lost-view-of-app", "step-failed"] as const;
 
 export function publicResult(raw: RawResult) {
+  const pictures = raw.pictures.flatMap(({ file, screen, withheld }) =>
+    SCREENSHOTS.test(file)
+      ? [
+          {
+            file,
+            screen: screen === null ? null : pick(screen, PICTURE_SCREENS, "unlisted"),
+            withheld: withheld === null ? null : pick(withheld, WITHHELD, "unlisted"),
+          },
+        ]
+      : [],
+  );
+  const published = new Set(pictures.flatMap(({ file, withheld }) => (withheld ? [] : [file])));
   const steps = STEPS.map((step, index) => {
     const found = raw.steps[index];
     const status = found?.step === step ? found.status : "not-reached";
@@ -221,12 +239,11 @@ export function publicResult(raw: RawResult) {
       seconds: number(found?.seconds) ?? 0,
       outcome: found?.outcome == null ? null : pick(found.outcome, OUTCOMES, "unexpected-error"),
       waitingFor: found?.waitingFor == null ? null : pick(found.waitingFor, WAITS, "unlisted"),
-      lastScreen: found?.lastHeading == null ? null : screenOf(found.lastHeading),
+      lastScreen: found?.lastHeading == null ? null : headingId(found.lastHeading),
       count: number(found?.count),
       forbidden:
         found?.forbidden == null ? null : pick(found.forbidden, FORBIDDEN_KINDS, "unlisted"),
-      screenshot: shaped(found?.screenshot, SCREENSHOTS),
-      screenScreenshot: shaped(found?.screenScreenshot, SCREENSHOTS),
+      screenshot: published.has(found?.screenshot ?? "") ? found!.screenshot : null,
     };
   });
   const stopped = steps.find(({ status }) => status === "failed");
@@ -241,11 +258,11 @@ export function publicResult(raw: RawResult) {
   const reported = shaped(raw.gatewayVersion.reported, VERSION);
   const expected = shaped(raw.gatewayVersion.expected, VERSION);
   const seen = new Set(raw.scopes.seen);
-  const granted = FULL_SCOPES.filter((scope) => seen.has(scope));
+  const granted = REQUIRED_SCOPES.filter((scope) => seen.has(scope));
   const scopes = {
     status: !raw.scopes.inspected
       ? "not-checked"
-      : granted.length === FULL_SCOPES.length
+      : granted.length === REQUIRED_SCOPES.length
         ? "verified"
         : "missing",
     granted,
@@ -255,7 +272,7 @@ export function publicResult(raw: RawResult) {
   const { journey } = raw;
   const screens: { step: string; seconds: number; screens: string[] }[] = [];
   for (const card of journey.cards) {
-    const ids = [...new Set(card.headings.map(screenOf))];
+    const ids = [...new Set(card.headings.map(headingId))];
     if (ids.join() === screens.at(-1)?.screens.join()) continue;
     screens.push({
       step: pick(card.step, STEPS, STEPS[0]),
@@ -269,12 +286,13 @@ export function publicResult(raw: RawResult) {
     verdict: passed && (expected === null || reported === expected) ? "passed" : "failed",
     failure,
     tested: {
-      mode: pick(raw.mode, ["pull-request", "release"] as const, "pull-request"),
+      mode: pick(raw.mode, ["pull-request", "push", "release"] as const, "pull-request"),
       commit: shaped(raw.testedCommit, COMMIT),
       pullRequestHead: shaped(raw.pullRequestHead, COMMIT),
       releaseVersion: shaped(raw.releaseVersion, RELEASE),
     },
     steps,
+    pictures,
     timings: {
       installFinishedAt: number(journey.installFinishedAt),
       workspaceAt: number(journey.workspaceAt),
@@ -313,8 +331,9 @@ export function publicResult(raw: RawResult) {
       [
         "configAt",
         "savedAt",
-        "reconnectNoticeAt",
-        "connectedAt",
+        "sheetWaitingAt",
+        "railReconnectingAt",
+        "railConnectedAt",
         "sheetAdvancedAt",
         "savedBeforeConnected",
       ].map((key) => {
@@ -395,7 +414,9 @@ const ANYWHERE = new Set<string>([
   ...FORBIDDEN_KINDS,
   ...STEPS,
   ...FAILURES,
-  ...FULL_SCOPES,
+  ...REQUIRED_SCOPES,
+  ...PICTURE_SCREENS,
+  ...WITHHELD,
   ...PERMISSION_OWNERS,
   "passed",
   "failed",
@@ -404,6 +425,7 @@ const ANYWHERE = new Set<string>([
   "verified",
   "missing",
   "pull-request",
+  "push",
   "release",
   "press",
   "fixture",
@@ -432,7 +454,7 @@ const BY_KEY: Record<string, RegExp> = {
   reported: VERSION,
   expected: VERSION,
   screenshot: SCREENSHOTS,
-  screenScreenshot: SCREENSHOTS,
+  file: SCREENSHOTS,
   homeMode: /^[0-7]{3}$/,
 };
 
@@ -455,4 +477,19 @@ export function assertPublic<T>(result: T): T {
   };
   walk(result, "", "result");
   return result;
+}
+
+/**
+ * Publishes only that the result was withheld: a fixed result.json, an empty settings-read log
+ * and no picture. Pictures already in the upload folder move to the runner-only folder.
+ */
+export function withholdResult(out: string, raw: string) {
+  writeFileSync(
+    join(out, "result.json"),
+    JSON.stringify({ verdict: "failed", failure: "step-failed", withheld: true }, null, 2) + "\n",
+  );
+  writeFileSync(join(out, "settings-read.log"), "");
+  for (const name of readdirSync(out)) {
+    if (name.endsWith(".png")) renameSync(join(out, name), join(raw, name));
+  }
 }
