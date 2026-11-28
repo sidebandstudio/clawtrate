@@ -19,16 +19,19 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   ALLOWED_TOOLS,
   CODING_AGENT_SCRIPT,
+  PLUGIN_RULE,
   checkHistory,
   checkTurnOutcome,
   devConfig,
   expectedFinalText,
   main,
+  recordedStartOptions,
   sandboxProblems,
 } from "../src/cli.ts";
 import {
   AGENT_STAND_INS_DIR,
   agentStandInsDir,
+  CHECKOUT_DIR,
   gatewayHome,
   gatewayPath,
   nodeLinkDir,
@@ -37,6 +40,7 @@ import {
   providerEnv,
   STAND_INS_ENV,
 } from "../src/env.ts";
+import { loadDevPlugin } from "../src/dev-plugins.ts";
 import { SEED_BOTS } from "../src/seed-data.ts";
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -167,6 +171,30 @@ describe("development gateway config", () => {
       { search: { enabled: true } },
       /^agents\.entries\.pip\.memory is not allowed$/,
     );
+  });
+
+  it("names no `~` path and no secret provider, which OpenClaw would resolve in the person's home", () => {
+    // OpenClaw expands `~` against OPENCLAW_HOME, the person's home (docs/development/dev-gateway.md).
+    const plugins = [
+      ...["clawtrate-dev-signin", "clawtrate-computer", "clawtrate-tool-rules"],
+      ...["clawtrate-bots", "clawtrate-voice", "clawtrate-memory"],
+    ].map((name) => loadDevPlugin(name, CHECKOUT_DIR, PLUGIN_RULE));
+    const every = { accounts: true, images: true, messageTool: true, httpApi: true };
+    const configs = [
+      config,
+      devConfig("t", undefined, undefined, plugins, { ...every, skillReview: true }, "/chromium"),
+    ];
+    const strings = (value: unknown): string[] =>
+      typeof value === "string"
+        ? [value]
+        : value !== null && typeof value === "object"
+          ? Object.values(value).flatMap(strings)
+          : [];
+    for (const each of configs) {
+      expect(each).not.toHaveProperty("secrets");
+      expect(strings(each).filter((value) => value.startsWith("~"))).toEqual([]);
+    }
+    expect(strings(configs[1]).length).toBeGreaterThan(strings(config).length);
   });
 
   it("denies exec globally and lets only the shell bot ask before each command", () => {
@@ -489,6 +517,31 @@ describe("a gateway's PATH (#933)", () => {
     expect(devConfig("t").tools.exec.pathPrepend).toEqual([AGENT_STAND_INS]);
     expect(AGENT_STAND_INS_DIR).toBe(AGENT_STAND_INS);
   });
+
+  it("keeps a test's stand-ins in front of the agent stand-ins for a command run on the gateway", () => {
+    // As on the gateway's own PATH (above): a test's `claude` is the one a bot's command runs.
+    const standIns = realpathSync(temp());
+    const start = { standIns };
+    const config = devConfig("t", undefined, undefined, [], start);
+    expect(config.tools.exec.pathPrepend).toEqual([standIns, AGENT_STAND_INS]);
+    expect(sandboxProblems(config, undefined, undefined, [], start)).toEqual([]);
+    // The order is part of the contract: a config with the agent stand-ins first is refused.
+    const swapped = clone(config);
+    swapped.tools.exec.pathPrepend = [AGENT_STAND_INS, standIns];
+    expect(sandboxProblems(swapped, undefined, undefined, [], start)).not.toEqual([]);
+    // Recorded by the start that had them, and read back only as one absolute PATH entry.
+    const runDir = temp();
+    for (const [value, ok] of [
+      [standIns, true],
+      ["relative/stand-ins", false],
+      [`${standIns}:/elsewhere`, false],
+      [7, false],
+    ] as const) {
+      writeFileSync(join(runDir, "start-options.json"), JSON.stringify({ standIns: value }));
+      if (ok) expect(recordedStartOptions({ runDir })).toEqual({ standIns: value });
+      else expect(() => recordedStartOptions({ runDir })).toThrow(/not a record of start options/);
+    }
+  });
 });
 
 describe("the gateway's home (#933)", () => {
@@ -501,10 +554,13 @@ describe("the gateway's home (#933)", () => {
     dirs.push(dir);
     return dir;
   };
-  /** The profile files a login or interactive sh, bash or zsh reads in its home. */
+  /**
+   * The profile files a login or interactive sh, bash or zsh reads in its home. A login bash reads
+   * the first of `.bash_profile`, `.bash_login` and `.profile` there is.
+   */
   const PROFILES = [
     ...[".zshenv", ".zprofile", ".zshrc", ".zlogin"],
-    ...[".profile", ".bash_profile", ".bashrc"],
+    ...[".profile", ".bash_profile", ".bash_login", ".bashrc"],
   ];
   /**
    * The login shells OpenClaw starts to read a `PATH` (`dist/shell-env-*.mjs`): the process's
@@ -520,14 +576,14 @@ describe("the gateway's home (#933)", () => {
   ].filter(([shell]) => existsSync(shell!));
 
   /** A person's home whose every profile file runs a program by its full path, which notes it. */
-  const trappedHome = () => {
+  const trappedHome = (files: string[] = PROFILES) => {
     const home = temp();
     const marker = join(home, "ran.txt");
     const tool = join(home, "bin", "agent-tool");
     mkdirSync(join(home, "bin"));
     writeFileSync(tool, `#!/bin/sh\nprintf '%s\\n' "$1" >> '${marker}'\n`);
     chmodSync(tool, 0o755);
-    for (const file of PROFILES) writeFileSync(join(home, file), `'${tool}' ${file}\n`);
+    for (const file of files) writeFileSync(join(home, file), `'${tool}' ${file}\n`);
     const ran = () => (existsSync(marker) ? readFileSync(marker, "utf8").trim() : "");
     return { home, ran };
   };
@@ -565,22 +621,28 @@ describe("the gateway's home (#933)", () => {
   });
 
   it("keeps a login shell the gateway starts from running anything a person's profile calls", () => {
-    const person = trappedHome();
-    const stateDir = join(temp(), ".openclaw-clawtrate-dev-alpha");
-    mkdirSync(gatewayHome(stateDir), { recursive: true });
-    const instance = { name: "alpha", stateDir, gatewayPort: 19240 };
-    const env = openclawEnv({ HOME: person.home, LANG: "C" }, instance);
-    expect(LOGIN_SHELLS.length).toBeGreaterThan(1);
-    for (const argv of LOGIN_SHELLS) {
-      const run = loginShell(argv, env, stateDir);
-      expect(run.status, `${argv.join(" ")}: ${run.stderr}`).toBe(0);
-      expect(person.ran(), argv.join(" ")).toBe("");
-    }
-    // The same shells with the person's home run their profile: the tripwire is live.
-    for (const argv of LOGIN_SHELLS) {
-      const before = person.ran();
-      loginShell(argv, { ...env, HOME: person.home }, stateDir);
-      expect(person.ran().length, argv.join(" ")).toBeGreaterThan(before.length);
+    // Every profile file, and every one but `.bash_profile`, so a login bash reads `.bash_login`.
+    for (const files of [PROFILES, PROFILES.filter((file) => file !== ".bash_profile")]) {
+      const person = trappedHome(files);
+      const stateDir = join(temp(), ".openclaw-clawtrate-dev-alpha");
+      mkdirSync(gatewayHome(stateDir), { recursive: true });
+      const instance = { name: "alpha", stateDir, gatewayPort: 19240 };
+      const env = openclawEnv({ HOME: person.home, LANG: "C" }, instance);
+      expect(LOGIN_SHELLS.length).toBeGreaterThan(1);
+      for (const argv of LOGIN_SHELLS) {
+        const run = loginShell(argv, env, stateDir);
+        expect(run.status, `${argv.join(" ")}: ${run.stderr}`).toBe(0);
+        expect(person.ran(), argv.join(" ")).toBe("");
+      }
+      // The same shells with the person's home run their profile: the tripwire is live.
+      for (const argv of LOGIN_SHELLS) {
+        const before = person.ran();
+        loginShell(argv, { ...env, HOME: person.home }, stateDir);
+        expect(person.ran().length, argv.join(" ")).toBeGreaterThan(before.length);
+      }
+      if (!files.includes(".bash_profile") && existsSync("/bin/bash")) {
+        expect(person.ran().split("\n")).toContain(".bash_login");
+      }
     }
   });
 });

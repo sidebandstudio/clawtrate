@@ -7,7 +7,9 @@
 // those folders under a home folder the test gives the tool: starting the gateway, seeding it and
 // refreshing its model list run none of them. Each profile file a login or interactive shell
 // reads in that home runs a tripwire by its full path: the seed's approved shell command, before
-// which the gateway reads a PATH from a login shell, runs none of them either.
+// which the gateway reads a PATH from a login shell, runs none of them either. A test's own
+// stand-ins (`DEV_GATEWAY_STAND_INS`) come first for that command, as on the gateway's PATH: the
+// seed's approved `ls` runs the test's `ls`, which notes it and runs the system's.
 //
 // Its own instance, started in beforeAll and reset in afterAll, recorded first in a run record of
 // its own with the home it lives in, so a worker killed outright is cleaned up by the next
@@ -21,7 +23,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,6 +39,7 @@ import {
 import { listInstances, resetInstance } from "./global-setup.ts";
 import {
   cleanUp,
+  readRecord,
   recordPath,
   recoverDeadRuns,
   saveRecord,
@@ -80,12 +82,13 @@ const HOME_BIN_DIRS = [
 /** The profile files a login or interactive sh, bash or zsh reads in its home. */
 const PROFILES = [
   ...[".zshenv", ".zprofile", ".zshrc", ".zlogin"],
-  ...[".profile", ".bash_profile", ".bashrc"],
+  ...[".profile", ".bash_profile", ".bash_login", ".bashrc"],
 ];
 
 let home = "";
 let ran = "";
 let profileRan = "";
+let standInRan = "";
 let callerPath = "";
 let savedHome: string | undefined;
 
@@ -121,12 +124,25 @@ test.beforeAll(async () => {
   writeFileSync(called, tripwire(profileRan));
   chmodSync(called, 0o755);
   for (const file of PROFILES) writeFileSync(join(home, file), `'${called}' ${file}\n`);
+  // A test's own stand-in for the seed's approved command, which notes it and runs the system's.
+  const standIns = join(home, "test-stand-ins");
+  standInRan = join(home, "stand-in-ran.txt");
+  mkdirSync(standIns);
+  writeFileSync(
+    join(standIns, "ls"),
+    `#!/bin/sh\nprintf 'ls %s\\n' "$*" >> '${standInRan}'\nexec /bin/ls "$@"\n`,
+  );
+  chmodSync(join(standIns, "ls"), 0o755);
   // The caller's PATH, with tripwires first: where a developer's own tools would be.
   callerPath = `${join(home, "caller-bin")}:${process.env.PATH ?? ""}`;
   savedHome = process.env.HOME;
   // This process's own calls to the tool (listing, resetting, the runner below) use it too.
   process.env.HOME = home;
-  const env: NodeJS.ProcessEnv = { ...process.env, PATH: callerPath };
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: callerPath,
+    DEV_GATEWAY_STAND_INS: standIns,
+  };
   delete env.CLAWTRATE_DEV_INSTANCE;
   // Started and seeded, as every development gateway is.
   process.stdout.write(
@@ -157,6 +173,11 @@ test.afterAll(async () => {
 test("#933: a seeded start runs nothing the person's login profile calls", async () => {
   // The seed runs the shell bot's command, approved by the tool, on the gateway (seed-data.ts).
   expect(read(profileRan)).toBe("");
+});
+
+test("#933: a command a bot runs on the gateway finds a test's own stand-ins first", async () => {
+  // The seed's approved `ls`, with the login shell's PATH and the agent stand-ins behind them.
+  expect(read(standInRan)).toBe("ls");
 });
 
 test("#933: starting, seeding and refreshing the model list run no agent tool of the person's", async () => {
@@ -199,7 +220,6 @@ test("#933: the next run stops the gateway and provider of a worker killed mid-r
   });
   const exited = new Promise<void>((resolve) => worker.once("exit", () => resolve()));
   let started: { run: string; name: string; runId: string; home: string } | null = null;
-  let procs: { pid: number; identity: string }[] = [];
   try {
     started = await new Promise((resolve, reject) => {
       let said = "";
@@ -212,7 +232,7 @@ test("#933: the next run stops the gateway and provider of a worker killed mid-r
       );
     });
     const marker = readMarker(stateDirFor(started!.name, started!.home));
-    procs = [
+    const procs = [
       { pid: marker?.gatewayPid ?? 0, identity: marker?.gatewayIdentity ?? "" },
       { pid: marker?.providerPid ?? 0, identity: marker?.providerIdentity ?? "" },
     ];
@@ -230,22 +250,15 @@ test("#933: the next run stops the gateway and provider of a worker killed mid-r
     expect(existsSync(recordPath(RECORDS, started!.run))).toBe(false);
     expect(existsSync(started!.home)).toBe(false);
   } finally {
-    // Whatever failed above, nothing of the worker's stays: its processes by their recorded pids,
-    // then its instance, home and record.
+    // Whatever failed above, the worker's run is cleaned up as an interrupted run is: its instance
+    // reset in its home, which proves its processes stopped, and only then its home and record
+    // removed. Whatever can't be is kept, with the record, for the next run to try again.
     worker.kill("SIGKILL");
     await exited;
-    if (started) {
-      if (existsSync(started.home)) {
-        try {
-          resetInstance(started.name, started.runId, started.home);
-        } catch (error) {
-          process.stderr.write(`${String(error)}\n`);
-        }
-      }
-      for (const { pid, identity } of procs)
-        if (processState(pid, identity, processIdentity) === "alive") process.kill(pid, "SIGTERM");
-      rmSync(started.home, { recursive: true, force: true });
-      rmSync(recordPath(RECORDS, started.run), { force: true });
+    const left = started && readRecord(recordPath(RECORDS, started.run));
+    if (left) {
+      for (const problem of cleanUp(RECORDS, left, resetInstance))
+        process.stderr.write(`${problem}\n`);
     }
   }
 });

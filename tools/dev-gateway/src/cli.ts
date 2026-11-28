@@ -92,6 +92,7 @@ import {
   parseJsonOutput,
   providerEnv,
   refuseWindows,
+  standInsDir,
   type Gated,
   type InstancePaths,
   type RunResult,
@@ -464,6 +465,11 @@ export type StartOptions = {
    * The config is written in that version's form, and its stamps are checked against it.
    */
   openclaw?: OpenclawVersion;
+  /**
+   * A test's own stand-ins (`DEV_GATEWAY_STAND_INS`, `standInsDir`), taken from the start's
+   * environment: first on the `PATH` of a command a bot runs, as on the gateway's.
+   */
+  standIns?: string;
 };
 
 /** The config the development gateway runs with. Written fresh by every start. */
@@ -569,8 +575,12 @@ export function devConfig(
       // This global policy is inherited by every bot without its own override,
       // including bots created later. Only the shell bot overrides it, with "ask".
       // A command it runs on the gateway gets the login shell's PATH in front of the gateway's
-      // (both versions); the agent stand-ins go in front of that, inherited by every bot (#933).
-      exec: { mode: "deny", pathPrepend: [AGENT_STAND_INS_DIR] },
+      // (both versions); the agent stand-ins go in front of that, inherited by every bot (#933),
+      // after a test's own, which come first there as on the gateway's PATH.
+      exec: {
+        mode: "deny",
+        pathPrepend: [...(options.standIns ? [options.standIns] : []), AGENT_STAND_INS_DIR],
+      },
       // Bot-to-bot messages only between the pair; both ends must match.
       agentToAgent: { enabled: true, allow: [...MESSAGING_PAIR] },
       // File tools stay inside each bot's own workspace.
@@ -874,6 +884,10 @@ export function instanceForm(inst: { runDir: string }): Shape {
 /** What this run of the instance was started with besides plugins, beside its run file. */
 const startOptionsFile = (inst: DevInstance) => join(inst.runDir, "start-options.json");
 
+/** A recorded test stand-ins folder: absent, or one absolute `PATH` entry, as `standInsDir` gave. */
+const recordedStandIns = (value: unknown) =>
+  value === undefined || (typeof value === "string" && isAbsolute(value) && !value.includes(":"));
+
 export function recordedStartOptions(inst: { runDir: string }): StartOptions {
   const path = join(inst.runDir, "start-options.json");
   if (!existsSync(path)) return {};
@@ -891,7 +905,8 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
         key !== "messageTool" &&
         key !== "httpApi" &&
         key !== "skillReview" &&
-        key !== "openclaw",
+        key !== "openclaw" &&
+        key !== "standIns",
     ) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).accounts) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).defaultLocalPairing) ||
@@ -901,7 +916,8 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).skillReview) ||
     !renewChoice((recorded as StartOptions).renewTimeoutMs) ||
     ((recorded as StartOptions).openclaw !== undefined &&
-      !isOpenclawVersion((recorded as StartOptions).openclaw))
+      !isOpenclawVersion((recorded as StartOptions).openclaw)) ||
+    !recordedStandIns((recorded as StartOptions).standIns)
   ) {
     throw new Error(`${path} is not a record of start options`);
   }
@@ -1392,6 +1408,9 @@ export async function start(
     ...(options.httpApi ? { httpApi: true } : {}),
     ...(options.skillReview ? { skillReview: true } : {}),
   };
+  // A test's stand-ins, refused here if they name a folder outside the temporary folder.
+  const standIns = standInsDir(process.env);
+  if (standIns) startOptions.standIns = standIns;
   // Refused before anything changes: a name that is not this checkout's own
   // plugin, or whose addition breaks the rule for plugins.
   const plugins = loadPlugins(inst, options.plugins ?? []);
