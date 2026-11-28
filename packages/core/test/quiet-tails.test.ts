@@ -38,6 +38,7 @@ describe("F-560 F-590: reading a task's last rows when its preview may be a quie
     const { client } = await phoneClient(gateway);
     await until(() => client.state.quietTails?.[PIP_KEY] !== undefined);
     expect(client.state.quietTails?.[PIP_KEY]).toEqual({
+      gatewayId: "gw-a",
       updatedAt: T + 40_005,
       preview: NOTE_LISTED,
       end: { readFrom: T + 2_000, shown: "The trail is open." },
@@ -98,19 +99,92 @@ describe("F-560 F-590: reading a task's last rows when its preview may be a quie
     client.stop();
   });
 
-  it("a read that fails leaves the task as listed, isn't asked again on that connection, and is on the next", async () => {
+  it("a read that fails leaves the task as listed, and isn't asked again, on the next connection either, until its row changes", async () => {
     const gateway = noted();
     gateway.failTails = true;
     const { client } = await phoneClient(gateway);
     await until(() => client.state.quietTails?.[PIP_KEY] !== undefined);
     expect(client.state.quietTails?.[PIP_KEY]?.end).toBeNull();
+    gateway.failTails = false;
     gateway.relist();
+    const { connectedAt } = client.state.connection;
+    gateway.fake.dropAll();
+    await until(
+      () =>
+        client.state.connection.connectedAt !== connectedAt &&
+        client.state.discovery.status === "ready" &&
+        client.state.connection.gatewayId !== null,
+    );
     await sleep(400);
     expect(gateway.tailReads()).toBe(1);
-    gateway.failTails = false;
-    gateway.fake.dropAll();
+    gateway.write(PIP_KEY, note(T + 50_000));
+    gateway.relist();
     await until(() => client.state.quietTails?.[PIP_KEY]?.end != null);
     expect(gateway.tailReads()).toBe(2);
+    client.stop();
+  });
+
+  it("reads only a task the host has read there, and none for a host that asks for none", async () => {
+    const gateway = noted();
+    gateway.task("agent:pip:other");
+    gateway.write("agent:pip:other", note(T + 45_000));
+    const asked: string[] = [];
+    const some = await phoneClient(gateway, {
+      client: {
+        readQuietTail: (gatewayId, key) => {
+          asked.push(`${gatewayId} ${key}`);
+          return key === PIP_KEY;
+        },
+      },
+    });
+    await until(() => some.client.state.quietTails?.[PIP_KEY] !== undefined);
+    await sleep(300);
+    expect(
+      gateway.fake.calls("chat.history").map((each) => (each as { sessionKey: string }).sessionKey),
+    ).toEqual([PIP_KEY]);
+    expect(asked).toContain("gw-a agent:pip:other");
+    some.client.stop();
+    const none = noted();
+    const { client } = await phoneClient(none, { readsTails: false });
+    await sleep(400);
+    expect(none.tailReads()).toBe(0);
+    expect(client.state.quietTails).toBeUndefined();
+    client.stop();
+  });
+
+  it("a task that goes, or whose row moves, while its read is on the way leaves nothing of that read", async () => {
+    const gateway = noted();
+    let answer = () => {};
+    gateway.holdTails = new Promise((resolve) => (answer = resolve));
+    const { client } = await phoneClient(gateway);
+    await until(() => gateway.tailReads() === 1);
+    gateway.rows.delete(PIP_KEY);
+    gateway.relist();
+    const gone = () => Object.values(client.state.tasksByBot).flat().length === 0;
+    await until(gone);
+    // Not for a moment: a viewer's snapshot could hold it.
+    let kept = false;
+    client.store.subscribe(() => (kept ||= gone() && PIP_KEY in (client.state.quietTails ?? {})));
+    answer();
+    await sleep(300);
+    expect(kept).toBe(false);
+    expect(client.state.quietTails ?? {}).toEqual({});
+    // Back with a newer row: read for that row.
+    gateway.holdTails = null;
+    gateway.rows.set(PIP_KEY, {
+      key: PIP_KEY,
+      sessionId: `s-${PIP_KEY}`,
+      updatedAt: T,
+      unread: true,
+    });
+    gateway.write(PIP_KEY, note(T + 60_000));
+    gateway.relist();
+    await until(() => client.state.quietTails?.[PIP_KEY]?.updatedAt === T + 60_005);
+    // Gone again, and what was read of it with it.
+    gateway.rows.delete(PIP_KEY);
+    gateway.relist();
+    await until(gone);
+    expect(client.state.quietTails).toEqual({});
     client.stop();
   });
 
@@ -145,10 +219,52 @@ describe("F-560 F-590: reading a task's last rows when its preview may be a quie
     await until(() => client.state.connection.gatewayId === "gw-b" && b.tailReads() === 1);
     await until(() => client.state.quietTails?.[PIP_KEY] !== undefined);
     expect(client.state.quietTails?.[PIP_KEY]).toEqual({
+      gatewayId: "gw-b",
       updatedAt: T + 40_005,
       preview: NOTE_LISTED,
       end: null,
     });
+    client.stop();
+  });
+
+  it("another gateway at the same address is read for itself; the same one, reconnected, isn't read again", async () => {
+    const gateway = noted("gw-a");
+    const { client } = await phoneClient(gateway);
+    await until(() => client.state.quietTails?.[PIP_KEY]?.end != null);
+    const { connectedAt } = client.state.connection;
+    gateway.fake.dropAll();
+    await until(
+      () =>
+        client.state.connection.connectedAt !== connectedAt &&
+        client.state.discovery.status === "ready" &&
+        client.state.connection.gatewayId !== null,
+    );
+    await sleep(400);
+    expect(gateway.tailReads()).toBe(1);
+    expect(client.state.quietTails?.[PIP_KEY]?.end).not.toBeNull();
+    // Another gateway answers there: the same row, whose last message is a bot's in the note's words.
+    gateway.fake.handlers["gateway.identity.get"] = () => ({ deviceId: "gw-b" });
+    gateway.histories.set(PIP_KEY, [reply(NOTE_TEXT, T + 40_000)]);
+    gateway.fake.dropAll();
+    await until(() => client.state.quietTails?.[PIP_KEY]?.gatewayId === "gw-b");
+    expect(client.state.quietTails?.[PIP_KEY]?.end).toBeNull();
+    expect(gateway.tailReads()).toBe(2);
+    client.stop();
+  });
+
+  it("reads nothing until the gateway is named, and then it does", async () => {
+    const gateway = noted("gw-a");
+    let named = false;
+    gateway.fake.handlers["gateway.identity.get"] = () => {
+      if (!named) throw new Error("not yet");
+      return { deviceId: "gw-a" };
+    };
+    const { client } = await phoneClient(gateway, { named: false });
+    await sleep(400);
+    expect(client.state.connection.gatewayId).toBeNull();
+    expect(gateway.tailReads()).toBe(0);
+    named = true;
+    await until(() => client.state.quietTails?.[PIP_KEY]?.end != null);
     client.stop();
   });
 
@@ -164,14 +280,19 @@ describe("F-560 F-590: reading a task's last rows when its preview may be a quie
       unread: true,
     };
     const end = { readFrom: T + 2_000, shown: "The trail is open." };
-    const tail = { updatedAt: T + 40_005, preview: NOTE_LISTED, end };
-    expect(seenThroughQuietTail(task, T + 2_005, tail)).toBe(T + 40_005);
+    const tail = { gatewayId: "gw-a", updatedAt: T + 40_005, preview: NOTE_LISTED, end };
+    expect(seenThroughQuietTail(task, T + 2_005, tail, "gw-a")).toBe(T + 40_005);
+    // Another gateway's row, or one whose gateway isn't named yet, with the same time and words.
+    expect(seenThroughQuietTail(task, T + 2_005, tail, "gw-b")).toBe(T + 2_005);
+    expect(seenThroughQuietTail(task, T + 2_005, tail, null)).toBe(T + 2_005);
     // A newer row with the same words, and a change of its words.
     const newer = { ...task, updatedAt: T + 60_005 };
-    expect(seenThroughQuietTail(newer, T + 2_005, tail)).toBe(T + 2_005);
-    expect(seenThroughQuietTail({ ...task, preview: "Rain" }, T + 2_005, tail)).toBe(T + 2_005);
+    expect(seenThroughQuietTail(newer, T + 2_005, tail, "gw-a")).toBe(T + 2_005);
+    expect(seenThroughQuietTail({ ...task, preview: "Rain" }, T + 2_005, tail, "gw-a")).toBe(
+      T + 2_005,
+    );
     // Read before the row ahead of the quiet lines, or never: still to read.
-    expect(seenThroughQuietTail(task, T + 1_000, tail)).toBe(T + 1_000);
-    expect(seenThroughQuietTail(task, undefined, tail)).toBeUndefined();
+    expect(seenThroughQuietTail(task, T + 1_000, tail, "gw-a")).toBe(T + 1_000);
+    expect(seenThroughQuietTail(task, undefined, tail, "gw-a")).toBeUndefined();
   });
 });

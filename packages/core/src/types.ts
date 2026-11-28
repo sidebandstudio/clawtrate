@@ -589,10 +589,11 @@ export type ListedRow = { updatedAt: number | null; preview: string | null };
 export type QuietEnd = { readFrom: number | null; shown: string | null };
 
 /**
- * A read of a task's last rows (`quiet-tails.ts`), asked for while the list held this row, and the
- * quiet lines it ended with, or null when it didn't end with any or the read failed.
+ * A read of a task's last rows (`quiet-tails.ts`) on the gateway `gatewayId`, asked for while the
+ * list held this row, and the quiet lines it ended with, or null when it didn't end with any or the
+ * read failed.
  */
-export type QuietTail = ListedRow & { end: QuietEnd | null };
+export type QuietTail = ListedRow & { gatewayId: string; end: QuietEnd | null };
 
 /** Loading bots and tasks after each connect, separate from the socket's own state. */
 export type DiscoveryState = {

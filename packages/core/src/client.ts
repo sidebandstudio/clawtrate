@@ -863,6 +863,12 @@ export type ClientOptions = {
    */
   readOnly?: boolean;
   /**
+   * Set by a host that keeps its own memory of what it read, by gateway: whether it has read this
+   * task there. Then a connection that doesn't write reads the last rows of such a task when its
+   * preview may be a quiet line (`quiet-tails.ts`). No reads without it.
+   */
+  readQuietTail?: (gatewayId: string, key: string) => boolean;
+  /**
    * Whether Clawtrate keeps its section in the bots' instructions current (guides.ts). Always,
    * in every shipped host; only checks of other features turn it off, so their gateways see no
    * file reads they don't count on.
@@ -1683,6 +1689,7 @@ export class ClawtrateClient {
     request: (method, params) => this.request(method, params),
     connection: () => this.epoch,
     marksSkillNotes: () => this.marksSkillNotes(),
+    hasRead: (gatewayId, key) => this.options.readQuietTail?.(gatewayId, key) === true,
   });
   /** Tasks whose read on opening is on its way: one per task at a time, however often it is asked. */
   private readonly openedReads = new Set<string>();
@@ -10740,6 +10747,8 @@ export class ClawtrateClient {
     // The record of name changes is this gateway's: read again once the gateway is named, as a
     // retried identity read names it after the connection's own read found it unnamed.
     if (current() && named) void this.botNames.loadRecord();
+    // Tails count only for a named gateway: those kept, and those still to read.
+    if (current() && named) this.quietTails.onTasks();
     // The guide change after this connection's connect found it unnamed: once, now it is named.
     const unnamed = this.guidesUnnamed;
     if (current() && unnamed?.generation === this.generation && unnamed.epoch === this.epoch) {

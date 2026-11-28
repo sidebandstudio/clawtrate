@@ -79,9 +79,21 @@ export function withReads(
   return withinGateways({ ...reads, [gatewayId]: { usedAt: now, seen: bounded(seen) } });
 }
 
-/** A task the chat shows has been read on this gateway, as of its time now. */
+/** Whether this phone has read a task on a gateway, as kept on this device. */
+export function hasRead(store: ReadsStore, gatewayId: string, key: string): boolean {
+  return Object.hasOwn(readsOn(loadReads(store), gatewayId), key);
+}
+
+/**
+ * A task the chat shows has been read on this gateway, as of its time now. Reading is a use of the
+ * gateway, whatever it adds.
+ */
 export function readTask(reads: Reads, gatewayId: string | null, task: Task, now: number): Reads {
-  return withReads(reads, gatewayId, markSeen(readsOn(reads, gatewayId), task), now);
+  const kept = gatewayId === null ? undefined : reads[gatewayId];
+  const seen = markSeen(readsOn(reads, gatewayId), task);
+  if (gatewayId !== null && kept?.seen === seen)
+    return kept.usedAt < now ? { ...reads, [gatewayId]: { usedAt: now, seen } } : reads;
+  return withReads(reads, gatewayId, seen, now);
 }
 
 /**

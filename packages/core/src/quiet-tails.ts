@@ -1,15 +1,24 @@
-// Reading the last rows of a task whose preview may be a quiet line (F-560, F-590), for a viewer
-// that keeps its own memory of what it read: a connection that doesn't write, as the iPhone's
-// always is. The gateway's skill note and its update notice move a task's `updatedAt` and become
-// its listed preview, but its row doesn't say so, and the viewer may not hold the task's history:
-// a chat that was left, or a launch since. So, once for the row a task lists, the client reads that
-// task's last few rows (`chat.history`, read scope only) and keeps what their end says of that row
-// (`QuietTail`). Asked for after the list held the row, the read holds whatever made it: a row
-// moved since, by a newer reply or a change without a preview, matches no tail and is read again.
-// Nothing is marked read on the gateway. A read that fails, or a guess that was wrong, leaves the
-// task as the gateway lists it. docs/decisions.md, "The gateway's skill notes", records why.
+// Reading the last rows of a task whose preview may be a quiet line (F-560, F-590), for a host that
+// keeps its own memory of what it read and asks for it (`ClientOptions.readQuietTail`): the iPhone,
+// whose connection never writes. The gateway's skill note and its update notice move a task's
+// `updatedAt` and become its listed preview, but its row doesn't say so, and the phone may not hold
+// the task's history: a chat that was left, or a launch since. So, once for the row a task it has
+// read lists, the client reads that task's last few rows (`chat.history`, read scope only) and keeps
+// what their end says of that row (`QuietTail`). Asked for after the list held the row, the read
+// holds whatever made it: a row moved since, by a newer reply or a change without a preview,
+// matches no tail and is read again. Each is tied to the gateway named when it was asked for, and
+// counts for no other, at the same address too. Nothing is marked read on the gateway. A read that
+// fails, or a guess that was wrong, leaves the task as the gateway lists it until its row changes.
+// docs/decisions.md, "The gateway's skill notes", records why.
 
-import { asRecord, historyHoldsRow, mapHistory, quietEnd, startedTaskSince } from "./mapping.ts";
+import {
+  asRecord,
+  historyHoldsRow,
+  mapHistory,
+  quietEnd,
+  startedTaskSince,
+  tailHoldsRow,
+} from "./mapping.ts";
 import type { ClawtrateState, QuietTail, Task } from "./types.ts";
 import { updateNoticeScope } from "./update-notice.ts";
 
@@ -31,10 +40,12 @@ export type QuietTailContext = {
   connection(): number;
   /** The gateway marks its skill notes (`mapHistory`'s `skillNotesMarked`). */
   marksSkillNotes(): boolean;
+  /** Whether the host has read this task on this gateway; never on a host that asks for no reads. */
+  hasRead(gatewayId: string, key: string): boolean;
 };
 
-const sameRow = (task: Task, tail: QuietTail | undefined) =>
-  tail?.updatedAt === task.updatedAt && tail.preview === task.preview;
+/** A task to read, as the list held it, and the gateway it is on. */
+type Wanted = { task: Task; gatewayId: string };
 
 /** One read at a time, at most `MAX_QUIET_TAIL_READS` on a connection, newest tasks first. */
 export class QuietTailReads {
@@ -49,32 +60,40 @@ export class QuietTailReads {
   }
 
   /**
-   * After the list or the connection changed: the tails of rows no longer listed go, and on a new
-   * connection so do those that found nothing quiet, which are read once more. Then the next read.
+   * After the list, the connection or the gateway's identity changed: the tails of rows no longer
+   * listed, or of any gateway but the one named now, go. Then the next read.
    */
   onTasks(): void {
     const state = this.ctx.state();
-    const fresh = this.ctx.connection() !== this.connection;
-    if (fresh) {
+    const { gatewayId } = state.connection;
+    if (this.ctx.connection() !== this.connection) {
       this.connection = this.ctx.connection();
       this.reads = 0;
     }
     const tails = state.quietTails ?? {};
-    const listed = Object.values(state.tasksByBot).flat();
-    const keep = (key: string, tail: QuietTail) => {
-      const task = listed.find((each) => each.key === key);
-      return task !== undefined && sameRow(task, tail) && (!fresh || tail.end !== null);
-    };
-    const kept = Object.entries(tails).filter(([key, tail]) => keep(key, tail));
+    const kept = Object.entries(tails).filter(([key, tail]) =>
+      tailHoldsRow(this.listed(state, key), tail, gatewayId),
+    );
     if (kept.length !== Object.keys(tails).length) this.ctx.setTails(Object.fromEntries(kept));
     this.next();
   }
 
-  /** The newest listed task whose preview may be a quiet line that nothing vouches for yet. */
-  private wanted(state: ClawtrateState): Task | null {
+  private listed(state: ClawtrateState, key: string): Task | undefined {
+    return Object.values(state.tasksByBot)
+      .flat()
+      .find((task) => task.key === key);
+  }
+
+  /**
+   * The newest listed task the host has read whose preview may be a quiet line that nothing
+   * vouches for yet.
+   */
+  private wanted(state: ClawtrateState): Wanted | null {
     const { connection, discovery } = state;
     if (connection.status !== "connected" || connection.canWrite || discovery.status !== "ready")
       return null;
+    const { gatewayId } = connection;
+    if (gatewayId === null) return null;
     const scope = updateNoticeScope(state);
     const followed = Boolean(scope.updated?.some((run) => run.gatewayId === scope.gatewayId));
     let best: Task | null = null;
@@ -83,34 +102,40 @@ export class QuietTailReads {
       if (best && (best.updatedAt ?? 0) >= task.updatedAt) continue;
       const shaped =
         task.preview.startsWith(NOTE_PREVIEW_START) || (followed && task.key === scope.mainKey);
-      if (!shaped || sameRow(task, state.quietTails?.[task.key])) continue;
+      if (!shaped || tailHoldsRow(task, state.quietTails?.[task.key], gatewayId)) continue;
+      if (!this.ctx.hasRead(gatewayId, task.key)) continue;
       // A history read after the list held this row already says.
       if (historyHoldsRow(task, state.transcripts[task.key])) continue;
       best = task;
     }
-    return best;
+    return best && { task: best, gatewayId };
   }
 
   private next(): void {
     if (this.reading || this.reads >= MAX_QUIET_TAIL_READS) return;
-    const task = this.wanted(this.ctx.state());
-    if (!task) return;
+    const wanted = this.wanted(this.ctx.state());
+    if (!wanted) return;
+    const { task } = wanted;
     this.reading = true;
     this.reads += 1;
     const connection = this.connection;
-    void this.read(task).then((tail) => {
+    void this.read(wanted).then((tail) => {
       this.reading = false;
-      // A read the connection's end cut off says nothing; the next connection reads its own.
-      if (this.ctx.connection() !== connection) return this.onTasks();
-      this.ctx.setTails({ ...this.ctx.state().quietTails, [task.key]: tail });
-      this.next();
+      // It says something only of the gateway, connection and row it was asked for: one that has
+      // gone or moved meanwhile is left, and read again if it's still wanted.
+      const state = this.ctx.state();
+      const still =
+        this.ctx.connection() === connection &&
+        tailHoldsRow(this.listed(state, task.key), tail, state.connection.gatewayId);
+      if (still) this.ctx.setTails({ ...state.quietTails, [task.key]: tail });
+      this.onTasks();
     });
   }
 
   /** What the task's last rows say of the row it listed when they were asked for. */
-  private async read(task: Task): Promise<QuietTail> {
-    const row = { updatedAt: task.updatedAt, preview: task.preview };
+  private async read({ task, gatewayId }: Wanted): Promise<QuietTail> {
     const scope = updateNoticeScope(this.ctx.state());
+    const row = { gatewayId, updatedAt: task.updatedAt, preview: task.preview };
     try {
       const history = asRecord(
         await this.ctx.request("chat.history", {
@@ -125,7 +150,7 @@ export class QuietTailReads {
       });
       return { ...row, end: quietEnd(task, { items, hasMore: history?.hasMore === true }, scope) };
     } catch {
-      // Not known: the task shows as the gateway lists it, and is read again on the next connection.
+      // Not known: the task shows as the gateway lists it until its row changes.
       return { ...row, end: null };
     }
   }

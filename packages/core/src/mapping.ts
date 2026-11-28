@@ -1266,9 +1266,28 @@ export function quietEnd(
   return { readFrom: quietLinesReadFrom(task.key, history, scope), shown };
 }
 
-/** The quiet end a read of a task's last rows found, while the task still lists the row it was read for. */
-function tailEnd(task: Task, tail: QuietTail | undefined): QuietEnd | null {
-  return tail?.updatedAt === task.updatedAt && tail.preview === task.preview ? tail.end : null;
+/** Whether a read of a task's last rows was for the row it lists now, on this gateway. */
+export function tailHoldsRow(
+  task: Task | undefined,
+  tail: QuietTail | undefined,
+  gatewayId: string | null,
+): tail is QuietTail {
+  return (
+    task !== undefined &&
+    gatewayId !== null &&
+    tail?.gatewayId === gatewayId &&
+    tail.updatedAt === task.updatedAt &&
+    tail.preview === task.preview
+  );
+}
+
+/** The quiet end a read of a task's last rows found, while it holds the row the task lists. */
+function tailEnd(
+  task: Task,
+  tail: QuietTail | undefined,
+  gatewayId: string | null,
+): QuietEnd | null {
+  return tailHoldsRow(task, tail, gatewayId) ? tail.end : null;
 }
 
 /**
@@ -1285,23 +1304,24 @@ export function taskWithoutQuietLines(
 ): Task {
   const end = historyHoldsRow(task, transcript)
     ? quietEnd(task, transcript, scope)
-    : tailEnd(task, tail);
+    : tailEnd(task, tail, scope.gatewayId);
   return !end || end.shown === task.preview ? task : { ...task, preview: end.shown };
 }
 
 /**
  * For a viewer that keeps its own memory of what it read (a read-only connection), when it read a
  * task through, past the quiet lines a read of its last rows found for the row the task lists now
- * (`QuietTail`): the task's own time when the viewer read at or after the latest row before them
- * (`QuietEnd.readFrom`). Otherwise `seenAt`.
+ * (`QuietTail`) on the gateway `gatewayId`: the task's own time when the viewer read at or after
+ * the latest row before them (`QuietEnd.readFrom`). Otherwise `seenAt`.
  */
 export function seenThroughQuietTail(
   task: Task,
   seenAt: number | undefined,
   tail: QuietTail | undefined,
+  gatewayId: string | null,
 ): number | undefined {
   if (seenAt === undefined || task.updatedAt === null || task.updatedAt <= seenAt) return seenAt;
-  const readFrom = tailEnd(task, tail)?.readFrom ?? null;
+  const readFrom = tailEnd(task, tail, gatewayId)?.readFrom ?? null;
   return readFrom !== null && seenAt >= readFrom ? task.updatedAt : seenAt;
 }
 

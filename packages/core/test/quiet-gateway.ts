@@ -183,6 +183,10 @@ export async function phoneClient(
     b?: QuietGateway;
     storage?: ReturnType<typeof memoryStorage>;
     client?: ClientOptions;
+    /** False for a host that asks for no reads of tasks' last rows. */
+    readsTails?: boolean;
+    /** False when the gateway isn't named at first: ready is enough. */
+    named?: boolean;
   } = {},
 ) {
   const storage = options.storage ?? phoneStorage();
@@ -195,11 +199,15 @@ export async function phoneClient(
     ...FAST,
     ...guidesOptions(storage),
     readOnly: true,
+    // The phone has read every task, unless a test says which.
+    ...(options.readsTails === false ? {} : { readQuietTail: () => true }),
     ...options.client,
   });
   await client.start();
   await until(
-    () => client.state.discovery.status === "ready" && client.state.connection.gatewayId !== null,
+    () =>
+      client.state.discovery.status === "ready" &&
+      (options.named === false || client.state.connection.gatewayId !== null),
   );
   return { client, storage };
 }

@@ -6,7 +6,7 @@
 // are its `openSession` and `closeSession`, so its history comes and goes as on the phone, and
 // the phone's reads are its own hook (`usePhoneReads`), run here without a native runtime.
 
-import type { ClawtrateClient } from "@clawtrate/core";
+import type { ClawtrateClient, Task } from "@clawtrate/core";
 import type * as ReactModule from "react";
 import { describe, expect, it, vi } from "vitest";
 import { sleep, until } from "../../../packages/core/test/fake-gateway.ts";
@@ -26,7 +26,16 @@ import {
   URL_B,
 } from "../../../packages/core/test/quiet-gateway.ts";
 import { homeModel, taskRows, unreadSeenOnPhone } from "../src/lists.ts";
-import { READS_KEY, usePhoneReads, type ReadsStore } from "../src/reads.ts";
+import {
+  hasRead,
+  MAX_READ_GATEWAYS,
+  READS_KEY,
+  readsOn,
+  readTask,
+  usePhoneReads,
+  type Reads,
+  type ReadsStore,
+} from "../src/reads.ts";
 
 // A hook's state cells and effects, run as React runs them: render, then effects, again until
 // nothing changes.
@@ -115,6 +124,16 @@ function settings(): ReadsStore & { data: Map<string, string> } {
   };
 }
 
+/** A phone's client on `gateway`, as `runtime.ts` makes it, with the settings it keeps its reads in. */
+async function onPhone(
+  gateway: QuietGateway,
+  options: Parameters<typeof phoneClient>[1] & { store?: ReturnType<typeof settings> } = {},
+) {
+  const { store = settings(), ...rest } = options;
+  const readQuietTail = (id: string, key: string) => hasRead(store, id, key);
+  return { ...(await phoneClient(gateway, { ...rest, client: { readQuietTail } })), store };
+}
+
 /** A gateway with Pip's task, which ends with a reply the gateway calls unread. */
 function replied(identity = "gw-a", key = KEY, extra: Record<string, unknown> = {}) {
   const gateway = new QuietGateway(identity);
@@ -135,8 +154,8 @@ async function noteArrives(gateway: QuietGateway, client: ClawtrateClient, key =
 describe("the iPhone's Home after a quiet line", () => {
   it("F-560: open the chat, read the reply, leave; the gateway's note arrives: Home shows no dot and the reply as the bot's preview", async () => {
     const gateway = replied();
-    const { client } = await phoneClient(gateway);
-    const iphone = phone(client, settings());
+    const { client, store } = await onPhone(gateway);
+    const iphone = phone(client, store);
     expect(iphone.home()).toEqual({ botUnread: true, preview: REPLY, taskUnread: true });
     await iphone.open();
     iphone.leave();
@@ -151,7 +170,7 @@ describe("the iPhone's Home after a quiet line", () => {
     const gateway = replied();
     const store = settings();
     const storage = phoneStorage();
-    const first = await phoneClient(gateway, { storage });
+    const first = await onPhone(gateway, { storage, store });
     const before = phone(first.client, store);
     await before.open();
     before.leave();
@@ -159,7 +178,7 @@ describe("the iPhone's Home after a quiet line", () => {
     // The read is kept on the phone, under the gateway's identity.
     expect(Object.keys(JSON.parse(store.data.get(READS_KEY)!))).toEqual(["gw-a"]);
     gateway.write(KEY, note(T + 40_000));
-    const { client } = await phoneClient(gateway, { storage });
+    const { client } = await onPhone(gateway, { storage, store });
     const after = phone(client, store);
     await until(() => client.state.quietTails?.[KEY]?.end != null);
     expect(after.home()).toEqual({ botUnread: false, preview: REPLY, taskUnread: false });
@@ -170,8 +189,8 @@ describe("the iPhone's Home after a quiet line", () => {
 
   it("F-560: a newer reply whose preview reads as the note, or a change with no preview, is unread until a read after it shows otherwise", async () => {
     const gateway = replied();
-    const { client } = await phoneClient(gateway);
-    const iphone = phone(client, settings());
+    const { client, store } = await onPhone(gateway);
+    const iphone = phone(client, store);
     await iphone.open();
     iphone.leave();
     await noteArrives(gateway, client);
@@ -193,19 +212,26 @@ describe("the iPhone's Home after a quiet line", () => {
     // A change of the row that brings no preview moves its time and keeps the note's words: unread
     // while nothing read after it says otherwise.
     const changed = replied("gw-c");
-    const second = await phoneClient(changed);
-    const other = phone(second.client, settings());
+    const second = await onPhone(changed);
+    const other = phone(second.client, second.store);
     await other.open();
     other.leave();
     await noteArrives(changed, second.client);
     await until(() => second.client.state.quietTails?.[KEY]?.end != null);
-    changed.holdTails = new Promise(() => {});
+    let answer = () => {};
+    changed.holdTails = new Promise((resolve) => (answer = resolve));
     changed.fake.emit("sessions.changed", {
       sessionKey: KEY,
       updatedAt: T + 70_000,
       status: "failed",
     });
     await until(() => second.client.state.tasksByBot.pip?.[0]?.updatedAt === T + 70_000);
+    expect(other.home()).toMatchObject({ botUnread: true, taskUnread: true });
+    // A run that failed is news though it wrote no row: still unread once the read shows the note.
+    answer();
+    changed.holdTails = null;
+    await until(() => second.client.state.quietTails?.[KEY]?.updatedAt === T + 70_000);
+    expect(second.client.state.quietTails?.[KEY]?.end).not.toBeNull();
     expect(other.home()).toMatchObject({ botUnread: true, taskUnread: true });
     client.stop();
     second.client.stop();
@@ -218,18 +244,20 @@ describe("the iPhone's Home after a quiet line", () => {
     // On B, an unread reply older than the phone's read on A, then B's own note after that read.
     b.write(KEY, reply("A reply on B.", T + 1_000));
     b.write(KEY, note(T + 40_000));
-    const { client } = await phoneClient(a, { b });
-    const iphone = phone(client, settings());
+    const { client, store } = await onPhone(a, { b });
+    const iphone = phone(client, store);
     await iphone.open();
     iphone.leave();
     await client.connect({ url: URL_B });
     await until(
       () =>
-        client.state.connection.gatewayId === "gw-b" &&
-        client.state.discovery.status === "ready" &&
-        client.state.quietTails?.[KEY]?.end != null,
+        client.state.connection.gatewayId === "gw-b" && client.state.discovery.status === "ready",
     );
     expect(iphone.home()).toMatchObject({ botUnread: true, taskUnread: true });
+    // Never read on B: its last rows aren't asked for.
+    await sleep(300);
+    expect(b.tailReads()).toBe(0);
+    expect(iphone.home()).toEqual({ botUnread: true, preview: NOTE_LISTED, taskUnread: true });
     await client.connect({ url: URL_A });
     await until(
       () =>
@@ -242,8 +270,8 @@ describe("the iPhone's Home after a quiet line", () => {
   it("F-590: an update line is quiet only for an update this device followed; the phone follows none of its own", async () => {
     const run = (storage: ReturnType<typeof phoneStorage>) => async () => {
       const gateway = replied("gw-a", MAIN, { isMain: true });
-      const { client } = await phoneClient(gateway, { storage });
-      const iphone = phone(client, settings());
+      const { client, store } = await onPhone(gateway, { storage });
+      const iphone = phone(client, store);
       await iphone.open(MAIN);
       iphone.leave(MAIN);
       gateway.write(MAIN, updateNotice(T + 50_100));
@@ -269,8 +297,8 @@ describe("the iPhone's Home after a quiet line", () => {
   it("F-560: a note whose read fails stays as the gateway lists it, and isn't read again on that connection", async () => {
     const gateway = replied();
     gateway.failTails = true;
-    const { client } = await phoneClient(gateway);
-    const iphone = phone(client, settings());
+    const { client, store } = await onPhone(gateway);
+    const iphone = phone(client, store);
     await iphone.open();
     iphone.leave();
     await noteArrives(gateway, client);
@@ -284,8 +312,8 @@ describe("the iPhone's Home after a quiet line", () => {
 
   it("F-560: an ordinary reply after the note, a note the gateway doesn't mark, and a reply not read before the note are unread", async () => {
     const gateway = replied();
-    const { client } = await phoneClient(gateway);
-    const iphone = phone(client, settings());
+    const { client, store } = await onPhone(gateway);
+    const iphone = phone(client, store);
     await iphone.open();
     iphone.leave();
     await noteArrives(gateway, client);
@@ -299,8 +327,8 @@ describe("the iPhone's Home after a quiet line", () => {
     const unmarked = new QuietGateway("gw-u", "2026.10.6");
     unmarked.task(KEY);
     unmarked.write(KEY, reply(REPLY, T + 2_000));
-    const second = await phoneClient(unmarked);
-    const other = phone(second.client, settings());
+    const second = await onPhone(unmarked);
+    const other = phone(second.client, second.store);
     await other.open();
     other.leave();
     unmarked.write(KEY, note(T + 40_000, false));
@@ -311,8 +339,8 @@ describe("the iPhone's Home after a quiet line", () => {
     // Read on the phone before a second reply, which the note follows: that reply is still to read,
     // and it is the preview.
     const later = replied("gw-r");
-    const third = await phoneClient(later);
-    const before = phone(third.client, settings());
+    const third = await onPhone(later);
+    const before = phone(third.client, third.store);
     await before.open();
     before.leave();
     later.write(KEY, reply("Rain at noon.", T + 20_000));
@@ -321,5 +349,23 @@ describe("the iPhone's Home after a quiet line", () => {
     await until(() => third.client.state.quietTails?.[KEY]?.end != null);
     expect(before.home()).toEqual({ botUnread: true, preview: "Rain at noon.", taskUnread: true });
     third.client.stop();
+  });
+});
+
+describe("the phone's reads, by gateway", () => {
+  it("keeps the gateways read on last, a read that adds nothing included, and what the lists reach doesn't count as one", () => {
+    const task = { key: KEY, updatedAt: T } as Task;
+    let reads: Reads = {};
+    ["gw-a", "gw-b", "gw-c", "gw-d"].forEach((id, index) => {
+      reads = readTask(reads, id, task, index + 1);
+    });
+    expect(Object.keys(reads)).toHaveLength(MAX_READ_GATEWAYS);
+    // Read again on the first, with nothing new, then on a fifth: the second goes.
+    reads = readTask(reads, "gw-a", task, 5);
+    reads = readTask(reads, "gw-e", task, 6);
+    expect(Object.keys(reads).sort()).toEqual(["gw-a", "gw-c", "gw-d", "gw-e"]);
+    expect(readsOn(reads, "gw-a")).toEqual({ [KEY]: T });
+    // Nothing is kept for a gateway that isn't named.
+    expect(readTask(reads, null, task, 7)).toBe(reads);
   });
 });

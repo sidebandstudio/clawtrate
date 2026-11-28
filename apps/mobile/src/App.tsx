@@ -6,14 +6,7 @@
 
 import type { ConnectionError } from "@clawtrate/core";
 import { useEffect, useState } from "react";
-import {
-  Settings as SystemSettings,
-  StatusBar,
-  StyleSheet,
-  useColorScheme,
-  View,
-  type ViewStyle,
-} from "react-native";
+import { StatusBar, StyleSheet, useColorScheme, View, type ViewStyle } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { BotTasks } from "./screens/BotTasks.tsx";
 import { Chat, NoChat } from "./screens/Chat.tsx";
@@ -31,20 +24,12 @@ import {
   type Route,
 } from "./navigation.ts";
 import { panes } from "./presentation/panes.ts";
-import { usePhoneReads, type ReadsStore } from "./reads.ts";
+import { READS_STORE } from "./reads-store.ts";
+import { usePhoneReads } from "./reads.ts";
 import { RuntimeContext, startRuntime, useClawtrateState } from "./runtime.ts";
 import { useSwitcherProbe } from "./switcher-probe.ts";
 import { ThemeContext, themeFor, useTheme } from "./theme/index.ts";
 import { useWindowShape, WindowShapeProvider } from "./window-shape.tsx";
-
-/** The phone's settings, where what it read is kept (`reads.ts`). */
-const READS_STORE: ReadsStore = {
-  get: (key) => {
-    const value: unknown = SystemSettings.get(key);
-    return typeof value === "string" ? value : null;
-  },
-  set: (key, value) => SystemSettings.set({ [key]: value }),
-};
 
 /** A clock for the rows' relative times: once a minute is enough. */
 function useMinuteClock(): number {

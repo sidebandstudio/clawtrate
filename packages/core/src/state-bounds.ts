@@ -1602,6 +1602,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     MAX_ID_CHARS,
     object<QuietTail>()({
       ...listedRow,
+      gatewayId: text(MAX_ID_CHARS),
       end: object<QuietEnd>()({ readFrom: NUMBER, shown: text(MAX_TASK_LINE_CHARS) }),
     }),
   ),

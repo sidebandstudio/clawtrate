@@ -48,7 +48,8 @@ const NOTHING_SEEN: SeenMap = Object.freeze({}) as SeenMap;
  * alone. On a read-only one, its own memory, past the quiet lines that are all that came since
  * (F-560, F-590): a skill note or an update line alone doesn't make a task unread. Only a history
  * read after the list held the task's row says so (`historyHoldsRow`), or a read of its last rows
- * for that row (`quietTails`).
+ * for that row (`quietTails`). A run that failed is news whether or not it wrote a row, so a failed
+ * task is passed nothing.
  */
 export function unreadSeenOf(
   seen: SeenMap,
@@ -63,6 +64,7 @@ export function unreadSeenOf(
   const updates = Boolean(scope.updated?.length) && scope.mainKey !== null;
   let next: SeenMap | null = null;
   for (const each of Object.values(state.tasksByBot).flat()) {
+    if (each.status === "failed") continue;
     // A skill note by itself doesn't mark a task unread (F-560), nor does an update line (F-590).
     const loaded = state.transcripts[each.key];
     const transcript = historyHoldsRow(each, loaded) ? loaded : undefined;
@@ -70,7 +72,12 @@ export function unreadSeenOf(
     const pastLines = updates
       ? seenThroughUpdateNotice(each, pastNotes, transcript, scope)
       : pastNotes;
-    const through = seenThroughQuietTail(each, pastLines, state.quietTails?.[each.key]);
+    const through = seenThroughQuietTail(
+      each,
+      pastLines,
+      state.quietTails?.[each.key],
+      scope.gatewayId,
+    );
     if (through !== undefined && through !== seen[each.key])
       (next ??= { ...seen })[each.key] = through;
   }
