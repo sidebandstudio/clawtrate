@@ -1670,6 +1670,13 @@ export function appLog(
   );
 }
 
+/**
+ * How long a check's whole read of the app's log may take, across its attempts and pauses: as
+ * long as one attempt may. A read that hangs to that limit ends there, rather than three such
+ * reads spending a quarter of an hour of the job's time.
+ */
+export const APP_LOG_TOTAL_MS = 5 * 60_000;
+
 /** One of the device's built-in displays, as CoreDevice reports it, in points. */
 export type Display = {
   id: number;
@@ -1743,7 +1750,7 @@ export type MeasuredWindow = {
 export function measuredWindows(sinceSeconds: number): MeasuredWindow[] {
   const pattern =
     /window (\d+)x(\d+) hinge=(true|false) sizeClass=(compact|regular) bar=(none|left|right) regions=(\d+) safe=(\d+),(\d+),(\d+),(\d+)/g;
-  return [...appLog(sinceSeconds).matchAll(pattern)].map((m) => ({
+  return [...appLog(sinceSeconds, APP_LOG_TOTAL_MS).matchAll(pattern)].map((m) => ({
     width: Number(m[1]),
     height: Number(m[2]),
     hinge: m[3] === "true",

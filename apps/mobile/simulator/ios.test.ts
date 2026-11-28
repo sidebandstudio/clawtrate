@@ -56,6 +56,7 @@ import { LINK_WORDS } from "../src/markdown.ts";
 import { DARK, LIGHT, TOUCH } from "../src/theme/tokens.ts";
 import {
   activate,
+  APP_LOG_TOTAL_MS,
   appLog,
   closeWithin,
   containerHits,
@@ -472,7 +473,9 @@ describe("the iOS app", () => {
       waitFor({ id: "address-field" }, 20_000),
     ]);
     // Nothing the app logged holds the token the echoing gateway sent back.
-    expect(appLog(Math.ceil((Date.now() - started) / 1000) + 30)).not.toContain(env.token);
+    expect(appLog(Math.ceil((Date.now() - started) / 1000) + 30, APP_LOG_TOTAL_MS)).not.toContain(
+      env.token,
+    );
   });
 
   it("F-002 F-003 F-009: on iPhone, a read-only pairing lists the read scope this device signed with the dev tool's approve command to copy, an expired request and a rejected one are no longer pending, and approval opens Home by itself", async () => {
@@ -1046,7 +1049,9 @@ describe("the iOS app", () => {
       tap({ id: "back" }),
       waitFor({ id: "home" }, 20_000),
     ]);
-    expect(appLog(Math.ceil((Date.now() - started) / 1000) + 30)).not.toContain(env.token);
+    expect(appLog(Math.ceil((Date.now() - started) / 1000) + 30, APP_LOG_TOTAL_MS)).not.toContain(
+      env.token,
+    );
   });
 
   it("F-020 F-323: on iPhone, a run started on the gateway shows its bot working on Home, its avatar moving, and in its open chat what it writes; disconnected, the chat says so; quit while a run goes on, the app opened again shows it running, then how it ended", async () => {
@@ -1671,7 +1676,7 @@ describe("the iOS app", () => {
         waitFor({ id: "task-line", text: `Disk ${lit(REDACTED)}.*` }, 60_000),
       ]);
       expect(await scan()).toEqual([false, false]);
-      const log = appLog(Math.ceil((Date.now() - since) / 1000) + 30);
+      const log = appLog(Math.ceil((Date.now() - since) / 1000) + 30, APP_LOG_TOTAL_MS);
       expect(tokens.map((token) => log.includes(token))).toEqual([false, false]);
       expect(containerHits(tokens)).toEqual([0, 0]);
     } finally {

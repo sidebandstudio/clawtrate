@@ -5,6 +5,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  APP_LOG_TOTAL_MS,
   appLog,
   quit,
   runWithin,
@@ -213,6 +214,15 @@ describe("a read with a time limit in all (#1048)", () => {
     );
     expect(simctl.limits).toEqual([60_000]);
     expect(simctl.pauses).toEqual([]);
+  });
+
+  it("gives the token checks' log read as long in all as one attempt, so one that hangs is not asked again", () => {
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    const simctl = clocked(Infinity, [stopped(), answer("never read")]);
+    expect(() => appLog(45, APP_LOG_TOTAL_MS, simctl.run, simctl.pause, simctl.now)).toThrow(
+      /: ran out of its 300000 ms$/,
+    );
+    expect(simctl.limits).toEqual([5 * 60_000]);
   });
 
   it("still fails a run's own error at once, ENOBUFS with time left included", () => {
