@@ -59,6 +59,49 @@ on systemDialogs(appPid)
   return dialogRows
 end systemDialogs
 
+-- TEMPORARY diagnostic: the window's Accessibility tree, one node per line. Raw: the driver
+-- keeps this on the runner and publishes only a sanitized shape of it.
+property treeBudget : 4000
+
+on attr(el, attrName)
+  tell application "System Events"
+    try
+      set found to value of attribute attrName of el
+      if found is missing value then return ""
+      if class of found is list then
+        set saved to AppleScript's text item delimiters
+        set AppleScript's text item delimiters to " "
+        set joined to found as text
+        set AppleScript's text item delimiters to saved
+        return joined
+      end if
+      return found as text
+    on error
+      return ""
+    end try
+  end tell
+end attr
+
+on treeOf(el, depth)
+  if treeBudget is less than or equal to 0 then return ""
+  set treeBudget to treeBudget - 1
+  set roleName to my attr(el, "AXRole")
+  set row to (depth as text) & tab & roleName & tab & my attr(el, "AXSubrole") & tab & my attr(el, "AXDOMIdentifier") & tab & my attr(el, "AXDOMClassList") & tab & my flat(my attr(el, "AXDescription")) & tab & my flat(my attr(el, "AXTitle")) & tab & my flat(my attr(el, "AXValue")) & linefeed
+  if depth < 60 then
+    tell application "System Events"
+      try
+        set kids to UI elements of el
+      on error
+        set kids to {}
+      end try
+    end tell
+    repeat with kid in kids
+      set row to row & my treeOf(contents of kid, depth + 1)
+    end repeat
+  end if
+  return row
+end treeOf
+
 on run argv
   set pid to item 1 of argv as integer
   set mode to item 2 of argv
@@ -84,6 +127,7 @@ on run argv
       return "ok"
     end if
     set appWindow to front window of appProcess
+    if mode is "tree" then return my treeOf(appWindow, 0)
     if mode is "bounds" then
       set {leftEdge, topEdge} to position of appWindow
       set {windowWidth, windowHeight} to size of appWindow

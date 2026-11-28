@@ -41,6 +41,7 @@ import {
   repliesShown,
   REQUIRED_SCOPES,
 } from "./screens.ts";
+import { probe } from "./ax-probe.ts";
 import { observeMac } from "./system-observation.ts";
 import { forbiddenKind, STEPS, type Element } from "./verdict.ts";
 
@@ -752,11 +753,36 @@ try {
         "The new conversation shows neither a transcript nor its empty first state.",
       );
     }
+    await probe(
+      out,
+      raw,
+      join(import.meta.dirname, "window.applescript"),
+      child!.pid!,
+      "before-send",
+      SCRIPTED_REPLY,
+      FIRST_MESSAGE,
+    );
     if ((await ax("compose")) !== "ok") throw new Stop("action-failed", "No composer focus.");
     const requestsBeforeSend = await successfulScriptedRequests(provider!);
     record({ kind: "type", text: FIRST_MESSAGE });
     await ax("type", FIRST_MESSAGE);
     await press("Return", "person", "enter");
+    // TEMPORARY: wait for the reply by the plain read that worked all walk, then look.
+    for (let tries = 0; tries < 60; tries += 1) {
+      const lines = (await osascript("read", "").catch(() => "")).split("\n");
+      if (lines.some((line) => line.includes(SCRIPTED_REPLY))) break;
+      await sleep(2000);
+    }
+    await sleep(3000);
+    await probe(
+      out,
+      raw,
+      join(import.meta.dirname, "window.applescript"),
+      child!.pid!,
+      "after-reply",
+      SCRIPTED_REPLY,
+      FIRST_MESSAGE,
+    );
     // A reply counts only in the transcript of the conversation Create opened, and only once
     // the scripted provider has answered the message.
     await waitFor(

@@ -194,6 +194,7 @@ jobs:
             ${{ runner.temp }}/first-run/result.json
             ${{ runner.temp }}/first-run/*.png
             ${{ runner.temp }}/first-run/settings-read.log
+            ${{ runner.temp }}/first-run/ax-tree.txt
             ${{ runner.temp }}/first-run/release-verification.txt
           retention-days: 7
       - name: Restore Apple developer tools
