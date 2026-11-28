@@ -534,8 +534,9 @@ async function waitForGatewayReturn(deadline: number) {
     if (reconnecting()) moments.sheetWaiting ??= now();
     const bounds = await windowBounds();
     if (bounds) {
-      await run("/usr/sbin/screencapture", ["-x", "-R", bounds, frame], { timeout: 10_000 });
+      // The frame's moment is when its capture starts: what it shows is no later than that.
       const frameAt = now();
+      await run("/usr/sbin/screencapture", ["-x", "-R", bounds, frame], { timeout: 10_000 });
       const label = await run(reader, [frame], { timeout: 8000 }).then(
         ({ stdout }) => stdout.trim(),
         () => {
@@ -771,8 +772,10 @@ try {
     await waitFor(
       "scripted-reply",
       async () =>
-        replyAfterSend(sentFrom, await readConversation(), conversation!) &&
-        (await successfulScriptedRequests(provider!)) > requestsBeforeSend,
+        replyAfterSend(sentFrom, await readConversation(), conversation!, {
+          answeredBeforeSend: requestsBeforeSend,
+          answeredNow: await successfulScriptedRequests(provider!),
+        }),
       120,
     );
     journey.replyAt = seconds(now());
@@ -829,6 +832,10 @@ try {
   }
   const homeInfo = lstatSync(home, { throwIfNoEntry: false });
   const observed = await system.finish();
+  // An app that quits during the diagnostics doesn't leave a green result.
+  if (!appAlive() && stepResults.every(({ status }) => status === "passed")) {
+    fail(new Stop("app-stopped", "Clawtrate quit during the diagnostics."));
+  }
   const helper = existsSync(join(app, "Contents/Helpers/ClawtrateLocalGateway"))
     ? process.env.FIRST_RUN_HELPER_SOURCE === "added-by-check"
       ? "added-by-check"

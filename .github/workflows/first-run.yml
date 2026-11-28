@@ -78,7 +78,7 @@ permissions:
 # A pull request's newer push cancels its older run. Runs on main and manual runs each have a
 # group of their own, so they are never cancelled and never cancel a pull request's run.
 concurrency:
-  group: first-run-${{ github.event.pull_request.number || github.run_id }}
+  group: first-run-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

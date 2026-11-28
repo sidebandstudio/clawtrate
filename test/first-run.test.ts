@@ -624,7 +624,7 @@ describe("Packaged first run Gateway page", () => {
     const after = view(transcript(turn(FIRST_MESSAGE), replyTurn));
     expect(after).toEqual({
       composer: "Message Juniper",
-      turns: ["message", "reply"],
+      turns: ["message", "answer"],
       emptyFirst: false,
     });
     expect(repliesIn(after)).toBe(1);
@@ -641,31 +641,65 @@ describe("Packaged first run Gateway page", () => {
     expect(view(notLandmark).turns).toBeNull();
   });
 
-  it("requires a new reply turn after the sent message, in the same conversation", () => {
-    const before = view(empty);
-    const after = view(transcript(turn(FIRST_MESSAGE), replyTurn));
-    expect(replyAfterSend(before, after, "Message Juniper")).toBe(true);
-    // The message alone, before the reply arrives.
-    expect(replyAfterSend(before, view(transcript(turn(FIRST_MESSAGE))), "Message Juniper")).toBe(
-      false,
+  // Each case below fails if, and only if, the rule its comment names is removed.
+  const before = view(empty);
+  const answered = { answeredBeforeSend: 1, answeredNow: 2 };
+  const passes = (
+    from: ReturnType<typeof view>,
+    to: ReturnType<typeof view>,
+    provider = answered,
+    conversation = "Message Juniper",
+  ) => replyAfterSend(from, to, conversation, provider);
+  const after = view(transcript(turn(FIRST_MESSAGE), replyTurn));
+
+  it("passes on the answer to this send in the conversation Create opened", () => {
+    expect(passes(before, after)).toBe(true);
+  });
+
+  it("requires the composer Create opened before the send", () => {
+    expect(passes(view(empty.replace("Message Juniper", "Message Other")), after)).toBe(false);
+  });
+
+  it("requires the composer Create opened after the reply", () => {
+    const elsewhere = transcript(turn(FIRST_MESSAGE), replyTurn).replace(
+      "Message Juniper",
+      "Message Other",
     );
-    // Another conversation's composer, before or after.
-    expect(replyAfterSend(before, after, "Message Other")).toBe(false);
-    const elsewhere = view(
-      transcript(turn(FIRST_MESSAGE), replyTurn).replace("Message Juniper", "Message Other"),
-    );
-    expect(replyAfterSend(before, elsewhere, "Message Juniper")).toBe(false);
-    // A reply that was already there, followed by the message: no new reply after the send.
-    const earlier = view(transcript(replyTurn));
-    expect(
-      replyAfterSend(earlier, view(transcript(replyTurn, turn(FIRST_MESSAGE))), "Message Juniper"),
-    ).toBe(false);
-    // More replies, but none after the last sent message.
-    expect(
-      replyAfterSend(before, view(transcript(replyTurn, turn(FIRST_MESSAGE))), "Message Juniper"),
-    ).toBe(false);
-    // A before that wasn't read is never a pass.
-    expect(replyAfterSend(view(""), after, "Message Juniper")).toBe(false);
+    expect(passes(before, view(elsewhere))).toBe(false);
+  });
+
+  it("requires a readable conversation before the send", () => {
+    // The composer is right, but neither a Transcript nor the empty first state was read.
+    const unread = view(empty.replace("Send a message to start", "Nothing here yet"));
+    expect(unread.composer).toBe("Message Juniper");
+    expect(passes(unread, after)).toBe(false);
+  });
+
+  it("requires a Transcript after the send", () => {
+    expect(passes(before, view(empty))).toBe(false);
+  });
+
+  it("requires one reply more than before the send", () => {
+    expect(passes(after, after)).toBe(false);
+  });
+
+  it("requires the sent message's turn", () => {
+    expect(passes(before, view(transcript(replyTurn)))).toBe(false);
+  });
+
+  it("requires the answer after the last sent message, not an earlier one", () => {
+    const pending = view(transcript(turn(FIRST_MESSAGE), replyTurn, turn(FIRST_MESSAGE)));
+    expect(passes(before, pending)).toBe(false);
+  });
+
+  it("requires the reply to quote this send's message", () => {
+    const unquoted = turn(`${REPLY} It has no reply written for:`, "Send #help");
+    expect(view(transcript(turn(FIRST_MESSAGE), unquoted)).turns).toEqual(["message", "reply"]);
+    expect(passes(before, view(transcript(turn(FIRST_MESSAGE), unquoted)))).toBe(false);
+  });
+
+  it("requires the scripted provider to have answered since the send", () => {
+    expect(passes(before, after, { answeredBeforeSend: 2, answeredNow: 2 })).toBe(false);
   });
 });
 
@@ -756,7 +790,8 @@ describe("Packaged first run artifact", () => {
     for (const path of workflow.on.push.paths)
       expect(path.includes("*") || existsSync(join(import.meta.dirname, "..", path))).toBe(true);
     expect(workflow.concurrency).toEqual({
-      group: "first-run-${{ github.event.pull_request.number || github.run_id }}",
+      group:
+        "first-run-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
       "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
     });
   });

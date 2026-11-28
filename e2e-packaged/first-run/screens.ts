@@ -59,8 +59,11 @@ export function screenOf(elements: readonly Element[]): PictureScreen | null {
 export type ConversationView = {
   /** The label of the composer in this region's footer, which names the conversation. */
   composer: string | null;
-  /** Its Transcript region's turns in order, or null while it has none. */
-  turns: ("reply" | "message" | "other")[] | null;
+  /**
+   * Its Transcript region's turns in order, or null while it has none. An `answer` is a scripted
+   * reply that quotes the sent message, as the scripted model does; a `reply` doesn't quote it.
+   */
+  turns: ("answer" | "reply" | "message" | "other")[] | null;
   /** No Transcript yet, and the empty state of a bot's first conversation instead. */
   emptyFirst: boolean;
 };
@@ -94,8 +97,9 @@ const below = (node: Node): Node[] => node.kids.flatMap((kid) => [kid, ...below(
 
 /**
  * Reads the `conversation` dump: the composer in the region's footer, and each `turn` of its
- * Transcript region (an AXLandmarkRegion with the class `transcript`) as the scripted reply if a
- * text in it holds the reply, the sent message if a text in it is exactly that, or other.
+ * Transcript region (an AXLandmarkRegion with the class `transcript`): a scripted reply if a text
+ * in it holds the reply (an answer if another of its texts also holds the sent message), the
+ * sent message if a text in it is exactly that, or other.
  */
 export function conversationView(raw: string, reply: string, message: string): ConversationView {
   const region = nodes(raw).find(
@@ -117,13 +121,13 @@ export function conversationView(raw: string, reply: string, message: string): C
   const turns = transcript
     ? transcript.kids
         .filter((kid) => kid.classes.includes("turn"))
-        .map((turn) =>
-          texts(turn).some((text) => text.includes(reply))
-            ? "reply"
-            : texts(turn).includes(message)
-              ? "message"
-              : "other",
-        )
+        .map((turn) => {
+          const said = texts(turn);
+          if (said.some((text) => text.includes(reply))) {
+            return said.some((text) => text.includes(message)) ? "answer" : "reply";
+          }
+          return said.includes(message) ? "message" : "other";
+        })
     : null;
   const emptyFirst =
     !transcript &&
@@ -133,24 +137,30 @@ export function conversationView(raw: string, reply: string, message: string): C
 
 /** Scripted replies the conversation shows: none in its empty first state, null if unread. */
 export const repliesIn = (view: ConversationView) =>
-  view.turns ? view.turns.filter((turn) => turn === "reply").length : view.emptyFirst ? 0 : null;
+  view.turns
+    ? view.turns.filter((turn) => turn === "answer" || turn === "reply").length
+    : view.emptyFirst
+      ? 0
+      : null;
 
 /**
- * A new scripted reply after the send, in the same conversation: the composer is unchanged,
- * there is one reply more than before the send, and the last turn of the sent message has a
- * reply turn after it.
+ * The answer to this send, in the same conversation: the composer is unchanged, there is one
+ * reply more than before the send, the last turn of the sent message has after it a reply that
+ * quotes that message, and the scripted provider has answered since the send.
  */
 export function replyAfterSend(
   before: ConversationView,
   after: ConversationView,
   conversation: string,
+  provider: { answeredBeforeSend: number; answeredNow: number },
 ): boolean {
   const was = repliesIn(before);
   const now = repliesIn(after);
   if (was === null || now === null || !after.turns) return false;
   if (before.composer !== conversation || after.composer !== conversation) return false;
+  if (provider.answeredNow <= provider.answeredBeforeSend) return false;
   const sent = after.turns.lastIndexOf("message");
-  return now > was && sent >= 0 && after.turns.indexOf("reply", sent + 1) > sent;
+  return now > was && sent >= 0 && after.turns.indexOf("answer", sent + 1) > sent;
 }
 
 const HOME = /\/(?:Users|home)\/|~\//;
