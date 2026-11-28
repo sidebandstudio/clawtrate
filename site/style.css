@@ -163,6 +163,11 @@ code {
 html:not(.js) :is([data-theme-toggle], [data-copy]) {
   display: none;
 }
+/* Read aloud, not shown: the full stop between the name and the slogan. It stays in the
+   line, at no width, so a screen reader reads "Clawtrate." as one word. */
+.name-stop {
+  font-size: 0;
+}
 .skip {
   position: absolute;
   left: 16px;
@@ -856,7 +861,7 @@ h3 {
 /* What is in the beta and the questions, side by side. */
 .pair {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   gap: clamp(32px, 5vw, 80px);
   align-items: start;
   max-width: calc(var(--max) + 2 * var(--edge));
