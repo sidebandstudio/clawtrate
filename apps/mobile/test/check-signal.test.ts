@@ -43,7 +43,7 @@ const io = vi.hoisted(() => {
       return "";
     }),
     spawn: vi.fn(),
-    spawnSync: vi.fn((_command: string, args: string[]) => ({
+    spawnSync: vi.fn((_command: string, args: string[], _options?: object) => ({
       status: 0,
       stdout: args[1] === "list" && args[2] === "devices" ? devices() : "",
       stderr: "",
@@ -141,11 +141,15 @@ describe("the Simulator check stopped early", () => {
       ["xcrun", ["simctl", "boot", io.device]],
       ["xcrun", ["simctl", "bootstatus", io.device, "-b"]],
       ["xcrun", ["simctl", "list", "devices", "-j"]],
+      ["xcrun", ["simctl", "ui", io.device, "appearance", "light"]],
       gatewayCommand("start"),
       ["xcrun", ["simctl", "shutdown", io.device]],
       ["xcrun", ["simctl", "delete", io.device]],
       gatewayCommand("reset"),
     ]);
+    // Each setup step is killed outright at its limit: a hung simctl may ignore SIGTERM.
+    for (const [, , options] of io.spawnSync.mock.calls.slice(0, 4))
+      expect(options).toMatchObject({ timeout: expect.any(Number), killSignal: "SIGKILL" });
   });
 
   it("recovers the named device when creation was interrupted before recording its identifier", async () => {

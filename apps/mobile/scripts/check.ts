@@ -234,15 +234,16 @@ export async function main(): Promise<number> {
     record.device = simctl(env, "create", name, choice.type, choice.runtime).trim();
     writeRecord(RECORD, record);
     console.log(`Device: ${name} (${choice.label}), ${record.device}`);
-    bootDevice(record.device, (args, timeout) =>
+    // Killed outright at its limit: a hung simctl may ignore SIGTERM, and spawnSync would wait.
+    bootDevice(record.device, ["ui", record.device, "appearance", "light"], (args, limitMs) =>
       spawnSync("xcrun", ["simctl", ...args], {
         env,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
-        timeout,
+        timeout: limitMs,
+        killSignal: "SIGKILL",
       }),
     );
-    simctl(env, "ui", record.device, "appearance", "light");
     simctl(env, "install", record.device, APP_PATH);
     if (stopping) return 130;
 
