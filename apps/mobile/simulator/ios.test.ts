@@ -56,11 +56,13 @@ import { LINK_WORDS } from "../src/markdown.ts";
 import { DARK, LIGHT, TOUCH } from "../src/theme/tokens.ts";
 import {
   activate,
+  attemptsNotice,
   appLog,
   backInFront,
   backWhereItWas,
   closeWithin,
   containerHits,
+  countAttempts,
   deadPort,
   describeConnections,
   describeFrontRequests,
@@ -94,6 +96,8 @@ import {
   reconnectedOnce,
   reduceMotion,
   reinstall,
+  retriedAtOnce,
+  RETRY_AT_ONCE_MS,
   running,
   rgb,
   screen,
@@ -1143,7 +1147,9 @@ describe("the iOS app", () => {
     await second.ended(annotate);
   });
 
-  it("on iPhone, a dropped connection keeps Home on screen and says it is reconnecting, with Retry now; once the gateway is back the app reconnects by itself and the strip goes", async () => {
+  it("on iPhone, a dropped connection keeps Home on screen and says it is reconnecting, with Retry now; once the gateway is back the app reconnects by itself and the strip goes", async ({
+    annotate,
+  }) => {
     await steps("before-drop", [waitFor({ id: "home" }), see({ id: "connection-dot-connected" })]);
     await proxy.cut();
     await steps("dropped", [
@@ -1157,14 +1163,32 @@ describe("the iOS app", () => {
       see({ id: "settings-button", text: "Settings. Gateway (connecting|offline)\\." }),
     ]);
     await shoot("reconnecting");
-    // A long backoff cannot reach a new attempt within this wait on its own.
-    // Retry now resets the backoff even though the gateway stays out of reach.
-    await steps("retry-while-cut", [
+    // Retry now resets the backoff even though the gateway stays out of reach. The proxy's port
+    // takes each connection and drops it, so the check can count the app's attempts (#644).
+    const counted = await countAttempts(proxy.port);
+    onTestFinished(() => counted.close());
+    // From a wait this long, the backoff on its own spaces its attempts 25 s or more apart.
+    await steps("long-backoff", [
       waitFor({ id: "status-strip-text", text: "Reconnecting in (?:1[2-9]|[2-9][0-9])s.*" }),
+    ]);
+    const shown = Date.now();
+    await steps("retry-while-cut", [
       tap({ id: "status-strip-action", text: "Retry now" }),
-      waitFor({ id: "status-strip-text", text: "Reconnecting(?:…| in [12]s).*" }, 4_000),
+      waitFor({ id: "status-strip-text", text: "Reconnecting.*" }),
       see({ id: "bot-otto" }),
     ]);
+    const tapped = Date.now();
+    const retried = () => retriedAtOnce(counted.attempts, shown, tapped);
+    await until(
+      "Retry now's attempts",
+      async () => retried() || Date.now() > tapped + RETRY_AT_ONCE_MS,
+      RETRY_AT_ONCE_MS + 2_000,
+    );
+    const settled = retried();
+    const asked = attemptsNotice(counted.attempts, shown, tapped);
+    await annotate(asked.message, asked.type);
+    expect(settled, `Retry now did not reset the backoff at once. ${asked.message}`).toBe(true);
+    await counted.close();
     await proxy.restore();
     // The app reconnects on its own schedule; nothing is tapped that reconnecting takes away.
     await steps("returns", [
