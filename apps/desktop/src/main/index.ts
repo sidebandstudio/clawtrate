@@ -351,7 +351,7 @@ function setupInstaller(): (() => Installer) | null {
         env: process.env,
       }),
       pins: PINS,
-      run: (request, check) => installPrograms.run(request, check),
+      run: (request, check, lock) => installPrograms.run(request, check, lock),
       signal: installStop.signal,
       trashSetup: (path) => shell.trashItem(path),
       programsLeft: () => installPrograms.stillRunning(),

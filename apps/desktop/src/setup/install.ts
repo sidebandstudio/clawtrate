@@ -65,6 +65,7 @@ import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { pipeline } from "node:stream/promises";
 import type { InstallPins, InstallTarget } from "./install-pins.ts";
 import { safeValue, type InstallRequest, type InstallResult } from "./install-runner.ts";
+import { onLocalDisk, takeLock, testLock, type HeldLock } from "./attempt-lock.ts";
 
 /**
  * On Linux, a user service is reached through the session's bus: only these two, each of the
@@ -119,6 +120,12 @@ exit 127
 
 /** The status wait after the service is installed (§10). */
 export const STATUS_WAIT_MS = 150_000;
+/**
+ * How long an older build's unfinished attempt, whose programs hold no lock, counts as possibly
+ * running after anything of it last changed: its longest step's limit (the installer, 15 min)
+ * and that step's stop.
+ */
+export const LEGACY_QUIET_MS = 16 * 60_000;
 const STATUS_EVERY_MS = 2_000;
 const STATUS_RUN_MS = 30_000;
 const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
@@ -1072,6 +1079,8 @@ export type InstallRecord = {
   ownerIdentity?: string;
   /** A later attempt can clear only an early leftover. The active attempt can prove its own profile. */
   stage: Stage;
+  /** Written by a build whose commands hold the attempt's lock: a record without it is older. */
+  lock?: 1;
 };
 
 /** The program folder's record: the same id, version and profile as Clawtrate's, written once. */
@@ -1108,6 +1117,13 @@ type Proof = {
  * never reached onboarding; something of the profile's or the program
  * folder's; something that couldn't be read; or, on Linux, no user manager.
  */
+/** What a look finds an attempt left, and what it offers for it. */
+export type InstallRecoveryFound = {
+  id?: string;
+  action: InstallRecovery;
+  location?: InstallLocation;
+};
+
 export type InstallSite = "clear" | "leftover" | "exists" | "unreadable";
 
 export type InstallOptions = {
@@ -1116,7 +1132,11 @@ export type InstallOptions = {
   run: (
     request: InstallRequest,
     check: (request: InstallRequest) => void,
+    /** The attempt's lock file, held by a keeper while the command's group runs. */
+    lock?: string,
   ) => Promise<InstallResult>;
+  /** For the host's tests: the system whose lock is taken (this computer's). */
+  lockPlatform?: NodeJS.Platform;
   /** Whether this is a person's packaged app that nothing automates (`SETUP.kind === "production"`). */
   personsApp: boolean;
   accountHome: string | null;
@@ -1180,6 +1200,10 @@ export class Installer {
   private readonly at: ReturnType<typeof layout>;
   /** Set when a program's group couldn't be confirmed ended: its attempt's files are then left. */
   private lingering = false;
+  /** While this run holds the attempt's lock whole: how deep (`withLock`). */
+  private holding = 0;
+  /** Whether Clawtrate's app data is on this computer's own disk, once asked. */
+  private local: Promise<boolean> | null = null;
   /** The id whose staging folder this run created itself: the only staging folder it may remove as its own. */
   private stagingMade: string | null = null;
 
@@ -1223,15 +1247,20 @@ export class Installer {
   private exec(request: InstallRequest, port: number | null): Promise<InstallResult> {
     const allowed = commands(this.options.place, this.options.pins, port);
     return this.options
-      .run(request, (asked) => {
-        const known = allowed.some(
-          (command) =>
-            command.program === asked.program &&
-            command.args.length === asked.args.length &&
-            command.args.every((arg, index) => arg === asked.args[index]),
-        );
-        if (!known) throw new Error("refusing a command the install doesn't run");
-      })
+      .run(
+        request,
+        (asked) => {
+          const known = allowed.some(
+            (command) =>
+              command.program === asked.program &&
+              command.args.length === asked.args.length &&
+              command.args.every((arg, index) => arg === asked.args[index]),
+          );
+          if (!known) throw new Error("refusing a command the install doesn't run");
+        },
+        // While this run holds the lock whole, its own command runs under that hold.
+        this.holding > 0 ? undefined : this.lockFile,
+      )
       .then((result) => {
         if (result.lingering) {
           this.lingering = true;
@@ -1309,6 +1338,8 @@ export class Installer {
 
   /** The profile's service: its file and the service manager's job or unit, the one predicate of every check. */
   private async serviceAbsent(): Promise<boolean> {
+    // While a program of an attempt holds its lock, the service may yet appear.
+    if (await this.lockHeld()) return false;
     if ((await presence(this.options.place.serviceFile)) !== "absent") return false;
     return (await this.supervisor()) === "absent";
   }
@@ -1403,8 +1434,91 @@ export class Installer {
   }
 
   /** Whether a program an attempt started may still be running; nothing of any attempt is moved then. */
-  running(): boolean {
-    return this.programsLeft();
+  running(): Promise<boolean> {
+    return this.attemptHeld();
+  }
+
+  /** The attempt's lock file: beside Clawtrate's record, so it stays put while folders move. */
+  private get lockFile(): string {
+    return join(dirname(this.options.place.recordFile), "openclaw-install.lock");
+  }
+
+  private get lockPlatform(): NodeJS.Platform {
+    return this.options.lockPlatform ?? process.platform;
+  }
+
+  /** This app's runner, or an attempt's lock: a program an attempt started may still run. */
+  private async attemptHeld(): Promise<boolean> {
+    return this.programsLeft() || (await this.lockHeld());
+  }
+
+  /**
+   * Whether the attempt's lock says a program of it may still run, in this app process or an
+   * earlier one: tried without keeping it. Also held: an attempt of a build without the lock,
+   * until nothing of it has changed for `LEGACY_QUIET_MS`, and any attempt whose folders aren't
+   * on this computer's own disk, where the lock can't be trusted. Nothing is held when there is
+   * no attempt, or while this run holds the lock itself.
+   */
+  private async lockHeld(): Promise<boolean> {
+    if (this.holding > 0) return false;
+    const { place } = this.options;
+    const record = await readOwn(place.recordFile);
+    if (!record && (await presence(place.programDir)) === "absent") return false;
+    if (!(await this.onLocalDisk())) return true;
+    if ((await testLock(this.lockFile, this.lockPlatform)) !== "free") return true;
+    // An older build's unfinished attempt with files of its own: its programs hold no lock.
+    const kept = record ? parsed(record.text) : null;
+    return (
+      kept !== null &&
+      kept.lock !== 1 &&
+      typeof kept.stage === "string" &&
+      kept.stage !== "installed" &&
+      (await presence(place.programDir)) !== "absent" &&
+      (await this.changedLately())
+    );
+  }
+
+  private onLocalDisk(): Promise<boolean> {
+    return (this.local ??= onLocalDisk(dirname(this.options.place.recordFile), this.lockPlatform));
+  }
+
+  /** An older build's attempt: whether its record, program or profile folder changed lately. */
+  private async changedLately(): Promise<boolean> {
+    const { place } = this.options;
+    const times = await Promise.all(
+      [place.recordFile, place.programDir, place.stateDir].map((path) =>
+        lstat(path).then(
+          (stat) => stat.mtimeMs,
+          () => 0,
+        ),
+      ),
+    );
+    return Date.now() - Math.max(...times) < LEGACY_QUIET_MS;
+  }
+
+  /**
+   * Runs `moves` holding the attempt's lock whole, so no program of any attempt runs while
+   * folders or bookkeeping move; `held` when it can't be had, and nothing is moved.
+   */
+  private async withLock<T>(moves: () => Promise<T>): Promise<T | "held"> {
+    if (this.holding > 0) {
+      this.holding += 1;
+      try {
+        return await moves();
+      } finally {
+        this.holding -= 1;
+      }
+    }
+    if (await this.attemptHeld()) return "held";
+    const lock: HeldLock | string = await takeLock(this.lockFile, this.lockPlatform);
+    if (typeof lock === "string") return "held";
+    this.holding = 1;
+    try {
+      return await moves();
+    } finally {
+      this.holding = 0;
+      await lock.release();
+    }
   }
 
   /** The app's runner when there is one, so a group found ended clears it; else this attempt's steps. */
@@ -1412,8 +1526,12 @@ export class Installer {
     return this.options.programsLeft ? this.options.programsLeft() : this.lingering;
   }
 
-  /** Removes an early attempt, before any profile was created. */
+  /** Removes an early attempt, before any profile was created, holding the attempt's lock. */
   async discard(id: string | null = null): Promise<boolean> {
+    return (await this.withLock(() => this.discardHeld(id))) === true;
+  }
+
+  private async discardHeld(id: string | null): Promise<boolean> {
     const { place } = this.options;
     if (
       id === null &&
@@ -1620,7 +1738,11 @@ export class Installer {
     return this.clearRemoval(receipt);
   }
 
-  private async restoreRemoval(removal: Removal): Promise<boolean> {
+  private restoreRemoval(removal: Removal): Promise<boolean | "held"> {
+    return this.withLock(() => this.restoreRemovalHeld(removal));
+  }
+
+  private async restoreRemovalHeld(removal: Removal): Promise<boolean> {
     if (removal.bundleGone || !(await this.serviceAbsent())) return false;
     const staged = removal.moves.filter((move) => move.staged);
     if (
@@ -1633,7 +1755,11 @@ export class Installer {
     return this.clearRemoval(removal.receipt);
   }
 
-  private async prepareRemoval(id: string, profile: ProfileProof): Promise<boolean> {
+  private prepareRemoval(id: string, profile: ProfileProof): Promise<boolean | "held"> {
+    return this.withLock(() => this.prepareRemovalHeld(id, profile));
+  }
+
+  private async prepareRemovalHeld(id: string, profile: ProfileProof): Promise<boolean> {
     const { place, trashSetup } = this.options;
     const { root, receipt, bundle } = this.removalPaths;
     const proof = await this.prove("onboarded");
@@ -1675,8 +1801,14 @@ export class Installer {
     }
   }
 
-  /** Stages the proven folders and sends the bundle to the Trash in one operation. */
-  private async finishRemoval(
+  /** Stages the proven folders and sends the bundle to the Trash in one operation, holding the lock. */
+  private finishRemoval(
+    id: string,
+  ): Promise<"trashed" | "finished" | "kept" | "trash-failed" | "held"> {
+    return this.withLock(() => this.finishRemovalHeld(id));
+  }
+
+  private async finishRemovalHeld(
     id: string,
   ): Promise<"trashed" | "finished" | "kept" | "trash-failed"> {
     const { place, trashSetup } = this.options;
@@ -1766,6 +1898,7 @@ export class Installer {
       ...(profile
         ? { profileIdentity: identity(profile.dir), ownerIdentity: identity(profile.owner) }
         : {}),
+      lock: 1,
     };
   }
 
@@ -1882,11 +2015,16 @@ export class Installer {
     };
   }
 
-  async recovery(): Promise<{
-    id?: string;
-    action: InstallRecovery;
-    location?: InstallLocation;
-  } | null> {
+  /**
+   * What the look offers for an attempt that was left. Nothing while a program of an attempt may
+   * still run: its bookkeeping is cleared only while the lock is held whole.
+   */
+  async recovery(): Promise<InstallRecoveryFound | null> {
+    const found = await this.withLock(() => this.recoveryHeld());
+    return found === "held" ? null : found;
+  }
+
+  private async recoveryHeld(): Promise<InstallRecoveryFound | null> {
     const { place } = this.options;
     const staged = await this.removal();
     if (
@@ -1958,7 +2096,7 @@ export class Installer {
     });
 
     // Before anything is made or moved: no program an earlier attempt started may still write.
-    if (this.programsLeft()) return stopped("running", -1);
+    if (await this.attemptHeld()) return stopped("running", -1);
     // Then the user manager, then the place again.
     if (!(await this.userManager())) return stopped("user-service", -1);
     if (action) {
@@ -1967,7 +2105,11 @@ export class Installer {
       if (saved ? saved.id !== expectedId : (await presence(this.removalPaths.root)) !== "absent")
         return stopped("changed", -1);
       if (action === "continue") {
-        if (saved && !(await this.restoreRemoval(saved))) return stopped("restore", -1);
+        if (saved) {
+          const restored = await this.restoreRemoval(saved);
+          if (restored === "held") return stopped("running", -1);
+          if (!restored) return stopped("restore", -1);
+        }
         const pending = await this.pending();
         if (!pending || pending.id !== expectedId) return stopped("changed", -1);
         publish({ step: 2, nodeChecked: true });
@@ -1983,12 +2125,15 @@ export class Installer {
         const pending = await this.pending();
         if (!pending || pending.id !== expectedId || !pending.canRemove)
           return stopped("changed", -1);
-        if (!(await this.prepareRemoval(pending.id, pending.profile))) {
+        const prepared = await this.prepareRemoval(pending.id, pending.profile);
+        if (prepared === "held") return stopped("running", -1);
+        if (!prepared) {
           publish({ step: 2, nodeChecked: true });
           return stopped("trash", -1);
         }
       }
       const discarded = await this.finishRemoval(expectedId);
+      if (discarded === "held") return stopped("running", -1);
       if (discarded === "trash-failed") {
         publish({ step: 2, nodeChecked: true });
         return stopped("trash", -1);
@@ -2203,9 +2348,11 @@ export class Installer {
           `the service wasn't confirmed installed: exit=${installed.exitCode} timedOut=${installed.timedOut} definition=${written}`,
         );
         if (written === "absent" && !this.programsLeft()) {
-          const discarded = (await this.prepareRemoval(id, profile))
-            ? await this.finishRemoval(id)
-            : "kept";
+          const prepared = await this.prepareRemoval(id, profile);
+          const discarded =
+            prepared === "held" ? "held" : prepared ? await this.finishRemoval(id) : "kept";
+          if (discarded === "held")
+            return kept("service", { exitCode: installed.exitCode, cleanup: "running" });
           if (discarded === "trash-failed")
             return kept("service", { exitCode: installed.exitCode });
           const removed = discarded === "trashed";
