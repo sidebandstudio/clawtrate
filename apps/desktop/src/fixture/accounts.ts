@@ -22,7 +22,7 @@
 //                             token shorter than 20 characters is refused, as a malformed one is
 //   saved=1                   a sign-in that ended uncleanly left an account behind
 //   kept=1                    the gateway has no main bot with a shared store
-//   create=failed|slow|checking|partial   how New bot's Create goes
+//   create=failed|slow|checking|partial|account-model   how New bot's Create goes
 //   finish=release|release-failed   New bot's Finish answers, or is refused, on releaseFinish()
 //   admin=grant               a request for admin access is approved after a moment, or on
 //                             release if a test holds answers
@@ -1684,7 +1684,11 @@ export function accountCommand(
               ? ["task"]
               : params.create === "partial-identity"
                 ? ["identity"]
-                : [];
+                : // create=account-model: a gateway without the probe, whose catalogue read for
+                  // the new conversation didn't complete; Finish checks it again.
+                  params.create === "account-model"
+                  ? ["account-model"]
+                  : [];
           const state = get();
           set({
             ...state,

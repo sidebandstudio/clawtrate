@@ -265,6 +265,103 @@ const refreshes = (page: Page) =>
     return clawtrateFixture.sent.filter((command) => command.type === "refreshAccounts").length;
   });
 
+/** A sign-in begun on another screen, still waiting for its code, as the gateway's slot shows it. */
+async function foreignSignIn(page: Page) {
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        signIn: {
+          id: "made-up-elsewhere",
+          method: "openai/openai-device-code",
+          provider: "openai",
+          label: "ChatGPT",
+          flow: "code",
+          forBot: "main",
+          keptOnly: false,
+          stage: "waiting",
+          step: {
+            id: "code",
+            type: "progress",
+            title: null,
+            message: null,
+            url: "https://sign-in.example/device",
+            code: "WX7M-3KQP",
+            expiresInMinutes: 15,
+            placeholder: null,
+            sensitive: false,
+          },
+          error: null,
+          cancelling: false,
+          saving: false,
+          startedAt: 0,
+          result: null,
+          byKey: false,
+          known: state.accounts.accounts.map((each) => each.id),
+          cancelUnknown: false,
+          unsure: false,
+        },
+      },
+    }));
+  });
+}
+
+/** That sign-in connects: the gateway lists `ids`, and the sign-in names the last as its own. */
+async function foreignConnects(page: Page, ids: string[]) {
+  await page.evaluate((ids) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        status: "ready",
+        accounts: ids.map((id) => ({
+          id,
+          label: id.slice(id.indexOf(":") + 1),
+          provider: "openai",
+          type: "oauth",
+          status: "ok",
+          expiresAt: null,
+          kind: "subscription",
+          made: "sign-in",
+          keptBy: null,
+          logoutSupported: true,
+        })),
+        signIn: state.accounts.signIn && {
+          ...state.accounts.signIn,
+          stage: "connected",
+          step: null,
+          result: {
+            added: [ids.at(-1)!],
+            landed: "shared",
+            keptBy: null,
+            readFailed: false,
+            locks: [],
+            modelChange: null,
+            model: null,
+          },
+        },
+      },
+    }));
+  }, ids);
+}
+
+const finishedWith = (page: Page) =>
+  page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { sent: BridgeCommand[] };
+    };
+    return clawtrateFixture.sent.flatMap((command) =>
+      command.type === "finishBot" ? [command.account ?? null] : [],
+    );
+  });
+
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`first bot at ${size.name}`, () => {
     test.use(contextFor(size));
@@ -1437,7 +1534,24 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await connectionTo(false);
       // The answer comes while the gateway is away.
       await rail("releaseRail");
-      await page.waitForTimeout(600);
+      // The answer has landed (its conversation is made) while the gateway is still away.
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const { clawtrateFixture } = window as unknown as {
+              clawtrateFixture: {
+                setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              };
+            };
+            let seen = "";
+            clawtrateFixture.setState((state) => {
+              seen = `${state.connection.status}:${(state.tasksByBot.main ?? []).length}`;
+              return state;
+            });
+            return seen;
+          }),
+        )
+        .toBe("reconnecting:1");
       await connectionTo(true);
       await expect(start).toBeEnabled();
     });
@@ -1473,6 +1587,107 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(await status()).toBe("reconnecting");
       await release(page);
       await expect.poll(status).toBe("connected");
+    });
+
+    for (const ids of [["openai:found"], ["openai:home", "openai:found"]])
+      test(`F-504: a sign-in from another screen, running as setup opens, chooses no account (${ids.length} usable)`, async ({
+        page,
+      }) => {
+        await openFixture(page, FIRST);
+        const dialog = await providers(page);
+        await dialog.getByRole("button", { name: "Close" }).click();
+        // Begun elsewhere, still under way when setup opens: it is shown here.
+        await foreignSignIn(page);
+        await page.getByRole("button", { name: "Get started" }).click();
+        await expect(dialog.locator(".b-code code")).toHaveText("WX7M-3KQP");
+        await foreignConnects(page, ids);
+        // Its account is the person's to name, even when it is the only one.
+        const account = dialog.getByRole("combobox", { name: "Account" });
+        await expect(account).toHaveValue("");
+        await expect(account.locator("option:not([disabled])")).toHaveCount(ids.length);
+        await expect(dialog.getByRole("button", { name: "Create bot" })).toHaveCount(0);
+        await account.selectOption("openai:found");
+        await dialog.getByRole("button", { name: "Create bot" }).click();
+        await expect.poll(() => createdWith(page)).toEqual(["openai:found"]);
+      });
+
+    test("F-504: Finish after a catalogue read that didn't complete sends only an account the person names", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected&create=account-model`);
+      const dialog = await signIn(page);
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      const finish = dialog.getByRole("button", { name: "Finish Juniper" });
+      await expect(finish).toBeVisible();
+      // A complete read lists only another account.
+      await listed(page, ["openai:other"]);
+      const account = dialog.getByRole("combobox", { name: "Account" });
+      await expect(account).toHaveValue("");
+      // Finish checks the same account again: the one setup came to by itself isn't sent.
+      await finish.click();
+      await expect.poll(() => finishedWith(page)).toEqual([null]);
+    });
+
+    test("F-504: Finish on another account after a catalogue read that didn't complete needs it named", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected&create=account-model`);
+      const dialog = await signIn(page);
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await expect(dialog.getByRole("button", { name: "Finish Juniper" })).toBeVisible();
+      await listed(page, ["openai:other"]);
+      const account = dialog.getByRole("combobox", { name: "Account" });
+      await account.selectOption("openai:other");
+      await dialog.getByRole("button", { name: "Finish Juniper" }).click();
+      await expect.poll(() => finishedWith(page)).toEqual(["openai:other"]);
+    });
+
+    test("F-504: an uncertain Create whose account is missing reads again by itself, and its retry uses that account", async ({
+      page,
+    }) => {
+      await page.clock.install({ time: NOW });
+      await openFixture(page, `${FIRST}&signin=connected&create=uncertain`);
+      const dialog = await signIn(page);
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await expect(dialog.getByText(/didn’t confirm whether it made your bot/)).toBeVisible();
+      await listed(page, ["openai:other"]);
+      await expect(
+        dialog.getByText(
+          "Your gateway doesn’t list the account this bot was being created with right now. Clawtrate checks again by itself.",
+        ),
+      ).toBeVisible();
+      const asked = await refreshes(page);
+      await page.clock.runFor(5_000);
+      await expect.poll(() => refreshes(page)).toBeGreaterThan(asked);
+      // Past the first 45 seconds it reads now and then, not every five seconds.
+      await page.clock.runFor(40_000);
+      const later = await refreshes(page);
+      await page.clock.runFor(25_000);
+      expect(await refreshes(page)).toBe(later);
+      await page.clock.runFor(6_000);
+      await expect.poll(() => refreshes(page)).toBe(later + 1);
+      await listed(page, ["openai:other", "openai:second"]);
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await expect.poll(() => createdWith(page)).toEqual(["openai:second", "openai:second"]);
+    });
+
+    test("F-504: a saved choice that can't run a model any more leaves the tiles for the account that can", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected&create=account-unusable`);
+      const dialog = await signIn(page);
+      await expect(dialog.getByRole("button", { name: "Create bot" })).toBeEnabled();
+      // Two usable accounts, the first chosen.
+      await listed(page, ["openai:second", "openai:other"]);
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await expect(dialog.getByText("This account can’t run a model here.")).toBeVisible();
+      await dialog.getByRole("button", { name: "Connect another account" }).click();
+      await providers(page);
+      // A complete read no longer lists the chosen one: setup leaves the tiles for the other.
+      await listed(page, ["openai:other"]);
+      await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await expect.poll(() => createdWith(page)).toEqual(["openai:second", "openai:other"]);
     });
   });
 }

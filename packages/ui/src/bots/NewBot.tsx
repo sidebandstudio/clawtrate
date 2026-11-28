@@ -367,7 +367,9 @@ export function NewBot({
     setKnownAtConnect(candidates.map((account) => account.id));
     setFirstConnect(
       attempt === null &&
-        ((signInUnsure && signedIn === null) ||
+        // The sheet's own sign-in's ending is shown again on the tiles; another screen's isn't,
+        // and the account it may have saved is offered to be named instead.
+        ((signInUnsure && !foreignSignIn && signedIn === null) ||
           (firstChoice === null && candidates.length <= 1 && !keptAccount && !nameIt)),
     );
   }
@@ -435,9 +437,13 @@ export function NewBot({
       setRereadOn(connection.connectedAt);
     }
   }
+  // An uncertain Create whose account the gateway doesn't list now waits for it, reading again on
+  // the same rhythm (it keeps that account: the retry sends its plan).
+  const attemptWaits = first && attempt !== null && firstChoice === null && canSubmitHere && admin;
+  if (attemptWaits && rereadOn !== connection.connectedAt) setRereadOn(connection.connectedAt);
   const rereading =
     first &&
-    (firstConnect === true || (firstConnect === false && lastReadFailed)) &&
+    (firstConnect === true || (firstConnect === false && lastReadFailed) || attemptWaits) &&
     rereadOn !== null &&
     rereadOn === connection.connectedAt &&
     canSubmitHere;
@@ -717,8 +723,13 @@ export function NewBot({
       creation.accountChecked === (firstChoice?.account.id ?? signedIn)
         ? creation.accountCheck
         : null;
-    const replacement =
-      legacyCheck && firstChoice && firstChoice.account.id !== partial?.accountChecked;
+    // Finish after a check left to it. The account the catalogue refused (`accountChecked`) needs
+    // another, which the person names in the list; after a read that didn't complete, Finish
+    // checks the same account again. Either way only an account the person named is sent, never
+    // one the sheet came to by itself.
+    const refused = legacyCheck ? (partial?.accountChecked ?? null) : null;
+    const named = signedIn !== null && firstChoice !== null ? signedIn : null;
+    const replacement = refused !== null && named !== null && named !== refused;
     const canRecover = legacyCheck || problem === "unusable" || problem === "unchecked";
     // Every saved account with a model to choose from, not a toggle between two: a usable third
     // account stays in reach after the first two fail.
@@ -755,7 +766,7 @@ export function NewBot({
         {partial ? (
           <Note tone="warn" testId="create-partial">
             <p>
-              {legacyCheck && !replacement
+              {refused !== null && !replacement
                 ? `${partial.name} was created. Clawtrate couldn’t confirm a model for this account. Choose another account to finish setup.`
                 : `${partial.name} was created. Choose Finish to complete its setup.`}
             </p>
@@ -830,9 +841,11 @@ export function NewBot({
             <p>
               {keptAccount && !accounts.mainShared
                 ? "This gateway keeps the sign-in for its own bot. You can use it with that bot."
-                : signedInAccount
-                  ? `Your gateway has no ${providerName(signedInAccount.provider)} model this bot can use. Connect another account.`
-                  : "No account is ready to use. Connect an account to continue."}
+                : attempt !== null
+                  ? "Your gateway doesn’t list the account this bot was being created with right now. Clawtrate checks again by itself."
+                  : signedInAccount
+                    ? `Your gateway has no ${providerName(signedInAccount.provider)} model this bot can use. Connect another account.`
+                    : "No account is ready to use. Connect an account to continue."}
             </p>
           </Note>
         )}
@@ -894,13 +907,13 @@ export function NewBot({
             Try again
           </button>
         )}
-        {partial && (!legacyCheck || (replacement && firstChoice)) && (
+        {partial && (refused === null || replacement) && (
           <button
             type="button"
             className="button"
             data-variant="primary"
             disabled={!canSubmitHere || !admin || finishing}
-            onClick={() => void finish(legacyCheck ? firstChoice?.account.id : undefined)}
+            onClick={() => void finish(legacyCheck ? (named ?? undefined) : undefined)}
           >
             {finishing ? "Finishing…" : `Finish ${partial.name}`}
           </button>
