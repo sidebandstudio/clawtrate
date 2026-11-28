@@ -729,14 +729,18 @@ function crashReport(
   }
 }
 
+/** A crash as a summary says it: its exception type, then its top frames' names. */
+const crashWords = (crash: CrashSummary) =>
+  `${crash.exception}, top frames ${crash.frames.join(" | ")}`;
+
+/** What a search of the crash reports found, and what it couldn't search, as `note` says. */
+type CrashState = { crash: CrashSummary | null; note: string; said: string };
+
 /**
  * The app's newest crash on this device since `since`, from every report in `folders`. A report
  * or a folder that can't be read is counted and skipped, and never hides the others.
  */
-function crashState(
-  folders: string[],
-  since: number,
-): { crash: CrashSummary | null; said: string } {
+function crashState(folders: string[], since: number): CrashState {
   let newest: { time: number; summary: CrashSummary } | null = null;
   let unreadable = 0;
   const unsearched: string[] = [];
@@ -762,20 +766,18 @@ function crashState(
     ...(unreadable ? [`${unreadable} unreadable report${unreadable === 1 ? "" : "s"}`] : []),
     ...unsearched.map((code) => `a folder of reports couldn't be searched: ${code}`),
   ];
+  const note = gaps.length ? ` (${gaps.join("; ")})` : "";
   const said = crash
-    ? `it crashed since the check began: ${crash.exception}, top frames ${crash.frames.join(" | ")}`
+    ? `it crashed since the check began: ${crashWords(crash)}`
     : "no crash report for it was found since the check began";
-  return { crash, said: gaps.length ? `${said} (${gaps.join("; ")})` : said };
+  return { crash, note, said: `${said}${note}` };
 }
 
-/** What the device says of the app: whether its process runs and whether it crashed. No paths. */
-function findings(
-  run: SimctlRunner,
-  reports: string[],
-  since: number,
-): { running: boolean; crash: CrashSummary | null; said: string } {
-  let running = false;
-  let state: string;
+/** The app's process: its PID, null when it has none, or why the process list couldn't be read. */
+export type AppProcess = { pid: string | null } | { unread: string };
+
+/** The app's process now, from the device's process list. */
+export function appProcess(run: SimctlRunner = simctlWithin): AppProcess {
   try {
     const list = simctlRead(["spawn", env.device, "launchctl", "list"], (args) =>
       run(args, READ_LIMIT_MS),
@@ -786,13 +788,64 @@ function findings(
       .split("\n")
       .map((line) => line.split("\t"))
       .find(([, , label = ""]) => label.split("[")[0] === `UIKitApplication:${env.bundle}`)?.[0];
-    running = /^\d+$/.test(pid ?? "");
-    state = running
-      ? `the app's process is running (PID ${pid})`
-      : "the app's process isn't running";
+    return { pid: pid !== undefined && /^\d+$/.test(pid) ? pid : null };
   } catch (error) {
-    state = `the device's process list couldn't be read (${(error as Error).message.trim()})`;
+    return { unread: (error as Error).message.trim() };
   }
+}
+
+/** When the app left the front, and its process then. */
+export type Left = { since: number; before: AppProcess };
+
+/** The time and the app's process, taken just before the app leaves the front. */
+export function leaving(run: SimctlRunner = simctlWithin): Left {
+  const since = Date.now();
+  return { since, before: appProcess(run) };
+}
+
+/**
+ * Whether iOS ended the app while it was away (#1109): its process `now` isn't the one it had
+ * `before` it left, or it had none then. `ended` says what the two reads showed, and `unknown`
+ * says which read failed when they can't be compared. Null when it is the same process.
+ */
+function continuity(
+  before: AppProcess,
+  now: AppProcess,
+): { ended: string } | { unknown: string } | null {
+  if ("unread" in before)
+    return {
+      unknown: `the device's process list couldn't be read when it left (${before.unread})`,
+    };
+  if ("unread" in now)
+    return {
+      unknown: `the device's process list couldn't be read once it was back (${now.unread})`,
+    };
+  if (before.pid !== null && before.pid === now.pid) return null;
+  const was = before.pid ? `was PID ${before.pid}` : "wasn't running";
+  const is = now.pid ? `is PID ${now.pid}` : "isn't running";
+  return { ended: `Its process ${was} when it left and ${is} now.` };
+}
+
+/** Why the app's process ended, from its crash report, or the lack of one. */
+const endedWhy = ({ crash, note }: CrashState) =>
+  crash
+    ? `It crashed since it left: ${crashWords(crash)}${note}.`
+    : `No crash report${note}, so iOS most likely ended it for memory.`;
+
+/** What the device says of the app: whether its process runs and whether it crashed. No paths. */
+function findings(
+  run: SimctlRunner,
+  reports: string[],
+  since: number,
+): { running: boolean; crash: CrashSummary | null; said: string } {
+  const app = appProcess(run);
+  const running = "pid" in app && app.pid !== null;
+  const state =
+    "unread" in app
+      ? `the device's process list couldn't be read (${app.unread})`
+      : running
+        ? `the app's process is running (PID ${app.pid})`
+        : "the app's process isn't running";
   const { crash, said } = crashState(reports, since);
   return { running, crash, said: `${state}, and ${said}` };
 }
@@ -804,18 +857,18 @@ function findings(
  * `since`. The run's report says what it said, and so does a failure. A crash is the app's own
  * failure, so it fails at once. An app that runs but stayed behind is launched once more and
  * waited for again, and a second miss fails. Even when Home shows then, a crash written since
- * fails it. Anything else fails at once. A read that fails is named instead, and never hides
- * Maestro's own failure.
+ * fails it, and so does a process other than the one it had `before` it left (#1109). Anything
+ * else fails at once. A read that fails is named instead, and never hides Maestro's own failure.
  */
 export async function backInFront(
   wait: (name: string) => Promise<unknown>,
   {
     since,
+    before: leftAs,
     annotate,
     run = simctlWithin,
     reports = CRASH_REPORTS,
-  }: {
-    since: number;
+  }: Left & {
     annotate: (message: string, type: "notice") => Promise<unknown>;
     run?: SimctlRunner;
     reports?: string[];
@@ -844,14 +897,68 @@ export async function backInFront(
   }
   const second = await missed("back-in-front-again");
   if (!second) {
-    const { crash, said } = crashState(reports, since);
-    await annotate(`Home showed after the app was launched once more, and ${said}.`, "notice");
-    if (crash) throw fail(first, found, `After one more launch Home showed, but ${said}.`);
+    const state = crashState(reports, since);
+    await annotate(
+      `Home showed after the app was launched once more, and ${state.said}.`,
+      "notice",
+    );
+    if (state.crash)
+      throw fail(first, found, `After one more launch Home showed, but ${state.said}.`);
+    // The process may have ended after it was asked about, its crash report not written yet. One
+    // more launch then started it again, and Home shows as it would after any cold start.
+    const compared = continuity(leftAs, appProcess(run));
+    if (compared && "ended" in compared) {
+      const ended = `iOS had ended the app while it was away. ${compared.ended} ${endedWhy(state)}`;
+      throw fail(first, found, `After one more launch Home showed, but ${ended}`);
+    }
+    if (compared) {
+      const unknown = `whether iOS ended the app while it was away isn't known: ${compared.unknown}`;
+      await annotate(`Home showed after one more launch, but ${unknown}.`, "notice");
+    }
     return;
   }
   const after = findings(run, reports, since);
   await annotate(`Home didn't show after one more launch either: ${after.said}.`, "notice");
   throw fail(second, found, `After one more launch, ${after.said}.`);
+}
+
+/**
+ * Check, right after `activate()`, that the app is where it was when it `left` (#1109), with
+ * `wait`: Maestro's steps under `name`. A cold start opens on Home, so an app iOS ended while it
+ * was away comes back on Home, as if it had left its screen by itself. So its process is read
+ * first. A PID other than the one it left with, or none then, means iOS ended it: the check
+ * fails at once and says so, with the app's crash since it left or, with no crash report, that
+ * iOS most likely ended it for memory. It isn't launched again, since the check is that its
+ * screen survives, and a relaunch can't show that. The same process is left to `wait`, whose
+ * failure is the check's. A process list that couldn't be read is named after that failure.
+ */
+export async function backWhereItWas(
+  name: string,
+  wait: (name: string) => Promise<unknown>,
+  {
+    since,
+    before,
+    run = simctlWithin,
+    reports = CRASH_REPORTS,
+  }: Left & { run?: SimctlRunner; reports?: string[] },
+): Promise<void> {
+  const compared = continuity(before, appProcess(run));
+  if (compared && "ended" in compared) {
+    const why = endedWhy(crashState(reports, since));
+    throw new Error(
+      `iOS ended the app while it was away, so "${name}" can't find it where it was. ${compared.ended} ${why}`,
+    );
+  }
+  try {
+    await wait(name);
+  } catch (error) {
+    if (!compared) throw error;
+    const failed = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `${failed}\nWhether iOS ended the app while it was away isn't known: ${compared.unknown}.`,
+      { cause: error },
+    );
+  }
 }
 
 /** Delete the app and install it again: iOS removes its data with it, not its Keychain items. */
