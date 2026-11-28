@@ -3409,6 +3409,10 @@ export function runsFromHistory(
   // id so a step the rows already finished is not repeated. A run with no row
   // yet is built from the snapshot alone.
   if (inFlightRunId) {
+    // Rows give no start time of their own; the snapshot's is the gateway's (#842).
+    const fromRows = runs.get(inFlightRunId);
+    if (fromRows && fromRows.reportedStartAt === null)
+      runs.set(inFlightRunId, { ...fromRows, reportedStartAt: num(snapshot?.startedAt) });
     let activity: TaskActivity = {
       ...emptyActivity,
       runs: [
@@ -3748,6 +3752,8 @@ export function mergeHistoryRuns(
           ? { anchorItemId: current.anchorItemId, anchorKeyed: true as const }
           : { anchorItemId: fromRun.anchorItemId }),
       model: current.model ?? fromRun.model,
+      // A live event that made the run may carry no start time; history's snapshot can (#842).
+      reportedStartAt: current.reportedStartAt ?? fromRun.reportedStartAt,
       ...mergedAnchor(current, fromRun, steps),
       reasoningRevision: current.reasoningRevision + (reasoningIdsChanged(current, steps) ? 1 : 0),
       // A row of the run in history is the gateway's word that it ran: kept once seen.

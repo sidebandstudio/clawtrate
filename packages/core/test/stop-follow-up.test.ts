@@ -952,7 +952,7 @@ describe("the gateway's own turn at the edges (#842)", () => {
     ["missed", false],
     ["seen live", true],
   ])(
-    "#842: the gateway's turn that ended unread with no reply row is the awaited one by its row: the bot's own later message runs (its events %s)",
+    "F-296: the gateway's turn that ended unread with no reply row is the awaited one by its row: the bot's own later message runs (its events %s)",
     async (_, seen) => {
       const opened = await openTask();
       const { client, gateway } = opened;
@@ -987,15 +987,16 @@ describe("the gateway's own turn at the edges (#842)", () => {
     },
   );
 
-  it("#842: a turn the gateway gave no start time for is not placed after the Stop, and runs", async () => {
+  it("F-296: a turn the gateway gave no start time for claims the wait by its row and runs, and so does the bot's later message", async () => {
     const opened = await openTask();
     const { client, gateway } = opened;
     aborting(gateway);
     await stopTheExchange(opened);
     // History only: no start event, and a snapshot without `startedAt`.
+    const start = { ...startedRow("run-f", fromPeer), timestamp: 1_500 };
     const before = gateway.calls("chat.history").length;
     gateway.handlers["chat.history"] = () => ({
-      messages: [startedRow("run-f", fromPeer)],
+      messages: [start],
       inFlightRun: { runId: "run-f", status: "running", events: [] },
       hasMore: false,
     });
@@ -1005,10 +1006,58 @@ describe("the gateway's own turn at the edges (#842)", () => {
     await sleep(50);
     expect(run(opened, "run-f")!.reportedStartAt).toBeNull();
     expect(abortsOf(gateway).map((each) => each.runId)).toEqual(["run-s", "run-r"]);
+    gateway.emit(
+      "agent",
+      agentEvent("run-f", 2, "lifecycle", { phase: "end", status: "completed" }),
+    );
+    await until(() => run(opened, "run-f")?.state === "completed");
+    // Then Marlow, asked again in its own task, messages this one.
+    await turnStarts(gateway, "run-m", [start, startedRow("run-m", fromPeer)], 1_900);
+    await until(() => run(opened, "run-m") !== undefined);
+    await sleep(50);
+    expect(abortsOf(gateway).map((each) => each.runId)).toEqual(["run-s", "run-r"]);
     client.stop();
   });
 
-  it("#842: the wall clock set forward doesn't end the wait: the gateway's turn is still stopped", async () => {
+  it.each([
+    ["rebuilt from its rows", false],
+    ["first made by a live event with no start time", true],
+  ])(
+    "F-296: the gateway's turn %s takes the snapshot's start time, and is stopped",
+    async (_, live) => {
+      const opened = await openTask();
+      const { client, gateway } = opened;
+      aborting(gateway);
+      await stopTheExchange(opened);
+      if (live) {
+        gateway.emit(
+          "agent",
+          agentEvent("run-f", 2, "tool", { phase: "start", name: "exec", toolCallId: "work" }),
+        );
+        await until(() => run(opened, "run-f") !== undefined);
+      }
+      const tool = {
+        role: "assistant",
+        content: [{ type: "toolCall", id: "work", name: "exec", arguments: {} }],
+        timestamp: 1_570,
+        stopReason: "toolUse",
+        __openclaw: { id: "row-tool", runId: "run-f" },
+      };
+      const before = gateway.calls("chat.history").length;
+      gateway.handlers["chat.history"] = () => ({
+        messages: [{ ...startedRow("run-f", fromPeer), timestamp: 1_500 }, ...(live ? [] : [tool])],
+        inFlightRun: { runId: "run-f", status: "running", startedAt: 1_500, events: [] },
+        hasMore: false,
+      });
+      gateway.emit("session.message", { sessionKey: KEY });
+      await until(() => gateway.calls("chat.history").length > before);
+      await until(() => abortsOf(gateway).some((each) => each.runId === "run-f"));
+      expect(run(opened, "run-f")!.reportedStartAt).toBe(1_500);
+      client.stop();
+    },
+  );
+
+  it("F-296: the wall clock set forward doesn't end the wait: the gateway's turn is still stopped", async () => {
     const opened = await openTask();
     const { client, gateway } = opened;
     aborting(gateway);
@@ -1019,7 +1068,7 @@ describe("the gateway's own turn at the edges (#842)", () => {
     client.stop();
   });
 
-  it("#842: a message the person sends while the wait is open is never stopped, before or after the gateway's unread turn", async () => {
+  it("F-296: a message the person sends while the wait is open is never stopped, before or after the gateway's unread turn", async () => {
     const opened = await openTask();
     const { client, gateway } = opened;
     aborting(gateway);

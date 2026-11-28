@@ -5435,10 +5435,11 @@ export class ClawtrateClient {
    * the stopped one, by the gateway's times, by an inter-session message (its keyed row) from the
    * stopped recipient's session through `sessions_send`, and not already another awaited turn.
    * That turn claims the wait whatever its state, even when only its row shows it: one that ended
-   * before it was seen leaves a later message from that bot alone. A turn without a gateway time
-   * to place it by claims nothing, so when it ends unread, a later timed turn of that bot's within
-   * the wait is taken for it and stopped (a limit, #842: the bot's turn, never the person's). It
-   * is stopped only while still active, and only on the gateway
+   * before it was seen leaves a later message from that bot alone. A turn the gateway gave no start
+   * time is placed by its row's time and claims the wait, but is stopped only once the gateway
+   * times it; one whose row has no time either claims nothing, so when it ends unread, a later
+   * timed turn of that bot's within the wait is taken for it and stopped (a limit, #842: the bot's
+   * turn, never the person's). It is stopped only while still active, and only on the gateway
    * the wait was made on. Where the turn can't be told from a wanted one it runs: the gateway's
    * relay of a reply, and its note for another send, have the same form, so nothing is stopped
    * when the recipient's run is known to have finished well (the abort came too late: this is its
@@ -5480,9 +5481,8 @@ export class ClawtrateClient {
             message.sourceSessionKey !== sessionKey
           )
             return false;
-          const each = findRun(transcript, message.runId);
-          // With no run, the row's own time is the only one the gateway gave for that turn.
-          const at = each ? each.reportedStartAt : message.timestamp;
+          // Without a reported start, the row's own time is the one the gateway gave that turn.
+          const at = findRun(transcript, message.runId)?.reportedStartAt ?? message.timestamp;
           return at !== null && from !== null && at > from;
         });
         if (!row?.runId) continue;
@@ -5492,6 +5492,8 @@ export class ClawtrateClient {
       }
       if (!run || !isActive(run.state) || run.state === "stopping" || run.stopRequestedAt !== null)
         continue;
+      // Claimed by its row's time alone: stopped only once the gateway gives its start.
+      if (run.reportedStartAt === null) continue;
       // Stopped only as the run its row started, so `steeredByPerson` reads what came after it.
       if (!startedBySend(transcript, run, sessionKey)) continue;
       if (transcript.linkedRuns[recipientRunId]?.state === "completed") continue;
