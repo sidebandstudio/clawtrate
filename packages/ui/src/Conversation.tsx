@@ -71,6 +71,7 @@ import { itemText, MessageProvider, MessageUnit, ReplyQuote, ThreadView } from "
 import { SentFiles } from "./SentFiles.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
+import { connectionHeard, type Away } from "./restarting.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
 
 /**
@@ -665,6 +666,8 @@ type LiveOptions = {
   connected: boolean;
   /** What the task shows is this connection's (`statusLineFor`): otherwise live work is last seen. */
   current: boolean;
+  /** The gateway updating or restarting, as a sentence starts (`connectionAway`). */
+  away?: string | null;
   interactive: boolean;
   /** What this connection may act on: "Needs you" points only at a card it can answer. */
   may: { canApprove: boolean; canAnswer: boolean };
@@ -936,7 +939,7 @@ export function Conversation({
   inert = false,
   granted,
   onShowComputer,
-  updatingWords = null,
+  away = null,
 }: {
   task: Task | null;
   bot: Bot | undefined;
@@ -973,8 +976,8 @@ export function Conversation({
   granted: boolean;
   /** Open the Work pane on Computer, focusing its tab (work-pane.md, section 15). */
   onShowComputer?: () => void;
-  /** While OpenClaw updates on the gateway, what the strip says: said instead of "Reconnecting". */
-  updatingWords?: string | null;
+  /** The gateway updating or restarting (`connectionAway`): every line here says it so. */
+  away?: Away | null;
 }) {
   const itemCount = transcript?.items.length ?? 0;
   const send = useCommand();
@@ -1053,11 +1056,7 @@ export function Conversation({
   const lastRun = transcript?.runs.filter((run) => run.state !== "queued").at(-1);
   const heard = [
     bot ? lifecycleWords(bot, active, lastRun) : null,
-    connection.status === "reconnecting"
-      ? (updatingWords ?? "Reconnecting")
-      : connection.status === "connected"
-        ? "Connected"
-        : null,
+    connectionHeard(connection, away),
     granted
       ? "You can now send, stop and answer"
       : connection.upgrade.status === "pending"
@@ -1250,6 +1249,7 @@ export function Conversation({
           // never does (#592).
           connected: online,
           current,
+          away: away?.lead ?? null,
           interactive,
           may: { canApprove, canAnswer },
           onRequestAccess:
@@ -1353,6 +1353,7 @@ export function Conversation({
           taskKey={task.key}
           transcript={transcript}
           connected={online}
+          away={away?.lead ?? null}
           limits={connection.sendLimits}
           notices={[
             ...stopNotices.map((notice) => ({

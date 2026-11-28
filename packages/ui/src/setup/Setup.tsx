@@ -31,6 +31,7 @@ import { PRODUCT_NAME, SLOGAN } from "../ConnectScreen.tsx";
 import { FullControlConsent } from "../FullControl.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { leaveLook } from "../this-computer.ts";
+import { connectionAway } from "../restarting.ts";
 import {
   BackIcon,
   CheckIcon,
@@ -1109,6 +1110,7 @@ export function SetupFlow({
 }) {
   const send = useCommand();
   const offer = info.setup!;
+  const away = connectionAway({ connection });
   const root = useRef<HTMLDivElement>(null);
   const [announced, setAnnounced] = useState("");
   // The host's own look at start: the first screen waits for it, with nothing to press, for at
@@ -1325,6 +1327,12 @@ export function SetupFlow({
         <Back onBack={backFromConnect} />
         <Mark />
         <Title id="setup-title">Connecting</Title>
+        {/* A restart said where the connection is said, in the same words (`connectionAway`). */}
+        {!failure && away && (
+          <p className="s-hint" role="status" data-testid="setup-away">
+            {away.words}
+          </p>
+        )}
         <Steps
           steps={(offer.local ? LOCAL_CONNECT_STEPS : CONNECT_STEPS)[setup.look?.access ?? "new"]}
           current={failure ? copy!.step : setup.step}

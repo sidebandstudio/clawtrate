@@ -1,7 +1,7 @@
 import { LIVE_UPDATES_NOT_STARTED, type ClawtrateState, type Transcript } from "@clawtrate/core";
 import { useEffect, useId, useState } from "react";
-import { updatingHere, updatingStripWords } from "./bots/update-words.ts";
 import { gatewayTitle } from "./format.ts";
+import { connectionAway } from "./restarting.ts";
 import { ChevronIcon } from "./icons.tsx";
 
 /**
@@ -135,22 +135,21 @@ export function stripFor(
 ): Strip | null {
   const { connection, discovery } = state;
   const transcript = taskKey ? state.transcripts[taskKey] : undefined;
+  // OpenClaw updating on this gateway (#590), or restarting (#913): said in the words every
+  // place uses, with no countdown, until the gateway is back or its wait runs out.
+  const away = connectionAway(state);
   switch (connection.status) {
     case "reconnecting":
     case "connecting": {
-      // OpenClaw updating on this gateway, as the update engine knows it (#590).
-      const updating = updatingHere(state);
-      if (updating) {
-        const words = updatingStripWords(updating);
+      if (away)
         return {
-          tone: updating.stage === "away" ? "danger" : "warn",
-          text: words.text,
-          short: words.short,
+          tone: away.updating?.stage === "away" ? "danger" : "warn",
+          text: away.strip.text,
+          ...(away.strip.short ? { short: away.strip.short } : {}),
           more: "showing saved messages",
-          action: words.retry ? "retry" : null,
+          action: away.strip.retry ? "retry" : null,
           countdown: false,
         };
-      }
       return {
         tone: "warn",
         text: "Reconnecting",
@@ -177,6 +176,9 @@ export function stripFor(
         countdown: false,
       };
     case "connected":
+      // Announced, before the gateway closes this connection (#913).
+      if (away)
+        return { tone: "warn", text: away.strip.text, more: null, action: null, countdown: false };
       break;
     default:
       return null;

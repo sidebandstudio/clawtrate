@@ -79,7 +79,7 @@ import {
   type SelectionModel,
 } from "./selection.ts";
 import type { SettingsSection } from "./Settings.tsx";
-import { updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
+import type { Away } from "./restarting.ts";
 import { isUnread } from "./unread.ts";
 
 /**
@@ -89,9 +89,9 @@ import { isUnread } from "./unread.ts";
 export function presenceWords(
   connection: ConnectionState,
   catchingUp: boolean,
-  updating: UpdatingHere | null = null,
+  away: Away | null = null,
 ): string {
-  if (updating) return updatingPresence(updating);
+  if (away) return away.words;
   switch (connection.status) {
     case "connected":
       return catchingUp ? "Catching up" : "Connected";
@@ -547,7 +547,7 @@ export function Rail({
   onOpenRoutineRun,
   onOpenPalette,
   paletteKeys = "⌘K",
-  updating = null,
+  away = null,
 }: {
   bots: Bot[];
   tasksByBot: Record<string, Task[]>;
@@ -597,8 +597,8 @@ export function Rail({
   onOpenPalette?: () => void;
   /** The palette's keys as this platform names them, for the tooltip. */
   paletteKeys?: string;
-  /** OpenClaw updating on the gateway, as the update engine knows it: the footer says so. */
-  updating?: UpdatingHere | null;
+  /** The gateway updating or restarting (`connectionAway`): the footer says so. */
+  away?: Away | null;
 }) {
   const send = useCommand();
   const bridge = useBridge();
@@ -680,7 +680,7 @@ export function Rail({
   const address = gatewayLabel(connection.gatewayUrl);
   // The name given on this device, or else the address (titlebar.md, section 4).
   const gateway = connection.gatewayName ?? address;
-  const words = presenceWords(connection, catchingUp, updating);
+  const words = presenceWords(connection, catchingUp, away);
   const dot = presenceDot(connection, catchingUp);
   const onScreenKey = routinesOpen ? null : (selection.task?.key ?? null);
   const manual = roster.prefs.sort === "manual";

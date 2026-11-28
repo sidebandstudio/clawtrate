@@ -142,6 +142,11 @@ export function statusLineFor(
      * has reloaded (or failed to). Defaults to true.
      */
     current?: boolean;
+    /**
+     * The gateway updating or restarting, as a sentence starts (`connectionAway`): the run is
+     * last seen, connected or not, and the line says why.
+     */
+    away?: string | null;
     interactive: boolean;
     reading?: ReadingContext | undefined;
     /** "Show commands" is off: the phrase says the kind of work (7.11). */
@@ -221,7 +226,7 @@ export function statusLineFor(
   // "Show thinking" decides the thinking under the line, with commands shown or hidden (7.11).
   view.thought =
     options.thinking && view.state === "thinking" && view.tone === "live" ? liveThought(run) : null;
-  if (!options.connected || options.current === false) {
+  if (!options.connected || options.current === false || options.away) {
     const last = view.phrase.replace(/…$/, "");
     const seen = `Last seen ${last.charAt(0).toLowerCase()}${last.slice(1)}`;
     return {
@@ -229,11 +234,13 @@ export function statusLineFor(
       badge: "blocked",
       // Connected: still loading again, or its reload or live updates failed (the strip or the
       // conversation says which); never a word about the connection then.
-      phrase: !options.connected
-        ? `Reconnecting. ${seen}`
-        : transcript.status === "error"
-          ? seen
-          : `Catching up. ${seen}`,
+      phrase: options.away
+        ? `${options.away}. ${seen}`
+        : !options.connected
+          ? `Reconnecting. ${seen}`
+          : transcript.status === "error"
+            ? seen
+            : `Catching up. ${seen}`,
       tone: "muted",
       startedAt: null,
       callId: view.callId,
@@ -293,19 +300,36 @@ export type ComposerView = {
  */
 export function composerFor(
   transcript: Transcript | undefined,
-  options: { bot: string; connected: boolean; chosen: "steer" | "queue" | null },
+  options: {
+    bot: string;
+    connected: boolean;
+    chosen: "steer" | "queue" | null;
+    /**
+     * The gateway updating or restarting, as a sentence starts (`connectionAway`): the
+     * placeholder says so, connected or not.
+     */
+    away?: string | null;
+  },
 ): ComposerView {
   const run = currentRun(transcript);
   const offline = !options.connected;
+  // Offline, what is sent waits for the gateway. Away but still connected (announced, before the
+  // gateway closes), what is sent goes now and has its answer once the gateway is back; the
+  // composer keeps its connected form.
+  const awayWords = !options.away
+    ? null
+    : offline
+      ? `${options.away}. Messages send when it's back.`
+      : `${options.away}. Replies come when it's back.`;
+  const offlineWords = awayWords ?? "Offline. Messages send when you reconnect.";
   // A pending question holds every message, also when no run is shown as active.
   const held = !!transcript && questionPending(transcript, run);
   if (!run || !transcript) {
     return {
       placeholder: offline
-        ? "Offline. Messages send when you reconnect."
-        : held
-          ? `Answer above, or message ${options.bot}`
-          : `Message ${options.bot}`,
+        ? offlineWords
+        : (awayWords ??
+          (held ? `Answer above, or message ${options.bot}` : `Message ${options.bot}`)),
       mode: held ? "hold" : "send",
       stoppable: null,
       stopping: false,
@@ -316,9 +340,7 @@ export function composerFor(
   }
   if (run.state === "stopping") {
     return {
-      placeholder: offline
-        ? "Offline. Messages send when you reconnect."
-        : `Queue a message for ${options.bot}`,
+      placeholder: offline ? offlineWords : (awayWords ?? `Queue a message for ${options.bot}`),
       mode: "queue",
       stoppable: null,
       stopping: true,
@@ -331,10 +353,9 @@ export function composerFor(
   const mode: SendMode = held ? "hold" : options.chosen === "queue" ? "queue" : "steer";
   return {
     placeholder: offline
-      ? "Offline. Messages send when you reconnect."
-      : waiting
-        ? `Answer above, or message ${options.bot}`
-        : `Message ${options.bot}`,
+      ? offlineWords
+      : (awayWords ??
+        (waiting ? `Answer above, or message ${options.bot}` : `Message ${options.bot}`)),
     mode,
     // Offline the composer is its offline form: Send alone.
     // Only one current run, as the engine establishes it (`runningRunId`), is offered Stop.
