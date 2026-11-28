@@ -4,26 +4,41 @@ import { execFileSync } from "node:child_process";
 
 export type WindowsProcess = { pid: number; ppid: number; command: string };
 
-function powershell(script: string, env: NodeJS.ProcessEnv = {}, timeout?: number): string {
+function powershell(
+  script: string,
+  env: NodeJS.ProcessEnv = {},
+  timeout?: number,
+  stderr: "inherit" | "ignore" = "inherit",
+): string {
   return execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
     encoding: "utf8",
     env: { ...process.env, ...env },
-    stdio: ["ignore", "pipe", "inherit"],
+    stdio: ["ignore", "pipe", stderr],
     timeout,
     killSignal: "SIGKILL",
   });
 }
 
+/** The longest one process list may take. */
+const PROCESS_LIST_MS = 5_000;
+
 /**
  * Every process with its parent and full command line, as Windows reports them.
  * Throws if the query reports an error, rather than return the part it listed,
- * or if it takes longer than 5 seconds.
+ * or if it takes longer than `timeout` ms, or 5 seconds if that is less. What
+ * the query writes to stderr, which may name paths, is dropped: the caller
+ * says by its own words that the list could not be read.
  */
-export function windowsProcesses(): WindowsProcess[] {
+export function windowsProcesses(timeout = PROCESS_LIST_MS): WindowsProcess[] {
+  const limit = Math.min(timeout, PROCESS_LIST_MS);
+  // execFileSync takes whole milliseconds alone, and 0 as no limit at all.
+  if (!Number.isInteger(limit) || limit < 1)
+    throw new RangeError("the process list's time limit must be a whole number of milliseconds");
   const out = powershell(
     "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, CommandLine | ConvertTo-Json -Compress",
     {},
-    5_000,
+    limit,
+    "ignore",
   );
   const rows = JSON.parse(out) as {
     ProcessId: number;

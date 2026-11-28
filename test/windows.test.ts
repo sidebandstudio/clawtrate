@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import type * as ChildProcesses from "node:child_process";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
+  mainWindowTitle,
   taskbarOverlayDescription,
   windowsProcesses,
   type OverlayRead,
@@ -146,6 +147,31 @@ it("throws when the process list times out or fails, never returns a list", () =
     });
     expect(() => windowsProcesses()).toThrow(failure);
   }
+});
+
+it("bounds the process list's query by the time it is given, at most 5 seconds and never none, and drops what it writes to stderr, alone of the PowerShell calls", () => {
+  for (const [given, limit] of [
+    [undefined, 5_000],
+    [9_999, 5_000],
+    [1_234, 1_234],
+    [1, 1],
+  ] as const) {
+    vi.mocked(execFileSync).mockReturnValueOnce("[]");
+    windowsProcesses(given);
+    expect(vi.mocked(execFileSync).mock.lastCall![2]).toMatchObject({
+      timeout: limit,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  }
+  // execFileSync takes 0 as no limit at all, and whole milliseconds alone: none of these runs.
+  for (const given of [0, -1, 0.5, Number.NaN])
+    expect(() => windowsProcesses(given)).toThrow(RangeError);
+  expect(execFileSync).toHaveBeenCalledTimes(4);
+  vi.mocked(execFileSync).mockReturnValueOnce("title").mockReturnValueOnce("absent");
+  mainWindowTitle(4);
+  taskbarOverlayDescription("app.id", []);
+  for (const call of vi.mocked(execFileSync).mock.calls.slice(4))
+    expect(call[2]).toMatchObject({ stdio: ["ignore", "pipe", "inherit"] });
 });
 
 // A real Windows PowerShell, with Get-CimInstance replaced by a stand-in that

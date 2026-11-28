@@ -1211,6 +1211,44 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
     app.listeners(event).filter((listener) => !runListeners.get(app)?.includes(listener));
 
   /**
+   * The clock of a teardown's wait for the app's helpers, from just before the
+   * teardown starts: performance.now stands still but for what each look takes,
+   * as `look` says, and for each wait of 200 ms or less, which fires at once
+   * having passed its time. Each look, with the time the teardown gave it, and
+   * each wait is noted in order. Other timers run as asked.
+   */
+  const helperClock = () => {
+    // A whole millisecond, so that what is left of the 10 seconds is exact.
+    const start = Math.floor(performance.now());
+    let passed = 0;
+    const steps: string[] = [];
+    const now = vi.spyOn(performance, "now").mockImplementation(() => start + passed);
+    const waits = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      callback: (...args: unknown[]) => void,
+      ms?: number,
+      ...args: unknown[]
+    ) => {
+      if (ms === undefined || ms > 200) return realSetTimeout(callback, ms, ...args);
+      steps.push(`wait ${ms}`);
+      passed += ms;
+      return realSetTimeout(callback, 0, ...args);
+    }) as unknown as typeof setTimeout);
+    return {
+      steps,
+      /** Notes a look and the time it was given, its default if none, and moves the clock on by `ms`. */
+      look: (ms: number) => {
+        steps.push(`look ${vi.mocked(windowsProcesses).mock.lastCall![0] ?? "default"}`);
+        passed += ms;
+      },
+      passed: () => passed,
+      restore: () => {
+        now.mockRestore();
+        waits.mockRestore();
+      },
+    };
+  };
+
+  /**
    * The stand-in app: it quits when its input ends, which this test does at
    * the moment it chooses, however late the app started; or it never quits.
    */
@@ -1768,30 +1806,16 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
   it("when the app quits as asked but processes naming its data folder stay listed, waits 50 times 200 ms for its helpers, then looks once more, ends none of them, fails the run naming what that last look lists by PID alone, once, and keeps how the app quit", async () => {
     const printed = vi.spyOn(console, "error").mockImplementation(() => {});
     const exitCode = process.exitCode;
-    const realSetTimeout = setTimeout;
-    let waits: { mockRestore: () => void } | undefined;
-    // Each look at the list and each 200 ms wait scheduled, in order.
-    const steps: string[] = [];
+    let clock: ReturnType<typeof helperClock> | undefined;
     let rows: WindowsProcess[] = [];
     let looks = 0;
     try {
       await windowsRun(
         {
-          // The app's exit is reported before the first look, which starts the
-          // helpers' wait: from then on a 200 ms timer is counted and fires at
-          // once, and any other runs as asked. Each look lists the first helper
-          // again under a new PID, so the report shows which look it came from.
+          // Each look takes no time on the teardown's clock and lists the first
+          // helper again under a new PID, so the report shows which look it came from.
           listing: () => {
-            waits ??= vi.spyOn(globalThis, "setTimeout").mockImplementation(((
-              callback: (...args: unknown[]) => void,
-              ms?: number,
-              ...args: unknown[]
-            ) => {
-              if (ms !== 200) return realSetTimeout(callback, ms, ...args);
-              steps.push("wait 200");
-              return realSetTimeout(callback, 0, ...args);
-            }) as unknown as typeof setTimeout);
-            steps.push("look");
+            clock!.look(0);
             looks += 1;
             return [...rows, { ...rows[0]!, pid: 0xffff0000 + looks }];
           },
@@ -1800,15 +1824,21 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
           const teardown = await setup();
           const place = process.env.CLAWTRATE_PACKAGED_PLACE!;
           rows = claims(vi.mocked(debuggingPort).mock.lastCall![0]);
+          clock = helperClock();
           const verdict = await teardown().then(
             () => undefined,
             (error: unknown) => error,
           );
-          waits?.mockRestore();
-          expect(steps).toEqual([
-            ...Array.from({ length: 50 }, () => ["look", "wait 200"]).flat(),
-            "look",
+          clock.restore();
+          // Each look given what is left of the 10 seconds, then finish's own look.
+          expect(clock.steps).toEqual([
+            ...Array.from({ length: 50 }, (_, i) => [
+              `look ${10_000 - 200 * i}`,
+              "wait 200",
+            ]).flat(),
+            "look default",
           ]);
+          expect(clock.passed()).toBe(10_000);
           expect(String(verdict)).toBe(
             `Error: ${leftover([...rows.map(({ pid }) => pid), 0xffff0000 + looks])}`,
           );
@@ -1829,10 +1859,85 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
         },
       );
     } finally {
-      waits?.mockRestore();
+      clock?.restore();
       process.exitCode = exitCode;
     }
   });
+
+  it.each([
+    // How long each look takes on the teardown's clock; the ones after finish's own take none.
+    ["a first look that lists nothing ends it", [0], false, ["look 10000", "look default"], 0, []],
+    [
+      "slow looks that list helpers end it at 10 seconds, the last pause cut to the time left",
+      [4_900, 4_850],
+      true,
+      ["look 10000", "wait 200", "look 4900", "wait 50", "look default"],
+      10_000,
+      [],
+    ],
+    [
+      "slow looks that list helpers end it at 10 seconds, the last look cut short by the time left",
+      [4_900, 6_000],
+      true,
+      ["look 10000", "wait 200", "look 4900", "look default"],
+      10_000,
+      [
+        "the wait for the app's helpers to quit stopped early: the process list could not be read (ETIMEDOUT)",
+      ],
+    ],
+  ])(
+    "when %s: no look takes more than is left of 10 seconds or 5, none starts and no pause does once they are spent, and finish still looks once more",
+    async (_case, takes, listed, steps, passed, before) => {
+      let clock: ReturnType<typeof helperClock> | undefined;
+      let rows: WindowsProcess[] = [];
+      let looks = 0;
+      try {
+        await windowsRun(
+          {
+            // As the real query: one given less time than it takes is ended at its limit, and throws.
+            listing: () => {
+              const given = vi.mocked(windowsProcesses).mock.lastCall![0] ?? 5_000;
+              const took = takes[looks] ?? 0;
+              looks += 1;
+              const limit = Math.min(given, 5_000);
+              clock!.look(Math.min(took, limit));
+              if (took > limit)
+                throw Object.assign(new Error("spawnSync powershell.exe ETIMEDOUT"), {
+                  code: "ETIMEDOUT",
+                });
+              return listed ? rows : [];
+            },
+          },
+          async ({ setup, sidecar }) => {
+            const teardown = await setup();
+            const place = process.env.CLAWTRATE_PACKAGED_PLACE!;
+            rows = claims(vi.mocked(debuggingPort).mock.lastCall![0]);
+            clock = helperClock();
+            const verdict = await teardown().then(
+              () => undefined,
+              (error: unknown) => error,
+            );
+            clock.restore();
+            expect(clock.steps).toEqual(steps);
+            expect(clock.passed()).toBe(passed);
+            expect(verdict && String(verdict)).toBe(
+              listed
+                ? `Error: ${[...before, leftover(rows.map(({ pid }) => pid))].join("\n")}`
+                : undefined,
+            );
+            expect(forceEnd).not.toHaveBeenCalled();
+            expect(existsSync(place), "the run's folder").toBe(false);
+            expect(JSON.parse(readFileSync(sidecar, "utf8")).afterClose).toEqual({
+              code: 0,
+              signal: null,
+            });
+          },
+        );
+      } finally {
+        clock?.restore();
+      }
+    },
+  );
 
   it("when the process list fails at the wait's first look after a refused close, keeps the refusal first, says the wait stopped by fixed words and an allowed code alone, ends the app by its handle, looks once more and has removed the run's folder when the teardown rejects, though the app never exits", async () => {
     const printed = vi.spyOn(console, "error").mockImplementation(() => {});

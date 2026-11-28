@@ -174,10 +174,13 @@ function preferencesForgetter(domain: string): () => string | null {
   };
 }
 
-/** The processes whose command line names `dir`: the app and its helpers, which all carry its data folder. */
-export function processesUsing(dir: string): number[] {
+/**
+ * The processes whose command line names `dir`: the app and its helpers, which all carry its data folder.
+ * On Windows the list's query may take `timeout` ms, at most its own 5 seconds.
+ */
+export function processesUsing(dir: string, timeout?: number): number[] {
   if (process.platform === "win32") {
-    return windowsProcesses()
+    return windowsProcesses(timeout)
       .filter(({ pid, command }) => command.includes(dir) && pid !== process.pid)
       .map(({ pid }) => pid);
   }
@@ -644,10 +647,19 @@ async function windowsSetup(outputDirs: string[]) {
         exits.afterClose = exitOf(appProcess);
       }
     }
-    // The helpers' 10 seconds; what is still listed then, finish reports. A list that
-    // cannot be read ends the wait, said so by its code alone, and finish still runs.
+    // The helpers' 10 seconds by the clock, each look's own time in them: a look may take
+    // only what is left, a pause of 200 ms only what is left after it, and neither starts
+    // once nothing is. What is still listed then, finish reports. A list that cannot be
+    // read, in time or at all, ends the wait, said so by its code alone, and finish still runs.
     try {
-      for (let i = 0; i < 50 && processesUsing(userData).length > 0; i += 1) await sleep(200);
+      const deadline = performance.now() + 10_000;
+      for (;;) {
+        const look = Math.floor(deadline - performance.now());
+        if (look < 1 || processesUsing(userData, look).length === 0) break;
+        const pause = Math.floor(deadline - performance.now());
+        if (pause < 1) break;
+        await sleep(Math.min(200, pause));
+      }
     } catch (error) {
       problems.push(
         `the wait for the app's helpers to quit stopped early: the process list could not be read${codeOf(error)}`,
