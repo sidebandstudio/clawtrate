@@ -210,6 +210,49 @@ test.describe("skills import behaviour", () => {
     expect(result.secondDescription).toBe("Second skill description.");
   });
 
+  test("F-361: fixture refuses an import stamped on an earlier connection, and saves nothing", async ({
+    page,
+  }) => {
+    await openSkills(page, "&access=write", "dark");
+    const result = await page.evaluate(async () => {
+      const bridge = (
+        window as unknown as {
+          clawtrateFixture: {
+            getState(): { connection: { gatewayId: string | null; target: number } };
+            attach(file: {
+              name: string;
+              type: string;
+              data: ArrayBuffer;
+            }): Promise<{ id: string }>;
+            invoke(cmd: unknown): Promise<{ entries?: { slug: string }[] }>;
+          };
+        }
+      ).clawtrateFixture;
+      const { gatewayId, target } = bridge.getState().connection;
+      const file = await bridge.attach({
+        name: "stale.md",
+        type: "text/markdown",
+        data: new TextEncoder().encode("---\nname: Stale Skill\ndescription: Old.\n---\n\nRun.\n")
+          .buffer,
+      });
+      const refused = await bridge
+        .invoke({
+          type: "importLibrarySkill",
+          slug: "stale-skill",
+          attachmentId: file.id,
+          stamp: { gatewayId, target: target - 1 },
+        })
+        .then(
+          () => null,
+          (error: Error) => error.message,
+        );
+      const listed = await bridge.invoke({ type: "listSkillLibrary" });
+      return { refused, slugs: (listed.entries ?? []).map((each) => each.slug) };
+    });
+    expect(result.refused).toMatch(/connection changed/i);
+    expect(result.slugs).not.toContain("stale-skill");
+  });
+
   test("F-361: picking a new file clears the earlier draft before the new read finishes", async ({
     page,
   }) => {

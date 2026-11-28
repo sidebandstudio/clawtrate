@@ -9,6 +9,7 @@
 
 import {
   parseSkillMarkdown,
+  sameStamp,
   skillSlugProblem,
   type BridgeCommand,
   type GatewayStamp,
@@ -16,6 +17,9 @@ import {
   type SkillLibraryList,
   type SkillLibrarySaveResult,
 } from "@clawtrate/core";
+
+const CONNECTION_CHANGED =
+  "The connection changed since this screen was read, so nothing was sent. Look again, then try again.";
 
 export type SkillsParams = {
   mode: "default" | "empty" | "conflict" | "refused" | "failed";
@@ -96,6 +100,7 @@ export function skillsCommands(
     if (command.type === "activateSkillLibrary") {
       if (!canWrite())
         throw new Error("Updating a task's skills needs write access to the gateway.");
+      if (!sameStamp(command.stamp, stamp)) throw new Error(CONNECTION_CHANGED);
       return {
         sessionKey: command.key,
         sessionActivation: "next-turn",
@@ -104,6 +109,8 @@ export function skillsCommands(
     }
 
     if (!canWrite()) throw new Error("Importing a skill needs write access to the gateway.");
+    // A write stamped on an earlier connection is refused unsaved, as the client refuses it.
+    if (!sameStamp(command.stamp, stamp)) throw new Error(CONNECTION_CHANGED);
     const slugProblem = skillSlugProblem(command.slug);
     if (slugProblem) throw new Error(slugProblem);
     const bytes = takeFile(command.attachmentId);
