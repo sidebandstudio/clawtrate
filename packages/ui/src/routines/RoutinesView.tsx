@@ -358,6 +358,7 @@ type OlderRuns = { reading: boolean; error: string | null; load: () => void };
 function useRuns(
   gateway: string,
   routine: Routine | undefined,
+  listed: boolean,
   announce: (text: string) => void,
 ): [Read<RoutineRuns>, () => void, OlderRuns] {
   const bridge = useBridge();
@@ -374,11 +375,11 @@ function useRuns(
     error: string | null;
   } | null>(null);
   const after = first.status === "ready" ? first.value : null;
-  // The history on screen now, for an answer that comes after the person moved on.
-  const shownAfter = useRef(after);
+  // The history whose run list is on screen now, for an answer that comes after the person moved on.
+  const shownAfter = useRef(listed ? after : null);
   useEffect(() => {
-    shownAfter.current = after;
-  }, [after]);
+    shownAfter.current = listed ? after : null;
+  }, [after, listed]);
   const current = older !== null && older.after === after ? older : null;
   const load = () => {
     const shown = current?.shown ?? after;
@@ -399,6 +400,13 @@ function useRuns(
     retry,
     { reading: current?.reading ?? false, error: current?.error ?? null, load },
   ];
+}
+
+// A finished load moves focus only if the person left it where the load did: on its button, or
+// nowhere once that button went away.
+function focusUnmoved(button: HTMLElement | null): boolean {
+  const at = document.activeElement;
+  return at === null || at === document.body || at === button;
 }
 
 function Retry({
@@ -477,19 +485,21 @@ function Page({
   hooks: ReactNode;
 }) {
   const listRef = useRef<HTMLUListElement>(null);
+  const olderRef = useRef<HTMLButtonElement>(null);
   // The row a finished "Load older runs" moves focus to: the first one it added.
   const focusFrom = useRef<number | null>(null);
   const count = runs.status === "ready" ? runs.value.runs.length : 0;
   useEffect(() => {
     if (focusFrom.current === null || count <= focusFrom.current) return;
-    listRef.current?.querySelectorAll<HTMLElement>("[data-run-at]")[focusFrom.current]?.focus();
+    if (focusUnmoved(olderRef.current))
+      listRef.current?.querySelectorAll<HTMLElement>("[data-run-at]")[focusFrom.current]?.focus();
     focusFrom.current = null;
   }, [count]);
   // A load the person asked for that failed leaves focus on its Try again, not on nothing.
   const retryRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (older.error === null || focusFrom.current === null) return;
-    retryRef.current?.focus();
+    if (focusUnmoved(olderRef.current)) retryRef.current?.focus();
     focusFrom.current = null;
   }, [older.error]);
   const tz = routineZone(routine.schedule);
@@ -690,6 +700,7 @@ function Page({
                 data-size="sm"
                 aria-busy={older.reading}
                 disabled={older.reading}
+                ref={olderRef}
                 onClick={() => {
                   focusFrom.current = count;
                   older.load();
@@ -706,8 +717,8 @@ function Page({
           </p>
         )}
         <p className="r-foot-note">
-          Clawtrate shows the 20 runs that finished most recently. By default the gateway keeps 7
-          days of runs, and each run&apos;s conversation for 24 hours; it can be set to keep them
+          The list starts with the 20 runs that finished most recently. By default the gateway keeps
+          7 days of runs, and each run&apos;s conversation for 24 hours; it can be set to keep them
           longer.
         </p>
       </section>
@@ -983,7 +994,12 @@ export function RoutinesView({
         : null;
   const running = named !== null && named === routine?.runningAt;
   // A rail row's run still in progress is not among the runs yet: they are read once it finishes.
-  const [runs, retryRuns, older] = useRuns(gateway, running ? undefined : shown?.routine, announce);
+  const [runs, retryRuns, older] = useRuns(
+    gateway,
+    running ? undefined : shown?.routine,
+    !nav.run,
+    announce,
+  );
   const match =
     named !== null && runs.status === "ready"
       ? runs.value.runs.find((each) => each.runAt === named)
