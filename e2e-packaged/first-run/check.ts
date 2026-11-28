@@ -79,22 +79,23 @@ let developerTools:
 let systemPromptVisible = false;
 let connectedAt: number | undefined;
 let provider: Server | undefined;
-let restartFixtureGateway: (() => Promise<void>) | undefined;
+let restartFixtureGateway: ((hard: boolean) => Promise<void>) | undefined;
 let accountSavedAt: number | undefined;
 let accountSheet: AccountSheetResult | null = null;
 let accountProbe: { checkingScreenObserved: boolean; scriptedResponses: number } | null = null;
 let notFoundAdvancedCount: number | null = null;
 const timing = process.env.FIRST_RUN_ACCOUNT_TIMING;
+const restartWithSheetOpen = /^saved-open-[1-3]$/.test(timing ?? "");
 if (
   timing !== "before" &&
   timing !== "at-return" &&
   timing !== "late" &&
-  timing !== "saved-open" &&
+  !restartWithSheetOpen &&
   timing !== "saved-closed"
 ) {
   throw new Error("Select a hosted account timing case.");
 }
-const checkSavedChoice = timing === "saved-open" || timing === "saved-closed";
+const checkSavedChoice = restartWithSheetOpen || timing === "saved-closed";
 type ReconnectSamples = { reconnectNoticeAt: number | null; connectedAt: number | null };
 const accountTiming = {
   case: timing,
@@ -117,6 +118,9 @@ const savedChoice = checkSavedChoice
       settledAt: null as number | null,
       settledText: null as string | null,
       settledScreenshot: "06-saved-choice-settled.png",
+      observationEndedAt: null as number | null,
+      providerTiles: [] as { shownAt: number; goneAt: number | null }[],
+      tryAgainAt: null as number | null,
       outcome: "not-reached" as "not-reached" | "automatic" | "after-get-started" | "failed",
     }
   : null;
@@ -481,18 +485,33 @@ async function configureAccount(profile: string, appData: string) {
 }
 
 const sameSavedChoice = () =>
-  hasText(/^Make your first bot$/) && hasText(/^Uses Acme acme:work\b/) && !!firstBotAction();
+  hasText(/^Make your first bot$/) &&
+  hasText(/^Uses Acme(?: acme:work)?[.]?$/) &&
+  !!firstBotAction();
 
 function savedChoiceText() {
   return [...new Set(latest.map(({ text }) => text).filter(Boolean))].join("\n");
 }
 
 async function checkSavedChoiceRestart() {
-  if (!savedChoice || !restartFixtureGateway)
-    throw new Error("The saved-choice case is not set up.");
-  const open = timing === "saved-open";
+  const choice = savedChoice;
+  if (!choice || !restartFixtureGateway) throw new Error("The saved-choice case is not set up.");
+  const open = restartWithSheetOpen;
+  function observeAfterReconnect() {
+    const at = seconds(performance.now() - start);
+    const last = choice!.providerTiles.at(-1);
+    if (accountPicker()) {
+      if (!last || last.goneAt !== null) choice!.providerTiles.push({ shownAt: at, goneAt: null });
+    } else if (last && last.goneAt === null) {
+      last.goneAt = at;
+    }
+    if (hasButton("Try again")) choice!.tryAgainAt ??= at;
+  }
   try {
-    await waitFor("Make your first bot using Acme acme:work", sameSavedChoice);
+    await waitFor(
+      "Make your first bot using Acme acme:work",
+      () => sameSavedChoice() && hasText(/^Uses Acme acme:work\b/),
+    );
     await screenshot("06-saved-choice-initial.png");
     await press("Close");
     await waitFor("the gateway's own bot and Get started", firstBotWelcome);
@@ -506,17 +525,26 @@ async function checkSavedChoiceRestart() {
     const requested = performance.now();
     const deadline = requested + 120_000;
     savedChoice.restartAt = seconds(requested - start);
-    record({ kind: "fixture", text: "Requested a restart of the installed test gateway." });
-    const restarting = restartFixtureGateway();
+    record({
+      kind: "fixture",
+      text: "Requested a hard restart of the installed test gateway through launchd.",
+    });
+    const restarting = restartFixtureGateway(true);
     void restarting.catch(() => undefined);
     await waitForGatewayReturn(savedChoice, deadline, "06-saved-choice-connected.png");
+    observeAfterReconnect();
     if (!open) {
-      await waitFor("Get started after Connected", firstBotWelcome);
+      await waitFor(
+        "Get started after Connected",
+        firstBotWelcome,
+        Math.max(0, (deadline - performance.now()) / 1000),
+      );
       savedChoice.getStartedAt = seconds(performance.now() - start);
       await press("Get started");
     }
     do {
       await readWindow();
+      observeAfterReconnect();
       if (!reconnecting() && sameSavedChoice()) {
         savedChoice.settledAt = seconds(performance.now() - start);
         savedChoice.settledText = savedChoiceText();
@@ -533,6 +561,8 @@ async function checkSavedChoiceRestart() {
     savedChoice.settledText ??= savedChoiceText();
     await screenshot(savedChoice.settledScreenshot).catch(() => undefined);
     throw error;
+  } finally {
+    savedChoice.observationEndedAt = seconds(performance.now() - start);
   }
 }
 

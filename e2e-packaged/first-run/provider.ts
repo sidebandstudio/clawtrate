@@ -84,12 +84,21 @@ export async function scriptedProvider(
     const installed = join(appData, "openclaw", "bin", "openclaw");
     const env = { HOME: dirname(profile), PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
 
-    function restart() {
-      const gateway = spawn(installed, ["--profile", "clawtrate", "gateway", "restart"], {
-        env,
-        stdio: "ignore",
-        timeout: 90_000,
-      });
+    function restart(hard = false) {
+      const gateway = hard
+        ? spawn(
+            "/bin/launchctl",
+            ["kickstart", "-k", `gui/${process.getuid!()}/ai.openclaw.clawtrate`],
+            {
+              stdio: "ignore",
+              timeout: 90_000,
+            },
+          )
+        : spawn(installed, ["--profile", "clawtrate", "gateway", "restart"], {
+            env,
+            stdio: "ignore",
+            timeout: 90_000,
+          });
       return new Promise<void>((resolve, reject) => {
         gateway.once("error", reject);
         gateway.once("close", (status) =>

@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        timing: [saved-open, saved-closed, before, at-return, late]
+        timing: [saved-open-1, saved-open-2, saved-open-3, saved-closed, before, at-return, late]
     steps:
       - uses: actions/checkout@v7
         with:
