@@ -54,7 +54,12 @@ export function windowsProcesses(timeout = PROCESS_LIST_MS): WindowsProcess[] {
 
 /** The title of the process's main window, as the window manager has it, or "" if it has none. */
 export function mainWindowTitle(pid: number): string {
-  return powershell(`(Get-Process -Id ${Number(pid)}).MainWindowTitle`).trim();
+  const started = Date.now();
+  const out = powershell(`"begin $([DateTime]::UtcNow.ToString('o'))"; (Get-Process -Id ${Number(pid)}).MainWindowTitle`).trim();
+  const [first, ...rest] = out.split(/\r?\n/);
+  const begin = Date.parse(first!.slice(6));
+  console.error(`[probe448] title at=${new Date(started).toISOString()} total=${Date.now() - started} toScript=${begin - started} value=${JSON.stringify(rest.join(""))}`);
+  return rest.join("").trim();
 }
 
 /**
@@ -119,22 +124,56 @@ const ABSENT = "absent";
  * exits 0, so a failed search would read as one that found nothing.
  */
 function readOverlay(appId: string): string {
-  return powershell(
-    `
+  const started = Date.now();
+  let out = "";
+  let failure = "";
+  try {
+    out = powershell(
+      `
 $ErrorActionPreference = 'Stop'
+$clock = [Diagnostics.Stopwatch]::StartNew()
+"stage begin $([DateTime]::UtcNow.ToString('o')) $((Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o'))"
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+"stage types $($clock.ElapsedMilliseconds)"
 $ae = [Windows.Automation.AutomationElement]
 $want = 'Appid: ' + $env:CLAWTRATE_CHECK_APP_ID
 $found = $null
-foreach ($bar in $ae::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)) {
-  if ($bar.Current.ClassName -notin 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd') { continue }
+$all = $ae::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)
+"stage children $($clock.ElapsedMilliseconds) $($all.Count)"
+foreach ($bar in $all) {
+  $before = $clock.ElapsedMilliseconds
+  $class = $bar.Current.ClassName
+  $took = $clock.ElapsedMilliseconds - $before
+  if ($took -gt 150) { "stage slowclass $took $class" }
+  if ($class -notin 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd') { continue }
+  "stage bar $($clock.ElapsedMilliseconds) $class"
   $button = $bar.FindFirst([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition($ae::AutomationIdProperty, $want, [Windows.Automation.PropertyConditionFlags]::IgnoreCase)))
+  "stage button $($clock.ElapsedMilliseconds) $([bool]$button)"
   if ($button) { $found = '${FOUND}' + $button.Current.HelpText; break }
 }
+"stage done $($clock.ElapsedMilliseconds)"
 if ($null -ne $found) { $found } else { '${ABSENT}' }`,
-    { CLAWTRATE_CHECK_APP_ID: appId },
-    5_000,
-  ).trim();
+      { CLAWTRATE_CHECK_APP_ID: appId },
+      20_000,
+    );
+  } catch (error) {
+    out = String((error as { stdout?: unknown }).stdout ?? "");
+    failure = readFailure(error);
+  }
+  const lines = out.trim().split(/\r?\n/);
+  const stages = lines.filter((line) => line.startsWith("stage "));
+  const begin = stages.find((line) => line.startsWith("stage begin "))?.split(" ");
+  const created = begin ? Date.parse(begin[3]!) - started : NaN;
+  const toScript = begin ? Date.parse(begin[2]!) - started : NaN;
+  const result = lines.filter((line) => !line.startsWith("stage ")).join("");
+  console.error(
+    `[probe448] read at=${new Date(started).toISOString()} total=${Date.now() - started} created=${created} toScript=${toScript} ${stages
+      .filter((line) => !line.startsWith("stage begin "))
+      .map((line) => line.slice(6).replace(/ /g, "="))
+      .join(" ")} result=${JSON.stringify(result)}${failure ? ` failure=${failure}` : ""}`,
+  );
+  if (failure) throw new Error(failure);
+  return result.trim();
 }
 
 /**
