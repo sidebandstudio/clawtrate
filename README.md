@@ -24,14 +24,14 @@ Or use the installer script:
 curl -fsSL https://clawtrate.dev/install.sh | sh
 ```
 
-If OpenClaw isn't on your Mac, choose **Set up OpenClaw here**. Clawtrate installs, starts, and connects it in two to four minutes with nothing to type. If OpenClaw is already running on your Mac, Clawtrate finds it and connects with one click. For another computer, enter the gateway's address and token under **Advanced**. You bring your own model provider account. In Settings, check for Beta updates to download verified builds and restart into them.
+If OpenClaw isn't on your Mac, choose **Set up OpenClaw here**. Clawtrate installs, starts, and connects it with nothing to type. If OpenClaw is already running on your Mac, Clawtrate finds it and connects with one click. For another computer, enter the gateway's address and token under **Advanced**. You bring your own model provider account. In Settings, check for Beta updates to download verified builds and restart into them.
 
 Windows builds are not published yet. The iPhone app is in development in `apps/mobile` and has no release yet.
 
 ## What works today
 
-- Set up OpenClaw on your Mac, connect to an existing local gateway in one click, or connect to another computer through Advanced with its address and token.
-- Go straight from connecting to provider sign-in and your first bot, tested with one real request before the conversation opens.
+- Set up OpenClaw on your Mac, connect in one click to a gateway already running there, or connect to another computer through Advanced with its address and token.
+- Sign in to a provider if the gateway has no usable account, then create your first bot, tested with one real request before the conversation opens.
 - See your bots with their avatars and unread activity.
 - Start, rename, pin, archive and delete tasks under each bot.
 - Send messages, watch replies stream in, and ask the gateway to steer or stop a run.
@@ -39,7 +39,7 @@ Windows builds are not published yet. The iPhone app is in development in `apps/
 - Answer approvals and questions in place.
 - Read cards for bot-to-bot messages and for T3 Code calls that the gateway reports.
 - Browse a task's files in the Work pane beside the conversation.
-- Create a bot on an available provider account. Sign-ins stay on the gateway, and Clawtrate never sees the credentials.
+- Create a bot on an available provider account. Sign-ins stay on the gateway, and Clawtrate never sees your password.
 - Read and edit a bot's root memory.
 - Track per-bot usage with weekly budget warnings.
 - View, create, edit, pause and run routines, with run history and a week calendar.

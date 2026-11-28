@@ -757,15 +757,13 @@
           <h2 id="start-title" class="rise">
             From download to a working bot, nothing preinstalled
           </h2>
-          <p class="rise">
-            Clawtrate sets up OpenClaw in two to four minutes, with nothing to type.
-          </p>
+          <p class="rise">Clawtrate sets up OpenClaw with nothing to type.</p>
         </div>
         <article class="setup rise" aria-labelledby="setup-title">
           <div class="setup-text">
             <h3 id="setup-title">No OpenClaw on this Mac</h3>
             <ol class="steps">
-              <li>Press "Set up OpenClaw here" and confirm once.</li>
+              <li>Choose "Set up OpenClaw here" and confirm once.</li>
               <li>Clawtrate installs, starts, and connects OpenClaw.</li>
               <li>"Connect an account" opens for provider sign-in.</li>
               <li>"Create bot" tests it and opens your conversation.</li>
@@ -795,14 +793,14 @@
                 media="(max-width: 560px)"
                 srcset="shots/setup-phone-dark.webp"
                 width="390"
-                height="630"
+                height="336"
               />
               <img
                 src="shots/setup-steps-dark.webp"
                 width="496"
                 height="640"
                 loading="lazy"
-                alt='Clawtrate&apos;s "Setting up OpenClaw" screen with four steps, two checked ("Node.js 24.22.1, checked"), "Set up the gateway" in progress, "Start and check" waiting, and Claws along the bottom.'
+                alt='Clawtrate&apos;s "Setting up OpenClaw" screen with four steps, two checked ("Node.js 24.22.1, checked"), "Set up the gateway" in progress, and "Start and check" waiting.'
               />
             </picture>
             <picture class="setup-shot setup-shot-steps theme-light" data-ui>
@@ -810,22 +808,22 @@
                 media="(max-width: 560px)"
                 srcset="shots/setup-phone-light.webp"
                 width="390"
-                height="630"
+                height="336"
               />
               <img
                 src="shots/setup-steps-light.webp"
                 width="496"
                 height="640"
                 loading="lazy"
-                alt='Clawtrate&apos;s "Setting up OpenClaw" screen with four steps, two checked ("Node.js 24.22.1, checked"), "Set up the gateway" in progress, "Start and check" waiting, and Claws along the bottom.'
+                alt='Clawtrate&apos;s "Setting up OpenClaw" screen with four steps, two checked ("Node.js 24.22.1, checked"), "Set up the gateway" in progress, and "Start and check" waiting.'
               />
             </picture>
           </div>
         </article>
         <div class="paths">
           <article class="path rise" aria-labelledby="have-title">
-            <h3 id="have-title">OpenClaw already on this Mac</h3>
-            <p>Clawtrate finds it. Click "Start OpenClaw" if stopped, then "Connect".</p>
+            <h3 id="have-title">OpenClaw running on this Mac</h3>
+            <p>Clawtrate finds it. Choose "Connect".</p>
           </article>
           <article class="path rise" aria-labelledby="other-title">
             <h3 id="other-title">OpenClaw on another computer</h3>
@@ -1140,11 +1138,10 @@
               <h3 id="q4">Which sign-in details does Clawtrate keep?</h3>
               <div class="faq-a" id="a4" role="region" aria-labelledby="q4">
                 <p>
-                  Clawtrate saves the gateway address and seals its device key and token on disk
-                  under a macOS Keychain key. On this Mac, it reads OpenClaw's token once without
-                  saving it. An Advanced token stays in memory until replaced by a device token.
-                  Provider passwords stay with the provider. Sign-ins stay on the gateway, and API
-                  keys go there.
+                  Clawtrate saves the gateway address and encrypts its device key and device token
+                  on disk with a key in macOS Keychain. It reads OpenClaw's token without saving it
+                  and keeps an Advanced token in memory only. Provider passwords stay with the
+                  provider. The gateway keeps sign-ins and API keys.
                 </p>
               </div>
             </li>
