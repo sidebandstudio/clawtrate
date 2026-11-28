@@ -480,9 +480,14 @@ export class SetupController implements SetupHost {
       else if (signs !== "nothing") look = { ...look, outcome: "cant-tell", reason: "shape" };
       else if (leftover) look = { ...look, leftover: true };
     }
-    // A program an install started may still be running: setting up isn't offered, since it
-    // would move that attempt's files. A step's own card stays; Try again looks once more.
-    if (look.outcome === "not-found" && (await this.installer?.().running?.())) {
+    // A program an install started may still be running: setting up isn't offered, nor
+    // Continue or Remove for a profile the look found stopped, since each would move or use
+    // that attempt's files. A step's own card stays; Try again looks once more. Only a gateway
+    // of another profile that answers is offered as usual.
+    if (
+      (look.outcome !== "running" || look.profile === "clawtrate") &&
+      (await this.installer?.().running?.())
+    ) {
       if (attempt !== this.attempt) return;
       this.publish({
         ...initialSetupState,

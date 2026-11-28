@@ -60,9 +60,11 @@ import {
 import { installTarget, PINS } from "../src/setup/install-pins.ts";
 import {
   InstallRunner,
+  markedGroupRuns,
   processStart,
   type GroupMark,
   type InstallRequest,
+  type Started,
 } from "../src/setup/install-runner.ts";
 import { standIn, type StandIn } from "./fixtures/install-stand-in.ts";
 
@@ -1978,6 +1980,12 @@ describe("F-502 F-503: the CodeRabbit round's cases", () => {
   });
 
   describe("after the app restarts, a group an earlier attempt left may still run (r4726579205)", () => {
+    /** The stamp `processStart` reads for a process of the test's own. */
+    const stampOf = async (pid: number) => {
+      const found = await processStart(pid);
+      if (typeof found !== "object") throw new Error(`no start for ${pid}: ${found}`);
+      return found.start;
+    };
     /** A process of the test's own, leading its own group: the earlier attempt's survivor. */
     const survivor = () => nodeSpawn("/bin/sleep", ["60"], { detached: true, stdio: "ignore" });
     /** The earlier app process: its installer step's group outlives the step, as `mark`. */
@@ -2003,8 +2011,7 @@ describe("F-502 F-503: the CodeRabbit round's cases", () => {
       const stand = await make();
       const left = survivor();
       try {
-        const mark = { pgid: left.pid!, start: await processStart(left.pid!) };
-        expect(mark.start).not.toBeNull();
+        const mark = { pgid: left.pid!, start: await stampOf(left.pid!) };
         await earlier(stand, mark);
         const where = () => {
           const { dev, ino } = statSync(stand.place.programDir);
@@ -2027,7 +2034,7 @@ describe("F-502 F-503: the CodeRabbit round's cases", () => {
     it("F-502: with the group gone, a new app process clears the earlier attempt and sets up", async () => {
       const stand = await make();
       const left = survivor();
-      const mark = { pgid: left.pid!, start: await processStart(left.pid!) };
+      const mark = { pgid: left.pid!, start: await stampOf(left.pid!) };
       await earlier(stand, mark);
       const gone = new Promise((done) => left.once("exit", done));
       left.kill("SIGKILL");
@@ -2045,7 +2052,8 @@ describe("F-502 F-503: the CodeRabbit round's cases", () => {
       const kills = vi.spyOn(process, "kill");
       try {
         // The recorded leader started at another time: this process only has its number.
-        await earlier(stand, { pgid: other.pid!, start: "a start of another process" });
+        const now = await stampOf(other.pid!);
+        await earlier(stand, { pgid: other.pid!, start: `${now.slice(0, now.indexOf(":"))}:0` });
         expect((await runAll(installer(stand))).outcome).toMatchObject({ ok: true });
         const sent = kills.mock.calls.filter(([pid]) => Math.abs(pid) === other.pid);
         expect(sent).toEqual([]);
@@ -2056,6 +2064,196 @@ describe("F-502 F-503: the CodeRabbit round's cases", () => {
         other.kill("SIGKILL");
       }
     });
+
+    it("F-502: a group that outlives a step of Continue is kept in the record, so after a restart nothing moves", async () => {
+      const stand = await make();
+      const stop = new AbortController();
+      // An earlier app process quit just after onboarding: the checkpoint Continue resumes.
+      await runAll(
+        installer(stand, {
+          signal: stop.signal,
+          run: async (request, check) => {
+            const result = await runner.run(request, check);
+            if (request.args.includes("onboard")) stop.abort();
+            return result;
+          },
+        }),
+      );
+      const pending = await installer(stand).recovery();
+      expect(pending).toMatchObject({ action: "replace" });
+      const left = survivor();
+      try {
+        const mark = { pgid: left.pid!, start: await stampOf(left.pid!) };
+        // This app process: Continue's status read outlives itself.
+        const resumed = installer(stand, {
+          run: async (request, check) => {
+            const result = await runner.run(request, check);
+            return request.args.includes("status")
+              ? { ...result, lingering: true, group: mark }
+              : result;
+          },
+        });
+        expect(await resumed.run(() => {}, "continue", pending!.id)).toMatchObject({
+          ok: false,
+          failure: { kind: "not-answering", step: 3, cleanup: "running" },
+        });
+        // Without the fix: no `groups`, and the next app process could continue over it.
+        expect(json(stand.place.recordFile)).toMatchObject({ stage: "onboarded", groups: [mark] });
+        const reopened = installer(stand);
+        expect(await reopened.running()).toBe(true);
+        const installs = stand.calls().filter((line) => line.includes("gateway install")).length;
+        expect(await reopened.run(() => {}, "continue", pending!.id)).toMatchObject({
+          ok: false,
+          failure: { kind: "running", step: -1 },
+        });
+        expect(stand.calls().filter((line) => line.includes("gateway install"))).toHaveLength(
+          installs,
+        );
+        expect(existsSync(stand.place.stateDir)).toBe(true);
+        expect(existsSync(stand.place.programDir)).toBe(true);
+      } finally {
+        left.kill("SIGKILL");
+      }
+    });
+
+    it("F-502: a group that can't be written into the record stops setup as a write failure, not one to go on from", async () => {
+      const stand = await make();
+      let lingered = false;
+      const { outcome } = await runAll(
+        installer(stand, {
+          run: async (request, check) => {
+            const result = await runner.run(request, check);
+            if (!request.args.includes("--runtime-only")) return result;
+            lingered = true;
+            return { ...result, lingering: true, group: { pgid: 999_999, start: "utc:x" } };
+          },
+          // The disk is full by the time the group's record is written.
+          beforeWrite: (path) => {
+            if (lingered && path.startsWith(`${stand.place.recordFile}.`))
+              throw Object.assign(new Error("no space left"), { code: "ENOSPC" });
+          },
+        }),
+      );
+      expect(outcome).toMatchObject({
+        ok: false,
+        failure: { kind: "write", step: 1, retry: false, cleanup: "running" },
+      });
+      expect(json(stand.place.recordFile).groups).toBeUndefined();
+    });
+  });
+
+  describe("telling one process from a later one with its number (macOS stamps)", () => {
+    const script = (stand: StandIn, name: string, body: string) => {
+      const file = join(stand.root, name);
+      writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o700 });
+      return file;
+    };
+    const zoned = (pid: number, zone: string) =>
+      execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
+        env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TZ: zone },
+        encoding: "utf8",
+      }).trim();
+
+    it.skipIf(process.platform !== "darwin")(
+      "F-502: a process's stamp is its start in UTC, the same whatever the time zone",
+      async () => {
+        const left = nodeSpawn("/bin/sleep", ["30"], { detached: true, stdio: "ignore" });
+        const zone = process.env.TZ;
+        try {
+          const stamps = [];
+          for (const each of ["UTC", "America/New_York", "Pacific/Kiritimati"]) {
+            process.env.TZ = each;
+            stamps.push(await processStart(left.pid!));
+          }
+          expect(new Set(stamps.map((each) => JSON.stringify(each))).size).toBe(1);
+          // Without UTC: the system's own zone, which a change of zone moves.
+          expect(stamps[0]).toEqual({ start: `utc:${zoned(left.pid!, "UTC0")}` });
+          expect(zoned(left.pid!, "Pacific/Kiritimati")).not.toBe(zoned(left.pid!, "UTC0"));
+        } finally {
+          if (zone === undefined) delete process.env.TZ;
+          else process.env.TZ = zone;
+          left.kill("SIGKILL");
+        }
+      },
+    );
+
+    it("F-502: a lookup that fails or times out is not known, never ended, and holds", async () => {
+      const stand = await make();
+      const failing = script(stand, "ps-fails", "exit 2");
+      const slow = script(stand, "ps-slow", "exec /bin/sleep 5");
+      const how = { platform: "darwin" as const, timeoutMs: 300 };
+      expect(await processStart(process.pid, { ...how, ps: failing })).toBe("unknown");
+      expect(await processStart(process.pid, { ...how, ps: slow })).toBe("unknown");
+      // No process with the number: `ps` exits 1 and prints nothing.
+      const none = script(stand, "ps-none", "exit 1");
+      expect(await processStart(process.pid, { ...how, ps: none })).toBe("absent");
+      const asked: number[] = [];
+      const alive = (pgid: number) => (asked.push(pgid), false);
+      const mark = { pgid: 4242, start: "utc:Sat Nov 28 15:00:00 2026" };
+      expect(await markedGroupRuns(mark, async () => "unknown", alive)).toBe(true);
+      // Nothing is asked of the group on a lookup that wasn't answered.
+      expect(asked).toEqual([]);
+    });
+
+    it("F-502: a stamp written before stamps were in UTC proves nothing: it holds, and isn't taken for another process", async () => {
+      const alive = () => false;
+      const now = async (): Promise<Started> => ({ start: "utc:Sat Nov 28 15:00:00 2026" });
+      // A local-time stamp from before this form: no `utc:` or `ticks:` prefix.
+      const older = { pgid: 4242, start: "Sat Nov 28 10:00:00 2026" };
+      expect(await markedGroupRuns(older, now, alive)).toBe(true);
+      // A stamp of this form for another start is another process.
+      const other = { pgid: 4242, start: "utc:Sat Nov 28 09:00:00 2026" };
+      expect(await markedGroupRuns(other, now, alive)).toBe(false);
+      expect(
+        await markedGroupRuns({ pgid: 4242, start: "utc:Sat Nov 28 15:00:00 2026" }, now, alive),
+      ).toBe(true);
+    });
+
+    it("F-502: the runner sends no signal to a number its leader no longer holds", async () => {
+      const stand = await make();
+      const children: ReturnType<typeof nodeSpawn>[] = [];
+      const spawn = ((program: string, args: string[], options: object) => {
+        const child = nodeSpawn(program, args, options);
+        children.push(child);
+        return child;
+      }) as unknown as typeof nodeSpawn;
+      // The leader's start as read when it began, then another process's at every later read.
+      let reads = 0;
+      const identify = async (): Promise<Started> => ({ start: `utc:read ${++reads}` });
+      const own = new InstallRunner({ spawn, identify, graceMs: 100, killWaitMs: 200 });
+      const kills = vi.spyOn(process, "kill");
+      try {
+        const step = own.run(
+          {
+            program: "/bin/sleep",
+            args: ["30"],
+            env: { PATH: "/usr/bin:/bin" },
+            cwd: stand.root,
+            timeoutMs: 200,
+            maxBytes: 1024,
+          },
+          () => {},
+        );
+        // Past the step's limit and the end it asks for.
+        for (let waited = 0; reads < 2; waited += 50) {
+          expect(waited, "the end looks the leader up again").toBeLessThan(10_000);
+          await pause(50);
+        }
+        await pause(500);
+        const pid = children[0]!.pid!;
+        const sent = kills.mock.calls.filter(
+          ([target, signal]) => Math.abs(target) === pid && signal !== 0 && signal !== undefined,
+        );
+        // Without the check: SIGTERM to the group's number.
+        expect(sent).toEqual([]);
+        // The test ends its own child, by its handle, and the step settles.
+        children[0]!.kill("SIGKILL");
+        await step;
+      } finally {
+        kills.mockRestore();
+        for (const child of children) child.kill("SIGKILL");
+      }
+    }, 20_000);
   });
 
   it("F-502: a reader of the output that throws stops the step instead of leaving it unresolved", async () => {

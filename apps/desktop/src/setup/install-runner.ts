@@ -74,24 +74,56 @@ export function checkShape(request: InstallRequest): void {
 }
 
 /**
- * When the process `pid` started, as the system reports it, or null when there is no such
- * process or it can't be read: `/proc/<pid>/stat`'s start time on Linux, `ps`'s on macOS. With
- * the PID it tells one process from a later one given the same number.
+ * What `processStart` found: the process's start stamp, no process with that PID, or not known
+ * (the lookup failed or timed out), which is never taken as ended.
  */
-export async function processStart(pid: number): Promise<string | null> {
-  if (!Number.isInteger(pid) || pid <= 1) return null;
-  if (process.platform === "linux") {
-    const stat = await readFile(`/proc/${pid}/stat`, "utf8").catch(() => null);
+export type Started = { start: string } | "absent" | "unknown";
+
+/**
+ * A stamp as this build writes it: `utc:` and `ps`'s start time read in UTC on macOS, `ticks:`
+ * and `/proc`'s start time on Linux. A stamp without one of these prefixes was written before
+ * stamps were read in UTC (local time, which moves with the time zone): it proves nothing.
+ */
+const STAMP = /^(utc|ticks):\S/;
+
+/**
+ * When the process `pid` started, as the system reports it: `/proc/<pid>/stat`'s start time on
+ * Linux, `ps`'s on macOS read in UTC, so a change of time zone doesn't change it. With the PID
+ * it tells one process from a later one given the same number.
+ */
+export async function processStart(
+  pid: number,
+  /** For the host's tests: another `ps`, a shorter wait, or the macOS way on Linux. */
+  how: { ps?: string; timeoutMs?: number; platform?: NodeJS.Platform } = {},
+): Promise<Started> {
+  if (!Number.isInteger(pid) || pid <= 1) return "unknown";
+  if ((how.platform ?? process.platform) === "linux") {
+    let stat: string;
+    try {
+      stat = await readFile(`/proc/${pid}/stat`, "utf8");
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unknown";
+    }
     // The fields after the command's closing parenthesis; the start time is the 22nd field.
-    const start = stat?.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
-    return start && /^\d+$/.test(start) ? start : null;
+    const start = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    return start && /^\d+$/.test(start) ? { start: `ticks:${start}` } : "unknown";
   }
   return new Promise((done) => {
     execFile(
-      "/bin/ps",
+      how.ps ?? "/bin/ps",
       ["-o", "lstart=", "-p", String(pid)],
-      { env: { PATH: "/usr/bin:/bin", LC_ALL: "C" }, timeout: 5_000, maxBuffer: 4096 },
-      (error, stdout) => done(error ? null : stdout.trim() || null),
+      {
+        env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TZ: "UTC0" },
+        timeout: how.timeoutMs ?? 5_000,
+        maxBuffer: 4096,
+      },
+      (error, stdout) => {
+        const text = stdout.trim();
+        // `ps` exits 1 and prints nothing for a PID with no process; a timeout or any other
+        // failure is not known.
+        if (error) done(error.code === 1 && !error.killed && text === "" ? "absent" : "unknown");
+        else done(text ? { start: `utc:${text}` } : "unknown");
+      },
     );
   });
 }
@@ -102,16 +134,19 @@ export async function processStart(pid: number): Promise<string | null> {
  * process with another start time holds that number now, so the recorded leader ended, and the
  * group with it, since a PID isn't given out again while a group of that id has a member left.
  * Only with no process of that PID is the group asked, with signal 0, which delivers nothing,
- * whether any member is left. A leader whose start couldn't be recorded is taken as running.
+ * whether any member is left. A leader whose start couldn't be recorded, or was recorded in an
+ * older form, and a lookup that failed or timed out are not known, and taken as running.
  */
 export async function markedGroupRuns(
   mark: GroupMark,
-  start: (pid: number) => Promise<string | null> = processStart,
+  start: (pid: number) => Promise<Started> = processStart,
   alive: (pgid: number) => boolean = groupAlive,
 ): Promise<boolean> {
   const leader = await start(mark.pgid);
-  if (leader !== null) return mark.start === null || leader === mark.start;
-  return alive(mark.pgid);
+  if (leader === "unknown") return true;
+  if (leader === "absent") return alive(mark.pgid);
+  if (mark.start === null || !STAMP.test(mark.start)) return true;
+  return leader.start === mark.start;
 }
 
 /** Whether any process of the group `pgid` is still there. */
@@ -139,20 +174,40 @@ const pause = (ms: number) =>
     timer.unref?.();
   });
 
-type GroupTiming = { alive: (pgid: number) => boolean; graceMs: number; killWaitMs: number };
+type GroupTiming = {
+  alive: (pgid: number) => boolean;
+  graceMs: number;
+  killWaitMs: number;
+  identify: (pid: number) => Promise<Started>;
+};
 
 /**
  * Ends the group `pgid` and waits until none of it is left: SIGTERM, then
  * SIGKILL after the grace period, then a bounded wait. Resolves whether the
  * group is gone.
  */
-async function endGroup(pgid: number, timing: GroupTiming): Promise<boolean> {
+async function endGroup(
+  pgid: number,
+  timing: GroupTiming,
+  started: Promise<Started>,
+): Promise<boolean> {
   const { alive } = timing;
-  if (!alive(pgid)) return true;
+  /**
+   * Just before a signal: the leader's number now belongs to a process that started at another
+   * time, so this group ended and the number was given out again. A leader that has exited
+   * can't be looked up; its group keeps the number while any member is left.
+   */
+  const reused = async () => {
+    const was = await started;
+    if (typeof was !== "object") return false;
+    const now = await timing.identify(pgid).catch((): Started => "unknown");
+    return typeof now === "object" && now.start !== was.start;
+  };
+  if (!alive(pgid) || (await reused())) return true;
   signalGroup(pgid, "SIGTERM");
   const until = Date.now() + timing.graceMs;
   while (alive(pgid) && Date.now() < until) await pause(POLL_MS);
-  if (!alive(pgid)) return true;
+  if (!alive(pgid) || (await reused())) return true;
   signalGroup(pgid, "SIGKILL");
   const last = Date.now() + timing.killWaitMs;
   while (alive(pgid) && Date.now() < last) await pause(POLL_MS);
@@ -168,7 +223,7 @@ export class InstallRunner {
   private readonly unended = new Set<number>();
   private readonly spawnImpl: typeof nodeSpawn;
   private readonly timing: GroupTiming;
-  private readonly identify: (pid: number) => Promise<string | null>;
+
   private closed = false;
 
   constructor(
@@ -179,15 +234,15 @@ export class InstallRunner {
       graceMs?: number;
       killWaitMs?: number;
       /** For the host's tests: when a process started (`processStart`). */
-      identify?: (pid: number) => Promise<string | null>;
+      identify?: (pid: number) => Promise<Started>;
     } = {},
   ) {
     this.spawnImpl = options.spawn ?? nodeSpawn;
-    this.identify = options.identify ?? processStart;
     this.timing = {
       alive: options.alive ?? groupAlive,
       graceMs: options.graceMs ?? STOP_GRACE_MS,
       killWaitMs: options.killWaitMs ?? KILL_WAIT_MS,
+      identify: options.identify ?? processStart,
     };
   }
 
@@ -227,11 +282,14 @@ export class InstallRunner {
         return;
       }
       // Read while the leader is surely there: what a record keeps if the group outlives its step.
-      const started = this.identify(pgid).catch(() => null);
-      const mark = async (): Promise<GroupMark> => ({ pgid, start: await started });
+      const started = this.timing.identify(pgid).catch((): Started => "unknown");
+      const mark = async (): Promise<GroupMark> => {
+        const was = await started;
+        return { pgid, start: typeof was === "object" ? was.start : null };
+      };
       let ended: Promise<boolean> | null = null;
       /** Ends the whole group once, and remembers the wait. */
-      const end = () => (ended ??= endGroup(pgid, this.timing));
+      const end = () => (ended ??= endGroup(pgid, this.timing, started));
       this.ends.set(pgid, end);
       let exited = false;
       let markExited: () => void = () => {};

@@ -1211,6 +1211,8 @@ export class Installer {
   private stagingMade: string | null = null;
   /** This attempt's groups whose end couldn't be confirmed, kept in its record. */
   private readonly marks: GroupMark[] = [];
+  /** Set when such a group couldn't be written into the record. */
+  private markLost = false;
   /** Where this attempt's record stands, once reserved: what a mark is written with. */
   private written: {
     id: string;
@@ -1290,6 +1292,9 @@ export class Installer {
     try {
       await this.writeStage(at.id, at.stage, at.port, at.profile);
     } catch {
+      // A full disk, say: only this app process knows the group now, so the attempt stops as
+      // a write failure (`run`), not as one a later app process could go on from.
+      this.markLost = true;
       this.log("a group that may still run couldn't be kept in the record");
     }
   }
@@ -2007,6 +2012,18 @@ export class Installer {
     action?: InstallAction,
     expectedId?: string,
   ): Promise<InstallOutcome> {
+    const outcome = await this.steps(progress, action, expectedId);
+    // A group that may still run and isn't in the record: said as the write that failed.
+    if (!outcome.ok && this.markLost)
+      return { ok: false, failure: { ...outcome.failure, kind: "write", retry: false } };
+    return outcome;
+  }
+
+  private async steps(
+    progress: (install: SetupInstall) => void,
+    action?: InstallAction,
+    expectedId?: string,
+  ): Promise<InstallOutcome> {
     const { place, pins } = this.options;
     await assertMayInstall(place, pins, {
       personsApp: this.options.personsApp,
@@ -2212,6 +2229,9 @@ export class Installer {
     ): InstallOutcome => ({ ok: false, failure: failure(kind, step, extra) });
     const kept = (kind: InstallFailureKind, extra: Partial<InstallFailure> = {}, step = 2) =>
       stopped(kind, step, { cleanup: "kept", ...extra });
+    // The record stands at `onboarded` here, written by this run or a run before (Continue): a
+    // group that outlives a step from here on is kept in it either way.
+    this.written = { id, stage: "onboarded", port, profile };
     if (this.closing) return kept("service");
     if (!(await this.sameProfile(place.stateDir, id, profile))) return kept("changed");
     if (checkExisting) {

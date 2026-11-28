@@ -513,6 +513,34 @@ describe("F-502 F-505: the steps, then the look of the gateway just set up", () 
     expect(fake.setup.current).toMatchObject({ phase: "found", look: { outcome: "not-found" } });
   });
 
+  it("F-502: a look that finds the clawtrate profile stopped, while an earlier setup's program may still run, shows that card and offers no Continue", async () => {
+    const fake = harness({ running: () => true, recovery: { id: "attempt", action: "continue" } });
+    vi.mocked(lookLocally).mockResolvedValueOnce({
+      look: {
+        outcome: "stopped",
+        canStart: true,
+        others: [],
+        profile: "clawtrate",
+        port: PORT,
+        access: null,
+        version: null,
+        listens: null,
+        service: null,
+        authMode: null,
+        reason: null,
+      },
+      found: null,
+    });
+    await fake.setup.look();
+    // Without the rule: the recovery card, with Continue.
+    expect(fake.setup.current).toMatchObject({
+      phase: "install-failed",
+      install: { step: 0, failure: { kind: "running", step: -1, retry: false } },
+    });
+    expect(fake.setup.current.install?.recovery).toBeUndefined();
+    expect(fake.dialogs).toHaveLength(0);
+  });
+
   it("F-502: a look while an earlier setup's program may still run says so before any step, and offers no setup", async () => {
     const fake = harness({ running: () => true });
     await fake.setup.look();
