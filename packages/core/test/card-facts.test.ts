@@ -291,7 +291,15 @@ describe("an uncertain recipient outcome stays uncertain (D6)", () => {
 
   it("with a previous Working card, it moves on to the uncertain outcome, never back", () => {
     const linked = (state: LinkedRun["state"], outcomeKnown: boolean) => ({
-      "run-r": { id: "run-r", sessionKey: PEER, state, outcomeKnown, startedAt: 1, endedAt: null },
+      "run-r": {
+        id: "run-r",
+        sessionKey: PEER,
+        state,
+        outcomeKnown,
+        hasAnswer: false,
+        startedAt: 1,
+        endedAt: null,
+      },
     });
     const working = select(acceptedSend(), { linkedRuns: linked("running", true) });
     expect(working.botMessages[0]!.state).toBe("working");

@@ -650,6 +650,11 @@ describe("deletion needs proof that nothing runs (A5)", () => {
   });
 });
 
+// The three tests here that start lock workers have a limit of 20 s (#1138). A worker is a Node
+// process that loads TypeScript: about 0.2 s to start at a load average of 30, up to 1.3 s near
+// 100. Each test starts its workers in two rounds, the second once the first holds the lock, and
+// adds about 1 s of deliberate waits. In 20 runs of this file and 3 runs of the whole suite, at
+// load averages from 21 to 98, the slowest took 3.7 s: too close to vitest's default of 5 s.
 describe("one lock for the life of an instance (A3, A6)", () => {
   it("a crashed holder's lock goes to one contender at a time, across processes", async () => {
     const home = tempDir("clawtrate-home-");
@@ -673,7 +678,7 @@ describe("one lock for the life of an instance (A3, A6)", () => {
       const [kindOut, idOut] = events[i + 1]!.split(" ");
       expect([kindIn, kindOut, idOut]).toEqual(["in", "out", id]);
     }
-  });
+  }, 20_000);
 
   it("two starts after a crashed holder never get the same ports", async () => {
     const home = tempDir("clawtrate-home-");
@@ -689,7 +694,7 @@ describe("one lock for the life of an instance (A3, A6)", () => {
     const portsA = JSON.parse(outA) as { gatewayPort: number };
     const portsB = JSON.parse(outB) as { gatewayPort: number };
     expect(portsA.gatewayPort).not.toBe(portsB.gatewayPort);
-  });
+  }, 20_000);
 
   it("reset and prune wait for a start in progress, then leave its new folder alone", async () => {
     for (const command of ["reset", "prune"] as const) {
@@ -713,7 +718,7 @@ describe("one lock for the life of an instance (A3, A6)", () => {
       expect(marker.startPid).toBe(starter.pid);
       starter.kill("SIGTERM");
     }
-  });
+  }, 20_000);
 
   it("locks each instance on its own and the ports separately", () => {
     const home = "/h";
