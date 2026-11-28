@@ -333,6 +333,12 @@ function gateway(options: { prefs?: "ok" | "none"; file?: string } = {}) {
       const name = state.store(String(params.name));
       state.updates.push(name);
       state.bots = state.bots.map((b) => (b.id === params.agentId ? { ...b, name } : b));
+      // As OpenClaw does, the identity fields go into IDENTITY.md too: its Name line, or a new one.
+      const lines = state.file.split("\n");
+      const at = lines.findIndex((each) => identityName(each) !== null);
+      if (at === -1) lines.unshift(`- **Name:** ${name}`);
+      else if (identityName(lines[at]!) !== name) lines[at] = `- **Name:** ${name}`;
+      state.file = lines.join("\n");
       if (state.update === "lost") throw new Error("no answer");
       return { ok: true };
     }
@@ -1075,12 +1081,15 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     me.engine.sent(KEY, "run-1", "call yourself Juniper");
     await me.engine.afterRun("pip", KEY, "run-1");
     await me.engine.undo("pip", runTag("run-1"), "Pip", STAMP);
-    // The file as it was, picked up again by a run that wrote nothing: nothing done or said.
+    // The file as it was, put back by another writer and picked up again by a run that wrote
+    // nothing: nothing done or said.
+    gw.state.file = "- **Name:** Juniper\n";
     const quiet = device(gw, { steps: [] });
     await quiet.engine.afterRun("pip", KEY, "run-2");
     expect(gw.state.updates).toEqual(["Juniper", "Pip"]);
     expect(quiet.lines()).toEqual([]);
     // The person asks again: a fresh edit, applied, with its line.
+    gw.state.file = "- **Name:** Juniper\n";
     me.engine.sent(KEY, "run-3", "Juniper after all, please");
     await me.engine.afterRun("pip", KEY, "run-3");
     expect(gw.state.updates).toEqual(["Juniper", "Pip", "Juniper"]);
@@ -2330,18 +2339,40 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     held.resolve();
     await first;
     await other.checked();
-    expect(gw.state.updates).toEqual(["Juniper", "Maple"]);
+    // Run 1's rename, read again just before its send, isn't the file's name any more: it sends
+    // nothing, which would have written Juniper back into the file over run 2's Maple. Run 2's
+    // end, checked once the bot is free, renames it.
+    expect(gw.state.updates).toEqual(["Maple"]);
+    expect(gw.state.file).toBe("- **Name:** Maple\n");
     expect(other.line()).toMatchObject({
-      from: "Juniper",
+      from: "Pip",
       to: "Maple",
       status: "renamed",
       whose: "bot",
     });
     expect(undoable(other, gw)).toBe(true);
-    expect(gw.kept().changes.map((each) => [each.from, each.to])).toEqual([
-      ["Pip", "Juniper"],
-      ["Juniper", "Maple"],
-    ]);
+    expect(gw.kept().changes.map((each) => [each.from, each.to])).toEqual([["Pip", "Maple"]]);
+  });
+
+  it("F-552: with no file read free for the read just before the send, nothing is sent, the claim goes, and the run's end is checked again once a read is free", async () => {
+    const gw = gateway();
+    const me = device(gw);
+    const take = me.ctx.takeRead;
+    let takes = 0;
+    let full = true;
+    // The end's own read has a place; from the one just before the send on, every read is in use.
+    me.ctx.takeRead = () => (++takes >= 2 && full ? null : take());
+    me.engine.sent(KEY, "run-1", "call yourself Juniper");
+    await me.engine.afterRun("pip", KEY, "run-1");
+    expect(gw.state.updates).toEqual([]);
+    expect(gw.kept()).toMatchObject({ changes: [], claims: [] });
+    expect(me.lines()).toEqual([]);
+    expect([...(me.engine["pendingEnds"] as Map<string, unknown>).keys()]).toEqual(["run-1"]);
+    full = false;
+    me.engine.readFreed();
+    await me.checked();
+    expect(gw.state.updates).toEqual(["Juniper"]);
+    expect(me.line()).toMatchObject({ from: "Pip", to: "Juniper", status: "renamed" });
   });
 
   it("F-552: a run that ends while the same bot's check is under way and wrote no name is checked after it, and nothing is written", async () => {
@@ -2381,11 +2412,12 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     held.resolve();
     await first;
     await other.checked();
-    // Run 2's end was read once its bot was free, and renamed nothing.
-    expect(gw.state.reads).toBe(2);
-    expect(gw.state.updates).toEqual(["Juniper"]);
-    expect(other.line()).toMatchObject({ from: "Pip", to: "Juniper", status: "renamed" });
-    expect(gw.kept().changes).toHaveLength(1);
+    // Run 1's rename found Maple in the file just before its send, and sent nothing. Run 2's end
+    // was read once its bot was free, and renamed nothing either.
+    expect(gw.state.reads).toBe(3);
+    expect(gw.state.updates).toEqual([]);
+    expect(other.line()).toBeUndefined();
+    expect(gw.kept()).toMatchObject({ changes: [], claims: [] });
   });
 
   it("F-552: the run ends kept while checks are under way are bounded, the latest kept, one per run, the same end again keeping its place", async () => {

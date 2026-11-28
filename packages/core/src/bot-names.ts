@@ -886,7 +886,11 @@ export class BotNames {
         await this.ctx.waitToClaim();
         if (stale()) return;
       }
-      await this.apply(botId, name, origin, stamp, epoch, now.name);
+      // No file read free just before the send: nothing was sent, and the end is kept again.
+      if ((await this.apply(botId, name, origin, stamp, epoch, now.name)) === "no-read") {
+        this.checkedRuns.delete(runId!);
+        this.keepEnd(runId!, botId, sessionKey);
+      }
     } catch (error) {
       this.ctx.log(`could not read ${botId}'s IDENTITY.md: ${errorText(error)}`);
     } finally {
@@ -938,7 +942,9 @@ export class BotNames {
    * for takes, whether the name came from its file or, later, from a tool of its own. Only one
    * writer changes a bot's name at a time: the one whose claim on that bot the record holds,
    * compared and set against the record it read. Any other device shows the change from the
-   * record once the bot has the name.
+   * record once the bot has the name. Holding the claim, it reads the bot's IDENTITY.md once more
+   * and sends only while its Name line still names `name`; "no-read" when no file read was free
+   * for that, so nothing was sent.
    */
   async apply(
     botId: string,
@@ -947,7 +953,7 @@ export class BotNames {
     stamp: GatewayStamp,
     epoch = this.epoch,
     seen?: string,
-  ): Promise<void> {
+  ): Promise<void | "no-read"> {
     const bot = this.ctx.bots().find((each) => each.id === botId);
     if (!bot) return;
     // Renamed by someone else since the file was read (during the wait, say): not this rename's.
@@ -1093,6 +1099,39 @@ export class BotNames {
         if (clash) {
           await this.release(op, opId, botId, origin.run, claimedAt);
           return line({ status: "not-done", reason: clash });
+        }
+        // The file read again just before the send: a writer since the run's end, an older
+        // rename's own write of the file included, may have put another name there. Then this
+        // name isn't the file's any more, and nothing is sent. With no file read free, nothing is
+        // sent either, and the run's end is checked again once one is.
+        const reading = this.ctx.takeRead();
+        if (!reading) {
+          await this.release(op, opId, botId, origin.run, claimedAt);
+          this.drop(botId);
+          return "no-read";
+        }
+        let named: string | null;
+        try {
+          const file = asRecord(
+            asRecord(
+              await this.ctx.request("agents.files.get", { agentId: botId, name: "IDENTITY.md" }),
+            )?.file,
+          );
+          const content =
+            typeof file?.content === "string" ? file.content.replace(PICTURE_LINE, "") : null;
+          const raw =
+            content === null || content.length > MAX_IDENTITY_CHARS ? null : identityName(content);
+          named = raw === null ? null : plainName(raw);
+        } catch (error) {
+          await this.release(op, opId, botId, origin.run, claimedAt);
+          throw error;
+        } finally {
+          reading();
+        }
+        if (epoch !== this.epoch) throw new Error(NOTHING_SENT);
+        if (named !== name) {
+          await this.release(op, opId, botId, origin.run, claimedAt);
+          return this.giveUp(botId);
         }
         // Sent only on the connection that holds the claim, while the claim is young enough to
         // outlast the request; otherwise the claim is taken again.
