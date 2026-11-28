@@ -1492,14 +1492,15 @@ export class BotNames {
     for (let attempt = 0; attempt < RECORD_WRITE_ATTEMPTS; attempt += 1) {
       const { record, raw } = await this.readRecord(op);
       if (!record) return "unavailable";
-      // An Undo's claim in what was just read is confirmed only from a list fetched now, after it,
-      // on this operation's connection.
+      // A claim in what was just read, a rename's or an Undo's, is settled only from a list fetched
+      // now, after it, on this operation's connection: an older one can show the name a rename on
+      // its way will set, and settling it would free that name for another bot.
       let fresh: readonly Pick<Bot, "id" | "name">[] | null = null;
-      if (record.claims.some((each) => each.undo) && this.current(op)) {
+      if (record.claims.length > 0 && this.current(op)) {
         const listed = await this.ctx.refreshBots().catch(() => null);
         if (this.current(op)) fresh = listed;
       }
-      const base = settled(record, this.ctx.bots(), this.ctx.now(), fresh);
+      const base = settled(record, fresh, this.ctx.now(), fresh);
       const next = change(base);
       if (typeof next === "string") return next;
       const value = fitNameRecord({ ...next, rev: record.rev + 1 });
@@ -1625,13 +1626,14 @@ export class BotNames {
  * marked done and counted, an Undo whose bot has the name before is marked undone, but only by
  * the bot list a reply gave after the record holding that claim was read (`fresh`): a list from
  * before could show the name before and confirm an Undo that never landed, and with no such list
- * an Undo stays unconfirmed.
- * A claim abandoned past `CLAIM_EXPIRY_MS` is let go too, and a rename it held that never landed
- * is taken back. Any other claim stays as it is.
+ * an Undo stays unconfirmed. A write settles renames by that list too (`bots` is `fresh`), and with
+ * none settles no rename by name.
+ * A claim abandoned past `CLAIM_EXPIRY_MS` is let go too, and a rename it held that the list shows
+ * never landed is taken back; with no list it is left as it is. Any other claim stays as it is.
  */
 export function settled(
   record: NameRecord,
-  bots: readonly Bot[],
+  bots: readonly Pick<Bot, "id" | "name">[] | null,
   now: number,
   fresh: readonly Pick<Bot, "id" | "name">[] | null = null,
 ): NameRecord {
@@ -1662,7 +1664,9 @@ export function settled(
             // Counted on its claim's day, as the device that took it counts it.
             dayOf(claim.at),
           )
-        : { ...next, changes: next.changes.filter((each) => each !== entry) };
+        : bots
+          ? { ...next, changes: next.changes.filter((each) => each !== entry) }
+          : next;
     }
   }
   return next;

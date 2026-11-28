@@ -1754,6 +1754,45 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     expect(gw.state.updates).toEqual(["Juniper"]);
   });
 
+  it("F-552: a device whose bot list is out of date doesn't settle a rename in flight and free its name", async () => {
+    const gw = gateway();
+    gw.state.bots = [...gw.state.bots, bot("fern", "Fern")];
+    const first = device(gw);
+    const stale = device(gw, { cached: true });
+    const third = device(gw);
+    // The stale device last read the list while Pip was called Juniper (before an Undo, say).
+    gw.state.bots = gw.state.bots.map((each) =>
+      each.id === "pip" ? { ...each, name: "Juniper" } : each,
+    );
+    await stale.ctx.refreshBots();
+    gw.state.bots = gw.state.bots.map((each) =>
+      each.id === "pip" ? { ...each, name: "Pip" } : each,
+    );
+    const arrived = deferred<void>();
+    const finish = deferred<void>();
+    gw.state.onUpdate = () => arrived.resolve();
+    gw.state.hold = finish.promise;
+    const rename = first.engine.afterRun("pip", KEY, "run-1");
+    try {
+      await arrived.promise;
+      // The stale device writes the record for a rename of its own while Pip's is on its way.
+      gw.state.file = "- **Name:** Maple\n";
+      await stale.engine.afterRun("otto", KEY, "run-2");
+      expect(gw.kept().claims.some((each) => each.bot === "pip")).toBe(true);
+      // A third device can't take Juniper for another bot.
+      gw.state.file = "- **Name:** Juniper\n";
+      await third.engine.afterRun("fern", KEY, "run-3");
+      expect(third.line("fern")).toMatchObject({ status: "not-done", reason: "claimed" });
+    } finally {
+      finish.resolve();
+      await rename;
+    }
+    expect(gw.state.updates).toEqual(["Maple", "Juniper"]);
+    expect(gw.state.bots.filter((each) => each.name === "Juniper").map((each) => each.id)).toEqual([
+      "pip",
+    ]);
+  });
+
   it("F-552: Undo cannot restore a name another bot is taking", async () => {
     const gw = gateway();
     const first = device(gw);
