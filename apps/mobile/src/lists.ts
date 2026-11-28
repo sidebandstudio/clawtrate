@@ -90,7 +90,10 @@ export function botRow(
   // A quiet line is not what the bot said: the preview is what came before it.
   const scope = updateNoticeScope(state);
   const tasks = (known ?? []).map((task) =>
-    rowTask(taskWithoutQuietLines(task, state.transcripts[task.key], scope), current),
+    rowTask(
+      taskWithoutQuietLines(task, state.transcripts[task.key], scope, state.quietTails?.[task.key]),
+      current,
+    ),
   );
   const summary = summarize(tasks, seen, null, unreadSeen);
   // No list yet, and none to come until discovery is ready: no count to claim.
