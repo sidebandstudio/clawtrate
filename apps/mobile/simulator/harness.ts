@@ -469,7 +469,7 @@ function killedOnAbort<T>(done: Promise<T>, child: MaestroChild, signal: AbortSi
  * not start is no result of the app's: it is asked once more, with the runner
  * installed afresh. With `signal`, the read ends when it is aborted: the try
  * running then is killed (`killedOnAbort`) and waited for, and no try starts after it.
- * Nor does one start once `deadline` (a time as `performance.now()` gives it, which a change
+ * Nor does one, the first included, start once `deadline` (a time as `performance.now()` gives it, which a change
  * of the wall clock doesn't move, as it doesn't move a timer) has passed, though
  * the timer that aborts `signal` may not have run yet.
  */
@@ -480,6 +480,8 @@ async function hierarchy(
 ): Promise<string> {
   for (let attempt = 1; ; attempt += 1) {
     signal?.throwIfAborted();
+    if (deadline !== undefined && performance.now() >= deadline)
+      throw new Error("the time for Maestro's view of the screen had passed");
     const { child, done } = maestro(
       need("CLAWTRATE_IOS_MAESTRO"),
       [
@@ -494,8 +496,8 @@ async function hierarchy(
       const { stdout } = await (signal ? killedOnAbort(done, child, signal) : done);
       return stdout;
     } catch (error) {
-      // Stopped, or out of time: no second try, whatever the first one said.
-      if (signal?.aborted || (deadline !== undefined && performance.now() >= deadline)) throw error;
+      // Stopped: no second try, whatever the first one said.
+      if (signal?.aborted) throw error;
       const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
       if (attempt === 1 && DRIVER_DID_NOT_START.test(`${stdout}${stderr}`)) continue;
       throw error;

@@ -741,6 +741,9 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
 
   it("F-557: a screen read past its time is stopped before the guard returns, its second try included", async () => {
     printed();
+    // The clock deadlines read stands still, so a slow machine can't pass the deadline before the
+    // second try; the guard's timer still runs.
+    clockAt(1_000, performance);
     const { runs, maestro } = standIn({ first: "driver didn't start" });
     const error = new Error(MAESTRO);
     const screen = (signal: AbortSignal, deadline: number) => screenText(signal, deadline, maestro);
@@ -762,6 +765,21 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
     expect(await pictureFailure(error, reads({ screen }), 50)).toBe(error);
     expect(runs).toHaveLength(1);
     expect(runs[0]!.running).toBe(false);
+  });
+
+  it("F-557: a screen read that begins past the guard's deadline, before its timer has run, starts no try", async () => {
+    const out = printed();
+    const start = 1_000;
+    const clock = clockAt(start, performance);
+    const { runs, maestro } = standIn();
+    const error = new Error(MAESTRO);
+    const screen = (signal: AbortSignal, deadline: number) => {
+      clock.set(start + 60_000);
+      return screenText(signal, deadline, maestro);
+    };
+    expect(await pictureFailure(error, reads({ screen }), 60_000)).toBe(error);
+    expect(runs).toEqual([]);
+    expect(out.text()).toContain("F-557: the screen couldn't be read (it timed out).");
   });
 
   it("F-557: a first try that fails past the guard's deadline, before its timer has run, starts no second try", async () => {
