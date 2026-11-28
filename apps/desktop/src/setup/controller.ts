@@ -482,10 +482,11 @@ export class SetupController implements SetupHost {
     }
     // A program an install started may still be running: setting up isn't offered, nor
     // Continue or Remove for a profile the look found stopped, since each would move or use
-    // that attempt's files. A step's own card stays; Try again looks once more. Only a gateway
-    // of another profile that answers is offered as usual.
+    // that attempt's files. A step's own card stays; Try again looks once more. A gateway that
+    // answers, Clawtrate's own included, is offered as usual: Connect reads its settings and
+    // pairs, and moves nothing of the attempt's.
     const held = this.installer?.().running?.() === true;
-    if (held && (look.outcome !== "running" || look.profile === "clawtrate")) {
+    if (held && look.outcome !== "running") {
       if (attempt !== this.attempt) return;
       this.publish({
         ...initialSetupState,
@@ -495,8 +496,8 @@ export class SetupController implements SetupHost {
       });
       return;
     }
-    // While it is held, another profile's answering gateway is offered as usual, with no
-    // recovery: Connect pairs with that gateway and touches nothing of the held attempt's.
+    // While it is held, an answering gateway is offered as usual, with no recovery: Connect
+    // pairs with that gateway and touches nothing of the held attempt's.
     if (!held) this.stillRunning = null;
     const recovery = held ? null : await this.installRecovery();
     if (attempt !== this.attempt) return;
