@@ -163,19 +163,31 @@ async function openFirstRun(
   };
 }
 
-/** One command to the preview host on a bridge socket of the test's own, answered before it returns. */
+/**
+ * One command to the preview host on a bridge socket of the test's own, answered before it
+ * returns. A command the host refuses fails here, with the host's words.
+ */
 function hostCommand(page: Page, command: Record<string, unknown>) {
   return page.evaluate(
     (command) =>
       new Promise<void>((resolve, reject) => {
         const socket = new WebSocket(`ws://${location.host}/bridge`);
         socket.onmessage = (event) => {
-          const message = JSON.parse(String(event.data)) as { type: string; id?: string };
+          const message = JSON.parse(String(event.data)) as {
+            type: string;
+            id?: string;
+            ok?: boolean;
+            error?: string;
+          };
           if (message.type === "hello")
             socket.send(JSON.stringify({ type: "command", id: "test", command }));
           else if (message.id === "test") {
             socket.close();
-            resolve();
+            if (message.ok === false)
+              reject(
+                new Error(`The preview host refused ${String(command.type)}: ${message.error}`),
+              );
+            else resolve();
           }
         };
         socket.onerror = () => reject(new Error("Could not reach the preview host"));
@@ -284,15 +296,27 @@ async function signInDone(run: FirstRun) {
  */
 async function restartWhileOpen(run: FirstRun, page: Page, account?: string) {
   let restarted = false;
+  // Only a connection made after the restart began counts: the last frame of the old one can
+  // still say connected once the new process is on record.
+  const before = run.latest()?.connection.connectedAt ?? null;
   const restarting = restartGateway(run.dev, account).finally(() => {
     restarted = true;
   });
+  // Its own deadline, and stopped before the test's clean-up either way.
+  const deadline = Date.now() + 120_000;
+  let stopped = false;
   const reconnectEarly = async () => {
-    for (;;) {
+    while (!stopped) {
+      if (Date.now() > deadline) throw new Error("never reconnected");
       const connection = run.latest()?.connection;
       const pid = readMarker(run.dev.stateDir)?.gatewayPid;
       const newProcess = pid !== undefined && pid !== run.gatewayPid;
-      if (newProcess && connection?.status === "connected") {
+      if (
+        newProcess &&
+        connection?.status === "connected" &&
+        connection.connectedAt !== null &&
+        connection.connectedAt !== before
+      ) {
         process.stdout.write(
           `reconnected ${restarted ? "after" : "before"} the gateway admitted requests\n`,
         );
@@ -303,16 +327,19 @@ async function restartWhileOpen(run: FirstRun, page: Page, account?: string) {
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
   };
-  await Promise.all([
-    restarting,
-    expect(
-      run.dialog.getByText("Waiting for your gateway to reconnect.", { exact: false }),
-    ).toBeVisible({ timeout: 60_000 }),
-    Promise.race([
-      reconnectEarly(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("never reconnected")), 120_000)),
-    ]),
-  ]);
+  const reconnecting = reconnectEarly();
+  try {
+    await Promise.all([
+      restarting,
+      expect(
+        run.dialog.getByText("Waiting for your gateway to reconnect.", { exact: false }),
+      ).toBeVisible({ timeout: 60_000 }),
+      reconnecting,
+    ]);
+  } finally {
+    stopped = true;
+    await reconnecting.catch(() => {});
+  }
   const after = listInstances().find((row) => row.name === run.instance)?.gatewayPid;
   expect(after).not.toBeNull();
   expect(after).not.toBe(run.gatewayPid);
