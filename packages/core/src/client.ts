@@ -37,7 +37,7 @@ import {
   type HelloOk,
 } from "@openclaw/gateway-client/browser";
 import { isRefusedDecision } from "./approval-refusals.ts";
-import { answerKind, readAgain, READ_AGAIN_TRIES } from "./read-again.ts";
+import { answerKind, readAgain, READ_AGAIN_TRIES, type ReadAgainOptions } from "./read-again.ts";
 import { fromBase64, toBase64 } from "./bytes.ts";
 import { goesUnmarked, markerRefusal } from "./send-marker.ts";
 import { chatSendParams, sendRefusal } from "./send-size.ts";
@@ -1964,7 +1964,7 @@ export class ClawtrateClient {
       if (!this.protocol) return Promise.reject(new NotSentError());
       return this.protocol.request(method, params, options);
     },
-    readAgain: (read, current) => this.readAgain(read, current),
+    readAgain: (read, current, options) => this.readAgain(read, current, undefined, options),
     get: () => this.state.accounts,
     update: (change) =>
       this.store.update((state) => ({ ...state, accounts: change(state.accounts) })),
@@ -12679,8 +12679,14 @@ export class ClawtrateClient {
   // Helpers --------------------------------------------------------------------
 
   /** `readAgain` with this client's first wait: `READ_AGAIN_MS` unless a test shortens it. */
-  private readAgain<T>(read: () => Promise<T>, current: () => boolean, tries?: number): Promise<T> {
+  private readAgain<T>(
+    read: () => Promise<T>,
+    current: () => boolean,
+    tries?: number,
+    options: ReadAgainOptions<T> = {},
+  ): Promise<T> {
     return readAgain(read, current, {
+      ...options,
       tries,
       firstMs: this.options.readAgainMs,
       ended: this.connectionEnded.signal,

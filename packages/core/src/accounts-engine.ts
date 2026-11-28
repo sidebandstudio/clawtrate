@@ -36,6 +36,7 @@ import {
   providerNotListed,
   readBotView,
   readAccountProbe,
+  unavailableReason,
   unconfirmedOrder,
   readCatalog,
   readFirstBotModels,
@@ -101,6 +102,7 @@ import {
 } from "./model-allow.ts";
 import { cleanLine } from "./gateway-names.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
+import type { ReadAgainOptions } from "./read-again.ts";
 import { sameStamp, type GatewayStamp, type ReadStamp } from "./types.ts";
 
 /** What the engine needs from the client. */
@@ -115,9 +117,14 @@ export type AccountsContext = {
   ): Promise<unknown>;
   /**
    * Read, and ask again while the gateway answers that it isn't ready and `current()` holds
-   * (`readAgain`, with the client's waits).
+   * (`readAgain`, with the client's waits). `options` says which answers aren't ready yet, and
+   * what else ends a wait.
    */
-  readAgain<T>(read: () => Promise<T>, current: () => boolean): Promise<T>;
+  readAgain<T>(
+    read: () => Promise<T>,
+    current: () => boolean,
+    options?: ReadAgainOptions<T>,
+  ): Promise<T>;
   /** How long a Refresh may take from the press, whole: `REFRESH_MODELS_MS` unless a test sets it. */
   refreshMs?: number;
   /** The monotonic clock a Refresh's deadline is measured on: `performance.now()` unless a test sets it. */
@@ -316,6 +323,8 @@ export class AccountsEngine {
   } | null = null;
   /** Aborts the sign-in's waiting request when it is cancelled or the connection goes. */
   private signInAbort: AbortController | null = null;
+  /** Ends the wait of a finished sign-in's reads for a status that isn't ready yet (#1008). */
+  private signInWait: AbortController | null = null;
   /**
    * What the person typed into the sign-in under way (a key, a pasted code or
    * address), in the forms the gateway may echo it, held only while that
@@ -430,6 +439,7 @@ export class AccountsEngine {
             sent,
             configRead,
             arrived,
+            current,
           ),
         ),
         ctx.request("users.prefs.get", {}).then(asRecord, () => null),
@@ -754,6 +764,7 @@ export class AccountsEngine {
     sent: Map<string, number> = new Map(),
     config: Promise<RawRecord | null>,
     arrived: (botId: string, view: BotView, seq: number) => Promise<void>,
+    current: () => boolean,
   ): Promise<Map<string, BotView>> {
     const views = new Map<string, BotView>();
     // A few bots at a time. Sharing is decided only from refreshed answers (row 33).
@@ -764,9 +775,15 @@ export class AccountsEngine {
       const { seq, out } = this.statusRead(this.ctx, chunk, () =>
         Promise.allSettled(
           chunk.map((agentId) =>
-            this.ctx
-              .request("models.authStatus", { ...(agentId ? { agentId } : {}), refresh: true })
-              .then(async (answer) => {
+            this.untilReady(
+              this.ctx,
+              () =>
+                this.ctx.request("models.authStatus", {
+                  ...(agentId ? { agentId } : {}),
+                  refresh: true,
+                }),
+              current,
+            ).then(async (answer) => {
                 // The bot's own provider first, so its account stays within the caps (#823).
                 const view = readBotView(answer, providerOf(entryOf(await config, agentId)));
                 if (agentId && !view.unavailable) await arrived(agentId, view, seq);
@@ -999,7 +1016,30 @@ export class AccountsEngine {
    * after it.
    */
   readStatus(botId: string, send: () => Promise<unknown>): Promise<unknown> {
-    return this.statusRead(this.ctx, [botId], send).out;
+    const { ctx } = this;
+    const current = onConnection(ctx, ctx.readStamp());
+    return this.statusRead(ctx, [botId], () => this.untilReady(ctx, send, current)).out;
+  }
+
+  /**
+   * The one rule for every answer to a read of a bot's account status (#1008): an answer that
+   * says the status isn't ready yet is not a failed read. OpenClaw answers `models.authStatus`
+   * with an empty list and `unavailable` while its account catalogue has no snapshot (after an
+   * account changes, until it is rebuilt), and as `UNAVAILABLE` with no reason when the catalogue
+   * was replaced under the read. Both are asked again within `readAgain`'s bound (1, 2, 4 and
+   * 8 seconds: `ACCOUNT_STATUS_WAIT_MS` at most), while `current()` holds and `stop` is not
+   * aborted; the read then settles on what the last answer says. A refusal settles at once.
+   */
+  private untilReady(
+    ctx: AccountsContext,
+    send: () => Promise<unknown>,
+    current: () => boolean,
+    stop?: AbortSignal,
+  ): Promise<unknown> {
+    return ctx.readAgain(send, current, {
+      notReady: (answer) => unavailableReason(answer) !== null,
+      stop,
+    });
   }
 
   /**
@@ -1051,7 +1091,11 @@ export class AccountsEngine {
     const on = ctx.readStamp();
     const { seq, out } = this.statusRead(ctx, [botId], () =>
       Promise.all([
-        ctx.request("models.authStatus", { agentId: botId, refresh: true }),
+        this.untilReady(
+          ctx,
+          () => ctx.request("models.authStatus", { agentId: botId, refresh: true }),
+          onConnection(ctx, on),
+        ),
         ctx.request("config.get", {}).then(asRecord),
       ]),
     );
@@ -1722,6 +1766,8 @@ export class AccountsEngine {
     if (signIn && isActive(signIn) && !(await this.cancelSignIn()).cancelled)
       return { dismissed: false };
     this.forgetSecrets();
+    this.signInWait?.abort();
+    this.signInWait = null;
     this.ctx.update((a) => ({ ...a, signIn: null }));
     return { dismissed: true };
   }
@@ -1742,35 +1788,45 @@ export class AccountsEngine {
       readFailed: false,
       locks: [],
     };
+    // The wait for a status that isn't ready yet belongs to this sign-in on this connection: it
+    // ends when the sign-in is let go or another begins, and when the connection does.
+    this.signInWait?.abort();
+    const wait = new AbortController();
+    this.signInWait = wait;
+    const on = ctx.readStamp();
+    const connected = onConnection(ctx, on);
+    const current = () => connected() && ctx.get().signIn?.id === id;
     try {
       const other = ctx.bots().find((bot) => bot.id !== signIn.forBot)?.id ?? null;
       // Neither read is shown as the bot's order, but one that fails is its newest attempt, as
-      // a failed Check now: a press begun before it sends nothing after it.
-      const ids = other ? [signIn.forBot, other] : [signIn.forBot];
-      const { seq, out } = this.statusRead(ctx, ids, () =>
-        ids.map((agentId) =>
-          ctx.request("models.authStatus", {
-            ...(ctx.bots().length > 0 ? { agentId } : {}),
-            refresh: true,
-          }),
-        ),
-      );
-      const read = (agentId: string, asked: Promise<unknown>) =>
-        asked
-          .then((answer) => {
-            const view = readBotView(answer, signIn.provider);
-            if (view.unavailable)
-              this.readFailed(ctx, agentId, seq, "unavailable", view.unavailable);
-            return view;
-          })
-          .catch((error: unknown) => {
-            this.readFailed(ctx, agentId, seq, "failed", this.scrub(errorText(error)));
-            throw error;
-          });
-      const [target, second] = await Promise.all([
-        read(signIn.forBot, out[0]!),
-        other ? read(other, out[1]!) : Promise.resolve(null),
-      ]);
+      // a failed Check now: a press begun before it sends nothing after it. One after the other,
+      // never at once: on OpenClaw 2026.11.10 a refreshed read replaces the account catalogue
+      // another refreshed read is reading, which then fails (#1008).
+      const read = async (agentId: string) => {
+        const { seq, out } = this.statusRead(ctx, [agentId], () =>
+          this.untilReady(
+            ctx,
+            () =>
+              ctx.request("models.authStatus", {
+                ...(ctx.bots().length > 0 ? { agentId } : {}),
+                refresh: true,
+              }),
+            current,
+            wait.signal,
+          ),
+        );
+        let view: BotView;
+        try {
+          view = readBotView(await out, signIn.provider);
+        } catch (error) {
+          this.readFailed(ctx, agentId, seq, "failed", this.scrub(errorText(error)));
+          throw error;
+        }
+        if (view.unavailable) this.readFailed(ctx, agentId, seq, "unavailable", view.unavailable);
+        return view;
+      };
+      const target = await read(signIn.forBot);
+      const second = other && !target.unavailable ? await read(other) : null;
       if (target.unavailable || second?.unavailable)
         throw new Error("The gateway says its account status is unavailable.");
       const known = new Set(before);
@@ -1790,6 +1846,8 @@ export class AccountsEngine {
       result.locks = await this.checkLocksOf(signIn.provider);
     } catch {
       result.readFailed = true;
+    } finally {
+      if (this.signInWait === wait) this.signInWait = null;
     }
     if (ctx.get().signIn?.id !== id) return;
     const ended = ctx.get().signIn!;
@@ -3516,6 +3574,8 @@ export class AccountsEngine {
   onClose(): void {
     this.signInAbort?.abort();
     this.signInAbort = null;
+    this.signInWait?.abort();
+    this.signInWait = null;
     const signIn = this.ctx.get().signIn;
     if (signIn && isActive(signIn))
       this.setSignIn(signIn.id, { stage: "ended", step: null, cancelling: false, saving: false });
@@ -3533,6 +3593,8 @@ export class AccountsEngine {
     if (this.ctx.get().allowed || this.ctx.get().modelsRefused.length > 0)
       this.ctx.update((a) => ({ ...a, allowed: null, modelsRefused: [] }));
     this.refusedOn = null;
+    this.signInWait?.abort();
+    this.signInWait = null;
     this.clearing = null;
     this.creating = null;
     this.creationGateway = null;
@@ -3622,6 +3684,14 @@ function mergePatch(a: RawRecord, b: RawRecord): RawRecord {
  * The gateway a read was answered by: the identity its connection named, when the read ended on
  * the connection it began on; null when that identity wasn't known, or the connection changed.
  */
+/** Holds while `ctx` is still connected on the connection `began` was read on. */
+function onConnection(ctx: AccountsContext, began: ReadStamp): () => boolean {
+  return () => {
+    const now = ctx.readStamp();
+    return ctx.connected() && now.target === began.target && now.connectedAt === began.connectedAt;
+  };
+}
+
 function answeredBy(began: ReadStamp, ended: ReadStamp): string | null {
   if (ended.target !== began.target || ended.connectedAt !== began.connectedAt) return null;
   if (began.gatewayId !== null && ended.gatewayId !== began.gatewayId) return null;
