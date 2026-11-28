@@ -426,14 +426,7 @@ describe("bootDevice within its 30-minute budget", () => {
     simctl.boot();
     // The wait after the boot more gets the 5.375 minutes left of the budget, and the appearance
     // command, 24.75 minutes in, the 5.25 left after it.
-    expect(simctl.runs).toEqual([
-      BOOT,
-      WAIT,
-      SHUTDOWN,
-      BOOT,
-      [WAIT[0], 322_500],
-      [UI[0], 315_000],
-    ]);
+    expect(simctl.runs).toEqual([BOOT, WAIT, SHUTDOWN, BOOT, [WAIT[0], 322_500], [UI[0], 315_000]]);
   });
 
   it("cuts each step's limit to the time left, and passes when the steps answer within it", () => {
