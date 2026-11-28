@@ -156,7 +156,13 @@ async function holdOn(
   await target.dispatchEvent("pointerup", at);
 }
 
-/** Messages at the end of the open task, each with the gateway's id of its row. */
+/**
+ * Messages at the end of the open task, each with the gateway's id of its row, followed there by
+ * the transcript. The browser reports that scroll in the next frame, and only then does the
+ * transcript count them as seen: a check that scrolls away sooner leaves them new, and Jump to
+ * latest shows at the foot of the transcript. So this waits for the last row and two drawn frames
+ * (see settle: the page's own requestAnimationFrame runs on the fake clock).
+ */
 async function addMessages(
   page: Page,
   add: Array<{ id: string; role: "user" | "assistant"; text: string }>,
@@ -190,6 +196,8 @@ async function addMessages(
       };
     });
   }, add);
+  await page.locator(`[data-message="${add.at(-1)!.id}"]`).waitFor();
+  await settle(page);
 }
 
 /** Scroll the transcript until a bubble's top is at a height on the screen. */
@@ -1360,6 +1368,7 @@ for (const width of [320, 390]) {
         const view = (await page.getByTestId("transcript").boundingBox())!;
         await topAt(bubble, view.y + view.height - 8);
         await settle(page);
+        await expect(page.getByTestId("jump-latest")).toHaveCount(0);
 
         const link = page
           .locator('[data-message="row-before"]')
