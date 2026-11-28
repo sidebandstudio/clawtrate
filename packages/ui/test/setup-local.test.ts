@@ -344,7 +344,12 @@ describe("the card for this computer, after This computer", () => {
   it("F-602: after the host read again by itself, the unfinished read's card offers Look again first; settings it can't use offer Advanced first", () => {
     const order = (reason: SetupLook["reason"]) => {
       const html = render(local(), found({ outcome: "cant-tell", reason, access: null }));
-      return html.indexOf(">Look again</button>") < html.indexOf(">Use Advanced</button>");
+      const look = html.indexOf(">Look again</button>");
+      const advanced = html.indexOf(">Use Advanced</button>");
+      // Both are on the card, whichever comes first.
+      expect(look, reason ?? "").toBeGreaterThanOrEqual(0);
+      expect(advanced, reason ?? "").toBeGreaterThanOrEqual(0);
+      return look < advanced;
     };
     expect(order("settings-unfinished")).toBe(true);
     expect(order("settings")).toBe(false);
