@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { ClawtrateClient } from "../packages/core/src/client.ts";
 import { replyRow, runningRunId, textPlaced } from "../packages/core/src/runs.ts";
 import { createNodeHost } from "../packages/core/src/node/index.ts";
+import type { TranscriptItem } from "../packages/core/src/types.ts";
 import { HOLD_PATH } from "../tools/dev-gateway/src/fake-provider.ts";
 import {
   instanceForm,
@@ -255,11 +256,21 @@ test("F-088: text the bot writes beside an action is beside that action from the
   }
 });
 
+/** The text blocks of a task's history that hold `words`, found by them (the app never is). */
+function rowsWith(transcript: { items: readonly TranscriptItem[] }, words: string): string[] {
+  return transcript.items.flatMap((item) =>
+    item.blocks.flatMap((block, i) =>
+      block.kind === "text" && block.text.trim() === words.trim() ? [`${item.id}#${i}`] : [],
+    ),
+  );
+}
+
 /**
  * Each state, once `count()` is called, in which the run `runId()` still draws `reply` and
- * history already holds a row with those words: the rows found here by the words, which the app
- * never compares, and the row the engine ties the reply to (`replyRow`), or null. `wrong()` is
- * every such state but those with one such row, the one tied.
+ * history already holds a row with those words: those rows, and the row the engine ties the
+ * reply to (`replyRow`), or null. With `count({ fromRead: true })`, only states with history
+ * read after the call: not what the client already held. `wrong()` is every such state but
+ * those with one such row, the one tied.
  */
 function heldReplies(
   client: ClawtrateClient,
@@ -268,18 +279,17 @@ function heldReplies(
   reply: string,
 ) {
   const samples: Array<{ rows: string[]; tied: string | null }> = [];
-  let counting = false;
+  // Not counting yet (false); counting (true); or counting history read after the read at this
+  // time (`loadedAt`), or after none.
+  let counting: boolean | { readBefore: number | null } = false;
   const stop = client.store.subscribe((state) => {
     if (!counting) return;
     const transcript = state.transcripts[key()];
+    if (counting !== true && transcript?.loadedAt === counting.readBefore) return;
     const run = transcript?.runs.find((each) => each.id === runId());
     if (!run || run.state !== "running" || run.text.trim() !== reply.trim() || textPlaced(run))
       return;
-    const rows = transcript!.items.flatMap((item) =>
-      item.blocks.flatMap((block, i) =>
-        block.kind === "text" && block.text.trim() === reply.trim() ? [`${item.id}#${i}`] : [],
-      ),
-    );
+    const rows = rowsWith(transcript!, reply);
     if (rows.length === 0) return;
     const tied = replyRow(run, transcript!.items);
     samples.push({ rows, tied: tied ? `${tied.itemId}#${tied.block}` : null });
@@ -287,8 +297,10 @@ function heldReplies(
   return {
     samples,
     stop,
-    count: () => {
-      counting = true;
+    count: (options: { fromRead?: boolean } = {}) => {
+      counting = options.fromRead
+        ? { readBefore: client.state.transcripts[key()]?.loadedAt ?? null }
+        : true;
     },
     wrong: () => samples.filter(({ rows, tied }) => rows.length !== 1 || tied !== rows[0]),
   };
@@ -376,9 +388,17 @@ test("#872: while a run still draws its reply, history's row of that reply is kn
       runs(client, key).find((run) => run.id === id)?.state,
       "the steer joined the answer's run",
     ).toBe("running");
-    // Only states of history read from here on: the read this check asks for, and later ones.
-    replies.count();
+    // Only states of history read from here on: the read this check asks for, and later ones,
+    // not the rows the client held before.
+    const readBefore = client.state.transcripts[key]?.loadedAt ?? null;
+    replies.count({ fromRead: true });
     client.reloadSession(key);
+    await expect
+      .poll(() => client.state.transcripts[key]?.loadedAt ?? null, {
+        message: "history was read again",
+        timeout: 30_000,
+      })
+      .not.toBe(readBefore);
     await expect
       .poll(() => replies.samples.length, {
         message: "history held the answer's row while the run still drew it",
@@ -394,6 +414,16 @@ test("#872: while a run still draws its reply, history's row of that reply is kn
     await expect.poll(() => gatewayIdle(op, key), { timeout: 15_000 }).toBe(true);
     // And so in every state after, until the run ended.
     expect(replies.wrong()).toEqual([]);
+    // History read once the run has ended holds the answer once.
+    const endedBefore = client.state.transcripts[key]?.loadedAt ?? null;
+    client.reloadSession(key);
+    await expect
+      .poll(() => client.state.transcripts[key]?.loadedAt ?? null, {
+        message: "history was read after the run ended",
+        timeout: 30_000,
+      })
+      .not.toBe(endedBefore);
+    expect(rowsWith(client.state.transcripts[key]!, answer), "the answer's rows").toHaveLength(1);
   } finally {
     replies.stop();
     // Lifted however the check ended, and never in place of its own failure; the scripted model
