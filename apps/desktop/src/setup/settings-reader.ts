@@ -41,7 +41,8 @@ export const READ_DEADLINE_MS = 2_000;
  * A parse whose worker gave no answer (still starting at its deadline on a busy computer, or
  * ended before it answered) says nothing about the settings: it is started again this many
  * times, each with twice the last one's time, before the look says it couldn't finish. Settings
- * the worker answered it can't use are said at once. At the usual deadline: 2 + 4 + 8 = 14 s.
+ * the worker answered it can't use are said at once. At the usual deadline: 2 + 4 + 8 s, and up to
+ * `WORKER_EXIT_MS` after each for its worker to exit: 20 s.
  */
 export const PARSE_RETRIES = 2;
 /**
@@ -242,9 +243,11 @@ export async function readLocalSettings(
   options: ReaderOptions,
 ): Promise<{ profile: SettingsProfile; outcome: SettingsOutcome }[]> {
   const results = [];
+  // A worker that didn't exit in time stops the whole read: no other worker starts beside it.
+  const workers = { stalled: false };
   for (const { profile, folder } of SETTINGS_PROFILES) {
     if (options.only && profile !== options.only) continue;
-    const outcome = await readProfile(options, profile, folder);
+    const outcome = await readProfile(options, profile, folder, workers);
     const absent = outcome.kind === "refused" && outcome.reason === "absent";
     if (profile === "default" || !absent) results.push({ profile, outcome });
   }
@@ -314,6 +317,7 @@ async function readProfile(
   options: ReaderOptions,
   profile: SettingsProfile,
   folder: string,
+  workers: { stalled: boolean },
 ): Promise<SettingsOutcome> {
   const opened = await openSettingsFile({ ...options, folder, file: SETTINGS_FILE });
   if (opened.kind === "refused") return opened;
@@ -323,6 +327,8 @@ async function readProfile(
   const attempts = PARSE_RETRIES + 1;
   let parsed: Parsed = { kind: "refused", reason: "unreadable", why: "worker" };
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    // Just before each worker starts: none once the caller has moved on, or once one stalled.
+    if (options.cancelled?.() || workers.stalled) break;
     const started = Date.now();
     const answer = await parseWorker(
       text,
@@ -331,6 +337,7 @@ async function readProfile(
       deadlineMs * 2 ** (attempt - 1),
     );
     parsed = answer.parsed;
+    if (!answer.exited) workers.stalled = true;
     const ms = Date.now() - started;
     if (!answer.noAnswer) {
       if (attempt > 1)

@@ -1029,6 +1029,55 @@ describe.skipIf(!posix)(
       expect(worker.starts()).toBe(1);
     }, 30_000);
 
+    /** Adds Clawtrate's profile and its settings to a home: two profiles to read. */
+    const both = (path: string) => {
+      const other = join(path, ".openclaw-clawtrate");
+      mkdirSync(other, { mode: 0o700 });
+      chmodSync(other, 0o700);
+      writeFileSync(
+        join(other, "openclaw.json"),
+        `{ gateway: { port: 19556, auth: { token: "x-other-token" } } }`,
+        { mode: 0o600 },
+      );
+    };
+
+    it("F-602: once the caller has moved on, no worker starts, the first of a profile included", async () => {
+      const { path } = home();
+      both(path);
+      const before = standInParseWorker(path, "never");
+      // Moved on before anything was read: no worker at all.
+      await readWith(path, before.url, { cancelled: () => true });
+      expect(before.starts()).toBe(0);
+      // Moved on during the default profile's read: Clawtrate's profile starts none.
+      const during = standInParseWorker(path, "real");
+      const results = await readWith(path, during.url, { cancelled: () => during.starts() > 0 });
+      expect(during.starts()).toBe(1);
+      expect(results.map((each) => each.profile)).toEqual(["default", "clawtrate"]);
+    });
+
+    it("F-602: a worker that hasn't exited in time stops the whole read: no worker starts for the other profile", async () => {
+      const { path } = home();
+      both(path);
+      const worker = standInParseWorker(path, "never");
+      const terminate = Worker.prototype.terminate;
+      const ended: Worker[] = [];
+      const stuck = vi.spyOn(Worker.prototype, "terminate").mockImplementation(function (
+        this: Worker,
+      ) {
+        ended.push(this);
+        return new Promise<number>(() => {});
+      });
+      let results;
+      try {
+        results = await readWith(path, worker.url);
+      } finally {
+        stuck.mockRestore();
+        await Promise.all(ended.map((each) => terminate.call(each)));
+      }
+      expect(worker.starts()).toBe(1);
+      expect(results.map((each) => each.outcome)).toEqual([workerFailed, workerFailed]);
+    }, 30_000);
+
     it("F-602: a read of one profile parses that profile's settings alone", async () => {
       const { path } = home();
       const other = join(path, ".openclaw-clawtrate");

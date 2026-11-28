@@ -366,12 +366,16 @@ describe("the documented settings read (#1079)", () => {
       { length: PARSE_RETRIES + 1 },
       (_, at) => (READ_DEADLINE_MS * 2 ** at) / 1000,
     );
-    const whole = starts.reduce((sum, each) => sum + each, 0);
+    // Each try's deadline, and after each the wait for its worker to have exited.
+    const deadlines = starts.reduce((sum, each) => sum + each, 0);
+    const exit = WORKER_EXIT_MS / 1000;
+    const whole = deadlines + starts.length * exit;
     expect(line).toContain(`gets ${READ_DEADLINE_MS / 1000} s (\`READ_DEADLINE_MS\``);
     expect(line).toContain(`started again ${PARSE_RETRIES} times (\`PARSE_RETRIES\`)`);
+    expect(line).toContain(`${starts.slice(0, -1).join(", ")} and ${starts.at(-1)} s.`);
+    expect(line).toContain(`at most ${exit} s (\`WORKER_EXIT_MS\`)`);
     expect(line).toContain(
-      `${starts.slice(0, -1).join(", ")} and ${starts.at(-1)} s, ${whole} s at most for a profile`,
+      `${whole} s at most (${deadlines} s of deadlines and up to ${exit} s after each of the ${starts.length} tries)`,
     );
-    expect(line).toContain(`at most ${WORKER_EXIT_MS / 1000} s (\`WORKER_EXIT_MS\`)`);
   });
 });
