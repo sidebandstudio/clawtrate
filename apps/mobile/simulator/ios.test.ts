@@ -56,6 +56,7 @@ import { LINK_WORDS } from "../src/markdown.ts";
 import { DARK, LIGHT, TOUCH } from "../src/theme/tokens.ts";
 import {
   activate,
+  attemptsNotice,
   appLog,
   backInFront,
   closeWithin,
@@ -1172,7 +1173,9 @@ describe("the iOS app", () => {
     await second.finished;
   });
 
-  it("on iPhone, a dropped connection keeps Home on screen and says it is reconnecting, with Retry now; once the gateway is back the app reconnects by itself and the strip goes", async () => {
+  it("on iPhone, a dropped connection keeps Home on screen and says it is reconnecting, with Retry now; once the gateway is back the app reconnects by itself and the strip goes", async ({
+    annotate,
+  }) => {
     await steps("before-drop", [waitFor({ id: "home" }), see({ id: "connection-dot-connected" })]);
     await proxy.cut();
     await steps("dropped", [
@@ -1207,16 +1210,10 @@ describe("the iOS app", () => {
       async () => retried() || Date.now() > tapped + RETRY_AT_ONCE_MS,
       RETRY_AT_ONCE_MS + 2_000,
     );
-    const from = (at: number) => `+${at - shown} ms`;
-    expect(
-      retried(),
-      `Retry now did not reset the backoff at once. Its steps ended at ${from(tapped)}, and the app asked for a WebSocket at: ${
-        counted.attempts
-          .filter((at) => at >= shown)
-          .map(from)
-          .join(", ") || "none"
-      }`,
-    ).toBe(true);
+    const settled = retried();
+    const asked = attemptsNotice(counted.attempts, shown, tapped);
+    await annotate(asked.message, asked.type);
+    expect(settled, `Retry now did not reset the backoff at once. ${asked.message}`).toBe(true);
     await counted.close();
     await proxy.restore();
     // The app reconnects on its own schedule; nothing is tapped that reconnecting takes away.

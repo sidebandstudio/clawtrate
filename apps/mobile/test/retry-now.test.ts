@@ -5,6 +5,7 @@
 import { createServer, Socket, type Server } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  attemptsNotice,
   countAttempts,
   deadPort,
   Proxy,
@@ -62,6 +63,19 @@ describe("retriedAtOnce", () => {
   it("fails one attempt after the tap, which the backoff could have made on its own", () => {
     expect(retriedAtOnce([SHOWN + 2_000], SHOWN, TAPPED)).toBe(false);
     expect(retriedAtOnce([], SHOWN, TAPPED)).toBe(false);
+  });
+});
+
+describe("attemptsNotice", () => {
+  it("gives every attempt since counting began and the end of the tap's steps, from when the strip said 12 s", () => {
+    expect(
+      attemptsNotice([SHOWN - 15_000, SHOWN - 7_100, SHOWN, SHOWN + 2_000], SHOWN, TAPPED),
+    ).toEqual({
+      message:
+        "Retry now: the app asked for a WebSocket at -15000 ms, -7100 ms, +0 ms, +2000 ms, from when the strip said 12 s or more; the tap's steps ended at +3000 ms",
+      type: "notice",
+    });
+    expect(attemptsNotice([], SHOWN, TAPPED).message).toContain("at no time,");
   });
 });
 

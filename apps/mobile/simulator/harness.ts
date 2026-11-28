@@ -1415,6 +1415,23 @@ export function retriedAtOnce(attempts: readonly number[], shown: number, tapped
   });
 }
 
+/**
+ * The dropped-connection check's notice on every run (#644): when the app asked for a WebSocket
+ * since counting began, in ms from `shown`, and when the tap's steps ended, so a run shows whether
+ * the backoff's own attempts come one at a time, as `retriedAtOnce` takes them to.
+ */
+export function attemptsNotice(
+  attempts: readonly number[],
+  shown: number,
+  tapped: number,
+): ReportLine {
+  const from = (at: number) => `${at < shown ? "-" : "+"}${Math.abs(at - shown)} ms`;
+  return {
+    message: `Retry now: the app asked for a WebSocket at ${attempts.map(from).join(", ") || "no time"}, from when the strip said 12 s or more; the tap's steps ended at ${from(tapped)}`,
+    type: "notice",
+  };
+}
+
 /** One HTTP request the protected address served, as it arrived. */
 export type FrontRequest = {
   method: string;
