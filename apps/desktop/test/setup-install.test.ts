@@ -1946,6 +1946,30 @@ describe("F-502 F-503: the CodeRabbit round's cases", () => {
     expect(existsSync(stand.place.programDir)).toBe(true);
   });
 
+  it("F-502: a status read whose process group outlives it ends setup at once, still running, even when a later read would pass", async () => {
+    const stand = await make();
+    let statusReads = 0;
+    const { outcome } = await runAll(
+      installer(stand, {
+        run: async (request, check) => {
+          const result = await runner.run(request, check);
+          if (!request.args.includes("status")) return result;
+          statusReads += 1;
+          return statusReads === 1 ? { ...result, lingering: true } : result;
+        },
+      }),
+    );
+    expect(outcome).toMatchObject({
+      ok: false,
+      failure: { kind: "not-answering", step: 3, retry: false, cleanup: "running" },
+    });
+    expect(statusReads).toBe(1);
+    // Nothing says setup finished, and the attempt's files are where they were.
+    expect(json(stand.place.recordFile)).toMatchObject({ stage: "onboarded" });
+    expect(existsSync(stand.place.programDir)).toBe(true);
+    expect(existsSync(stand.place.stateDir)).toBe(true);
+  });
+
   it("F-502: a reader of the output that throws stops the step instead of leaving it unresolved", async () => {
     const stand = await make();
     const own = new InstallRunner();
