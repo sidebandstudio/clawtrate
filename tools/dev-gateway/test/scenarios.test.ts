@@ -100,8 +100,25 @@ describe("scenario selection", () => {
     expect(
       resolveRound(edit!, { ...ctx(), prompt, results: [{ name: "read", text: "# Notes" }] }, "x"),
     ).toMatchObject([{ kind: "tool", name: "edit", arguments: { path } }]);
-    expect(resolveRound(read!, { ...ctx(), prompt: "#edit-path" }, "x")).toMatchObject([
+    const [none] = scenarioRounds(selectScenarios("#edit-path"));
+    expect(resolveRound(none!, { ...ctx(), prompt: "#edit-path" }, "x")).toMatchObject([
       { kind: "text", text: "I need a file path." },
+    ]);
+  });
+
+  it("reads and edits each path when #edit-path names two", () => {
+    const prompt = "#edit-path notes/one.md #edit-path notes/two.md";
+    const rounds = scenarioRounds(selectScenarios(prompt));
+    const read = [{ name: "read", text: "# Notes" }];
+    expect(
+      rounds
+        .slice(0, 4)
+        .map((round) => resolveRound(round, { ...ctx(), prompt, results: read }, "x")[0]),
+    ).toMatchObject([
+      { kind: "tool", name: "read", arguments: { path: "notes/one.md" } },
+      { kind: "tool", name: "edit", arguments: { path: "notes/one.md" } },
+      { kind: "tool", name: "read", arguments: { path: "notes/two.md" } },
+      { kind: "tool", name: "edit", arguments: { path: "notes/two.md" } },
     ]);
   });
 

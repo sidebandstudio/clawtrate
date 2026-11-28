@@ -242,6 +242,79 @@ describe("a routine that ends itself", () => {
     expect(await h.ended.lookup("j1:rr")).toBeUndefined();
   });
 
+  it("two runs sharing a call id each journal their own routine, and a result that matches no pending removal writes nothing", async () => {
+    const h = host();
+    const second = { ...routine, runId: "rs", sessionKey: "agent:pip:cron:j2:run:rs", jobId: "j2" };
+    const removeSecond = { ...remove, params: { action: "remove", jobId: "j2" }, runId: "rs" };
+    const ok = { details: { ok: true, removed: true } };
+    await h.fire("before_prompt_build", {}, routine);
+    await h.fire("before_prompt_build", {}, second);
+    expect(await h.fire("before_tool_call", remove, {})).toBeUndefined();
+    expect(await h.fire("before_tool_call", removeSecond, {})).toBeUndefined();
+    await h.fire("after_tool_call", removed(), {});
+    expect(await h.ended.lookup("j1:rr")).toMatchObject({ jobId: "j1", runId: "rr" });
+    expect(await h.ended.lookup("j2:rs")).toBeUndefined();
+    await h.fire("after_tool_call", { ...removeSecond, result: ok }, {});
+    expect(await h.ended.lookup("j2:rs")).toMatchObject({ jobId: "j2", runId: "rs" });
+    // A third run's result with the same call id: no removal of its was admitted.
+    await h.fire("after_tool_call", { ...remove, runId: "rt", result: ok }, {});
+    expect(await h.ended.lookup("j1:rt")).toBeUndefined();
+    // A result for an admitted removal that names another routine.
+    await h.fire("before_prompt_build", {}, { ...routine, runId: "ru" });
+    expect(await h.fire("before_tool_call", { ...remove, runId: "ru" }, {})).toBeUndefined();
+    await h.fire("after_tool_call", { ...removeSecond, runId: "ru", result: ok }, {});
+    expect(await h.ended.lookup("j1:ru")).toBeUndefined();
+    expect(await h.ended.lookup("j2:ru")).toBeUndefined();
+  });
+
+  it.each(["reported", "its own update"])(
+    "a routine changed by %s after its removal was admitted isn't journaled as complete",
+    async (change) => {
+      const h = host();
+      await h.fire("before_prompt_build", {}, typed);
+      const fullJob = {
+        name: job.name,
+        schedule: job.schedule,
+        payload: job.payload,
+        delivery: { mode: "none" },
+      };
+      const add = call("automations", { action: "add", job: fullJob }, "a1");
+      const passed = (await h.fire("before_tool_call", add, toolCtx)) as { params: Json };
+      const initial = { ...job, enabled: false, updatedAtMs: 10 };
+      await h.fire("cron_changed", { action: "added", jobId: "j1", job: initial });
+      await h.fire(
+        "after_tool_call",
+        { ...add, params: passed.params, result: { details: initial } },
+        toolCtx,
+      );
+      await h.fire("before_prompt_build", {}, routine);
+      expect(await h.fire("before_tool_call", remove, {})).toBeUndefined();
+      // Edited between admission and removal: by a person, as the gateway
+      // reports it, or by an update call the plugin let through.
+      if (change === "reported")
+        await h.fire("cron_changed", {
+          action: "updated",
+          jobId: "j1",
+          job: { ...initial, name: "Edited check", updatedAtMs: 20 },
+        });
+      else
+        await h.fire(
+          "after_tool_call",
+          {
+            toolName: "automations",
+            params: { action: "update", jobId: "j1", patch: { name: "Edited check" } },
+            toolCallId: "u1",
+            result: { details: { ok: true } },
+          },
+          {},
+        );
+      await h.fire("after_tool_call", removed(), {});
+      const kept = (await h.ended.lookup("j1:rr")) as Json;
+      expect(kept).toMatchObject({ complete: false, notReported: expect.any(Array) });
+      expect(kept.definition).not.toHaveProperty("delivery");
+    },
+  );
+
   it.each([
     ["removed: false", { result: { details: { ok: true, removed: false } } }],
     ["not found", { error: "cron job not found: j1" }],

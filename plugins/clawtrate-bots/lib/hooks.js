@@ -129,6 +129,9 @@ export function rosterIds(cfg) {
   return ["main"];
 }
 
+/** A removal waiting for its result, by its run and call: two runs can reuse a call id. */
+const endingKey = (run, callId) => `${run?.runId ?? ""}\0${callId}`;
+
 /** Whether a scheduler call's result says it failed. */
 const failedResult = (event) =>
   Boolean(event?.error) ||
@@ -152,6 +155,21 @@ export function createHooks(api, options = {}) {
     definitions.delete(id);
     definitions.set(id, { ...known, ...change });
     while (definitions.size > DEFINITIONS_MAX) definitions.delete(definitions.keys().next().value);
+  }
+
+  /**
+   * A routine changed after its self-removal was admitted: the plugin's copy is
+   * no longer the routine the call removes, so its entry isn't complete. It
+   * keeps the copy checked at admission, less what the gateway doesn't report.
+   */
+  function changedWhileEnding(id) {
+    for (const pending of ending.values()) {
+      if (pending.jobId !== id || !pending.complete) continue;
+      pending.complete = false;
+      pending.definition = Object.fromEntries(
+        Object.entries(pending.definition).filter(([key]) => !NOT_REPORTED.includes(key)),
+      );
+    }
   }
 
   /**
@@ -292,16 +310,22 @@ export function createHooks(api, options = {}) {
     if ((action === "update" || action === "bind") && !failed) {
       // A change it didn't copy: its own copy is no longer the whole routine.
       const id = jobIdOf(event.params);
-      if (id) know(id, { full: undefined });
+      if (id) {
+        know(id, { full: undefined });
+        changedWhileEnding(id);
+      }
     }
-    const pending = ending.get(callId);
+    const key = endingKey(run, callId);
+    const pending = ending.get(key);
     if (pending) {
-      ending.delete(callId);
+      ending.delete(key);
       // Only this call's own answer says it removed the routine: both versions
       // answer `removed: true` only when this call removed it, and "not found"
       // when it was already gone (2026.10.6 dist/cron-DuUhgXqx.mjs:1805-1810,
-      // `cron.remove`; 2026.11.10 dist/cron-8fPzZKdn.mjs, the same).
-      if (!failed && resultJson(event.result)?.removed === true) await settleEnd(pending);
+      // `cron.remove`; 2026.11.10 dist/cron-8fPzZKdn.mjs, the same). A result
+      // naming another routine than the one admitted writes nothing.
+      const same = action === "remove" && jobIdOf(event.params) === pending.jobId;
+      if (same && !failed && resultJson(event.result)?.removed === true) await settleEnd(pending);
     }
   }
 
@@ -335,7 +359,10 @@ export function createHooks(api, options = {}) {
         : known?.editedAt;
     if (previousAt > updatedAtMs) {
       // A late edit can still have changed fields missing from a newer report.
-      if (edited) know(id, { editedAt, full: undefined });
+      if (edited) {
+        know(id, { editedAt, full: undefined });
+        changedWhileEnding(id);
+      }
       return;
     }
     // Ordinary runs also move the timestamp. Only an update can use the
@@ -351,6 +378,7 @@ export function createHooks(api, options = {}) {
       editedAt,
       ...(invalidatesFull ? { full: undefined } : {}),
     });
+    if (invalidatesFull) changedWhileEnding(id);
   });
 
   // A routine that ended itself, as journaled: what step 3's line and Undo read.
@@ -458,7 +486,7 @@ export function createHooks(api, options = {}) {
         if (definition && Buffer.byteLength(JSON.stringify(definition)) > DEFINITION_MAX_BYTES) {
           decision = { block: true, reason: SAID.routineTooLarge };
         } else {
-          ending.set(String(event?.toolCallId ?? ""), {
+          ending.set(endingKey(run, String(event?.toolCallId ?? "")), {
             jobId: decision.endsRoutine,
             agentId: run?.agentId ?? caller,
             runId: run?.runId ?? null,

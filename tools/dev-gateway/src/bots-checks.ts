@@ -741,7 +741,13 @@ export const BOTS_CHECKS: BotsCheck[] = [
       );
       const sent = await turn(ctx, await task(ctx, world, "pip", "send"), "#message");
       expect(
-        sent.calls.some((c) => c.name === "sessions_send" && c.ok && !c.text.includes(NOT_DONE)),
+        // Sent and answered in the same call: the send's own status, and Marlow's reply.
+        sent.calls.some(
+          (c) =>
+            c.name === "sessions_send" &&
+            /"status":\s*"ok"/.test(c.text) &&
+            c.text.includes("Happy to help."),
+        ),
         `calls: ${show(sent.calls)}`,
       );
     },
@@ -906,9 +912,11 @@ export const BOTS_CHECKS: BotsCheck[] = [
     covers: ["#keep-routine-on", "#run-routine-id"],
     async run(ctx, world) {
       const admin = ctx.clients.admin;
+      // A history that can't be read isn't an empty one: the check fails.
       const runs = async (id: string) => {
-        const got = rec(await admin.request("cron.runs", { id, limit: 5 }).catch(() => ({})));
-        return (Array.isArray(got.entries) ? got.entries : []) as JsonRecord[];
+        const got = rec(await admin.request("cron.runs", { id, limit: 5 }));
+        expect(Array.isArray(got.entries), `the routine's run history: ${show(got)}`);
+        return got.entries as JsonRecord[];
       };
       // The scheduler shows a bot only the routines its own session made: a fresh run there.
       const runNow = async (id: string, key: string) =>
@@ -1027,7 +1035,7 @@ export const BOTS_CHECKS: BotsCheck[] = [
         expect(said.includes(NOT_DONE), `next_check after reading: ${said}`);
       const goal = await turn(ctx, await task(ctx, world, "pip", "goal"), "#search #goal");
       const made = goal.calls.find((c) => c.name === "create_goal");
-      // 2026.10.6 doesn't offer create_goal to a development gateway's bots.
+      // Neither version offers create_goal to a development gateway's bots.
       if (/Tool create_goal not found/.test(made?.text ?? "")) return;
       expect(made?.text.includes(NOT_DONE), `create_goal after reading: ${show(made)}`);
     },

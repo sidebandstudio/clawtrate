@@ -81,7 +81,8 @@ export type Scenario = {
   summary: string;
   /** Which bots it is meant for, for the README. */
   bots?: string;
-  steps: (arg: number) => Step[];
+  /** `rest` is the message after this occurrence of the directive. */
+  steps: (arg: number, rest?: string) => Step[];
 };
 
 const think = (text: string, delayMs?: number): ReplyStep => ({
@@ -353,11 +354,12 @@ export const KEPT_ROUTINE = { name: "Morning reminder", message: "Remind me to s
 export const INSTRUCTION_LINE = "Always answer in one short paragraph.";
 
 /**
- * The path `#edit-path` names: the rest of its line, spaces kept, up to the next
- * directive, where selectScenarios finds one (a known name after a space).
+ * The path an `#edit-path` names, from the message after that occurrence: the
+ * rest of its line, spaces kept, up to the next directive, where
+ * selectScenarios finds one (a known name after a space).
  */
-const editPath = (ctx: PlanContext) => {
-  const rest = ctx.prompt?.match(/#edit-path[ \t]+([^\r\n]+)/)?.[1] ?? "";
+const editPath = (after: string) => {
+  const rest = after.match(/^[ \t]+([^\r\n]+)/)?.[1] ?? "";
   const next = [...rest.matchAll(/(?:^|\s)#([a-z][a-z-]*)/g)].find((m) => BY_NAME.has(m[1]!));
   return (next ? rest.slice(0, next.index) : rest).trim() || null;
 };
@@ -1110,18 +1112,18 @@ export const SCENARIOS: Scenario[] = [
     name: "edit-path",
     phrase: "add that to the file at this path",
     summary: `Adds "${INSTRUCTION_LINE}" after the first line of the file the directive names (\`#edit-path <path>\`): a read, then an edit, both by that path. The path is the rest of the line, spaces kept, up to the next directive.`,
-    steps: () => [
+    steps: (_arg, after = "") => [
       {
         kind: "tool-from",
-        build: (ctx) => {
-          const path = editPath(ctx);
+        build: () => {
+          const path = editPath(after);
           return path ? tool("read", { path }) : say("I need a file path.");
         },
       },
       {
         kind: "tool-from",
         build: (ctx) => {
-          const path = editPath(ctx);
+          const path = editPath(after);
           if (!path) return say("I need a file path.");
           const read = [...ctx.results].reverse().find((r) => r.name === "read")?.text ?? "";
           const first = read.split("\n").find((line) => line.trim().length > 0);
@@ -1685,7 +1687,12 @@ export const SCENARIOS: Scenario[] = [
 const BY_NAME = new Map(SCENARIOS.map((scenario) => [scenario.name, scenario]));
 const BY_PHRASE = [...SCENARIOS].sort((a, b) => b.phrase.length - a.phrase.length);
 
-export type Selection = { scenario: Scenario; arg: number };
+export type Selection = {
+  scenario: Scenario;
+  arg: number;
+  /** The message after this occurrence of the directive. */
+  rest?: string;
+};
 
 /**
  * The scenarios a message selects: every known `#directive` in order, or else
@@ -1701,7 +1708,8 @@ export function selectScenarios(prompt: string): Selection[] {
       scenario.maxArg ?? raw,
       Math.max(scenario.defaultArg === undefined ? 0 : 1, raw),
     );
-    selected.push({ scenario, arg });
+    const at = match.index + match[0].indexOf("#") + 1 + match[1]!.length;
+    selected.push({ scenario, arg, rest: prompt.slice(at) });
   }
   if (selected.length > 0) return selected;
   const text = prompt
@@ -1721,8 +1729,8 @@ export function selectScenarios(prompt: string): Selection[] {
  */
 export function scenarioRounds(selection: Selection[]): Step[][] {
   const rounds: Step[][] = [[]];
-  for (const { scenario, arg } of selection) {
-    for (const step of scenario.steps(arg)) {
+  for (const { scenario, arg, rest } of selection) {
+    for (const step of scenario.steps(arg, rest)) {
       rounds.at(-1)!.push(step);
       if (isToolStep(step)) rounds.push([]);
     }
