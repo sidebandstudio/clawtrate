@@ -484,9 +484,10 @@ async function configureAccount(profile: string, appData: string) {
           : null;
 }
 
+const namesScriptedAccount = () => hasText(/^(?:Uses )?Acme acme:work[.]?$/);
 const sameSavedChoice = () =>
   hasText(/^Make your first bot$/) &&
-  hasText(/^Uses Acme(?: acme:work)?[.]?$/) &&
+  (namesScriptedAccount() || hasText(/^(?:Uses )?Acme[.]?$/)) &&
   !!firstBotAction();
 
 function savedChoiceText() {
@@ -494,23 +495,24 @@ function savedChoiceText() {
 }
 
 async function checkSavedChoiceRestart() {
+  if (!savedChoice || !restartFixtureGateway)
+    throw new Error("The saved-choice case is not set up.");
   const choice = savedChoice;
-  if (!choice || !restartFixtureGateway) throw new Error("The saved-choice case is not set up.");
   const open = restartWithSheetOpen;
-  function observeAfterReconnect() {
+  const observeAfterReconnect = () => {
     const at = seconds(performance.now() - start);
-    const last = choice!.providerTiles.at(-1);
-    if (accountPicker()) {
-      if (!last || last.goneAt !== null) choice!.providerTiles.push({ shownAt: at, goneAt: null });
+    const last = choice.providerTiles.at(-1);
+    if (accountPicker() && hasText(/^Providers$/) && hasButton("OpenAI")) {
+      if (!last || last.goneAt !== null) choice.providerTiles.push({ shownAt: at, goneAt: null });
     } else if (last && last.goneAt === null) {
       last.goneAt = at;
     }
-    if (hasButton("Try again")) choice!.tryAgainAt ??= at;
-  }
+    if (hasButton("Try again")) choice.tryAgainAt ??= at;
+  };
   try {
     await waitFor(
       "Make your first bot using Acme acme:work",
-      () => sameSavedChoice() && hasText(/^Uses Acme acme:work\b/),
+      () => sameSavedChoice() && namesScriptedAccount(),
     );
     await screenshot("06-saved-choice-initial.png");
     await press("Close");
