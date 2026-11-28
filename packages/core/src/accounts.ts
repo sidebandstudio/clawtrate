@@ -509,7 +509,10 @@ export type BotCreationState = {
   botId: string | null;
   error: string | null;
   accountCheck?: "checking" | "unusable" | "unchecked";
-  /** The last account checked for the first bot. */
+  /**
+   * The first bot's account: the one its attempt is made with (kept through a retry), and on a
+   * partial creation the one the new conversation's catalogue refused.
+   */
   accountChecked?: string;
   /** What a partial creation lacks, each finished by the bot's id. */
   missing: MissingStep[];

@@ -1252,6 +1252,70 @@ describe("a bot left half-made", () => {
     client.stop();
   });
 
+  it("F-504: a Create whose account check is cut off by a Disconnect can be pressed again after Reconnect", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    // The check is under way when the connection is closed, as the Mac going to sleep does.
+    const answer = deferred<unknown>();
+    fake.gateway.handlers["models.probe"] = () => answer.promise;
+    const sent = client.createBot(
+      { ...input, verifyAccountModel: true },
+      gatewayStamp(client.state.connection),
+    );
+    await until(() => fake.gateway.calls("models.probe").length === 1);
+    await client.suspend();
+    await expect(sent).rejects.toThrow("Clawtrate couldn’t check this account.");
+    // Nothing was written, and the Create is released: the sheet says the check didn't finish.
+    expect(accounts().creation).toMatchObject({
+      status: "failed",
+      accountCheck: "unchecked",
+      accountChecked: "acme:work",
+      uncertain: false,
+    });
+    expect(fake.gateway.calls("agents.create")).toHaveLength(0);
+    await client.retryNow();
+    await until(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.gatewayId !== null,
+    );
+    fake.gateway.handlers["models.probe"] = () => ({
+      provider: "acme",
+      status: "ok",
+      results: [{ profileId: "acme:work", status: "ok", label: "Profile Work · acme/dev-1" }],
+    });
+    await expect(
+      client.createBot(
+        { ...input, verifyAccountModel: true },
+        gatewayStamp(client.state.connection),
+      ),
+    ).resolves.toEqual({ botId: "viral", missing: [] });
+    expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("F-504: without the probe, a catalogue check that didn't complete lets Finish try the same account again", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    let answering = false;
+    taskCatalogue(fake, () => {
+      if (!answering)
+        throw new GatewayError({ code: "UNAVAILABLE", message: "models.list timed out" });
+      return [{ id: "dev-1", provider: "acme", available: true }];
+    });
+    const made = await client.createBot({ ...input, verifyAccountModel: true });
+    expect(made).toEqual({ botId: "viral", missing: ["account-model"] });
+    expect(accounts().creation).toMatchObject({ status: "partial", botId: "viral" });
+    expect(accounts().creation?.accountChecked).toBeUndefined();
+    // The gateway recovers; Finish with the only account checks it again, on the same bot.
+    answering = true;
+    expect(await client.finishBot("viral", undefined, "acme:work")).toEqual({
+      botId: "viral",
+      missing: [],
+    });
+    expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+    expect(fake.gateway.calls("sessions.create")).toHaveLength(1);
+    client.stop();
+  });
+
   it.each([true, false])(
     "F-504: without the probe, setup checks the task catalogue and won't repeat an unusable account (%s)",
     async (projected) => {
@@ -1516,6 +1580,30 @@ describe("a bot left half-made", () => {
     fake.seedWorkspace("viral");
     expect(await client.createBot({ ...input })).toEqual({ botId: "viral", missing: [] });
     expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("F-504: first setup's uncertain Create names the account its retry sends, through the retry too", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    fake.gateway.handlers["models.probe"] = () => ({
+      provider: "acme",
+      status: "ok",
+      results: [{ profileId: "acme:work", status: "ok", label: "Profile Work · acme/dev-1" }],
+    });
+    fake.gateway.handlers["agents.create"] = () => {
+      throw new GatewayError({ code: "UNAVAILABLE", message: "gateway restarting" });
+    };
+    await expect(client.createBot({ ...input, verifyAccountModel: true })).rejects.toThrow();
+    expect(accounts().creation).toMatchObject({ uncertain: true, accountChecked: "acme:work" });
+    // A retry that names another account still sends the first attempt's plan, and says so.
+    await expect(
+      client.createBot({ ...input, account: "acme:home", verifyAccountModel: true }),
+    ).rejects.toThrow();
+    expect(accounts().creation).toMatchObject({ uncertain: true, accountChecked: "acme:work" });
+    expect(fake.gateway.calls("agents.create")).toEqual([
+      expect.objectContaining({ model: "acme/dev-1@acme:work" }),
+      expect.objectContaining({ model: "acme/dev-1@acme:work" }),
+    ]);
     client.stop();
   });
 
