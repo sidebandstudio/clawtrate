@@ -37,7 +37,7 @@ const restarting = (page: Page, restart: boolean) =>
 test.describe("restarting openclaw", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("F-616: the strip, the footer, the announcement, the composer and Settings › Gateway say Restarting OpenClaw…; without it, Reconnecting as before", async ({
+  test("F-567: the strip, the footer, the announcement, the composer and Settings › Gateway say Restarting OpenClaw…; without it, Reconnecting as before", async ({
     page,
   }) => {
     await openFixture(page, SCENE, "dark");
@@ -77,7 +77,7 @@ for (const [size, theme] of [
   test.describe(`restarting openclaw ${size.name} ${theme}`, () => {
     test.use(contextFor(size, theme));
 
-    test("F-616: the strip and the footer while OpenClaw restarts match their baselines", async ({
+    test("F-567: the strip and the footer while OpenClaw restarts match their baselines", async ({
       page,
     }) => {
       await openFixture(page, SCENE, theme);

@@ -1,4 +1,4 @@
-// F-616 (#913): the gateway restarts with the app connected. OpenClaw announces the restart before
+// F-567 (#913): the gateway restarts with the app connected. OpenClaw announces the restart before
 // it closes the connection, and the app says "Restarting OpenClaw…" in the strip and the footer
 // from then until it is back, with nothing else in between ("Reconnecting", "Offline" or no strip
 // at all); then nothing is left on screen.
@@ -41,7 +41,7 @@ async function openShell(page: Page) {
 
 const RESTARTING = "Restarting OpenClaw…";
 
-test("F-616: a restart of the gateway says Restarting OpenClaw… until the app is back, and nothing else in between", async ({
+test("F-567: a restart of the gateway says Restarting OpenClaw… until the app is back, and nothing else in between", async ({
   page,
 }) => {
   test.setTimeout(300_000);
