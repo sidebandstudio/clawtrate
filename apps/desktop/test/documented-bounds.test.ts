@@ -36,11 +36,26 @@ import {
 import { readFileSync } from "node:fs";
 import { assert, describe, expect, it } from "vitest";
 import {
+  FIRST_BOT_ACCOUNT_CHECK_MS,
+  FIRST_BOT_PROBE_MS,
+} from "../../../packages/core/src/accounts.ts";
+import {
+  FIRST_BOT_RECONNECT_WAIT_MS,
+  FIRST_BOT_REREAD_MS,
+  FIRST_BOT_REREAD_SLOW_MS,
+} from "../../../packages/ui/src/bots/words.ts";
+import {
   MAX_RESULT_CHARS,
   MAX_SNAPSHOTS_IN_FLIGHT,
   MAX_UNACCEPTED_RESULTS,
   MAX_WEB_VIEWERS,
 } from "../src/web-host/server.ts";
+import {
+  PARSE_GROWTH,
+  PARSE_RETRIES,
+  READ_DEADLINE_MS,
+  WORKER_EXIT_MS,
+} from "../src/setup/settings-reader.ts";
 
 const docs = readFileSync(new URL("../../../docs/decisions.md", import.meta.url), "utf8");
 /** Each table row's cells, trimmed. */
@@ -58,6 +73,14 @@ const rows = docs
 const written = (value: number) => value.toLocaleString("en-US");
 /** The table row whose first cell is `name`, and its last cell. */
 const lastCell = (name: string) => rows.find((cells) => cells[0] === name)?.at(-1);
+
+it("F-504: the first bot's setup documents its waiting limits", () => {
+  expect(lastCell("Gateway first-bot probe")).toBe(written(FIRST_BOT_PROBE_MS));
+  expect(lastCell("Clawtrate first-bot account check")).toBe(written(FIRST_BOT_ACCOUNT_CHECK_MS));
+  expect(lastCell("First-bot setup sheet")).toBe(written(FIRST_BOT_RECONNECT_WAIT_MS));
+  expect(lastCell("First-bot reconnect re-read")).toBe(written(FIRST_BOT_REREAD_MS));
+  expect(lastCell("First-bot later re-read")).toBe(written(FIRST_BOT_REREAD_SLOW_MS));
+});
 
 /** The bound at `path` beneath `bound`: field names, `item` for a list's item, `value` for a map's. */
 function at(bound: Bound, path: string): Bound {
@@ -241,6 +264,7 @@ const stateParts: Row[] = [
     size(S, "computer"),
   ],
   ["Bot names", [max(S, "botNames")], size(S, "botNames")],
+  ["Bot name changes", [max(S, "botNameRecord.changes")], size(S, "botNameRecord")],
   [
     "Waiting devices",
     [max(DEVICE_REQUESTS, "requests"), max(DEVICE_REQUESTS, "requests.item.choices")],
@@ -352,5 +376,35 @@ describe("the documented retention totals", () => {
 
   it("count each viewer's results at its command slots", () => {
     expect(MAX_UNACCEPTED_RESULTS).toBe(MAX_VIEWER_PENDING_COMMANDS);
+  });
+});
+
+describe("the documented settings read (#1079)", () => {
+  it("quotes the parse worker's deadline, its retries and their whole wait as the code has them", () => {
+    const line = docs
+      .split("\n")
+      .find((each) => each.startsWith("- **A settings read that gives no answer is read again.**"));
+    assert(line, "docs/decisions.md names the settings read's bound");
+    // Two budgets, each from the code's own figures: the tries' deadlines, and the waits before
+    // each try for the last worker to have exited.
+    const tries = PARSE_RETRIES + 1;
+    const starts = Array.from(
+      { length: tries },
+      (_, at) => (READ_DEADLINE_MS * PARSE_GROWTH ** at) / 1000,
+    );
+    const deadlines = starts.reduce((sum, each) => sum + each, 0);
+    const exit = WORKER_EXIT_MS / 1000;
+    const exits = tries * exit;
+    expect(line).toContain(`gets ${READ_DEADLINE_MS / 1000} s (\`READ_DEADLINE_MS\``);
+    expect(line).toContain(`started again ${PARSE_RETRIES} times (\`PARSE_RETRIES\`)`);
+    expect(line).toContain(
+      `each with ${PARSE_GROWTH} times the last one's time (\`PARSE_GROWTH\`): ${starts.slice(0, -1).join(", ")} and ${starts.at(-1)} s.`,
+    );
+    expect(line).toContain(`at most ${exit} s (\`WORKER_EXIT_MS\`)`);
+    expect(line).toContain(`at most ${deadlines} s of deadlines`);
+    expect(line).toContain(
+      `up to ${exits} s of waiting for workers to exit (up to ${exit} s before each of the ${tries} tries)`,
+    );
+    expect(line).toContain(`${deadlines + exits} s for the parse attempts`);
   });
 });

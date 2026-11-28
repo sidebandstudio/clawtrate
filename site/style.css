@@ -160,8 +160,13 @@ code {
   font-size: 0.86em;
 }
 /* Without script, controls that could not respond are left out. */
-html:not(.js) :is([data-theme-toggle], [data-copy], .demo .card-actions, .demo figcaption) {
+html:not(.js) :is([data-theme-toggle], [data-copy]) {
   display: none;
+}
+/* Read aloud, not shown: the full stop between the name and the slogan. It stays in the
+   line, at no width, so a screen reader reads "Clawtrate." as one word. */
+.name-stop {
+  font-size: 0;
 }
 .skip {
   position: absolute;
@@ -299,39 +304,102 @@ html:not(.js) :is([data-theme-toggle], [data-copy], .demo .card-actions, .demo f
   display: block;
 }
 
-/* The first screen. */
+/* The first screen, centred: the name made of the slogan's two halves, one line, the
+   download and the commands, and the film playing below. */
 .hero {
-  display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-  gap: clamp(32px, 5vw, 88px);
-  align-items: start;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
   max-width: calc(var(--max) + 2 * var(--edge));
   margin: 0 auto;
-  /* Room above the demo window for the Clawling that sits on its edge. */
-  padding: clamp(60px, 7vh, 80px) var(--edge) 0;
+  padding: clamp(36px, 6vh, 64px) var(--edge) 0;
 }
-.hero h1 {
-  font-size: var(--t-xl);
+.hero-title {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(12px, 1.5vw, 20px);
   font-weight: 600;
-  line-height: 1.02;
-  letter-spacing: -0.03em;
-  max-width: 11ch;
+}
+.name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.16em;
+  font-size: clamp(60px, 10.4vw, 152px);
+  line-height: 0.92;
+  letter-spacing: -0.045em;
+}
+.name-logo {
+  flex: none;
+  width: 0.78em;
+  height: 0.78em;
+  border-radius: 0.21em;
+}
+.name {
+  position: relative;
+}
+/* While the name comes in, live.js flies a copy of each half; the word itself stays one
+   word of plain text. */
+.name-half {
+  position: absolute;
+  white-space: pre;
+  pointer-events: none;
+}
+.slogan {
+  font-size: clamp(24px, 2.8vw, 40px);
+  font-weight: 500;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+/* Claw and trate: the two halves of the name, in the accent, on a soft mark. */
+.frag {
+  position: relative;
+  isolation: isolate;
+  color: var(--accent);
+}
+.frag::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: -0.05em;
+  right: -0.05em;
+  bottom: 0.02em;
+  height: 0.42em;
+  border-radius: 0.12em;
+  background: var(--accent-soft);
+  transform-origin: 0 50%;
 }
 .lede {
-  margin-top: 20px;
-  max-width: 32em;
+  margin-top: clamp(18px, 2vw, 26px);
+  max-width: 36em;
+  font-size: clamp(17px, 1.35vw, 20px);
+  color: var(--text-muted);
 }
 .get {
-  margin-top: 28px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  margin-top: clamp(24px, 2.6vw, 32px);
+}
+.get-setup {
+  margin-top: 16px;
+  font-weight: 500;
 }
 .get-note {
-  margin-top: 12px;
+  margin-top: 2px;
   font-size: var(--t-s);
   color: var(--text-muted);
 }
 .get-note a {
   color: var(--text);
   white-space: nowrap;
+}
+.film {
+  width: min(100%, 1080px);
+  margin-top: clamp(68px, 7vw, 92px);
 }
 .cmd {
   margin-top: 24px;
@@ -462,248 +530,54 @@ html:not(.js) .cmd-box + .cmd-box {
   background: rgba(255, 255, 255, 0.1);
 }
 
-/* The live approval, drawn the way the app draws its conversation. */
+/* The film in its window: a poster and a play button until it is pressed. */
 .win {
   border-radius: 24px;
-  background: var(--bg);
+  background: var(--bg-rail);
   box-shadow: var(--shadow-pop); /* taste-skill-ignore: the app's own floating window */
-  padding: 20px 22px 24px;
-  font-size: 15px;
-  line-height: 1.5;
-}
-.pill {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: max-content;
-  max-width: 100%;
-  margin: 0 auto 18px;
-  height: 36px;
-  padding: 0 14px 0 8px;
-  border-radius: 999px;
-  background: var(--bg-raised);
-  box-shadow: var(--shadow-raised); /* taste-skill-ignore: the app's title pill */
-  font-size: 14px;
-  white-space: nowrap;
   overflow: hidden;
 }
-.pill b {
-  font-weight: 500;
+.film-video {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
 }
-.pill span {
-  color: var(--text-muted);
-}
-.pill .claw-art {
-  flex: none;
-  width: 22px;
-  height: 22px;
-}
-.pill-task {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.talk {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.bubble {
-  max-width: 86%;
-  padding: 9px 14px;
-  border-radius: 18px;
-}
-.bubble.bot {
-  align-self: flex-start;
-  background: var(--bg-bubble);
-}
-.bubble.me {
-  align-self: flex-end;
-  max-width: 78%;
-  background: var(--bubble-user);
-  color: var(--bubble-user-text);
-  margin-bottom: 6px;
-}
-.card {
-  border-radius: 18px;
-  background: var(--bg-bubble);
-  box-shadow: inset 0 0 0 1px var(--warn-line); /* taste-skill-ignore: the app's outline for something that needs you */
-  padding: 14px 16px;
-  transition: box-shadow 240ms var(--ease);
-}
-.card-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-}
-.card-head b {
-  font-weight: 500;
-  font-size: 16px;
-}
-.tag {
-  flex: none;
-  padding: 2px 10px;
-  border-radius: 999px;
-  background: var(--warn-soft);
-  color: var(--warn);
-  font-size: 13px;
-}
-.card-body {
-  margin-top: 6px;
-}
-.card-body code {
-  padding: 1px 5px;
-  border-radius: 6px;
-  background: var(--bg-code);
-  overflow-wrap: anywhere;
-}
-.card-body b {
-  white-space: nowrap;
-}
-.card-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 14px;
-}
-.ui-btn {
-  min-height: 40px;
-  padding: 0 18px;
+.film-play {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 88px;
+  height: 88px;
+  margin: auto;
+  padding: 0;
   border: 0;
-  border-radius: 999px;
-  font-weight: 500;
-  font-size: 15px;
-  cursor: pointer;
-  transition:
-    transform 140ms var(--ease),
-    background-color 140ms var(--ease),
-    color 140ms var(--ease);
-}
-.ui-btn:active {
-  transform: scale(0.96);
-}
-.ui-primary {
+  border-radius: 50%;
   background: var(--bg-inverse);
   color: var(--text-inverse);
+  cursor: pointer;
+  transition:
+    transform 160ms var(--ease),
+    background-color 160ms var(--ease),
+    color 160ms var(--ease);
 }
-.ui-primary:hover {
+.film-play[hidden] {
+  display: none;
+}
+.film-play:hover {
   background: var(--accent);
   color: var(--accent-ink);
 }
-.ui-quiet {
-  margin-left: auto;
-  background: transparent;
-  color: var(--text-muted);
+.film-play:active {
+  transform: scale(0.97);
 }
-.ui-quiet:hover {
-  background: var(--bg-code);
-  color: var(--text);
-}
-.card-foot {
-  margin-top: 10px;
-  font-size: 13px;
-  color: var(--text-faint);
-}
-.event {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-left: 14px;
-  font-size: 13px;
-  color: var(--text-faint);
-}
-.event svg,
-.run-card svg {
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: var(--accent-line);
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-/* A run's actions, behind one line that opens to plain-words cards. */
-.run summary {
-  width: fit-content;
-  min-height: 32px;
-  list-style: none;
-  cursor: pointer;
-}
-.run summary::-webkit-details-marker {
-  display: none;
-}
-.run summary:hover {
-  color: var(--text-muted);
-}
-.event .run-chevron {
-  stroke: currentColor;
-  transition: transform 140ms var(--ease);
-}
-.run[open] .run-chevron {
-  transform: rotate(90deg);
-}
-.run-failed {
-  color: var(--danger);
-}
-.run-state {
-  margin-left: auto;
-  font-size: 13px;
-  color: var(--text-muted);
-}
-.run-card {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 4px;
-  padding: 9px 14px;
-  border-radius: 14px;
-  background: var(--bg-bubble);
-  font-size: 14px;
-}
-.demo-live {
-  position: absolute;
-  width: 1px;
-  height: 1px; /* taste-skill-ignore: visually hidden live region */
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-.demo figcaption {
-  margin-top: 12px;
-  min-height: 40px;
-  font-size: var(--t-s);
-  color: var(--text-muted);
-  padding-left: 4px;
-}
-.link-btn {
-  min-height: 40px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-/* Which parts show in which state. Without script, the request stays open. */
-.demo:not([data-state="allowed"]) [data-when="allowed"],
-.demo:not([data-state="denied"]) [data-when="denied"],
-.demo:not([data-state="pending"]) [data-when="pending"],
-.demo[data-state="pending"] [data-when="answered"] {
-  display: none;
-}
-.demo:not([data-state="pending"]) .talk > [data-when] {
-  animation: arrive 360ms var(--ease) both;
-}
-.demo[data-state="allowed"] .card,
-.demo[data-state="denied"] .card {
-  box-shadow: none; /* taste-skill-ignore: removes the outline once answered */
-}
-.demo[data-state="allowed"] .tag {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.demo[data-state="denied"] .tag {
-  background: var(--bg-code);
-  color: var(--text-muted);
+.film-play svg {
+  width: 34px;
+  height: 34px;
+  margin-left: 4px;
+  fill: currentColor;
 }
 @keyframes arrive {
   from {
@@ -731,67 +605,225 @@ h3 {
   letter-spacing: -0.015em;
 }
 
-/* Two ways to start: the path that works today leads; the coming one is quieter. */
-.start {
-  padding-top: clamp(64px, 6vw, 88px);
-}
-.paths {
+/* The pause and play button on a clip: small, in the clip's corner, shown on hover and focus
+   (always on touch screens, and whenever the clip is stopped). */
+.loop-toggle {
+  position: absolute;
+  z-index: 3;
+  right: 12px;
+  bottom: 12px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 12px;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(16, 17, 18, 0.78);
+  color: #f3f3f2;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 160ms var(--ease),
+    transform 160ms var(--ease);
+}
+.loop-toggle[hidden] {
+  display: none;
+}
+.loop-toggle svg {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.loop-toggle .i-pause {
+  fill: none;
+}
+.loop-toggle[data-state="playing"] .i-play,
+.loop-toggle:not([data-state="playing"]) .i-pause {
+  display: none;
+}
+.loop-toggle:active {
+  transform: scale(0.92);
+}
+:hover > .loop-toggle,
+.loop-toggle:focus-visible,
+.loop-toggle:not([data-state="playing"]) {
+  opacity: 1;
+}
+@media (hover: none) {
+  .loop-toggle {
+    opacity: 1;
+  }
+}
+
+/* The app at work: six looping clips in a grid of four columns, a wide clip twice a small
+   one's width plus the gap. Each tile is a dark window on a raised card. */
+.tour {
+  padding-top: var(--gap-section);
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
   margin-top: 32px;
 }
-.path {
+.tile {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: clamp(28px, 3.4vw, 48px);
-  border-radius: 28px;
+  padding: 8px;
+  transition: transform 320ms var(--ease);
 }
-.path-have {
+/* The card is drawn behind the tile, so a Claw can hide behind its edge. */
+.tile::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: 24px;
   background: var(--bg-bubble);
 }
-.path-new {
-  background: var(--bg-rail);
-  box-shadow: inset 0 0 0 1px var(--border); /* taste-skill-ignore: the coming path's outline */
+.tile-wide {
+  grid-column: span 2;
 }
-.path-state {
-  align-self: flex-start;
-  padding: 3px 12px;
+.tile-media {
+  position: relative;
+  flex: 1 0 auto;
+  aspect-ratio: 4 / 5;
+  overflow: hidden;
+  border-radius: 16px;
+  background: #101112;
+}
+.tile-wide .tile-media {
+  aspect-ratio: 16 / 10;
+}
+.tile-media img,
+.tile-media video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 0;
+  transition: transform 600ms var(--ease);
+}
+.tile-media video {
+  opacity: 0;
+  transition:
+    opacity 300ms var(--ease),
+    transform 600ms var(--ease);
+}
+.tile-media video[data-ready] {
+  opacity: 1;
+}
+.tile figcaption {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 8px 6px;
+}
+.pill {
+  flex: none;
+  padding: 3px 10px;
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: var(--t-s);
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
 }
-.path-new .path-state {
-  background: var(--bg-bubble);
-  color: var(--text-muted);
+.tile-title {
+  min-width: 0;
+  font-size: var(--t-b);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .tile:hover {
+    transform: translateY(-4px);
+  }
+  .tile:hover .tile-media :is(img, video) {
+    transform: scale(1.025);
+  }
+}
+
+/* A Claw peeks over a tile's top edge, its body behind the card. It comes up when a tile is
+   hovered or focused (live.js), and watches the pointer. */
+.peek {
+  position: absolute;
+  z-index: -2;
+  top: 0;
+  right: 32px;
+  width: 64px;
+  transform: translateY(-58%);
+  transition: transform 460ms cubic-bezier(0.3, 1.5, 0.5, 1);
+  -webkit-tap-highlight-color: transparent;
+}
+.js .peek {
+  cursor: pointer;
+}
+.peek[data-up] {
+  transform: translateY(-82%);
+}
+.peek .claw-art {
+  display: block;
+}
+/* The eyes of the Claws that watch the pointer, moved by live.js in grid units. */
+:is(.peek, .claw-perch) [data-part="pupil"] {
+  translate: var(--look-x, 0px) var(--look-y, 0px);
+  transition: translate 260ms cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+:is(.peek, .claw-perch) .claw-art:not([data-state="idle"]) [data-part="pupil"] {
+  translate: none;
+}
+/* Off screen, a Claw holds still. */
+[data-offscreen] *,
+[data-offscreen] {
+  animation-play-state: paused !important;
+}
+
+/* Getting started: one band on a wash of the accent, the four steps beside the setup clip,
+   and the two other situations as one quiet line each. */
+.start {
+  padding-top: var(--gap-section);
+}
+.start-band {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(28px, 4vw, 56px);
+  align-items: center;
+  padding: clamp(24px, 3vw, 40px);
+  border-radius: 28px;
+  background: color-mix(in srgb, var(--accent) var(--wash), var(--bg-rail));
 }
 .steps {
   list-style: none;
   padding: 0;
   display: grid;
-  gap: 10px;
-  margin-top: 4px;
+  gap: 8px;
+  margin-top: 24px;
   counter-reset: step;
 }
 .steps li {
   position: relative;
-  padding: 14px 18px 14px 54px;
-  border-radius: 18px;
+  padding: 11px 16px 11px 50px;
+  border-radius: 16px;
   background: var(--bg);
   counter-increment: step;
-}
-.path-new .steps li {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--border); /* taste-skill-ignore: planned steps, drawn open */
+  line-height: 1.4;
 }
 .steps li::before {
   content: counter(step);
   position: absolute;
-  left: 16px;
-  top: 15px;
+  left: 14px;
+  top: 10px;
   display: grid;
   place-items: center;
   width: 24px;
@@ -802,197 +834,145 @@ h3 {
   background: var(--accent);
   color: var(--accent-ink);
 }
-.path-new .steps li::before {
-  background: transparent;
-  color: var(--text-muted);
-  box-shadow: inset 0 0 0 1.5px var(--text-faint); /* taste-skill-ignore: an open step number */
-}
-.path-note {
+.paths {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  margin-top: 20px;
   font-size: var(--t-s);
   color: var(--text-muted);
 }
-.path-note a {
+.paths strong {
   color: var(--text);
+  font-weight: 600;
+}
+.start-tile {
+  grid-column: auto;
+  padding: 0;
+}
+.start-tile::before {
+  display: none;
+}
+.start-tile .tile-media {
+  border-radius: 18px;
 }
 
-/* Inside the app: real screens, each on a faint wash of a bot's colour. */
-.tour {
-  padding-top: var(--gap-section);
-}
-.row {
+/* What is in the beta and the questions, side by side. */
+.pair {
   display: grid;
-  gap: clamp(24px, 4vw, 64px);
-  margin-top: clamp(48px, 5.5vw, 80px);
-}
-.tour h2 + .row {
-  margin-top: 40px;
-}
-.row-text p {
-  margin-top: 12px;
-  max-width: 30em;
-}
-.row-wide {
-  grid-template-columns: minmax(0, 1fr);
-}
-.row-wide .row-text {
-  display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-  gap: clamp(24px, 4vw, 64px);
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: clamp(32px, 5vw, 80px);
   align-items: start;
+  max-width: calc(var(--max) + 2 * var(--edge));
+  margin: 0 auto;
+  padding: var(--gap-section) var(--edge) 0;
 }
-.row-wide .row-text p {
-  margin-top: 0;
+.pair > section {
+  max-width: none;
+  margin: 0;
+  padding: 0;
 }
-.row-split {
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-  align-items: center;
-}
-.row-split:has(.stage-tall) {
-  grid-template-columns: minmax(0, 6fr) minmax(0, 6fr);
-}
-.row-flip .row-text {
-  order: 2;
-}
-.stage {
-  display: grid;
-  place-items: center;
+.index {
+  margin-top: 28px;
+  padding: clamp(24px, 3vw, 36px);
   border-radius: 28px;
-  padding: clamp(20px, 4vw, 56px);
-}
-.stage picture {
-  display: block;
-  width: 100%;
-}
-/* Each theme has its own screens, chosen before anything is drawn. */
-.stage picture.theme-light,
-:root[data-theme="light"] .stage picture.theme-dark {
-  display: none;
-}
-:root[data-theme="light"] .stage picture.theme-light {
-  display: block;
-}
-.narrow-note {
-  display: none;
-  margin-top: 14px;
-  font-size: var(--t-s);
-  color: var(--text-muted);
-}
-.stage img {
-  width: 100%;
-  height: auto;
-  border-radius: 14px;
-  box-shadow: var(--shadow-pop); /* taste-skill-ignore: a window lifted off its stage */
-}
-.stage-blue {
-  background: color-mix(in srgb, var(--stage-blue) var(--wash), var(--bg-rail));
-}
-.stage-orange {
-  background: color-mix(in srgb, var(--stage-orange) var(--wash), var(--bg-rail));
-}
-.stage-green {
   background: color-mix(in srgb, var(--stage-green) var(--wash), var(--bg-rail));
 }
-.stage-yellow {
-  background: color-mix(in srgb, var(--stage-yellow) var(--wash), var(--bg-rail));
-}
-.stage-sky {
-  background: color-mix(in srgb, var(--stage-sky) var(--wash), var(--bg-rail));
-}
-.stage-card {
-  min-height: clamp(260px, 26vw, 400px);
-}
-.stage-card picture {
-  max-width: 560px;
-}
-.stage-tall {
-  padding: clamp(24px, 3vw, 44px);
-}
-.stage-tall picture {
-  max-width: 340px;
-}
-
-/* In the beta: what ships, and what is being built. */
-.beta {
-  padding-top: var(--gap-section);
-}
-.lists {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: clamp(32px, 6vw, 112px);
-  margin-top: 48px;
-}
-.list h3 {
-  margin-bottom: 14px;
-}
-.list-note {
-  margin: -6px 0 10px;
+.index h3 {
   font-size: var(--t-s);
+  font-weight: 500;
+  letter-spacing: 0;
   color: var(--text-muted);
 }
-.list ul {
+.index ul {
   list-style: none;
   padding: 0;
 }
-.list li {
-  position: relative;
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 16px;
-  padding: 7px 0 7px 24px;
-  line-height: 1.45;
+.index-now,
+.index-next {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 24px;
+  margin-top: 6px;
 }
-.list li::before {
+.index-now li,
+.index-next a {
+  position: relative;
+  padding: 7px 0 7px 20px;
+  line-height: 1.3;
+}
+.index-now li::before,
+.index-next a::before {
   content: "";
   position: absolute;
   left: 0;
-  top: 15px;
-  width: 9px;
-  height: 9px;
+  top: 13px;
+  width: 8px;
+  height: 8px;
   border-radius: 999px;
   background: var(--accent);
 }
-.list-next li::before {
-  background: transparent;
+.index-more {
+  margin-top: 12px;
+  font-size: var(--t-s);
+  color: var(--text-muted);
+}
+.index-more a:hover {
+  color: var(--accent);
+}
+.index-next-title {
+  margin-top: 24px;
+}
+/* What is being built: open dots, and each row a link to its work. */
+.index-next a {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  text-decoration: none;
+}
+.index-next a::before {
+  background: none;
   box-shadow: inset 0 0 0 1.5px var(--text-faint); /* taste-skill-ignore: an open dot for what is coming */
 }
-.list li > a {
+.index-ref {
   flex: none;
   font-size: var(--t-s);
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
-.list li > a:hover {
+.index-next a:hover,
+.index-next a:hover .index-ref {
   color: var(--accent);
 }
 
-/* Before you install: questions at left, the open answer in a panel at right. */
-.faq {
-  padding-top: var(--gap-section);
-}
+/* Before you install: the questions, one answer open at a time, under its question. */
 .faq-grid {
-  margin-top: 32px;
+  margin-top: 28px;
 }
 .faq-q {
   list-style: none;
   padding: 0;
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-  column-gap: clamp(24px, 4vw, 64px);
-  align-items: start;
+  gap: 2px;
 }
 .faq-q li {
-  display: contents;
+  border-radius: 18px;
+  transition: background-color 160ms var(--ease);
+}
+.faq-q li:has(> button[aria-expanded="true"]) {
+  background: var(--bg-bubble);
 }
 .faq-q button {
-  grid-column: 1;
   display: flex;
   align-items: center;
   gap: 14px;
   width: 100%;
-  min-height: 52px;
-  padding: 0;
+  min-height: 50px;
+  padding: 0 18px;
   border: 0;
+  border-radius: 18px;
   background: none;
   text-align: left;
   font-size: var(--t-b);
@@ -1020,32 +1000,22 @@ h3 {
   transform: scale(1.3);
 }
 .faq-a {
-  grid-column: 2;
-  grid-row: 1 / span 7;
-  padding: clamp(24px, 3vw, 36px);
-  border-radius: 22px;
-  background: var(--bg-bubble);
+  padding: 0 22px 18px 41px;
 }
 .faq-a p {
-  font-size: var(--t-m);
-  line-height: 1.35;
-  letter-spacing: -0.01em;
-  max-width: 24em;
+  max-width: 34em;
 }
 [data-interactive] .faq-a:not([hidden]) p {
   animation: arrive 260ms var(--ease) both;
 }
 /* The static FAQ shows each answer under its heading. */
-[data-faq]:not([data-interactive]) .faq-q,
-[data-faq]:not([data-interactive]) li {
-  display: block;
-}
 .faq-q h3 {
-  margin: 12px 0 8px;
+  margin: 12px 0 6px;
+  padding: 0 18px;
   font-size: var(--t-b);
 }
 [data-faq]:not([data-interactive]) .faq-a {
-  margin: 4px 0 12px;
+  padding-left: 18px;
 }
 
 /* The close: the brand's deep green, with the bots along its foot. */
@@ -1301,59 +1271,141 @@ h3 {
   }
 }
 
+/* The hero's command sits in one pill beside the download button: the tabs, the command and
+   Copy. Its label stays for screen readers. */
+.js .hero .cmd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin: 0;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--bg-bubble);
+}
+.js .hero .cmd-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.js .hero .cmd-tabs {
+  flex: none;
+  margin: 0;
+  background: transparent;
+}
+.js .hero .cmd-box {
+  min-width: 0;
+  padding: 0 0 0 8px;
+  background: transparent;
+}
+html:not(.js) .hero .cmd {
+  width: min(100%, 30em);
+  text-align: left;
+}
+
+/* The name, once, on load: the slogan's Claw and trate light up, then each flies up into the
+   name (live.js), and the logo lands beside them. Without live.js it shows after a moment. */
+.intro .name-word,
+.intro .name-logo {
+  opacity: 0;
+  animation: intro-show 1ms 1800ms forwards;
+}
+.intro .frag::before {
+  transform: scaleX(0);
+  animation: intro-show 1ms 1800ms forwards;
+}
+@keyframes intro-show {
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 /* Narrower windows. */
 @media (max-width: 1040px) {
   .bar nav {
     display: none;
   }
-  .hero {
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .start-band,
+  .pair {
     grid-template-columns: minmax(0, 1fr);
-    padding-top: clamp(28px, 4.5vh, 56px);
-  }
-  .hero h1 {
-    max-width: 12ch;
-  }
-  /* Stacked, the space above the window is the Clawling's height and a little more. */
-  .demo {
-    max-width: 640px;
-    margin-top: calc(66px - clamp(32px, 5vw, 88px));
-  }
-  .row-split,
-  .row-split:has(.stage-tall),
-  .row-wide .row-text {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .row-flip .row-text {
-    order: 0;
   }
 }
 @media (max-width: 760px) {
   :root {
     --t-b: 16px;
   }
-  .paths,
-  .lists,
-  .close-inner {
+  .close-inner,
+  .index-now,
+  .index-next {
     grid-template-columns: minmax(0, 1fr);
   }
-  .win {
-    padding: 16px 14px 20px;
+  .film-play {
+    width: 64px;
+    height: 64px;
+  }
+  .film-play svg {
+    width: 26px;
+    height: 26px;
+    margin-left: 3px;
   }
   .pc[data-wide] {
     display: none;
   }
-  .faq-q {
-    display: block;
+  /* A phone shows the clips in a row to swipe, the next one showing at the edge. The row's
+     top padding is room for the peeking Claw. */
+  .tiles {
+    display: flex;
+    gap: 12px;
+    margin: 0 calc(-1 * var(--edge));
+    padding: 52px var(--edge) 8px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scroll-padding: 0 var(--edge);
+    scrollbar-width: none;
   }
-  .faq-q li {
-    display: block;
+  .tiles::-webkit-scrollbar {
+    display: none;
   }
-  .faq-a {
-    margin: 4px 0 12px;
-    padding: 18px 20px;
+  .tile {
+    flex: 0 0 min(76vw, 300px);
+    scroll-snap-align: start;
   }
-  .faq-a p {
-    font-size: var(--t-b);
+  .tiles .tile-media {
+    flex: none;
+    aspect-ratio: auto;
+    height: 340px;
+  }
+  /* A wide clip takes more of the row, and its crop keeps the part that shows the point:
+     the action cards from their left edge, and the calendar from its hours. */
+  .tiles .tile-wide {
+    flex-basis: min(88vw, 400px);
+  }
+  .tiles .tile-wide .tile-media :is(img, video) {
+    object-position: 50% 50%;
+  }
+  .tiles [data-loop="work"] .tile-media :is(img, video) {
+    object-position: 12% 50%;
+  }
+  .tiles [data-loop="routines"] .tile-media :is(img, video) {
+    object-position: 0 50%;
+  }
+  /* The setup clip keeps its middle, where the setup screen sits, so its words stay readable. */
+  .start-tile .tile-media {
+    aspect-ratio: 4 / 5;
+  }
+  .start-tile .tile-media :is(img, video) {
+    object-position: 50% 50%;
+  }
+  .tile-title {
+    font-size: 15px;
   }
   .close-actions .btn {
     flex: 1 1 100%;
@@ -1370,22 +1422,29 @@ h3 {
   .foot p:last-child {
     text-align: left;
   }
-  .stage {
-    border-radius: 20px;
+  .faq-q button {
+    padding: 0 14px;
   }
-  .stage-card {
-    min-height: 0;
-  }
-  .stage-tall picture {
-    max-width: 300px;
+  .faq-a {
+    padding: 0 18px 16px 37px;
   }
 }
-@media (max-width: 560px) {
-  .stage-blue picture {
-    max-width: 300px;
+@media (max-width: 640px) {
+  /* The command wraps under its tabs on a phone. */
+  .js .hero .cmd {
+    flex-wrap: wrap;
+    justify-content: center;
+    width: 100%;
+    border-radius: 22px;
   }
-  .stage-blue .narrow-note {
-    display: block;
+  .js .hero .cmd-box {
+    flex: 1 1 100%;
+    padding: 0 0 0 12px;
+    text-align: left;
+  }
+  .get .btn-primary {
+    width: 100%;
+    justify-content: center;
   }
 }
 @media (max-width: 520px) {
@@ -2015,13 +2074,13 @@ h3 {
   }
 }
 
-/* The home page's Clawling sits on the demo window's ledge. The window's top
+/* The home page's Clawling sits on the film window's ledge. The window's top
    edge cuts it off: the button shows only the part above, in front of the
    window's shadow. The window lines up with the headline. */
-.demo {
+.film {
   position: relative;
 }
-.demo .win {
+.film .win {
   position: relative;
   z-index: 1;
 }
