@@ -452,7 +452,8 @@ export function near(a: number[], b: number[], tolerance = 6): boolean {
 
 /**
  * How one `xcrun simctl` run ended. `error` is set when it did not run to its
- * end: `ETIMEDOUT` when its time limit stopped it.
+ * end: `ETIMEDOUT` when its time limit stopped it, `ENOBUFS` when it printed
+ * more than is kept. Its exit status may still be 0, its output cut short.
  */
 export type SimctlResult = { status: number | null; stdout: string; stderr: string; error?: Error };
 
@@ -470,7 +471,8 @@ export function runWithin(
   limitMs: number,
   input?: string,
 ): SimctlResult {
-  // The device's unified log (`appLog`) can run past spawnSync's 1 MB default.
+  // The device's unified log (`appLog`) can run past spawnSync's 1 MB default. A run that prints
+  // past this ends with ENOBUFS, and `simctlOutput` fails it rather than return part of its output.
   return spawnSync(command, args, {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
@@ -518,6 +520,12 @@ function simctlOutput(args: string[], result: SimctlResult, limitMs: number): st
     throw new Error(
       `simctl ${args.join(" ")}: stopped after ${limitMs / 1000} s with no answer\n${result.stderr}`,
     );
+  // Any other error of the run's own, even at exit 0, leaves its output untrusted: with ENOBUFS,
+  // all it printed past the buffer was dropped, and a token there would go unseen.
+  if (result.error) {
+    const code = (result.error as NodeJS.ErrnoException).code ?? result.error.message;
+    throw new Error(`simctl ${args.join(" ")}: the run failed with ${code}\n${result.stderr}`);
+  }
   if (result.status !== 0) throw new Error(`simctl ${args.join(" ")}: ${result.stderr}`);
   return result.stdout;
 }
@@ -557,8 +565,10 @@ function simctlTimedOut(stderr: string): boolean {
  * the app's, so the read is asked again: three times at most, a second apart,
  * and then it fails with the last error. A read our own limit stopped is the
  * same thing without CoreSimulator's word for it, and is asked again too. Any
- * other error fails at once. Never use it for a command that changes the
- * device: one that timed out may still have taken effect.
+ * other error fails at once, including one of the run's own such as ENOBUFS,
+ * and CoreSimulator's timeout counts only from a run with none. Never use it
+ * for a command that changes the device: one that timed out may still have
+ * taken effect.
  */
 export function simctlRead(
   args: string[],
@@ -569,7 +579,8 @@ export function simctlRead(
   for (let attempt = 1; ; attempt += 1) {
     const result = run(args, limit);
     const timedOut =
-      stoppedAtLimit(result) || (result.status !== 0 && simctlTimedOut(result.stderr));
+      stoppedAtLimit(result) ||
+      (!result.error && result.status !== 0 && simctlTimedOut(result.stderr));
     if (!timedOut || attempt === SIMCTL_READ_ATTEMPTS) return simctlOutput(args, result, limit);
     pause(1_000);
   }
@@ -776,12 +787,12 @@ export async function inject(sessionKey: string, message: string): Promise<void>
 }
 
 /** Close the app, as the person would. */
-export function quit() {
+export function quit(run: SimctlRunner = xcrunSimctl) {
   const args = ["terminate", env.device, env.bundle];
   const limit = simctlLimit(args);
-  const result = xcrunSimctl(args, limit);
-  // An app that is not running has nothing to close.
-  if (!stoppedAtLimit(result) && /found nothing to terminate/.test(result.stderr)) return;
+  const result = run(args, limit);
+  // An app that is not running has nothing to close, said by a run that ended by itself.
+  if (!result.error && /found nothing to terminate/.test(result.stderr)) return;
   simctlOutput(args, result, limit);
 }
 

@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   appLog,
+  quit,
   runWithin,
   simctlOnce,
   simctlRead,
@@ -29,6 +30,13 @@ const stopped = (status: number | null = null, stdout = ""): SimctlResult => ({
   stdout,
   stderr: "",
   error: Object.assign(new Error("spawnSync xcrun ETIMEDOUT"), { code: "ETIMEDOUT" }),
+});
+/** What spawnSync gives for a run that ended with an error of its own other than our limit. */
+const broken = (code: string, status: number | null, stdout = "", stderr = ""): SimctlResult => ({
+  status,
+  stdout,
+  stderr,
+  error: Object.assign(new Error(`spawnSync xcrun ${code}`), { code }),
 });
 
 /**
@@ -86,6 +94,52 @@ describe("a read our limit stopped", () => {
     const simctl = standIn(stopped(0, "https://exa"), answer("https://example.com/report"));
     expect(pbpaste(simctl)()).toBe("https://example.com/report");
     expect(simctl.runs).toHaveLength(2);
+  });
+});
+
+describe("a run that ended with an error of its own", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("fails the app's log at once when it printed past the buffer, even at exit 0, so a token past the cut is never missed", () => {
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    const simctl = standIn(
+      broken("ENOBUFS", 0, "the app's first lines\n"),
+      answer("the app's lines\n"),
+    );
+    expect(() => appLog(45, simctl.run, simctl.pause)).toThrow(
+      /^simctl spawn booted log show .*: the run failed with ENOBUFS\n$/,
+    );
+    expect(simctl.runs).toHaveLength(1);
+    expect(simctl.pauses).toEqual([]);
+  });
+
+  it.each([
+    ["a broken pipe at exit 0", broken("EPIPE", 0, "https://exa")],
+    ["CoreSimulator's timeout beside it", broken("EPIPE", 1, "", TIMED_OUT)],
+  ])("fails a read at once on %s, with no second attempt", (_, result) => {
+    const simctl = standIn(result, answer("https://example.com/report"));
+    expect(() => simctlRead(["pbpaste", "booted"], simctl.run, simctl.pause)).toThrow(
+      new Error(`simctl pbpaste booted: the run failed with EPIPE\n${result.stderr}`),
+    );
+    expect(simctl.runs).toHaveLength(1);
+    expect(simctl.pauses).toEqual([]);
+  });
+
+  it("fails a change to the device, even at exit 0", () => {
+    const simctl = standIn(broken("EPIPE", 0));
+    expect(() => simctlOnce(["pbcopy", "booted"], simctl.run)).toThrow(
+      new Error("simctl pbcopy booted: the run failed with EPIPE\n"),
+    );
+  });
+
+  it("is never taken by quit for an app with nothing to close", () => {
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    vi.stubEnv("CLAWTRATE_IOS_BUNDLE", "com.example.app");
+    const nothing = "found nothing to terminate\n";
+    expect(() => quit(standIn(failure(nothing)).run)).not.toThrow();
+    expect(() => quit(standIn(broken("ENOBUFS", 1, "", nothing)).run)).toThrow(
+      new Error(`simctl terminate booted com.example.app: the run failed with ENOBUFS\n${nothing}`),
+    );
   });
 });
 
