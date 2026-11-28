@@ -108,6 +108,7 @@ import {
   tapsTaken,
   tapUntilGone,
   textSize,
+  timedAppLog,
   transcriptLinkTap,
   typeInto,
   until,
@@ -372,7 +373,9 @@ afterEach(({ task }) => {
 });
 
 describe("the iOS app", () => {
-  it("F-001 F-009 F-263: on iPhone, the first screen is the welcome with the mark, the tagline and Connect a gateway; an empty address, a gateway nobody answers and one on another protocol each get the desktop's words and a way on, and Retry repeats only the handshake", async () => {
+  it("F-001 F-009 F-263: on iPhone, the first screen is the welcome with the mark, the tagline and Connect a gateway; an empty address, a gateway nobody answers and one on another protocol each get the desktop's words and a way on, and Retry repeats only the handshake", async ({
+    annotate,
+  }) => {
     launch({
       fresh: true,
       devGateway: gateway,
@@ -473,9 +476,12 @@ describe("the iOS app", () => {
       waitFor({ id: "address-field" }, 20_000),
     ]);
     // Nothing the app logged holds the token the echoing gateway sent back.
-    expect(appLog(Math.ceil((Date.now() - started) / 1000) + 30, APP_LOG_TOTAL_MS)).not.toContain(
-      env.token,
+    const log = timedAppLog(
+      Math.ceil((Date.now() - started) / 1000) + 30,
+      APP_LOG_TOTAL_MS,
+      (line) => void annotate(line),
     );
+    expect(log).not.toContain(env.token);
   });
 
   it("F-002 F-003 F-009: on iPhone, a read-only pairing lists the read scope this device signed with the dev tool's approve command to copy, an expired request and a rejected one are no longer pending, and approval opens Home by itself", async () => {
@@ -831,7 +837,9 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and each action as one line in the engine's words", async () => {
+  it("F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and each action as one line in the engine's words", async ({
+    annotate,
+  }) => {
     const DISK_ASK = "The media box says the disk is 94% full. What is eating the space?";
     // The seed wrote this before the check ran, maybe before the device's midnight (#640). So
     // the stamp shows this message's own time, under "Today" or "Yesterday".
@@ -1049,9 +1057,12 @@ describe("the iOS app", () => {
       tap({ id: "back" }),
       waitFor({ id: "home" }, 20_000),
     ]);
-    expect(appLog(Math.ceil((Date.now() - started) / 1000) + 30, APP_LOG_TOTAL_MS)).not.toContain(
-      env.token,
+    const log = timedAppLog(
+      Math.ceil((Date.now() - started) / 1000) + 30,
+      APP_LOG_TOTAL_MS,
+      (line) => void annotate(line),
     );
+    expect(log).not.toContain(env.token);
   });
 
   it("F-020 F-323: on iPhone, a run started on the gateway shows its bot working on Home, its avatar moving, and in its open chat what it writes; disconnected, the chat says so; quit while a run goes on, the app opened again shows it running, then how it ended", async () => {
@@ -1581,7 +1592,9 @@ describe("the iOS app", () => {
     expect(listed.paired.find((d) => d.deviceId === deviceId)?.scopes).toEqual(["operator.read"]);
     expect(listed.pending.filter((r) => r.deviceId === deviceId)).toEqual([]);
   });
-  it("on iPhone, a paired gateway that repeats both of this device's tokens in its bots, tasks and version shows neither on any screen, in any accessible name, in the app's log or in its files", async () => {
+  it("on iPhone, a paired gateway that repeats both of this device's tokens in its bots, tasks and version shows neither on any screen, in any accessible name, in the app's log or in its files", async ({
+    annotate,
+  }) => {
     const since = Date.now();
     const tokens = [env.token, ""];
     const version = "2026.10.6-simulator-echo";
@@ -1676,7 +1689,11 @@ describe("the iOS app", () => {
         waitFor({ id: "task-line", text: `Disk ${lit(REDACTED)}.*` }, 60_000),
       ]);
       expect(await scan()).toEqual([false, false]);
-      const log = appLog(Math.ceil((Date.now() - since) / 1000) + 30, APP_LOG_TOTAL_MS);
+      const log = timedAppLog(
+        Math.ceil((Date.now() - since) / 1000) + 30,
+        APP_LOG_TOTAL_MS,
+        (line) => void annotate(line),
+      );
       expect(tokens.map((token) => log.includes(token))).toEqual([false, false]);
       expect(containerHits(tokens)).toEqual([0, 0]);
     } finally {

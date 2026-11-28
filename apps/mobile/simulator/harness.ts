@@ -1700,6 +1700,42 @@ export function appLog(
  */
 export const APP_LOG_TOTAL_MS = 5 * 60_000;
 
+/**
+ * `appLog` with `timeoutMs` in all, handing `note` a line on how long the read took and how many
+ * attempts it made, whether it gave the log or failed. The token checks add the line to their
+ * result, as the evidence for APP_LOG_TOTAL_MS.
+ */
+export function timedAppLog(
+  sinceSeconds: number,
+  timeoutMs: number,
+  note: (line: string) => void,
+  run: SimctlRunner = xcrunSimctl,
+  pause?: (ms: number) => void,
+  now: () => number = Date.now,
+): string {
+  const begun = now();
+  let attempts = 0;
+  let read = false;
+  try {
+    const log = appLog(
+      sinceSeconds,
+      timeoutMs,
+      (args, limitMs) => {
+        attempts += 1;
+        return run(args, limitMs);
+      },
+      pause,
+      now,
+    );
+    read = true;
+    return log;
+  } finally {
+    const took = `${((now() - begun) / 1000).toFixed(1)} s of its ${timeoutMs / 1000} s`;
+    const tries = `${attempts} ${attempts === 1 ? "attempt" : "attempts"}`;
+    note(`The app's log ${read ? "was read in" : "failed after"} ${took}, in ${tries}.`);
+  }
+}
+
 /** One of the device's built-in displays, as CoreDevice reports it, in points. */
 export type Display = {
   id: number;

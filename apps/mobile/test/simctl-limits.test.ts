@@ -11,6 +11,7 @@ import {
   runWithin,
   simctlOnce,
   simctlRead,
+  timedAppLog,
   type SimctlResult,
 } from "../simulator/harness.ts";
 
@@ -274,6 +275,43 @@ describe("a read with a time limit in all (#1048)", () => {
       /^simctl spawn booted log show .*: ran out of its 60000 ms$/,
     );
     expect(simctl.limits).toEqual([60_000, 39_000, 18_000]);
+  });
+
+  it("notes how long a timed read of the app's log took and how many attempts it made", () => {
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    const simctl = clocked(20_000, [
+      failure(TIMED_OUT),
+      failure(TIMED_OUT),
+      answer("the app's lines\n"),
+    ]);
+    const notes: string[] = [];
+    const log = timedAppLog(
+      45,
+      APP_LOG_TOTAL_MS,
+      (line) => notes.push(line),
+      simctl.run,
+      simctl.pause,
+      simctl.now,
+    );
+    expect(log).toBe("the app's lines\n");
+    expect(notes).toEqual(["The app's log was read in 62.0 s of its 300 s, in 3 attempts."]);
+  });
+
+  it("notes a timed read of the app's log that failed, too", () => {
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    const simctl = clocked(Infinity, [stopped()]);
+    const notes: string[] = [];
+    expect(() =>
+      timedAppLog(
+        45,
+        APP_LOG_TOTAL_MS,
+        (line) => notes.push(line),
+        simctl.run,
+        simctl.pause,
+        simctl.now,
+      ),
+    ).toThrow(/: ran out of its 300000 ms$/);
+    expect(notes).toEqual(["The app's log failed after 300.0 s of its 300 s, in 1 attempt."]);
   });
 
   it("gives the token checks' log read as long in all as one attempt, so one that hangs is not asked again", () => {
