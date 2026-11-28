@@ -1,0 +1,215 @@
+// The install attempt's lock (docs/design/setup.md §10). Every command an
+// install starts is watched by a keeper: a small shell loop, detached, that
+// holds a shared lock on one file for as long as any process of the command's
+// process group is left. The lock belongs to the open file, so the system
+// drops it when its last holder ends, whether the app quit, was force-quit or
+// the computer lost power. A later app process tries the lock: if it gets it,
+// nothing an attempt started is alive. Nothing is remembered by process number
+// and nothing is signalled. The command itself never gets the descriptor, so
+// a gateway the service manager starts never holds it.
+//
+// macOS takes the lock with open(2)'s O_SHLOCK and O_EXLOCK (<sys/fcntl.h>),
+// which Node passes through though it doesn't name them; Linux uses util-linux
+// flock(1), since its open(2) has no lock flags and Node has no flock.
+
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { closeSync, constants, existsSync, openSync, realpathSync, statfsSync } from "node:fs";
+import { dirname, sep } from "node:path";
+
+const O_SHLOCK = 0x10;
+const O_EXLOCK = 0x20;
+const FLOCK = "/usr/bin/flock";
+/** The keeper: holds what it was given while the group `$1` has a member, and sends nothing. */
+const KEEP = 'while kill -0 -- "-$1" 2>/dev/null; do sleep 0.1; done';
+const LOOKUP_MS = 5_000;
+
+/** `free`: nothing holds it. `held`: a keeper (a program of an attempt) or a clean-up does. `unknown`: it couldn't be tried. */
+export type LockState = "free" | "held" | "unknown";
+
+/** The open flags for a lock: `make` creates the file, which only a command's keeper does. */
+const flags = (lock: number, make = false) =>
+  constants.O_RDWR |
+  (make ? constants.O_CREAT : 0) |
+  constants.O_NONBLOCK |
+  constants.O_NOFOLLOW |
+  lock;
+
+const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
+
+const busy = (error: unknown) => {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === "EAGAIN" || code === "EWOULDBLOCK";
+};
+
+/**
+ * Tries the lock without keeping it or making its file: free, held, or not known. No file is
+ * free: only a command's keeper makes it.
+ */
+export function testLock(file: string, platform: NodeJS.Platform): Promise<LockState> {
+  if (platform === "darwin") {
+    try {
+      closeSync(openSync(file, flags(O_EXLOCK)));
+      return Promise.resolve("free");
+    } catch (error) {
+      if (missing(error)) return Promise.resolve("free");
+      return Promise.resolve(busy(error) ? "held" : "unknown");
+    }
+  }
+  if (platform !== "linux") return Promise.resolve("unknown");
+  if (!existsSync(file)) return Promise.resolve("free");
+  return new Promise((done) =>
+    execFile(
+      FLOCK,
+      ["-n", "-x", file, "/bin/true"],
+      { env: { PATH: "/usr/bin:/bin" }, timeout: LOOKUP_MS },
+      (error) => {
+        if (!error) return done("free");
+        done(error.code === 1 && !error.killed ? "held" : "unknown");
+      },
+    ),
+  );
+}
+
+/** The lock taken whole, for a clean-up's moves; released once they are done. */
+export type HeldLock = { release: () => Promise<void> };
+
+const NOTHING_HELD: HeldLock = { release: async () => {} };
+
+/**
+ * Takes the lock whole without waiting: the lock, or why not. With no file, no keeper ever
+ * held it here and nothing is made: there is nothing to hold.
+ */
+export function takeLock(file: string, platform: NodeJS.Platform): Promise<HeldLock | LockState> {
+  if (platform === "darwin") {
+    try {
+      const fd = openSync(file, flags(O_EXLOCK));
+      return Promise.resolve({ release: async () => closeSync(fd) });
+    } catch (error) {
+      if (missing(error)) return Promise.resolve(NOTHING_HELD);
+      return Promise.resolve(busy(error) ? "held" : "unknown");
+    }
+  }
+  if (platform !== "linux") return Promise.resolve("unknown");
+  if (!existsSync(file)) return Promise.resolve(NOTHING_HELD);
+  return new Promise((done) => {
+    let holder: ChildProcess;
+    try {
+      // Says it has the lock, then keeps it until its input ends.
+      holder = spawn(FLOCK, ["-n", "-x", file, "/bin/sh", "-c", "echo held; exec cat >/dev/null"], {
+        env: { PATH: "/usr/bin:/bin" },
+        stdio: ["pipe", "pipe", "ignore"],
+      });
+    } catch {
+      done("unknown");
+      return;
+    }
+    const gone = new Promise<void>((exit) => holder.once("close", () => exit()));
+    holder.once("error", () => done("unknown"));
+    holder.stdout!.once("data", () =>
+      done({
+        release: async () => {
+          holder.stdin!.end();
+          await gone;
+        },
+      }),
+    );
+    holder.once("exit", (code) => done(code === 1 ? "held" : "unknown"));
+  });
+}
+
+/**
+ * Before a command starts (macOS): the shared lock, kept by the app until the keeper has it.
+ * `held` when a clean-up has the lock whole: the command doesn't start. Null on Linux, where
+ * the keeper takes it itself.
+ */
+export function openShared(file: string, platform: NodeJS.Platform): number | LockState | null {
+  if (platform !== "darwin") return null;
+  try {
+    return openSync(file, flags(O_SHLOCK, true), 0o600);
+  } catch (error) {
+    return busy(error) ? "held" : "unknown";
+  }
+}
+
+/** Starts the keeper of the group `pgid`, given the shared lock `fd` on macOS. */
+export function startKeeper(
+  file: string,
+  pgid: number,
+  fd: number | null,
+  platform: NodeJS.Platform,
+): ChildProcess {
+  const options = { env: { PATH: "/usr/bin:/bin" }, detached: true } as const;
+  const keeper =
+    fd !== null
+      ? spawn("/bin/sh", ["-c", KEEP, "clawtrate-keeper", String(pgid)], {
+          ...options,
+          stdio: ["ignore", "ignore", "ignore", fd],
+        })
+      : spawn(FLOCK, ["-s", file, "/bin/sh", "-c", KEEP, "clawtrate-keeper", String(pgid)], {
+          ...options,
+          stdio: "ignore",
+        });
+  keeper.unref();
+  return keeper;
+}
+
+/** Linux file systems whose locks aren't this computer's alone (statfs f_type). */
+const NOT_LOCAL = new Set([
+  0x6969, // NFS
+  0x517b, // SMB
+  0xfe534d42, // SMB2
+  0xff534d42, // CIFS
+  0x65735546, // FUSE
+  0x5346414f, // AFS
+  0x00c36400, // Ceph
+  0x01021997, // 9P
+]);
+
+/**
+ * Whether the folder `path` is on a file system of this computer's own, where the lock is
+ * what it says. macOS: the mount that holds it is marked `local`. A share or a file system
+ * that can't be told is not.
+ */
+export async function onLocalDisk(path: string, platform: NodeJS.Platform): Promise<boolean> {
+  let real: string;
+  try {
+    real = realpathSync(path);
+  } catch {
+    try {
+      real = realpathSync(dirname(path));
+    } catch {
+      return false;
+    }
+  }
+  if (platform === "linux") {
+    try {
+      return !NOT_LOCAL.has(statfsSync(real).type);
+    } catch {
+      return false;
+    }
+  }
+  if (platform !== "darwin") return false;
+  const table = await new Promise<string | null>((done) =>
+    execFile(
+      "/sbin/mount",
+      [],
+      { env: { PATH: "/usr/bin:/bin" }, timeout: LOOKUP_MS, maxBuffer: 256 * 1024 },
+      (error, stdout) => done(error ? null : stdout),
+    ),
+  );
+  return table !== null && mountIsLocal(table, real);
+}
+
+/** From `mount`'s table: whether the mount whose point is the longest prefix of `real` is `local`. */
+export function mountIsLocal(table: string, real: string): boolean {
+  let best: { point: string; local: boolean } | null = null;
+  for (const line of table.split("\n")) {
+    const match = / on (.+) \(([^()]*)\)$/.exec(line);
+    if (!match) continue;
+    const [, point, options] = match as unknown as [string, string, string];
+    const inside = point === "/" || real === point || real.startsWith(point + sep);
+    if (!inside || (best && best.point.length >= point.length)) continue;
+    best = { point, local: options.split(", ").includes("local") };
+  }
+  return best?.local === true;
+}

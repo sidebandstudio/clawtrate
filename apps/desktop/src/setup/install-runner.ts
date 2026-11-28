@@ -9,7 +9,9 @@
 // quits. A gateway a service manager starts is that manager's, never in it.
 
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
+import { closeSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { openShared, startKeeper } from "./attempt-lock.ts";
 
 export type InstallRequest = {
   program: string;
@@ -47,6 +49,8 @@ const KILL_WAIT_MS = 5_000;
 /** How long a finished program's group gets to end on its own before it is ended. */
 const DRAIN_MS = 1_000;
 const POLL_MS = 50;
+/** How long a result waits, after its group has ended, for its keeper to let go of the lock. */
+const KEEPER_EXIT_MS = 1_000;
 const SAFE_ENV_VALUE = /^[A-Za-z0-9._:/@+=, -]*$/;
 
 /** Whether a value is one the install's runner passes: a path or word with no quoting or shell syntax. */
@@ -117,6 +121,7 @@ export class InstallRunner {
   private readonly unended = new Set<number>();
   private readonly spawnImpl: typeof nodeSpawn;
   private readonly timing: GroupTiming;
+  private readonly platform: NodeJS.Platform;
   private closed = false;
 
   constructor(
@@ -126,9 +131,12 @@ export class InstallRunner {
       alive?: (pgid: number) => boolean;
       graceMs?: number;
       killWaitMs?: number;
+      /** For the host's tests: the system whose lock the keepers take. */
+      platform?: NodeJS.Platform;
     } = {},
   ) {
     this.spawnImpl = options.spawn ?? nodeSpawn;
+    this.platform = options.platform ?? process.platform;
     this.timing = {
       alive: options.alive ?? groupAlive,
       graceMs: options.graceMs ?? STOP_GRACE_MS,
@@ -137,7 +145,17 @@ export class InstallRunner {
   }
 
   /** Runs one request that `check` has accepted; `check` throws for any other. */
-  run(request: InstallRequest, check: (request: InstallRequest) => void): Promise<InstallResult> {
+  /**
+   * Runs one request that `check` has accepted; `check` throws for any other. With `lock`, the
+   * attempt's lock file: a keeper holds it shared while the command's group has a member, so a
+   * later app process can tell that a program of the attempt is alive (`attempt-lock.ts`). A
+   * command whose lock a clean-up holds whole isn't started.
+   */
+  run(
+    request: InstallRequest,
+    check: (request: InstallRequest) => void,
+    lock?: string,
+  ): Promise<InstallResult> {
     checkShape(request);
     check(request);
     const notStarted: InstallResult = {
@@ -151,6 +169,20 @@ export class InstallRunner {
     };
     // Once the app quits, nothing more starts.
     if (this.closed) return Promise.resolve(notStarted);
+    const shared = lock ? openShared(lock, this.platform) : null;
+    if (shared === "held" || shared === "unknown" || shared === "free")
+      return Promise.resolve(notStarted);
+    let closed = false;
+    /** The app's own copy of the shared lock, given up once the keeper has it, or at the end. */
+    const giveUp = () => {
+      if (closed || typeof shared !== "number") return;
+      closed = true;
+      try {
+        closeSync(shared);
+      } catch {
+        // already closed
+      }
+    };
     return new Promise((resolve) => {
       let child: ChildProcess;
       try {
@@ -163,14 +195,37 @@ export class InstallRunner {
           stdio: ["ignore", "pipe", "pipe"],
         });
       } catch {
+        giveUp();
         resolve(notStarted);
         return;
       }
       const pgid = child.pid;
       if (pgid === undefined) {
+        giveUp();
         child.once("error", () => resolve(notStarted));
         return;
       }
+      let keeper: ChildProcess | null = null;
+      if (lock) {
+        try {
+          keeper = startKeeper(
+            lock,
+            pgid,
+            typeof shared === "number" ? shared : null,
+            this.platform,
+          );
+          giveUp();
+        } catch {
+          // No keeper: the app keeps its own copy until the group has ended.
+        }
+      }
+      const holder = keeper;
+      const keeperGone = holder
+        ? new Promise<void>((done) => {
+            holder.once("exit", () => done());
+            holder.once("error", () => done());
+          })
+        : Promise.resolve();
       let ended: Promise<boolean> | null = null;
       /** Ends the whole group once, and remembers the wait. */
       const end = () => (ended ??= endGroup(pgid, this.timing));
@@ -183,7 +238,13 @@ export class InstallRunner {
         // What it started gets a moment to end with it, then is ended: nothing outlives the step.
         const until = Date.now() + DRAIN_MS;
         while (this.timing.alive(pgid) && Date.now() < until) await pause(POLL_MS);
-        return end();
+        const gone = await end();
+        // The group has ended: its keeper lets go of the lock within a moment.
+        if (gone) {
+          await Promise.race([keeperGone, pause(KEEPER_EXIT_MS)]);
+          giveUp();
+        }
+        return gone;
       })();
       this.groups.set(pgid, drained);
       void drained.then((gone) => {
