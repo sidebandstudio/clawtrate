@@ -37,7 +37,7 @@ const LOOKUP_MS = 5_000;
 /** `free`: nothing holds it. `held`: a keeper (a program of an attempt) or a clean-up does. `unknown`: it couldn't be tried. */
 export type LockState = "free" | "held" | "unknown";
 
-/** The open flags for a lock: `make` creates the file, which only a command's keeper does. */
+/** The open flags for a lock: `make` creates the file (a keeper's, or a clean-up's whole lock). */
 const flags = (lock: number, make = false) =>
   constants.O_RDWR |
   (make ? constants.O_CREAT : 0) |
@@ -54,7 +54,7 @@ const busy = (error: unknown) => {
 
 /**
  * Tries the lock without keeping it or making its file: free, held, or not known. No file is
- * free: only a command's keeper makes it.
+ * free: no keeper or clean-up ever held it here. On Linux, without `flock` nothing is known.
  */
 export function testLock(file: string, platform: NodeJS.Platform): Promise<LockState> {
   if (platform === "darwin") {
@@ -66,7 +66,7 @@ export function testLock(file: string, platform: NodeJS.Platform): Promise<LockS
       return Promise.resolve(busy(error) ? "held" : "unknown");
     }
   }
-  if (platform !== "linux") return Promise.resolve("unknown");
+  if (platform !== "linux" || !existsSync(FLOCK)) return Promise.resolve("unknown");
   if (!existsSync(file)) return Promise.resolve("free");
   return new Promise((done) =>
     execFile(
@@ -84,24 +84,21 @@ export function testLock(file: string, platform: NodeJS.Platform): Promise<LockS
 /** The lock taken whole, for a clean-up's moves; released once they are done. */
 export type HeldLock = { release: () => Promise<void> };
 
-const NOTHING_HELD: HeldLock = { release: async () => {} };
-
 /**
- * Takes the lock whole without waiting: the lock, or why not. With no file, no keeper ever
- * held it here and nothing is made: there is nothing to hold.
+ * Takes the lock whole without waiting: the lock, or why not. A missing file is made and
+ * locked in the same step (macOS: one `open(2)` with `O_CREAT` and `O_EXLOCK`; Linux: `flock`
+ * makes and locks it), so a command can't take it shared while a clean-up moves.
  */
 export function takeLock(file: string, platform: NodeJS.Platform): Promise<HeldLock | LockState> {
   if (platform === "darwin") {
     try {
-      const fd = openSync(file, flags(O_EXLOCK));
+      const fd = openSync(file, flags(O_EXLOCK, true), 0o600);
       return Promise.resolve({ release: async () => closeSync(fd) });
     } catch (error) {
-      if (missing(error)) return Promise.resolve(NOTHING_HELD);
       return Promise.resolve(busy(error) ? "held" : "unknown");
     }
   }
-  if (platform !== "linux") return Promise.resolve("unknown");
-  if (!existsSync(file)) return Promise.resolve(NOTHING_HELD);
+  if (platform !== "linux" || !existsSync(FLOCK)) return Promise.resolve("unknown");
   return new Promise((done) => {
     let holder: ChildProcess;
     try {

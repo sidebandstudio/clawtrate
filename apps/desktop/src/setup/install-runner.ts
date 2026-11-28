@@ -118,10 +118,11 @@ export class InstallRunner {
   /** Each group's one end: asked once, by its step or by the quit, and waited for by both. */
   private readonly ends = new Map<number, () => Promise<boolean>>();
   /** Groups whose end couldn't be confirmed, kept until a signal 0 finds none of them left. */
-  private readonly unended = new Set<number>();
+  private readonly unended = new Map<number, () => void>();
   private readonly spawnImpl: typeof nodeSpawn;
   private readonly timing: GroupTiming;
   private readonly platform: NodeJS.Platform;
+  private readonly keeperImpl: typeof startKeeper;
   private closed = false;
 
   constructor(
@@ -133,9 +134,12 @@ export class InstallRunner {
       killWaitMs?: number;
       /** For the host's tests: the system whose lock the keepers take. */
       platform?: NodeJS.Platform;
+      /** For the host's tests: how a keeper is started (`startKeeper`). */
+      startKeeper?: typeof startKeeper;
     } = {},
   ) {
     this.spawnImpl = options.spawn ?? nodeSpawn;
+    this.keeperImpl = options.startKeeper ?? startKeeper;
     this.platform = options.platform ?? process.platform;
     this.timing = {
       alive: options.alive ?? groupAlive,
@@ -210,13 +214,15 @@ export class InstallRunner {
       // On macOS a keeper only with the lock the app opened for it; Linux's takes its own.
       if (lock && (typeof shared === "number" || this.platform !== "darwin")) {
         try {
-          keeper = startKeeper(
+          keeper = this.keeperImpl(
             lock,
             pgid,
             typeof shared === "number" ? shared : null,
             this.platform,
           );
-          giveUp();
+          // The app's copy goes only once the keeper has really started; a start that fails,
+          // now or later, leaves the app holding it until the group has ended.
+          keeper.once("spawn", giveUp);
         } catch {
           // No keeper: the app keeps its own copy until the group has ended.
         }
@@ -252,7 +258,9 @@ export class InstallRunner {
       void drained.then((gone) => {
         this.groups.delete(pgid);
         this.ends.delete(pgid);
-        if (!gone) this.unended.add(pgid);
+        // A group that outlived its step keeps the app's copy of the lock, if it still has
+        // one, until a later check finds the group gone.
+        if (!gone) this.unended.set(pgid, giveUp);
       });
       const kept: string[] = [];
       let size = 0;
@@ -370,7 +378,11 @@ export class InstallRunner {
    */
   stillRunning(): boolean {
     const { alive } = this.timing;
-    for (const pgid of this.unended) if (!alive(pgid)) this.unended.delete(pgid);
+    for (const [pgid, release] of this.unended)
+      if (!alive(pgid)) {
+        this.unended.delete(pgid);
+        release();
+      }
     return this.unended.size > 0 || [...this.groups.keys()].some((pgid) => alive(pgid));
   }
 

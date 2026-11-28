@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { closeSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -14,7 +15,9 @@ import { InstallRunner } from "../src/setup/install-runner.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 
 const platform = process.platform;
-const lockable = platform === "darwin" || platform === "linux";
+const FLOCK = "/usr/bin/flock";
+/** Where a lock can be taken: macOS, or Linux with util-linux `flock`, which the lock needs there. */
+const lockable = platform === "darwin" || (platform === "linux" && existsSync(FLOCK));
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 async function until(state: string, file: string, ms = 5_000) {
@@ -64,13 +67,22 @@ describe.skipIf(!lockable)("the attempt's lock (#1043)", () => {
     const result = await runner.run(
       {
         program: "/bin/sh",
-        args: ["-c", "echo started; /bin/sleep 1"],
+        args: ["-c", "echo started; /bin/sleep 2"],
         env: { PATH: "/usr/bin:/bin" },
         cwd: dir,
         timeoutMs: 10_000,
         maxBytes: 1024,
         onLine: () => {
-          void testLock(file, platform).then((state) => states.push(state));
+          // macOS: held from before the command starts. Linux: once its keeper's flock has it,
+          // a moment later, while the command still runs.
+          void (async () => {
+            for (let waited = 0; waited < 1_500; waited += 25) {
+              const state = await testLock(file, platform);
+              if (state === "held" || platform === "darwin") return states.push(state);
+              await pause(25);
+            }
+            states.push("free");
+          })();
         },
       },
       () => {},
@@ -82,6 +94,68 @@ describe.skipIf(!lockable)("the attempt's lock (#1043)", () => {
     // Without the wait for its keeper, the lock can still be held here.
     expect(await testLock(file, platform)).toBe("free");
   }, 20_000);
+
+  /** A keeper whose start fails late: a child that only ever says `error`, as on EAGAIN. */
+  const failsLate = (() => {
+    const child = new EventEmitter();
+    setTimeout(
+      () => child.emit("error", Object.assign(new Error("spawn"), { code: "EAGAIN" })),
+      10,
+    );
+    return child as unknown as ChildProcess;
+  }) as unknown as typeof startKeeper;
+  const sleeper = (dir: string, seconds: string) => ({
+    program: "/bin/sleep",
+    args: [seconds],
+    env: { PATH: "/usr/bin:/bin" },
+    cwd: dir,
+    timeoutMs: 10_000,
+    maxBytes: 1024,
+  });
+
+  it.skipIf(platform !== "darwin")(
+    "F-502: when the keeper's start fails late, the app keeps the lock while the command runs, and lets go once its group has ended",
+    async () => {
+      const dir = tempDir("attempt-lock-");
+      const file = join(dir, "attempt.lock");
+      const step = new InstallRunner({ startKeeper: failsLate }).run(
+        sleeper(dir, "1"),
+        () => {},
+        file,
+      );
+      await pause(300);
+      // Without the fix: the app's copy was closed when the start returned, and nothing holds.
+      expect(await testLock(file, platform)).toBe("held");
+      expect(await step).toMatchObject({ exitCode: 0, lingering: false });
+      expect(await testLock(file, platform)).toBe("free");
+    },
+    20_000,
+  );
+
+  it.skipIf(platform !== "darwin")(
+    "F-502: with no keeper, a group that outlives its step keeps the app's lock until a later check finds it gone",
+    async () => {
+      const dir = tempDir("attempt-lock-");
+      const file = join(dir, "attempt.lock");
+      // The group, as far as the runner can tell, is still there after its step.
+      let there = true;
+      const runner = new InstallRunner({
+        startKeeper: failsLate,
+        alive: () => there,
+        graceMs: 50,
+        killWaitMs: 50,
+      });
+      expect(await runner.run(sleeper(dir, "0.1"), () => {}, file)).toMatchObject({
+        lingering: true,
+      });
+      expect(await testLock(file, platform)).toBe("held");
+      there = false;
+      expect(runner.stillRunning()).toBe(false);
+      // Without the fix: the app's copy stays open until it quits.
+      expect(await testLock(file, platform)).toBe("free");
+    },
+    20_000,
+  );
 
   it("F-502: a command whose lock can't be opened at all starts unwatched rather than not at all", async () => {
     const dir = tempDir("attempt-lock-");
@@ -142,7 +216,10 @@ describe.skipIf(!lockable)("the attempt's lock (#1043)", () => {
     }
     expect(await testLock(file, platform)).toBe("free");
   }, 20_000);
+});
 
+// The keeper's loop and the mount table need no lock: they run everywhere.
+describe("the attempt's lock, without a lock (#1043)", () => {
   const shells = ["/bin/sh", "/bin/dash", "/bin/bash"].filter((shell) => existsSync(shell));
   for (const shell of shells)
     it(`F-502: the keeper's loop, run by ${shell}, watches the group until it has ended, and holds when it can't ask or may not`, async () => {
@@ -196,4 +273,14 @@ describe.skipIf(!lockable)("the attempt's lock (#1043)", () => {
     expect(mountIsLocal(table, "/Volumes/shared")).toBe(true);
     expect(mountIsLocal("", "/anything")).toBe(false);
   });
+
+  it.skipIf(existsSync(FLOCK))(
+    "F-502: on Linux without flock, nothing about the lock is known, even with no lock file (skipped where flock is installed)",
+    async () => {
+      const dir = tempDir("attempt-lock-");
+      // Without the check: no lock file reads as free, and a look misses that nothing can be told.
+      expect(await testLock(join(dir, "attempt.lock"), "linux")).toBe("unknown");
+      expect(await takeLock(join(dir, "attempt.lock"), "linux")).toBe("unknown");
+    },
+  );
 });
