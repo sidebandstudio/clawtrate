@@ -96,6 +96,18 @@ describe("a read our limit stopped", () => {
     expect(pbpaste(simctl)()).toBe("https://example.com/report");
     expect(simctl.runs).toHaveLength(2);
   });
+
+  it("fails on its last attempt when simctl exited 0 there too, rather than return part of an answer", () => {
+    const simctl = standIn(
+      stopped(0, "https://e"),
+      stopped(0, "https://ex"),
+      stopped(0, "https://exa"),
+    );
+    expect(pbpaste(simctl)).toThrow(
+      new Error("simctl pbpaste booted: stopped after 60 s with no answer\n"),
+    );
+    expect(simctl.runs).toHaveLength(3);
+  });
 });
 
 describe("a run that ended with an error of its own", () => {
