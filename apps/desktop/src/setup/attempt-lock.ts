@@ -13,7 +13,17 @@
 // flock(1), since its open(2) has no lock flags and Node has no flock.
 
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { closeSync, constants, existsSync, openSync, realpathSync, statfsSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  realpathSync,
+  statfsSync,
+  unlinkSync,
+} from "node:fs";
 import { dirname, sep } from "node:path";
 
 const O_SHLOCK = 0x10;
@@ -47,6 +57,33 @@ const flags = (lock: number, make = false) =>
 
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 
+/**
+ * Whether the open file `fd` is still the one the path `file` names. A clean-up that holds the
+ * lock whole removes the file once nothing of the attempt is left; a lock on a file removed
+ * since it was opened holds nothing anyone else can see, so every taker checks this after it
+ * has the lock and starts over when it doesn't hold.
+ */
+export function heldAtPath(fd: number, file: string): boolean {
+  try {
+    const open = fstatSync(fd);
+    const named = lstatSync(file);
+    return open.dev === named.dev && open.ino === named.ino;
+  } catch {
+    return false;
+  }
+}
+
+/** The lock taken on the file the path names, starting over if it was removed meanwhile. */
+function openLocked(file: string, lock: number, make: boolean): number {
+  for (let tries = 1; ; tries += 1) {
+    const fd = openSync(file, flags(lock, make), 0o600);
+    if (heldAtPath(fd, file)) return fd;
+    closeSync(fd);
+    if (!make && !existsSync(file)) throw Object.assign(new Error("gone"), { code: "ENOENT" });
+    if (tries === 3) throw Object.assign(new Error("the lock file kept changing"), { code: "EIO" });
+  }
+}
+
 const busy = (error: unknown) => {
   const code = (error as NodeJS.ErrnoException).code;
   return code === "EAGAIN" || code === "EWOULDBLOCK";
@@ -59,7 +96,7 @@ const busy = (error: unknown) => {
 export function testLock(file: string, platform: NodeJS.Platform): Promise<LockState> {
   if (platform === "darwin") {
     try {
-      closeSync(openSync(file, flags(O_EXLOCK)));
+      closeSync(openLocked(file, O_EXLOCK, false));
       return Promise.resolve("free");
     } catch (error) {
       if (missing(error)) return Promise.resolve("free");
@@ -81,8 +118,11 @@ export function testLock(file: string, platform: NodeJS.Platform): Promise<LockS
   );
 }
 
-/** The lock taken whole, for a clean-up's moves; released once they are done. */
-export type HeldLock = { release: () => Promise<void> };
+/**
+ * The lock taken whole, for a clean-up's moves; released once they are done. `remove` takes the
+ * lock file away while it is held, once nothing of the attempt it guarded is left.
+ */
+export type HeldLock = { release: () => Promise<void>; remove?: () => void };
 
 /**
  * Takes the lock whole without waiting: the lock, or why not. A missing file is made and
@@ -92,21 +132,59 @@ export type HeldLock = { release: () => Promise<void> };
 export function takeLock(file: string, platform: NodeJS.Platform): Promise<HeldLock | LockState> {
   if (platform === "darwin") {
     try {
-      const fd = openSync(file, flags(O_EXLOCK, true), 0o600);
-      return Promise.resolve({ release: async () => closeSync(fd) });
+      const fd = openLocked(file, O_EXLOCK, true);
+      return Promise.resolve({
+        release: async () => closeSync(fd),
+        remove: () => {
+          if (heldAtPath(fd, file)) unlinkSync(file);
+        },
+      });
     } catch (error) {
       return Promise.resolve(busy(error) ? "held" : "unknown");
     }
   }
   if (platform !== "linux" || !existsSync(FLOCK)) return Promise.resolve("unknown");
+  return flockHolder(file, "-x");
+}
+
+/**
+ * Linux: the shared lock held, from before a command starts, by a small `flock` of the app's
+ * until `release`; `held` when a clean-up has it whole, and the command doesn't start.
+ */
+export function holdShared(file: string, platform: NodeJS.Platform): Promise<HeldLock | LockState> {
+  if (platform !== "linux" || !existsSync(FLOCK)) return Promise.resolve("unknown");
+  return flockHolder(file, "-s");
+}
+
+/**
+ * A `flock` that takes the lock without waiting, checks that the file it locked (its
+ * descriptor 3) is still the one the path names, says so, and keeps it until its input ends.
+ * Status 75: the file was removed meanwhile, and it starts over.
+ */
+const FLOCK_HOLD =
+  '[ "$(stat -c %d:%i "$1" 2>/dev/null)" = "$(stat -L -c %d:%i /proc/self/fd/3 2>/dev/null)" ] ' +
+  "|| exit 75; echo held; exec cat >/dev/null";
+
+async function flockHolder(file: string, mode: "-s" | "-x"): Promise<HeldLock | LockState> {
+  for (let tries = 1; ; tries += 1) {
+    const got = await flockOnce(file, mode);
+    if (got !== "moved") return got;
+    if (tries === 3) return "unknown";
+  }
+}
+
+function flockOnce(file: string, mode: "-s" | "-x"): Promise<HeldLock | LockState | "moved"> {
   return new Promise((done) => {
     let holder: ChildProcess;
     try {
-      // Says it has the lock, then keeps it until its input ends.
-      holder = spawn(FLOCK, ["-n", "-x", file, "/bin/sh", "-c", "echo held; exec cat >/dev/null"], {
-        env: { PATH: "/usr/bin:/bin" },
-        stdio: ["pipe", "pipe", "ignore"],
-      });
+      holder = spawn(
+        FLOCK,
+        ["-n", mode, file, "/bin/sh", "-c", FLOCK_HOLD, "clawtrate-lock", file],
+        {
+          env: { PATH: "/usr/bin:/bin" },
+          stdio: ["pipe", "pipe", "ignore"],
+        },
+      );
     } catch {
       done("unknown");
       return;
@@ -119,9 +197,11 @@ export function takeLock(file: string, platform: NodeJS.Platform): Promise<HeldL
           holder.stdin!.end();
           await gone;
         },
+        // The holder has it on the file the path names, and holds it whole: nothing else can.
+        remove: () => unlinkSync(file),
       }),
     );
-    holder.once("exit", (code) => done(code === 1 ? "held" : "unknown"));
+    holder.once("exit", (code) => done(code === 1 ? "held" : code === 75 ? "moved" : "unknown"));
   });
 }
 
@@ -133,7 +213,7 @@ export function takeLock(file: string, platform: NodeJS.Platform): Promise<HeldL
 export function openShared(file: string, platform: NodeJS.Platform): number | LockState | null {
   if (platform !== "darwin") return null;
   try {
-    return openSync(file, flags(O_SHLOCK, true), 0o600);
+    return openLocked(file, O_SHLOCK, true);
   } catch (error) {
     return busy(error) ? "held" : "unknown";
   }

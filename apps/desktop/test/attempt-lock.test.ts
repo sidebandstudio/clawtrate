@@ -1,9 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { closeSync, existsSync } from "node:fs";
+import { closeSync, existsSync, openSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  heldAtPath,
   KEEPER_LOOP,
   mountIsLocal,
   openShared,
@@ -193,7 +194,8 @@ describe.skipIf(!lockable)("the attempt's lock (#1043)", () => {
     try {
       expect(await testLock(file, platform)).toBe("held");
       expect(await takeLock(file, platform)).toBe("held");
-      if (platform === "darwin") {
+      // On both systems: on Linux the app's own flock takes it shared before the command starts.
+      {
         const runner = new InstallRunner();
         const marker = join(dir, "ran");
         const result = await runner.run(
@@ -261,6 +263,24 @@ describe("the attempt's lock, without a lock (#1043)", () => {
       denied.kill("SIGKILL");
       await stopped;
     }, 20_000);
+
+  it("F-502: a lock is the path's only while the path still names the file it was taken on", () => {
+    const dir = tempDir("attempt-lock-");
+    const file = join(dir, "attempt.lock");
+    writeFileSync(file, "", { mode: 0o600 });
+    const fd = openSync(file, "r");
+    try {
+      expect(heldAtPath(fd, file)).toBe(true);
+      // Removed by a clean-up and made again: the open file is no longer the path's.
+      unlinkSync(file);
+      expect(heldAtPath(fd, file)).toBe(false);
+      writeFileSync(file, "", { mode: 0o600 });
+      // Without the check, a taker would hold a lock nobody else can see.
+      expect(heldAtPath(fd, file)).toBe(false);
+    } finally {
+      closeSync(fd);
+    }
+  });
 
   it("F-502: a lock on a mount that isn't local isn't trusted, by the mount that holds the folder", () => {
     const table = [

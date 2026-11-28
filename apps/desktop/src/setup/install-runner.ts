@@ -11,7 +11,7 @@
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { closeSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { openShared, startKeeper } from "./attempt-lock.ts";
+import { holdShared, openShared, startKeeper, type HeldLock } from "./attempt-lock.ts";
 
 export type InstallRequest = {
   program: string;
@@ -173,20 +173,47 @@ export class InstallRunner {
     };
     // Once the app quits, nothing more starts.
     if (this.closed) return Promise.resolve(notStarted);
-    const shared = lock ? openShared(lock, this.platform) : null;
     // A clean-up holds the lock whole: nothing starts beside it. One that can't be opened at all
     // starts unwatched rather than not at all; the look holds where the lock can't be trusted.
+    // Linux: a flock of the app's holds it shared from before the command starts.
+    if (lock && this.platform === "linux")
+      return holdShared(lock, this.platform).then((pre) =>
+        pre === "held" || this.closed
+          ? (typeof pre === "object" && void pre.release(), notStarted)
+          : this.start(request, lock, null, typeof pre === "object" ? pre : null, notStarted),
+      );
+    const shared = lock ? openShared(lock, this.platform) : null;
     if (shared === "held") return Promise.resolve(notStarted);
+    return this.start(request, lock, typeof shared === "number" ? shared : null, null, notStarted);
+  }
+
+  /**
+   * Starts a command already checked, holding the attempt's lock shared from before it starts:
+   * `shared` is the app's descriptor (macOS), `pre` its flock (Linux). The descriptor goes once
+   * the keeper has started; the flock, and a descriptor no keeper took, once the group has ended.
+   */
+  private start(
+    request: InstallRequest,
+    lock: string | undefined,
+    shared: number | null,
+    pre: HeldLock | null,
+    notStarted: InstallResult,
+  ): Promise<InstallResult> {
     let closed = false;
-    /** The app's own copy of the shared lock, given up once the keeper has it, or at the end. */
-    const giveUp = () => {
-      if (closed || typeof shared !== "number") return;
+    /** The app's own descriptor, given up once the keeper has it, or at the end. */
+    const handOver = () => {
+      if (closed || shared === null) return;
       closed = true;
       try {
         closeSync(shared);
       } catch {
         // already closed
       }
+    };
+    /** Everything of the app's that holds the lock, at the end. */
+    const giveUp = () => {
+      handOver();
+      void pre?.release();
     };
     return new Promise((resolve) => {
       let child: ChildProcess;
@@ -212,17 +239,12 @@ export class InstallRunner {
       }
       let keeper: ChildProcess | null = null;
       // On macOS a keeper only with the lock the app opened for it; Linux's takes its own.
-      if (lock && (typeof shared === "number" || this.platform !== "darwin")) {
+      if (lock && (shared !== null || this.platform !== "darwin")) {
         try {
-          keeper = this.keeperImpl(
-            lock,
-            pgid,
-            typeof shared === "number" ? shared : null,
-            this.platform,
-          );
+          keeper = this.keeperImpl(lock, pgid, shared, this.platform);
           // The app's copy goes only once the keeper has really started; a start that fails,
           // now or later, leaves the app holding it until the group has ended.
-          keeper.once("spawn", giveUp);
+          keeper.once("spawn", handOver);
         } catch {
           // No keeper: the app keeps its own copy until the group has ended.
         }
