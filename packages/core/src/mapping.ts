@@ -1175,12 +1175,7 @@ function readThroughQuietLines(
   scope: UpdateNoticeScope,
 ): number {
   const items = transcript.items;
-  // A row the gateway cut is still to read: a real notice is never that long (the gateway cuts at
-  // 8,000 characters; a note folds only up to `MAX_SKILL_NOTE_CHARS`).
-  const quiet = (item: TranscriptItem | undefined) =>
-    item?.truncated !== true &&
-    ((item?.skillNote !== undefined && item.skillNote.agentId !== null) ||
-      updateNoticeLine(item, task.key, scope) !== null);
+  const quiet = (item: TranscriptItem | undefined) => quietLine(item, task.key, scope);
   if (!quiet(items.at(-1))) return seenAt;
   let first = items.length - 1;
   while (first > 0 && quiet(items[first - 1])) first -= 1;
@@ -1190,6 +1185,56 @@ function readThroughQuietLines(
   const after = head.skillNote ? head.skillNote.after : head.updateNoticeAfter;
   if (after === undefined || seenAt < after) return seenAt;
   return task.updatedAt;
+}
+
+/**
+ * Whether an item of task `taskKey` is a quiet line (`readThroughQuietLines`): a skill note the
+ * gateway marks, or an update line this device followed. A row the gateway cut is still to read: a
+ * real notice is never that long (the gateway cuts at 8,000 characters; a note folds only up to
+ * `MAX_SKILL_NOTE_CHARS`).
+ */
+function quietLine(
+  item: TranscriptItem | undefined,
+  taskKey: string,
+  scope: UpdateNoticeScope,
+): boolean {
+  return (
+    item?.truncated !== true &&
+    ((item?.skillNote !== undefined && item.skillNote.agentId !== null) ||
+      updateNoticeLine(item, taskKey, scope) !== null)
+  );
+}
+
+/** The start of a message read for a preview in place of the gateway's: more than two lines show. */
+const MAX_PREVIEW_SOURCE_CHARS = 400;
+
+/**
+ * A task as a list shows it (the iPhone's Home): while its loaded history ends with quiet lines
+ * (`quietLine`) and its listed preview is the one the gateway makes of the last of them
+ * (`gatewayPreviewOf`), its preview is the latest text before them that isn't a quiet line too,
+ * null when nothing loaded has any, so the title shows. A quiet line is not what the bot said
+ * (F-560, F-590). No time is changed, so the order stays the gateway's. Otherwise the task as
+ * listed.
+ */
+export function taskWithoutQuietLines(
+  task: Task,
+  transcript: Transcript | undefined,
+  scope: UpdateNoticeScope,
+): Task {
+  const items = transcript?.items ?? [];
+  const quiet = (item: TranscriptItem | undefined) => quietLine(item, task.key, scope);
+  const last = items.at(-1);
+  if (task.preview === null || !last || !quiet(last)) return task;
+  const listed = gatewayPreviewOf(updateNoticeText(last));
+  if (listed === null || plainPreview(listed) !== task.preview) return task;
+  let preview: string | null = null;
+  for (let index = items.length - 2; index >= 0 && preview === null; index -= 1) {
+    const item = items[index]!;
+    if (item.role === "system" || quiet(item)) continue;
+    const text = item.blocks.findLast((block) => block.kind === "text" && block.text.trim());
+    if (text?.kind === "text") preview = plainPreview(text.text.slice(0, MAX_PREVIEW_SOURCE_CHARS));
+  }
+  return preview === task.preview ? task : { ...task, preview };
 }
 
 /**
