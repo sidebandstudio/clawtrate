@@ -1320,7 +1320,7 @@ export function describeConnections(since: readonly ProxiedConnection[], from: n
 /** A WebSocket close frame: its code, or null when it names none, and its reason as sent. */
 type CloseFrame = { code: number | null; reason: string };
 
-const WEBSOCKET_UPGRADE = /\r\nupgrade:[ \t]*websocket\r\n/i;
+const WEBSOCKET_UPGRADE = /\r\nupgrade:[ \t]*websocket[ \t]*\r\n/i;
 /** The most of an HTTP head the close watcher reads before it stops looking for frames. */
 const HEAD_LIMIT = 16_384;
 
@@ -1405,6 +1405,8 @@ export function closeWatcher(
     }
     const length =
       size === 4 ? kept.readUInt16BE(2) : size === 10 ? Number(kept.readBigUInt64BE(2)) : short;
+    // Longer than any receiver takes. Its payload would never end, so no test can tell this apart.
+    if (length > Number.MAX_SAFE_INTEGER) return false;
     const opcode = first & 0x0f;
     if (opcode === 0x8) {
       if (have < header + length) {
@@ -2311,7 +2313,8 @@ export function sharedFolders(): string[] {
  * that is asked again still begins where the first one did. With `timeoutMs`,
  * the read has that long in all: each attempt is given what is left of it and
  * stopped once it runs past that, and no attempt starts once it is spent. `style`
- * is the form `log show` gives it in.
+ * is the form `log show` gives it in. The JSON one also has the Info records, where
+ * React Native writes the app's warnings, core's records about connecting among them.
  */
 export function appLog(
   sinceSeconds: number,
@@ -2335,6 +2338,7 @@ export function appLog(
       start,
       "--style",
       style,
+      ...(style === "ndjson" ? ["--info"] : []),
       "--predicate",
       'process == "Clawtrate"',
     ],

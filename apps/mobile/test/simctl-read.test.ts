@@ -148,16 +148,16 @@ describe("appLog", () => {
     expect(runs[2]).toEqual(runs[0]);
   });
 
-  it("gives compact lines, or JSON records when it's asked for those", () => {
+  it("gives compact lines, or JSON records, the app's warnings among them, when it's asked for those", () => {
     vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
-    const styles: string[] = [];
+    const styles: string[][] = [];
     const run = (args: string[]) => {
-      styles.push(args[args.indexOf("--style") + 1]!);
+      styles.push(args.slice(args.indexOf("--style") + 1, args.indexOf("--predicate")));
       return answer("");
     };
     appLog(45, undefined, run);
     appLog(45, undefined, run, undefined, undefined, "ndjson");
-    expect(styles).toEqual(["compact", "ndjson"]);
+    expect(styles).toEqual([["compact"], ["ndjson", "--info"]]);
   });
 
   /**

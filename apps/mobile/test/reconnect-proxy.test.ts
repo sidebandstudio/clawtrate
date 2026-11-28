@@ -312,6 +312,16 @@ describe("closeWatcher", () => {
     expect(watch(RESTART)).toEqual({ code: 1012, reason: "service restart" });
   });
 
+  it("finds it after a head with spaces or tabs around the upgrade's word, in any case", () => {
+    const upgrade = { accepted: false, deflate: false };
+    const answer = SWITCHING.replace("Upgrade: websocket", "UPGRADE:\t WebSocket \t");
+    const gateway = closeWatcher("gateway", upgrade);
+    expect(gateway(Buffer.concat([Buffer.from(answer), RESTART]))).toMatchObject({ code: 1012 });
+    const app = closeWatcher("app", upgrade);
+    app(Buffer.from(UPGRADE.replace("websocket", "websocket ")));
+    expect(app(closeFrame(1000, "", MASK))).toEqual({ code: 1000, reason: "" });
+  });
+
   it("finds no frame after a head that doesn't open a WebSocket", () => {
     for (const [side, head] of [
       ["gateway", "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"],
@@ -319,6 +329,7 @@ describe("closeWatcher", () => {
       ["app", "GET / HTTP/1.1\r\nHost: x\r\n\r\n"],
       ["app", "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n"],
       ["gateway", UPGRADE],
+      ["gateway", SWITCHING.replace("websocket", "websocket-2")],
     ] as const) {
       const upgrade = { accepted: side === "app", deflate: false };
       const watch = closeWatcher(side, upgrade);
@@ -513,19 +524,25 @@ describe("Proxy: which side closed a connection", () => {
   });
 
   it("a socket that failed before either side closed it: by which side unknown, and whose socket", async () => {
-    // Nothing listens where the proxy connects.
-    const unused = createServer();
-    await new Promise<void>((resolve) => unused.listen(0, "127.0.0.1", resolve));
-    const { port } = unused.address() as { port: number };
-    await new Promise<void>((resolve) => unused.close(() => resolve()));
-    proxy = new Proxy(port);
+    let upstream: Socket | undefined;
+    gateway = createServer((socket) => {
+      sockets.push(socket);
+      socket.on("error", () => {});
+      upstream = socket;
+    });
+    await new Promise<void>((resolve) => gateway!.listen(0, "127.0.0.1", resolve));
+    proxy = new Proxy((gateway.address() as { port: number }).port);
     const url = new URL(await proxy.start());
     const app = new Socket();
     sockets.push(app);
     app.on("error", () => {});
     app.connect(Number(url.port), "127.0.0.1", () => app.write(UPGRADE));
-    await expect.poll(() => proxy!.requests[0]?.closed, { timeout: 5_000 }).toBe(true);
+    await expect
+      .poll(() => proxy!.requests.length > 0 && upstream, { timeout: 5_000 })
+      .toBeTruthy();
     const record = proxy.requests[0]!;
+    upstream!.resetAndDestroy();
+    await closed(record);
     expect(record.close).toEqual({ by: "unknown", frame: null, failed: "gateway" });
     const text = describeConnections([record], record.openedAt);
     expect(text).toMatch(/after an error on the gateway's socket, by which side unknown$/);
