@@ -122,6 +122,7 @@ import {
   type Step,
 } from "./harness.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
+import { instanceReads, ranOn } from "./openclaw-version.ts";
 
 type SessionRow = {
   key: string;
@@ -281,6 +282,8 @@ let five: Awaited<ReturnType<typeof protocolFiveGateway>>;
 let echo: Awaited<ReturnType<typeof echoingGateway>>;
 let deviceId = "";
 let started = 0;
+/** Which OpenClaw this job runs on, read once from the gateway and said once (#1115). */
+let openclawRun: Promise<ReportLine> | null = null;
 /** The check's own reading task, and when its first message was stored. */
 let reading: { key: string; title: string };
 let firstNoteAt = 0;
@@ -334,6 +337,8 @@ const SAFARI = "com.apple.mobilesafari";
 
 beforeAll(async () => {
   started = Date.now();
+  // Read while the rest is set up; it never throws.
+  openclawRun = ranOn(instanceReads());
   proxy = new Proxy(Number(new URL(env.gateway).port));
   gateway = await proxy.start();
   five = await protocolFiveGateway();
@@ -365,7 +370,14 @@ afterAll(async () => {
 });
 
 // A run without the pairing check (one of CI's jobs, jobs.ts) pairs first, as that check does.
-beforeEach(async ({ task }) => {
+beforeEach(async ({ task, annotate }) => {
+  // The job's first check says which OpenClaw the job ran on: a notice on CI, a line in the log.
+  if (openclawRun) {
+    const line = await openclawRun;
+    openclawRun = null;
+    console.log(line.message);
+    await annotate(line.message, line.type);
+  }
   if (!deviceId && !startsOnItsOwn(task.name)) await pairedSession();
 }, 15 * 60_000);
 // A check that set the app up itself leaves it on another gateway, with a new identity: the next
