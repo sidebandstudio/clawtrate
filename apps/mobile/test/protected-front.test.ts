@@ -3,14 +3,24 @@
 // log, which CI makes public. The check only prints them when a read fails there, so how they are
 // kept, written and gathered is proven here.
 
-import { createServer, request, type Server } from "node:http";
+import {
+  createServer,
+  request,
+  type ClientRequest,
+  type Server,
+  type ServerResponse,
+} from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   describeFrontRequests,
+  endUpstreams,
+  passToGateway,
   pictureFailure,
   pictureReasons,
+  screenText,
   trackAnswer,
   type FrontRequest,
+  type MaestroRun,
   type PictureFailureReads,
 } from "../simulator/harness.ts";
 import { SENT_PICTURE_LINES } from "../src/presentation/sent-files.ts";
@@ -102,6 +112,126 @@ describe("F-557: the protected front's log of a picture's read", () => {
       expect(log).not.toContain(secret);
     expect(describeFrontRequests([])).toBe("(no requests)");
   });
+
+  it("F-557: a request passed to the gateway says when the gateway answered, or that it hadn't, and the gateway log's lines then by their time and a fixed tag alone", () => {
+    const opened = Date.UTC(2026, 10, 28, 12, 0, 0, 0);
+    // Made up, and built here: a home folder, a session key and a device in the log's own words.
+    const home = ["", "Users", "someone"].join("/");
+    const ticketFor = { meta: "1", source: SOURCE, sessionKey: SESSION };
+    const requests = [
+      // Answered by the gateway 11.6 s after the app gave up.
+      asked(ticketFor, {
+        at: 542_400,
+        ms: 29_610,
+        ended: "closed",
+        gateway: { status: 200, ms: 41_200 },
+      }),
+      // Not answered by the end of the step, after the app gave up, or with the app still waiting.
+      asked(ticketFor, { at: 600_000, ms: 30_000, ended: "closed", gateway: {} }),
+      asked(
+        { source: SOURCE, sessionKey: SESSION, mediaTicket: TICKET },
+        { at: 670_000, gateway: {} },
+      ),
+      // The gateway couldn't be reached; and it answered as the app gave up, with nothing logged.
+      asked(ticketFor, { at: 10_000, ms: 3, ended: "closed", gateway: { failed: true, ms: 2 } }),
+      asked(ticketFor, { at: 30_000, ms: 5, ended: "closed", gateway: { status: 503, ms: 4 } }),
+      // Sent whole: the gateway's answer is the one the app had.
+      asked(ticketFor, {
+        at: 20_000,
+        status: 200,
+        ms: 40,
+        ended: "sent",
+        gateway: { status: 200, ms: 38 },
+      }),
+    ];
+    const log = [
+      "2026-11-28T12:09:02.000+00:00 [ws] ⇄ res ✓ chat.history 275ms conn=ed8357e0…c78c",
+      `2026-11-28T12:09:03.000+00:00 [sqlite/transaction] slow SQLite transaction step database=${home}/.openclaw-clawtrate-dev-ios/state/openclaw.sqlite`,
+      `[sqlite/transaction] slow SQLite transaction hold database=${home}/.openclaw-clawtrate-dev-ios/state/openclaw.sqlite`,
+      `2026-11-28T07:09:10.500-05:00 [session-events] session event execution failed sessionKey=${SESSION}`,
+      `2026-11-28T12:09:20.000Z [gateway] GET ${ROUTE}?source=${encodeURIComponent(SOURCE)}&mediaTicket=${TICKET}`,
+      `2026-11-28T12:09:30.000+00:00 [plugins/clawtrate-${SESSION}] started`,
+      `2026-11-28T12:09:31.000+00:00 [${home}/notes] read`,
+      "2026-11-28T12:09:50.000+00:00 [diagnostic] liveness heartbeat delayed: overdue=2091ms",
+      "2026-11-28T12:10:30.000+00:00 [admission] closed: suspend phase",
+      "2026-11-28T12:11:12.000+00:00 [diagnostic] liveness heartbeat delayed: overdue=3496ms",
+      "2026-11-28T12:11:20.000+00:00 [ws] ⇄ res ✓ device.pair.list 577ms",
+      "2026-11-28T12:00:10.001+00:00 [gateway] device pairing approved device=ee1dcb79509c9ab2",
+      "2026-11-28T12:00:20.010+00:00 [ws] ⇄ res ✓ chat.send 443ms runId=7d0b2f93",
+      "2026-11-28T12:09:04.000+00:00 not a tag",
+    ].join("\n");
+    const described = describeFrontRequests(requests, {
+      opened,
+      now: opened + 675_000,
+      gatewayLog: log,
+    });
+    expect(described.split("\n")).toEqual([
+      "+542.4 s GET ticket for shot -> no answer: closed after 29610 ms; the gateway answered 200 after 41200 ms",
+      "  The gateway's log then:",
+      "    +543.0 s 12:09:03.000Z [sqlite/transaction]",
+      "    +550.5 s 12:09:10.500Z [session-events]",
+      "    +560.0 s 12:09:20.000Z [gateway]",
+      "    +570.0 s 12:09:30.000Z [other]",
+      "    +571.0 s 12:09:31.000Z [other]",
+      "+600.0 s GET ticket for shot -> no answer: closed after 30000 ms; the gateway hadn't answered after 75000 ms",
+      "  The gateway's log then:",
+      "    +630.0 s 12:10:30.000Z [admission]",
+      "    +672.0 s 12:11:12.000Z [diagnostic]",
+      "+670.0 s GET media for shot -> no answer yet; the gateway hadn't answered after 5000 ms",
+      "  The gateway's log then:",
+      "    +672.0 s 12:11:12.000Z [diagnostic]",
+      "+10.0 s GET ticket for shot -> no answer: closed after 3 ms; the gateway's connection failed after 2 ms",
+      "  The gateway's log then:",
+      "    +10.0 s 12:00:10.001Z [gateway]",
+      "+30.0 s GET ticket for shot -> no answer: closed after 5 ms; the gateway answered 503 after 4 ms",
+      "  The gateway's log then: (no lines)",
+      "+20.0 s GET ticket for shot -> 200 in 40 ms",
+    ]);
+    // Nothing of a log line's words, nor of an address: the log is public in CI.
+    for (const secret of [
+      TICKET,
+      SESSION,
+      home,
+      "agent",
+      "pip",
+      "someone",
+      "clawtrate",
+      "database",
+      "sqlite ",
+      "mediaTicket",
+      "sessionKey",
+      "device=",
+      "ee1dcb79",
+      "conn=",
+      "runId",
+      "chat.",
+      "?",
+      "%",
+      "__openclaw__",
+    ])
+      expect(described).not.toContain(secret);
+  });
+
+  it("F-557: a long stretch of the gateway's log prints its first 20 lines and its last 20", () => {
+    const opened = Date.UTC(2026, 10, 28, 12, 0, 0, 0);
+    const log = Array.from(
+      { length: 45 },
+      (_, i) => `2026-11-28T12:00:${String(i).padStart(2, "0")}.000Z [ws] line ${i}`,
+    ).join("\n");
+    const [request] = [asked({}, { at: 0, ms: 100, ended: "closed", gateway: {} })];
+    const lines = describeFrontRequests([request!], {
+      opened,
+      now: opened + 60_000,
+      gatewayLog: log,
+    }).split("\n");
+    expect(lines).toHaveLength(2 + 20 + 1 + 20);
+    expect(lines.slice(2, 4)).toEqual([
+      "    +0.0 s 12:00:00.000Z [ws]",
+      "    +1.0 s 12:00:01.000Z [ws]",
+    ]);
+    expect(lines[22]).toBe("    (5 more)");
+    expect(lines.at(-1)).toBe("    +44.0 s 12:00:44.000Z [ws]");
+  });
 });
 
 describe("F-557: the protected front keeps each answer's end", () => {
@@ -128,18 +258,24 @@ describe("F-557: the protected front keeps each answer's end", () => {
     });
     await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
     const port = (server.address() as { port: number }).port;
-    return { requests, port };
+    return { requests, port, opened };
   }
 
+  /** A GET, and with `abortAfter`, when the app closed it (as `Date.now()` gave it). */
   const get = (port: number, path: string, abortAfter?: number) =>
-    new Promise<void>((resolve) => {
+    new Promise<number | undefined>((resolve) => {
+      let closed: number | undefined;
       const req = request({ host: "127.0.0.1", port, path }, (res) => {
         res.resume();
-        res.on("end", resolve);
+        res.on("end", () => resolve(closed));
       });
-      req.on("error", () => resolve());
+      req.on("error", () => resolve(closed));
       req.end();
-      if (abortAfter !== undefined) setTimeout(() => req.destroy(), abortAfter);
+      if (abortAfter !== undefined)
+        setTimeout(() => {
+          closed = Date.now();
+          req.destroy();
+        }, abortAfter);
     });
 
   it("F-557: an answer sent whole keeps its status and how long it took", async () => {
@@ -154,12 +290,122 @@ describe("F-557: the protected front keeps each answer's end", () => {
   });
 
   it("F-557: a connection closed before any answer keeps no status, and when it closed", async () => {
-    const { requests, port } = await front(5_000);
-    await get(port, "/slow", 100);
+    const { requests, port, opened } = await front(5_000);
+    const closed = (await get(port, "/slow", 100))!;
     await expect.poll(() => requests[0]?.ended, { timeout: 2_000 }).toBe("closed");
     expect(requests[0]!.status).toBeUndefined();
-    expect(requests[0]!.ms).toBeGreaterThanOrEqual(90);
-    expect(requests[0]!.ms).toBeLessThan(4_000);
+    // Its end is when the app closed it or after, and before the answer was due: by the order of
+    // the events, not a length of time a busy machine can stretch.
+    expect(opened + requests[0]!.at + requests[0]!.ms!).toBeGreaterThanOrEqual(closed);
+    expect(requests[0]!.ms).toBeLessThan(5_000);
+  });
+});
+
+describe("F-557: the protected front keeps the gateway's side of what it passed on", () => {
+  const servers: Server[] = [];
+  afterEach(async () => {
+    for (const server of servers.splice(0).filter((each) => each.listening)) {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+  const listen = async (server: Server) => {
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    return (server.address() as { port: number }).port;
+  };
+
+  /**
+   * A front that passes each request to the gateway on `gatewayPort` (`passToGateway`), as the
+   * protected front does, and keeps what it was asked.
+   */
+  async function front(gatewayPort: number) {
+    const requests: FrontRequest[] = [];
+    const upstreams = new Set<ClientRequest>();
+    const opened = Date.now();
+    const port = await listen(
+      createServer((req, res) => {
+        const each = asked({}, { url: req.url ?? "", at: Date.now() - opened });
+        requests.push(each);
+        trackAnswer(each, res, opened);
+        passToGateway(each, req, res, gatewayPort, opened, upstreams);
+      }),
+    );
+    return { requests, upstreams, opened, port };
+  }
+
+  /** A gateway that holds each request it is asked until the test answers it. */
+  async function holdingGateway() {
+    const held: ServerResponse[] = [];
+    const server = createServer((_req, res) => void held.push(res));
+    return { server, held, port: await listen(server) };
+  }
+
+  /** The app asks the front, and gives up once the gateway holds its request, as at its limit. */
+  async function giveUp(port: number, held: ServerResponse[], requests: FrontRequest[]) {
+    const app = request({ host: "127.0.0.1", port, path: "/ticket" });
+    app.on("error", () => {});
+    app.end();
+    await expect.poll(() => held.length).toBe(1);
+    app.destroy();
+    await expect.poll(() => requests[0]?.ended).toBe("closed");
+  }
+
+  it("F-557: a gateway that answers after the app gave up is kept with its status and time, and its request then ends", async () => {
+    const gateway = await holdingGateway();
+    const { requests, upstreams, opened, port } = await front(gateway.port);
+    await giveUp(port, gateway.held, requests);
+    // Still asked of the gateway after the app gave up, which answers only then.
+    expect(upstreams.size).toBe(1);
+    gateway.held[0]!.writeHead(200, { "content-type": "application/json" }).end("{}");
+    await expect.poll(() => requests[0]!.gateway?.status).toBe(200);
+    const [late] = requests;
+    expect(late!.status).toBeUndefined();
+    expect(late!.gateway!.ms).toBeGreaterThanOrEqual(late!.ms!);
+    const described = describeFrontRequests(requests, { opened, now: Date.now(), gatewayLog: "" });
+    expect(described.split("\n")[0]).toBe(
+      `+${(late!.at / 1000).toFixed(1)} s GET elsewhere -> no answer: closed after ${late!.ms} ms; the gateway answered 200 after ${late!.gateway!.ms} ms`,
+    );
+    // With no app to send it to, the answer's request ends.
+    await expect.poll(() => upstreams.size).toBe(0);
+  });
+
+  it("F-557: a gateway that hasn't answered by the end of the step is said so, and the front's close ends its request so nothing waits on it", async () => {
+    const gateway = await holdingGateway();
+    const { requests, upstreams, opened, port } = await front(gateway.port);
+    await giveUp(port, gateway.held, requests);
+    const [waiting] = requests;
+    const now = Date.now();
+    expect(describeFrontRequests(requests, { opened, now, gatewayLog: "" }).split("\n")[0]).toBe(
+      `+${(waiting!.at / 1000).toFixed(1)} s GET elsewhere -> no answer: closed after ${waiting!.ms} ms; the gateway hadn't answered after ${now - opened - waiting!.at} ms`,
+    );
+    expect(upstreams.size).toBe(1);
+    // The front's close ends it: the gateway's side closes, and the gateway can close without
+    // its connections cut for it.
+    const ended = new Promise<void>((resolve) => gateway.held[0]!.on("close", () => resolve()));
+    endUpstreams(upstreams);
+    await ended;
+    await new Promise<void>((resolve) => gateway.server.close(() => resolve()));
+    expect(upstreams.size).toBe(0);
+    // Ending it isn't the gateway's failure.
+    expect(waiting!.gateway).toEqual({});
+  });
+
+  it("F-557: a gateway that can't be reached is said so, with when", async () => {
+    const gone = createServer();
+    const gonePort = await listen(gone);
+    await new Promise<void>((resolve) => gone.close(() => resolve()));
+    const { requests, upstreams, opened, port } = await front(gonePort);
+    const app = request({ host: "127.0.0.1", port, path: "/ticket" });
+    app.on("error", () => {});
+    app.end();
+    await expect.poll(() => requests[0]?.ended).toBe("closed");
+    const [refused] = requests;
+    expect(refused!.gateway).toEqual({ failed: true, ms: expect.any(Number) });
+    expect(
+      describeFrontRequests(requests, { opened, now: Date.now(), gatewayLog: "" }).split("\n")[0],
+    ).toMatch(/ -> no answer: closed after \d+ ms; the gateway's connection failed after \d+ ms$/);
+    await expect.poll(() => upstreams.size).toBe(0);
   });
 });
 
@@ -214,7 +460,75 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
     const spy = vi.spyOn(console, "log").mockImplementation(() => {});
     return { text: () => spy.mock.calls.map((call) => call.join(" ")).join("\n"), spy };
   };
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  /**
+   * Maestro's `hierarchy`, standing in for `screenText`: its first run says the driver didn't
+   * start, at once, or only when `release` is called, whatever its signal says. A later run ends
+   * only when its signal is aborted, as `execFile` kills a run then. `runs` keeps what each run
+   * was asked, and whether it still runs.
+   */
+  function standIn(first: "at once" | "on release") {
+    vi.stubEnv("CLAWTRATE_IOS_MAESTRO", "maestro");
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    const runs: Array<{ args: string[]; running: boolean }> = [];
+    let release = () => {};
+    const maestro: MaestroRun = (_file, args, options) =>
+      new Promise((_resolve, reject) => {
+        const run = { args, running: true };
+        runs.push(run);
+        const end = (error: Error) => {
+          run.running = false;
+          reject(error);
+        };
+        if (runs.length > 1) {
+          // Started with its signal already aborted, it is killed at once.
+          if (options.signal?.aborted) return end(new Error("killed"));
+          return void options.signal?.addEventListener("abort", () => end(new Error("killed")), {
+            once: true,
+          });
+        }
+        const notStarted = () =>
+          end(
+            Object.assign(new Error("hierarchy failed"), {
+              stderr: "iOS driver not ready in time",
+            }),
+          );
+        if (first === "at once") notStarted();
+        else release = notStarted;
+      });
+    return { runs, maestro, release: () => release() };
+  }
+
+  it("F-557: a screen read past its time is stopped before the guard returns, its second try included", async () => {
+    printed();
+    const { runs, maestro } = standIn("at once");
+    const error = new Error(MAESTRO);
+    const screen = (signal: AbortSignal) => screenText(signal, maestro);
+    expect(await pictureFailure(error, reads({ screen }), 50)).toBe(error);
+    // The driver didn't start, so the screen was read again, and that read ended with the guard.
+    expect(runs.map(({ args }) => args.at(-1))).toEqual([
+      "--no-reinstall-driver",
+      "--reinstall-driver",
+    ]);
+    expect(runs.filter(({ running }) => running)).toEqual([]);
+  });
+
+  it("F-557: a screen read stopped by the guard starts no second try after it", async () => {
+    printed();
+    const { runs, maestro, release } = standIn("on release");
+    const error = new Error(MAESTRO);
+    let read: Promise<string> | undefined;
+    const screen = (signal: AbortSignal) => (read = screenText(signal, maestro));
+    expect(await pictureFailure(error, reads({ screen }), 50)).toBe(error);
+    // The first try says the driver didn't start only after the guard returned.
+    release();
+    await expect(read).rejects.toThrow();
+    expect(runs).toHaveLength(1);
+  });
 
   it("F-557: with the line on screen, the front's requests and the app's reason join Maestro's failure", async () => {
     const out = printed();

@@ -61,13 +61,13 @@ import {
   containerHits,
   deadPort,
   describeConnections,
-  describeFrontRequests,
   devGateway,
   devices,
   displays,
   echoingGateway,
   env,
   gatewayCall,
+  gatewayLog,
   holdStreamCompletion,
   infoPlist,
   inject,
@@ -2148,14 +2148,14 @@ describe("the iOS app", () => {
           see({ id: "sent-picture", text: lineFor("moved.png") }),
         ]);
       } catch (error) {
-        // What the front was asked and answered, and the app's reason, each read in a minute at
-        // most; Maestro's failure is the one that stands.
+        // What the front was asked and answered, the gateway's side and its log's lines then, and
+        // the app's reason, each read in a minute at most; Maestro's failure is the one that stands.
         const bound = 60_000;
         throw await pictureFailure(
           error,
           {
-            screen: () => screenText(bound),
-            front: () => describeFrontRequests(front!.requests),
+            screen: (signal) => screenText(signal),
+            front: () => front!.describe(gatewayLog()),
             log: () => appLog(Math.ceil((Date.now() - farSince) / 1000) + 30, bound),
           },
           bound,

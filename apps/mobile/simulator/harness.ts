@@ -6,6 +6,7 @@
 
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -15,7 +16,12 @@ import {
   writeFileSync,
   type Dirent,
 } from "node:fs";
-import { request as httpRequest, type ServerResponse } from "node:http";
+import {
+  request as httpRequest,
+  type ClientRequest,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { createServer, Socket, type Server } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
@@ -275,15 +281,24 @@ async function mistyped(commands: Step[], output: string): Promise<string> {
 type Node = { attributes?: Record<string, string>; children?: Node[] };
 const BOUNDS = /\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/;
 
+/** How a Maestro command is run: `execFile`, as a promise of what it wrote. */
+export type MaestroRun = (
+  file: string,
+  args: string[],
+  options: { maxBuffer: number; signal?: AbortSignal; killSignal?: NodeJS.Signals },
+) => Promise<{ stdout: string; stderr: string }>;
+
 /**
  * Maestro's view of the screen, as JSON text. Like `steps`, a driver that did
  * not start is no result of the app's: it is asked once more, with the runner
- * installed afresh. With `timeoutMs`, a try that takes longer is stopped and fails.
+ * installed afresh. With `signal`, the read ends when it is aborted: the try
+ * running then is killed, and no try starts after it.
  */
-async function hierarchy(timeoutMs?: number): Promise<string> {
+async function hierarchy(signal?: AbortSignal, maestro: MaestroRun = run): Promise<string> {
   for (let attempt = 1; ; attempt += 1) {
+    signal?.throwIfAborted();
     try {
-      const { stdout } = await run(
+      const { stdout } = await maestro(
         need("CLAWTRATE_IOS_MAESTRO"),
         [
           "--device",
@@ -293,7 +308,7 @@ async function hierarchy(timeoutMs?: number): Promise<string> {
         ],
         {
           maxBuffer: 64 * 1024 * 1024,
-          ...(timeoutMs ? { timeout: timeoutMs, killSignal: "SIGKILL" as const } : {}),
+          ...(signal ? { signal, killSignal: "SIGKILL" as const } : {}),
         },
       );
       return stdout;
@@ -337,11 +352,11 @@ export async function layout(): Promise<
 
 /**
  * The text each element with an id holds now: a field's value, as Maestro reads it.
- * Read only to explain a failure, so a read that stalls is stopped after two
- * minutes rather than hold back the failure it explains.
+ * Read only to explain a failure, so a read that stalls, its second try included,
+ * is stopped after two minutes rather than hold back the failure it explains.
  */
 async function fieldTexts(): Promise<Map<string, string>> {
-  const stdout = await hierarchy(2 * 60_000);
+  const stdout = await hierarchy(AbortSignal.timeout(2 * 60_000));
   const tree = JSON.parse(stdout.slice(stdout.indexOf("{"))) as Node;
   const found = new Map<string, string>();
   const walk = (node: Node) => {
@@ -738,6 +753,12 @@ export function workspaceFor(name: string): string {
   return join(openInstance(env.instance).stateDir, "workspaces", name);
 }
 
+/** The checks' gateway's log, as the dev tool keeps it in the instance's run folder; "" if none. */
+export function gatewayLog(): string {
+  const path = join(openInstance(env.instance).runDir, "gateway.log");
+  return existsSync(path) ? readFileSync(path, "utf8") : "";
+}
+
 /** Keep this task's scripted reply open until the check has observed the live run. */
 export function holdStreamCompletion(key: string): () => void {
   const path = join(openInstance(env.instance).runDir, IOS_STREAM_HOLD_FILE);
@@ -969,6 +990,12 @@ export type FrontRequest = {
   ms?: number;
   /** Whether its answer was sent whole, or its connection closed before that. */
   ended?: "sent" | "closed";
+  /**
+   * The gateway's side, when the front passed the request on (`passToGateway`): the status its
+   * answer's headers gave, and `ms`, milliseconds from the request's arrival until they came; or
+   * that the connection to it failed, at `ms`. Empty while neither has happened.
+   */
+  gateway?: { status?: number; ms?: number; failed?: true };
 };
 
 /**
@@ -987,6 +1014,70 @@ export function trackAnswer(request: FrontRequest, res: ServerResponse, opened: 
     request.ended = "closed";
     request.ms = Date.now() - opened - request.at;
   });
+}
+
+/** Why the front ended a request to the gateway that hadn't answered: the front closed. */
+const FRONT_CLOSED = new Error("The protected front closed.");
+
+/**
+ * Pass `req` to the gateway on `gatewayPort`, and its answer back on `res` with a cookie added,
+ * keeping the gateway's side in `request.gateway` (`FrontRequest`). The request to the gateway
+ * runs on after the app's connection closes, so a late answer is still recorded; once its
+ * headers have come, it ends with the app's connection. It is in `upstreams` while it runs, and
+ * `endUpstreams` ends what is left there.
+ */
+export function passToGateway(
+  request: FrontRequest,
+  req: IncomingMessage,
+  res: ServerResponse,
+  gatewayPort: number,
+  opened: number,
+  upstreams: Set<ClientRequest>,
+): void {
+  const since = () => Date.now() - opened - request.at;
+  const gateway: NonNullable<FrontRequest["gateway"]> = {};
+  request.gateway = gateway;
+  const upstream = httpRequest(
+    {
+      host: "127.0.0.1",
+      port: gatewayPort,
+      method: req.method,
+      path: req.url,
+      headers: req.headers,
+    },
+    (reply) => {
+      const status = reply.statusCode ?? 502;
+      gateway.status = status;
+      gateway.ms = since();
+      // The app gave up before the gateway answered: there is no one to send the answer to.
+      if (res.destroyed) return void upstream.destroy();
+      res.writeHead(status, {
+        ...reply.headers,
+        "set-cookie": "clawtrate-front=1; Path=/; Secure; HttpOnly",
+      });
+      reply.pipe(res);
+    },
+  );
+  upstreams.add(upstream);
+  upstream.on("close", () => upstreams.delete(upstream));
+  upstream.on("error", (error) => {
+    if (error !== FRONT_CLOSED && gateway.ms === undefined) {
+      gateway.failed = true;
+      gateway.ms = since();
+    }
+    res.destroy();
+  });
+  // An answer the app's connection cut off: the rest of it isn't waited for.
+  res.on("close", () => {
+    if (gateway.ms !== undefined) upstream.destroy();
+  });
+  req.pipe(upstream);
+}
+
+/** End each request to the gateway still running in `upstreams`: the front is closing. */
+export function endUpstreams(upstreams: Set<ClientRequest>): void {
+  for (const upstream of upstreams) upstream.destroy(FRONT_CLOSED);
+  upstreams.clear();
 }
 
 /** The methods the front's log names; any other is `other`. */
@@ -1012,12 +1103,87 @@ function frontRoute(target: string): string {
 }
 
 /**
+ * The subsystem tags of the gateway's log the front prints, as OpenClaw writes them: fixed names
+ * of its own. Any other is `other`, since a tag can also name a plugin or a channel.
+ */
+const GATEWAY_TAGS = new Set([
+  "gateway",
+  "ws",
+  "admission",
+  "diagnostic",
+  "health",
+  "health-monitor",
+  "heartbeat",
+  "lifecycle",
+  "scheduler",
+  "restart",
+  "shutdown",
+  "plugins",
+  "control-ui",
+  "sessions",
+  "sessions/lifecycle",
+  "sessions/store",
+  "sessions/state-events",
+  "sessions/state-notices",
+  "session-events",
+  "agents/agent-command",
+  "agent/embedded",
+  "auto-reply/agent-turn-timing",
+  "auto-reply/reply-timing",
+  "sqlite/transaction",
+  "state/db",
+  "state/sqlite",
+  "state/worker",
+  "state/agent-db",
+  "infra/sqlite-wal",
+  "diagnostics/process",
+  "process/census",
+]);
+
+/** A line of the gateway's log as OpenClaw writes it: when, then its subsystem's tag. */
+const GATEWAY_LINE =
+  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}(?:Z|[+-]\d{2}:\d{2})) \[([^\]]*)\]/;
+
+/**
+ * The gateway log's lines from `from` to `to` (times as `Date.now()` gives them), for a request's
+ * line: each by when it was written, from the front's opening `opened` and as a UTC time, and by
+ * its subsystem's tag, one of `GATEWAY_TAGS` or `other`. Nothing else of a line is printed: its
+ * words can hold a path, a query, a session key or a device's id. A line with no time of its own
+ * is left out. Past 40 lines, the first 20 and the last 20.
+ */
+export function gatewayLines(log: string, from: number, to: number, opened: number): string[] {
+  const lines = log.split(/\r?\n/).flatMap((line) => {
+    const found = GATEWAY_LINE.exec(line);
+    const time = found ? Date.parse(found[1]!) : NaN;
+    if (!found || !(time >= from && time <= to)) return [];
+    const tag = GATEWAY_TAGS.has(found[2]!) ? found[2]! : "other";
+    const utc = new Date(time).toISOString().slice(11, 23);
+    return [`    +${((time - opened) / 1000).toFixed(1)} s ${utc}Z [${tag}]`];
+  });
+  if (lines.length === 0) return ["  The gateway's log then: (no lines)"];
+  return [
+    "  The gateway's log then:",
+    ...(lines.length <= 40
+      ? lines
+      : [...lines.slice(0, 20), `    (${lines.length - 40} more)`, ...lines.slice(-20)]),
+  ];
+}
+
+/** When the front's requests are described: its opening and now, as `Date.now()` gave them. */
+export type FrontMoment = { opened: number; now: number; gatewayLog: string };
+
+/**
  * The front's requests, one line each, for a failure's message: when each came, its method, its
  * route by a fixed name and the F-557 picture it read (`frontRoute`), and its answer's status and
  * time. No path or query is ever printed: they are public in CI, a query holds the ticket, and
- * Clawtrate's outgoing media path holds a task's session key.
+ * Clawtrate's outgoing media path holds a task's session key. A request passed to the gateway
+ * whose answer the app didn't get whole also says when the gateway answered, or that it hadn't
+ * by `moment`, and is followed by the gateway log's lines from that time (`gatewayLines`).
  */
-export function describeFrontRequests(requests: readonly FrontRequest[]): string {
+export function describeFrontRequests(
+  requests: readonly FrontRequest[],
+  moment?: FrontMoment,
+): string {
   if (requests.length === 0) return "(no requests)";
   return requests
     .map((request) => {
@@ -1028,7 +1194,21 @@ export function describeFrontRequests(requests: readonly FrontRequest[]): string
           : request.ended === "closed"
             ? `${request.status === undefined ? "no answer" : `${request.status}, cut off`}: closed after ${request.ms} ms`
             : "no answer yet";
-      return `+${(request.at / 1000).toFixed(1)} s ${method} ${frontRoute(request.url)} -> ${answer}`;
+      const line = `+${(request.at / 1000).toFixed(1)} s ${method} ${frontRoute(request.url)} -> ${answer}`;
+      const gateway = request.gateway;
+      if (!gateway || request.ended === "sent") return line;
+      const waited = moment && moment.now - moment.opened - request.at;
+      const side = gateway.failed
+        ? `the gateway's connection failed after ${gateway.ms} ms`
+        : gateway.status !== undefined
+          ? `the gateway answered ${gateway.status} after ${gateway.ms} ms`
+          : `the gateway hadn't answered ${waited === undefined ? "yet" : `after ${waited} ms`}`;
+      if (!moment) return `${line}; ${side}`;
+      const from = moment.opened + request.at;
+      const to = from + (gateway.ms ?? moment.now - from);
+      return [`${line}; ${side}`, ...gatewayLines(moment.gatewayLog, from, to, moment.opened)].join(
+        "\n",
+      );
     })
     .join("\n");
 }
@@ -1050,19 +1230,27 @@ export function pictureReasons(log: string): string[] {
   });
 }
 
-/** A read for a failure's message, given `ms`: what it gave, or that it threw or ran past `ms`. */
+/**
+ * A read for a failure's message, given `ms`: what it gave, or that it threw or ran past `ms`.
+ * Once `ms` has passed, the read's `signal` is aborted, before this returns, so a read that
+ * follows its signal has stopped by then, and starts nothing more.
+ */
 async function within<T>(
-  read: () => T | Promise<T>,
+  read: (signal: AbortSignal) => T | Promise<T>,
   ms: number,
 ): Promise<{ ok: true; value: T } | { ok: false; why: "threw" | "timed out" }> {
+  const stop = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<{ ok: false; why: "timed out" }>((resolve) => {
-    timer = setTimeout(() => resolve({ ok: false, why: "timed out" }), ms);
+    timer = setTimeout(() => {
+      stop.abort();
+      resolve({ ok: false, why: "timed out" });
+    }, ms);
   });
   try {
     return await Promise.race([
       Promise.resolve()
-        .then(read)
+        .then(() => read(stop.signal))
         .then((value) => ({ ok: true as const, value })),
       late,
     ]);
@@ -1075,8 +1263,8 @@ async function within<T>(
 
 /** What F-557's check reads to explain a failure at the protected address. */
 export type PictureFailureReads = {
-  /** Maestro's view of the screen, as text. */
-  screen: () => Promise<string>;
+  /** Maestro's view of the screen, as text, read until `signal` is aborted (`screenText`). */
+  screen: (signal: AbortSignal) => Promise<string>;
   /** The front's requests, described (`describeFrontRequests`). */
   front: () => string;
   /** The app's log since the steps began. */
@@ -1089,7 +1277,8 @@ export type PictureFailureReads = {
  * app's reasons are printed and added to `error`'s message, with `error` as the cause. When the
  * screen can't be read, they are printed and `error` is thrown as it was, as it is when the screen
  * shows another failure. Each read is given `ms`: one that throws or runs past it is noted in a
- * fixed line, and anything else that fails here leaves `error` as it was.
+ * fixed line, a read past it is stopped by its signal before this returns (`within`), and
+ * anything else that fails here leaves `error` as it was.
  */
 export async function pictureFailure(
   error: unknown,
@@ -1158,6 +1347,9 @@ export async function protectedFront(
   requests: FrontRequest[];
   /** The device token the gateway last issued over this address, or null. */
   issued: () => string | null;
+  /** The requests, described now (`describeFrontRequests`), with lines from `gatewayLog`. */
+  describe: (gatewayLog: string) => string;
+  /** Closes the front, and ends each request to the gateway still running. */
   close: () => Promise<void>;
 }> {
   const address = ownAddress();
@@ -1207,6 +1399,7 @@ export async function protectedFront(
 
   const requests: FrontRequest[] = [];
   const sockets = new Set<Socket>();
+  const upstreams = new Set<ClientRequest>();
   const opened = Date.now();
   const server = createHttpsServer(
     { key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) },
@@ -1225,24 +1418,7 @@ export async function protectedFront(
       trackAnswer(request, res, opened);
       const own = answer(new URL(req.url ?? "/", `https://${address}`));
       if (own) return void res.writeHead(own.status, own.headers).end();
-      const upstream = httpRequest(
-        {
-          host: "127.0.0.1",
-          port: gatewayPort,
-          method: req.method,
-          path: req.url,
-          headers: req.headers,
-        },
-        (reply) => {
-          res.writeHead(reply.statusCode ?? 502, {
-            ...reply.headers,
-            "set-cookie": "clawtrate-front=1; Path=/; Secure; HttpOnly",
-          });
-          reply.pipe(res);
-        },
-      );
-      upstream.on("error", () => res.destroy());
-      req.pipe(upstream);
+      passToGateway(request, req, res, gatewayPort, opened, upstreams);
     },
   );
   // The gateway socket is relayed frame by frame, as `relay` does, to keep the device token the
@@ -1296,9 +1472,12 @@ export async function protectedFront(
     url: `wss://${address}:${port}`,
     requests,
     issued: () => issued.at(-1) ?? null,
+    describe: (gatewayLog) =>
+      describeFrontRequests(requests, { opened, now: Date.now(), gatewayLog }),
     close: async () => {
       for (const each of relays) each.terminate();
       for (const socket of sockets) socket.destroy();
+      endUpstreams(upstreams);
       await closeWithin(new Promise<void>((resolve) => server.close(() => resolve())));
       rmSync(dir, { recursive: true, force: true });
     },
@@ -1491,10 +1670,10 @@ export async function relay(
 
 /**
  * Maestro's whole view of the screen as text: every label and value the app exposes. With
- * `timeoutMs`, a read that takes longer is stopped and fails.
+ * `signal`, the read, its second try included, is stopped and fails once it is aborted.
  */
-export async function screenText(timeoutMs?: number): Promise<string> {
-  return hierarchy(timeoutMs);
+export async function screenText(signal?: AbortSignal, maestro?: MaestroRun): Promise<string> {
+  return hierarchy(signal, maestro);
 }
 
 /** How many of the app's own data files hold each needle, as UTF-8 or UTF-16. */
