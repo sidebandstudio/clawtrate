@@ -1,0 +1,477 @@
+// What the app switcher check does when the app doesn't come back to the front (#1100). On
+// #993's run the app wasn't in front 30 s after `simctl launch`, and the log couldn't say whether
+// iOS left it behind or the app ended. The Simulator meets this only by chance, so each case is
+// proven here, with stand-ins for Maestro's wait and for `xcrun simctl`, and crash reports
+// written to a folder of the test's own.
+
+import {
+  chmodSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { backInFront, simctlWithin, type SimctlResult } from "../simulator/harness.ts";
+
+const DEVICE = "5F0B2C9E-1100-4000-8000-00000000A11D";
+const BUNDLE = "dev.clawtrate.mobile";
+/** When the check began: a minute ago, so a report written now is from after it. */
+const SINCE = Date.now() - 60_000;
+/** A made-up home folder, built here so that no home path is written in the repository. */
+const HOME = ["", "Users", "someone"].join("/");
+
+const answer = (stdout: string): SimctlResult => ({ status: 0, stdout, stderr: "" });
+/** What `simctlWithin` gives for a run that failed in this way. */
+const ended = (said: string): SimctlResult => ({ status: null, stdout: "", stderr: `${said}\n` });
+/** What `simctlWithin` gives for a run its limit stopped. */
+const stopped = (limitMs: number) => ended(`stopped after ${limitMs / 1000} s with no answer`);
+
+/**
+ * `launchctl list` in the device, as the iOS 27 Simulator prints it, with the app's process when
+ * a PID is given. Another app's label there starts with the app's bundle id, and is not the app.
+ */
+const processes = (pid?: number) =>
+  answer(
+    [
+      "PID\tStatus\tLabel",
+      "-\t0\tcom.apple.progressd",
+      "57932\t0\tUIKitApplication:com.apple.mobilecal[57a8][rb-legacy]",
+      `58001\t0\tUIKitApplication:${BUNDLE}.beta[4d1e][rb-legacy]`,
+      ...(pid ? [`${pid}\t0\tUIKitApplication:${BUNDLE}[1b2c][rb-legacy]`] : []),
+    ].join("\n") + "\n",
+  );
+
+/**
+ * Maestro's wait for Home, which shows on these waits in turn, with the name of each. `during`
+ * runs as each wait begins.
+ */
+function maestro(...shows: boolean[]) {
+  const names: string[] = [];
+  let during = (_name: string) => {};
+  const wait = async (name: string) => {
+    names.push(name);
+    during(name);
+    if (names.length > shows.length) throw new Error(`Maestro waited ${names.length} times`);
+    if (!shows[names.length - 1])
+      throw new Error(`Steps "${name}" failed:\nAssert that id: home is visible... FAILED`);
+  };
+  return { names, wait, during: (action: (name: string) => void) => (during = action) };
+}
+
+/** A stand-in for `xcrun simctl` that gives these results in turn, with each run and its limit. */
+function simctl(...results: SimctlResult[]) {
+  const runs: string[][] = [];
+  const limits: number[] = [];
+  const run = (args: string[], limitMs: number) => {
+    runs.push(args);
+    limits.push(limitMs);
+    const result = results[runs.length - 1];
+    if (!result) throw new Error(`simctl ran ${runs.length} times`);
+    return result;
+  };
+  return { runs, limits, run };
+}
+
+/** A report as written: a JSON header line, then a JSON body. */
+const ips = (header: unknown, body: unknown) =>
+  `${JSON.stringify(header)}\n${JSON.stringify(body, null, 2)}\n`;
+
+/**
+ * A crash report as the Simulator's crashes are written on this Mac. Its paths and the abort's
+ * own words must never reach the log. `header` and `body` replace its fields.
+ */
+function report({
+  device = DEVICE,
+  bundle = BUNDLE,
+  bugType = "309",
+  header = {},
+  body = {},
+}: {
+  device?: string;
+  bundle?: string;
+  bugType?: string;
+  header?: Record<string, unknown>;
+  body?: Record<string, unknown>;
+} = {}) {
+  const app = `${HOME}/Library/Developer/CoreSimulator/Devices/${device}/data/Containers/Bundle/Application/0A1B/Clawtrate.app/Clawtrate`;
+  return ips(
+    {
+      app_name: "Clawtrate",
+      bug_type: bugType,
+      bundleID: bundle,
+      name: "Clawtrate",
+      os_version: "macOS 26.1 (25B78)",
+      ...header,
+    },
+    {
+      procName: "Clawtrate",
+      procPath: app,
+      parentProc: "launchd_sim",
+      coalitionName: `com.apple.CoreSimulator.SimDevice.${device}`,
+      exception: { codes: "0x0, 0x0", rawCodes: [0, 0], type: "EXC_CRASH", signal: "SIGABRT" },
+      termination: { namespace: "SIGNAL", indicator: "Abort trap: 6", byProc: "Clawtrate" },
+      asi: { "libsystem_c.dylib": ["abort() called"] },
+      faultingThread: 1,
+      threads: [
+        { id: 1, frames: [{ imageIndex: 0, symbol: "mach_msg2_trap" }] },
+        {
+          id: 2,
+          triggered: true,
+          frames: [
+            { imageIndex: 0, symbol: "__pthread_kill" },
+            { imageIndex: 1, symbol: "pthread_kill" },
+            { imageIndex: 2, symbol: "abort" },
+            { imageIndex: 3 },
+            { imageIndex: 3, symbol: "facebook::react::JSIExecutor::callFunction" },
+            { imageIndex: 3, symbol: "sixthFrameNotNamed" },
+          ],
+        },
+      ],
+      usedImages: [
+        { name: "libsystem_kernel.dylib", path: "/usr/lib/system/libsystem_kernel.dylib" },
+        { name: "libsystem_pthread.dylib", path: "/usr/lib/system/libsystem_pthread.dylib" },
+        { name: "libsystem_c.dylib", path: "/usr/lib/libsystem_c.dylib" },
+        { name: "Clawtrate", path: app },
+      ],
+      ...body,
+    },
+  );
+}
+
+/** A folder of the test's own, removed when the test finishes. */
+function tempDir(prefix: string) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/** A folder of crash reports holding these, each written now unless `at` says when. */
+function reports(...files: Array<{ name: string; text: string; at?: number }>) {
+  const dir = tempDir("ctu-crash-reports-");
+  for (const { name, text, at } of files) {
+    writeFileSync(join(dir, name), text);
+    if (at !== undefined) utimesSync(join(dir, name), at / 1000, at / 1000);
+  }
+  return dir;
+}
+
+const NO_CRASH = "no crash report for it was found since the check began";
+const RUNNING = "the app's process is running (PID 4242)";
+const MISSED = 'Steps "back-in-front" failed:\nAssert that id: home is visible... FAILED';
+const MISSED_AGAIN =
+  'Steps "back-in-front-again" failed:\nAssert that id: home is visible... FAILED';
+const CRASHED =
+  "it crashed since the check began: EXC_CRASH (SIGABRT), top frames __pthread_kill | pthread_kill | abort | Clawtrate | facebook::react::JSIExecutor::callFunction";
+const SHOWED = `notice: Home showed after the app was launched once more, and ${NO_CRASH}.`;
+
+describe("backInFront", () => {
+  beforeEach(() => {
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", DEVICE);
+    vi.stubEnv("CLAWTRATE_IOS_BUNDLE", BUNDLE);
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  /** `backInFront` with these stand-ins and report folders, and each notice it gave. */
+  function check(
+    home: ReturnType<typeof maestro>,
+    device: ReturnType<typeof simctl>,
+    ...dirs: string[]
+  ) {
+    const notices: string[] = [];
+    const done = backInFront(home.wait, {
+      since: SINCE,
+      annotate: async (message, type) => notices.push(`${type}: ${message}`),
+      run: device.run,
+      reports: dirs,
+    });
+    return { done, notices };
+  }
+
+  /** How the check failed, or null when it passed. */
+  const failure = (done: Promise<void>) =>
+    done.then(
+      () => null,
+      (error: Error) => error.message,
+    );
+
+  /** A running app that stayed behind, and the second launch that brings it forward. */
+  const behind = () => simctl(processes(4242), answer(`${BUNDLE}: 4242\n`));
+
+  it("passes when Home shows, and asks the device nothing", async () => {
+    const home = maestro(true);
+    const device = simctl();
+    const { done, notices } = check(home, device, reports({ name: "x.ips", text: report() }));
+    await expect(done).resolves.toBeUndefined();
+    expect(home.names).toEqual(["back-in-front"]);
+    expect(device.runs).toEqual([]);
+    expect(notices).toEqual([]);
+  });
+
+  it("launches an app that runs but stayed behind once more, and passes when Home shows then, saying so", async () => {
+    const home = maestro(false, true);
+    const device = behind();
+    const { done, notices } = check(home, device, reports());
+    await expect(done).resolves.toBeUndefined();
+    expect(home.names).toEqual(["back-in-front", "back-in-front-again"]);
+    expect(device.runs).toEqual([
+      ["spawn", DEVICE, "launchctl", "list"],
+      ["launch", DEVICE, BUNDLE],
+    ]);
+    expect(device.limits).toEqual([60_000, 2 * 60_000]);
+    expect(notices).toEqual([
+      `notice: Home didn't show after the app was brought back: ${RUNNING}, and ${NO_CRASH}.`,
+      SHOWED,
+    ]);
+  });
+
+  it("fails when the app still stays behind after one more launch, with what the device said each time", async () => {
+    const home = maestro(false, false);
+    const device = simctl(processes(4242), answer(`${BUNDLE}: 4242\n`), processes(4242));
+    const { done, notices } = check(home, device, reports());
+    await expect(done).rejects.toThrow(
+      new Error(
+        [
+          MISSED_AGAIN,
+          `When Home didn't show, ${RUNNING}, and ${NO_CRASH}.`,
+          `After one more launch, ${RUNNING}, and ${NO_CRASH}.`,
+        ].join("\n"),
+      ),
+    );
+    expect(device.runs.map((args) => args[0])).toEqual(["spawn", "launch", "spawn"]);
+    expect(notices).toHaveLength(2);
+    expect(notices[1]).toBe(
+      `notice: Home didn't show after one more launch either: ${RUNNING}, and ${NO_CRASH}.`,
+    );
+  });
+
+  it.each([
+    ["isn't running", undefined, "the app's process isn't running"],
+    ["is running again", 4242, RUNNING],
+  ])(
+    "fails at once when the app crashed and %s, with the exception type and the top frames' names, and no path",
+    async (_, pid, state) => {
+      const home = maestro(false, true);
+      const device = simctl(processes(pid), answer(`${BUNDLE}: 4242\n`));
+      const { done, notices } = check(
+        home,
+        device,
+        reports({ name: "Clawtrate-2026-11-28-120000.ips", text: report() }),
+      );
+      const failed = await failure(done);
+      expect(failed).toBe(`${MISSED}\nWhen Home didn't show, ${state}, and ${CRASHED}.`);
+      expect(home.names).toEqual(["back-in-front"]);
+      expect(device.runs).toEqual([["spawn", DEVICE, "launchctl", "list"]]);
+      expect(notices).toEqual([
+        `notice: Home didn't show after the app was brought back: ${state}, and ${CRASHED}.`,
+      ]);
+      for (const said of [failed, ...notices]) {
+        expect(said).not.toMatch(/\/|someone|Abort trap|abort\(\) called|sixthFrameNotNamed/);
+      }
+    },
+  );
+
+  it("fails as a crash when the app's crash report is written while Home is waited for again, though Home showed", async () => {
+    const home = maestro(false, true);
+    const dir = reports();
+    home.during((name) => {
+      if (name === "back-in-front-again") writeFileSync(join(dir, "Clawtrate-late.ips"), report());
+    });
+    const { done, notices } = check(home, behind(), dir);
+    expect(await failure(done)).toBe(
+      [
+        MISSED,
+        `When Home didn't show, ${RUNNING}, and ${NO_CRASH}.`,
+        `After one more launch Home showed, but ${CRASHED}.`,
+      ].join("\n"),
+    );
+    expect(notices[1]).toBe(
+      `notice: Home showed after the app was launched once more, and ${CRASHED}.`,
+    );
+  });
+
+  it("fails as a crash when unreadable reports lie beside the app's crash report, and counts them", async () => {
+    const home = maestro(false, true);
+    const dir = reports(
+      // A header of the app's crash with a body that is no report.
+      { name: "Clawtrate-a.ips", text: ips({ bug_type: "309", bundleID: BUNDLE }, null) },
+      { name: "Clawtrate-b.ips", text: report() },
+      { name: "Clawtrate-c.ips", text: "not a report\nnor this\n" },
+    );
+    const { done } = check(home, behind(), dir);
+    expect(await failure(done)).toBe(
+      `${MISSED}\nWhen Home didn't show, ${RUNNING}, and ${CRASHED} (2 unreadable reports).`,
+    );
+    expect(home.names).toEqual(["back-in-front"]);
+  });
+
+  it("skips a report that is gone by the time it is read, and still fails on the app's crash beside it", async () => {
+    const home = maestro(false, true);
+    const dir = reports({ name: "Clawtrate-b.ips", text: report() });
+    // Listed, and gone when read, as a report the system moves to Retired meanwhile.
+    symlinkSync(join(dir, "moved"), join(dir, "Clawtrate-a.ips"));
+    const { done } = check(home, behind(), dir);
+    expect(await failure(done)).toBe(
+      `${MISSED}\nWhen Home didn't show, ${RUNNING}, and ${CRASHED}.`,
+    );
+  });
+
+  it("finds the app's crash in one folder when another can't be searched, and names that folder's error only by its code", async () => {
+    const home = maestro(false, true);
+    // A file where the folder should be: reading it as a folder fails.
+    const notFolder = join(reports({ name: "not-a-folder", text: "" }), "not-a-folder");
+    const dir = reports({ name: "Clawtrate.ips", text: report() });
+    const { done, notices } = check(home, behind(), notFolder, dir);
+    const failed = await failure(done);
+    expect(failed).toBe(
+      `${MISSED}\nWhen Home didn't show, ${RUNNING}, and ${CRASHED} (a folder of reports couldn't be searched: ENOTDIR).`,
+    );
+    for (const said of [failed, ...notices]) expect(said).not.toContain(notFolder);
+  });
+
+  it("prints no path, address or second line from a crash report, and keeps each frame name short", async () => {
+    const home = maestro(false, true);
+    const framework = `${HOME}/Library/Private.framework/Private`;
+    const text = report({
+      body: {
+        exception: { type: `EXC_CRASH\n${HOME}/private`, signal: "SIGABRT 0x1a2b" },
+        faultingThread: 0,
+        threads: [
+          {
+            frames: [
+              { imageIndex: 0, symbol: `${framework} + 12` },
+              { symbol: "objc_exception_throw 0x00000001a2b3c4d5" },
+              { symbol: "-[RCTCxxBridge handleError:]\nsecond line" },
+              { symbol: 'Clawtrate.App.run() "quoted" `ticked` \\ é' },
+              { symbol: "x".repeat(500) },
+            ],
+          },
+        ],
+        usedImages: [{ name: framework }],
+      },
+    });
+    const { done, notices } = check(home, behind(), reports({ name: "Clawtrate.ips", text }));
+    const said = `it crashed since the check began: unknown type, top frames an unnamed frame | objc_exception_throw | -[RCTCxxBridge handleError:] second line | Clawtrate.App.run() quoted ticked | ${"x".repeat(200)}`;
+    const failed = await failure(done);
+    expect(failed).toBe(`${MISSED}\nWhen Home didn't show, ${RUNNING}, and ${said}.`);
+    expect(notices).toEqual([
+      `notice: Home didn't show after the app was brought back: ${RUNNING}, and ${said}.`,
+    ]);
+    for (const line of [failed!.slice(MISSED.length + 1), ...notices]) {
+      expect(line).not.toMatch(/\/|0x|\n|someone|private/i);
+    }
+  });
+
+  it("counts a report whose fields have the wrong types as unreadable", async () => {
+    const home = maestro(false, true);
+    const dir = reports(
+      { name: "a.ips", text: report({ header: { bug_type: 309 } }) },
+      { name: "b.ips", text: report({ header: { bundleID: [BUNDLE] } }) },
+      { name: "c.ips", text: report({ body: { coalitionName: 42 } }) },
+    );
+    const { done, notices } = check(home, behind(), dir);
+    await expect(done).resolves.toBeUndefined();
+    expect(notices[0]).toBe(
+      `notice: Home didn't show after the app was brought back: ${RUNNING}, and ${NO_CRASH} (3 unreadable reports).`,
+    );
+  });
+
+  it("counts the app's own report past 1 MiB as unreadable", async () => {
+    const home = maestro(false, true);
+    const big = report({ body: { padding: "x".repeat(1024 * 1024) } });
+    const { done, notices } = check(home, behind(), reports({ name: "Clawtrate.ips", text: big }));
+    await expect(done).resolves.toBeUndefined();
+    expect(notices[0]).toContain(`${NO_CRASH} (1 unreadable report).`);
+  });
+
+  // NTFS would set the whole size aside on the disk.
+  it.skipIf(process.platform === "win32")(
+    "reads only the header of another app's report, however big it is",
+    async () => {
+      const home = maestro(false, true);
+      const dir = reports({
+        name: "Preferences.ips",
+        text: report({ bundle: "com.apple.Preferences" }),
+      });
+      // 3 GiB with nothing written past the report: bigger than Node reads into memory at once.
+      truncateSync(join(dir, "Preferences.ips"), 3 * 1024 ** 3);
+      const { done, notices } = check(home, behind(), dir);
+      await expect(done).resolves.toBeUndefined();
+      expect(notices).toEqual([
+        `notice: Home didn't show after the app was brought back: ${RUNNING}, and ${NO_CRASH}.`,
+        SHOWED,
+      ]);
+    },
+  );
+
+  it("takes no report from before the check, from another device, of another app or of no crash for the app's crash", async () => {
+    const home = maestro(false, true);
+    const dir = reports(
+      { name: "Clawtrate-before.ips", text: report(), at: SINCE - 60_000 },
+      {
+        name: "Clawtrate-other-device.ips",
+        text: report({ device: "A0A0A0A0-1100-4000-8000-0000000000FF" }),
+      },
+      { name: "Preferences.ips", text: report({ bundle: "com.apple.Preferences" }) },
+      { name: "Clawtrate-stackshot.ips", text: report({ bugType: "288" }) },
+      { name: "Clawtrate.crash.txt", text: report() },
+    );
+    const { done, notices } = check(home, behind(), dir);
+    await expect(done).resolves.toBeUndefined();
+    expect(notices[0]).toContain(`${NO_CRASH}.`);
+  });
+
+  it("names a process list it couldn't read, doesn't hide Maestro's failure, and doesn't launch the app again", async () => {
+    const home = maestro(false, true);
+    const device = simctl(stopped(60_000), answer(""));
+    const { done } = check(home, device, reports());
+    await expect(done).rejects.toThrow(
+      new Error(
+        `${MISSED}\nWhen Home didn't show, the device's process list couldn't be read (simctl spawn ${DEVICE} launchctl list: stopped after 60 s with no answer), and ${NO_CRASH}.`,
+      ),
+    );
+    expect(device.runs).toHaveLength(1);
+    expect(home.names).toEqual(["back-in-front"]);
+  });
+});
+
+// The stand-in is a shell script, and the Simulator checks run only on a Mac.
+describe.skipIf(process.platform === "win32")("simctlWithin", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  /** An `xcrun` of the test's own running this shell script, first on the PATH. */
+  function xcrun(script: string) {
+    const dir = tempDir("ctu-xcrun-");
+    writeFileSync(join(dir, "xcrun"), `#!/bin/sh\n${script}\n`);
+    chmodSync(join(dir, "xcrun"), 0o755);
+    vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
+  }
+
+  it("stops a simctl that never answers at its limit, even one that ignores SIGTERM, and says so", () => {
+    // It ignores SIGTERM from its start, since an ignored signal stays ignored across `exec`, and
+    // would end by itself only after 20 seconds.
+    xcrun("trap '' TERM\nexec sleep 20");
+    const begun = Date.now();
+    expect(simctlWithin(["pbpaste", DEVICE], 300)).toEqual(stopped(300));
+    expect(Date.now() - begun).toBeLessThan(5_000);
+  });
+
+  it("fails a run whose answer passes its buffer, even one that exits 0", () => {
+    xcrun(`head -c ${64 * 1024 * 1024 + 1} /dev/zero\nexit 0`);
+    expect(simctlWithin(["pbpaste", DEVICE], 30_000)).toEqual(ended("failed (ENOBUFS)"));
+  });
+
+  it("fails a run that couldn't start", () => {
+    vi.stubEnv("PATH", tempDir("ctu-no-xcrun-"));
+    expect(simctlWithin(["pbpaste", DEVICE], 30_000)).toEqual(ended("failed (ENOENT)"));
+  });
+
+  it("fails a run a signal ended", () => {
+    xcrun("kill -TERM $$");
+    expect(simctlWithin(["pbpaste", DEVICE], 30_000)).toEqual(ended("ended by SIGTERM"));
+  });
+});

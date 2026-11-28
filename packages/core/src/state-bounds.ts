@@ -478,6 +478,7 @@ export const RUN: Bound = flagged<Run>()({
   quietEnd: ENUM,
   quietError: runError,
   unansweredInHistory: FLAG,
+  answeredInHistory: FLAG,
   anchorKeyed: FLAG,
   preambles: list(MAX_PREAMBLES_PER_RUN, preamble),
   reasoningAnchor: ID,
@@ -740,6 +741,7 @@ const linkedRun = object<LinkedRun>()({
   sessionKey: ID,
   state: ENUM,
   outcomeKnown: FLAG,
+  hasAnswer: FLAG,
   startedAt: NUMBER,
   endedAt: NUMBER,
 });
