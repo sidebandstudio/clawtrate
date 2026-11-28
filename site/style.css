@@ -1458,127 +1458,296 @@ html:not(.js) .hero .cmd {
   }
 }
 
-/* The download page: one choice per processor. */
-.download {
-  max-width: calc(var(--max) + 2 * var(--edge));
-  margin: 0 auto;
-  padding: clamp(48px, 8vw, 112px) var(--edge) 96px;
+/* The download page. The first screen is the deep sea, in both themes a field of its own: the
+   Lantern, the page's name, both builds, the Terminal install and the facts. Then what happens
+   after the download beside the setup clip, "What's new", and one quiet line on the Clawling's
+   hill. download.js leads with this Mac's build when the browser reports its chip. */
+.dl-hero {
+  --text: #eef5f8;
+  --text-muted: #b6c7d1;
+  --bg-inverse: #f3f3f2;
+  --text-inverse: #111213;
+  --bg-bubble: rgba(255, 255, 255, 0.08);
+  --bg-raised: rgba(255, 255, 255, 0.14);
+  --accent: #3ee6c1;
+  --accent-line: #3ee6c1;
+  --accent-ink: #04261f;
+  --accent-soft: rgba(62, 230, 193, 0.14);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(var(--max), 100% - 2 * var(--edge));
+  max-width: none;
+  margin: 8px auto 0;
+  padding: clamp(28px, 3.4vw, 44px) clamp(16px, 4vw, 48px) clamp(36px, 4.4vw, 56px);
+  border-radius: 32px;
+  text-align: center;
+  color: var(--text);
+  background:
+    radial-gradient(42% 46% at 50% 12%, rgba(69, 189, 245, 0.2), transparent 72%), #081723;
 }
-.download h1 {
-  font-size: var(--t-l);
+/* In light, the sea is shallow water: pale, with the same glow, and dark ink. */
+:root[data-theme="light"] .dl-hero {
+  --text: #111213;
+  --text-muted: #45525c;
+  --bg-inverse: #111213;
+  --text-inverse: #ffffff;
+  --bg-bubble: rgba(8, 23, 35, 0.07);
+  --bg-raised: #ffffff;
+  --accent: #0a6e5c;
+  --accent-line: #0d8f77;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(10, 110, 92, 0.1);
+  background:
+    radial-gradient(42% 46% at 50% 12%, rgba(69, 189, 245, 0.26), transparent 72%), #e6f0f6;
+}
+/* The Lantern rises out of the deep once, on load, then drifts. */
+.dl-lantern-zone {
+  position: relative;
+  animation: dl-surface 1100ms var(--ease) 120ms both;
+}
+@keyframes dl-surface {
+  from {
+    opacity: 0;
+    transform: translateY(48px);
+  }
+}
+.claw-lantern.dl-lantern {
+  width: clamp(104px, 9.4vw, 140px);
+  margin: 0;
+}
+.dl-title {
+  margin-top: clamp(6px, 1vw, 14px);
+  font-size: clamp(40px, 5.6vw, 84px);
   font-weight: 600;
-  line-height: 1.08;
-  letter-spacing: -0.025em;
+  line-height: 1;
+  letter-spacing: -0.04em;
 }
-.download-version {
-  margin-top: 16px;
+.dl-lede {
+  margin-top: clamp(14px, 1.4vw, 20px);
+  max-width: 34em;
+  font-size: clamp(17px, 1.35vw, 20px);
   color: var(--text-muted);
+  text-wrap: balance;
 }
-.download-choices {
+.dl-get {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 32px;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  margin-top: clamp(24px, 2.6vw, 34px);
 }
-.btn-secondary {
-  background: var(--bg-bubble);
-  color: var(--text);
+/* When one build leads, the other is a quiet link beside it. */
+.dl-get[data-lead] {
+  gap: 12px 24px;
 }
-.btn-secondary:hover {
-  background: var(--bg-raised);
-  color: var(--text);
-}
-.download-note {
-  margin-top: 20px;
-  max-width: 34em;
+.dl-other {
   font-size: var(--t-s);
   color: var(--text-muted);
 }
-.download-note a {
-  color: var(--text);
+.dl-other svg {
+  display: none;
 }
-
-/* The download page's tracks: Beta, out now, and Stable, not released yet.
-   Each has its own Claw. Beta's card is the deep sea at night in both themes. */
-.download-lede {
+.dl-chip {
   margin-top: 14px;
   max-width: 40em;
+  font-size: var(--t-s);
   color: var(--text-muted);
 }
-.tracks {
-  display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-  gap: 16px;
-  margin-top: 40px;
+/* The Terminal install: the home page's control, one pill of tabs, command and Copy. */
+.dl-cmd {
+  margin-top: clamp(22px, 2.4vw, 30px);
 }
-.track {
+.js .dl-hero .cmd {
   display: flex;
-  flex-direction: column;
-  border-radius: 28px;
-  overflow: hidden;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px;
+  border-radius: 999px;
   background: var(--bg-bubble);
+}
+.js .dl-hero .cmd-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.js .dl-hero .cmd-tabs {
+  flex: none;
+  margin: 0;
+  background: transparent;
+}
+.js .dl-hero .cmd-box {
+  min-width: 0;
+  padding: 0 0 0 8px;
+  background: transparent;
+}
+html:not(.js) .dl-cmd {
+  width: min(100%, 30em);
+  text-align: left;
+}
+:root:not([data-theme="light"]) .dl-hero .cmd-tabs button[aria-selected="true"] {
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+:root:not([data-theme="light"]) .dl-hero .copy:not(:hover) {
+  background: rgba(255, 255, 255, 0.12);
+}
+/* The facts: one row, each after a check in the accent. */
+.dl-facts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 26px;
+  margin-top: clamp(24px, 2.6vw, 32px);
+  padding: 0;
+  list-style: none;
+  font-size: var(--t-s);
+  color: var(--text-muted);
+}
+.dl-facts li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.dl-facts li::before {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background: var(--accent);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 4.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.dl-facts a {
   color: var(--text);
 }
-.track-stage {
-  position: relative;
+/* Marine snow rises through the whole first screen. */
+.dl-hero .snow i {
+  z-index: -1;
+  animation-name: dl-snow;
+}
+.dl-hero .snow i:nth-child(7) {
+  left: 6%;
+  animation-delay: -6s;
+  animation-duration: 17s;
+}
+.dl-hero .snow i:nth-child(8) {
+  left: 95%;
+  animation-delay: -13s;
+  width: 2px;
+  height: 2px;
+}
+:root[data-theme="light"] .dl-hero .snow i {
+  background: rgba(8, 60, 90, 0.22);
+}
+@keyframes dl-snow {
+  from {
+    transform: translate(0, 0);
+    opacity: 0;
+  }
+  15%,
+  80% {
+    opacity: 1;
+  }
+  to {
+    transform: translate(18px, -640px);
+    opacity: 0;
+  }
+}
+
+/* After the download: one band on a wash of the accent, the steps beside the setup clip. */
+.dl-next {
+  padding-top: clamp(40px, 4.4vw, 64px);
+}
+.dl-band {
   display: grid;
-  place-items: center;
-  height: clamp(240px, 22vw, 300px);
-  overflow: hidden;
-}
-.track-body {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  flex: 1;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: clamp(28px, 4vw, 56px);
+  align-items: center;
   padding: clamp(24px, 3vw, 40px);
+  border-radius: 28px;
+  background: color-mix(in srgb, var(--accent) var(--wash), var(--bg-rail));
 }
-.track-body h2 {
-  margin-top: 12px;
-}
-.track-tag {
-  padding: 3px 12px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: var(--t-s);
-  font-weight: 500;
-}
-.track .download-version,
-.track-text {
-  margin-top: 12px;
-  max-width: 34em;
-}
-.track .download-choices {
+.dl-steps {
   margin-top: 24px;
 }
-/* What each beta added: the release pages' own lists, filled in at deploy. */
-.whats-new {
-  margin-top: clamp(32px, 5vw, 56px);
+.dl-paths {
+  margin-top: 18px;
+  font-size: var(--t-s);
+  color: var(--text-muted);
+}
+.dl-clip .tile-media {
+  aspect-ratio: 16 / 10;
+  border-radius: 18px;
+}
+.dl-clip .tile-media :is(img, video) {
+  object-position: 50% 50%;
+}
+
+/* What each beta added: the release pages' own lists, filled in at deploy. Each beta is one
+   row, its version beside its changes; the newest is on the accent's wash. */
+.dl-news {
+  max-width: calc(var(--max) + 2 * var(--edge));
+  margin: 0 auto;
+  padding: clamp(64px, 7vw, 104px) var(--edge) 0;
 }
 .whats-new summary {
+  display: flex;
+  align-items: center;
+  gap: 14px;
   width: fit-content;
+  list-style: none;
   cursor: pointer;
   border-radius: 10px;
 }
-.whats-new summary::marker {
-  color: var(--text-muted);
+.whats-new summary::-webkit-details-marker {
+  display: none;
+}
+/* The chevron turns when the list opens. */
+.whats-new summary::after {
+  content: "";
+  width: 12px;
+  height: 12px;
+  margin-top: 6px;
+  border-right: 2.5px solid var(--text-muted);
+  border-bottom: 2.5px solid var(--text-muted);
+  transform: translateY(-4px) rotate(45deg);
+  transition: transform 220ms var(--ease);
+}
+.whats-new[open] summary::after {
+  transform: translateY(2px) rotate(-135deg);
 }
 .whats-new h2 {
   display: inline;
-  font-size: var(--t-m);
-  line-height: 1.2;
-  letter-spacing: -0.02em;
 }
 .whats-new-note {
-  margin-top: 8px;
+  margin-top: 10px;
   color: var(--text-muted);
 }
 .whats-new-build {
-  margin-top: 16px;
-  padding: clamp(20px, 2.5vw, 28px);
-  border-radius: 20px;
+  display: grid;
+  grid-template-columns: minmax(0, 16em) minmax(0, 1fr);
+  gap: 6px 24px;
+  align-items: baseline;
+  margin-top: 8px;
+  padding: 16px clamp(18px, 2vw, 24px);
+  border-radius: 18px;
   background: var(--bg-bubble);
+}
+.whats-new-note + .whats-new-build {
+  margin-top: 24px;
+}
+.whats-new-build:has(.whats-new-current) {
+  background: color-mix(in srgb, var(--accent) var(--wash), var(--bg-rail));
 }
 .whats-new-build h3 {
   display: flex;
@@ -1586,7 +1755,9 @@ html:not(.js) .hero .cmd {
   align-items: center;
   gap: 10px;
   font-size: var(--t-s);
-  font-weight: 600;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 .whats-new-current {
@@ -1594,12 +1765,12 @@ html:not(.js) .hero .cmd {
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-weight: 500;
+  font-weight: 600;
 }
 .whats-new-build ul {
-  margin: 12px 0 0;
-  padding-left: 1.2em;
-  color: var(--text-muted);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .whats-new-build li {
   overflow-wrap: anywhere;
@@ -1608,58 +1779,93 @@ html:not(.js) .hero .cmd {
   margin-top: 6px;
 }
 .whats-new-build a {
-  color: inherit;
-}
-.claw-name {
-  position: absolute;
-  left: 22px;
-  bottom: 16px;
-  font-size: 13px;
   color: var(--text-muted);
 }
-/* Beta's stage is the deep sea in both themes, so its caption keeps a light ink. */
-.track-beta .claw-name {
-  color: #b6c7d1;
-}
 
-.track-beta {
-  --text: #eef5f8;
-  --text-muted: #b6c7d1;
-  --bg-inverse: #f3f3f2;
-  --text-inverse: #111213;
-  --bg-bubble: rgba(255, 255, 255, 0.1);
-  --bg-raised: rgba(255, 255, 255, 0.16);
-  --accent: #3ee6c1;
-  --accent-line: #3ee6c1;
-  --accent-ink: #04261f;
-  --accent-soft: rgba(62, 230, 193, 0.14);
-  background: #081723;
+/* Not yet: Stable, Windows and iPhone in one line, beside the Clawling on its hill at
+   daybreak, the sun not quite up. */
+.dl-later {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: clamp(180px, 22%, 280px) minmax(0, 1fr);
+  align-items: center;
+  width: min(var(--max), 100% - 2 * var(--edge));
+  margin: clamp(56px, 6vw, 88px) auto 0;
+  min-height: 168px;
+  border-radius: 28px;
+  background:
+    radial-gradient(40% 70% at 14% 100%, rgba(246, 189, 59, 0.26), transparent 72%),
+    linear-gradient(180deg, #101924 0%, #1c2630 56%, #392e24 100%);
+  color: #eef5f8;
+}
+:root[data-theme="light"] .dl-later {
+  background:
+    radial-gradient(40% 70% at 14% 100%, rgba(246, 189, 59, 0.3), transparent 72%),
+    linear-gradient(180deg, #dcecf7 0%, #f3efe4 68%, #fae3be 100%);
   color: var(--text);
 }
-/* In light, only the stage stays the deep sea; the card is a light one, like Stable's. */
-:root[data-theme="light"] .track-beta {
-  --text: #111213;
-  --text-muted: #55575b;
-  --bg-inverse: #111213;
-  --text-inverse: #ffffff;
-  --bg-bubble: rgba(17, 18, 19, 0.06);
-  --bg-raised: #ffffff;
-  --accent: #0a6e5c;
-  --accent-line: #0d8f77;
-  --accent-ink: #ffffff;
-  --accent-soft: rgba(10, 110, 92, 0.1);
-  background: #edf2f5;
+.dl-later .shore {
+  position: absolute;
+  z-index: -1;
+  left: -6%;
+  width: clamp(260px, 32%, 420px);
+  bottom: -58%;
+  height: 100%;
+  border-radius: 50%;
+  background: #2b333b;
 }
-/* The water's glow fades out above the stage's floor instead of meeting it in a line. */
-.track-beta .track-stage {
-  background:
-    radial-gradient(58% 60% at 50% 60%, rgba(69, 189, 245, 0.2), transparent 70%),
-    linear-gradient(180deg, #0b2030, #081723);
+:root[data-theme="light"] .dl-later .shore {
+  background: #d6d4ce;
 }
-.claw-lantern {
-  width: clamp(150px, 14vw, 196px);
-  margin-top: 8px;
+.claw-clawling.dl-clawling {
+  justify-self: center;
+  width: clamp(104px, 9vw, 128px);
+  margin: 18px 0 0;
 }
+/* The white ball, on the hill and raised against the sky, keeps a darker rim here. */
+.dl-later .ball,
+.dl-later [data-part="ball"] {
+  stroke: #8c9199;
+  stroke-width: 1;
+}
+.dl-later-text {
+  padding: 24px clamp(20px, 4vw, 56px) 24px 0;
+  font-size: clamp(17px, 1.35vw, 20px);
+  font-weight: 500;
+  line-height: 1.45;
+}
+.dl-later-text a {
+  color: inherit;
+  white-space: nowrap;
+}
+
+/* Entrances: below the first screen, the parts rise in turn, once. Content shows without
+   download.js. */
+.dl-entrances .dl-rise {
+  opacity: 0;
+  transform: translateY(22px);
+  transition:
+    opacity 700ms var(--ease),
+    transform 700ms var(--ease);
+  transition-delay: calc(var(--i, 0) * 80ms);
+}
+.dl-entrances .dl-rise.in {
+  opacity: 1;
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dl-lantern-zone {
+    animation: none;
+  }
+  .dl-entrances .dl-rise {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}
+
 /* The Lantern drifts inside its button, which stays put for the pointer. */
 .js .claw-lantern > .claw-art {
   animation: drift 7s ease-in-out infinite;
@@ -1742,6 +1948,10 @@ html:not(.js) .hero .cmd {
   background: rgba(191, 233, 255, 0.16);
   opacity: 0;
 }
+:root[data-theme="light"] .dl-hero .fizz i {
+  border-color: rgba(20, 110, 160, 0.6);
+  background: rgba(69, 189, 245, 0.16);
+}
 .fizz i:nth-child(1) {
   --x: -38px;
   --d: 12px;
@@ -1782,46 +1992,63 @@ html:not(.js) .hero .cmd {
     opacity: 0;
   }
 }
-
-/* Stable: daybreak on the shore, the sun not quite up. */
-.track-stable .track-stage {
-  background:
-    radial-gradient(65% 46% at 50% 72%, rgba(246, 189, 59, 0.28), transparent 72%),
-    linear-gradient(180deg, #101924 0%, #1c2630 56%, #392e24 100%);
-}
-:root[data-theme="light"] .track-stable .track-stage {
-  background:
-    radial-gradient(65% 46% at 50% 72%, rgba(246, 189, 59, 0.28), transparent 72%),
-    linear-gradient(180deg, #dcecf7 0%, #f3efe4 68%, #fae3be 100%);
-}
-:root[data-theme="light"] .shore {
-  background: #d6d4ce;
-}
-/* The white ball, on the hill and raised against the sky, keeps a darker rim here. */
-.track-stable .ball,
-.track-stable [data-part="ball"] {
-  stroke: #8c9199;
-  stroke-width: 1;
-}
-.shore {
-  position: absolute;
-  left: -10%;
-  right: -10%;
-  bottom: -64%;
-  height: 100%;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--text) 7%, var(--bg-bubble));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 10%, transparent);
-}
 .claw-clawling {
   position: relative;
-  width: clamp(140px, 13vw, 180px);
-  align-self: end;
-  margin-bottom: 4%;
 }
-.track-stable .track-tag {
-  background: var(--bg-code);
-  color: var(--text-muted);
+
+/* The download page on narrower windows. */
+@media (max-width: 1040px) {
+  .dl-band {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 760px) {
+  .dl-hero,
+  .dl-later {
+    border-radius: 24px;
+  }
+  .dl-clip .tile-media {
+    aspect-ratio: 4 / 5;
+  }
+  .whats-new-build {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dl-later {
+    grid-template-columns: minmax(0, 1fr);
+    text-align: center;
+  }
+  .dl-later .shore {
+    left: 50%;
+    width: 360px;
+    bottom: auto;
+    top: 96px;
+    height: 360px;
+    translate: -50% 0;
+  }
+  .dl-later-text {
+    order: -1;
+    padding: 28px 24px 4px;
+  }
+  .claw-clawling.dl-clawling {
+    margin-top: 4px;
+  }
+}
+@media (max-width: 640px) {
+  .js .dl-hero .cmd {
+    flex-wrap: wrap;
+    justify-content: center;
+    width: 100%;
+    border-radius: 22px;
+  }
+  .js .dl-hero .cmd-box {
+    flex: 1 1 100%;
+    padding: 0 0 0 12px;
+    text-align: left;
+  }
+  .dl-get .btn {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
 }
 
 /* The Claws: Clawtrate's creatures, from the app's avatar spec on the 40-unit
@@ -2128,9 +2355,6 @@ html:not(.js) .hero .cmd {
   --s: 1;
   padding-top: clamp(48px, 6vw, 72px);
 }
-.download .pedigree {
-  padding: clamp(48px, 6vw, 80px) 0 0;
-}
 .pedigree-title {
   color: var(--text-muted);
   font-size: var(--t-s);
@@ -2237,11 +2461,6 @@ html:not(.js) .hero .cmd {
     order: 2;
   }
 }
-@media (max-width: 900px) {
-  .tracks {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 /* Phones and small tablets: three rows. AWS, Amazon and Sonos; MIT Lincoln
    Laboratory alone; Summit Partners and Philips. The ::before and ::after are
    the two line breaks. The logos keep their own heights at a smaller scale. */
@@ -2271,16 +2490,6 @@ html:not(.js) .hero .cmd {
   .pedigree-logos .logo-mit-lincoln-laboratory {
     width: min(100%, 340px);
     height: auto;
-  }
-  .track {
-    border-radius: 22px;
-  }
-  .track-stage {
-    height: 220px;
-  }
-  .track .download-choices .btn {
-    flex: 1 1 100%;
-    justify-content: center;
   }
 }
 @media (max-width: 360px) {
