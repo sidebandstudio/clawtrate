@@ -1688,6 +1688,34 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     expect(gw.state.sets).toBe(0);
   });
 
+  it("F-552: a bot list read refused while the claim is held sends nothing and lets the claim go, for a rename and for Undo", async () => {
+    const gw = gateway();
+    const me = device(gw);
+    const refresh = me.ctx.refreshBots;
+    let reads = 0;
+    let refused = 1;
+    me.ctx.refreshBots = async () => {
+      reads += 1;
+      if (reads === refused) throw new Error("the gateway was busy");
+      return refresh();
+    };
+    me.engine.sent(KEY, "run-1", "call yourself Juniper");
+    await me.engine.afterRun("pip", KEY, "run-1");
+    expect(gw.state.updates).toEqual([]);
+    expect(me.line()).toMatchObject({ status: "failed", error: "the gateway was busy" });
+    expect(gw.kept()).toMatchObject({ changes: [], claims: [] });
+    // Applied, then Undo's read after its claim (its second) is refused.
+    me.engine.sent(KEY, "run-2", "call yourself Juniper");
+    await me.engine.afterRun("pip", KEY, "run-2");
+    expect(gw.state.updates).toEqual(["Juniper"]);
+    reads = 0;
+    refused = 2;
+    const { run } = me.line()!;
+    await expect(me.engine.undo("pip", run, "Pip", STAMP)).rejects.toThrow("the gateway was busy");
+    expect(gw.state.updates).toEqual(["Juniper"]);
+    expect(gw.kept().claims).toEqual([]);
+  });
+
   it("F-552: Undo sends nothing when the final read shows another bot with the name it puts back", async () => {
     const gw = gateway();
     const me = device(gw);

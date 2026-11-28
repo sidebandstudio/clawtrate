@@ -1018,7 +1018,11 @@ export class BotNames {
         if (claimed === "unavailable") return line({ status: "not-done", reason: "no-record" });
         claimAt = claimedAt;
         // Holding the claim: the bot as the gateway lists it now, on the gateway the read was for.
-        const listed = await this.ctx.refreshBots();
+        // A read refused sent nothing: the claim goes before the error is said.
+        const listed = await this.ctx.refreshBots().catch(async (error: unknown) => {
+          await this.release(op, opId, botId, origin.run, claimedAt);
+          throw error;
+        });
         await this.ctx.sameGateway(stamp);
         if (epoch !== this.epoch) throw new Error(NOTHING_SENT);
         const still = this.ctx.bots().find((each) => each.id === botId);
@@ -1192,7 +1196,10 @@ export class BotNames {
           throw new Error(`Another bot is taking the name ${change.from}, so nothing was sent.`);
         if (claimed !== "written")
           throw new Error("Clawtrate couldn't hold this Undo on the gateway, so nothing was sent.");
-        const listed = await this.ctx.refreshBots();
+        const listed = await this.ctx.refreshBots().catch(async (error: unknown) => {
+          await this.release(op, opId, botId, run, null);
+          throw error;
+        });
         await this.ctx.sameGateway(stamp);
         if (epoch !== this.epoch) throw new Error(NOTHING_SENT);
         // Exactly the name the change gave: a rename since, from anywhere, ends it here.
