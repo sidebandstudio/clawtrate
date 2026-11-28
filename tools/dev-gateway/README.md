@@ -13,9 +13,13 @@ pnpm dev-gateway start --instance acct --with-accounts --with-plugin clawtrate-d
 pnpm dev-gateway reset --instance acct     # when you are done
 ```
 
-`--with-accounts` is for named instances only; the default instance refuses it. `--with-plugin clawtrate-dev-signin` adds the scripted sign-ins and needs `--with-accounts`. Add `--no-seed` to skip the sample conversations.
+`--with-accounts` is for named instances only; the default instance refuses it. `--with-plugin clawtrate-dev-signin` adds the scripted sign-ins and needs `--with-accounts` or `--first-bot`. Add `--no-seed` to skip the sample conversations.
 
-### What the instance contains
+Use `--first-bot` in place of `--with-accounts` to test setup on a gateway with only its own bot. The tool runs noninteractive onboarding with `--auth-choice skip`, then starts the gateway with the usual development restrictions. The fixture has no saved accounts, test key for the default model or sample conversations. With the sign-in plugin, sign in to Acme through Clawtrate before sending a message.
+
+### What a `--with-accounts` instance contains
+
+A `--first-bot` instance has the same scripted providers and none of the accounts below.
 
 Two scripted providers besides `scripted`, both served by the instance's scripted model, with no key in their config entry:
 
@@ -96,6 +100,19 @@ curl -s $P/scripted/accounts/failures
 **Read the reason from the gateway, not from the status.** The gateway decides a failure's reason from its status and its message together. A 402 with no message, or with one it does not recognise ("The request was not accepted (scripted)"), is `billing`; a 402 whose message reads as a quota that resets, a temporary limit or a rate limit ("You exceeded your current quota (scripted)") is `rate_limit`. The account checks assert both.
 
 Mind the gateway's cooldowns: after a failure it rests an account (30 seconds for the first auth or rate-limit failure, 10 minutes for the first billing failure, longer on repeats), during which it skips it for every bot that shares it. A rate-limited account is retried ten times with growing pauses before the run gives up, about two and a half minutes. The account checks sign in accounts of their own for each failure for that reason.
+
+## Holding a task's replies
+
+A check can hold the replies in one task, to act while the gateway waits on the model:
+
+```bash
+curl -s -X POST $P/scripted/hold -d '{"session":"agent:otto:<task>","action":"hold"}'
+curl -s "$P/scripted/hold?session=agent:otto:<task>"   # {session, held, reached, waiting}
+curl -s -X POST $P/scripted/hold -d '{"session":"agent:otto:<task>","action":"next"}'
+curl -s -X POST $P/scripted/hold -d '{"session":"agent:otto:<task>","action":"release"}'
+```
+
+While the task is held, each reply streamed in it sends all its steps and then waits before its end. The gateway has the message's text and calls by then, but writes the message's row and runs its calls only at the end. `reached` counts the replies that got there since `hold`, and `waiting` those still waiting. `next` lets the oldest waiting reply end (409 when none waits), and `release` lets every one end and stops holding. A reply that waits five minutes fails and ends the task's hold, so a check that died frees the task and its later replies aren't held. A body that isn't an object with a `session` is answered 400. `e2e/turns.engine.spec.ts` uses it for #872: a steer sent while the answer waits joins at its end, and the model's next reply then waits with the answer's row written while the run still draws it.
 
 ## Scripted sign-ins
 
