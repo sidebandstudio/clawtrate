@@ -272,17 +272,27 @@ export function useSelection(
     },
     [state.bots, showGatewayBot, gatewayId, target, here],
   );
-  const { openclawUpdating, tasksByBot, transcripts, bots, connection } = state;
+  const { openclawUpdating, quietTails, tasksByBot, transcripts, bots, connection } = state;
   const unreadSeen = useMemo(
     () =>
       unreadSeenOf(seen, gatewayOwnsUnread, {
         ...(openclawUpdating ? { openclawUpdating } : {}),
+        ...(quietTails ? { quietTails } : {}),
         tasksByBot,
         transcripts,
         bots,
         connection,
       }),
-    [seen, gatewayOwnsUnread, openclawUpdating, tasksByBot, transcripts, bots, connection],
+    [
+      seen,
+      gatewayOwnsUnread,
+      openclawUpdating,
+      quietTails,
+      tasksByBot,
+      transcripts,
+      bots,
+      connection,
+    ],
   );
   const tasks = useMemo(
     () => (bot ? (state.tasksByBot[bot.id] ?? []) : []),

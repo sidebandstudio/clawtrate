@@ -187,6 +187,9 @@ import type {
   ConnectionError,
   ConnectionState,
   GatewayStamp,
+  ListedRow,
+  QuietEnd,
+  QuietTail,
   ReadStamp,
   DiscoveryState,
   MessageReaction,
@@ -747,6 +750,8 @@ const linkedRun = object<LinkedRun>()({
   endedAt: NUMBER,
 });
 const caughtUp = object<CaughtUp>()({ reason: ENUM, at: NUMBER });
+/** A task's list row, as a read of its history is checked against it: its time and preview. */
+const listedRow = { updatedAt: NUMBER, preview: text(MAX_TASK_LINE_CHARS) };
 export const TRANSCRIPT: Bound = flagged<Transcript>()({
   runs: list(MAX_RUN_LIST, RUN, { pools: { steps: MAX_STEPS_PER_TASK } }),
   outbox: list(MAX_OUTBOX, OUTGOING),
@@ -771,6 +776,7 @@ export const TRANSCRIPT: Bound = flagged<Transcript>()({
   }),
   error: text(MAX_MESSAGE_LINE_CHARS),
   hasMore: FLAG,
+  listedAs: object<ListedRow>()(listedRow),
   live: object<NonNullable<Transcript["live"]>>()({ runId: ID, text: text(MAX_RUN_TEXT_CHARS) }),
   linkedRuns: map(MAX_LINKED_RUNS, MAX_ID_CHARS, linkedRun),
   interSession: list(MAX_INTER_SESSION, interSession),
@@ -1589,6 +1595,14 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     changes: list(MAX_RECORD_CHANGES, nameRecordChange),
   }),
   openclawUpdating,
+  quietTails: map(
+    MAX_LISTED_TASKS,
+    MAX_ID_CHARS,
+    object<QuietTail>()({
+      ...listedRow,
+      end: object<QuietEnd>()({ readFrom: NUMBER, shown: text(MAX_TASK_LINE_CHARS) }),
+    }),
+  ),
   deviceRequests: DEVICE_REQUESTS,
 });
 /** The listed-tasks pool, applied over the whole state. */

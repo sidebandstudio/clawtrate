@@ -1,4 +1,6 @@
 import {
+  historyHoldsRow,
+  seenThroughQuietTail,
   seenThroughSkillNote,
   seenThroughUpdateNotice,
   updateNoticeScope,
@@ -43,15 +45,17 @@ const NOTHING_SEEN: SeenMap = Object.freeze({}) as SeenMap;
 
 /**
  * What this viewer read, for unread. On a connection that writes, nothing: the gateway's word
- * alone. On a read-only one, its own memory, past the gateway's update line where that is all that
- * came since (F-590): the notice alone doesn't make a task unread.
+ * alone. On a read-only one, its own memory, past the quiet lines that are all that came since
+ * (F-560, F-590): a skill note or an update line alone doesn't make a task unread. Only a history
+ * read after the list held the task's row says so (`historyHoldsRow`), or a read of its last rows
+ * for that row (`quietTails`).
  */
 export function unreadSeenOf(
   seen: SeenMap,
   gatewayOwnsUnread: boolean,
   state: Pick<
     ClawtrateState,
-    "bots" | "tasksByBot" | "transcripts" | "connection" | "openclawUpdating"
+    "bots" | "tasksByBot" | "transcripts" | "connection" | "openclawUpdating" | "quietTails"
   >,
 ): SeenMap {
   if (gatewayOwnsUnread) return NOTHING_SEEN;
@@ -60,11 +64,13 @@ export function unreadSeenOf(
   let next: SeenMap | null = null;
   for (const each of Object.values(state.tasksByBot).flat()) {
     // A skill note by itself doesn't mark a task unread (F-560), nor does an update line (F-590).
-    const transcript = state.transcripts[each.key];
+    const loaded = state.transcripts[each.key];
+    const transcript = historyHoldsRow(each, loaded) ? loaded : undefined;
     const pastNotes = seenThroughSkillNote(each, seen[each.key], transcript, scope);
-    const through = updates
+    const pastLines = updates
       ? seenThroughUpdateNotice(each, pastNotes, transcript, scope)
       : pastNotes;
+    const through = seenThroughQuietTail(each, pastLines, state.quietTails?.[each.key]);
     if (through !== undefined && through !== seen[each.key])
       (next ??= { ...seen })[each.key] = through;
   }

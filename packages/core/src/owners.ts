@@ -498,6 +498,8 @@ export const CLIENT_NOT_WALKED: Record<string, string> = {
   "accounts.signInAbort": "a handle that ends the one sign-in request that waits",
   "routines.ctx": "the client's own functions, handed to the routines engine",
   "usage.ctx": "the client's own functions, handed to the usage engine",
+  "quietTails.ctx":
+    "the client's own functions, handed to the reads of tasks' last rows, which keep their results in the state",
   "botNames.ctx": "the client's own functions, handed to the bot names engine",
   "botNames.published":
     "the record of changes as last published, the same object the state holds (`botNameRecord`)",
@@ -527,6 +529,7 @@ export const CLIENT_PARTS: Record<string, string> = {
   machines: "MachinesEngine",
   waiting: "WaitingIndex",
   quietChecks: "QuietChecks",
+  quietTails: "QuietTailReads",
   computer: "ComputerViews",
 };
 

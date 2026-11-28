@@ -414,6 +414,7 @@ import {
   QuietChecks,
   quietInHistory,
 } from "./quiet-end.ts";
+import { QuietTailReads } from "./quiet-tails.ts";
 import { mentionRows, slashRows, type MenuRow } from "./composer-menus.ts";
 import { listedBots } from "./gateway-bot.ts";
 import {
@@ -1667,6 +1668,14 @@ export class ClawtrateClient {
   private readonly waiting = new WaitingIndex();
   /** What history said of a marked failure of a task this client does not follow (#680). */
   private readonly quietChecks = new QuietChecks();
+  /** Reads of the last rows of tasks whose preview may be a quiet line (`quiet-tails.ts`). */
+  private readonly quietTails = new QuietTailReads({
+    state: () => this.state,
+    setTails: (quietTails) => this.store.update((state) => ({ ...state, quietTails })),
+    request: (method, params) => this.request(method, params),
+    connection: () => this.epoch,
+    marksSkillNotes: () => this.marksSkillNotes(),
+  });
   /** Tasks whose read on opening is on its way: one per task at a time, however often it is asked. */
   private readonly openedReads = new Set<string>();
   /** Reads and writes of the rail's arrangement in the order they were asked, and the latest shown. */
@@ -10946,6 +10955,8 @@ export class ClawtrateClient {
         detail: null,
         partial: sessions.status === "fulfilled" && sessions.value.partial,
       });
+      // The list published before it was ready: its tasks' last rows may be read now.
+      this.quietTails.onTasks();
     }
   }
 
@@ -11165,6 +11176,7 @@ export class ClawtrateClient {
     }
     this.store.update((state) => ({ ...state, tasksByBot }));
     this.releaseKeptRows(before);
+    this.quietTails.onTasks();
   }
 
   /**
@@ -11529,6 +11541,10 @@ export class ClawtrateClient {
         );
         if (stale()) return;
       }
+      // The row as listed before the history is asked for: the history holds whatever made it.
+      const held = Object.values(this.state.tasksByBot)
+        .flat()
+        .find((task) => task.key === key);
       const history = asRecord(
         await this.readAgain(
           () => this.request("chat.history", { sessionKey: key, limit: HISTORY_LIMIT }),
@@ -11649,6 +11665,8 @@ export class ClawtrateClient {
         caughtUp: resync ? { reason: resync, at: this.now() } : current.caughtUp,
         loadedAt: this.now(),
       };
+      if (held) rebuilt.listedAs = { updatedAt: held.updatedAt, preview: held.preview };
+      else delete rebuilt.listedAs;
       this.retainTaskRaw(key, rebuilt);
       this.setTranscript(key, () => withLive(rebuilt));
       const left = quietToRead(rebuilt.runs.filter((run) => quietBefore.has(run.id)));
