@@ -1205,8 +1205,8 @@ function quietLine(
   );
 }
 
-/** The start of a message read for a preview in place of the gateway's: more than two lines show. */
-const MAX_PREVIEW_SOURCE_CHARS = 400;
+/** The most of a message's words kept for a preview in place of the gateway's: more than two lines show. */
+const MAX_PREVIEW_CHARS = 400;
 
 /**
  * A task as a list shows it (the iPhone's Home): while its loaded history ends with quiet lines
@@ -1232,7 +1232,9 @@ export function taskWithoutQuietLines(
     const item = items[index]!;
     if (item.role === "system" || quiet(item)) continue;
     const text = item.blocks.findLast((block) => block.kind === "text" && block.text.trim());
-    if (text?.kind === "text") preview = plainPreview(text.text.slice(0, MAX_PREVIEW_SOURCE_CHARS));
+    // Cut after its Markdown is read, so a long link isn't cut inside its address.
+    if (text?.kind === "text")
+      preview = plainPreview(text.text)?.slice(0, MAX_PREVIEW_CHARS) ?? null;
   }
   return preview === task.preview ? task : { ...task, preview };
 }

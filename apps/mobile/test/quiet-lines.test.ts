@@ -179,6 +179,19 @@ describe("the iPhone's lists after a quiet line", () => {
     });
   });
 
+  it("F-560: the bot's preview past a quiet line is a reply's words, whatever the length of its link's address or of the reply", () => {
+    const address = `https://example.org/${"trail-".repeat(120)}`;
+    const preview = (text: string) =>
+      shown(
+        phone(listed(NOTE_LISTED, T + 40_100), [reply(text, T + 2_000), markedNote(T + 40_000)]),
+        READ,
+      ).preview;
+    expect(preview(`The trail is open: [the map](${address}).`)).toBe(
+      "The trail is open: the map.",
+    );
+    expect(preview("Rain. ".repeat(200))).toBe("Rain. ".repeat(200).slice(0, 400));
+  });
+
   it("F-590: an update line this device followed, after a reply read on the phone, marks neither the task nor the bot unread, and the bot's preview stays the reply", () => {
     const rows = [reply(REPLY, T + 2_000), updateNotice(T + 50_100)];
     const vouched = phone(listed(UPDATE_TEXT, T + 50_200), rows, {
