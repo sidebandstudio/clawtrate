@@ -27,6 +27,8 @@ import {
   serveFront,
   trackAnswer,
   type FrontRequest,
+  KILLED_MS,
+  type MaestroChild,
   type MaestroRun,
   type PictureFailureReads,
 } from "../simulator/harness.ts";
@@ -46,6 +48,16 @@ const asked = (query: Record<string, string>, more: Partial<FrontRequest>): Fron
   at: 0,
   ...more,
 });
+
+/**
+ * The front's clock (`Date.now`) from `start`, which only the test moves (`set`). Not fake timers:
+ * `expect.poll` would move those.
+ */
+const clockAt = (start: number) => {
+  let now = start;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  return { set: (to: number) => void (now = to) };
+};
 
 describe("F-557: the protected front's log of a picture's read", () => {
   it("F-557: names each request's route, picture, status and time, and never a path or a query", () => {
@@ -244,6 +256,7 @@ describe("F-557: the protected front's log of a picture's read", () => {
 describe("F-557: the protected front keeps each answer's end", () => {
   let server: Server | null = null;
   afterEach(async () => {
+    vi.restoreAllMocks();
     server?.closeAllConnections();
     await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
     server = null;
@@ -285,37 +298,39 @@ describe("F-557: the protected front keeps each answer's end", () => {
     return { app, answered };
   };
 
+  /** When the test's clock starts (`clockAt`). */
+  const T0 = Date.UTC(2026, 10, 28, 12, 0, 0);
+
   it("F-557: an answer sent whole keeps its status and how long it took", async () => {
-    const { requests, port, opened, held } = await front();
+    const clock = clockAt(T0);
+    const { requests, port, held } = await front();
     const slow = held();
     const app = ask(port, "/slow");
     const res = await slow;
-    const sent = Date.now();
+    // The server has the request: 250 ms pass, then it answers.
+    clock.set(T0 + 250);
     res.writeHead(200).end("late");
     expect(await app.answered).toBe(200);
     expect(await ask(port, "/quick").answered).toBe(201);
     await expect.poll(() => requests.map(({ ended }) => ended)).toEqual(["sent", "sent"]);
-    expect(requests.map(({ url, status }) => ({ url, status }))).toEqual([
-      { url: "/slow", status: 200 },
-      { url: "/quick", status: 201 },
+    expect(requests.map(({ url, status, at, ms }) => ({ url, status, at, ms }))).toEqual([
+      { url: "/slow", status: 200, at: 0, ms: 250 },
+      { url: "/quick", status: 201, at: 250, ms: 0 },
     ]);
-    // Its end is when its answer was sent or after: by the order of the events.
-    expect(opened + requests[0]!.at + requests[0]!.ms!).toBeGreaterThanOrEqual(sent);
   });
 
   it("F-557: a connection closed before any answer keeps no status, and when it closed", async () => {
-    const { requests, port, opened, held } = await front();
+    const clock = clockAt(T0);
+    const { requests, port, held } = await front();
     const slow = held();
     const { app } = ask(port, "/slow");
-    // The server has the request, and doesn't answer it: then the app gives up.
+    // The server has the request, and doesn't answer it: 250 ms pass, then the app gives up.
     await slow;
-    const closed = Date.now();
+    clock.set(T0 + 250);
     app.destroy();
     await expect.poll(() => requests[0]?.ended).toBe("closed");
     expect(requests[0]!.status).toBeUndefined();
-    // Its end is when the app closed it or after: by the order of the events, not a length of
-    // time a busy machine can stretch.
-    expect(opened + requests[0]!.at + requests[0]!.ms!).toBeGreaterThanOrEqual(closed);
+    expect(requests[0]).toMatchObject({ at: 0, ms: 250 });
   });
 });
 
@@ -325,6 +340,7 @@ describe("F-557: the protected front keeps the gateway's side of what it passed 
   // same of the gateway: the front passes that on.
   let phone = new Agent({ keepAlive: true });
   afterEach(async () => {
+    vi.restoreAllMocks();
     phone.destroy();
     phone = new Agent({ keepAlive: true });
     for (const server of servers.splice(0).filter((each) => each.listening)) {
@@ -375,19 +391,26 @@ describe("F-557: the protected front keeps the gateway's side of what it passed 
   }
 
   it("F-557: a gateway that answers after the app gave up is kept with its status and time, and its request then ends", async () => {
+    const clock = clockAt(Date.UTC(2026, 10, 28, 12, 0, 0));
     const gateway = await holdingGateway();
     const { requests, upstreams, opened, port } = await front(gateway.port);
     await giveUp(port, gateway.held, requests);
-    // Still asked of the gateway after the app gave up, which answers only then.
+    // Still asked of the gateway after the app gave up, which answers 1 s later.
     expect(upstreams.size).toBe(1);
+    clock.set(opened + 1_000);
     gateway.held[0]!.writeHead(200, { "content-type": "application/json" }).end("{}");
     await expect.poll(() => requests[0]!.gateway?.status).toBe(200);
     const [late] = requests;
+    expect(late).toMatchObject({
+      at: 0,
+      ms: 0,
+      ended: "closed",
+      gateway: { status: 200, ms: 1_000 },
+    });
     expect(late!.status).toBeUndefined();
-    expect(late!.gateway!.ms).toBeGreaterThanOrEqual(late!.ms!);
     const described = describeFrontRequests(requests, { opened, now: Date.now(), gatewayLog: "" });
     expect(described.split("\n")[0]).toBe(
-      `+${(late!.at / 1000).toFixed(1)} s GET elsewhere -> no answer: closed after ${late!.ms} ms; the gateway answered 200 after ${late!.gateway!.ms} ms`,
+      "+0.0 s GET elsewhere -> no answer: closed after 0 ms; the gateway answered 200 after 1000 ms",
     );
     // With no app to send it to, the answer's request ends.
     await expect.poll(() => upstreams.size).toBe(0);
@@ -537,6 +560,18 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
   };
   /** What a test leaves to be undone after it, whether it passed or not. */
   const cleanups: Array<() => unknown> = [];
+  /**
+   * Whether `file` exists, waited for until it does: no longer once `done` says so, nor past
+   * `ms`, nor once the test's cleanup runs, so a stand-in that never starts holds nothing.
+   */
+  async function appeared(file: string, done: () => boolean, ms = 10_000): Promise<boolean> {
+    const stop = new AbortController();
+    cleanups.push(() => stop.abort());
+    const waiting = AbortSignal.any([AbortSignal.timeout(ms), stop.signal]);
+    while (!existsSync(file) && !done() && !waiting.aborted)
+      await new Promise((resolve) => setImmediate(resolve));
+    return existsSync(file);
+  }
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -553,47 +588,65 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
     }
   };
 
+  /** A Maestro run's process, standing in: what it does when killed, and how it has exited. */
+  type FakeChild = {
+    kill: MaestroChild["kill"];
+    exitCode: number | null;
+    signalCode: NodeJS.Signals | null;
+  };
+  type FakeRun = {
+    args: string[];
+    running: boolean;
+    child: FakeChild;
+    end: (error: Error) => void;
+  };
+  const driverNotStarted = () =>
+    Object.assign(new Error("hierarchy failed"), { stderr: "iOS driver not ready in time" });
+
   /**
-   * Maestro's `hierarchy`, standing in for `screenText`: its first run says the driver didn't
-   * start, at once, or only when `release` is called, whatever its signal says. A later run ends
-   * only when its signal is aborted, as `execFile` kills a run then. `runs` keeps what each run
-   * was asked, and whether it still runs.
+   * Maestro, standing in for `screenText`'s runner. Its first run says at once that the driver
+   * didn't start, with `first`, or runs until it is killed; any later run runs until killed.
+   * `killed` says what a SIGKILL does to a run: by default its process exits and the run ends at
+   * once. `runs` keeps what each run was asked, and whether it still runs.
    */
-  function standIn(first: "at once" | "on release") {
+  function standIn(
+    options: { first?: "driver didn't start"; killed?: (run: FakeRun) => void } = {},
+  ) {
     vi.stubEnv("CLAWTRATE_IOS_MAESTRO", "maestro");
     vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
-    const runs: Array<{ args: string[]; running: boolean }> = [];
-    let release = () => {};
-    const maestro: MaestroRun = (_file, args, options) =>
-      new Promise((_resolve, reject) => {
-        const run = { args, running: true };
-        runs.push(run);
-        const end = (error: Error) => {
+    const killed =
+      options.killed ??
+      ((run: FakeRun) => {
+        run.child.signalCode = "SIGKILL";
+        run.end(new Error("killed"));
+      });
+    const runs: FakeRun[] = [];
+    const maestro: MaestroRun = (_file, args) => {
+      const child: FakeChild = {
+        exitCode: null,
+        signalCode: null,
+        kill: () => {
+          killed(run);
+          return true;
+        },
+      };
+      const run: FakeRun = { args, running: true, child, end: () => {} };
+      runs.push(run);
+      const done = new Promise<never>((_resolve, reject) => {
+        run.end = (error) => {
           run.running = false;
           reject(error);
         };
-        if (runs.length > 1) {
-          // Started with its signal already aborted, it is killed at once.
-          if (options.signal?.aborted) return end(new Error("killed"));
-          return void options.signal?.addEventListener("abort", () => end(new Error("killed")), {
-            once: true,
-          });
-        }
-        const notStarted = () =>
-          end(
-            Object.assign(new Error("hierarchy failed"), {
-              stderr: "iOS driver not ready in time",
-            }),
-          );
-        if (first === "at once") notStarted();
-        else release = notStarted;
       });
-    return { runs, maestro, release: () => release() };
+      if (runs.length === 1 && options.first === "driver didn't start") run.end(driverNotStarted());
+      return { child, done };
+    };
+    return { runs, maestro };
   }
 
   it("F-557: a screen read past its time is stopped before the guard returns, its second try included", async () => {
     printed();
-    const { runs, maestro } = standIn("at once");
+    const { runs, maestro } = standIn({ first: "driver didn't start" });
     const error = new Error(MAESTRO);
     const screen = (signal: AbortSignal) => screenText(signal, maestro);
     expect(await pictureFailure(error, reads({ screen }), 50)).toBe(error);
@@ -607,15 +660,77 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
 
   it("F-557: a screen read stopped by the guard starts no second try after it", async () => {
     printed();
-    const { runs, maestro, release } = standIn("on release");
+    // Killed, the first try says the driver didn't start, as a try would that hadn't yet.
+    const { runs, maestro } = standIn({ killed: (run) => run.end(driverNotStarted()) });
     const error = new Error(MAESTRO);
-    let read: Promise<string> | undefined;
-    const screen = (signal: AbortSignal) => (read = screenText(signal, maestro));
+    const screen = (signal: AbortSignal) => screenText(signal, maestro);
     expect(await pictureFailure(error, reads({ screen }), 50)).toBe(error);
-    // The first try says the driver didn't start only after the guard returned.
-    release();
-    await expect(read).rejects.toThrow();
     expect(runs).toHaveLength(1);
+    expect(runs[0]!.running).toBe(false);
+  });
+
+  it("F-557: the guard waits for a stopped screen read until its run has ended, though that takes longer than the read's time", async () => {
+    const out = printed();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    // Killed, the run's process takes 5 s to go, and the run ends then.
+    const { runs, maestro } = standIn({
+      killed: (run) =>
+        void setTimeout(() => {
+          run.child.signalCode = "SIGKILL";
+          run.end(new Error("killed"));
+        }, 5_000),
+    });
+    const error = new Error(MAESTRO);
+    let returned = false;
+    const guard = pictureFailure(
+      error,
+      reads({ screen: (signal) => screenText(signal, maestro) }),
+      1_000,
+    ).finally(() => (returned = true));
+    // The read's time runs out, and the run is killed; the read's time passes once more.
+    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(runs.map(({ running }) => running)).toEqual([true]);
+    expect(returned).toBe(false);
+    // The run ends, and only then does the guard return.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await guard).toBe(error);
+    expect(runs.map(({ running }) => running)).toEqual([false]);
+    expect(out.text()).toContain("F-557: the screen couldn't be read (it timed out).");
+  });
+
+  it("F-557: a stopped screen read whose process is still alive after its SIGKILL is said not to have stopped, never ended", async () => {
+    for (const [killed, line] of [
+      // Alive: no exit code and no signal.
+      [() => {}, "F-557: the screen couldn't be read (it didn't stop after SIGKILL)."],
+      // Exited by its SIGKILL, with its output still held open by something else.
+      [
+        (run: FakeRun) => {
+          run.child.signalCode = "SIGKILL";
+        },
+        "F-557: the screen couldn't be read (it was killed, but its output stayed open).",
+      ],
+    ] as const) {
+      const out = printed();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const { runs, maestro } = standIn({ killed });
+      const error = new Error(MAESTRO);
+      let returned = false;
+      const guard = pictureFailure(
+        error,
+        reads({ screen: (signal) => screenText(signal, maestro) }),
+        1_000,
+      ).finally(() => (returned = true));
+      await vi.advanceTimersByTimeAsync(1_000 + KILLED_MS - 1);
+      expect(returned).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await guard).toBe(error);
+      expect(runs.map(({ running }) => running)).toEqual([true]);
+      expect(out.text()).toContain(line);
+      expect(out.text()).not.toContain("timed out");
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
   });
 
   it(
@@ -639,12 +754,15 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
       // The guard's time runs out only once the stand-in runs: no timer decides the order.
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const error = new Error(MAESTRO);
+      let returned = false;
       const guard = pictureFailure(
         error,
         reads({ screen: (signal) => screenText(signal) }),
         60_000,
-      );
-      while (!existsSync(started)) await new Promise((resolve) => setImmediate(resolve));
+      ).finally(() => (returned = true));
+      // Waited for until it runs, and no longer once the guard has returned, as it would if the
+      // stand-in didn't start.
+      expect(await appeared(started, () => returned), "the stand-in Maestro started").toBe(true);
       const pid = Number(readFileSync(started, "utf8"));
       cleanups.push(() => alive(pid) && process.kill(pid, "SIGKILL"));
       expect(alive(pid)).toBe(true);
@@ -653,6 +771,18 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
       expect(alive(pid)).toBe(false);
     },
   );
+
+  it("F-557: the wait for a stand-in's start ends with its time, with the guard, or with the test's cleanup", async () => {
+    const missing = join(tmpdir(), `clawtrate-never-started-${process.pid}`);
+    expect(await appeared(missing, () => false, 50)).toBe(false);
+    let returned = false;
+    const byGuard = appeared(missing, () => returned, 60_000);
+    returned = true;
+    expect(await byGuard).toBe(false);
+    const byCleanup = appeared(missing, () => false, 60_000);
+    for (const cleanup of cleanups.splice(0)) cleanup();
+    expect(await byCleanup).toBe(false);
+  });
 
   it("F-557: with the line on screen, the front's requests and the app's reason join Maestro's failure", async () => {
     const out = printed();
@@ -695,7 +825,12 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
     "F-557: a screen that can't be read, or doesn't answer, still prints the front's requests, and Maestro's failure is thrown as it was",
     { timeout: 2_000 },
     async () => {
-      for (const screen of [async () => Promise.reject(new Error("driver stopped")), never]) {
+      // One that doesn't answer ends once stopped, as Maestro's run does once killed.
+      const stalls = (signal: AbortSignal) =>
+        new Promise<never>((_resolve, reject) =>
+          signal.addEventListener("abort", () => reject(new Error("killed")), { once: true }),
+        );
+      for (const screen of [async () => Promise.reject(new Error("driver stopped")), stalls]) {
         const out = printed();
         const maestro = new Error(MAESTRO);
         expect(await pictureFailure(maestro, reads({ screen }), 50)).toBe(maestro);

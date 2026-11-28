@@ -4,7 +4,7 @@
 // checks can cut and restore, a gateway that speaks another protocol, and a
 // protected address for the gateway.
 
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync, type ChildProcess } from "node:child_process";
 import {
   closeSync,
   existsSync,
@@ -298,50 +298,93 @@ async function mistyped(commands: Step[], output: string): Promise<string> {
 type Node = { attributes?: Record<string, string>; children?: Node[] };
 const BOUNDS = /\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/;
 
-/**
- * How a Maestro command is run: a promise of what it wrote, which settles once the run has
- * ended. With `signal`, the run is killed once the signal is aborted.
- */
+/** A Maestro run's process: what kills it, and whether it has exited, and how. */
+export type MaestroChild = Pick<ChildProcess, "kill" | "exitCode" | "signalCode">;
+
+/** How a Maestro command is run: its process, and what it wrote, once the run has ended. */
 export type MaestroRun = (
   file: string,
   args: string[],
-  options: { maxBuffer: number; signal?: AbortSignal },
-) => Promise<{ stdout: string; stderr: string }>;
+  options: { maxBuffer: number },
+) => { child: MaestroChild; done: Promise<{ stdout: string; stderr: string }> };
+
+/** `execFile`, whose promise settles once the process has exited and its output has closed. */
+const maestroRun: MaestroRun = (file, args, options) => {
+  const running = run(file, args, options);
+  return { child: running.child, done: running };
+};
+
+/** How long a run killed by its signal is waited for, at most, before the read says it didn't end. */
+export const KILLED_MS = 30_000;
+
+/** A read whose Maestro run hadn't ended `KILLED_MS` after its SIGKILL, and why, by its process. */
+export class NotStopped extends Error {
+  readonly why: "didn't stop after SIGKILL" | "was killed, but its output stayed open";
+  constructor(why: NotStopped["why"]) {
+    super(`The screen read ${why}.`);
+    this.why = why;
+  }
+}
 
 /**
- * `execFile`, killed with SIGKILL once `signal` is aborted. `execFile`'s own `signal` sends
- * SIGTERM whatever `killSignal` says, which a process can ignore, and settles at once, while the
- * process may still run; this settles only when the process has exited.
+ * A run's `done`; once `signal` is aborted, its process is killed with SIGKILL, which can't be
+ * ignored. `execFile`'s own `signal` sends SIGTERM whatever `killSignal` says, and settles at
+ * once, while the process may still run. The run is then waited for until it has ended, up to
+ * `KILLED_MS`, past which this fails with `NotStopped`: by the process's exit code and signal,
+ * it is still alive, or it has exited and something else holds its output open.
  */
-const maestroRun: MaestroRun = (file, args, { signal, ...options }) => {
-  const running = run(file, args, options);
-  const kill = () => running.child.kill("SIGKILL");
-  signal?.addEventListener("abort", kill, { once: true });
-  return running.finally(() => signal?.removeEventListener("abort", kill));
-};
+function killedOnAbort<T>(done: Promise<T>, child: MaestroChild, signal: AbortSignal): Promise<T> {
+  let backstop: ReturnType<typeof setTimeout> | undefined;
+  let kill = () => {};
+  const unended = new Promise<never>((_resolve, reject) => {
+    kill = () => {
+      child.kill("SIGKILL");
+      backstop = setTimeout(() => {
+        const exited = child.exitCode !== null || child.signalCode !== null;
+        reject(
+          new NotStopped(
+            exited ? "was killed, but its output stayed open" : "didn't stop after SIGKILL",
+          ),
+        );
+      }, KILLED_MS);
+    };
+  });
+  if (signal.aborted) kill();
+  else signal.addEventListener("abort", kill, { once: true });
+  done
+    .finally(() => {
+      signal.removeEventListener("abort", kill);
+      clearTimeout(backstop);
+    })
+    .catch(() => {});
+  return Promise.race([done, unended]);
+}
 
 /**
  * Maestro's view of the screen, as JSON text. Like `steps`, a driver that did
  * not start is no result of the app's: it is asked once more, with the runner
  * installed afresh. With `signal`, the read ends when it is aborted: the try
- * running then is killed, and no try starts after it.
+ * running then is killed (`killedOnAbort`) and waited for, and no try starts after it.
  */
 async function hierarchy(signal?: AbortSignal, maestro: MaestroRun = maestroRun): Promise<string> {
   for (let attempt = 1; ; attempt += 1) {
     signal?.throwIfAborted();
+    const { child, done } = maestro(
+      need("CLAWTRATE_IOS_MAESTRO"),
+      [
+        "--device",
+        env.device,
+        "hierarchy",
+        attempt === 1 ? "--no-reinstall-driver" : "--reinstall-driver",
+      ],
+      { maxBuffer: 64 * 1024 * 1024 },
+    );
     try {
-      const { stdout } = await maestro(
-        need("CLAWTRATE_IOS_MAESTRO"),
-        [
-          "--device",
-          env.device,
-          "hierarchy",
-          attempt === 1 ? "--no-reinstall-driver" : "--reinstall-driver",
-        ],
-        { maxBuffer: 64 * 1024 * 1024, ...(signal ? { signal } : {}) },
-      );
+      const { stdout } = await (signal ? killedOnAbort(done, child, signal) : done);
       return stdout;
     } catch (error) {
+      // Stopped: no second try, whatever the first one said.
+      if (signal?.aborted) throw error;
       const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
       if (attempt === 1 && DRIVER_DID_NOT_START.test(`${stdout}${stderr}`)) continue;
       throw error;
@@ -1541,14 +1584,16 @@ export function pictureReasons(log: string): string[] {
 
 /**
  * A read for a failure's message, given `ms`: what it gave, or that it threw or ran past `ms`.
- * Once `ms` has passed, the read's `signal` is aborted and the read is given as long again to
- * end, so a read that follows its signal has ended, and started nothing more, before this
- * returns. One that doesn't is left to itself after that.
+ * Once `ms` has passed, the read's `signal` is aborted. A `stoppable` read (the screen's, whose
+ * run is killed and waited for, `killedOnAbort`) is then waited for until it has ended, so it
+ * isn't running when this returns; one that didn't end says why (`NotStopped`), and is never
+ * taken as ended. Any other read is given as long again to end, and left to itself after that.
  */
 async function within<T>(
   read: (signal: AbortSignal) => T | Promise<T>,
   ms: number,
-): Promise<{ ok: true; value: T } | { ok: false; why: "threw" | "timed out" }> {
+  stoppable = false,
+): Promise<{ ok: true; value: T } | { ok: false; why: "threw" | "timed out" | NotStopped["why"] }> {
   const stop = new AbortController();
   const reading = Promise.resolve().then(() => read(stop.signal));
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1562,11 +1607,13 @@ async function within<T>(
     ]);
     if (done) return done;
     stop.abort();
+    const ended = reading.then(
+      () => null,
+      (error: unknown) => (error instanceof NotStopped ? error.why : null),
+    );
+    if (stoppable) return { ok: false, why: (await ended) ?? "timed out" };
     await closeWithin(
-      reading.then(
-        () => {},
-        () => {},
-      ),
+      ended.then(() => {}),
       ms,
     );
     return { ok: false, why: "timed out" };
@@ -1579,7 +1626,10 @@ async function within<T>(
 
 /** What F-557's check reads to explain a failure at the protected address. */
 export type PictureFailureReads = {
-  /** Maestro's view of the screen, as text, read until `signal` is aborted (`screenText`). */
+  /**
+   * Maestro's view of the screen, as text, read until `signal` is aborted (`screenText`): once
+   * it is, the read ends, or fails with `NotStopped`.
+   */
   screen: (signal: AbortSignal) => Promise<string>;
   /** The front's requests, described (`describeFrontRequests`). */
   front: () => string;
@@ -1593,8 +1643,9 @@ export type PictureFailureReads = {
  * app's reasons are printed and added to `error`'s message, with `error` as the cause. When the
  * screen can't be read, they are printed and `error` is thrown as it was, as it is when the screen
  * shows another failure. Each read is given `ms`: one that throws or runs past it is noted in a
- * fixed line, a read past it is stopped by its signal before this returns (`within`), and
- * anything else that fails here leaves `error` as it was.
+ * fixed line, and a read past it is stopped by its signal (`within`). The screen's read is waited
+ * for until it has ended, or noted as not stopped. Anything else that fails here leaves `error`
+ * as it was.
  */
 export async function pictureFailure(
   error: unknown,
@@ -1602,7 +1653,7 @@ export async function pictureFailure(
   ms = 60_000,
 ): Promise<unknown> {
   try {
-    const screen = await within(reads.screen, ms);
+    const screen = await within(reads.screen, ms, true);
     if (screen.ok && !screen.value.includes(SENT_PICTURE_LINES.failed)) return error;
     const front = await within(reads.front, ms);
     const log = await within(reads.log, ms);
