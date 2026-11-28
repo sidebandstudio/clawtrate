@@ -817,18 +817,28 @@ export function helloWatcher(): (chunk: Buffer) => boolean {
 }
 
 /**
+ * The most connects Reconnect may abandon before the one that settles. #678's run on a slow hosted
+ * runner abandoned two, and three leaves room for a slower one. More is a retry storm.
+ */
+const MAX_ABANDONED = 3;
+
+/**
  * Whether the WebSockets opened since Reconnect was tapped are one connection that stayed up (#611).
- * It passes any number of connections that closed without hello, then one that got hello and is
+ * It passes up to three connections that closed without hello, then one that got hello and is
  * still open. A connect that never got hello was abandoned, not dropped: on a slow hosted runner
  * the app can give up on several connects the gateway hasn't answered and open another each time
- * (#611, #1032), and the step's 180 s wait bounds how many. One that got hello and then closed has
- * dropped, and two that each got hello are a drop and a reconnect: both fail, as do a last
- * connection without hello or no longer open, one without hello that is still open, and none.
+ * (#611, #1032). Neither of the check's waits bounds how many: Maestro's 180 s wait for the
+ * connected dot only limits how long they can go on, and the list is read after a separate wait of
+ * up to 120 s for the status strip to go. So the cap does, and a fourth abandoned connect fails.
+ * One that got hello and then closed has dropped, and two that each got hello are a drop and a
+ * reconnect: both fail, as do a last connection without hello or no longer open, one without
+ * hello that is still open, and none.
  */
 export function reconnectedOnce(since: readonly ProxiedConnection[]): boolean {
   const last = since.at(-1);
   if (!last?.hello || last.closed) return false;
-  return since.slice(0, -1).every((each) => !each.hello && each.closed);
+  const abandoned = since.slice(0, -1);
+  return abandoned.length <= MAX_ABANDONED && abandoned.every((each) => !each.hello && each.closed);
 }
 
 /** One line per connection, with times in ms from `from`. */

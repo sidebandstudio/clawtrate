@@ -13,6 +13,7 @@ import {
   lastUserText,
   messageText,
   gatewayTurnPrompt,
+  NO_REPLY_WRITTEN,
   planReply,
   SILENT_REPLY,
   runtimeFacts,
@@ -559,6 +560,12 @@ export function startFakeProvider(options: FakeProviderOptions) {
         log(
           `completion messages=${messages.map((m) => m.role[0]).join("")} tools=${toolNames.length} steps=${steps.map((s) => s.kind).join(",")} last=${last?.role ?? "-"}:${JSON.stringify(messageText(last ?? { role: "user" }).slice(0, 200))}`,
         );
+        // A prompt with no script, whole, so a seed that stopped on one can be read (#1082).
+        if (steps.some((step) => step.kind === "text" && step.text.startsWith(NO_REPLY_WRITTEN))) {
+          log(
+            `no reply written for user:${JSON.stringify((lastUserText(messages) ?? "").slice(0, 2000))}`,
+          );
+        }
         if (body.stream === false) {
           sendJson(res, 200, nonStreamingBody(model, id, steps));
           return;

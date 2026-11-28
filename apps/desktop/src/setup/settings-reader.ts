@@ -35,8 +35,22 @@ import {
 import { accountHome, packagedApp, personsLaunch, SetupRefusedError } from "./world.ts";
 
 export const SETTINGS_LIMIT = 1024 * 1024;
-/** The helper's deadline, and the parse worker's. */
+/** The helper's deadline, and the parse worker's first. */
 export const READ_DEADLINE_MS = 2_000;
+/**
+ * A parse whose worker gave no answer (still starting at its deadline on a busy computer, or
+ * ended before it answered) says nothing about the settings: it is started again this many
+ * times, each with twice the last one's time, before the look says it couldn't finish. Settings
+ * the worker answered it can't use are said at once. At the usual deadline: 2 + 4 + 8 s, and up to
+ * `WORKER_EXIT_MS` after each for its worker to exit: 20 s.
+ */
+export const PARSE_RETRIES = 2;
+/**
+ * How long a parse waits for its worker to have exited after it ended it, before the next
+ * attempt starts: two workers at once would make a busy computer busier. A worker ended this
+ * way stops at its next instruction; one that hasn't exited by then ends the read as unfinished.
+ */
+export const WORKER_EXIT_MS = 2_000;
 const WORKER_LIMITS = { maxOldGenerationSizeMb: 32, maxYoungGenerationSizeMb: 8, stackSizeMb: 4 };
 /** All the helper may write: "ok <device> <inode>\n" and at most the limit, or one refusal line. */
 const HELPER_OUTPUT_LIMIT = SETTINGS_LIMIT + 45;
@@ -124,6 +138,12 @@ export type ReaderOptions = {
   worker: URL;
   deadlineMs?: number;
   retryHelperTimeout?: () => boolean;
+  /** The host's log: a parse read again says so, with fixed words, its attempt and its time only. */
+  log?: (line: string) => void;
+  /** Only this profile's settings, as Connect reads the one the look chose. */
+  only?: SettingsProfile;
+  /** Whether the caller has moved on: no further attempt starts then. */
+  cancelled?: () => boolean;
 };
 
 const refused = (why: (typeof UNSAFE_WHY)[number]): Refusal => ({
@@ -223,8 +243,11 @@ export async function readLocalSettings(
   options: ReaderOptions,
 ): Promise<{ profile: SettingsProfile; outcome: SettingsOutcome }[]> {
   const results = [];
+  // A worker that didn't exit in time stops the whole read: no other worker starts beside it.
+  const workers = { stalled: false };
   for (const { profile, folder } of SETTINGS_PROFILES) {
-    const outcome = await readProfile(options, profile, folder);
+    if (options.only && profile !== options.only) continue;
+    const outcome = await readProfile(options, profile, folder, workers);
     const absent = outcome.kind === "refused" && outcome.reason === "absent";
     if (profile === "default" || !absent) results.push({ profile, outcome });
   }
@@ -294,12 +317,44 @@ async function readProfile(
   options: ReaderOptions,
   profile: SettingsProfile,
   folder: string,
+  workers: { stalled: boolean },
 ): Promise<SettingsOutcome> {
   const opened = await openSettingsFile({ ...options, folder, file: SETTINGS_FILE });
   if (opened.kind === "refused") return opened;
   const text = opened.bytes.toString("utf8");
   opened.bytes.fill(0);
-  const parsed = await parseInWorker(text, profile, options.worker, options.deadlineMs);
+  const deadlineMs = options.deadlineMs ?? READ_DEADLINE_MS;
+  const attempts = PARSE_RETRIES + 1;
+  let parsed: Parsed = { kind: "refused", reason: "unreadable", why: "worker" };
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    // Just before each worker starts: none once the caller has moved on, or once one stalled.
+    if (options.cancelled?.() || workers.stalled) break;
+    const started = Date.now();
+    const answer = await parseWorker(
+      text,
+      profile,
+      options.worker,
+      deadlineMs * 2 ** (attempt - 1),
+    );
+    parsed = answer.parsed;
+    if (!answer.exited) workers.stalled = true;
+    const ms = Date.now() - started;
+    if (!answer.noAnswer) {
+      if (attempt > 1)
+        options.log?.(`[setup] settings read: attempt ${attempt} answered in ${ms} ms`);
+      break;
+    }
+    // A look or Connect that was left starts nothing more.
+    if (options.cancelled?.()) break;
+    // The next attempt only once this one's worker has exited.
+    const last = attempt === attempts || !answer.exited;
+    options.log?.(
+      last
+        ? `[setup] settings read: attempt ${attempt} of ${attempts} gave no answer (${answer.noAnswer}) in ${ms} ms; giving up`
+        : `[setup] settings read: attempt ${attempt} of ${attempts} gave no answer (${answer.noAnswer}) in ${ms} ms; reading again`,
+    );
+    if (last) break;
+  }
   if (parsed.kind !== "found") return parsed;
   return {
     kind: "found",
@@ -623,27 +678,59 @@ async function readThroughProc(home: FileHandle, folder: string, file: string): 
   }
 }
 
+/** Why a parse worker gave no answer, in the host's log: each a fixed word. */
+type NoAnswer = "deadline" | "crash" | "resource limit" | "unusable answer";
+
 /** The lexer, `json5` and the rules, in a worker with resource limits and a deadline. */
-export function parseInWorker(
+export async function parseInWorker(
   text: string,
   profile: SettingsProfile,
   worker: URL,
   deadlineMs = READ_DEADLINE_MS,
 ): Promise<Parsed> {
+  return (await parseWorker(text, profile, worker, deadlineMs)).parsed;
+}
+
+/**
+ * `parseInWorker`, with why the worker gave no answer when it gave none, resolved once its
+ * worker has exited, or `WORKER_EXIT_MS` after it was ended, with whether it exited.
+ */
+function parseWorker(
+  text: string,
+  profile: SettingsProfile,
+  worker: URL,
+  deadlineMs: number,
+): Promise<{ parsed: Parsed; noAnswer?: NoAnswer; exited: boolean }> {
   const failed = { kind: "refused", reason: "unreadable", why: "worker" } as const;
   if (Buffer.byteLength(text, "utf8") > SETTINGS_LIMIT)
-    return Promise.resolve({ kind: "refused", reason: "unreadable", why: "large" });
+    return Promise.resolve({
+      parsed: { kind: "refused", reason: "unreadable", why: "large" },
+      exited: true,
+    });
   return new Promise((done) => {
     let settled = false;
     let thread: Worker | undefined;
-    const finish = (result: Parsed) => {
+    const finish = (parsed: Parsed | null, noAnswer: NoAnswer) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      void thread?.terminate();
-      done(result);
+      const answer = parsed ? { parsed } : { parsed: failed, noAnswer };
+      if (!thread) return done({ ...answer, exited: true });
+      let wait: ReturnType<typeof setTimeout> | undefined;
+      void Promise.race([
+        thread.terminate().then(
+          () => true,
+          () => true,
+        ),
+        new Promise<boolean>(
+          (stalled) => (wait = setTimeout(() => stalled(false), WORKER_EXIT_MS)),
+        ),
+      ]).then((exited) => {
+        clearTimeout(wait);
+        done({ ...answer, exited });
+      });
     };
-    const timer = setTimeout(() => finish(failed), deadlineMs);
+    const timer = setTimeout(() => finish(null, "deadline"), deadlineMs);
     try {
       thread = new Worker(worker, {
         workerData: { text, profile },
@@ -654,12 +741,16 @@ export function parseInWorker(
         stderr: true,
       });
     } catch {
-      finish(failed);
+      finish(null, "crash");
       return;
     }
-    thread.once("message", (message: unknown) => finish(validExtracted(message) ?? failed));
-    thread.once("error", () => finish(failed));
-    thread.once("exit", () => finish(failed));
+    thread.once("message", (message: unknown) =>
+      finish(validExtracted(message), "unusable answer"),
+    );
+    thread.once("error", (error: NodeJS.ErrnoException) =>
+      finish(null, error?.code === "ERR_WORKER_OUT_OF_MEMORY" ? "resource limit" : "crash"),
+    );
+    thread.once("exit", () => finish(null, "crash"));
   });
 }
 
