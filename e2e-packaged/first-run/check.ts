@@ -400,6 +400,7 @@ async function waitForGatewayReturn(
   const name = "first-run-connection-sample.png";
   const frame = join(directory, name);
   const reader = join(directory, "first-run-connection-label");
+  let reportedReaderFailure = false;
   while (performance.now() < deadline) {
     await readWindow();
     const sampledAt = performance.now();
@@ -407,14 +408,23 @@ async function waitForGatewayReturn(
     onSample?.();
     // Read the rendered label even if a modal hides the shell from Accessibility.
     await screenshot(name, false, directory);
-    const { stdout } = await run(reader, [frame], { timeout: 8000 });
-    if (stdout.trim() === "Reconnecting") {
+    const label = await run(reader, [frame], { timeout: 8000 }).then(
+      ({ stdout }) => stdout.trim(),
+      () => {
+        if (!reportedReaderFailure) {
+          record({
+            kind: "fixture",
+            text: "The connection label reader failed on one frame. Sampling continues.",
+          });
+          reportedReaderFailure = true;
+        }
+        return "";
+      },
+    );
+    if (label === "Reconnecting") {
       timeline.reconnectNoticeAt ??= seconds(sampledAt - start);
     }
-    if (
-      timeline.reconnectNoticeAt !== null &&
-      (hasText(/^Connected$/) || stdout.trim() === "Connected")
-    ) {
+    if (timeline.reconnectNoticeAt !== null && (hasText(/^Connected$/) || label === "Connected")) {
       timeline.connectedAt = seconds(sampledAt - start);
       copyFileSync(frame, join(out!, screenshotName));
       return sampledAt;
