@@ -98,6 +98,21 @@ test.describe("Settings › Models in the fixture", () => {
     await expect(page.getByRole("button", { name: /^Put back / })).toHaveCount(0);
   });
 
+  test("after Save and restart is pressed, Cancel waits for OpenClaw's answer", async ({
+    page,
+  }) => {
+    await openFixture(page, `${ADMIN}&models=held&modelsave=hold`);
+    await models(page);
+    const line = page.getByRole("status").filter({ hasText: "Cancel" });
+    const cancel = line.getByRole("button", { name: "Cancel", exact: true });
+    await expect(cancel).toBeEnabled();
+    await line.getByRole("button", { name: "Save and restart", exact: true }).click();
+    await expect(cancel).toBeDisabled();
+    await expect(
+      line.getByRole("button", { name: "Save and restart", exact: true }),
+    ).toBeDisabled();
+  });
+
   test("the pickers offer only accounts every bot sees, not one a single bot keeps", async ({
     page,
   }) => {

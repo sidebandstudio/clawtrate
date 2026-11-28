@@ -52,6 +52,7 @@
 //                             that waits for Save and restart, with the gateway's reload off) or
 //                             since (the read-back found another device's value), or refused
 //                             (a change is refused before it is sent, as for another gateway)
+//   modelsave=hold            a Models save is never answered, as while OpenClaw restarts
 //   clear=<status>            how Unlock or Clear order ends (default cleared): refused, unanswered,
 //                             kept, unread, moved (the order is Home's alone), unsent, or hold
 //                             (sending until releaseClear(), then cleared)
@@ -126,6 +127,8 @@ export type AccountParams = {
   clear: string | null;
   /** Settings › Models' last change, when the address names one: held or since. */
   models: "held" | "since" | "refused" | "long" | null;
+  /** A Models save is never answered. */
+  modelsHold: boolean;
   /**
    * The open bot's model and its model list (#799): `refused`, the list doesn't allow the bot's
    * own model; `added`, Clawtrate has just added it, with Undo.
@@ -195,6 +198,7 @@ export function accountParams(params: URLSearchParams): AccountParams {
     models: ["held", "since", "refused", "long"].includes(params.get("models") ?? "")
       ? (params.get("models") as "held" | "since" | "refused" | "long")
       : null,
+    modelsHold: params.get("modelsave") === "hold",
   };
 }
 
@@ -225,6 +229,7 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   version: null,
   clear: null,
   models: null,
+  modelsHold: false,
   modellist: null,
   undo: null,
 };
@@ -1928,6 +1933,7 @@ export function accountCommand(
         return Promise.reject(
           new Error("This change was made for another gateway, so nothing was sent."),
         );
+      if (params.modelsHold) return new Promise(() => {});
       // Applied and read back as written: the fixture's gateway is the only writer.
       const current = accounts();
       const held = current.defaultsChange;

@@ -240,6 +240,7 @@ export function useModelsSection({
               className="button"
               data-variant="quiet"
               data-size="sm"
+              disabled={busy}
               onClick={() => {
                 setSetAside(change.at);
                 announce("Not changed");
