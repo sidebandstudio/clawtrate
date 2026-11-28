@@ -19,41 +19,48 @@ beforeEach(() => {
 
 /**
  * A stand-in for the next reader's PowerShell: the requests written to it, a
- * way to print its answers, and its end as Node reports it.
+ * way to print its output, and its end as Node reports it. `streams: false`
+ * gives it no standard input and output, as a spawn with other stdio would.
  */
-function standInReader() {
+function standInReader({ streams = true } = {}) {
   const child = Object.assign(new EventEmitter(), {
-    stdin: new PassThrough(),
-    stdout: new PassThrough(),
+    pid: 4242,
+    stdin: streams ? new PassThrough() : null,
+    stdout: streams ? new PassThrough() : null,
     kill: vi.fn(() => true),
   });
   const asked: string[] = [];
-  child.stdin.on("data", (chunk) => asked.push(String(chunk)));
+  child.stdin?.on("data", (chunk) => asked.push(String(chunk)));
   vi.mocked(spawn).mockReturnValueOnce(child as unknown as ChildProcess);
   return {
     child,
     asked,
-    answer: (out: string) => child.stdout.write(out),
+    print: (out: string) => child.stdout!.write(out),
+    ready: () => child.stdout!.write("ready\r\n"),
     end: (status: number | null, signal: string | null) => child.emit("close", status, signal),
   };
 }
 
+/** The reader's answer to request `id`: the help text as UTF-8 in base64, or no button. */
+const answer = (id: number, text: string | null) =>
+  text === null ? `${id}:absent\r\n` : `${id}:found:${Buffer.from(text).toString("base64")}\r\n`;
+
 const outcomes = (reads: OverlayRead[]) =>
   reads.map((read) => ("error" in read ? read.error : read.value));
 
-it("asks one PowerShell for every read, one request a read, and takes an answer printed in pieces", async () => {
+it("asks one PowerShell for every read, one numbered request a read, and takes an answer printed in pieces", async () => {
   const reader = standInReader();
   const taskbar = taskbarOverlayReader("app.id");
   const reads: OverlayRead[] = [];
   const first = taskbar.read(reads);
-  reader.answer("found:3 un");
-  reader.answer("read\r\n");
+  const whole = "ready\r\n" + answer(1, "3 unread");
+  for (const piece of [whole.slice(0, 3), whole.slice(3, 12), whole.slice(12)]) reader.print(piece);
   expect(await first).toBe("3 unread");
   const second = taskbar.read(reads);
-  reader.answer("found:\r\n");
+  reader.print(answer(2, ""));
   expect(await second).toBe("");
   expect(spawn).toHaveBeenCalledTimes(1);
-  expect(reader.asked.join("")).toBe("read\nread\n");
+  expect(reader.asked.join("")).toBe("1\n2\n");
   const [file, args, options] = vi.mocked(spawn).mock.calls[0]!;
   expect(file).toBe("powershell.exe");
   expect(args!.slice(0, 3)).toEqual(["-NoProfile", "-NonInteractive", "-Command"]);
@@ -67,7 +74,119 @@ it("asks one PowerShell for every read, one request a read, and takes an answer 
   ]);
 });
 
-it("counts a read with no answer in 5 seconds as not yet, and takes the late answer at the next read without asking again", async () => {
+it("keeps help text with line breaks whole, so neither its first line nor the rest answers a phase", async () => {
+  const reader = standInReader();
+  const taskbar = taskbarOverlayReader("app.id");
+  const set: OverlayRead[] = [];
+  const clear: OverlayRead[] = [];
+  const first = taskbar.read(set);
+  reader.ready();
+  reader.print(answer(1, "3 unread\r\nfound:\r\n"));
+  expect(await first).toBe("3 unread\r\nfound:\r\n");
+  // Nothing of that answer is left to answer the clear phase's read: it waits for its own.
+  let settled = false;
+  const second = taskbar.read(clear).finally(() => (settled = true));
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(settled).toBe(false);
+  reader.print(answer(2, "3 unread"));
+  expect(await second).toBe("3 unread");
+  expect(reader.asked.join("")).toBe("1\n2\n");
+});
+
+it("never takes an unframed answer, or the lines after it, for a read: the reader is ended and another started", async () => {
+  // As the old reader printed help text with a line break: its first line looked like the set
+  // phase's answer and the rest like the clear phase's.
+  const first = standInReader();
+  const taskbar = taskbarOverlayReader("app.id");
+  const set: OverlayRead[] = [];
+  const read = taskbar.read(set);
+  first.ready();
+  first.print("found:3 unread\r\nfound:\r\n");
+  expect(await read).toBeUndefined();
+  expect(first.child.kill).toHaveBeenCalledWith("SIGKILL");
+  const second = standInReader();
+  const clear: OverlayRead[] = [];
+  const next = taskbar.read(clear);
+  second.ready();
+  second.print(answer(1, "3 unread"));
+  expect(await next).toBe("3 unread");
+  expect(spawn).toHaveBeenCalledTimes(2);
+  expect(outcomes(set)).toEqual(["unexpected output"]);
+});
+
+it("ends a reader that answers another request, or none, and keeps none of its text for a later read", async () => {
+  const taskbar = taskbarOverlayReader("app.id");
+  const reads: OverlayRead[] = [];
+  // An answer numbered for another request.
+  const wrong = standInReader();
+  const first = taskbar.read(reads);
+  wrong.ready();
+  wrong.print(answer(7, ""));
+  expect(await first).toBeUndefined();
+  expect(wrong.child.kill).toHaveBeenCalledWith("SIGKILL");
+  // An answer to a request no read made, printed between reads, then more of the same.
+  const early = standInReader();
+  const second = taskbar.read(reads);
+  early.ready();
+  early.print(answer(1, "3 unread"));
+  expect(await second).toBe("3 unread");
+  early.print(answer(2, ""));
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(early.child.kill).toHaveBeenCalledWith("SIGKILL");
+  const fresh = standInReader();
+  const third = taskbar.read(reads);
+  fresh.ready();
+  fresh.print(answer(1, "3 unread"));
+  expect(await third).toBe("3 unread");
+  expect(spawn).toHaveBeenCalledTimes(3);
+  expect(outcomes(reads)).toEqual(["unexpected output", "3 unread", "3 unread"]);
+});
+
+it("reports no button as null only when the finished search says so", async () => {
+  const reader = standInReader();
+  const reads: OverlayRead[] = [];
+  const read = taskbarOverlayReader("app.id").read(reads);
+  reader.ready();
+  reader.print(answer(1, null));
+  expect(await read).toBeNull();
+  expect(reads).toEqual([{ at: expect.any(String), ms: expect.any(Number), value: null }]);
+  // Errors end the script before any answer, which it prints only after the whole search.
+  const script = vi.mocked(spawn).mock.calls[0]![1]![3]!;
+  expect(script.trimStart().startsWith("$ErrorActionPreference = 'Stop'")).toBe(true);
+  const printed = script.indexOf("[Console]::Out.WriteLine($(if ($null -ne $found)");
+  expect(printed).toBeGreaterThan(script.lastIndexOf("FindFirst"));
+});
+
+it("counts any other output as no answer, never as no button, and keeps none of it", async () => {
+  const taskbar = taskbarOverlayReader("app.id");
+  const reads: OverlayRead[] = [];
+  for (const out of [
+    "\r\n",
+    "Add-Type : C:\\Users\\someone\r\n",
+    "1:absent:\r\n",
+    "1:found:%%%%\r\n",
+    "1:found:QQ\r\n",
+    // "A" is QQ==; QR== decodes to it too, but is not what the reader prints.
+    "1:found:QR==\r\n",
+    // Not UTF-8.
+    "1:found:/w==\r\n",
+  ]) {
+    const reader = standInReader();
+    const read = taskbar.read(reads);
+    reader.ready();
+    reader.print(out);
+    expect(await read, JSON.stringify(out)).toBeUndefined();
+  }
+  // An answer before the reader said it was ready.
+  const early = standInReader();
+  const read = taskbar.read(reads);
+  early.print(answer(1, null));
+  expect(await read).toBeUndefined();
+  expect(outcomes(reads)).toEqual(Array(8).fill("unexpected output"));
+  expect(JSON.stringify(reads)).not.toMatch(/Add-Type|Users|QR|%/);
+});
+
+it("counts a read with no answer in 5 seconds as not yet, says whether the reader had loaded UI Automation, and takes the late answer at the next read without asking again", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     const reader = standInReader();
@@ -79,56 +198,83 @@ it("counts a read with no answer in 5 seconds as not yet, and takes the late ans
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(await first).toBeUndefined();
+    reader.ready();
     const second = taskbar.read(reads);
-    reader.answer("found:3 unread\r\n");
-    expect(await second).toBe("3 unread");
-    expect(reader.asked.join("")).toBe("read\n");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await second).toBeUndefined();
+    const third = taskbar.read(reads);
+    reader.print(answer(1, "3 unread"));
+    expect(await third).toBe("3 unread");
+    expect(reader.asked.join("")).toBe("1\n");
     expect(spawn).toHaveBeenCalledTimes(1);
-    expect(outcomes(reads)).toEqual(["timed out", "3 unread"]);
+    expect(outcomes(reads)).toEqual(["timed out starting", "timed out", "3 unread"]);
   } finally {
     vi.useRealTimers();
   }
 });
 
-it("reports no button as null only when the finished search says so", async () => {
-  const reader = standInReader();
-  const reads: OverlayRead[] = [];
-  const read = taskbarOverlayReader("app.id").read(reads);
-  reader.answer("absent\r\n");
-  expect(await read).toBeNull();
-  expect(reads).toEqual([{ at: expect.any(String), ms: expect.any(Number), value: null }]);
-  // Errors end the script before any answer, which it prints only after the whole search.
-  const script = vi.mocked(spawn).mock.calls[0]![1]![3]!;
-  expect(script.trimStart().startsWith("$ErrorActionPreference = 'Stop'")).toBe(true);
-  const answer = script.indexOf(
-    "[Console]::Out.WriteLine($(if ($null -ne $found) { $found } else { 'absent' }))",
-  );
-  expect(answer).toBeGreaterThan(script.lastIndexOf("FindFirst"));
+it("never answers a phase's read with a search another phase asked for", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const old = standInReader();
+    const taskbar = taskbarOverlayReader("app.id");
+    const set: OverlayRead[] = [];
+    const first = taskbar.read(set);
+    old.ready();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await first).toBeUndefined();
+    // The clear phase starts while the set phase's search is still going.
+    const fresh = standInReader();
+    const clear: OverlayRead[] = [];
+    const second = taskbar.read(clear);
+    expect(old.child.kill).toHaveBeenCalledWith("SIGKILL");
+    old.print(answer(1, ""));
+    fresh.ready();
+    fresh.print(answer(1, "3 unread"));
+    expect(await second).toBe("3 unread");
+    expect(outcomes(set)).toEqual(["timed out"]);
+    expect(outcomes(clear)).toEqual(["3 unread"]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
-it("counts empty or unexpected output as no answer, never as no button, and keeps none of it", async () => {
-  const reader = standInReader();
-  const taskbar = taskbarOverlayReader("app.id");
-  const reads: OverlayRead[] = [];
-  for (const out of ["\r\n", "Add-Type : C:\\Users\\someone\r\n", "found\r\n", "absent:\r\n"]) {
+it("records the read still waiting when the check closes the reader at its poll's cutoff, at once and only once", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const taskbar = taskbarOverlayReader("app.id");
+    const searching = standInReader();
+    const reads: OverlayRead[] = [];
     const read = taskbar.read(reads);
-    reader.answer(out);
-    expect(await read, JSON.stringify(out)).toBeUndefined();
+    searching.ready();
+    await vi.advanceTimersByTimeAsync(2_000);
+    taskbar.close();
+    // Kept before anything else runs: the report is written right after.
+    expect(reads).toEqual([{ at: expect.any(String), ms: 2_000, error: "no answer at cutoff" }]);
+    expect(searching.child.kill).toHaveBeenCalledWith("SIGKILL");
+    searching.end(null, "SIGKILL");
+    expect(await read).toBeUndefined();
+    taskbar.close();
+    expect(reads.length).toBe(1);
+
+    const starting = standInReader();
+    const more: OverlayRead[] = [];
+    const late = taskbar.read(more);
+    await vi.advanceTimersByTimeAsync(1_500);
+    taskbar.close();
+    starting.end(null, "SIGKILL");
+    expect(await late).toBeUndefined();
+    expect(outcomes(more)).toEqual(["no answer at cutoff, starting"]);
+  } finally {
+    vi.useRealTimers();
   }
-  expect(outcomes(reads)).toEqual([
-    "no output",
-    "unexpected output",
-    "unexpected output",
-    "unexpected output",
-  ]);
-  expect(JSON.stringify(reads)).not.toMatch(/Add-Type|Users/);
 });
 
 // A real Windows PowerShell, with Add-Type replaced by a stand-in that fails as
 // a .NET call does: the reader's own script then never loads UI Automation. Only
 // the script's error preference ends it there; without that, it goes on to
-// answer absent. The marker is joined when the call runs, so an error that
-// merely quotes the stand-in's line doesn't carry it.
+// say it is ready and answer absent. The marker is joined when the call runs, so
+// an error that merely quotes the stand-in's line doesn't carry it.
 it.runIf(process.platform === "win32")(
   "ends the reader's script with an error, not the absent answer, when a step of it fails",
   async () => {
@@ -144,11 +290,12 @@ it.runIf(process.platform === "win32")(
         "-Command",
         `function Add-Type { [void][Enum]::Parse([DayOfWeek], 'synthetic-uia-' + 'load-failed') }\n${script}`,
       ],
-      { encoding: "utf8", input: "read\n", timeout: 30_000 },
+      { encoding: "utf8", input: "1\n", timeout: 30_000 },
     );
     expect(run.status).toBe(1);
     expect(run.stderr.includes("synthetic-uia-load-failed")).toBe(true);
     expect(run.stdout.includes("absent")).toBe(false);
+    expect(run.stdout.includes("ready")).toBe(false);
   },
   40_000,
 );
@@ -186,6 +333,26 @@ it("records a reader that ended by its exit status, signal or error code, never 
     "failed",
   ]);
   expect(JSON.stringify(reads)).not.toMatch(/Add-Type|powershell|Users|\$env/i);
+});
+
+it("records a spawn that throws, or a reader without its pipes, as a failed read, and tries again at the next", async () => {
+  const taskbar = taskbarOverlayReader("app.id");
+  const reads: OverlayRead[] = [];
+  vi.mocked(spawn).mockImplementationOnce(() => {
+    throw Object.assign(new Error("spawn C:\\Users\\someone EPERM"), { code: "EPERM" });
+  });
+  expect(await taskbar.read(reads)).toBeUndefined();
+  const piped = standInReader({ streams: false });
+  expect(await taskbar.read(reads)).toBeUndefined();
+  expect(piped.child.kill).toHaveBeenCalledWith("SIGKILL");
+  const reader = standInReader();
+  const read = taskbar.read(reads);
+  reader.ready();
+  reader.print(answer(1, ""));
+  expect(await read).toBe("");
+  expect(spawn).toHaveBeenCalledTimes(3);
+  expect(outcomes(reads)).toEqual(["failed with EPERM", "failed", ""]);
+  expect(JSON.stringify(reads)).not.toMatch(/Users|spawn/);
 });
 
 it("ends the reader's PowerShell when the check closes it, and leaves one that has ended alone", async () => {
@@ -256,7 +423,8 @@ it("bounds the process list's query by the time it is given, at most 5 seconds a
   });
   const reader = standInReader();
   const read = taskbarOverlayReader("app.id").read([]);
-  reader.answer("absent\r\n");
+  reader.ready();
+  reader.print(answer(1, null));
   await read;
   expect(vi.mocked(spawn).mock.lastCall![2]).toMatchObject({ stdio: ["pipe", "pipe", "inherit"] });
 });

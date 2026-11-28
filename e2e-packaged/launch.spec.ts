@@ -332,6 +332,8 @@ test("shows unread tasks as an overlay on its taskbar button, and clears it at z
     await phase("set", 3, "3 unread");
     await phase("clear", 0, "");
   } catch (error) {
+    // The read still waiting when the poll's time ran out goes in the report, as unanswered.
+    taskbar.close();
     // A report CI keeps, in this test's output folder; the test fails with its own error.
     await overlay.failed(test.info());
     throw error;
