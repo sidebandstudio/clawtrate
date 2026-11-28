@@ -91,7 +91,7 @@ import {
   quit,
   reconnectedOnce,
   reconnectFailure,
-  reconnectNotice,
+  reconnecting,
   reduceMotion,
   reinstall,
   running,
@@ -1508,10 +1508,8 @@ describe("the iOS app", () => {
     const upgrades = () => proxy.requests.filter((request) => request.upgrade);
     const sockets = upgrades().length;
     const tapped = Date.now();
-    await steps("reconnect", [
-      tap({ id: "status-strip-action", text: "Reconnect" }),
-      waitFor({ id: "connection-dot-connected" }, 180_000),
-    ]);
+    const bound = 60_000;
+    const log = () => appLog(Math.ceil((Date.now() - tapped) / 1000), bound);
     // Then it settles: the strip goes and the dot stays connected. The strip goes only once the
     // app has caught up and shown Synced for four seconds without a drop, but those states can
     // pass between two of Maestro's looks, so they aren't asserted on their own. Reconnect opened
@@ -1524,27 +1522,29 @@ describe("the iOS app", () => {
     // so the rule caps them, and a fourth fails as a retry storm. Two that each got hello are a
     // drop and a reconnect, and fail. The list is logged either way, and the run's report (a notice
     // on CI) says how many there were and how many with hello closed, so a rising rate shows. A
-    // failure says which side closed each one, as the proxy saw it, and adds the app's own lines
-    // about its connection since the tap, read in a minute at most (#1145).
-    await steps("reconnect-settles", [
-      waitGone({ id: "status-strip" }, 120_000),
-      see({ id: "connection-dot-connected" }),
-    ]);
-    const since = upgrades().slice(sockets);
+    // failure, of the steps too, says which side closed each one, as the proxy saw it, and adds the
+    // app's own lines about its connection since the tap, read in a minute at most (#1145).
+    const since = await reconnecting(
+      async () => {
+        await steps("reconnect", [
+          tap({ id: "status-strip-action", text: "Reconnect" }),
+          waitFor({ id: "connection-dot-connected" }, 180_000),
+        ]);
+        await steps("reconnect-settles", [
+          waitGone({ id: "status-strip" }, 120_000),
+          see({ id: "connection-dot-connected" }),
+        ]);
+      },
+      () => upgrades().slice(sockets),
+      tapped,
+      log,
+      annotate,
+      bound,
+    );
     const opened = describeConnections(since, tapped);
     console.log(`WebSockets since Reconnect was tapped:\n${opened}`);
-    const count = reconnectNotice(since);
-    await annotate(count.message, count.type);
     const settled = reconnectedOnce(since);
-    const bound = 60_000;
-    const why = settled
-      ? opened
-      : await reconnectFailure(
-          since,
-          tapped,
-          () => appLog(Math.ceil((Date.now() - tapped) / 1000), bound),
-          bound,
-        );
+    const why = settled ? opened : await reconnectFailure(since, tapped, log, bound);
     expect(settled, `Reconnect did not settle on one connection:\n${why}`).toBe(true);
 
     // Deleted and installed again, the app does not walk back into the gateway:

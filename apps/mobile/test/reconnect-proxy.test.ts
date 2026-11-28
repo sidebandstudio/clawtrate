@@ -12,6 +12,7 @@ import {
   Proxy,
   reconnectedOnce,
   reconnectFailure,
+  reconnecting,
   reconnectNotice,
   type ProxiedClose,
   type ProxiedConnection,
@@ -489,6 +490,46 @@ describe("what a failed Reconnect says", () => {
     expect(late.split("\n").at(-1)).toBe("(the app's log couldn't be read: it timed out)");
     // What the proxy saw is said all the same.
     expect(late).toContain("by the gateway, close code 1012 (service restart)");
+  });
+
+  it("drops a line from before the tap, which the log's whole second can start with", () => {
+    const words = "[core] usage.status: gateway closed (1012): service restart";
+    const log = [line("11:59:59.600", words), line("12:00:00.000", words)].join("\n");
+    expect(connectionLines(log, TAPPED)).toEqual([
+      "+0 ms [core] gateway closed (1012): service restart",
+    ]);
+  });
+
+  it("is said of steps that fail too, below their own message, with the count noted", async () => {
+    const notices: string[] = [];
+    const noted = async (message: string) => notices.push(message);
+    const maestro = new Error('Steps "reconnect" failed:\nconnection-dot-connected is not visible');
+    let reads = 0;
+    const failed = await reconnecting(
+      () => Promise.reject(maestro),
+      () => dropped,
+      TAPPED,
+      () => ((reads += 1), LOG),
+      noted,
+    ).catch((error: unknown) => error as Error);
+    expect(failed).toBeInstanceOf(Error);
+    expect((failed as Error).cause).toBe(maestro);
+    expect((failed as Error).message).toBe(
+      `${maestro.message}\n${await reconnectFailure(dropped, TAPPED, () => LOG)}`,
+    );
+    expect(notices).toEqual(["Reconnect: 2 connections since the tap, 1 with hello closed"]);
+    // Steps that pass give the connections and note the count, and the log isn't read.
+    expect(
+      await reconnecting(
+        async () => {},
+        () => dropped,
+        TAPPED,
+        () => ((reads += 1), LOG),
+        noted,
+      ),
+    ).toBe(dropped);
+    expect(notices).toHaveLength(2);
+    expect(reads).toBe(1);
   });
 
   it("keeps a line with no log time, without a time", () => {

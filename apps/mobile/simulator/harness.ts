@@ -1412,8 +1412,9 @@ const CONNECTION_LINES_SHOWN = 20;
  * The app's lines about its connection, from its log: each line that ends with one of core's
  * records about connecting (`CONNECTION_RECORD`), or with how a socket closed (`CLOSED_RECORD`, its
  * reason shown only when it is one of `CLOSE_REASONS`), and only that record. A line that starts
- * with the device's log time says when, in ms from `from`. Any other line is dropped, whatever else
- * it says, so no path, token, address or session key can be in what is kept.
+ * with the device's log time says when, in ms from `from`, and is dropped when that is before it:
+ * the log is read from a whole second, so it can start before the tap. Any other line is dropped,
+ * whatever else it says, so no path, token, address or session key can be in what is kept.
  */
 export function connectionLines(log: string, from: number): string[] {
   return log.split(/\r?\n/).flatMap((line) => {
@@ -1422,10 +1423,9 @@ export function connectionLines(log: string, from: number): string[] {
     if (!known && !closed) return [];
     const record = known ?? `gateway closed (${closed![1]}): ${reasonWords(closed![2]!.trim())}`;
     const t = LOG_TIME.exec(line)?.slice(1).map(Number);
-    const at = t
-      ? `+${new Date(t[0]!, t[1]! - 1, t[2], t[3], t[4], t[5], t[6]).getTime() - from} ms `
-      : "";
-    return [`${at}[core] ${record}`];
+    if (!t) return [`[core] ${record}`];
+    const after = new Date(t[0]!, t[1]! - 1, t[2], t[3], t[4], t[5], t[6]).getTime() - from;
+    return after < 0 ? [] : [`+${after} ms [core] ${record}`];
   });
 }
 
@@ -1474,6 +1474,31 @@ export function reconnectNotice(since: readonly ProxiedConnection[]): ReportLine
     message: `Reconnect: ${count} since the tap, ${dropped || "none"} with hello closed`,
     type: "notice",
   };
+}
+
+/**
+ * Run `flows`, the Settings check's steps from Reconnect's tap at `from` until it has settled, and
+ * return the connections since, as `read` gives them. Pass or fail, their count is noted
+ * (`reconnectNotice`). When `flows` fails, so does this, with the flow's message, then what
+ * `reconnectFailure` says of the connections and the app's `log`; the flow's error is the cause.
+ */
+export async function reconnecting(
+  flows: () => Promise<unknown>,
+  read: () => readonly ProxiedConnection[],
+  from: number,
+  log: () => string | Promise<string>,
+  annotate: (message: string, type: ReportLine["type"]) => Promise<unknown>,
+  ms?: number,
+): Promise<readonly ProxiedConnection[]> {
+  let failure: { error: unknown } | undefined;
+  await flows().catch((error: unknown) => (failure = { error }));
+  const since = read();
+  const count = reconnectNotice(since);
+  await annotate(count.message, count.type);
+  if (!failure) return since;
+  const { error } = failure;
+  const message = error instanceof Error ? error.message : String(error);
+  throw new Error(`${message}\n${await reconnectFailure(since, from, log, ms)}`, { cause: error });
 }
 
 /** A loopback TCP proxy to the gateway, which a check cuts (every socket closed, nothing listening) and restores. */
