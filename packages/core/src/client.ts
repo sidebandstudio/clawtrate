@@ -1790,6 +1790,8 @@ export class ClawtrateClient {
    * connection stops before the gateway answers, to try again.
    */
   private fullAttempt: Promise<void> | null = null;
+  /** The gateway the offer of full control was accepted on: its request is asked of no other (#902). */
+  private fullGateway: string | null = null;
   /** The scopes a `held` request keeps, as the connection held them when it was made. */
   private heldBase: readonly string[] = [];
   /** The access request under way also asks for device access (`operator.pairing`). */
@@ -1971,6 +1973,7 @@ export class ClawtrateClient {
       })),
     connected: () => this.state.connection.status === "connected",
     admin: () => this.holds(ADMIN_SCOPE) && this.state.connection.scopes.includes(ADMIN_SCOPE),
+    serverVersion: () => this.state.connection.serverVersion,
     refreshBots: () => this.refreshBots(),
     gateway: () => this.readGatewayIdentity(),
     gatewayNow: () => this.state.connection.gatewayId,
@@ -3316,6 +3319,7 @@ export class ClawtrateClient {
       this.scopeUpgrade?.cancelScopeUpgrade();
       this.scopeUpgrade = null;
       this.upgradeTier = "full";
+      this.fullGateway = binding.stamp.gatewayId;
       this.pairingWanted = false;
       this.upgradeWanted = true;
       this.directAsk = { tier: "full", pairing: false };
@@ -3599,7 +3603,7 @@ export class ClawtrateClient {
    * (#782): the request waits for this connection's identity, and a change whose gateway this
    * isn't is refused, rather than asking a gateway that answered the reconnect at the same address.
    */
-  private resumeUpgrade(): void {
+  private resumeUpgrade(named: string | null = null): void {
     // A waiter this hello grants (`settleAccessWaiters`) is gone by the read, but still named
     // its gateway. One withdrawn meanwhile names none.
     const granted = new Set(
@@ -3621,7 +3625,8 @@ export class ClawtrateClient {
             this.state.connection.scopes.includes(scope),
           );
       }
-      return this.startUpgrade();
+      // An accept of full control waits for the read to name the gateway it was made for.
+      if (this.upgradeTier !== "full" || named === this.fullGateway) return this.startUpgrade();
     }
     const epoch = this.epoch;
     this.resumeRead = epoch;
@@ -3641,21 +3646,22 @@ export class ClawtrateClient {
         this.scopeUpgrade?.cancelScopeUpgrade();
         this.scopeUpgrade = null;
       }
-      if (this.accessWaiters.length > 0 || (id !== null && granted.has(id)))
-        return this.startUpgrade();
-      // A request asked for on this connection meanwhile is under way: its answer settles it.
-      if (this.scopeUpgrade) return;
-      // Beside changes refused here, the person's accept of full control ends as a failure they
-      // can try again from Settings, never quietly; an accept still being saved keeps its place.
-      if (this.upgradeTier === "full" && (waiters.length > 0 || granted.size > 0)) {
+      // An accept of full control made on another gateway, or on one this read can't name, ends
+      // as a failure the person can try again from Settings, never quietly, and nothing is sent.
+      // An accept still being saved keeps its place: its tier isn't set yet.
+      if (this.upgradeTier === "full" && id !== this.fullGateway) {
         this.fullAttempt = null;
         this.failAccess(
           new AccessRequestError("error", id === null ? IDENTITY_UNREAD : ANOTHER_GATEWAY),
         );
         return;
       }
+      if (this.accessWaiters.length > 0 || (id !== null && granted.has(id)))
+        return this.startUpgrade();
+      // A request asked for on this connection meanwhile is under way: its answer settles it.
+      if (this.scopeUpgrade) return;
       // No waiter is left: as if none had waited.
-      this.resumeUpgrade();
+      this.resumeUpgrade(id);
     });
   }
 
@@ -7408,6 +7414,48 @@ export class ClawtrateClient {
     if (stamp === undefined) return this.accounts.setModel(botId, model, effort);
     await this.requireSameGateway(stamp);
     return this.accounts.setModel(botId, model, effort, this.sameConnection(stamp));
+  }
+
+  /**
+   * The Effort menu (#799): the bot's effort alone, for the model the menu was drawn for
+   * (`shown`), and nothing if the bot's model has moved. With `stamp`, as for `changeBotAccount`.
+   */
+  async setBotEffort(
+    botId: string,
+    shown: { provider: string; model: string },
+    effort: string,
+    stamp?: GatewayStamp,
+  ): Promise<void> {
+    if (stamp === undefined) return this.accounts.setEffort(botId, shown, effort);
+    await this.requireSameGateway(stamp);
+    return this.accounts.setEffort(botId, shown, effort, this.sameConnection(stamp));
+  }
+
+  /**
+   * "Allow <model>" (#799): the model the button names (`shown`) onto the model list that refuses
+   * it, while the bot still runs on it. With `stamp`, as for `changeBotAccount`.
+   */
+  async allowBotModel(
+    botId: string,
+    shown: { provider: string; model: string },
+    stamp?: GatewayStamp,
+  ): Promise<void> {
+    if (stamp === undefined) return this.accounts.allowModel(botId, shown);
+    await this.requireSameGateway(stamp);
+    return this.accounts.allowModel(botId, shown, this.sameConnection(stamp));
+  }
+
+  /**
+   * Undo of "Added <model> to …" (#799): that one entry out again, for the addition the screen
+   * shows (`shown`: its bot and its id). With `stamp`, as above.
+   */
+  async undoModelAllowed(
+    shown: { botId: string; id: string },
+    stamp?: GatewayStamp,
+  ): Promise<void> {
+    if (stamp === undefined) return this.accounts.undoAllowed(shown);
+    await this.requireSameGateway(stamp);
+    return this.accounts.undoAllowed(shown, this.sameConnection(stamp));
   }
 
   /** With `stamp`, as for `changeBotAccount`. */

@@ -851,7 +851,7 @@ Working and Waiting for you may alternate. Completed becomes Replied when a late
 
 The same component, for work a bot sends to T3 Code. It is drawn only from the bot's own tool events on the gateway, and the app never connects to T3 Code (F-138). Clawtrate has an optional T3 Code integration: a switch in settings, off by default, with which a person adds a T3 Code server to the gateway and gives it to chosen bots (F-482 to F-487). The cards do not depend on that switch: a bot's T3 Code calls are drawn whenever its tool events show them, with the switch on or off. (F-132, F-487)
 
-**Identity.** The text "T3 Code" and a mark drawn for Clawtrate: code brackets in a 20 px rounded tile on `--bg-inverse`. No third-party logo.
+**Identity.** The text "T3 Code" and T3 Code's own logo, a black tile with white letters "T3" taken unchanged from `pingdotgg/t3code` (`assets/prod/logo.svg`, commit `d249e628eef2`), drawn at 20 px with a hairline around the tile so it reads on a dark card. It appears on the closed "Messaged T3 Code" line and beside "T3 Code" inside the open card (`docs/decisions.md`, Brand).
 
 **Each call's state.** Every call to T3 Code, whichever tool, has one of these states. They are the call's, not the work's.
 
@@ -1181,7 +1181,7 @@ The pill from `visual-language.md`, with what a run adds. Send stays; Stop appea
 
 **The menu.** During a run it opens from the mode word. With no run it opens from Send: by right-click, by touch and hold, and from the keyboard with Shift+F10 or the Menu key while Send has focus. Items: "Steer this turn ↵" (or "Hold until you answer ↵"), "Queue after this turn ⌥↵", "Start as new task ⇧⌘↵"; with no run, "Send ↵" and "Start as new task ⇧⌘↵". It is a `menu`; the current mode is a checked `menuitemradio`. It opens with focus on the checked item, Up and Down move, Enter chooses, and Escape closes it and returns focus to what opened it. (F-061, F-096)
 
-**Keys.** Enter sends as the mode word says. Shift+Enter adds a line. ⌥Enter queues. ⇧⌘Enter starts a new task. ⌘. stops. ⌘J goes to what needs you. ⌘I focuses the composer. ⌘Enter sends from anywhere in the window except inside a pending card, where it answers the card (section 12). (F-072)
+**Keys.** Enter sends as the mode word says. Shift+Enter adds a line. ⌥Enter queues. ⇧⌘Enter starts a new task. ⌘. stops. ⌘J goes to what needs you. ⌘I focuses the composer. Up in an empty composer brings back the person's latest message in the task, to edit and send again (after a Stop, say); in a draft it moves the caret, and in an open menu it moves through the rows. ⌘Enter sends from anywhere in the window except inside a pending card, where it answers the card (section 12). (F-072)
 
 **The shelf** is a stack of rows above the pill, each 40 px on `--bg-bubble`, newest at the bottom. A row rises 4 px over 200 ms.
 
