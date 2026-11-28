@@ -573,10 +573,18 @@ function LookResult({
           }
         >
           <Lede>{CANT_TELL[look.reason ?? "shape"]}</Lede>
-          <Actions>
-            {advanced}
-            <Quiet onClick={lookAgain}>Look again</Quiet>
-          </Actions>
+          {look.reason === "settings-unfinished" ? (
+            // The host already read again by itself: looking again is the likely way on.
+            <Actions>
+              <Primary onClick={lookAgain}>Look again</Primary>
+              <Quiet onClick={onAdvanced}>Use Advanced</Quiet>
+            </Actions>
+          ) : (
+            <Actions>
+              {advanced}
+              <Quiet onClick={lookAgain}>Look again</Quiet>
+            </Actions>
+          )}
         </Found>
       );
     case "cant-run":

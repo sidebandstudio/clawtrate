@@ -50,6 +50,7 @@ import {
   MAX_UNACCEPTED_RESULTS,
   MAX_WEB_VIEWERS,
 } from "../src/web-host/server.ts";
+import { PARSE_RETRIES, READ_DEADLINE_MS, WORKER_EXIT_MS } from "../src/setup/settings-reader.ts";
 
 const docs = readFileSync(new URL("../../../docs/decisions.md", import.meta.url), "utf8");
 /** Each table row's cells, trimmed. */
@@ -369,5 +370,29 @@ describe("the documented retention totals", () => {
 
   it("count each viewer's results at its command slots", () => {
     expect(MAX_UNACCEPTED_RESULTS).toBe(MAX_VIEWER_PENDING_COMMANDS);
+  });
+});
+
+describe("the documented settings read (#1079)", () => {
+  it("quotes the parse worker's deadline, its retries and their whole wait as the code has them", () => {
+    const line = docs
+      .split("\n")
+      .find((each) => each.startsWith("- **A settings read that gives no answer is read again.**"));
+    assert(line, "docs/decisions.md names the settings read's bound");
+    const starts = Array.from(
+      { length: PARSE_RETRIES + 1 },
+      (_, at) => (READ_DEADLINE_MS * 2 ** at) / 1000,
+    );
+    // Each try's deadline, and after each the wait for its worker to have exited.
+    const deadlines = starts.reduce((sum, each) => sum + each, 0);
+    const exit = WORKER_EXIT_MS / 1000;
+    const whole = deadlines + starts.length * exit;
+    expect(line).toContain(`gets ${READ_DEADLINE_MS / 1000} s (\`READ_DEADLINE_MS\``);
+    expect(line).toContain(`started again ${PARSE_RETRIES} times (\`PARSE_RETRIES\`)`);
+    expect(line).toContain(`${starts.slice(0, -1).join(", ")} and ${starts.at(-1)} s.`);
+    expect(line).toContain(`at most ${exit} s (\`WORKER_EXIT_MS\`)`);
+    expect(line).toContain(
+      `${whole} s at most (${deadlines} s of deadlines and up to ${exit} s after each of the ${starts.length} tries)`,
+    );
   });
 });

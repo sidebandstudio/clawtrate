@@ -155,11 +155,14 @@ import {
   type PluginRule,
 } from "./dev-plugins.ts";
 import {
+  MAIN_TASK_QUIET_MS,
   SEED_ANSWER_MS,
   SEED_CAPS,
   SEED_SCOPES,
+  SEEDED_MAIN_TASKS,
   offeredInAnswer,
   seedExampleExplained,
+  settleTasks,
   verifyExample,
   type OfferedTools,
 } from "./examples.ts";
@@ -3071,6 +3074,11 @@ async function seedScenarioExamples(
       console.log(`  ${bot}: ${example.label}`);
       await seedExampleExplained(op, example, console.log, offeredTools);
     }
+    // The gateway runs turns of its own in a bot's main task, after the seed's (#576).
+    console.log(
+      `Waiting until the bots' main tasks have had no run for ${MAIN_TASK_QUIET_MS / 1000} s`,
+    );
+    await settleTasks(op, SEEDED_MAIN_TASKS);
   } finally {
     await op.close();
     // The seed's device is not left paired.
