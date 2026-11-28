@@ -290,24 +290,36 @@ jobs:
       - run: npm install --global openclaw@2026.10.6
       # Another account's listener, for local connect's check (e): started only on a discarded
       # GitHub-hosted runner, where sudo needs no password. It logs what it accepts and is sent;
-      # the test only connects to it and reads the log.
+      # the test only connects to it and reads the log. When `<log>.finish` appears it accepts
+      # every connection still waiting, stops listening, reads each socket to its end, and logs
+      # its totals last: `done <accepted> <bytes> <unread>`, where unread counts connections that
+      # failed before their end, so that what they were sent is not known.
       - if: runner.environment == 'github-hosted'
         run: |
           fixture=$(realpath "$(mktemp -d /tmp/clawtrate-other-account.XXXXXX)")
           chmod 755 "$fixture"
           cat > "$fixture/listener.pl" <<'EOF'
           use IO::Socket::INET;
+          use IO::Select;
           my ($port, $log) = @ARGV;
-          my $server = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => $port, Listen => 16, ReuseAddr => 1) or die;
+          my $server = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => $port, Listen => 16, ReuseAddr => 1, Blocking => 0) or die;
           open(my $out, ">>", $log) or die;
           $out->autoflush(1);
           print $out "ready\n";
-          while (my $socket = $server->accept) {
-            print $out "accepted\n";
-            my $bytes = 0;
-            while (sysread($socket, my $data, 4096)) { $bytes += length $data; print $out "bytes $bytes\n"; }
-            close $socket;
+          my $open = IO::Select->new($server);
+          my ($accepted, $bytes, $unread, $listening) = (0, 0, 0, 1);
+          sub take { while (my $socket = $server->accept) { $accepted++; print $out "accepted\n"; $open->add($socket); } }
+          while ($open->count) {
+            for my $socket ($open->can_read(0.1)) {
+              if ($socket == $server) { take(); next; }
+              my $read = sysread($socket, my $data, 4096);
+              if ($read) { $bytes += $read; print $out "bytes $bytes\n"; }
+              elsif (!defined $read && $!{EAGAIN}) { }
+              else { $unread++ unless defined $read; $open->remove($socket); close $socket; }
+            }
+            if ($listening && -e "$log.finish") { take(); $open->remove($server); close $server; $listening = 0; }
           }
+          print $out "done $accepted $bytes $unread\n";
           EOF
           chmod 644 "$fixture/listener.pl"
           : > "$fixture/log"
