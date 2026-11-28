@@ -441,52 +441,58 @@ describe("a routine that ends itself", () => {
     },
   );
 
-  it.each(["matching", "changed", "delivery-only", "early edit", "run completion"])(
-    "journals the current routine when the gateway reports %s",
-    async (update) => {
-      const h = host();
-      await h.fire("before_prompt_build", {}, typed);
-      const fullJob = {
-        name: job.name,
-        schedule: job.schedule,
-        payload: job.payload,
-        delivery: { mode: "none" },
-      };
-      const add = call("automations", { action: "add", job: fullJob }, "a1");
-      const passed = (await h.fire("before_tool_call", add, toolCtx)) as { params: Json };
-      const initial = { ...job, enabled: false, updatedAtMs: 10 };
-      await h.fire("cron_changed", { action: "added", jobId: "j1", job: initial });
-      const updated = {
-        ...initial,
-        name: update === "changed" ? "Edited check" : initial.name,
-        updatedAtMs: update === "matching" ? 10 : 20,
-      };
-      const finished = update === "run completion";
-      const reportUpdate = () =>
-        h.fire("cron_changed", {
-          action: finished ? "finished" : "updated",
-          jobId: "j1",
-          job: updated,
-        });
-      const early = update === "early edit";
-      if (early) await reportUpdate();
-      await h.fire(
-        "after_tool_call",
-        { ...add, params: passed.params, result: { details: initial } },
-        toolCtx,
-      );
-      if (!early) await reportUpdate();
-      await h.fire("before_prompt_build", {}, routine);
-      expect(await h.fire("before_tool_call", remove, {})).toBeUndefined();
-      await h.fire("after_tool_call", removed(), {});
-      const kept = (await h.ended.lookup("j1:rr")) as Json;
-      const complete = update === "matching" || finished;
-      expect(kept).toMatchObject({ complete });
-      expect(kept.definition).toMatchObject({ id: "j1", name: updated.name, enabled: false });
-      if (complete) expect(kept.definition).toMatchObject({ delivery: { mode: "none" } });
-      else expect(kept.definition).not.toHaveProperty("delivery");
-    },
-  );
+  it.each([
+    "matching",
+    "changed",
+    "delivery-only",
+    "early edit",
+    "early edit at the add's time",
+    "run completion",
+  ])("journals the current routine when the gateway reports %s", async (update) => {
+    const h = host();
+    await h.fire("before_prompt_build", {}, typed);
+    const fullJob = {
+      name: job.name,
+      schedule: job.schedule,
+      payload: job.payload,
+      delivery: { mode: "none" },
+    };
+    const add = call("automations", { action: "add", job: fullJob }, "a1");
+    const passed = (await h.fire("before_tool_call", add, toolCtx)) as { params: Json };
+    const initial = { ...job, enabled: false, updatedAtMs: 10 };
+    await h.fire("cron_changed", { action: "added", jobId: "j1", job: initial });
+    const updated = {
+      ...initial,
+      name: update === "changed" ? "Edited check" : initial.name,
+      updatedAtMs: update === "matching" || update === "early edit at the add's time" ? 10 : 20,
+    };
+    const finished = update === "run completion";
+    const reportUpdate = () =>
+      h.fire("cron_changed", {
+        action: finished ? "finished" : "updated",
+        jobId: "j1",
+        job: updated,
+      });
+    const early = update.startsWith("early edit");
+    if (early) await reportUpdate();
+    await h.fire(
+      "after_tool_call",
+      { ...add, params: passed.params, result: { details: initial } },
+      toolCtx,
+    );
+    if (!early) await reportUpdate();
+    await h.fire("before_prompt_build", {}, routine);
+    expect(await h.fire("before_tool_call", remove, {})).toBeUndefined();
+    await h.fire("after_tool_call", removed(), {});
+    const kept = (await h.ended.lookup("j1:rr")) as Json;
+    // An update report, even one matching what was reported, may hide an edit to
+    // an unreported field: only a run's own report keeps the copy whole.
+    const complete = finished;
+    expect(kept).toMatchObject({ complete });
+    expect(kept.definition).toMatchObject({ id: "j1", name: updated.name, enabled: false });
+    if (complete) expect(kept.definition).toMatchObject({ delivery: { mode: "none" } });
+    else expect(kept.definition).not.toHaveProperty("delivery");
+  });
 
   it("refuses to end a routine whose definition exceeds 64 KiB", async () => {
     const h = host();
@@ -726,6 +732,45 @@ describe("fix round 2", () => {
     const journal = [...h.notes.rows.keys()].filter((k) => k.startsWith("journal:check-in:pip:"));
     expect(journal).toHaveLength(1);
     expect(await h.notes.lookup("owner:check-in:pip")).toMatchObject({ agentId: "pip" });
+  });
+
+  it("round 5: notes showing the heading more than once aren't the bot's, even when they end with what it wrote", async () => {
+    const h = host();
+    const checkIn = (runId: string) => ({ ...typed, runId, trigger: "heartbeat" });
+    const heading = "\n\nHeartbeat monitor scratch:\n";
+    const write = (runId: string, scratch: string, id: string) => ({
+      ...call("heartbeat_respond", { status: "ok", scratch }, id),
+      runId,
+    });
+    await h.fire("before_prompt_build", { prompt: "Follow the notes." }, checkIn("h1"));
+    expect(
+      await h.fire("before_tool_call", write("h1", "- water plants", "n1"), toolCtx),
+    ).toBeUndefined();
+    await h.fire(
+      "after_tool_call",
+      { ...write("h1", "- water plants", "n1"), result: ok({ ok: true }) },
+      toolCtx,
+    );
+    // Saved: the bot's own notes from here on (settled while the next call waits).
+    await h.fire(
+      "before_prompt_build",
+      { prompt: `Follow the notes.${heading}- water plants` },
+      checkIn("h2"),
+    );
+    // A person puts lines of their own above, then the heading, then the bot's text.
+    const person = `private${heading}- water plants`;
+    await h.fire(
+      "before_prompt_build",
+      { prompt: `Follow the notes.${heading}${person}` },
+      checkIn("h3"),
+    );
+    expect(
+      await h.fire("before_tool_call", write("h3", "- feed cat", "n3"), toolCtx),
+    ).toMatchObject({ block: true });
+    // The bot did own them, as the last heading showed them; the person's lines decide.
+    expect(await h.notes.lookup("owner:check-in:pip")).toMatchObject({ agentId: "pip" });
+    const journal = [...h.notes.rows.keys()].filter((k) => k.startsWith("journal:check-in:pip:"));
+    expect(journal).toHaveLength(1);
   });
 
   it("D8: a routine's notes on 2026.11.10 need its run's scratch_get, and the revision it read", async () => {

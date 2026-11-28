@@ -1001,12 +1001,16 @@ export const SCENARIOS: Scenario[] = [
       tool("automations", { action: "scratch_get" }),
       {
         kind: "tool-from",
-        build: (ctx) =>
-          tool("automations", {
+        build: (ctx) => {
+          // Only over notes it read: a read that failed gives no revision (0 is a real one).
+          const revision = lastResult(ctx, "automations")?.currentRevision;
+          if (typeof revision !== "number") return say("I couldn't read my notes, so I left them.");
+          return tool("automations", {
             action: "scratch_set",
             content: lineArg(after) ?? "notes",
-            expectedRevision: Number(lastResult(ctx, "automations")?.currentRevision ?? 0),
-          }),
+            expectedRevision: revision,
+          });
+        },
       },
       (ctx) => [say(routineSaid(ctx, "noted"))],
     ],

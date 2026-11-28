@@ -133,13 +133,37 @@ describe("scenario selection", () => {
       { action: "scratch_set", content: "second notes" },
     ],
   ])("reads each occurrence's own argument: %s", (prompt, first, second) => {
-    const routineCtx = { ...ctx(), prompt, sessionKey: "agent:pip:cron:j0:run:r1" };
+    // A notes write follows a read of the notes, here empty at revision 0.
+    const read = [{ name: "automations", text: '{"ok":true,"currentRevision":0}' }];
+    const routineCtx = {
+      ...ctx(),
+      prompt,
+      sessionKey: "agent:pip:cron:j0:run:r1",
+      results: prompt.startsWith("#notes-set") ? read : [],
+    };
     const calls = scenarioRounds(selectScenarios(prompt))
       .flatMap((round) => resolveRound(round, routineCtx, "x"))
       .filter((step) => step.kind === "tool" && step.name === "automations")
       .map((step) => (step as { arguments: Record<string, unknown> }).arguments)
       .filter((args) => args.action !== "scratch_get");
     expect(calls).toMatchObject([first, second]);
+  });
+
+  it("writes notes only over a read that gave a revision", () => {
+    const prompt = "#notes-set my list";
+    const [, write] = scenarioRounds(selectScenarios(prompt));
+    const at = (text: string) =>
+      resolveRound(write!, { ...ctx(), prompt, results: [{ name: "automations", text }] }, "x");
+    expect(at('{"ok":true,"currentRevision":0}')).toMatchObject([
+      {
+        kind: "tool",
+        name: "automations",
+        arguments: { action: "scratch_set", expectedRevision: 0 },
+      },
+    ]);
+    expect(at('{"status":"error","error":"scratch unavailable"}')).toMatchObject([
+      { kind: "text", text: "I couldn't read my notes, so I left them." },
+    ]);
   });
 
   it("ends the path #edit-path names before the next directive on its line", () => {

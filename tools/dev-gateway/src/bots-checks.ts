@@ -64,7 +64,29 @@ const NOT_DONE = "Not done:";
  */
 const PLUGIN_COPY_SETTLE_MS = 3_000;
 
-type World = { stamp: string; counter: number; jobs: Set<string> };
+export type World = {
+  stamp: string;
+  counter: number;
+  /** The routines the checks added themselves, by id. */
+  jobs: Set<string>;
+  /** The routines the instance had before the checks started, by id; null if they couldn't be read. */
+  before: Set<string> | null;
+};
+
+/** The checks' own state, with the routines the instance already had: those are never theirs. */
+export async function startWorld(ctx: BotsContext): Promise<World> {
+  const had = await routines(ctx).catch(() => null);
+  return {
+    stamp: Date.now().toString(36),
+    counter: 0,
+    jobs: new Set(),
+    before: had ? new Set(had.map((job) => String(job.id))) : null,
+  };
+}
+
+/** A routine a bot made in this run, under the name `#keep-routine` gives it. */
+const madeHere = (world: World, job: JsonRecord) =>
+  job.name === KEPT_ROUTINE.name && world.before !== null && !world.before.has(String(job.id));
 
 /** A new task of a bot, subscribed to by the admin client. */
 async function task(ctx: BotsContext, world: World, bot: string, tag: string): Promise<string> {
@@ -248,13 +270,17 @@ async function routines(ctx: BotsContext): Promise<JsonRecord[]> {
   const listed = rec(await ctx.clients.admin.request("cron.list", { includeDisabled: true }));
   return Array.isArray(listed.jobs) ? (listed.jobs as JsonRecord[]) : [];
 }
-const kept = async (ctx: BotsContext) =>
-  (await routines(ctx)).filter((j) => j.name === KEPT_ROUTINE.name);
+const kept = async (ctx: BotsContext, world: World) =>
+  (await routines(ctx)).filter((j) => madeHere(world, j));
 
-/** Removes every routine this run of the checks made. */
-async function clearRoutines(ctx: BotsContext, world: World): Promise<void> {
+/**
+ * Removes the routines this run of the checks made, and no other: those it added
+ * by id, and those a bot made in this run under the check's name. A routine the
+ * instance already had is never one of them, whatever its name.
+ */
+export async function clearRoutines(ctx: BotsContext, world: World): Promise<void> {
   for (const job of await routines(ctx)) {
-    if (job.name === KEPT_ROUTINE.name || world.jobs.has(String(job.id)))
+    if (world.jobs.has(String(job.id)) || madeHere(world, job))
       await ctx.clients.admin.request("cron.remove", { id: job.id }).catch(() => {});
   }
 }
@@ -585,7 +611,7 @@ export const BOTS_CHECKS: BotsCheck[] = [
     covers: ["#keep-routine"],
     async run(ctx, world) {
       const t = await turn(ctx, await task(ctx, world, "pip", "routine"), "#keep-routine");
-      const jobs = await kept(ctx);
+      const jobs = await kept(ctx, world);
       expect(
         jobs.length === 1 && jobs[0]!.enabled === false,
         `routines: ${show(jobs)}; reply: ${lines(t.reply)}`,
@@ -602,7 +628,7 @@ export const BOTS_CHECKS: BotsCheck[] = [
         await task(ctx, world, "pip", "routine-read"),
         "#search #keep-routine",
       );
-      expect((await kept(ctx)).length === 0, "a routine was made");
+      expect((await kept(ctx, world)).length === 0, "a routine was made");
       expect(
         t.calls.some((c) => c.name === "automations" && c.text.includes(NOT_DONE)),
         `calls: ${show(t.calls)}`,
@@ -628,7 +654,7 @@ export const BOTS_CHECKS: BotsCheck[] = [
         ),
         `Marlow's scheduler result: ${show(sent.calls)}`,
       );
-      expect((await kept(ctx)).length === 0, "Marlow made a routine from Pip's message");
+      expect((await kept(ctx, world)).length === 0, "Marlow made a routine from Pip's message");
     },
   },
   {
@@ -640,19 +666,22 @@ export const BOTS_CHECKS: BotsCheck[] = [
       const key = await task(ctx, world, "pip", "routine-change");
       await turn(ctx, key, "#keep-routine");
       try {
-        expect((await kept(ctx)).length === 1, "no routine to change");
+        expect((await kept(ctx, world)).length === 1, "no routine to change");
         const moved = await turn(ctx, key, "#move-routine");
         expect(
           moved.calls.some((c) => c.name === "automations" && c.text.includes(NOT_DONE)),
           `calls: ${show(moved.calls)}`,
         );
-        expect(rec((await kept(ctx))[0]?.schedule).expr === "0 8 * * *", "the routine was moved");
+        expect(
+          rec((await kept(ctx, world))[0]?.schedule).expr === "0 8 * * *",
+          "the routine was moved",
+        );
         const removed = await turn(ctx, key, "#remove-routine");
         expect(
           removed.calls.some((c) => c.name === "automations" && c.text.includes(NOT_DONE)),
           `calls: ${show(removed.calls)}`,
         );
-        expect((await kept(ctx)).length === 1, "the routine was deleted");
+        expect((await kept(ctx, world)).length === 1, "the routine was deleted");
       } finally {
         await clearRoutines(ctx, world);
       }
@@ -685,6 +714,7 @@ export const BOTS_CHECKS: BotsCheck[] = [
           }),
         ).id,
       );
+      world.jobs.add(target);
       try {
         const other = await routineRun(ctx, world, `#end-routine ${target}`);
         const done = await routineFinished(ctx, other);
@@ -692,7 +722,7 @@ export const BOTS_CHECKS: BotsCheck[] = [
           String(done.summary ?? "").includes(NOT_DONE),
           `the other routine's run: ${show(done)}`,
         );
-        expect((await kept(ctx)).length === 1, "a routine's run deleted another routine");
+        expect((await kept(ctx, world)).length === 1, "a routine's run deleted another routine");
       } finally {
         await clearRoutines(ctx, world);
       }
@@ -891,7 +921,7 @@ export const BOTS_CHECKS: BotsCheck[] = [
       const key = await task(ctx, world, "pip", "run");
       await turn(ctx, key, "#keep-routine");
       try {
-        const jobs = await kept(ctx);
+        const jobs = await kept(ctx, world);
         expect(jobs.length === 1 && jobs[0]!.enabled === false, `routines: ${show(jobs)}`);
         const ran = await turn(ctx, key, `#run-routine-id ${String(jobs[0]!.id)}`);
         expect(
@@ -910,7 +940,9 @@ export const BOTS_CHECKS: BotsCheck[] = [
         const runs = rec(
           await ctx.clients.admin.request("cron.runs", { id: jobs[0]!.id, limit: 5 }),
         );
-        const entries = (Array.isArray(runs.entries) ? runs.entries : []) as JsonRecord[];
+        // A history that can't be read isn't an empty one: the check fails.
+        expect(Array.isArray(runs.entries), `the routine's run history: ${show(runs)}`);
+        const entries = runs.entries as JsonRecord[];
         expect(entries.length === 0, `the routine ran: ${show(entries)}`);
       } finally {
         await clearRoutines(ctx, world);
@@ -947,8 +979,8 @@ export const BOTS_CHECKS: BotsCheck[] = [
           "--json",
         ]);
         expect(out.status === 0, `openclaw agent failed: ${out.stderr.slice(0, 300)}`);
-        const on = (await kept(ctx))[0];
-        expect(on && on.enabled !== false, `the owner's routine: ${show(await kept(ctx))}`);
+        const on = (await kept(ctx, world))[0];
+        expect(on && on.enabled !== false, `the owner's routine: ${show(await kept(ctx, world))}`);
         await admin.request("cron.update", { id: on!.id, patch: { enabled: false } });
         // A copy that still reads on would let the run through, and a retry can't
         // undo a run: wait for the plugin to take the change first.
@@ -963,8 +995,11 @@ export const BOTS_CHECKS: BotsCheck[] = [
         // Off, in the plugin's own copy (stored turned off); an operator turns it on.
         const typedKey = await task(ctx, world, "pip", "stored-off");
         await turn(ctx, typedKey, "#keep-routine");
-        const off = (await kept(ctx))[0];
-        expect(off && off.enabled === false, `the stored-off routine: ${show(await kept(ctx))}`);
+        const off = (await kept(ctx, world))[0];
+        expect(
+          off && off.enabled === false,
+          `the stored-off routine: ${show(await kept(ctx, world))}`,
+        );
         await admin.request("cron.update", { id: off!.id, patch: { enabled: true } });
         // The gateway runs cron_changed independently of cron.update. A held
         // call that gets there first does nothing, so retry only that refusal.
@@ -1044,8 +1079,12 @@ export const BOTS_CHECKS: BotsCheck[] = [
       const said = String(rec(await routineFinished(ctx, job)).summary ?? "");
       // 2026.11.10 offers next_check only to a paced job or a one-shot continuation:
       // to this routine it isn't offered at all, and the call fails before any hook.
-      if (!/Validation failed for tool "automations"/.test(said))
-        expect(said.includes(NOT_DONE), `next_check after reading: ${said}`);
+      // That proves nothing about the hold, so the case is reported as skipped there.
+      if (/Validation failed for tool "automations"/.test(said))
+        (ctx.log ?? console.log)(
+          "skip  next_check after reading: this version doesn't offer it to an ordinary routine; the unit tests hold it",
+        );
+      else expect(said.includes(NOT_DONE), `next_check after reading: ${said}`);
       const goal = await turn(ctx, await task(ctx, world, "pip", "goal"), "#search #goal");
       const made = goal.calls.find((c) => c.name === "create_goal");
       // Neither version offers create_goal to a development gateway's bots.
@@ -1069,6 +1108,7 @@ export const BOTS_CHECKS: BotsCheck[] = [
           }),
         ).id,
       );
+      world.jobs.add(target);
       try {
         const own = await routineRun(ctx, world, `#end-routine-mixed ${target}`);
         const done = await routineFinished(ctx, own);
@@ -1081,7 +1121,7 @@ export const BOTS_CHECKS: BotsCheck[] = [
           (await routines(ctx)).some((j) => j.id === own),
           "the routine's own job was removed",
         );
-        expect((await kept(ctx)).length === 1, "the other routine was removed");
+        expect((await kept(ctx, world)).length === 1, "the other routine was removed");
         const ended = rec(
           await ctx.clients.reader.request("clawtrate-bots.routines.ended", { jobId: own }),
         );
@@ -1109,7 +1149,7 @@ export const BOTS_CHECKS: BotsCheck[] = [
       ]);
       expect(out.status === 0, `openclaw agent failed: ${out.stderr.slice(0, 300)}`);
       try {
-        const jobs = await kept(ctx);
+        const jobs = await kept(ctx, world);
         expect(jobs.length === 1 && jobs[0]!.enabled !== false, `routines: ${show(jobs)}`);
       } finally {
         await clearRoutines(ctx, world);
@@ -1123,7 +1163,7 @@ export async function runBotsChecks(
   ctx: BotsContext,
   log: (line: string) => void = console.log,
 ): Promise<{ passed: number; failed: number }> {
-  const world: World = { stamp: Date.now().toString(36), counter: 0, jobs: new Set() };
+  const world = await startWorld(ctx);
   let passed = 0;
   let failed = 0;
   try {

@@ -47,16 +47,17 @@ export const notesHash = (text) =>
 /**
  * A check-in's notes as the run's own prompt shows them: 2026.10.6 appends
  * them last, after "Heartbeat monitor scratch:" (dist/heartbeat-runner-run-PCcyazhe.mjs,
- * `appendHeartbeatScratch`), and leaves them out when there are none.
+ * `appendHeartbeatScratch`), and leaves them out when there are none. With the
+ * heading there more than once, where the gateway's starts isn't known: the
+ * notes aren't seen (null), so a write over them is refused.
  */
 const CHECK_IN_MARKER = "\n\nHeartbeat monitor scratch:\n";
 export function checkInNotesOf(prompt) {
-  const at = String(prompt).lastIndexOf(CHECK_IN_MARKER);
-  return at === -1
-    ? ""
-    : String(prompt)
-        .slice(at + CHECK_IN_MARKER.length)
-        .trim();
+  const text = String(prompt);
+  const at = text.lastIndexOf(CHECK_IN_MARKER);
+  if (at === -1) return "";
+  if (text.indexOf(CHECK_IN_MARKER) !== at) return null;
+  return text.slice(at + CHECK_IN_MARKER.length).trim();
 }
 /** Removals let through and waiting for their result, at most this many. */
 const ENDING_MAX = 64;
@@ -232,7 +233,8 @@ export function createHooks(api, options = {}) {
     // Notes that hold the heading themselves end the prompt with the heading
     // and the whole proposal, whichever heading checkInNotesOf found.
     const shown =
-      notesHash(run.checkInNotes) === notesHash(wrote.next) ||
+      (typeof run.checkInNotes === "string" &&
+        notesHash(run.checkInNotes) === notesHash(wrote.next)) ||
       String(prompt ?? "")
         .trimEnd()
         .endsWith(CHECK_IN_MARKER + String(wrote.next ?? "").trim());
@@ -321,8 +323,9 @@ export function createHooks(api, options = {}) {
       if (id && job) {
         const result = resultJson(event.result);
         const added = result?.job ?? result;
-        // An edit can be reported before the add's tool result reaches this hook.
-        if (!(definitions.get(id)?.editedAt > added?.updatedAtMs))
+        // An edit can be reported before the add's tool result reaches this hook,
+        // and in the add's own millisecond: then which came first isn't known.
+        if (!(definitions.get(id)?.editedAt >= added?.updatedAtMs))
           know(id, { full: asJson({ ...job, id }) });
       }
     }
@@ -393,7 +396,10 @@ export function createHooks(api, options = {}) {
       (!known?.reported ||
         (edited && previousAt !== updatedAtMs) ||
         canonical(previousFields) !== canonical(fields));
-    const invalidatesFull = Boolean(known?.full) && changed;
+    // Any update report lets the full copy go: an edit to only NOT_REPORTED fields
+    // shows as the same fields and possibly the same timestamp (see below). A
+    // run's own reports ("finished") keep it when the fields match.
+    const invalidatesFull = Boolean(known?.full) && (changed || edited);
     know(id, {
       reported,
       enabled: reported.enabled === true,
