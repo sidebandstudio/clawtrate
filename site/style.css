@@ -1681,6 +1681,7 @@ html:not(.js) .dl-cmd {
   margin-top: 24px;
 }
 .dl-paths {
+  max-width: 60ch;
   margin-top: 18px;
   font-size: var(--t-s);
   color: var(--text-muted);

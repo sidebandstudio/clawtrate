@@ -139,6 +139,7 @@
         video.loop = true;
         video.playsInline = true;
         video.preload = "auto";
+        video.poster = img.currentSrc || img.src;
         video.width = img.width;
         video.height = img.height;
         video.setAttribute("aria-hidden", "true");
