@@ -1,0 +1,136 @@
+// The iPhone checks' time limit on each `xcrun simctl` run (#1049). CoreSimulator can hang without
+// timing out on its own, and a run that never ends would hold the checks until the job's own limit.
+// The checks meet a hang only by chance, so the rule's cases are proven here, with a real program
+// that never answers and with a stand-in for `xcrun simctl`.
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  appLog,
+  runWithin,
+  simctlOnce,
+  simctlRead,
+  type SimctlResult,
+} from "../simulator/harness.ts";
+
+// A program that never answers. It ignores SIGTERM, as a hung one may, and ends by itself only
+// after 20 seconds, long after any limit here.
+const HANG = "process.on('SIGTERM', () => {}); setTimeout(() => {}, 20_000)";
+
+// What simctl printed when `pbpaste` timed out on CI (#1039).
+const TIMED_OUT =
+  "An error was encountered processing the command (domain=NSPOSIXErrorDomain, code=60):\n" +
+  "The operation couldn't be completed. Operation timed out\n";
+
+const answer = (stdout: string): SimctlResult => ({ status: 0, stdout, stderr: "" });
+const failure = (stderr: string): SimctlResult => ({ status: 1, stdout: "", stderr });
+/** What spawnSync gives for a run its time limit stopped. */
+const stopped = (status: number | null = null, stdout = ""): SimctlResult => ({
+  status,
+  stdout,
+  stderr: "",
+  error: Object.assign(new Error("spawnSync xcrun ETIMEDOUT"), { code: "ETIMEDOUT" }),
+});
+
+/**
+ * A stand-in for `xcrun simctl` that gives these results in turn, with each run, limit and pause it
+ * saw. "hang" is a run that never answers, stopped as simctl's would be, only sooner.
+ */
+function standIn(...results: Array<SimctlResult | "hang">) {
+  const runs: string[][] = [];
+  const limits: number[] = [];
+  const pauses: number[] = [];
+  const run = (args: string[], limitMs: number) => {
+    runs.push(args);
+    limits.push(limitMs);
+    const result = results[runs.length - 1];
+    if (!result) throw new Error(`simctl ran ${runs.length} times`);
+    return result === "hang" ? runWithin(process.execPath, ["-e", HANG], 300) : result;
+  };
+  return { runs, limits, pauses, run, pause: (ms: number) => pauses.push(ms) };
+}
+
+describe("runWithin", () => {
+  it("stops a program that never answers at its limit, even one that ignores SIGTERM", () => {
+    const begun = Date.now();
+    const result = runWithin(process.execPath, ["-e", HANG], 300);
+    expect(Date.now() - begun).toBeLessThan(5_000);
+    expect(result.error).toMatchObject({ code: "ETIMEDOUT" });
+  });
+});
+
+describe("a read our limit stopped", () => {
+  const pbpaste = (simctl: ReturnType<typeof standIn>) => () =>
+    simctlRead(["pbpaste", "booted"], simctl.run, simctl.pause);
+
+  it("is asked again a second later, with the same one-minute limit, and returns the answer", () => {
+    const simctl = standIn("hang", answer("https://example.com/report"));
+    expect(pbpaste(simctl)()).toBe("https://example.com/report");
+    expect(simctl.runs).toEqual([
+      ["pbpaste", "booted"],
+      ["pbpaste", "booted"],
+    ]);
+    expect(simctl.limits).toEqual([60_000, 60_000]);
+    expect(simctl.pauses).toEqual([1_000]);
+  });
+
+  it("fails after three attempts, naming the command and its limit, when the limit stops each one", () => {
+    const simctl = standIn(stopped(), stopped(), stopped(), answer("too late"));
+    expect(pbpaste(simctl)).toThrow(
+      new Error("simctl pbpaste booted: stopped after 60 s with no answer\n"),
+    );
+    expect(simctl.runs).toHaveLength(3);
+    expect(simctl.pauses).toEqual([1_000, 1_000]);
+  });
+
+  it("counts as stopped even when simctl exited 0, so part of an answer is never returned", () => {
+    const simctl = standIn(stopped(0, "https://exa"), answer("https://example.com/report"));
+    expect(pbpaste(simctl)()).toBe("https://example.com/report");
+    expect(simctl.runs).toHaveLength(2);
+  });
+});
+
+describe("appLog", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("gives the unified log five minutes, as it reads back to the session's start", () => {
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    const simctl = standIn(answer("the app's lines\n"));
+    expect(appLog(45, simctl.run, simctl.pause)).toBe("the app's lines\n");
+    expect(simctl.limits).toEqual([5 * 60_000]);
+  });
+});
+
+describe("a change to the device", () => {
+  it("fails at once when our limit stopped it, naming the command and its limit, and is not run again", () => {
+    const simctl = standIn("hang", answer(""));
+    expect(() => simctlOnce(["launch", "booted", "com.example.app"], simctl.run)).toThrow(
+      new Error("simctl launch booted com.example.app: stopped after 120 s with no answer\n"),
+    );
+    expect(simctl.runs).toHaveLength(1);
+  });
+
+  it("is not run again when CoreSimulator timed it out", () => {
+    const simctl = standIn(failure(TIMED_OUT), answer(""));
+    expect(() => simctlOnce(["keychain", "booted", "reset"], simctl.run)).toThrow(
+      new Error(`simctl keychain booted reset: ${TIMED_OUT}`),
+    );
+    expect(simctl.runs).toHaveLength(1);
+  });
+
+  it.each([
+    ["an install", ["install", "booted", "build/Clawtrate.app"], 5 * 60_000],
+    ["an uninstall", ["uninstall", "booted", "com.example.app"], 5 * 60_000],
+    ["a launch", ["launch", "booted", "com.example.app"], 2 * 60_000],
+    ["a setting", ["ui", "booted", "appearance", "dark"], 60_000],
+    ["a screenshot", ["io", "booted", "screenshot", "screen.png"], 60_000],
+    [
+      "a command in the device",
+      ["spawn", "booted", "defaults", "write", "com.apple.Accessibility", "X", "-bool", "true"],
+      60_000,
+    ],
+  ])("gives %s its own limit", (_, args, limit) => {
+    const simctl = standIn(answer(""));
+    simctlOnce(args, simctl.run);
+    expect(simctl.limits).toEqual([limit]);
+  });
+});

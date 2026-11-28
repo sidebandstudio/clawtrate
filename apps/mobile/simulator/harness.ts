@@ -450,21 +450,90 @@ export function near(a: number[], b: number[], tolerance = 6): boolean {
   return a.every((value, i) => Math.abs(value - b[i]!) <= tolerance);
 }
 
-/** How one `xcrun simctl` run ended. */
-export type SimctlResult = { status: number | null; stdout: string; stderr: string };
+/**
+ * How one `xcrun simctl` run ended. `error` is set when it did not run to its
+ * end: `ETIMEDOUT` when its time limit stopped it.
+ */
+export type SimctlResult = { status: number | null; stdout: string; stderr: string; error?: Error };
 
-// The device's unified log (`appLog`) can run past spawnSync's 1 MB default.
-const xcrunSimctl = (args: string[]): SimctlResult =>
-  spawnSync("xcrun", ["simctl", ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+/** Runs `xcrun simctl` with these arguments, stopped once it has taken `limitMs`. */
+export type SimctlRunner = (args: string[], limitMs: number) => SimctlResult;
+
+/**
+ * Run a program to its end, or stop it at `limitMs` with `ETIMEDOUT`. It is
+ * killed outright, since a hung program may ignore SIGTERM, and spawnSync would
+ * then wait for it to end by itself. `input` goes to its stdin.
+ */
+export function runWithin(
+  command: string,
+  args: string[],
+  limitMs: number,
+  input?: string,
+): SimctlResult {
+  // The device's unified log (`appLog`) can run past spawnSync's 1 MB default.
+  return spawnSync(command, args, {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: limitMs,
+    killSignal: "SIGKILL",
+    input,
+  });
+}
+
+const xcrunSimctl = (args: string[], limitMs: number, input?: string): SimctlResult =>
+  runWithin("xcrun", ["simctl", ...args], limitMs, input);
+
+/**
+ * How long one simctl run may take before it is stopped. CoreSimulator can hang
+ * without reporting a timeout of its own, and a synchronous run that never ends
+ * also holds vitest's own time limits, so the check would wait for the job's.
+ * Each limit is many times what the command takes on a loaded machine.
+ */
+function simctlLimit(args: string[]): number {
+  switch (args[0]) {
+    // Copies the app in, or deletes it with its data, and the system registers the change.
+    case "install":
+    case "uninstall":
+      return 5 * 60_000;
+    // Waits for the app's process to start, which is slow from cold on a loaded machine.
+    case "launch":
+      return 2 * 60_000;
+    // `appLog` reads the unified log back to the session's start, which can be an hour of it.
+    case "spawn":
+      return args[2] === "log" ? 5 * 60_000 : 60_000;
+    // A read, a setting, a screenshot or a terminate, each answered in seconds.
+    default:
+      return 60_000;
+  }
+}
+
+/** Whether our own limit stopped the run. simctl may still have exited 0, its output cut short. */
+function stoppedAtLimit(result: SimctlResult): boolean {
+  return (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
+}
 
 /** A run's output, or an error that names the command and holds what simctl said. */
-function simctlOutput(args: string[], result: SimctlResult): string {
+function simctlOutput(args: string[], result: SimctlResult, limitMs: number): string {
+  if (stoppedAtLimit(result))
+    throw new Error(
+      `simctl ${args.join(" ")}: stopped after ${limitMs / 1000} s with no answer\n${result.stderr}`,
+    );
   if (result.status !== 0) throw new Error(`simctl ${args.join(" ")}: ${result.stderr}`);
   return result.stdout;
 }
 
+/**
+ * A simctl command that changes the device, run once. One stopped at its limit,
+ * or timed out by CoreSimulator, may still have taken effect, so it fails
+ * instead of running again.
+ */
+export function simctlOnce(args: string[], run: SimctlRunner = xcrunSimctl): string {
+  const limit = simctlLimit(args);
+  return simctlOutput(args, run(args, limit), limit);
+}
+
 function simctl(...args: string[]) {
-  return simctlOutput(args, xcrunSimctl(args));
+  return simctlOnce(args);
 }
 
 const SIMCTL_READ_ATTEMPTS = 3;
@@ -486,19 +555,22 @@ function simctlTimedOut(stderr: string): boolean {
  * A simctl command that only reads, such as `pbpaste`. On a loaded machine
  * CoreSimulator can time out before it answers (#1039), which is no result of
  * the app's, so the read is asked again: three times at most, a second apart,
- * and then it fails with the last error. Any other error fails at once. Never
- * use it for a command that changes the device: one that timed out may still
- * have taken effect.
+ * and then it fails with the last error. A read our own limit stopped is the
+ * same thing without CoreSimulator's word for it, and is asked again too. Any
+ * other error fails at once. Never use it for a command that changes the
+ * device: one that timed out may still have taken effect.
  */
 export function simctlRead(
   args: string[],
-  run: (args: string[]) => SimctlResult = xcrunSimctl,
+  run: SimctlRunner = xcrunSimctl,
   pause: (ms: number) => void = sleepSync,
 ): string {
+  const limit = simctlLimit(args);
   for (let attempt = 1; ; attempt += 1) {
-    const result = run(args);
-    if (result.status === 0 || attempt === SIMCTL_READ_ATTEMPTS || !simctlTimedOut(result.stderr))
-      return simctlOutput(args, result);
+    const result = run(args, limit);
+    const timedOut =
+      stoppedAtLimit(result) || (result.status !== 0 && simctlTimedOut(result.stderr));
+    if (!timedOut || attempt === SIMCTL_READ_ATTEMPTS) return simctlOutput(args, result, limit);
     pause(1_000);
   }
 }
@@ -698,12 +770,12 @@ export async function inject(sessionKey: string, message: string): Promise<void>
 
 /** Close the app, as the person would. */
 export function quit() {
-  const result = spawnSync("xcrun", ["simctl", "terminate", env.device, env.bundle], {
-    encoding: "utf8",
-  });
+  const args = ["terminate", env.device, env.bundle];
+  const limit = simctlLimit(args);
+  const result = xcrunSimctl(args, limit);
   // An app that is not running has nothing to close.
-  if (result.status !== 0 && !/found nothing to terminate/.test(result.stderr))
-    throw new Error(`simctl terminate: ${result.stderr}`);
+  if (!stoppedAtLimit(result) && /found nothing to terminate/.test(result.stderr)) return;
+  simctlOutput(args, result, limit);
 }
 
 /** An OpenClaw command on the checks' instance, through the dev tool's guarded runner. */
@@ -1353,7 +1425,7 @@ export function sharedFolders(): string[] {
  */
 export function appLog(
   sinceSeconds: number,
-  run?: (args: string[]) => SimctlResult,
+  run?: SimctlRunner,
   pause?: (ms: number) => void,
   now: () => number = Date.now,
 ): string {
