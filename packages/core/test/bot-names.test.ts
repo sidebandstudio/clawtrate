@@ -1752,6 +1752,30 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     expect(kept.counts).toEqual([]);
   });
 
+  it("F-552: a gateway identity check that fails while the claim is held sends nothing and lets the claim go, for a rename and for Undo", async () => {
+    const gw = gateway();
+    const me = device(gw);
+    let fails = true;
+    me.ctx.sameGateway = async () => {
+      if (fails) throw new Error("This is no longer the gateway Clawtrate read.");
+    };
+    me.engine.sent(KEY, "run-1", "call yourself Juniper");
+    await me.engine.afterRun("pip", KEY, "run-1");
+    expect(gw.state.updates).toEqual([]);
+    expect(me.line()).toMatchObject({ status: "failed" });
+    expect(gw.kept()).toMatchObject({ changes: [], claims: [] });
+    // Applied, then Undo's identity check fails.
+    fails = false;
+    me.engine.sent(KEY, "run-2", "call yourself Juniper");
+    await me.engine.afterRun("pip", KEY, "run-2");
+    expect(gw.state.updates).toEqual(["Juniper"]);
+    fails = true;
+    const { run } = me.line()!;
+    await expect(me.engine.undo("pip", run, "Pip", STAMP)).rejects.toThrow("no longer the gateway");
+    expect(gw.state.updates).toEqual(["Juniper"]);
+    expect(gw.kept().claims).toEqual([]);
+  });
+
   it("F-552: Undo sends nothing when the final read shows another bot with the name it puts back", async () => {
     const gw = gateway();
     const me = device(gw);

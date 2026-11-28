@@ -1037,7 +1037,11 @@ export class BotNames {
           await this.release(op, opId, botId, origin.run, claimedAt);
           throw error;
         });
-        await this.ctx.sameGateway(stamp);
+        // Nor does a gateway whose identity couldn't be checked again: the claim goes there too.
+        await this.ctx.sameGateway(stamp).catch(async (error: unknown) => {
+          await this.release(op, opId, botId, origin.run, claimedAt);
+          throw error;
+        });
         if (epoch !== this.epoch) throw new Error(NOTHING_SENT);
         const still = this.ctx.bots().find((each) => each.id === botId);
         // Renamed by someone else since the run ended, or already this name: not this rename's.
@@ -1216,7 +1220,10 @@ export class BotNames {
           await this.release(op, opId, botId, run, null);
           throw error;
         });
-        await this.ctx.sameGateway(stamp);
+        await this.ctx.sameGateway(stamp).catch(async (error: unknown) => {
+          await this.release(op, opId, botId, run, null);
+          throw error;
+        });
         if (epoch !== this.epoch) throw new Error(NOTHING_SENT);
         // Exactly the name the change gave: a rename since, from anywhere, ends it here.
         if (this.ctx.bots().find((each) => each.id === botId)?.name !== change.to) {
