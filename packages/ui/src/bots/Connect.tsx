@@ -79,6 +79,8 @@ export function useConnect({
   skipLabel = false,
   waitingForGateway = false,
   onRetryGateway,
+  ownSignIn,
+  onBegin,
 }: {
   from: "create" | "settings";
   draftName: string | null;
@@ -100,6 +102,10 @@ export function useConnect({
   /** First setup keeps the same sign-in open while its gateway reconnects. */
   waitingForGateway?: boolean;
   onRetryGateway?: () => void;
+  /** First setup: the sign-in it started, the only ended one it takes up on opening. */
+  ownSignIn?: string | null;
+  /** A sign-in (or a key that goes through one) is about to start here. */
+  onBegin?: () => void;
 }): ConnectView {
   const bridge = useBridge();
   const admin = connection.canAdmin;
@@ -114,7 +120,13 @@ export function useConnect({
   const signIn = accounts.signIn;
   const [where, setWhereState] = useState<Where>(() => {
     if (startWith && connection.canAdmin) return { view: "flow", method: startWith };
-    if (signIn && (isSignInActive(signIn) || (skipLabel && signIn.stage === "ended")))
+    if (
+      signIn &&
+      (isSignInActive(signIn) ||
+        (skipLabel &&
+          signIn.stage === "ended" &&
+          (ownSignIn === undefined || signIn.id === ownSignIn)))
+    )
       return { view: "flow", method: signIn.method };
     const kept = skipLabel ? null : keptLabel(accounts);
     return kept ? { view: "label", ...kept } : { view: "methods" };
@@ -200,6 +212,7 @@ export function useConnect({
   );
   const start = async (id: string, tile?: string) => {
     setWhere(tile ? { view: "flow", method: id, tile } : { view: "flow", method: id });
+    onBegin?.();
     await begin(id);
   };
   // A new view or stage moves focus on purpose: to its field, or else to its title.
@@ -376,7 +389,10 @@ export function useConnect({
       setKeyError(null);
       setSaving(true);
       try {
-        if (kp?.method) setWhere({ view: "flow", method: kp.method });
+        if (kp?.method) {
+          setWhere({ view: "flow", method: kp.method });
+          onBegin?.();
+        }
         const { profileId } = await bridge.invoke({
           type: "saveApiKey",
           provider: keyProvider,

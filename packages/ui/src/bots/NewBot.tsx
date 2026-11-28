@@ -57,6 +57,8 @@ const freshDraft = (): Draft => ({
 type Kept = { draft: Draft; step: "look" | "account" | "connect" };
 const KEPT = "new-bot";
 const FIRST_KEPT = "first-bot";
+/** The id of the last sign-in first setup started itself: only its ending chooses the account. */
+const FIRST_SIGN_IN = "first-bot-sign-in";
 type FirstDraft = {
   target: number;
   url: string | null;
@@ -222,6 +224,24 @@ export function NewBot({
     first && ready && (signedIn !== null || candidates.length <= 1)
       ? firstBotModel(accounts, signedIn)
       : null;
+  // A Create whose answer was lost stays with the account it was made with until it settles: its
+  // retry sends that account's plan, so the sheet shows that account and nothing swaps it.
+  const attempt =
+    first && accounts.creation?.status === "failed" && accounts.creation.uncertain
+      ? (accounts.creation.accountChecked ?? null)
+      : null;
+  if (attempt !== null && signedIn !== attempt) {
+    setSignedIn(attempt);
+    keepFirstDraft(draft.name, attempt);
+  }
+  // A sign-in this sheet started: the next one to appear in the gateway's sign-in slot after it
+  // asked. Only that one's ending may choose the account here, never one begun on another screen.
+  const [awaitingSignIn, setAwaitingSignIn] = useState<{ before: string | null } | null>(null);
+  if (awaitingSignIn && accounts.signIn && accounts.signIn.id !== awaitingSignIn.before) {
+    remember(FIRST_SIGN_IN, accounts.signIn.id);
+    setAwaitingSignIn(null);
+  }
+  const ownSignIn = recall<string>(FIRST_SIGN_IN);
   const keptAccount = accounts.accounts.find(
     (account) =>
       account.keptBy !== null &&
@@ -237,17 +257,35 @@ export function NewBot({
   useEffect(() => {
     if (usedSignIns > 0) void bridge.send({ type: "dismissSignIn" }).catch(() => {});
   }, [bridge, usedSignIns]);
-  if (first && firstConnect === null && ready && canSubmitHere && admin) {
-    // A saved choice that can no longer run a model gives way to the accounts that still can,
-    // offered as for a choice never made, before any sign-in is asked for.
-    const gone = signedIn !== null && firstChoice === null && candidates.length > 0;
-    if (gone) {
-      setSignedIn(null);
-      keepFirstDraft(draft.name, null);
-    }
+  // One rule for every complete read on this connection, the first and each later one, on the
+  // tiles and past them: a saved choice that can no longer run a model gives way to the accounts
+  // that still can, offered as for a choice never made, before any sign-in is asked for. Empty and
+  // failed reads keep it, and so does a Create under way or one whose answer was lost.
+  const creating =
+    preparing ||
+    accounts.creation?.status === "creating" ||
+    accounts.creation?.status === "checking";
+  const gone =
+    first &&
+    ready &&
+    canSubmitHere &&
+    admin &&
+    attempt === null &&
+    !creating &&
+    signedIn !== null &&
+    firstChoice === null &&
+    candidates.length > 0;
+  if (gone) {
+    setSignedIn(null);
+    keepFirstDraft(draft.name, null);
+    // Found for them: named in full where it is offered.
+    setFoundForThem(true);
+  } else if (first && firstConnect === null && ready && canSubmitHere && admin) {
     setConnectReadAt(connection.connectedAt);
     setKnownAtConnect(candidates.map((account) => account.id));
-    setFirstConnect(!gone && firstChoice === null && candidates.length <= 1 && !keptAccount);
+    setFirstConnect(
+      attempt === null && firstChoice === null && candidates.length <= 1 && !keptAccount,
+    );
   }
   const returning = firstConnect === true && connectReadAt !== connection.connectedAt;
   const accountReadFailed = accounts.status === "error" || accounts.modelsStatus === "error";
@@ -279,11 +317,25 @@ export function NewBot({
   // reconnect. The account this sheet's own sign-in confirmed wins, over an earlier choice too.
   // Else an account chosen earlier is taken up again once it has a model it lacked when the tiles
   // opened, or on a returned connection; with none chosen, an account with a model that wasn't
-  // there when the tiles opened moves setup on by itself (one), or is offered with the others.
-  if (first && firstConnect === true && ready && canSubmitHere && admin && signInSettled) {
+  // there when the tiles opened moves setup on. What is new decides whether setup leaves the
+  // tiles; all the accounts that can run a model decide whether the person chooses: one is used,
+  // several are offered with none chosen.
+  if (
+    first &&
+    firstConnect === true &&
+    !gone &&
+    attempt === null &&
+    ready &&
+    canSubmitHere &&
+    admin &&
+    signInSettled
+  ) {
     if (returning) setConnectReadAt(connection.connectedAt);
     const fresh = candidates.filter((account) => !knownAtConnect.includes(account.id));
-    const ended = accounts.signIn && accounts.signIn.stage === "ended" ? accounts.signIn : null;
+    const ended =
+      accounts.signIn && accounts.signIn.stage === "ended" && accounts.signIn.id === ownSignIn
+        ? accounts.signIn
+        : null;
     const recovered = ended ? recoveredSignInAccount(ended, ended.method) : null;
     const confirmed = candidates.some((account) => account.id === recovered) ? recovered : null;
     const moveOn = confirmed
@@ -293,7 +345,7 @@ export function NewBot({
         : fresh.length > 0;
     if (moveOn) {
       if (confirmed) chooseFirstAccount(confirmed);
-      else if (signedIn === null && fresh.length === 1) chooseFirstAccount(fresh[0]!.id);
+      else if (signedIn === null && candidates.length === 1) chooseFirstAccount(candidates[0]!.id);
       if (confirmed || signedIn === null) setFoundForThem(true);
       // The settled sign-in is used up here, so Connect another account starts afresh instead of
       // restoring it and choosing the same account again.
@@ -450,7 +502,8 @@ export function NewBot({
       if (stands()) setExistingBotError(true);
     } finally {
       pending.current = false;
-      if (stands()) setPreparing(false);
+      // As Create does: an answer that came while the gateway was away still frees the button.
+      if (open.current) setPreparing(false);
     }
   };
   const create = async () => {
@@ -578,8 +631,10 @@ export function NewBot({
     const legacyCheck =
       partial?.missing.includes("account-model") && !partial.missing.includes("task");
     const checking = creation?.accountCheck === "checking";
+    // About the account Create would use now, even when setup found it rather than kept it.
     const problem =
-      creation?.status === "failed" && creation.accountChecked === signedIn
+      creation?.status === "failed" &&
+      creation.accountChecked === (firstChoice?.account.id ?? signedIn)
         ? creation.accountCheck
         : null;
     const replacement =
@@ -672,6 +727,7 @@ export function NewBot({
             <p className="b-hint">
               Uses{" "}
               {foundForThem ||
+              attempt !== null ||
               accounts.accounts.filter(
                 (account) => account.provider === firstChoice.account.provider,
               ).length > 1
@@ -805,6 +861,7 @@ export function NewBot({
           admin &&
           !busy &&
           !preparing &&
+          attempt === null &&
           (canRecover ||
             (!partial &&
               (!firstChoice || (creation?.status === "failed" && !creation.uncertain)))) && (
@@ -1143,6 +1200,12 @@ export function NewBot({
           skipLabel={first}
           waitingForGateway={waitingForGateway}
           {...(first && waitExpired ? { onRetryGateway: retryGateway } : {})}
+          {...(first
+            ? {
+                ownSignIn,
+                onBegin: () => setAwaitingSignIn({ before: accounts.signIn?.id ?? null }),
+              }
+            : {})}
           onDone={(account) => {
             if (first) {
               if (account) chooseFirstAccount(account);

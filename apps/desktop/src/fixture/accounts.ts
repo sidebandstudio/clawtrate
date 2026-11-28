@@ -1086,6 +1086,8 @@ const REQUEST = "3f9a2c71-5b0e-4d6a-9c18-7e2f0a4b6d93";
 
 /** The read a "Check again" makes, when the read after a direct key save failed (`keyread=fail`). */
 let pendingRead: (() => void) | null = null;
+/** Sign-ins started so far: each gets an id of its own, as the gateway's do. */
+let signIns = 0;
 
 /**
  * The account commands, answered on the fixture's state. Returns undefined
@@ -1185,7 +1187,7 @@ export function accountCommand(
     case "startSignIn": {
       const method = accounts().methods.find((m) => m.id === command.methodId)!;
       const base: SignInState = {
-        id: "fixture-signin",
+        id: `fixture-signin-${(signIns += 1)}`,
         method: method.id,
         provider: method.provider,
         label: method.label,
@@ -1233,13 +1235,13 @@ export function accountCommand(
           later(500, () => {
             if (stage === "connected") return connected();
             const connection = get().connection;
-            set({ ...get(), connection: { ...connection, status: "reconnecting" } });
+            // This reconnect attempt: the connection as it publishes it. A retry, a disconnect or
+            // another connection since publishes another, and is left as it is.
+            const attempt = { ...connection, status: "reconnecting" as const };
+            set({ ...get(), connection: attempt });
             signIn({ stage: "ended", step: null });
             later(1_000, () => {
-              // Only while this reconnect still owns the state: a disconnect or another
-              // connection since is left as it is.
-              const now = get().connection;
-              if (now.status !== "reconnecting" || now.target !== connection.target) return;
+              if (get().connection !== attempt) return;
               const connectedAt = (connection.connectedAt ?? Date.now()) + 1;
               const state = get();
               set({
@@ -1537,6 +1539,10 @@ export function accountCommand(
           missing: [],
           uncertain: false,
           ...(check ? { accountCheck: "checking" as const } : {}),
+          // As the engine does for first setup: the account the attempt was made with.
+          ...(command.verifyAccountModel && command.account
+            ? { accountChecked: command.account }
+            : {}),
         },
       }));
       if (params.create === "slow") {
