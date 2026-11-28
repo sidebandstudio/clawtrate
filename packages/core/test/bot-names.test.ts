@@ -2533,6 +2533,48 @@ describe("F-552: through the client", () => {
     }
   });
 
+  it("F-552: a timed steer into a later run, in the same history read, leaves the rename the person's", async () => {
+    const { client, gw, edit, begin } = await namingClient();
+    const key = "agent:new-bot:main";
+    try {
+      const id = client.sendMessage(key, "call yourself Johnny");
+      await until(() => gw.calls("chat.send").length === 1);
+      await begin(id);
+      const reply = (seq: number, runId: string, text: string) => ({
+        role: "assistant",
+        content: [{ type: "text", text }],
+        __openclaw: { id: `a-${seq}`, seq, runId },
+      });
+      const user = (seq: number, content: string, timestamp: number, extra = {}) => ({
+        role: "user",
+        content,
+        timestamp,
+        __openclaw: { id: `u-${seq}`, seq, ...extra },
+      });
+      // The read at the rename run's end catches up with a later run, steered after this one ended.
+      gw.handlers["chat.history"] = () => ({
+        messages: [
+          user(1, "call yourself Johnny", 1001, { idempotencyKey: id, senderIsOwner: true }),
+          reply(2, id, "Johnny it is."),
+          user(3, "what's the weather", 5_000),
+          reply(4, "later", "Looking."),
+          user(5, "in Paris", 5_010),
+          reply(6, "later", "Sunny."),
+        ],
+      });
+      edit(id, "Johnny", 2);
+      gw.emit("agent", agentEvent(id, 4, "lifecycle", { phase: "end" }, key));
+      await until(() => client.state.botNames?.[0]?.status === "renamed");
+      expect(client.state.transcripts[key]?.items.find((item) => item.steered)).toMatchObject({
+        role: "user",
+        timestamp: 5_010,
+      });
+      expect(client.state.botNames![0]).toMatchObject({ to: "Johnny", whose: "person" });
+    } finally {
+      client.stop();
+    }
+  });
+
   it("F-552: a run whose history can't be read at its end renames nothing: who sent it isn't known", async () => {
     const { client, gw, edit, begin } = await namingClient();
     try {

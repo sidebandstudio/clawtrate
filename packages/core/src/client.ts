@@ -2082,12 +2082,11 @@ export class ClawtrateClient {
         anchor !== -1 &&
         transcript.items
           .slice(anchor + 1)
-          // History marks steers even without timestamps. An untimed input whose place
-          // relative to the end is unknown also rules out direct attribution.
+          // An untimed input (a steer history marks, or any other) may be inside the run: it rules
+          // out direct attribution. A timed one counts only within the run's time: history's steer
+          // mark doesn't say which run, and a later run's steer isn't this one's.
           .some(
-            (item) =>
-              item.role === "user" &&
-              (item.steered || item.timestamp === null || item.timestamp <= end),
+            (item) => item.role === "user" && (item.timestamp === null || item.timestamp <= end),
           );
       return {
         steps:
