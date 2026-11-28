@@ -140,7 +140,7 @@ export function startKeeper(
 ): ChildProcess {
   const options = { env: { PATH: "/usr/bin:/bin" }, detached: true } as const;
   const keeper =
-    fd !== null
+    platform === "darwin" && fd !== null
       ? spawn("/bin/sh", ["-c", KEEP, "clawtrate-keeper", String(pgid)], {
           ...options,
           stdio: ["ignore", "ignore", "ignore", fd],

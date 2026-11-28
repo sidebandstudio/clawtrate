@@ -125,11 +125,11 @@ describe.skipIf(!lockable)("the attempt's lock (#1043)", () => {
     const table = [
       "/dev/disk3s1 on / (apfs, sealed, local, read-only, journaled)",
       "/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse)",
-      "//person@server/share on /Users/person (smbfs, nodev, nosuid, mounted by person)",
+      "//server/share on /Volumes/share (smbfs, nodev, nosuid, mounted by someone)",
     ].join("\n");
-    expect(mountIsLocal(table, "/System/Volumes/Data/Users/x/Library")).toBe(true);
-    expect(mountIsLocal(table, "/Users/person/Library/Application Support/Clawtrate")).toBe(false);
-    expect(mountIsLocal(table, "/Users/personal")).toBe(true);
+    expect(mountIsLocal(table, "/System/Volumes/Data/app-data")).toBe(true);
+    expect(mountIsLocal(table, "/Volumes/share/Application Support/Clawtrate")).toBe(false);
+    expect(mountIsLocal(table, "/Volumes/shared")).toBe(true);
     expect(mountIsLocal("", "/anything")).toBe(false);
   });
 });
