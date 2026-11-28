@@ -274,6 +274,13 @@ describe("the registry of what the host keeps", () => {
     expect(size("k".repeat(MAX_ID_CHARS)) + size(entry) + 2).toBeLessThanOrEqual(
       CLIENT_OWNERS.firstMessageTitles!.each,
     );
+    const origin = { session: "s".repeat(MAX_ID_CHARS), epoch: Number.MAX_SAFE_INTEGER };
+    expect(size("k".repeat(MAX_ID_CHARS)) + size(origin) + 2).toBeLessThanOrEqual(
+      CLIENT_OWNERS.historyReads!.each,
+    );
+    expect(size("m".repeat(MAX_ID_CHARS)) + size(origin) + 2).toBeLessThanOrEqual(
+      CLIENT_OWNERS.outboxOrigins!.each,
+    );
   });
 
   it("names the waiting files' collections", () => {

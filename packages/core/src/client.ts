@@ -1878,14 +1878,17 @@ export class ClawtrateClient {
    */
   private readonly sentSources = new Map<string, Map<string, string>>();
   /**
-   * Each followed task's last history read: the session it was read in, when known, the
-   * connection (`epoch`) and when it was asked (`at`). Only such a read of the row's session titles
-   * a task (`settleFirstMessage`).
+   * Each followed task's last history read: the session it was read in, when known, and the
+   * connection (`epoch`). Only such a read of the row's session titles a task
+   * (`settleFirstMessage`).
    */
-  private readonly historyReads = new Map<
-    string,
-    { session: string | null; epoch: number; at: number }
-  >();
+  private readonly historyReads = new Map<string, { session: string | null; epoch: number }>();
+  /**
+   * Each outgoing message's session and connection (`epoch`) when it entered the outbox, by
+   * message id. Only a message sent in a history read's session on its connection titles a task
+   * (`settleFirstMessage`); gone when the message leaves the outbox or its task is let go.
+   */
+  private readonly outboxOrigins = new Map<string, { session: string | null; epoch: number }>();
   /**
    * Tasks this client names (#750), by key, oldest first: `waiting` until the gateway accepts the
    * message it is named from (`TaskNaming`), `naming` while the name is made. Only the device that sends a task's
@@ -3264,6 +3267,7 @@ export class ClawtrateClient {
     this.expiryTimers.delete(key);
     for (const message of this.state.transcripts[key]?.outbox ?? []) {
       this.dropAttachments(message.id);
+      this.outboxOrigins.delete(message.id);
     }
     // Pictures you sent stay (`sentPictures`, `readBackPictures`): the task can be opened again on
     // this device, and they show there once more. Their own bound lets them go. Its references
@@ -4041,6 +4045,7 @@ export class ClawtrateClient {
         this.dropSentPictures(id);
       }
     }
+    this.outboxOrigins.set(message.id, { session: this.messageSession(key), epoch: this.epoch });
     this.updateActivity(key, (activity) => {
       const withMessage = { ...activity, outbox: [...activity.outbox, message] };
       // A held message starts nothing: once the question settles it is queued, as a turn of its own.
@@ -4294,6 +4299,11 @@ export class ClawtrateClient {
         this.attachmentContent.delete(messageId);
         this.attachmentContent.set(id, kept);
       }
+      const origin = this.outboxOrigins.get(messageId);
+      if (origin) {
+        this.outboxOrigins.delete(messageId);
+        this.outboxOrigins.set(id, origin);
+      }
       this.updateActivity(key, (activity) => ({
         ...activity,
         outbox: activity.outbox.map((each) => {
@@ -4372,6 +4382,7 @@ export class ClawtrateClient {
       return;
     this.releaseFirst(key, messageId);
     this.dropAttachments(messageId);
+    this.outboxOrigins.delete(messageId);
     this.updateActivity(key, (activity) => ({
       ...removeMessage(activity, messageId),
       runs: activity.runs.filter(
@@ -4387,6 +4398,7 @@ export class ClawtrateClient {
     this.releaseFirst(key, messageId);
     // A cancelled message is never sent: its files are not kept.
     this.dropAttachments(messageId);
+    this.outboxOrigins.delete(messageId);
     this.updateActivity(key, (activity) =>
       updateMessage(cancelQueuedRun(activity, messageId, this.now()), messageId, {
         status: "cancelled",
@@ -4421,6 +4433,7 @@ export class ClawtrateClient {
     const { text, attachments: files } = this.peekTakeBack(key, messageId);
     this.releaseFirst(key, messageId);
     this.dropAttachments(messageId);
+    this.outboxOrigins.delete(messageId);
     this.updateActivity(key, (activity) =>
       updateMessage(cancelQueuedRun(activity, messageId, this.now()), messageId, {
         status: "cancelled",
@@ -4634,9 +4647,10 @@ export class ClawtrateClient {
       attachments: [],
     };
     const sessionId = sessionOf(result?.sessionId);
+    const session = sessionOfRow(asRecord(result?.entry)) ?? sessionId ?? this.messageSession(key);
     // Named from its message at once; the task's history settles it (`settleFirstMessage`).
     if (!this.firstMessageTitles.has(capId(key, MAX_ID_CHARS)))
-      this.keepFirstMessage(capId(key, MAX_ID_CHARS), creation.text, creation.id, sessionId);
+      this.keepFirstMessage(capId(key, MAX_ID_CHARS), creation.text, creation.id, session);
     // A task created with its first message is named from it once the gateway accepts it (here or
     // on a retry), unless the person named it.
     if (!creation.label) {
@@ -4651,6 +4665,9 @@ export class ClawtrateClient {
     }
     // A caller holds one interest in the new task; one settled later is kept for its message.
     this.openSession(key, true);
+    const outbox = this.state.transcripts[key]?.outbox ?? [];
+    if (!outbox.some((each) => each.id === id) && outbox.length < MAX_OUTBOX_PER_TASK)
+      this.outboxOrigins.set(id, { session, epoch: this.epoch });
     this.updateActivity(key, (activity, ctx) => {
       if (activity.outbox.some((each) => each.id === id)) return activity;
       const next = startLocalRun(
@@ -5105,6 +5122,7 @@ export class ClawtrateClient {
     // Accepted is not confirmed: the files stay until history holds the message or the user deletes it.
     if (command) {
       this.dropAttachments(messageId);
+      this.outboxOrigins.delete(messageId);
       // A command names no task: one waiting to be named from it waits for the next message.
       this.releaseFirst(key, messageId);
     }
@@ -8015,6 +8033,7 @@ export class ClawtrateClient {
             message.status === "awaiting-access";
           if (!unsent) continue;
           this.dropAttachments(message.id);
+          this.outboxOrigins.delete(message.id);
           next = updateMessage(next, message.id, { status: "cancelled" });
           // Every message cancelled here takes the local run it started, if the gateway never
           // named it, so no run is left showing as active.
@@ -9215,6 +9234,7 @@ export class ClawtrateClient {
       for (const run of activity.runs) {
         if (run.state !== "queued") continue;
         this.dropAttachments(run.id);
+        this.outboxOrigins.delete(run.id);
         next = updateMessage(cancelQueuedRun(next, run.id, this.now()), run.id, {
           status: "cancelled",
         });
@@ -10238,6 +10258,7 @@ export class ClawtrateClient {
     this.readBackBytes = 0;
     this.sentSources.clear();
     this.historyReads.clear();
+    this.outboxOrigins.clear();
     this.taskNames.clear();
     this.firstMessageTitles.clear();
     this.firstMessageGateway = null;
@@ -11076,6 +11097,14 @@ export class ClawtrateClient {
     if (verdict !== "quiet" && epoch === this.epoch) this.publishTasks();
   }
 
+  /** The session a message entering `key`'s outbox belongs to: the row's, else its current read's. */
+  private messageSession(key: string): string | null {
+    const row = sessionOfRow(this.rows.get(capId(key, MAX_ID_CHARS)));
+    if (row !== null) return row;
+    const read = this.historyReads.get(key);
+    return read?.epoch === this.epoch ? read.session : null;
+  }
+
   /**
    * Keep the title a message makes for its task (the line the sidebar would preview it as, cut to a
    * title), made from the outgoing message `from` or, with null, from the task's history, in the
@@ -11090,10 +11119,13 @@ export class ClawtrateClient {
     const title = cleanLine(plainPreview(text) ?? "", MAX_TITLE_CHARS);
     if (!title) return this.firstMessageTitles.delete(id);
     const kept = this.firstMessageTitles.get(id);
-    if (kept?.title === title && kept.from === from && kept.session === session) {
-      kept.epoch = this.epoch;
+    if (
+      kept?.title === title &&
+      kept.from === from &&
+      kept.session === session &&
+      kept.epoch === this.epoch
+    )
       return false;
-    }
     if (!kept && this.firstMessageTitles.size >= MAX_FIRST_MESSAGE_TITLES) {
       const oldest = this.firstMessageTitles.keys().next();
       if (!oldest.done) this.firstMessageTitles.delete(oldest.value);
@@ -11136,18 +11168,28 @@ export class ClawtrateClient {
     const waiting = transcript.outbox.filter(
       (message) => message.status !== "cancelled" && message.text.trim() !== "",
     );
-    // A message is the read's when sent after it was asked, or when the title kept was made from
-    // it in the read's session on this connection: one left from before a reset or another
-    // gateway is not.
-    const first = waiting.find(
-      (message) =>
-        message.createdAt >= read.at ||
-        (message.id === kept?.from &&
-          kept.epoch === read.epoch &&
-          !otherSession(kept.session, read.session)),
+    // A message is the read's only when its session and connection at send time match the read's:
+    // one left from before a reset or from another gateway is not.
+    const first = waiting.find((message) => {
+      const origin = this.outboxOrigins.get(message.id);
+      if (origin?.epoch !== read.epoch) return false;
+      if (origin.session === null) {
+        return (
+          read.session === null ||
+          (message.id === kept?.from && kept.epoch === read.epoch && kept.session === null)
+        );
+      }
+      return read.session !== null && !otherSession(origin.session, read.session);
+    });
+    if (first) {
+      // A creation whose reply omitted `sessionId` settles its message onto this session once.
+      const origin = this.outboxOrigins.get(first.id);
+      if (origin && origin.session === null && read.session !== null) origin.session = read.session;
+      return this.keepFirstMessage(id, first.text, first.id, read.session);
+    }
+    return (
+      (waiting.length === 0 || kept?.epoch === read.epoch) && this.firstMessageTitles.delete(id)
     );
-    if (first) return this.keepFirstMessage(id, first.text, first.id, read.session);
-    return waiting.length === 0 && this.firstMessageTitles.delete(id);
   }
 
   /**
@@ -11602,14 +11644,17 @@ export class ClawtrateClient {
         );
         if (stale()) return;
       }
-      // The row's session as the read is asked: a reply that doesn't name its own is that one's.
-      const asked = sessionOfRow(this.rows.get(capId(key, MAX_ID_CHARS)));
-      const at = this.now();
-      const history = asRecord(
-        await this.readAgain(
-          () => this.request("chat.history", { sessionKey: key, limit: HISTORY_LIMIT }),
-          () => !stale(),
-        ),
+      const { asked, history } = await this.readAgain(
+        async () => {
+          // The row's session as this attempt is asked: a reply that doesn't name its own is that one's.
+          const asked = sessionOfRow(this.rows.get(capId(key, MAX_ID_CHARS)));
+          const raw = await this.request("chat.history", {
+            sessionKey: key,
+            limit: HISTORY_LIMIT,
+          });
+          return { asked, history: asRecord(raw) };
+        },
+        () => !stale(),
       );
       if (stale()) return;
       // A resync starts every stream of this task again from what the gateway sends next.
@@ -11697,8 +11742,10 @@ export class ClawtrateClient {
       );
       // History holds these now: only their pictures are kept, to be shown.
       for (const message of current.outbox) {
-        if (!reconciled.outbox.some((each) => each.id === message.id))
+        if (!reconciled.outbox.some((each) => each.id === message.id)) {
+          this.outboxOrigins.delete(message.id);
           this.keepSentPictures(message);
+        }
       }
       const activity = markUnconfirmed(reconciled);
       const items = mapHistory(messages, {
@@ -11714,7 +11761,6 @@ export class ClawtrateClient {
       this.historyReads.set(key, {
         session: read === null || asked?.startsWith(`${read}\u0000`) ? asked : read,
         epoch: this.epoch,
-        at,
       });
       const rebuilt: Transcript = {
         ...current,

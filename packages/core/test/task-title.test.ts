@@ -883,6 +883,42 @@ describe("a task titled from its first message", () => {
     }
   });
 
+  it("is not made from a message left unsent in an earlier session across a history retry", async () => {
+    const gateway = grantingGateway();
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-a" });
+    gateway.handlers["sessions.subscribe"] = () => ({
+      subscribed: true,
+      list: { sessions: [ROW_1110], hasMore: false },
+    });
+    gateway.handlers["chat.send"] = () => {
+      throw new GatewayError({ code: "INVALID_REQUEST", message: "refused" });
+    };
+    const { client } = await openTask({ gateway });
+    const reset = { ...ROW_1110, sessionId: "7e6d5c4b-3a29-4180-9f7e-6d5c4b3a2918" };
+    const empty = { messages: [], hasMore: false };
+    try {
+      client.openSession(KEY);
+      await until(() => client.state.transcripts[KEY]?.status === "ready");
+      const firstRead = deferred<never>();
+      let reads = 0;
+      gateway.handlers["chat.history"] = (params) => {
+        if ((params as { sessionKey: string }).sessionKey !== KEY) return empty;
+        return ++reads === 1 ? firstRead.promise : { ...empty, sessionId: reset.sessionId };
+      };
+      client.reloadSession(KEY);
+      await until(() => reads === 1);
+      client.sendMessage(KEY, "Plan the garden");
+      await until(() => client.state.transcripts[KEY]?.outbox[0]?.status === "failed");
+      changed(gateway, reset);
+      firstRead.reject(new GatewayError({ code: "UNAVAILABLE", message: "retry" }));
+      await client.historyReadsSettled(KEY);
+      expect(reads).toBe(2);
+      expect(shownIn(client)).toBe("New task");
+    } finally {
+      client.stop();
+    }
+  });
+
   it("is not made from a message left unsent on another gateway at the same address", async () => {
     const gateway = grantingGateway();
     let identity = "gateway-a";
@@ -970,6 +1006,47 @@ describe("a task titled from its first message", () => {
       await until(() => client.state.connection.gatewayId === "gateway-a");
       expect(await searchTitle(client)).toBe("Plan the garden");
       expect(shownIn(client)).toBe("Plan the garden");
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("republishes an open task's title when a same-gateway reconnect rereads the same first message before identity is confirmed", async () => {
+    const gateway = grantingGateway();
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-a" });
+    gateway.handlers["sessions.subscribe"] = () => ({
+      subscribed: true,
+      list: { sessions: [ROW_1110], hasMore: false },
+    });
+    let reads = 0;
+    gateway.handlers["chat.history"] = (params) => {
+      if ((params as { sessionKey: string }).sessionKey !== KEY)
+        return { messages: [], hasMore: false };
+      reads += 1;
+      return {
+        sessionId: ROW_1110.sessionId,
+        messages: [{ role: "user", content: "Plan the garden", timestamp: 1 }],
+        hasMore: false,
+      };
+    };
+    const { client } = await openTask({ gateway });
+    try {
+      client.openSession(KEY);
+      await until(() => shownIn(client) === "Plan the garden");
+      let identities = 0;
+      const confirmation = deferred<unknown>();
+      gateway.handlers["gateway.identity.get"] = () => {
+        if (++identities === 1) throw new GatewayError({ code: "UNAVAILABLE", message: "retry" });
+        return confirmation.promise;
+      };
+      gateway.dropAll();
+      await until(() => reads === 2);
+      await client.historyReadsSettled(KEY);
+      expect(client.state.connection.gatewayId).toBeNull();
+      const before = shownIn(client);
+      confirmation.resolve({ deviceId: "gateway-a" });
+      await until(() => client.state.connection.gatewayId === "gateway-a");
+      expect([before, shownIn(client)]).toEqual(["Plan the garden", "Plan the garden"]);
     } finally {
       client.stop();
     }
