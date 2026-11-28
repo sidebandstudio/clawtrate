@@ -1536,7 +1536,9 @@ export class BotNames {
     const entries = asRecord(result.entries) ?? {};
     const raw = Object.hasOwn(entries, NAME_RECORD_KEY) ? entries[NAME_RECORD_KEY] : null;
     const record = this.own(stamp, parseNameRecord(raw, this.ctx.now()));
-    if (current) this.show(stamp, settled(record, this.ctx.bots(), this.ctx.now()));
+    // Shown with nothing settled by the bot list kept here, which can be older than a claim: a
+    // rename a claim still holds isn't one until a write settles it from a list read after it.
+    if (current) this.show(stamp, unclaimed(record));
     return { record, raw };
   }
 
@@ -1752,6 +1754,18 @@ export function settled(
   }
   return next;
 }
+
+/** The record without the renames a claim still holds: none is confirmed yet. */
+const unclaimed = (record: NameRecord): NameRecord => ({
+  ...record,
+  changes: record.changes.filter(
+    (each) =>
+      each.done !== undefined ||
+      !record.claims.some(
+        (claim) => !claim.undo && claim.run === each.run && claim.bot === each.bot,
+      ),
+  ),
+});
 
 /**
  * One more confirmed rename of `bot` on `day`. Counts from before the day before go; the others

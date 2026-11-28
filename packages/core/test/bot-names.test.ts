@@ -1040,9 +1040,33 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     const restarted = device(gw);
     await restarted.engine.loadRecord();
     expect(restarted.line()).toMatchObject({ from: "Pip", to: "Juniper", status: "renamed" });
+    // The list showing Maple doesn't confirm it while its claim stands; its holder marking it
+    // done does, and its line replaces Juniper's.
     gw.state.bots = [bot("pip", "Maple"), bot("otto", "Otto")];
     restarted.engine.onBots(gw.state.bots);
+    expect(restarted.line()).toMatchObject({ from: "Pip", to: "Juniper" });
+    gw.state.record = record({
+      rev: 2,
+      changes: [change({ done: NOW - 900 }), { ...maple, whose: "bot", done: NOW }],
+    });
+    await restarted.engine.onPrefsChanged([NAME_RECORD_KEY]);
     expect(restarted.line()).toMatchObject({ from: "Juniper", to: "Maple", whose: "bot" });
+  });
+
+  it("F-552: a rename whose claim still stands isn't confirmed from the bot list kept on the device: no line, not listed, no Undo", async () => {
+    const gw = gateway();
+    // The device last read Juniper; the gateway's rename never landed and it lists Pip.
+    gw.state.bots = [bot("pip", "Juniper"), bot("otto", "Otto")];
+    const other = device(gw, { cached: true });
+    gw.state.bots = [bot("pip", "Pip"), bot("otto", "Otto")];
+    gw.state.record = record({
+      changes: [change({ at: NOW - 500 })],
+      claims: [{ bot: "pip", op: runTag("op-1"), run: runTag("run-1"), at: NOW - 500 }],
+    });
+    await other.engine.loadRecord();
+    expect(other.line()).toBeUndefined();
+    expect(other.record()?.changes).toEqual([]);
+    expect(gw.state.sets).toBe(0);
   });
 
   it("F-552: after Undo, the file picked up again with no write of a run's changes nothing; a fresh request for the same name is applied, with its line", async () => {
