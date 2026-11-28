@@ -7,8 +7,9 @@
 import { describe, expect, it } from "vitest";
 import { deferred, GatewayError } from "./fake-gateway.ts";
 import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
-import { gatewayStamp } from "../src/types.ts";
-import { parseBridgeCommand } from "../src/bridge.ts";
+import { gatewayStamp, initialState } from "../src/types.ts";
+import { parseBridgeCommand, type BridgeCommand } from "../src/bridge.ts";
+import { enforceState } from "../src/state-bounds.ts";
 
 /** Both versions answered these for the paths a Models change writes. */
 const HOT = { "agents.defaults.model": "hot", "agents.defaults.thinkingDefault": "hot" } as const;
@@ -33,6 +34,24 @@ async function models(kinds?: Record<string, string | null>) {
 
 const primaryOf = (fake: AccountsGateway) =>
   (fake.config.agents as { defaults: { model: { primary: string } } }).defaults.model.primary;
+const fallbacksOf = (fake: AccountsGateway) =>
+  (fake.config.agents as { defaults: { model: { fallbacks?: string[] | null } } }).defaults.model
+    .fallbacks;
+
+/** Every acme account is expired in otto's auth view, so no acme account is usable by all. */
+function acmeExpiredForOtto(fake: AccountsGateway) {
+  const auth = fake.gateway.handlers["models.authStatus"]!;
+  fake.gateway.handlers["models.authStatus"] = async (params) => {
+    const result = (await auth(params)) as {
+      providers: Array<{ profiles: Array<{ profileId: string; status: string }> }>;
+    };
+    if ((params as { agentId: string }).agentId === "otto")
+      for (const provider of result.providers)
+        for (const profile of provider.profiles)
+          if (profile.profileId.startsWith("acme:")) profile.status = "expired";
+    return result;
+  };
+}
 
 describe("F-613: Settings › Models: the defaults every bot uses", () => {
   it("reads the default model, its backups, the thinking level and the reload mode", async () => {
@@ -353,11 +372,25 @@ describe("F-613: Settings › Models: the defaults every bot uses", () => {
     const { client, fake, stamp, accounts } = await models();
     // Another device wrote between this device's read and its write: OpenClaw's own words for a
     // stale `baseHash`, on both versions.
-    fake.failPatch = "config changed since last load; re-run config.get and retry";
+    const patch = fake.gateway.handlers["config.patch"]!;
+    fake.gateway.handlers["config.patch"] = () => {
+      fake.gateway.handlers["config.patch"] = patch;
+      (fake.config.agents as { defaults: Record<string, unknown> }).defaults.model = {
+        primary: "acme/dev-3",
+      };
+      fake.revision += 1;
+      throw new GatewayError({
+        code: "INVALID_REQUEST",
+        message: "config changed since last load; re-run config.get and retry",
+      });
+    };
+    expect(accounts().defaults?.primary).toBe("acme/dev-1");
     await expect(
       client.setModelDefaults({ primary: "acme/dev-2" }, false, stamp),
     ).rejects.toThrow();
-    expect(primaryOf(fake)).toBe("acme/dev-1");
+    expect(primaryOf(fake)).toBe("acme/dev-3");
+    expect(accounts().defaults?.primary).toBe("acme/dev-3");
+    expect(accounts().defaultModel).toBe("acme/dev-3");
     expect(accounts().defaultsChange).toMatchObject({
       status: "failed",
       error: "Changed on another device. Choose the change again to save.",
@@ -720,5 +753,100 @@ describe("F-613: Settings › Models: the defaults every bot uses", () => {
       expect(() =>
         parseBridgeCommand({ type: "setModelDefaults", values, restart: false, stamp }),
       ).toThrow();
+  });
+
+  it("a held change saves what it holds and takes no new backup edit", async () => {
+    const fake = withLookup(new AccountsGateway());
+    fake.config.gateway = { reload: { mode: "off" } };
+    const run = await accountsClient({ gateway: fake });
+    const stamp = gatewayStamp(run.client.state.connection);
+    await run.client.setModelDefaults({ primary: "acme/dev-2" }, false, stamp);
+    const held = run.accounts().defaultsChange;
+    expect(held).toMatchObject({ status: "held", after: { primary: "acme/dev-2" } });
+    await expect(
+      run.client.setModelDefaults(
+        {},
+        true,
+        stamp,
+        { operation: "add", model: "acme/dev-2" },
+        held?.id,
+      ),
+    ).rejects.toThrow("A change waiting to save can't take another backup edit.");
+    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+    expect(run.accounts().defaultsChange).toEqual(held);
+  });
+
+  it("a whole backup list may keep a backup no account serves, but not add one", async () => {
+    const fake = withLookup(new AccountsGateway());
+    fake.config.agents = {
+      ...(fake.config.agents as object),
+      defaults: { model: { primary: "acme/dev-1", fallbacks: ["acme/dev-2", "globex/dev-1"] } },
+    };
+    acmeExpiredForOtto(fake);
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    const stamp = gatewayStamp(client.state.connection);
+    expect(accounts().defaultModelAccounts?.some((id) => id.startsWith("acme:"))).toBe(false);
+    // Removing another backup keeps the one already there.
+    await client.setModelDefaults({ fallbacks: ["acme/dev-2"] }, false, stamp);
+    expect(fallbacksOf(fake)).toEqual(["acme/dev-2"]);
+    await client.setModelDefaults({ fallbacks: null }, false, stamp);
+    expect(fallbacksOf(fake)).toBeUndefined();
+    const sent = fake.gateway.calls("config.patch").length;
+    // Adding it back, as one add or in a whole list, needs an account every bot can use.
+    await expect(
+      client.setModelDefaults({}, false, stamp, { operation: "add", model: "acme/dev-2" }),
+    ).rejects.toThrow("Choose a backup model available to every bot.");
+    await expect(
+      client.setModelDefaults({ fallbacks: ["acme/dev-2"] }, false, stamp),
+    ).rejects.toThrow("Choose backup models available to every bot.");
+    expect(fake.gateway.calls("config.patch")).toHaveLength(sent);
+  });
+
+  it("a backup added with an account is written with that account", async () => {
+    const { client, fake, stamp, accounts } = await models();
+    expect(accounts().defaultModelAccounts).toContain("acme:work");
+    await client.setModelDefaults({}, false, stamp, {
+      operation: "add",
+      model: "acme/dev-2@acme:work",
+    });
+    expect(fallbacksOf(fake)).toEqual(["acme/dev-2@acme:work"]);
+    expect(accounts().defaultsChange).toMatchObject({
+      status: "saved",
+      after: { fallbacks: ["acme/dev-2@acme:work"] },
+    });
+  });
+
+  it("a read-back that finds more than 16 backups says its list was cut", () => {
+    const found = Array.from({ length: 20 }, (_, i) => `acme/dev-${i + 1}`);
+    const kept = enforceState({
+      ...initialState,
+      accounts: {
+        ...initialState.accounts,
+        defaultsChange: {
+          id: "change-1",
+          status: "changedSince",
+          before: { fallbacks: [] },
+          after: { fallbacks: ["acme/dev-2"] },
+          current: { fallbacks: found },
+          restart: false,
+          putBack: false,
+          error: null,
+          at: 1,
+          gatewayId: "gateway-a",
+        },
+      },
+    });
+    expect(kept.accounts.defaultsChange?.current?.fallbacks).toEqual(found.slice(-16));
+    expect(kept.accounts.defaultsChange?.cut).toEqual(["current.fallbacks[4<]"]);
+    expect(kept.accounts.defaultsChange?.after).toEqual({ fallbacks: ["acme/dev-2"] });
+  });
+
+  it("a Put back command names the change it puts back", () => {
+    const stamp = { gatewayId: "gateway-a", target: 1 };
+    // @ts-expect-error: `changeId` is required, so a caller names the saved change.
+    const unnamed: BridgeCommand = { type: "putBackModelDefaults", stamp };
+    expect(() => parseBridgeCommand(unnamed)).toThrow("invalid change id");
+    const named: BridgeCommand = { type: "putBackModelDefaults", stamp, changeId: "change-1" };
+    expect(parseBridgeCommand(named)).toEqual({ ...named, restart: false });
   });
 });

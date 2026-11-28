@@ -424,7 +424,7 @@ export type BridgeCommand =
       edit?: DefaultsBackupEdit;
       changeId?: string;
     }
-  | { type: "putBackModelDefaults"; stamp: GatewayStamp; changeId?: string; restart?: boolean }
+  | { type: "putBackModelDefaults"; stamp: GatewayStamp; changeId: string; restart?: boolean }
   /**
    * The Effort menu (#799): the bot's effort alone, for the model the menu was drawn for, which
    * the host checks is still the bot's.

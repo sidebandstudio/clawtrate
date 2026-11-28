@@ -1366,7 +1366,7 @@ const modelDefaults = object<ModelDefaults>()({
   thinking: ENUM,
   reloadOff: FLAG,
 });
-const defaultsChange = object<DefaultsChange>()({
+const defaultsChange = flagged<DefaultsChange>()({
   id: ID,
   canPutBack: FLAG,
   backupEdit: object<NonNullable<DefaultsChange["backupEdit"]>>()({
@@ -1376,6 +1376,7 @@ const defaultsChange = object<DefaultsChange>()({
   status: ENUM,
   before: defaultsValues,
   after: defaultsValues,
+  // A read-back can find more backups than an edit writes: past 16, `cut` says so.
   current: defaultsValues,
   restart: FLAG,
   putBack: FLAG,

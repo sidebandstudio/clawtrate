@@ -636,6 +636,8 @@ export type DefaultsChange = {
   at: number;
   /** The gateway it was written to. */
   gatewayId: string | null;
+  /** What was cut to its bound, such as `current.fallbacks` past 16 backups another device left. */
+  cut?: string[];
 };
 
 export type AccountsState = {

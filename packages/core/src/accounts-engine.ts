@@ -3550,13 +3550,15 @@ export class AccountsEngine {
     const held = changeId === undefined ? null : this.currentDefaultsChange(changeId, "held");
     if (changeId !== undefined && !held)
       throw new Error("This change is no longer waiting to save.");
+    // A held change saves what it holds: its values and its own backup edit, nothing new.
+    if (held && edit) throw new Error("A change waiting to save can't take another backup edit.");
     if (!held) this.checkDefaults(values, edit);
     await this.writeDefaults(
       held?.after ?? values,
       restart,
       held,
       beforeSend,
-      held?.backupEdit ?? edit,
+      held ? held.backupEdit : edit,
     );
   }
 
@@ -3583,6 +3585,7 @@ export class AccountsEngine {
     values: DefaultsValues,
     edit?: DefaultsBackupEdit,
     defaultPrimary = this.ctx.get().defaults?.primary ?? null,
+    currentFallbacks = this.ctx.get().defaults?.fallbacks ?? [],
   ): void {
     const state = this.ctx.get();
     const listed = (ref: string, forBackup = false) => {
@@ -3629,7 +3632,8 @@ export class AccountsEngine {
         throw new Error(`At most ${MAX_FALLBACKS} backup models.`);
       if (new Set(values.fallbacks).size !== values.fallbacks.length)
         throw new Error("A backup model is listed twice.");
-      if (!values.fallbacks.every((ref) => listed(ref)))
+      // A backup added by a whole list meets the single add's rule; one already there may stay.
+      if (!values.fallbacks.every((ref) => listed(ref, !currentFallbacks.includes(ref))))
         throw new Error("Choose backup models available to every bot.");
     }
     if (values.thinking !== undefined && values.thinking !== null) {
@@ -3678,7 +3682,8 @@ export class AccountsEngine {
       throw new Error("OpenClaw didn't provide a configuration revision to save against.");
     const found = readModelDefaults(read.config);
     const undoing = previous?.status === "saved" || previous?.putBack === true;
-    if (!undoing) this.checkDefaults(edit ? {} : requested, edit, found.primary);
+    if (!undoing)
+      this.checkDefaults(edit ? {} : requested, edit, found.primary, found.fallbacks ?? []);
     const editingBackups = edit !== undefined || "fallbacks" in requested;
     const list = found.fallbacks ?? [];
     if (editingBackups && (found.backupsUnread || list.length > MAX_FALLBACKS)) {
@@ -3701,6 +3706,11 @@ export class AccountsEngine {
         const parsed = resolveDefaultsModel(ref, ctx.get().models);
         return parsed ? `${parsed.provider}/${parsed.model}` : ref;
       };
+      // The model as the catalog names it, with the account the edit was checked for.
+      const written = (ref: string) => {
+        const parsed = resolveDefaultsModel(ref, ctx.get().models);
+        return parsed ? formatModelRef(parsed) : ref;
+      };
       const exists = list.some((ref) => key(ref) === key(edit.model));
       if (edit.operation === "add" && !exists && list.length >= MAX_FALLBACKS)
         throw new Error(`At most ${MAX_FALLBACKS} backup models.`);
@@ -3716,7 +3726,7 @@ export class AccountsEngine {
         edit.operation === "remove" && index >= 0
           ? list.toSpliced(index, 1)
           : edit.operation === "add" && !exists
-            ? [...list, key(edit.model)]
+            ? [...list, written(edit.model)]
             : found.fallbacks;
       after = { fallbacks };
     }
