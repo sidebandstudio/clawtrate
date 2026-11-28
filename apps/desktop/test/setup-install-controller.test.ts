@@ -535,6 +535,61 @@ describe("F-502 F-505: the steps, then the look of the gateway just set up", () 
     expect(fake.setup.current).toMatchObject({ phase: "found", look: { outcome: "not-found" } });
   });
 
+  it("F-502: a step that ends still running keeps its failed step and message and offers no Continue, even from a Continue card (r4727709657)", async () => {
+    let left = false;
+    const failure = {
+      kind: "not-answering" as const,
+      step: 3,
+      exitCode: null,
+      classification: null,
+      retry: false,
+      cleanup: "running" as const,
+    };
+    const fake = harness({
+      outcome: { ok: false, failure },
+      running: () => left,
+      recovery: { id: "attempt", action: "continue" },
+    });
+    await fake.setup.lookAtStart();
+    expect(fake.setup.current).toMatchObject({ install: { recovery: "continue" } });
+    // Continue's status read outlives it.
+    left = true;
+    await fake.setup.install("continue");
+    expect(fake.setup.current).toMatchObject({ phase: "install-failed", install: { failure } });
+    // Without the rule: the card keeps Continue, from the card it started from and the record.
+    expect(fake.setup.current.install?.recovery).toBeUndefined();
+    await fake.setup.look();
+    expect(fake.setup.current).toMatchObject({ phase: "install-failed", install: { failure } });
+    expect(fake.setup.current.install?.recovery).toBeUndefined();
+    await expect(fake.setup.install("continue")).rejects.toThrow();
+    expect(fake.dialogs).toHaveLength(1);
+    // Once it has ended, the look works Continue out again.
+    left = false;
+    await fake.setup.look();
+    expect(fake.setup.current).toMatchObject({ install: { recovery: "continue" } });
+  });
+
+  it("F-502: an install the installer refuses as still running offers no recovery on its card (r4728102024)", async () => {
+    const failure = {
+      kind: "running" as const,
+      step: -1,
+      exitCode: null,
+      classification: null,
+      retry: false,
+      cleanup: "none" as const,
+    };
+    const fake = harness({
+      outcome: { ok: false, failure },
+      recovery: { id: "attempt", action: "continue" },
+    });
+    await fake.setup.lookAtStart();
+    expect(fake.setup.current).toMatchObject({ install: { recovery: "continue" } });
+    await fake.setup.install("continue");
+    expect(fake.setup.current).toMatchObject({ phase: "install-failed", install: { failure } });
+    // Without the fix: Continue again, which the installer would refuse.
+    expect(fake.setup.current.install?.recovery).toBeUndefined();
+  });
+
   it("F-502: a look while an earlier setup's program may still run says so before any step, and offers no setup", async () => {
     const fake = harness({ running: () => true });
     await fake.setup.look();

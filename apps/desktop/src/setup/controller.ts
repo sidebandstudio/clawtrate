@@ -889,7 +889,10 @@ export class SetupController implements SetupHost {
     if (attempt !== this.attempt) return false;
     if (!outcome.ok) {
       this.log(`setting OpenClaw up failed: ${outcome.failure.kind}`);
-      const recovery = outcome.failure.retry ? null : await this.installRecovery(make);
+      // A program that may still run: the card offers no recovery, which would move or use the
+      // attempt's files. The look works it out again once the running check clears.
+      const running = outcome.failure.cleanup === "running" || outcome.failure.kind === "running";
+      const recovery = outcome.failure.retry || running ? null : await this.installRecovery(make);
       if (attempt !== this.attempt) return false;
       this.publish({
         ...this.state,
