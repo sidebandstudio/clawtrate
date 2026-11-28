@@ -299,21 +299,24 @@ function ownIdentityFile(tool: string, args: string | null): boolean {
 }
 
 /**
- * Whether a run's own steps wrote `name` into the bot's `IDENTITY.md`: a successful write of that
- * file whose own text has a `Name:` line naming it (an edit's new text, a write's content, a
- * patch's added lines) where its text before didn't already name it. A write that changed only
- * other lines, or whose arguments aren't all here, wrote no name: a name someone else put in the
- * file meanwhile isn't the run's.
+ * Whether a run's own steps wrote `name` into the bot's `IDENTITY.md`: the run's last successful
+ * write of that file that changed its `Name:` line (an edit's new text, a write's content, a
+ * patch's added lines naming another name than its text before) set that name. A write that
+ * changed only other lines, before or after it, doesn't count; one whose arguments aren't all
+ * here wrote no name. A name someone else put in the file meanwhile, or an earlier name of the
+ * same run another writer put back, isn't the run's.
  */
 export function nameWritten(steps: readonly RunStepFacts[] | null, name: string): boolean {
-  return (steps ?? []).some((step) => {
-    if (!step.ok || step.toolName === null || !NAME_WRITES.has(step.toolName)) return false;
-    if (!ownIdentityFile(step.toolName, step.args)) return false;
+  // Each write's name on the line, made plain: undefined when it left the line as it was, null
+  // when an edit's text before is missing and what it changed can't be told.
+  const set = (steps ?? []).map((step): string | null | undefined => {
+    if (!step.ok || step.toolName === null || !NAME_WRITES.has(step.toolName)) return undefined;
+    if (!ownIdentityFile(step.toolName, step.args)) return undefined;
     let parsed: Record<string, unknown> | null;
     try {
       parsed = asRecord(JSON.parse(step.args ?? "null"));
     } catch {
-      return false;
+      return undefined;
     }
     // Each write as its text before and after: a pair whose text before already named it changed
     // nothing about the name (an edit of another line that spans the Name line, say).
@@ -339,16 +342,19 @@ export function nameWritten(steps: readonly RunStepFacts[] | null, name: string)
                 ? parsed.edits.map((edit) => pair(asRecord(edit)))
                 : []),
             ];
-    const names = (text: unknown) => {
-      if (typeof text !== "string") return false;
-      const written = identityName(text);
-      return written !== null && plainName(written) === name;
+    const named = (text: unknown) => {
+      const written = typeof text === "string" ? identityName(text) : null;
+      return written === null ? null : plainName(written);
     };
-    return pairs.some(
-      ({ before, after }) =>
-        (step.toolName !== "edit" || typeof before === "string") && names(after) && !names(before),
-    );
+    return pairs.reduce<string | null | undefined>((was, { before, after }) => {
+      const to = named(after);
+      if (to === null) return was;
+      if (step.toolName === "edit" && typeof before !== "string") return null;
+      return to === named(before) ? was : to;
+    }, undefined);
   });
+  const last = set.findLast((each) => each !== undefined);
+  return last !== undefined && last === name;
 }
 
 /** An Undo's decline: that edit (the bot, the name and the file as it was), until it expires. */

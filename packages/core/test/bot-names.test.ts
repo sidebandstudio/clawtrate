@@ -2133,6 +2133,22 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     const kept =
       "*** Begin Patch\n*** Update File: IDENTITY.md\n-- Name: Juniper\n-- Creature: owl\n+- Name: Juniper\n+- Creature: fox\n*** End Patch";
     expect(nameWritten([own("apply_patch", { input: kept })], "Juniper")).toBe(false);
+    // Only the run's last change of the Name line counts: after Pip to Juniper, then Juniper to
+    // Maple, Juniper put back by another writer isn't the run's. Edits of other lines after it, or
+    // of lines around a Name line left as it was, don't take it away.
+    const rename = (from: string, to: string) =>
+      own("edit", { path: "IDENTITY.md", oldText: `- Name: ${from}`, newText: `- Name: ${to}` });
+    const both = [rename("Pip", "Juniper"), rename("Juniper", "Maple")];
+    const other = own("edit", {
+      path: "IDENTITY.md",
+      oldText: "- Vibe: calm",
+      newText: "- Vibe: odd",
+    });
+    expect(nameWritten(both, "Juniper")).toBe(false);
+    expect(nameWritten([...both, other], "Maple")).toBe(true);
+    expect(nameWritten([rename("Pip", "Juniper"), other], "Juniper")).toBe(true);
+    const around = own("edit", { path: "IDENTITY.md", ...spans });
+    expect(nameWritten([rename("Pip", "Juniper"), around], "Juniper")).toBe(true);
   });
 
   it("F-552: all 64 of an earlier build's Not now answers carry over: the oldest of a full record still holds", async () => {
