@@ -71,6 +71,8 @@ jobs:
           # shellcheck disable=SC2046
           security list-keychains -d user -s "$path" $(security list-keychains -d user | tr -d '"')
           security default-keychain -d user -s "$path"
+      - name: Build the install card sampler
+        run: swiftc e2e-packaged/first-run/watch-install-card.swift -o "$RUNNER_TEMP/watch-install-card"
       - name: Move Apple developer tools aside
         run: bash e2e-packaged/first-run/without-developer-tools.sh
       - name: Drive the packaged app

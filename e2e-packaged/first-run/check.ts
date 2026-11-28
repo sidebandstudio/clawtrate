@@ -13,6 +13,7 @@ import {
 import type { Server } from "node:http";
 import { userInfo } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { FULL_SCOPES } from "../../packages/core/src/scopes.ts";
@@ -68,6 +69,7 @@ type AccountSheetResult = {
 const trace: Event[] = [];
 const pressCounts: Record<PressPurpose, number> = { person: 0, inspection: 0, fixture: 0 };
 const start = performance.now();
+const wallStart = Date.now();
 const installOnly = process.env.FIRST_RUN_INSTALL_ONLY === "1";
 const installHandoff = {
   installerFinishedAt: null as number | null,
@@ -80,6 +82,10 @@ const installPollDelayMs = 100;
 const setupSamples: { atMs: number; durationMs: number; startAndCheck: boolean }[] = [];
 const stillRunningCard =
   /^Still running$|A program (?:this step|an earlier setup) started is still running/i;
+const screenshotSamples: number[] = [];
+let stillRunningScreenshot = false;
+let installCardWatch: ChildProcess | undefined;
+let installCardWatchError = false;
 let installLogWatch: ReturnType<typeof setInterval> | undefined;
 let active = stepResults[0]!;
 let latest: Element[] = [];
@@ -154,6 +160,38 @@ function refuseForbidden(elements: Element[]) {
   );
 }
 
+async function startInstallCardWatch() {
+  const bounds = await ax("bounds");
+  if (!/^-?\d+,-?\d+,\d+,\d+$/.test(bounds)) {
+    throw new Error("Could not get the install window bounds for screenshot sampling.");
+  }
+  const scratch = mkdtempSync(join(process.env.RUNNER_TEMP!, "first-run-frames-"));
+  const watcher = spawn(
+    join(process.env.RUNNER_TEMP!, "watch-install-card"),
+    [bounds, scratch, join(out!, "03-still-running-observed.png")],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  installCardWatch = watcher;
+  watcher.on("error", () => {
+    installCardWatchError = true;
+  });
+  watcher.on("exit", (code) => {
+    if (code) installCardWatchError = true;
+  });
+  createInterface({ input: watcher.stdout }).on("line", (line) => {
+    const match = /^(\d+) (held|clear)$/.exec(line);
+    if (!match) return;
+    screenshotSamples.push(Number(match[1]) - wallStart);
+    if (match[2] === "held") stillRunningScreenshot = true;
+  });
+  const deadline = performance.now() + 10_000;
+  while (screenshotSamples.length === 0 && !installCardWatchError && performance.now() < deadline) {
+    await sleep(100);
+  }
+  if (screenshotSamples.length === 0)
+    throw new Error("The install card sampler did not capture a frame.");
+}
+
 async function readWindow() {
   const began = performance.now();
   const [snapshot, systemWindows] = await Promise.all([
@@ -206,6 +244,9 @@ async function waitFor(label: string, ready: () => boolean, seconds = 30) {
       installOnly &&
       (active.step === "install-openclaw" || active.step === "connect-with-full-control")
     ) {
+      if (stillRunningScreenshot)
+        throw new Error("The install window showed the still-running card.");
+      if (installCardWatchError) throw new Error("The install card sampler stopped during setup.");
       const held = latest.find(({ text }) => stillRunningCard.test(text));
       if (held) throw new Error(held.text);
     }
@@ -479,6 +520,7 @@ try {
     );
     await screenshot("03-mac-install-confirmation.png");
     if (installOnly) {
+      await startInstallCardWatch();
       installLogWatch = setInterval(() => {
         const log = readFileSync(join(out, "app-output.txt"), "utf8");
         if (!/^\[install\] set up and answering$/m.test(log)) return;
@@ -498,6 +540,7 @@ try {
   });
   await step(3, async () => {
     await waitFor("the automatically connected app", shellVisible, 90);
+    installCardWatch?.kill("SIGTERM");
     connectedAt = performance.now();
     if (accountPicker()) {
       await screenshot("04-account-picker-before-scopes.png");
@@ -610,6 +653,7 @@ try {
   // The first failing step retains the error and all later steps stay not reached.
 } finally {
   clearInterval(installLogWatch);
+  installCardWatch?.kill("SIGTERM");
   let afterConnectionSeconds: number | null = null;
   if (connectedAt !== undefined && !systemPromptVisible) {
     const until = connectedAt + 60_000;
@@ -659,7 +703,14 @@ try {
     trace,
     diagnostics,
     installHandoff: installOnly ? installHandoff : null,
-    setupSampling: installOnly ? { delayMs: installPollDelayMs, samples: setupSamples } : null,
+    setupSampling: installOnly
+      ? {
+          delayMs: installPollDelayMs,
+          samples: setupSamples,
+          screenshotSamples,
+          stillRunningScreenshot,
+        }
+      : null,
   };
   writeFileSync(join(out, "result.json"), JSON.stringify(answer, null, 2) + "\n");
   provider?.closeAllConnections();
