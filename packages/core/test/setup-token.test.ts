@@ -426,9 +426,10 @@ describe("a Claude plan's setup token (#932)", () => {
         const entries = (fake.config.agents as { entries: Record<string, Json> }).entries;
         entries.main = { ...entries.main, model: { primary: before } };
         await client.startSignIn(SETUP_TOKEN_METHOD, null);
+        // The answer settles once the setup has ended: its read after it, and whether Put back
+        // is offered, are decided by then.
         await client.answerSignIn(TOKEN);
-        await until(() => accounts().signIn?.stage === "connected");
-        await new Promise<void>((resolve) => setTimeout(resolve, 20));
+        expect(accounts().signIn?.stage).toBe("connected");
         expect(accounts().signIn?.result?.modelChange ?? null).toEqual(
           offered ? { before, after: MODEL } : null,
         );
@@ -666,8 +667,17 @@ describe("a Claude plan's setup token (#932)", () => {
     client.stop();
   });
 
-  it("another gateway answering at the same address: its sessions and sign-ins are left alone", async () => {
-    const { fake } = setupGateway();
+  it.each([
+    [
+      "another gateway answering at the same address: its sessions and sign-ins are left alone",
+      "gateway-b",
+    ],
+    [
+      "the same gateway after a reconnect: the session is ended and the saved token removed",
+      "gateway-a",
+    ],
+  ] as const)("%s", async (_, next) => {
+    const { fake, anthropic } = setupGateway();
     const g = fake.gateway;
     let gateway = "gateway-a";
     let state: AccountsState = initialAccountsState;
@@ -700,14 +710,23 @@ describe("a Claude plan's setup token (#932)", () => {
     await engine.load();
     await engine.startSignIn(SETUP_TOKEN_METHOD, null);
     await until(() => state.signIn?.stage === "entering");
-    // The connection goes, and the next hello at that address is another gateway's.
+    // As if the token was taken and saved, inactive, just before the connection went.
+    anthropic.push({ id: SAVED, status: "static" });
+    // The connection goes, and the next hello at that address is `next`'s.
     engine.onClose();
-    gateway = "gateway-b";
+    gateway = next;
     sent.length = 0;
     engine.onHello();
     await until(() => state.signIn?.result != null);
-    expect(sent).not.toContain("wizard.cancel");
-    expect(sent).not.toContain("models.authLogout");
+    if (next === "gateway-b") {
+      expect(sent).not.toContain("wizard.cancel");
+      expect(sent).not.toContain("models.authLogout");
+      expect(anthropic.map((profile) => profile.id)).toEqual([SAVED]);
+    } else {
+      expect(sent).toContain("wizard.cancel");
+      expect(sent).toContain("models.authLogout");
+      expect(anthropic).toEqual([]);
+    }
   });
 
   it('a check that fails after the token was saved is a failure, never "saved, not confirmed": the token is removed', async () => {

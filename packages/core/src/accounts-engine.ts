@@ -1981,8 +1981,13 @@ export class AccountsEngine {
     // whose connection closed meanwhile: it read another connection's gateway, and the read after
     // a reconnect is made again.
     if (ctx.get().signIn?.id !== id || turn !== this.signInReads) return;
+    // On the same connection and target only an identity known on both sides and different is
+    // another gateway's: one the gateway didn't name (or hasn't yet) never holds the sign-in.
     const now = ctx.readStamp();
-    if (!ctx.connected() || !sameStamp(stamp, now) || stamp.connectedAt !== now.connectedAt) return;
+    const otherGateway =
+      stamp.target !== now.target ||
+      (stamp.gatewayId !== null && now.gatewayId !== null && stamp.gatewayId !== now.gatewayId);
+    if (!ctx.connected() || otherGateway || stamp.connectedAt !== now.connectedAt) return;
     const ended = ctx.get().signIn!;
     // "Connected" only when the read after it shows the account; otherwise what is known.
     const stage =
@@ -2015,15 +2020,13 @@ export class AccountsEngine {
       await this.load();
       if (ended.flow === "token" && stage === "connected") this.noteModelChange(id);
     } finally {
-      // An overtaken read leaves what is held to the newer one, which finishes the sign-in.
-      const current = overtaken ? null : ctx.get().signIn;
-      if (
-        !overtaken &&
-        this.modelBefore?.id === id &&
-        (current?.id !== id || stage !== "unverified")
-      )
+      // An overtaken read, or one a Check again began after, leaves what is held to the newer
+      // one, which finishes the sign-in.
+      const newest = !overtaken && turn === this.signInReads;
+      const current = newest ? ctx.get().signIn : null;
+      if (newest && this.modelBefore?.id === id && (current?.id !== id || stage !== "unverified"))
         this.modelBefore = null;
-      if (!overtaken && current?.id === id) this.forgetSecrets();
+      if (newest && current?.id === id) this.forgetSecrets();
     }
   }
 

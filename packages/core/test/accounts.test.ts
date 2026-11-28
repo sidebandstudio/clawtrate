@@ -31,7 +31,7 @@ import {
   type ClawtrateState,
 } from "../src/index.ts";
 import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
-import { gatewayStamp } from "../src/types.ts";
+import { gatewayStamp, type ReadStamp } from "../src/types.ts";
 import { CLIENT_OWNERS } from "../src/owners.ts";
 import { ClawtrateClient } from "../src/client.ts";
 import { ADMIN_SCOPES, INTERACTIVE_SCOPES, READ_SCOPES } from "../src/scopes.ts";
@@ -252,6 +252,7 @@ describe("the Model menu's lists", () => {
     options: {
       connected?: () => boolean;
       readAgain?: <T>(read: () => Promise<T>, current: () => boolean) => Promise<T>;
+      readStamp?: () => ReadStamp;
     } = {},
   ) {
     let state: AccountsState = initialAccountsState;
@@ -273,7 +274,8 @@ describe("the Model menu's lists", () => {
       refreshBots: () => Promise.resolve(),
       gateway: () => Promise.resolve("gateway-a"),
       gatewayNow: () => "gateway-a",
-      readStamp: () => ({ gatewayId: "gateway-a", target: 1, connectedAt: 1 }),
+      readStamp:
+        options.readStamp ?? (() => ({ gatewayId: "gateway-a", target: 1, connectedAt: 1 })),
       target: () => 0,
       createMainTask: () => Promise.resolve(),
       now: () => 0,
@@ -289,6 +291,41 @@ describe("the Model menu's lists", () => {
   }
   const nothingPublished = (state: AccountsState) =>
     expect([state.accounts, state.models, state.modelsCut]).toEqual([[], [], []]);
+
+  it.each([
+    ["no identity on the same connection", null, null, 1, "connected"],
+    ["an identity named only once the read is under way", null, "gateway-a", 1, "connected"],
+    ["another identity on the same connection", "gateway-a", "gateway-b", 1, "checking"],
+    ["no identity, on a later connection", null, null, 2, "checking"],
+  ] as const)(
+    "the read after a sign-in, with %s, ends it only on the same gateway",
+    async (_, from, to, connectedAt, stage) => {
+      const fake = new AccountsGateway();
+      let stamp: ReadStamp = { gatewayId: from, target: 1, connectedAt: 1 };
+      const { engine, state } = engineOn(fake, { readStamp: () => stamp });
+      await engine.load();
+      await engine.startSignIn(CHOICES.device, null);
+      // The read after it is held while the gateway's identity, or the connection, changes.
+      const status = fake.gateway.handlers["models.authStatus"]!;
+      const { promise: held, resolve: release } = Promise.withResolvers<void>();
+      let reading = false;
+      fake.gateway.handlers["models.authStatus"] = (params) => {
+        reading = true;
+        return held.then(() => status(params));
+      };
+      fake.answerDevice();
+      await until(() => reading);
+      stamp = { gatewayId: to, target: 1, connectedAt };
+      release();
+      if (stage === "connected") await until(() => state().signIn?.stage === "connected");
+      else await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      expect(state().signIn).toMatchObject(
+        stage === "connected"
+          ? { stage, result: { added: ["acme:travel"] } }
+          : { stage, result: null },
+      );
+    },
+  );
 
   it("F-504: after a reconnect, an interrupted sign-in rechecks an earlier failed account read", async () => {
     const fake = new AccountsGateway();
@@ -2042,6 +2079,52 @@ describe("sign-ins, through the gateway's own methods", () => {
       await client.recheckSignIn();
       expect(accounts().signIn).toMatchObject({ unsure: true, result: { added: [], model: null } });
       expect(JSON.stringify(accounts().signIn)).not.toContain(code);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("a Check again begun while the ending's read finishes keeps the model it reads", async () => {
+    const fake = new AccountsGateway();
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    try {
+      await client.startSignIn(CHOICES.browser, null);
+      const forBot = accounts().signIn!.forBot;
+      const entries = (fake.config.agents as { entries: Record<string, Record<string, unknown>> })
+        .entries;
+      entries[forBot] = { ...entries[forBot], model: { primary: "acme/dev-2" } };
+      fake.gateway.handlers["wizard.next"] = () => ({ done: false, step: { type: "text" } });
+      // The ending's model read answers; its accounts read after publishing is held, and so is the
+      // Check again's model read, until the ending's read has finished.
+      const get = fake.gateway.handlers["config.get"]!;
+      const ending = Promise.withResolvers<void>();
+      const again = Promise.withResolvers<void>();
+      let rechecking = false;
+      let endingHeld = false;
+      let againHeld = false;
+      fake.gateway.handlers["config.get"] = (params) => {
+        if (!rechecking && !endingHeld && accounts().signIn?.result != null) {
+          endingHeld = true;
+          return ending.promise.then(() => get(params));
+        }
+        if (rechecking && !againHeld) {
+          againHeld = true;
+          return again.promise.then(() => get(params));
+        }
+        return get(params);
+      };
+      const answering = client.answerSignIn("made-up-code");
+      await until(() => endingHeld && accounts().signIn?.result != null);
+      expect(accounts().signIn).toMatchObject({ unsure: true, result: { model: "acme/dev-2" } });
+      rechecking = true;
+      const checking = client.recheckSignIn();
+      await until(() => againHeld);
+      ending.resolve();
+      await answering;
+      again.resolve();
+      await checking;
+      // The older read left the finish to the newer one, which says the model it read.
+      expect(accounts().signIn).toMatchObject({ unsure: true, result: { model: "acme/dev-2" } });
     } finally {
       client.stop();
     }
