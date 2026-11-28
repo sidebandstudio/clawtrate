@@ -122,7 +122,7 @@ function render(state: AccountsState, connection: ConnectionState = admin): stri
   );
 }
 
-describe("F-613: Settings › Models", () => {
+describe("F-569: Settings › Models", () => {
   it("names a model with the account it runs on", () => {
     expect(modelWords("acme/swift-2@acme:work", accounts)).toBe("Swift 2, on Acme · Work");
     expect(modelWords(null, accounts)).toBe("None");

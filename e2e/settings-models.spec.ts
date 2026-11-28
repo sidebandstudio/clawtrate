@@ -133,7 +133,7 @@ test.afterAll(async () => {
   }
 });
 
-test("F-613: the default model changes, is read back as written, and Put back restores it", async () => {
+test("F-569: the default model changes, is read back as written, and Put back restores it", async () => {
   test.setTimeout(120_000);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
@@ -151,7 +151,7 @@ test("F-613: the default model changes, is read back as written, and Put back re
   await expect.poll(primary, { timeout: 30_000 }).toBe(before);
 });
 
-test("F-613: after another device writes it, Put back writes nothing and says what is there", async () => {
+test("F-569: after another device writes it, Put back writes nothing and says what is there", async () => {
   test.setTimeout(120_000);
   const settings = page.getByRole("dialog", { name: "Settings" });
   const choice = settings.getByRole("combobox", { name: /Default model/ });
@@ -169,7 +169,7 @@ test("F-613: after another device writes it, Put back writes nothing and says wh
   expect(await primary()).toBe("acme/dev-1@acme:work");
 });
 
-test("F-613: a backup added to a string default keeps its primary, and removal keeps another device's backup", async () => {
+test("F-569: a backup added to a string default keeps its primary, and removal keeps another device's backup", async () => {
   test.setTimeout(120_000);
   const first = "acme/dev-1";
   const backup = "acme/dev-2";
