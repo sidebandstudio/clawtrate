@@ -1433,10 +1433,12 @@ export class Installer {
 
   /**
    * For the look: the program of a proven early leftover, which the look
-   * doesn't take for an OpenClaw, or null. Only files are read.
+   * doesn't take for an OpenClaw, or null. Only files are read, but for an
+   * early clean-up that stopped part way, whose own files go back first.
    */
   async leftoverProgram(): Promise<string | null> {
     const { place } = this.options;
+    await this.restoreEarly();
     const [state, service] = await Promise.all([
       presence(place.stateDir),
       presence(place.serviceFile),
@@ -1485,10 +1487,18 @@ export class Installer {
       return false;
     const proof = await this.prove();
     if (!proof || (id !== null && proof.id !== id)) return false;
-    const quarantine = join(dirname(place.programDir), `.openclaw-removing-${randomUUID()}`);
+    // The one hidden removal folder, made first: wherever this stops, the next look finds it
+    // (`restoreEarly`), and setting up waits until it is gone.
+    const { root, early: quarantine } = this.removalPaths;
+    try {
+      await mkdir(root, { mode: 0o700 });
+    } catch {
+      return false;
+    }
     try {
       await mkdir(quarantine, { mode: 0o700 });
     } catch {
+      await rmdir(root).catch(() => {});
       return false;
     }
     const staging = stagingDir(place, proof.id);
@@ -1510,19 +1520,17 @@ export class Installer {
     if (moved.length !== moves.length || !(await this.stillProven(quarantine, proof))) {
       await this.putBack(moved);
       await rmdir(quarantine).catch(() => {});
+      await rmdir(root).catch(() => {});
       this.log("an early attempt changed while it was being removed");
       return false;
     }
     await rm(quarantine, { recursive: true, force: true }).catch(() => {});
+    await rmdir(root).catch(() => {});
     await unlinkIfSame(this.scratch(proof.id, "installing"), proof.record.stat);
     const left = await Promise.all(
-      [
-        place.programDir,
-        place.recordFile,
-        staging,
-        quarantine,
-        this.scratch(proof.id, "installing"),
-      ].map(presence),
+      [place.programDir, place.recordFile, staging, root, this.scratch(proof.id, "installing")].map(
+        presence,
+      ),
     );
     return left.every((state) => state === "absent");
   }
@@ -1533,7 +1541,76 @@ export class Installer {
       root,
       receipt: join(root, "receipt.json"),
       bundle: join(root, "Unfinished OpenClaw setup"),
+      /** An early attempt's clean-up (`discard`), under way or stopped part way. */
+      early: join(root, "early"),
     };
+  }
+
+  /**
+   * An early attempt's clean-up that stopped part way (the app quit between its moves): each
+   * folder and record it moved goes back where it was, once both records prove them the same
+   * attempt before onboarding and nothing is at that place now, and the empty folders go. The
+   * ordinary leftover path then proves the attempt again. Anything it can't prove stays, and the
+   * look names the hidden folder. Nothing moves while a program an attempt started may run.
+   */
+  private async restoreEarly(): Promise<void> {
+    const { place, pins } = this.options;
+    const { root, early } = this.removalPaths;
+    if (!(await lstat(early).catch(() => null))?.isDirectory()) {
+      // A clean-up that stopped after its removal, before its folder went: rmdir takes only an empty one.
+      if ((await presence(this.removalPaths.receipt)) === "absent")
+        await rmdir(root).catch(() => {});
+      return;
+    }
+    if (await this.programsLeft()) return;
+    const moved = {
+      program: join(early, "program"),
+      record: join(early, "record"),
+      staging: join(early, "staging"),
+    };
+    const where = async (inside: string, usual: string) =>
+      (await presence(inside)) === "absent" ? usual : inside;
+    const programAt = await where(moved.program, place.programDir);
+    const [record, marker] = await Promise.all([
+      readOwn(await where(moved.record, place.recordFile)),
+      readOwn(join(programAt, ".clawtrate-install.json")),
+    ]);
+    const own = record ? parsed(record.text) : null;
+    const there = marker ? parsed(marker.text) : null;
+    const folder = await lstat(programAt).catch(() => null);
+    if (
+      !own ||
+      !there ||
+      !folder?.isDirectory() ||
+      typeof own.id !== "string" ||
+      !ATTEMPT_ID.test(own.id) ||
+      own.id !== there.id ||
+      Object.keys(there).sort().join(",") !== "id,profile,version" ||
+      own.stage !== "installing" ||
+      own.version !== pins.version ||
+      there.version !== pins.version ||
+      own.profile !== INSTALL_PROFILE ||
+      there.profile !== INSTALL_PROFILE ||
+      own.programDir !== place.programDir ||
+      own.stateDir !== place.stateDir
+    )
+      return;
+    for (const [from, to] of [
+      [moved.program, place.programDir],
+      [moved.record, place.recordFile],
+      [moved.staging, stagingDir(place, own.id)],
+    ] as const) {
+      if ((await presence(from)) === "absent") continue;
+      if ((await presence(to)) !== "absent") return;
+      try {
+        await rename(from, to);
+      } catch {
+        return;
+      }
+    }
+    this.log("an early attempt's clean-up had stopped part way; its files are back in place");
+    await rmdir(early).catch(() => {});
+    await rmdir(root).catch(() => {});
   }
 
   private async putBack(moves: Array<{ from: string; to: string }>): Promise<boolean> {
@@ -1959,6 +2036,7 @@ export class Installer {
     location?: InstallLocation;
   } | null> {
     const { place } = this.options;
+    await this.restoreEarly();
     const staged = await this.removal();
     if (
       staged &&
@@ -2030,6 +2108,7 @@ export class Installer {
 
     // Before anything is made or moved: no program an earlier attempt started may still write.
     if (await this.programsLeft()) return stopped("running", -1);
+    await this.restoreEarly();
     // Then the user manager, then the place again.
     if (!(await this.userManager())) return stopped("user-service", -1);
     if (action) {

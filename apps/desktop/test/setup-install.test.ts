@@ -2058,6 +2058,80 @@ describe("F-502 F-503: the CodeRabbit round's cases", () => {
     });
   });
 
+  describe("an early clean-up that stopped part way is found by the next look (r4726579202)", () => {
+    /** A proven early leftover: its installer step's group outlived it, so its files were kept. */
+    async function leftover(stand: StandIn) {
+      let left = false;
+      await runAll(
+        installer(stand, {
+          programsLeft: () => left,
+          run: async (request, check) => {
+            const result = await runner.run(request, check);
+            if (!request.args.includes("--runtime-only")) return result;
+            left = true;
+            return { ...result, lingering: true };
+          },
+        }),
+      );
+      expect(json(stand.place.recordFile)).toMatchObject({ stage: "installing" });
+    }
+    const hidden = (stand: StandIn) => join(dirname(stand.place.programDir), ".openclaw-removing");
+
+    it.each([
+      ["its hidden folder made, nothing moved yet", ["root", "early"]],
+      ["the program folder moved, not the record", ["root", "early", "program"]],
+      ["both moved, before they were removed", ["root", "early", "program", "record"]],
+      ["both removed, before its hidden folder went", ["root"]],
+    ] as const)(
+      "F-502: stopped with %s: the next look finds the attempt, and setting up goes on",
+      async (_, done) => {
+        const stand = await make();
+        await leftover(stand);
+        const root = hidden(stand);
+        const early = join(root, "early");
+        if (done.includes("root")) mkdirSync(root, { mode: 0o700 });
+        if (done.includes("early")) mkdirSync(early, { mode: 0o700 });
+        if (done.includes("program")) renameSync(stand.place.programDir, join(early, "program"));
+        if (done.includes("record")) renameSync(stand.place.recordFile, join(early, "record"));
+        const removed = !done.includes("early");
+        if (removed) {
+          // What the removal itself took: the attempt's program folder and record.
+          renameSync(stand.place.programDir, join(stand.root, "taken-program"));
+          renameSync(stand.place.recordFile, join(stand.root, "taken-record"));
+        }
+        // The look: a proven early leftover again, as if the clean-up had never begun, or nothing.
+        const look = installer(stand);
+        expect(await look.leftoverProgram()).toBe(
+          removed ? null : layout(stand.place, stand.pins).openclaw,
+        );
+        expect(await look.recovery()).toBeNull();
+        expect(existsSync(root)).toBe(false);
+        // Setting up removes the leftover as it always does, and goes on.
+        expect((await runAll(installer(stand))).outcome).toMatchObject({ ok: true });
+      },
+    );
+
+    it("F-502: a hidden clean-up folder whose contents can't be proven is named, and nothing moves", async () => {
+      const stand = await make();
+      await leftover(stand);
+      const early = join(hidden(stand), "early");
+      mkdirSync(early, { recursive: true, mode: 0o700 });
+      renameSync(stand.place.programDir, join(early, "program"));
+      // Its record now names another attempt.
+      writeFileSync(
+        join(early, "program", ".clawtrate-install.json"),
+        JSON.stringify({ id: "another", version: stand.pins.version, profile: "clawtrate" }),
+      );
+      expect(await installer(stand).recovery()).toEqual({ action: "inspect", location: "staging" });
+      expect(existsSync(join(early, "program"))).toBe(true);
+      expect(existsSync(stand.place.programDir)).toBe(false);
+      expect((await runAll(installer(stand))).outcome).toMatchObject({
+        ok: false,
+        failure: { kind: "exists" },
+      });
+    });
+  });
+
   it("F-502: a reader of the output that throws stops the step instead of leaving it unresolved", async () => {
     const stand = await make();
     const own = new InstallRunner();
