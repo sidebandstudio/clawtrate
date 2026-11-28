@@ -648,9 +648,10 @@ export function NewBot({
     const checkFailed =
       creation?.status === "failed" &&
       (creation.accountCheck === "unusable" || creation.accountCheck === "unchecked");
-    // One Account list: while the person has an account to name, that list is the one shown.
+    // One Account list: the one that asks the person to name an account gives way to a partial
+    // creation's note below, so this one is left out only where that list is really shown.
     const choices =
-      !nameIt &&
+      !(nameIt && !partial) &&
       (legacyCheck || checkFailed) &&
       candidates.some((account) => account.id !== signedIn) &&
       ready &&

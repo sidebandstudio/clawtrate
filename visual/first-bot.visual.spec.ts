@@ -786,6 +786,95 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect.poll(() => createdWith(page)).toEqual(["openai:second", "openai:fresh"]);
     });
 
+    for (const [replacements, unsure] of [
+      [["openai:first", "openai:other"], false],
+      [["openai:fresh"], true],
+    ] as const)
+      test(`F-504 #932: a bot left without its account's model is finished with one chosen from one list (${unsure ? "one left unsure" : "two usable"})`, async ({
+        page,
+      }) => {
+        await openFixture(page, `${FIRST}&signin=connected`);
+        const dialog = await signIn(page);
+        await expect(dialog.getByRole("button", { name: "Create bot" })).toBeEnabled();
+        await dialog.getByRole("button", { name: "Close" }).click();
+        // The bot was made, its account's model wasn't confirmed, and the account checked is gone.
+        await page.evaluate(
+          ({ replacements, unsure }) => {
+            const { clawtrateFixture } = window as unknown as {
+              clawtrateFixture: {
+                setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              };
+            };
+            clawtrateFixture.setState((state) => {
+              const chosen = state.accounts.accounts.find((each) => each.id === "openai:second")!;
+              return {
+                ...state,
+                accounts: {
+                  ...state.accounts,
+                  accounts: replacements.map((id) => ({ ...chosen, id, label: id.slice(7) })),
+                  creation: {
+                    name: "Juniper",
+                    status: "partial",
+                    slow: false,
+                    botId: "juniper",
+                    error: null,
+                    accountChecked: "openai:second",
+                    missing: ["account-model"],
+                    uncertain: false,
+                  },
+                  signIn: unsure
+                    ? {
+                        id: "made-up-unsure",
+                        method: "openai/openai-device-code",
+                        provider: "openai",
+                        label: "OpenAI",
+                        flow: "code",
+                        forBot: "main",
+                        keptOnly: false,
+                        stage: "failed",
+                        step: null,
+                        error: "The gateway sent a step Clawtrate can't read.",
+                        cancelling: false,
+                        saving: false,
+                        startedAt: 0,
+                        result: null,
+                        byKey: false,
+                        known: state.accounts.accounts.map((each) => each.id),
+                        cancelUnknown: false,
+                        unsure: true,
+                      }
+                    : null,
+                },
+              };
+            });
+          },
+          { replacements: [...replacements], unsure },
+        );
+        await page.getByRole("button", { name: "Get started" }).click();
+        await settle(page);
+        await expect(
+          dialog.getByText("Choose another account to finish setup.", { exact: false }),
+        ).toBeVisible();
+        const account = dialog.getByRole("combobox", { name: "Account" });
+        await expect(account).toHaveCount(1);
+        await expect(account).toHaveValue("");
+        const pick = replacements.at(-1)!;
+        await account.selectOption(pick);
+        await dialog.getByRole("button", { name: "Finish" }).click();
+        await expect
+          .poll(() =>
+            page.evaluate(() => {
+              const { clawtrateFixture } = window as unknown as {
+                clawtrateFixture: { sent: BridgeCommand[] };
+              };
+              return clawtrateFixture.sent.flatMap((command) =>
+                command.type === "finishBot" ? [command.account ?? null] : [],
+              );
+            }),
+          )
+          .toEqual([pick]);
+      });
+
     test("F-504: an interrupted sign-in offers Try again after 45 seconds", async ({ page }) => {
       await page.clock.install({ time: NOW });
       await openFixture(page, FIRST);
