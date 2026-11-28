@@ -3,7 +3,8 @@
 // creates any window, so its taskbar button is the installer's shortcuts'
 // from the first window on. Other platforms and development builds do not.
 // No build registers itself for Clawtrate links, and a link the app is given
-// reaches only its window, as validated values or as invalid.
+// reaches only its window, as validated values or as invalid. Once the app
+// begins to quit, nothing the system asks opens or raises a window.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,8 @@ import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_ID } from "../src/main/identity.ts";
+import type * as InstallRunnerModule from "../src/setup/install-runner.ts";
+import type * as Programs from "../src/setup/programs.ts";
 import type * as Sandbox from "../src/setup/sandbox.ts";
 
 type Listener = (...args: unknown[]) => unknown;
@@ -49,7 +52,42 @@ const recorded = vi.hoisted(() => ({
   startError: null as Error | null,
   /** The arguments of each relaunch asked for. */
   relaunches: [] as (string[] | undefined)[],
+  /** Held by a test: the quit's wait for the install's programs to end. */
+  installClose: null as Promise<void> | null,
+  /** Held by a test: groups of setup's own programs still running, and the wait for their end. */
+  programsLeft: 0,
+  programsStop: null as Promise<void> | null,
+  /** How many times the app asked to quit. */
+  quits: 0,
 }));
+
+// The install's programs and setup's own, as they are, except where a test holds their end.
+vi.mock("../src/setup/install-runner.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof InstallRunnerModule>();
+  return {
+    ...actual,
+    InstallRunner: class extends actual.InstallRunner {
+      override close(withinMs: number): Promise<void> {
+        return recorded.installClose ?? super.close(withinMs);
+      }
+    },
+  };
+});
+
+vi.mock("../src/setup/programs.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof Programs>();
+  return {
+    ...actual,
+    ProgramRunner: class extends actual.ProgramRunner {
+      override groupsLeft(): number {
+        return recorded.programsLeft + super.groupsLeft();
+      }
+      override stopAllAndWait(): Promise<void> {
+        return recorded.programsStop ?? super.stopAllAndWait();
+      }
+    },
+  };
+});
 
 vi.mock("../src/setup/sandbox.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof Sandbox>();
@@ -66,7 +104,7 @@ vi.mock("../src/setup/sandbox.ts", async (importOriginal) => {
 vi.mock("electron", () => {
   const { calls } = recorded;
   class BrowserWindow {
-    static getAllWindows = () => [];
+    static getAllWindows = () => recorded.windows.filter((each) => !each.closed);
     static fromWebContents = () => null;
     minimized = false;
     closed = false;
@@ -147,7 +185,9 @@ vi.mock("electron", () => {
       return app;
     },
     requestSingleInstanceLock: () => true,
-    quit() {},
+    quit() {
+      recorded.quits += 1;
+    },
     exit: (code: number) => calls.push(`exit ${code}`),
     relaunch: (options?: { args?: string[] }) => recorded.relaunches.push(options?.args),
     setBadgeCount() {},
@@ -228,6 +268,10 @@ beforeEach(() => {
   recorded.loads.length = 0;
   recorded.startError = null;
   recorded.relaunches.length = 0;
+  recorded.installClose = null;
+  recorded.programsLeft = 0;
+  recorded.programsStop = null;
+  recorded.quits = 0;
   dataDir = mkdtempSync(join(tmpdir(), "clawtrate-startup-"));
   vi.stubEnv("CLAWTRATE_DATA_DIR", dataDir);
   vi.stubEnv("CLAWTRATE_SCREENSHOT", "");
@@ -638,5 +682,101 @@ describe("Clawtrate links at startup", () => {
     const second = recorded.windows[1]!;
     expect(fromPage(first), "the closed window").toBeNull();
     expect(fromPage(second)).toEqual(valid(2, "Later"));
+  });
+});
+
+/** A quit as Electron begins one, and whether the app held it. */
+function quit(): boolean {
+  let held = false;
+  emit("before-quit", {
+    preventDefault: () => {
+      held = true;
+    },
+  });
+  return held;
+}
+
+/** The Mac app's own program, as a second launch names it. */
+const MAC_APP = "/Applications/Clawtrate.app/Contents/MacOS/Clawtrate";
+
+/** Each way the system asks for the window: a link, a second launch with and without one, the Dock. */
+function askForWindow(): void {
+  emit("open-url", { preventDefault() {} }, link("Late"));
+  emit("second-instance", {}, [MAC_APP], "/");
+  emit("second-instance", {}, [MAC_APP, "--", link("Later")], "/");
+  emit("activate", {}, false);
+}
+
+/** The window closes and the app stays open, as on macOS. */
+function close(window: FakeWindow): void {
+  window.closed = true;
+  window.listeners.get("closed")!();
+}
+
+describe("Clawtrate links and the window once the app quits", () => {
+  it("F-248: with no quit begun, a link or a second launch brings the window forward, and the Dock reopens a closed one", async () => {
+    const window = await startWith("darwin", []);
+    recorded.calls.length = 0;
+    askForWindow();
+    expect(recorded.calls).toEqual([
+      ...["send clawtrate:link", "show", "focus"],
+      ...["show", "focus"],
+      ...["send clawtrate:link", "show", "focus"],
+    ]);
+    expect(fromPage(window)).toEqual(valid(2, "Later"));
+    close(window);
+    emit("activate", {}, false);
+    expect(recorded.windows).toHaveLength(2);
+    expect(recorded.quits).toBe(0);
+  });
+
+  it("F-248: while the quit waits for the install's programs, no link, second launch or Dock click opens or raises a window, and the quit then goes ahead", async () => {
+    let end!: () => void;
+    recorded.installClose = new Promise<void>((resolve) => (end = resolve));
+    const window = await startWith("darwin", []);
+    recorded.calls.length = 0;
+    expect(quit(), "the first quit waits").toBe(true);
+    askForWindow();
+    expect(recorded.calls, "the window open").toEqual([]);
+    expect(fromPage(window), "no link waits for it").toBeNull();
+    close(window);
+    askForWindow();
+    expect(recorded.calls, "the window closed").toEqual([]);
+    expect(recorded.windows).toHaveLength(1);
+    expect(quit(), "a quit asked meanwhile waits too").toBe(true);
+    expect(recorded.quits).toBe(0);
+    end();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    // Electron asks again: that quit goes ahead, and the app's client stops.
+    recorded.runtimeUse.length = 0;
+    expect(quit()).toBe(false);
+    expect(recorded.runtimeUse).toContain("client.stop");
+    askForWindow();
+    expect(recorded.calls).toEqual([]);
+    expect(recorded.windows).toHaveLength(1);
+  });
+
+  it("F-248: while the quit waits for setup's own programs, after the install, nothing opens or comes forward, and the app quits once they end", async () => {
+    let end!: () => void;
+    recorded.programsLeft = 1;
+    recorded.programsStop = new Promise<void>((resolve) => (end = resolve));
+    const window = await startWith("darwin", []);
+    recorded.calls.length = 0;
+    expect(quit(), "the first quit waits for the install").toBe(true);
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(quit(), "the quit asked again waits for setup's programs").toBe(true);
+    askForWindow();
+    expect(recorded.calls, "the window open").toEqual([]);
+    expect(fromPage(window), "no link waits for it").toBeNull();
+    close(window);
+    askForWindow();
+    expect(recorded.calls, "the window closed").toEqual([]);
+    expect(recorded.windows).toHaveLength(1);
+    expect(recorded.quits).toBe(1);
+    end();
+    await vi.waitFor(() => expect(recorded.quits).toBe(2));
+    recorded.runtimeUse.length = 0;
+    expect(quit(), "then the quit goes ahead").toBe(false);
+    expect(recorded.runtimeUse).toContain("client.stop");
   });
 });
