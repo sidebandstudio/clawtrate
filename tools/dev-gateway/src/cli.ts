@@ -77,6 +77,7 @@ import {
   scriptedNodeEnv,
 } from "./scripted-node.ts";
 import {
+  AGENT_STAND_INS_DIR,
   CHECKOUT_DIR,
   GATEWAY_PORT,
   IOS_STREAM_HOLD_FILE,
@@ -91,6 +92,8 @@ import {
   instancePaths,
   parseJsonOutput,
   providerEnv,
+  refuseWindows,
+  standInsDir,
   type Gated,
   type InstancePaths,
   type RunResult,
@@ -156,10 +159,10 @@ import {
 } from "./dev-plugins.ts";
 import {
   MAIN_TASK_QUIET_MS,
+  NOTICED_MAIN_TASKS,
   SEED_ANSWER_MS,
   SEED_CAPS,
   SEED_SCOPES,
-  SEEDED_MAIN_TASKS,
   offeredInAnswer,
   seedExampleExplained,
   settleTasks,
@@ -484,6 +487,11 @@ export type StartOptions = {
    * The config is written in that version's form, and its stamps are checked against it.
    */
   openclaw?: OpenclawVersion;
+  /**
+   * A test's own stand-ins (`DEV_GATEWAY_STAND_INS`, `standInsDir`), taken from the start's
+   * environment: first on the `PATH` of a command a bot runs, as on the gateway's.
+   */
+  standIns?: string;
 };
 
 /** The config the development gateway runs with. Written fresh by every start. */
@@ -592,7 +600,13 @@ export function devConfig(
       // With no policy the gateway runs model shell commands without asking.
       // This global policy is inherited by every bot without its own override,
       // including bots created later. Only the shell bot overrides it, with "ask".
-      exec: { mode: "deny" },
+      // A command it runs on the gateway gets the login shell's PATH in front of the gateway's
+      // (both versions); the agent stand-ins go in front of that, inherited by every bot (#933),
+      // after a test's own, which come first there as on the gateway's PATH.
+      exec: {
+        mode: "deny",
+        pathPrepend: [...(options.standIns ? [options.standIns] : []), AGENT_STAND_INS_DIR],
+      },
       // Bot-to-bot messages only between the pair; both ends must match.
       agentToAgent: { enabled: true, allow: [...MESSAGING_PAIR] },
       // File tools stay inside each bot's own workspace.
@@ -898,6 +912,10 @@ export function instanceForm(inst: { runDir: string }): Shape {
 /** What this run of the instance was started with besides plugins, beside its run file. */
 const startOptionsFile = (inst: DevInstance) => join(inst.runDir, "start-options.json");
 
+/** A recorded test stand-ins folder: absent, or one absolute `PATH` entry, as `standInsDir` gave. */
+const recordedStandIns = (value: unknown) =>
+  value === undefined || (typeof value === "string" && isAbsolute(value) && !value.includes(":"));
+
 export function recordedStartOptions(inst: { runDir: string }): StartOptions {
   const path = join(inst.runDir, "start-options.json");
   if (!existsSync(path)) return {};
@@ -916,7 +934,8 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
         key !== "messageTool" &&
         key !== "httpApi" &&
         key !== "skillReview" &&
-        key !== "openclaw",
+        key !== "openclaw" &&
+        key !== "standIns",
     ) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).accounts) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).firstBot) ||
@@ -927,7 +946,8 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).skillReview) ||
     !renewChoice((recorded as StartOptions).renewTimeoutMs) ||
     ((recorded as StartOptions).openclaw !== undefined &&
-      !isOpenclawVersion((recorded as StartOptions).openclaw))
+      !isOpenclawVersion((recorded as StartOptions).openclaw)) ||
+    !recordedStandIns((recorded as StartOptions).standIns)
   ) {
     throw new Error(`${path} is not a record of start options`);
   }
@@ -1463,6 +1483,9 @@ export async function start(
     ...(options.httpApi ? { httpApi: true } : {}),
     ...(options.skillReview ? { skillReview: true } : {}),
   };
+  // A test's stand-ins, refused here if they name a folder outside the temporary folder.
+  const standIns = standInsDir(process.env);
+  if (standIns) startOptions.standIns = standIns;
   // Refused before anything changes: a name that is not this checkout's own
   // plugin, or whose addition breaks the rule for plugins.
   const plugins = loadPlugins(inst, options.plugins ?? []);
@@ -2338,6 +2361,17 @@ export const REGISTRY_ANSWERS: readonly string[] = [
  * one, it is null, and the failure is handled as it was before #1075.
  */
 function gatewayError(error: unknown): Record<string, unknown> | null {
+  const failures = commandFailures(error).filter(
+    (failure) => failure.type === "gateway_request_error",
+  );
+  return failures.length === 1 ? failures[0]! : null;
+}
+
+/**
+ * The `error` of each top-level JSON object with `ok: false` that a failed OpenClaw command
+ * printed, as `must` throws it, in order; `{}` for one without an `error` object.
+ */
+function commandFailures(error: unknown): Record<string, unknown>[] {
   const text = error instanceof Error ? error.message : String(error);
   const failures: Record<string, unknown>[] = [];
   // Each top-level object begins a line: the command's line comes first, and its `--params`
@@ -2345,19 +2379,23 @@ function gatewayError(error: unknown): Record<string, unknown> | null {
   const starts = /^\{/gm;
   for (let match = starts.exec(text); match; match = starts.exec(text)) {
     for (let end = text.indexOf("}", match.index); end >= 0; end = text.indexOf("}", end + 1)) {
-      let answer: { ok?: unknown; error?: { type?: unknown } } | null;
+      let answer: { ok?: unknown; error?: unknown } | null;
       try {
         answer = JSON.parse(text.slice(match.index, end + 1));
       } catch {
         continue;
       }
-      if (answer?.ok === false && answer.error?.type === "gateway_request_error")
-        failures.push(answer.error as Record<string, unknown>);
+      if (answer?.ok === false)
+        failures.push(
+          typeof answer.error === "object" && answer.error !== null
+            ? (answer.error as Record<string, unknown>)
+            : {},
+        );
       starts.lastIndex = end + 1;
       break;
     }
   }
-  return failures.length === 1 ? failures[0]! : null;
+  return failures;
 }
 
 /** A `gateway call` the gateway answered with one of `REGISTRY_ANSWERS`, as `must` throws it. */
@@ -2457,6 +2495,42 @@ export function neverReachedGateway(error: unknown): boolean {
   const text = error instanceof Error ? error.message : String(error);
   if (/Gateway agent call timed out|\(accepted run /.test(text)) return false;
   return /Gateway not reachable at |connect timeout|Opening handshake has timed out/.test(text);
+}
+
+/**
+ * The gateway's answer to a turn whose preparation outlasted one of its worker tasks (#1119). In
+ * OpenClaw 2026.10.6, 2026.11.10 and 2026.11.11 a worker task that doesn't settle within the
+ * pool's own 60 s fails with `WorkerTaskError("worker task timed out", "timeout")`; the `agent`
+ * handler answers it with `UNAVAILABLE` and the message with its code after " | ", and the command
+ * prints that as its `cli_error`. No run comes of the request, but the person's message may or may
+ * not have been staged in the task, and the gateway offers no read that proves it wasn't. So the
+ * seed never sends the turn again; it stops and says so.
+ */
+export const TURN_WORKER_TIMED_OUT = "worker task timed out | timeout";
+
+/**
+ * A turn's `agent` command that failed with `TURN_WORKER_TIMED_OUT`: its output holds exactly one
+ * top-level `ok: false` failure, of any type, and that one is a `cli_error` with exactly those
+ * words. Output with more than one failure is ambiguous and matches nothing.
+ */
+export function isTurnWorkerTimeout(error: unknown): boolean {
+  const failures = commandFailures(error);
+  return (
+    failures.length === 1 &&
+    failures[0]!.type === "cli_error" &&
+    failures[0]!.message === TURN_WORKER_TIMED_OUT
+  );
+}
+
+/**
+ * `error`, with what it means and what to do in front when it is `TURN_WORKER_TIMED_OUT`; any
+ * other failure as it is.
+ */
+function explainTurnWorkerTimeout(error: unknown, what: string, reset: string): unknown {
+  if (!isTurnWorkerTimeout(error)) return error;
+  return new Error(
+    `the gateway's worker timed out on ${what}: OpenClaw's own 60 s limit for a worker task, which a slow machine can reach. The turn's message may or may not have been staged, so the seed doesn't send it again. Reset this instance (\`${reset}\`) and seed it again; in CI, rerun the job (#1119).\n${error instanceof Error ? error.message : String(error)}`,
+  );
 }
 
 /** A history message's text, from a plain string or its text blocks. */
@@ -2854,9 +2928,10 @@ export async function seedConversations(
       });
     }
     for (const [index, turn] of (alreadySeeded ? [] : task.turns).entries()) {
-      const send = async () =>
-        parseJsonOutput<AgentRunOutput>(
-          await must(inst, [
+      const send = async () => {
+        let result: string;
+        try {
+          result = await must(inst, [
             "agent",
             "--agent",
             bot.id,
@@ -2867,8 +2942,16 @@ export async function seedConversations(
             "--thinking",
             "low",
             "--json",
-          ]),
-        );
+          ]);
+        } catch (error) {
+          throw explainTurnWorkerTimeout(
+            error,
+            `turn ${index + 1} of ${key}`,
+            `pnpm dev-gateway reset${instanceFlag(inst)}`,
+          );
+        }
+        return parseJsonOutput<AgentRunOutput>(result);
+      };
       const allowance = registryAllowance(clock);
       const history = async () =>
         (
@@ -3074,11 +3157,12 @@ async function seedScenarioExamples(
       console.log(`  ${bot}: ${example.label}`);
       await seedExampleExplained(op, example, console.log, offeredTools);
     }
-    // The gateway runs turns of its own in a bot's main task, after the seed's (#576).
+    // The gateway runs turns of its own in a bot's main task, after the seed's (#576), in the
+    // main tasks NOTICED_MAIN_TASKS names (#1066).
     console.log(
-      `Waiting until the bots' main tasks have had no run for ${MAIN_TASK_QUIET_MS / 1000} s`,
+      `Waiting until ${NOTICED_MAIN_TASKS.join(", ")} ${NOTICED_MAIN_TASKS.length === 1 ? "has" : "have"} had no run for ${MAIN_TASK_QUIET_MS / 1000} s`,
     );
-    await settleTasks(op, SEEDED_MAIN_TASKS);
+    await settleTasks(op, NOTICED_MAIN_TASKS);
   } finally {
     await op.close();
     // The seed's device is not left paired.
@@ -3583,7 +3667,12 @@ const USAGE =
   "       pnpm dev-gateway unlock --instance <name> --agent <bot> --provider <provider>\n" +
   "       pnpm dev-gateway <list [--json]|prune>   (every instance on this machine)";
 
-export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<void> {
+export async function main(
+  argv: string[],
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Promise<void> {
+  refuseWindows(platform);
   const { values, positionals } = parseArgs({
     args: argv,
     options: {
