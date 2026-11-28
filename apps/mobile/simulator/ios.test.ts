@@ -57,11 +57,11 @@ import { DARK, LIGHT, TOUCH } from "../src/theme/tokens.ts";
 import {
   activate,
   appLog,
+  appLogRecords,
   backInFront,
   closeWithin,
   containerHits,
   deadPort,
-  describeConnections,
   describeFrontRequests,
   devGateway,
   devices,
@@ -89,8 +89,6 @@ import {
   protocolFiveGateway,
   Proxy,
   quit,
-  reconnectedOnce,
-  reconnectFailure,
   reconnecting,
   reduceMotion,
   reinstall,
@@ -1509,7 +1507,6 @@ describe("the iOS app", () => {
     const sockets = upgrades().length;
     const tapped = Date.now();
     const bound = 60_000;
-    const log = () => appLog(Math.ceil((Date.now() - tapped) / 1000), bound);
     // Then it settles: the strip goes and the dot stays connected. The strip goes only once the
     // app has caught up and shown Synced for four seconds without a drop, but those states can
     // pass between two of Maestro's looks, so they aren't asserted on their own. Reconnect opened
@@ -1517,14 +1514,14 @@ describe("the iOS app", () => {
     // reconnected. On a slow hosted runner the app can give up on several connects the gateway
     // hasn't answered and open another each time (#611, #1032), so up to three such abandoned
     // connects before it are allowed: none of them dropped. #678's run had two. The 180 s wait
-    // above is Maestro's wait for the connected dot and only limits how long they can go on; the
-    // list is read after the wait of up to 120 s below for the strip to go. Neither bounds how many,
-    // so the rule caps them, and a fourth fails as a retry storm. Two that each got hello are a
-    // drop and a reconnect, and fail. The list is logged either way, and the run's report (a notice
-    // on CI) says how many there were and how many with hello closed, so a rising rate shows. A
-    // failure, of the steps too, says which side closed each one, as the proxy saw it, and adds the
-    // app's own lines about its connection since the tap, read in a minute at most (#1145).
-    const since = await reconnecting(
+    // is Maestro's wait for the connected dot and only limits how long they can go on; the list is
+    // read after the wait of up to 120 s for the strip to go. Neither bounds how many, so the rule
+    // caps them, and a fourth fails as a retry storm. Two that each got hello are a drop and a
+    // reconnect, and fail. The list is logged either way, and the run's report (a notice in the
+    // job's log) says how many there were and how many with hello closed, so a rising rate shows.
+    // A failure, of the steps too, says which side closed each one, as the proxy saw it, and adds
+    // the app's own lines about its connection since the tap, read in a minute at most (#1145).
+    const opened = await reconnecting(
       async () => {
         await steps("reconnect", [
           tap({ id: "status-strip-action", text: "Reconnect" }),
@@ -1537,15 +1534,11 @@ describe("the iOS app", () => {
       },
       () => upgrades().slice(sockets),
       tapped,
-      log,
+      () => appLogRecords(Math.ceil((Date.now() - tapped) / 1000), bound),
       annotate,
       bound,
     );
-    const opened = describeConnections(since, tapped);
     console.log(`WebSockets since Reconnect was tapped:\n${opened}`);
-    const settled = reconnectedOnce(since);
-    const why = settled ? opened : await reconnectFailure(since, tapped, log, bound);
-    expect(settled, `Reconnect did not settle on one connection:\n${why}`).toBe(true);
 
     // Deleted and installed again, the app does not walk back into the gateway:
     // it offers it, and the same device reconnects when asked.

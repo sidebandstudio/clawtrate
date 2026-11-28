@@ -3,7 +3,7 @@
 // with what its failure says about which side closed each connection (#1145).
 
 import { createServer, Socket, type Server } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   closeWatcher,
   connectionLines,
@@ -19,7 +19,6 @@ import {
 } from "../simulator/harness.ts";
 
 const at = (hello: boolean, closed: boolean, openedAt = 0): ProxiedConnection => ({
-  line: "GET / HTTP/1.1",
   upgrade: true,
   hello,
   closed,
@@ -109,8 +108,8 @@ describe("describeConnections", () => {
   it("lists each connection's request, hello, state and times from the tap", () => {
     expect(describeConnections([at(false, true, 1_200), at(true, false, 1_500)], 1_000)).toBe(
       [
-        "1. GET / HTTP/1.1: no hello, opened at +200 ms, closed at +300 ms",
-        "2. GET / HTTP/1.1: hello, opened at +500 ms, open",
+        "1. WebSocket: no hello, opened at +200 ms, closed at +300 ms",
+        "2. WebSocket: hello, opened at +500 ms, open",
       ].join("\n"),
     );
   });
@@ -124,16 +123,18 @@ describe("describeConnections", () => {
       by(at(false, true, 1_500), { by: "gateway", frame: null }),
       by(at(true, true, 1_600), { by: "proxy", frame: null }),
       by(at(true, false, 1_700), { by: "app", frame: { code: 1000, reason: "superseded" } }),
+      by(at(false, true, 1_800), { by: "unknown", frame: null, failed: "gateway" }),
     ];
     expect(describeConnections(connections, 1_000)).toBe(
       [
-        "1. GET / HTTP/1.1: no hello, opened at +100 ms, closed at +200 ms by the app, close code 4000 (connect timeout)",
-        "2. GET / HTTP/1.1: no hello, opened at +200 ms, closed at +300 ms by the gateway, close code 1000 (no reason)",
-        "3. GET / HTTP/1.1: no hello, opened at +300 ms, closed at +400 ms by the gateway, close code 4001 (reason not shown)",
-        "4. GET / HTTP/1.1: no hello, opened at +400 ms, closed at +500 ms by the app, with no close code",
-        "5. GET / HTTP/1.1: no hello, opened at +500 ms, closed at +600 ms by the gateway, with no close frame",
-        "6. GET / HTTP/1.1: hello, opened at +600 ms, closed at +700 ms by the check's proxy",
-        "7. GET / HTTP/1.1: hello, opened at +700 ms, open, closing by the app, close code 1000 (superseded)",
+        "1. WebSocket: no hello, opened at +100 ms, closed at +200 ms by the app, close code 4000 (connect timeout)",
+        "2. WebSocket: no hello, opened at +200 ms, closed at +300 ms by the gateway, close code 1000 (no reason)",
+        "3. WebSocket: no hello, opened at +300 ms, closed at +400 ms by the gateway, close code 4001 (reason not shown)",
+        "4. WebSocket: no hello, opened at +400 ms, closed at +500 ms by the app, with no close code",
+        "5. WebSocket: no hello, opened at +500 ms, closed at +600 ms by the gateway, with no close frame",
+        "6. WebSocket: hello, opened at +600 ms, closed at +700 ms by the check's proxy",
+        "7. WebSocket: hello, opened at +700 ms, open, closing by the app, close code 1000 (superseded)",
+        "8. WebSocket: no hello, opened at +800 ms, closed at +900 ms after an error on the gateway's socket, by which side unknown",
       ].join("\n"),
     );
   });
@@ -215,7 +216,7 @@ describe("Proxy", () => {
       .toBe(SWITCHING.length + HELLO_FRAME.length);
 
     const [record] = proxy.requests;
-    expect(record).toMatchObject({ line: "GET / HTTP/1.1", upgrade: true, closed: false });
+    expect(record).toMatchObject({ upgrade: true, closed: false });
     app.destroy();
     await expect.poll(() => record!.closed, { timeout: 5_000 }).toBe(true);
     expect(record!.closedAt).toBeGreaterThanOrEqual(record!.openedAt);
@@ -248,23 +249,45 @@ function longFrame(payload: Buffer): Buffer {
 const UPGRADE = "GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n";
 const MASK = Buffer.from([0x37, 0xfa, 0x21, 0x3d]);
 
+/** A watcher of one side of a connection the gateway accepted, with compression or without. */
+const accepted = (side: "app" | "gateway", deflate = false) => {
+  const watch = closeWatcher(side, { accepted: true, deflate });
+  const answer = deflate
+    ? SWITCHING.replace(
+        "Connection",
+        "Sec-WebSocket-Extensions: permessage-deflate; server_no_context_takeover\r\nConnection",
+      )
+    : SWITCHING;
+  watch(Buffer.from(side === "app" ? UPGRADE : answer));
+  return watch;
+};
+
 describe("closeWatcher", () => {
+  const RESTART = closeFrame(1012, "service restart");
+
   it("finds the gateway's close frame after its 101 answer and hello, fed one byte at a time", () => {
-    const watch = closeWatcher();
-    const bytes = Buffer.concat([
-      Buffer.from(SWITCHING),
-      HELLO_FRAME,
-      closeFrame(1012, "service restart"),
-    ]);
+    const watch = closeWatcher("gateway", { accepted: false, deflate: false });
+    const bytes = Buffer.concat([Buffer.from(SWITCHING), HELLO_FRAME, RESTART]);
     const seen = [...bytes].map((byte) => watch(Buffer.from([byte])));
     expect(seen.slice(0, -1).every((each) => each === null)).toBe(true);
     expect(seen.at(-1)).toEqual({ code: 1012, reason: "service restart" });
   });
 
+  it("finds it wherever the bytes are split in two, and in one piece with what comes before it", () => {
+    const bytes = Buffer.concat([Buffer.from(SWITCHING), HELLO_FRAME, RESTART]);
+    for (let cut = 0; cut <= bytes.length; cut += 1) {
+      const watch = closeWatcher("gateway", { accepted: false, deflate: false });
+      watch(bytes.subarray(0, cut));
+      expect(watch(bytes.subarray(cut)), `cut at ${cut}`).toEqual({
+        code: 1012,
+        reason: "service restart",
+      });
+    }
+  });
+
   it("unmasks the app's close frame, past frames whose payload holds a close frame's bytes", () => {
-    const watch = closeWatcher();
+    const watch = accepted("app");
     const lookalike = Buffer.concat(Array.from({ length: 40 }, () => closeFrame(1000, "x")));
-    expect(watch(Buffer.from(UPGRADE))).toBeNull();
     expect(watch(longFrame(lookalike))).toBeNull();
     expect(watch(longFrame(Buffer.alloc(70_000, 0x88)))).toBeNull();
     expect(watch(closeFrame(4000, "tick timeout", MASK))).toEqual({
@@ -274,23 +297,133 @@ describe("closeWatcher", () => {
   });
 
   it("finds a close frame with no code", () => {
-    const watch = closeWatcher();
-    expect(watch(Buffer.concat([Buffer.from(SWITCHING), closeFrame(null)]))).toEqual({
-      code: null,
-      reason: "",
-    });
+    expect(accepted("gateway")(closeFrame(null))).toEqual({ code: null, reason: "" });
+  });
+
+  it("goes on past a fragmented message with a ping inside, and a compressed one it agreed to", () => {
+    const watch = accepted("gateway", true);
+    const parts = [
+      Buffer.from([0x01, 2, 0x7b, 0x7d]), // a text frame, more to come
+      Buffer.from([0x89, 1, 0x70]), // a ping between the parts
+      Buffer.from([0x80, 1, 0x20]), // its last continuation
+      Buffer.from([0xc2, 2, 0x88, 0x00]), // a compressed binary frame
+    ];
+    for (const part of parts) expect(watch(part)).toBeNull();
+    expect(watch(RESTART)).toEqual({ code: 1012, reason: "service restart" });
   });
 
   it("finds no frame after a head that doesn't open a WebSocket", () => {
-    for (const head of [
-      "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n",
-      "GET / HTTP/1.1\r\nHost: x\r\n\r\n",
-    ]) {
-      const watch = closeWatcher();
-      expect(watch(Buffer.concat([Buffer.from(head), closeFrame(1000, "superseded")]))).toBeNull();
+    for (const [side, head] of [
+      ["gateway", "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"],
+      ["gateway", "HTTP/1.1 403 Forbidden\r\nUpgrade: websocket\r\n\r\n"],
+      ["app", "GET / HTTP/1.1\r\nHost: x\r\n\r\n"],
+      ["app", "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n"],
+      ["gateway", UPGRADE],
+    ] as const) {
+      const upgrade = { accepted: side === "app", deflate: false };
+      const watch = closeWatcher(side, upgrade);
+      const frame = closeFrame(1000, "superseded", side === "app" ? MASK : undefined);
+      expect(watch(Buffer.concat([Buffer.from(head), frame])), head).toBeNull();
+      expect(upgrade.accepted).toBe(side === "app");
     }
   });
+
+  it("finds no frame of the app's until the gateway has accepted the WebSocket, nor after one it sent too early", () => {
+    const refused = { accepted: false, deflate: false };
+    const app = closeWatcher("app", refused);
+    const gateway = closeWatcher("gateway", refused);
+    app(Buffer.from(UPGRADE));
+    gateway(Buffer.from("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"));
+    expect(app(closeFrame(1000, "superseded", MASK))).toBeNull();
+
+    const early = { accepted: false, deflate: false };
+    const watch = closeWatcher("app", early);
+    watch(Buffer.concat([Buffer.from(UPGRADE), closeFrame(1000, "", MASK)]));
+    closeWatcher("gateway", early)(Buffer.from(SWITCHING));
+    expect(early.accepted).toBe(true);
+    expect(watch(closeFrame(1000, "superseded", MASK))).toBeNull();
+  });
+
+  it("stops at the first frame the other side would reject, and finds no close in or after it", () => {
+    const close = (first: number, payload: number[]) =>
+      Buffer.from([first, payload.length, ...payload]);
+    const normal = [0x03, 0xe8];
+    const bad: Record<string, Buffer> = {
+      "a close in fragments": close(0x08, normal),
+      "a close with RSV1": close(0xc8, normal),
+      "a close with RSV2": close(0xa8, normal),
+      "a close with RSV3": close(0x98, normal),
+      "a one-byte close": close(0x88, [0x03]),
+      "a close with a reserved code": close(0x88, [0x03, 0xed]),
+      "a close with a code below 1000": close(0x88, [0x00, 0x01]),
+      "a close with a code of no range": close(0x88, [0x07, 0xd0]),
+      "a close whose reason isn't UTF-8": close(0x88, [...normal, 0xff]),
+      "a close too long for a control frame": Buffer.concat([
+        Buffer.from([0x88, 126, 0, 126]),
+        Buffer.alloc(126, 0x03),
+      ]),
+      "a ping too long for a control frame": Buffer.concat([
+        Buffer.from([0x89, 126, 0, 126]),
+        Buffer.alloc(126),
+      ]),
+      "a ping in fragments": Buffer.from([0x09, 0]),
+      "an unknown opcode": Buffer.from([0x83, 0]),
+      "an unknown control opcode": Buffer.from([0x8b, 0]),
+      "a continuation of nothing": Buffer.from([0x80, 0]),
+      "a message inside another": Buffer.from([0x01, 0, 0x81, 0]),
+      "a compressed frame it didn't agree to": Buffer.from([0xc1, 0]),
+      "a masked frame": Buffer.concat([Buffer.from([0x81, 0x80]), MASK]),
+      "a masked close": closeFrame(1000, "superseded", MASK),
+      "a length past any real one": Buffer.from([0x82, 127, 0x80, 0, 0, 0, 0, 0, 0, 0]),
+    };
+    for (const [name, bytes] of Object.entries(bad)) {
+      const watch = accepted("gateway");
+      expect(watch(bytes), name).toBeNull();
+      expect(watch(RESTART), `after ${name}`).toBeNull();
+    }
+    const unmasked = accepted("app");
+    expect(unmasked(RESTART)).toBeNull();
+    expect(unmasked(closeFrame(1000, "", MASK))).toBeNull();
+  });
+
+  it("copies no more than a frame's header, and the payload of a close", () => {
+    const watch = accepted("app");
+    const copied: number[] = [];
+    const copy = Buffer.prototype.copy;
+    const counting = vi.spyOn(Buffer.prototype, "copy").mockImplementation(function (
+      this: Buffer,
+      ...args: Parameters<typeof copy>
+    ) {
+      const bytes = copy.apply(this, args);
+      copied.push(bytes);
+      return bytes;
+    });
+    const concat = vi.spyOn(Buffer, "concat");
+    try {
+      const big = longFrameOf(1_048_576);
+      for (let from = 0; from < big.length; from += 65_536)
+        watch(big.subarray(from, from + 65_536));
+      expect(concat).not.toHaveBeenCalled();
+    } finally {
+      counting.mockRestore();
+      concat.mockRestore();
+    }
+    expect(copied.reduce((sum, bytes) => sum + bytes, 0)).toBe(14);
+    expect(watch(closeFrame(1000, "superseded", MASK))).toEqual({
+      code: 1000,
+      reason: "superseded",
+    });
+  });
 });
+
+/** The app's binary frame of `size` zero bytes, masked with zeros. */
+function longFrameOf(size: number): Buffer {
+  const bytes = Buffer.alloc(14 + size);
+  bytes[0] = 0x82;
+  bytes[1] = 0x80 | 127;
+  bytes.writeBigUInt64BE(BigInt(size), 2);
+  return bytes;
+}
 
 // Made at run time: the repository names no home folder, and no token that looks real.
 const PATH = ["", "Users", "pat", "Library", "Clawtrate"].join("/");
@@ -344,7 +477,7 @@ describe("Proxy: which side closed a connection", () => {
     await closed(record);
     expect(record.close).toEqual({ by: "app", frame: { code: 4000, reason: "tick timeout" } });
     expect(describeConnections([record], record.openedAt)).toMatch(
-      /^1\. GET \/ HTTP\/1\.1: hello, opened at \+0 ms, closed at \+\d+ ms by the app, close code 4000 \(tick timeout\)$/,
+      /^1\. WebSocket: hello, opened at \+0 ms, closed at \+\d+ ms by the app, close code 4000 \(tick timeout\)$/,
     );
   });
 
@@ -357,7 +490,7 @@ describe("Proxy: which side closed a connection", () => {
       frame: { code: 1012, reason: "service restart" },
     });
     expect(await reconnectFailure([record], record.openedAt, () => "")).toMatch(
-      /^1\. GET \/ HTTP\/1\.1: hello, opened at \+0 ms, closed at \+\d+ ms by the gateway, close code 1012 \(service restart\)$/m,
+      /^1\. WebSocket: hello, opened at \+0 ms, closed at \+\d+ ms by the gateway, close code 1012 \(service restart\)$/m,
     );
   });
 
@@ -379,6 +512,60 @@ describe("Proxy: which side closed a connection", () => {
     expect(record.close).toEqual({ by: "gateway", frame: null });
   });
 
+  it("a socket that failed before either side closed it: by which side unknown, and whose socket", async () => {
+    // Nothing listens where the proxy connects.
+    const unused = createServer();
+    await new Promise<void>((resolve) => unused.listen(0, "127.0.0.1", resolve));
+    const { port } = unused.address() as { port: number };
+    await new Promise<void>((resolve) => unused.close(() => resolve()));
+    proxy = new Proxy(port);
+    const url = new URL(await proxy.start());
+    const app = new Socket();
+    sockets.push(app);
+    app.on("error", () => {});
+    app.connect(Number(url.port), "127.0.0.1", () => app.write(UPGRADE));
+    await expect.poll(() => proxy!.requests[0]?.closed, { timeout: 5_000 }).toBe(true);
+    const record = proxy.requests[0]!;
+    expect(record.close).toEqual({ by: "unknown", frame: null, failed: "gateway" });
+    const text = describeConnections([record], record.openedAt);
+    expect(text).toMatch(/after an error on the gateway's socket, by which side unknown$/);
+    expect(text).not.toContain("by the gateway");
+  });
+
+  it("a connection whose socket failed after a close was seen: by the side that closed it", async () => {
+    const { app, upstream, record } = await helloConnection();
+    upstream.write(closeFrame(1012, "service restart"));
+    await expect.poll(() => record.close, { timeout: 5_000 }).toBeDefined();
+    app.resetAndDestroy();
+    await closed(record);
+    expect(record.close).toMatchObject({ by: "gateway", frame: { code: 1012 } });
+  });
+
+  it("what the app asked for is in nothing the check prints", async () => {
+    const { app } = await helloConnection();
+    const url = new URL(`ws://127.0.0.1:${proxy!.port}`);
+    const other = new Socket();
+    sockets.push(other);
+    other.on("error", () => {});
+    const target = `${PATH}/${SESSION}?ticket=${TOKEN}`;
+    other.connect(Number(url.port), "127.0.0.1", () =>
+      other.write(UPGRADE.replace("GET / ", `GET ${target} `)),
+    );
+    await expect.poll(() => proxy!.requests.length, { timeout: 5_000 }).toBe(2);
+    other.destroy();
+    app.destroy();
+    await expect
+      .poll(() => proxy!.requests.every((each) => each.closed), { timeout: 5_000 })
+      .toBe(true);
+    const all = [
+      describeConnections(proxy!.requests, 0),
+      await reconnectFailure(proxy!.requests, 0, () => ""),
+      reconnectNotice(proxy!.requests).message,
+      JSON.stringify(proxy!.requests),
+    ].join("\n");
+    for (const words of [...PRIVATE, "ticket"]) expect(all).not.toContain(words);
+  });
+
   it("a connection the check's proxy cut: by the proxy", async () => {
     const { record } = await helloConnection();
     await proxy!.cut();
@@ -388,10 +575,16 @@ describe("Proxy: which side closed a connection", () => {
 });
 
 describe("what a failed Reconnect says", () => {
-  // The tap, and the device's log at times after it, in this Mac's local time as `log show` gives.
-  const TAPPED = new Date(2026, 10, 10, 12, 0, 0, 0).getTime();
-  const line = (time: string, words: string) =>
-    `2026-11-10 ${time} E  Clawtrate[4021:7f1a] [com.facebook.react.log:javascript] ${words}`;
+  // The tap, and the app's records as `log show --style ndjson` gives them, in the device's zone.
+  const TAPPED = Date.parse("2026-11-10T12:00:00.000-05:00");
+  const line = (time: string, words: string, zone = "-0500") =>
+    JSON.stringify({
+      timestamp: `2026-11-10 ${time}412${zone}`,
+      messageType: "Error",
+      subsystem: "com.facebook.react.log",
+      category: "javascript",
+      eventMessage: words,
+    });
   const dropped = [
     by(at(true, true, TAPPED + 87_833), {
       by: "gateway",
@@ -399,48 +592,60 @@ describe("what a failed Reconnect says", () => {
     }),
     at(true, false, TAPPED + 127_816),
   ];
+  // A number in a record could be anyone's: none is shown.
+  const NUMBERS = ["48213", "902177364501928"];
   const LOG = [
     line("12:00:01.250", "[core] connection attempt failed: WebSocket error"),
     line(
       "12:00:12.000",
-      "[core] connection attempt failed: gateway connect challenge timeout after 10000ms",
+      `[core] connection attempt failed: gateway connect challenge timeout after ${NUMBERS[0]}ms`,
     ),
     line("12:02:06.900", "[core] usage.status: gateway closed (1012): service restart"),
     line(
       "12:02:06.950",
       `[core] could not read ${SESSION}'s history: gateway closed (1012): ${PATH}`,
     ),
-    line("12:02:06.960", `[core] budgets: gateway closed (4001): ${TOKEN}`),
-    line("12:02:06.970", "[core] event gap: expected 41, received 43"),
+    line("12:02:06.960", `[core] budgets: gateway closed (${NUMBERS[0]}): ${TOKEN}`),
+    line("12:02:06.970", `[core] event gap: expected ${NUMBERS[1]}, received 43`),
     line("12:02:07.000", "[core] Could not reconnect to the gateway; trying again."),
-    // Lines that hold a path, a token, a session key or an address, and lines about anything else.
+    // Records that hold a path, a token, a session key or an address, about anything else, or whose
+    // message only holds one of core's: in other words, or on a later line.
     line("12:00:02.000", `[core] connection attempt failed: ws://${HOST}:18789 refused`),
     line("12:00:03.000", `[core] connection attempt failed: WebSocket error ${TOKEN}`),
     line("12:00:04.000", `[core] ${SESSION}: event gap: expected 1, received 3`),
     line("12:00:05.000", `[core] could not start: ${PATH} is not readable`),
     line("12:00:06.000", `nw_read_request_report [C3] Receive failed for ${HOST}`),
     line("12:00:07.000", `[core] Authorization: Bearer ${TOKEN}`),
-    `${PATH} [core] Could not reconnect to the gateway; trying again. ${SESSION}`,
+    line(
+      "12:00:08.000",
+      `[core] ${PATH}\n[core] event gap: expected ${NUMBERS[1]}, received ${NUMBERS[0]}`,
+    ),
+    line("12:00:08.500", `${HOST}\n[core] event gap: expected 1, received 2`),
+    line("12:00:09.000", `${PATH} [core] Could not reconnect to the gateway; trying again.`),
+    `${PATH} [core] Could not reconnect to the gateway; trying again.`,
+    '{"count":15,"finished":1}',
+    "null",
+    "",
   ].join("\n");
 
   it("lists each connection, and keeps only the app's records about its connection: no path, token, session key or address", async () => {
     const text = await reconnectFailure(dropped, TAPPED, () => LOG);
     expect(text).toBe(
       [
-        "1. GET / HTTP/1.1: hello, opened at +87833 ms, closed at +87933 ms by the gateway, close code 1012 (service restart)",
-        "2. GET / HTTP/1.1: hello, opened at +127816 ms, open",
+        "1. WebSocket: hello, opened at +87833 ms, closed at +87933 ms by the gateway, close code 1012 (service restart)",
+        "2. WebSocket: hello, opened at +127816 ms, open",
         "The app's lines about its connection since Reconnect was tapped:",
         "+1250 ms [core] connection attempt failed: WebSocket error",
-        "+12000 ms [core] connection attempt failed: gateway connect challenge timeout after 10000ms",
-        "+126900 ms [core] gateway closed (1012): service restart",
-        "+126950 ms [core] gateway closed (1012): reason not shown",
-        "+126960 ms [core] gateway closed (4001): reason not shown",
-        "+126970 ms [core] event gap: expected 41, received 43",
+        "+12000 ms [core] connection attempt failed: gateway connect challenge timeout",
+        "+126900 ms [core] gateway closed: service restart",
+        "+126950 ms [core] gateway closed: reason not shown",
+        "+126960 ms [core] gateway closed: reason not shown",
+        "+126970 ms [core] event gap",
         "+127000 ms [core] Could not reconnect to the gateway; trying again.",
       ].join("\n"),
     );
     const notice = reconnectNotice(dropped).message;
-    for (const words of PRIVATE) {
+    for (const words of [...PRIVATE, ...NUMBERS]) {
       expect(LOG).toContain(words);
       expect(text).not.toContain(words);
       expect(notice).not.toContain(words);
@@ -468,8 +673,8 @@ describe("what a failed Reconnect says", () => {
     expect(reconnectedOnce(unexplained)).toBe(reconnectedOnce(dropped));
     expect(await reconnectFailure(unexplained, TAPPED, () => "")).toBe(
       [
-        "1. GET / HTTP/1.1: hello, opened at +87833 ms, closed at +87933 ms",
-        "2. GET / HTTP/1.1: hello, opened at +127816 ms, open",
+        "1. WebSocket: hello, opened at +87833 ms, closed at +87933 ms",
+        "2. WebSocket: hello, opened at +127816 ms, open",
         "1. the proxy didn't see which side closed it",
         "The app's lines about its connection since Reconnect was tapped:",
         "(none in the app's log)",
@@ -492,50 +697,145 @@ describe("what a failed Reconnect says", () => {
     expect(late).toContain("by the gateway, close code 1012 (service restart)");
   });
 
-  it("drops a line from before the tap, which the log's whole second can start with", () => {
+  it("drops a record from before the tap, which the log's whole second can start with", () => {
     const words = "[core] usage.status: gateway closed (1012): service restart";
     const log = [line("11:59:59.600", words), line("12:00:00.000", words)].join("\n");
-    expect(connectionLines(log, TAPPED)).toEqual([
-      "+0 ms [core] gateway closed (1012): service restart",
-    ]);
+    expect(connectionLines(log, TAPPED)).toEqual(["+0 ms [core] gateway closed: service restart"]);
   });
 
-  it("is said of steps that fail too, below their own message, with the count noted", async () => {
-    const notices: string[] = [];
-    const noted = async (message: string) => notices.push(message);
-    const maestro = new Error('Steps "reconnect" failed:\nconnection-dot-connected is not visible');
-    let reads = 0;
-    const failed = await reconnecting(
-      () => Promise.reject(maestro),
-      () => dropped,
-      TAPPED,
-      () => ((reads += 1), LOG),
-      noted,
-    ).catch((error: unknown) => error as Error);
-    expect(failed).toBeInstanceOf(Error);
-    expect((failed as Error).cause).toBe(maestro);
-    expect((failed as Error).message).toBe(
-      `${maestro.message}\n${await reconnectFailure(dropped, TAPPED, () => LOG)}`,
+  it("times a record by the zone the device wrote it in, whatever this computer's is", () => {
+    const words = "[core] connection attempt failed: WebSocket error";
+    const log = [
+      line("17:00:01.250", words, "+0000"),
+      line("12:00:01.250", words),
+      line("09:00:01.250", words, "-0800"),
+      line("22:45:01.250", words, "+0545"),
+    ].join("\n");
+    expect(connectionLines(log, TAPPED)).toEqual(
+      Array.from({ length: 4 }, () => `+1250 ms ${words}`),
     );
-    expect(notices).toEqual(["Reconnect: 2 connections since the tap, 1 with hello closed"]);
-    // Steps that pass give the connections and note the count, and the log isn't read.
+  });
+});
+
+describe("reconnecting", () => {
+  const TAPPED = 1_000;
+  const settled = [at(false, true, 1_100), at(true, false, 1_500)];
+  const dropped = [at(true, true, 1_100), at(true, false, 1_500)];
+  const noted: string[] = [];
+  afterEach(() => void noted.splice(0));
+  const note = async (message: string) => noted.push(message);
+  const noLog = () => {
+    throw new Error("the log was read");
+  };
+  const failing = (run: Promise<unknown>) =>
+    run.then(
+      () => expect.unreachable(),
+      (error: unknown) => error as Error,
+    );
+
+  it("returns the connections in words, with the count noted, and doesn't read the log", async () => {
+    const read = { log: 0 };
+    const log = () => ((read.log += 1), "");
     expect(
       await reconnecting(
         async () => {},
-        () => dropped,
+        () => settled,
         TAPPED,
-        () => ((reads += 1), LOG),
-        noted,
+        log,
+        note,
       ),
-    ).toBe(dropped);
-    expect(notices).toHaveLength(2);
-    expect(reads).toBe(1);
+    ).toBe(describeConnections(settled, TAPPED));
+    expect(noted).toEqual(["Reconnect: 2 connections since the tap, none with hello closed"]);
+    expect(read.log).toBe(0);
   });
 
-  it("keeps a line with no log time, without a time", () => {
-    expect(connectionLines("[core] event gap: expected 1, received 2", TAPPED)).toEqual([
-      "[core] event gap: expected 1, received 2",
-    ]);
+  it("fails when it didn't settle, with what a failure says, and the count noted", async () => {
+    const error = await failing(
+      reconnecting(
+        async () => {},
+        () => dropped,
+        TAPPED,
+        () => "",
+        note,
+      ),
+    );
+    expect(error.message).toBe(
+      `Reconnect did not settle on one connection:\n${await reconnectFailure(dropped, TAPPED, () => "")}`,
+    );
+    expect(noted).toEqual(["Reconnect: 2 connections since the tap, 1 with hello closed"]);
+  });
+
+  it("fails as steps that failed did, with what a failure says below their own message, and the count noted", async () => {
+    const maestro = new Error('Steps "reconnect" failed:\nconnection-dot-connected is not visible');
+    const error = await failing(
+      reconnecting(
+        () => Promise.reject(maestro),
+        () => settled,
+        TAPPED,
+        noLog,
+        note,
+      ),
+    );
+    expect(error.cause).toBe(maestro);
+    expect(error.message).toBe(
+      `${maestro.message}\n${await reconnectFailure(settled, TAPPED, noLog)}`,
+    );
+    expect(noted).toEqual(["Reconnect: 2 connections since the tap, none with hello closed"]);
+  });
+
+  it("judges, counts and describes the connections as they were when the steps ended", async () => {
+    // One drops while the check is reporting: in the notice, or while the log is read.
+    const live = settled.map((each) => ({ ...each }));
+    const drop = () => Object.assign(live[1]!, { closed: true, closedAt: 9_000 });
+    const words = describeConnections(settled, TAPPED);
+    const annotate = async (message: string) => (drop(), note(message));
+    expect(
+      await reconnecting(
+        async () => {},
+        () => live,
+        TAPPED,
+        noLog,
+        annotate,
+      ),
+    ).toBe(words);
+    expect(noted).toEqual(["Reconnect: 2 connections since the tap, none with hello closed"]);
+
+    const storm = [at(true, false, 1_100), at(true, false, 1_500)];
+    const before = describeConnections(storm, TAPPED);
+    const error = await failing(
+      reconnecting(
+        async () => {},
+        () => storm,
+        TAPPED,
+        () => (Object.assign(storm[0]!, { closed: true, closedAt: 9_000 }), ""),
+        note,
+      ),
+    );
+    expect(error.message).toContain(before);
+    expect(noted.at(-1)).toBe("Reconnect: 2 connections since the tap, none with hello closed");
+  });
+
+  it("a notice that fails never replaces the check's failure, and fails a check that passed", async () => {
+    const unnoted = () => Promise.reject(new Error("no reporter"));
+    const error = await failing(
+      reconnecting(
+        async () => {},
+        () => dropped,
+        TAPPED,
+        () => "",
+        unnoted,
+      ),
+    );
+    expect(error.message).toContain("Reconnect did not settle on one connection:");
+    await expect(
+      reconnecting(
+        async () => {},
+        () => settled,
+        TAPPED,
+        noLog,
+        unnoted,
+      ),
+    ).rejects.toThrow("no reporter");
   });
 });
 

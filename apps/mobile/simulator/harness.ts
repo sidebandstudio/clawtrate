@@ -4,6 +4,7 @@
 // checks can cut and restore, a gateway that speaks another protocol, and a
 // protected address for the gateway.
 
+import { isUtf8 } from "node:buffer";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
   closeSync,
@@ -1175,22 +1176,25 @@ export async function until<T>(
 
 /**
  * Which side ended a connection through the proxy first: the app, the gateway, or the check's own
- * proxy (`cut`). `frame` is the WebSocket close frame that side sent before its end, or null when it
- * ended its socket with none. The frame's code is null when it named none. Its reason is kept only
- * when it is empty or one of `CLOSE_REASONS`, and is null otherwise, so no other words are kept.
+ * proxy (`cut`). A side ended it when it sent a close frame or the end of its stream. A socket that
+ * failed first says neither, so then it is unknown, and `failed` names the socket. `frame` is the
+ * WebSocket close frame that side sent before its end, or null when it ended its socket with none.
+ * The frame's code is null when it named none. Its reason is kept only when it is empty or one of
+ * `CLOSE_REASONS`, and is null otherwise, so no other words are kept.
  */
 export type ProxiedClose = {
-  by: "app" | "gateway" | "proxy";
+  by: "app" | "gateway" | "proxy" | "unknown";
   frame: { code: number | null; reason: string | null } | null;
+  failed?: "app" | "gateway";
 };
 
 /**
- * One connection through the proxy: its request line, whether it opened a WebSocket, whether the
- * gateway answered its `connect` with hello, whether it has closed, when it opened and closed, and
- * which side closed it, once the proxy has seen one end it.
+ * One connection through the proxy: whether it asked for a WebSocket, whether the gateway answered
+ * its `connect` with hello, whether it has closed, when it opened and closed, and which side closed
+ * it, once the proxy has seen one end it. What it asked for isn't kept: it could hold a ticket or a
+ * session key, and these are printed.
  */
 export type ProxiedConnection = {
-  line: string;
   upgrade: boolean;
   hello: boolean;
   closed: boolean;
@@ -1287,16 +1291,17 @@ function reasonWords(reason: string | null): string {
 }
 
 /** Which side closed a connection, and the code and reason of its close frame, in words. */
-function closedBy({ by, frame }: ProxiedClose): string {
+function closedBy({ by, frame, failed }: ProxiedClose): string {
   if (by === "proxy") return "by the check's proxy";
+  if (by === "unknown") return `after an error on the ${failed}'s socket, by which side unknown`;
   if (!frame) return `by the ${by}, with no close frame`;
   if (frame.code === null) return `by the ${by}, with no close code`;
   return `by the ${by}, close code ${frame.code} (${reasonWords(frame.reason)})`;
 }
 
 /**
- * One line per connection, with times in ms from `from`, and which side closed it when the proxy
- * saw that (`ProxiedClose`). One still open whose close the proxy has seen begun is closing.
+ * One line per connection, each a WebSocket, with times in ms from `from`, and which side closed it
+ * when the proxy saw that (`ProxiedClose`). One still open whose close the proxy has seen begun is closing.
  */
 export function describeConnections(since: readonly ProxiedConnection[], from: number): string {
   if (since.length === 0) return "no WebSocket opened";
@@ -1307,7 +1312,7 @@ export function describeConnections(since: readonly ProxiedConnection[], from: n
         ? `closed at +${each.closedAt! - from} ms${by}`
         : `open${by && `, closing${by}`}`;
       const hello = each.hello ? "hello" : "no hello";
-      return `${index + 1}. ${each.line}: ${hello}, opened at +${each.openedAt - from} ms, ${state}`;
+      return `${index + 1}. WebSocket: ${hello}, opened at +${each.openedAt - from} ms, ${state}`;
     })
     .join("\n");
 }
@@ -1319,113 +1324,197 @@ const WEBSOCKET_UPGRADE = /\r\nupgrade:[ \t]*websocket\r\n/i;
 /** The most of an HTTP head the close watcher reads before it stops looking for frames. */
 const HEAD_LIMIT = 16_384;
 
+/** What the gateway's answer to a WebSocket request settles for both sides' frames. */
+export type Upgrade = { accepted: boolean; deflate: boolean };
+
+/** Whether a side may send a frame that starts with these two bytes, given what came before it. */
+function frameAllowed(
+  first: number,
+  second: number,
+  side: "app" | "gateway",
+  { deflate }: Upgrade,
+  inMessage: boolean,
+): boolean {
+  const opcode = first & 0x0f;
+  const last = (first & 0x80) !== 0;
+  const compressed = (first & 0x40) !== 0;
+  // RSV2 and RSV3 have no meaning, and only the app's frames are masked.
+  if ((first & 0x30) !== 0 || (second & 0x80) !== (side === "app" ? 0x80 : 0)) return false;
+  // A control frame (close, ping, pong) is whole, uncompressed and at most 125 bytes.
+  if (opcode >= 0x8) return opcode <= 0xa && last && !compressed && (second & 0x7f) <= 125;
+  // A message starts with a text or binary frame, and goes on only with continuations.
+  if (opcode === 0x0) return inMessage && !compressed;
+  return opcode <= 0x2 && !inMessage && (!compressed || deflate);
+}
+
+/** A close frame's payload read as a close, or null when its receiver would reject it. */
+function closePayload(payload: Buffer): CloseFrame | null {
+  if (payload.length === 0) return { code: null, reason: "" };
+  if (payload.length === 1) return null;
+  const code = payload.readUInt16BE(0);
+  const reserved = code === 1004 || code === 1005 || code === 1006;
+  const sent = (code >= 1000 && code <= 1014 && !reserved) || (code >= 3000 && code <= 4999);
+  const reason = payload.subarray(2);
+  return sent && isUtf8(reason) ? { code, reason: reason.toString("utf8") } : null;
+}
+
 /**
- * The first close frame one side of a connection sends, fed that side's bytes in order. Frames
- * start after an HTTP head that opens a WebSocket: the app's upgrade request, or the gateway's 101
- * answer, and any other head has none. Each other frame's payload is skipped unread, so what is held
- * is at most a frame's header or a close frame, whose payload is at most 125 bytes (RFC 6455 §5.5);
- * a longer one is not a close frame and is skipped too. Null until a close frame is seen.
+ * The first close frame `side` sends on a connection, fed that side's bytes in order. Frames start
+ * after the head that opens a WebSocket: the gateway's 101 answer, which settles `upgrade`, or the
+ * app's request, once the gateway has accepted it. Any other head has none. The watcher stops for
+ * good at the first frame the other side would reject by its framing (`frameAllowed`, or a close
+ * payload it can't read): after that, no bytes are known to be a frame. It doesn't read
+ * the payload of any other frame, so it can't tell one whose content would be rejected. It only
+ * looks: it copies no more than a frame's header, or a close frame, whose payload is at most 125
+ * bytes (RFC 6455 §5.5). Null until a close frame is seen.
  */
-export function closeWatcher(): (chunk: Buffer) => CloseFrame | null {
+export function closeWatcher(
+  side: "app" | "gateway",
+  upgrade: Upgrade,
+): (chunk: Buffer) => CloseFrame | null {
   let head: string | null = "";
-  let held = Buffer.alloc(0);
+  let reading = true;
+  let inMessage = false;
   let skip = 0;
+  // The frame being read: its header, then a close frame's payload. `want` bytes are read next.
+  const kept = Buffer.alloc(14 + 125);
+  let have = 0;
+  let want = 2;
   let found: CloseFrame | null = null;
-  let framed = true;
+
+  /** Whether frames follow this head. The gateway's head says so for the app's side too. */
+  const opens = (text: string): boolean => {
+    if (!WEBSOCKET_UPGRADE.test(text)) return false;
+    if (side === "app") return text.startsWith("GET ");
+    if (!text.startsWith("HTTP/1.1 101 ")) return false;
+    upgrade.accepted = true;
+    upgrade.deflate = /\r\nsec-websocket-extensions:[^\r]*\bpermessage-deflate\b/i.test(text);
+    return true;
+  };
+  /** Go on with the `have` bytes kept, all `want` of them. Whether the frames are still valid. */
+  const step = (): boolean => {
+    const first = kept[0]!;
+    const second = kept[1]!;
+    if (have === 2 && !frameAllowed(first, second, side, upgrade, inMessage)) return false;
+    const short = second & 0x7f;
+    const size = short === 126 ? 4 : short === 127 ? 10 : 2;
+    const header = size + (second & 0x80 ? 4 : 0);
+    if (have < header) {
+      want = header;
+      return true;
+    }
+    const length =
+      size === 4 ? kept.readUInt16BE(2) : size === 10 ? Number(kept.readBigUInt64BE(2)) : short;
+    const opcode = first & 0x0f;
+    if (opcode === 0x8) {
+      if (have < header + length) {
+        want = header + length;
+        return true;
+      }
+      const payload = Buffer.from(kept.subarray(header, header + length));
+      for (let i = 0; header > size && i < length; i += 1)
+        payload[i] = payload[i]! ^ kept[size + (i % 4)]!;
+      found = closePayload(payload);
+      return false;
+    }
+    if (opcode <= 0x2) inMessage = (first & 0x80) === 0;
+    skip = length;
+    have = 0;
+    want = 2;
+    return true;
+  };
   return (chunk) => {
-    if (found || !framed) return found;
-    let bytes = chunk;
+    if (!reading) return found;
+    let at = 0;
     if (head !== null) {
-      head += chunk.toString("latin1");
+      const before = head.length;
+      head += chunk.toString("latin1", 0, Math.min(chunk.length, HEAD_LIMIT - before));
       const end = head.indexOf("\r\n\r\n");
       if (end < 0) {
-        framed = head.length < HEAD_LIMIT;
+        reading = head.length < HEAD_LIMIT;
         return null;
       }
-      framed =
-        /^(?:GET |HTTP\/1\.1 101 )/.test(head) && WEBSOCKET_UPGRADE.test(head.slice(0, end + 2));
-      bytes = Buffer.from(head.slice(end + 4), "latin1");
+      reading = opens(head.slice(0, end + 2));
+      at = end + 4 - before;
       head = null;
-      if (!framed) return null;
     }
-    bytes = Buffer.concat([held, bytes]);
-    for (;;) {
-      const skipped = Math.min(skip, bytes.length);
-      skip -= skipped;
-      bytes = bytes.subarray(skipped);
-      if (bytes.length < 2) break;
-      const opcode = bytes[0]! & 0x0f;
-      const mask = bytes[1]! & 0x80 ? 4 : 0;
-      const short = bytes[1]! & 0x7f;
-      const size = short === 126 ? 4 : short === 127 ? 10 : 2;
-      if (bytes.length < size + mask) break;
-      const length =
-        short === 126
-          ? bytes.readUInt16BE(2)
-          : short === 127
-            ? Number(bytes.readBigUInt64BE(2))
-            : short;
-      const start = size + mask;
-      if (opcode !== 0x8 || length > 125) {
-        bytes = bytes.subarray(start);
-        skip = length;
-        continue;
+    while (reading && at < chunk.length) {
+      // The app may send nothing more until the gateway has accepted.
+      if (!upgrade.accepted) {
+        reading = false;
+        break;
       }
-      if (bytes.length < start + length) break;
-      const payload = Buffer.from(bytes.subarray(start, start + length));
-      for (let i = 0; mask && i < payload.length; i += 1)
-        payload[i] = payload[i]! ^ bytes[size + (i % 4)]!;
-      found = {
-        code: payload.length >= 2 ? payload.readUInt16BE(0) : null,
-        reason: payload.subarray(2).toString("utf8"),
-      };
-      return found;
+      const past = Math.min(skip, chunk.length - at);
+      skip -= past;
+      at += past;
+      const taken = Math.min(want - have, chunk.length - at);
+      chunk.copy(kept, have, at, at + taken);
+      have += taken;
+      at += taken;
+      if (have === want) reading = step();
     }
-    held = Buffer.from(bytes);
-    return null;
+    return found;
   };
 }
 
 /**
- * The app's records about connecting that a failure's message may show whole: core's `[core]` lines
- * (`packages/core/src/client.ts`) with no words of the gateway's or the device's in them.
+ * The app's records about its connection that a failure's message may show, and the fixed words it
+ * shows for each: core's `[core]` lines (`packages/core/src/client.ts`). A number in one isn't shown.
  */
-const CONNECTION_RECORD = new RegExp(
-  `(?:^|\\s)\\[core\\] (${[
-    "connection attempt failed: WebSocket error",
-    "connection attempt failed: gateway connect challenge timeout after \\d{1,9}ms",
-    "Could not reconnect to the gateway; trying again\\.",
-    "event gap: expected \\d{1,15}, received \\d{1,15}",
-  ].join("|")})$`,
-);
+const CONNECTION_RECORDS: readonly (readonly [RegExp, string])[] = [
+  [/^connection attempt failed: WebSocket error$/, "connection attempt failed: WebSocket error"],
+  [
+    /^connection attempt failed: gateway connect challenge timeout after \d+ms$/,
+    "connection attempt failed: gateway connect challenge timeout",
+  ],
+  [
+    /^Could not reconnect to the gateway; trying again\.$/,
+    "Could not reconnect to the gateway; trying again.",
+  ],
+  [/^event gap: expected \d+, received \d+$/, "event gap"],
+];
 /**
- * A `[core]` line that ends with how a socket closed, as OpenClaw's client tells a connect or a
- * request it ended: `gateway closed (<code>): <reason>`. What comes before it is dropped.
+ * How a socket closed, as OpenClaw's client ends a connect or a request it failed: `gateway closed
+ * (<code>): <reason>`. The words before it and the code aren't shown.
  */
-const CLOSED_RECORD = /(?:^|\s)\[core\] (?:.*: )?gateway closed \((\d{1,5})\): ?(.{0,123})$/;
-/** The device's log time at the start of a compact line, in this Mac's local time. */
-const LOG_TIME = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)\.(\d{3}) /;
+const CLOSED_RECORD = /^(?:.*: )?gateway closed \(\d+\): ?(.{0,123})$/;
+/** A record's time in `log show`'s JSON, in the device's zone, which it names. */
+const LOG_TIME = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d\.\d{3})\d*([+-]\d\d)(\d\d)$/;
 /** The most of the app's lines about its connection a failure's message holds: the last ones. */
 const CONNECTION_LINES_SHOWN = 20;
 
+/** One record of the app's log (`appLogRecords`): when, and its whole message. Null for any other line. */
+function logRecord(line: string): { at: number; message: string } | null {
+  let record: { timestamp?: unknown; eventMessage?: unknown } | null;
+  try {
+    record = JSON.parse(line) as typeof record;
+  } catch {
+    return null;
+  }
+  const t = LOG_TIME.exec(String(record?.timestamp));
+  const message = record?.eventMessage;
+  if (!t || typeof message !== "string") return null;
+  return { at: Date.parse(`${t[1]}T${t[2]}${t[3]}:${t[4]}`), message };
+}
+
 /**
- * The app's lines about its connection, from its log: each line that ends with one of core's
- * records about connecting (`CONNECTION_RECORD`), or with how a socket closed (`CLOSED_RECORD`, its
- * reason shown only when it is one of `CLOSE_REASONS`), and only that record. A line that starts
- * with the device's log time says when, in ms from `from`, and is dropped when that is before it:
- * the log is read from a whole second, so it can start before the tap. Any other line is dropped,
- * whatever else it says, so no path, token, address or session key can be in what is kept.
+ * The app's lines about its connection, from its log's records (`appLogRecords`): each whose whole
+ * message is one of core's records about connecting (`CONNECTION_RECORDS`), or says how a socket
+ * closed (`CLOSED_RECORD`, its reason shown only when it is one of `CLOSE_REASONS`), in fixed words,
+ * with when, in ms from `from`. One from before `from` is dropped: the log is read from a whole
+ * second, so it can start before the tap. So is every other record, whatever else it says, so no
+ * path, token, address, session key or number from a message can be in what is kept.
  */
 export function connectionLines(log: string, from: number): string[] {
-  return log.split(/\r?\n/).flatMap((line) => {
-    const known = CONNECTION_RECORD.exec(line)?.[1];
-    const closed = known ? null : CLOSED_RECORD.exec(line);
-    if (!known && !closed) return [];
-    const record = known ?? `gateway closed (${closed![1]}): ${reasonWords(closed![2]!.trim())}`;
-    const t = LOG_TIME.exec(line)?.slice(1).map(Number);
-    if (!t) return [`[core] ${record}`];
-    const after = new Date(t[0]!, t[1]! - 1, t[2], t[3], t[4], t[5], t[6]).getTime() - from;
-    return after < 0 ? [] : [`+${after} ms [core] ${record}`];
+  return log.split("\n").flatMap((line) => {
+    const record = logRecord(line);
+    const said = record && /^\[core\] (.*)$/.exec(record.message)?.[1];
+    if (!said || record.at < from) return [];
+    const closed = CLOSED_RECORD.exec(said);
+    const words = closed
+      ? `gateway closed: ${reasonWords(closed[1]!.trim())}`
+      : CONNECTION_RECORDS.find(([known]) => known.test(said))?.[1];
+    return words ? [`+${record.at - from} ms [core] ${words}`] : [];
   });
 }
 
@@ -1477,10 +1566,13 @@ export function reconnectNotice(since: readonly ProxiedConnection[]): ReportLine
 }
 
 /**
- * Run `flows`, the Settings check's steps from Reconnect's tap at `from` until it has settled, and
- * return the connections since, as `read` gives them. Pass or fail, their count is noted
- * (`reconnectNotice`). When `flows` fails, so does this, with the flow's message, then what
- * `reconnectFailure` says of the connections and the app's `log`; the flow's error is the cause.
+ * Run `flows`, the Settings check's steps from Reconnect's tap at `from` until it has settled, then
+ * judge the connections since, as `read` gives them, by `reconnectedOnce`, and return them in words.
+ * The records are copied once, before anything is reported, so the rule, the notice and the words
+ * are all of the same moment. Pass or fail, the count is noted (`reconnectNotice`). When `flows`
+ * fails, so does this, with the flow's message, or when the rule does, and then with what
+ * `reconnectFailure` says of the connections and the app's `log`; the flow's error is the cause. A
+ * notice that fails never replaces that failure.
  */
 export async function reconnecting(
   flows: () => Promise<unknown>,
@@ -1489,16 +1581,30 @@ export async function reconnecting(
   log: () => string | Promise<string>,
   annotate: (message: string, type: ReportLine["type"]) => Promise<unknown>,
   ms?: number,
-): Promise<readonly ProxiedConnection[]> {
-  let failure: { error: unknown } | undefined;
-  await flows().catch((error: unknown) => (failure = { error }));
-  const since = read();
+): Promise<string> {
+  let flow: { error: unknown } | undefined;
+  await flows().catch((error: unknown) => (flow = { error }));
+  const since = read().map((each) => ({ ...each }));
+  const error = flow?.error;
+  const what = flow
+    ? error instanceof Error
+      ? error.message
+      : String(error)
+    : reconnectedOnce(since)
+      ? null
+      : "Reconnect did not settle on one connection:";
+  const failure =
+    what === null
+      ? null
+      : new Error(`${what}\n${await reconnectFailure(since, from, log, ms)}`, { cause: error });
   const count = reconnectNotice(since);
-  await annotate(count.message, count.type);
-  if (!failure) return since;
-  const { error } = failure;
-  const message = error instanceof Error ? error.message : String(error);
-  throw new Error(`${message}\n${await reconnectFailure(since, from, log, ms)}`, { cause: error });
+  try {
+    await annotate(count.message, count.type);
+  } catch (unnoted) {
+    if (!failure) throw unnoted;
+  }
+  if (failure) throw failure;
+  return describeConnections(since, from);
 }
 
 /** A loopback TCP proxy to the gateway, which a check cuts (every socket closed, nothing listening) and restores. */
@@ -1526,7 +1632,6 @@ export class Proxy {
     const server = createServer((client) => {
       this.connections += 1;
       const record: ProxiedConnection = {
-        line: "",
         upgrade: false,
         hello: false,
         closed: false,
@@ -1540,9 +1645,7 @@ export class Proxy {
         const end = head.indexOf("\r\n\r\n");
         if (end < 0 && head.length < 16_384) return;
         client.off("data", classify);
-        const header = end < 0 ? head : head.slice(0, end + 2);
-        record.line = header.split("\r\n", 1)[0]!;
-        record.upgrade = WEBSOCKET_UPGRADE.test(header);
+        record.upgrade = WEBSOCKET_UPGRADE.test(end < 0 ? head : head.slice(0, end + 2));
         this.requests.push(record);
       };
       client.on("data", classify);
@@ -1552,7 +1655,8 @@ export class Proxy {
         record.closedAt = Date.now();
         this.live.delete(record);
       });
-      // Which side closed it: the first to send a close frame, end its socket or fail.
+      // Which side closed it: the first to send a close frame or end its socket. A socket that
+      // fails before either says neither.
       const ended = (by: "app" | "gateway", frame: CloseFrame | null = null) => {
         record.close ??= {
           by,
@@ -1568,11 +1672,12 @@ export class Proxy {
       };
       upstream.on("data", hello);
       upstream.connect(this.target, "127.0.0.1");
+      const upgrade: Upgrade = { accepted: false, deflate: false };
       for (const [socket, by] of [
         [client, "app"],
         [upstream, "gateway"],
       ] as const) {
-        const frames = closeWatcher();
+        const frames = closeWatcher(by, upgrade);
         const onFrame = (chunk: Buffer) => {
           const frame = frames(chunk);
           if (!frame) return;
@@ -1584,7 +1689,7 @@ export class Proxy {
         this.sockets.add(socket);
         socket.on("close", () => this.sockets.delete(socket));
         socket.on("error", () => {
-          ended(by);
+          record.close ??= { by: "unknown", frame: null, failed: by };
           client.destroy();
           upstream.destroy();
         });
@@ -2205,7 +2310,8 @@ export function sharedFolders(): string[] {
  * unified log. The start is fixed once, as a date `log show` takes, so a read
  * that is asked again still begins where the first one did. With `timeoutMs`,
  * the read has that long in all: each attempt is given what is left of it and
- * stopped once it runs past that, and no attempt starts once it is spent.
+ * stopped once it runs past that, and no attempt starts once it is spent. `style`
+ * is the form `log show` gives it in.
  */
 export function appLog(
   sinceSeconds: number,
@@ -2213,6 +2319,7 @@ export function appLog(
   run: (args: string[], timeoutMs?: number) => SimctlResult = xcrunSimctl,
   pause?: (ms: number) => void,
   now: () => number = Date.now,
+  style: "compact" | "ndjson" = "compact",
 ): string {
   // UTC to the whole second, rounded down so the window holds all it was asked for.
   const from = new Date(now() - sinceSeconds * 1000).toISOString();
@@ -2227,7 +2334,7 @@ export function appLog(
       "--start",
       start,
       "--style",
-      "compact",
+      style,
       "--predicate",
       'process == "Clawtrate"',
     ],
@@ -2240,6 +2347,10 @@ export function appLog(
     pause,
   );
 }
+
+/** `appLog` as a JSON record a line, each with its time, zone and whole message (`connectionLines`). */
+export const appLogRecords = (sinceSeconds: number, timeoutMs: number) =>
+  appLog(sinceSeconds, timeoutMs, undefined, undefined, undefined, "ndjson");
 
 /** One of the device's built-in displays, as CoreDevice reports it, in points. */
 export type Display = {
