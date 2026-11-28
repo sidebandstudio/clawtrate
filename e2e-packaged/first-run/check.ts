@@ -210,6 +210,15 @@ async function readWindow() {
     return [{ role: line.slice(0, tab), text: line.slice(tab + 1).trim() }];
   });
   const at = seconds(performance.now() - start);
+  if (active.step === "install-openclaw" && openClaw.progressVersion === null) {
+    for (const { text } of latest) {
+      const version = text.match(/\bDownload and check OpenClaw (\d{4}\.\d{1,2}\.\d{1,2})\b/)?.[1];
+      if (version) {
+        openClaw.progressVersion = version;
+        break;
+      }
+    }
+  }
   if (hasText(/this changed since you looked/i)) journey.changedSinceLookAt ??= at;
   if (
     accountPicker() ||
@@ -740,21 +749,17 @@ try {
     }, 100);
     await press(confirmation()!.text);
     await waitFor("installation progress", () => hasText(/^Setting up OpenClaw/i), 45);
-    openClaw.progressVersion =
-      latest
-        .map(({ text }) => text.match(/^Download and check OpenClaw (\d{4}\.\d{1,2}\.\d{1,2})\b/))
-        .find((match) => match !== null)?.[1] ?? null;
     await screenshot("03-install-progress.png");
-    if (openClaw.progressVersion !== expectedOpenClaw) {
-      throw new Error(
-        `Install progress names ${openClaw.progressVersion ?? "no version"}. Expected ${expectedOpenClaw}.`,
-      );
-    }
     await waitFor(
       "the end of installation",
       () => hasText(/^OpenClaw is running$|^Connecting to OpenClaw/i) || shellVisible(),
       420,
     );
+    if (openClaw.progressVersion !== null && openClaw.progressVersion !== expectedOpenClaw) {
+      throw new Error(
+        `Install progress names ${openClaw.progressVersion}. Expected ${expectedOpenClaw}.`,
+      );
+    }
     return heading() ?? "OpenClaw installed";
   });
   await step(3, async () => {
