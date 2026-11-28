@@ -99,6 +99,31 @@ describe("the line saying which OpenClaw a job ran on", () => {
       await new Promise((resolve) => socket.once("close", resolve));
   });
 
+  it("says the version couldn't be read in time, as a warning, when a read never settles, and ends what it started", async () => {
+    const started: AbortSignal[] = [];
+    const never = (signal: AbortSignal) => {
+      started.push(signal);
+      return new Promise<string | null>(() => {});
+    };
+    const from = Date.now();
+    expect(await ranOn({ hello: never, cli: never }, 50)).toEqual({
+      message: "The OpenClaw version couldn't be read within 0 s",
+      type: "warning",
+    });
+    expect(Date.now() - from).toBeLessThan(5_000);
+    expect(started).toHaveLength(2);
+    expect(started.every((signal) => signal.aborted)).toBe(true);
+  });
+
+  it("keeps the hello's version when only openclaw --version never ends", async () => {
+    const never = () => new Promise<string | null>(() => {});
+    expect(await ranOn({ hello: version("2026.11.10"), cli: never }, 50)).toEqual({
+      message:
+        "These checks ran on OpenClaw 2026.11.10, as the gateway's hello says; the rest wasn't read within 0 s",
+      type: "warning",
+    });
+  });
+
   it("says so when openclaw --version names another version, or none", async () => {
     expect(await ranOn({ hello: version("2026.11.10"), cli: version("2026.10.6") })).toEqual({
       message:

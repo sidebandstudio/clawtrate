@@ -5,17 +5,23 @@
 // ever printed: a read that fails, or answers anything but a version, is said to be unread, and
 // fails no check.
 
-import { cliVersion, openInstance } from "../../../tools/dev-gateway/src/cli.ts";
+import { openInstance } from "../../../tools/dev-gateway/src/cli.ts";
 import type { OperatorSession } from "../../../tools/dev-gateway/src/operator.ts";
-import { env, openclaw, operator, type ReportLine } from "./harness.ts";
+import { env, operator, type ReportLine } from "./harness.ts";
 
-/** The two reads, each the version as reported, or null. Either may throw. */
+/**
+ * The two reads, each the version as reported, or null. Either may throw. `signal` aborts when the
+ * whole read is out of time, so a command still running is ended.
+ */
 export type VersionReads = {
   /** The gateway's own report: `server.version` in its hello. */
-  hello: () => Promise<string | null>;
+  hello: (signal: AbortSignal) => Promise<string | null>;
   /** The command line's: `openclaw --version`. */
-  cli: () => Promise<string | null>;
+  cli: (signal: AbortSignal) => Promise<string | null>;
 };
+
+/** How long both reads may take together, the unpairing included. */
+const READ_LIMIT_MS = 2 * 60_000;
 
 /** An OpenClaw version as npm publishes one, such as 2026.11.10, with a prerelease or without. */
 const VERSION = /^\d{4}\.\d{1,2}\.\d{1,3}(?:-[0-9A-Za-z.]{1,40})?$/;
@@ -30,9 +36,35 @@ async function read(how: () => Promise<string | null>): Promise<string | null> {
   }
 }
 
-/** The report's line on which OpenClaw the checks ran on. It never throws. */
-export async function ranOn(reads: VersionReads): Promise<ReportLine> {
-  const [hello, cli] = await Promise.all([read(reads.hello), read(reads.cli)]);
+/** The report's line on which OpenClaw the checks ran on. It never throws and ends in time. */
+export async function ranOn(reads: VersionReads, limitMs = READ_LIMIT_MS): Promise<ReportLine> {
+  const outOfTime = new AbortController();
+  let hello: string | null = null;
+  let cli: string | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<true>((resolve) => {
+    timer = setTimeout(() => resolve(true), limitMs);
+  });
+  const both = Promise.all([
+    read(() => reads.hello(outOfTime.signal)).then((value) => {
+      hello = value;
+    }),
+    read(() => reads.cli(outOfTime.signal)).then((value) => {
+      cli = value;
+    }),
+  ]).then(() => false as const);
+  const ranOut = await Promise.race([both, late]);
+  clearTimeout(timer);
+  if (ranOut) {
+    outOfTime.abort();
+    const limit = `${Math.round(limitMs / 1000)} s`;
+    return {
+      message: hello
+        ? `These checks ran on OpenClaw ${hello}, as the gateway's hello says; the rest wasn't read within ${limit}`
+        : `The OpenClaw version couldn't be read within ${limit}`,
+      type: "warning",
+    };
+  }
   if (hello === null)
     return {
       message: cli
@@ -76,14 +108,22 @@ export async function helloVersion(
   }
 }
 
+/** Run an OpenClaw command on the checks' own instance, ended when `signal` aborts. */
+async function run(args: string[], signal: AbortSignal): Promise<string> {
+  const result = await openInstance(env.instance).runner.run(args, { signal });
+  if (result.status !== 0) throw new Error(`openclaw ${args.join(" ")} failed`);
+  return result.stdout;
+}
+
 /** The reads against the checks' own instance, read-only. */
 export function instanceReads(): VersionReads {
   return {
-    hello: () =>
+    hello: (signal) =>
       helloVersion(
         () => operator("Clawtrate version check", ["operator.read"]),
-        (deviceId) => openclaw(["devices", "remove", deviceId]),
+        (deviceId) => run(["devices", "remove", deviceId], signal),
       ),
-    cli: () => cliVersion(openInstance(env.instance)),
+    cli: async (signal) =>
+      /\b(\d{4}\.\d{1,2}\.\d{1,3})\b/.exec(await run(["--version"], signal))?.[1] ?? null,
   };
 }
