@@ -1361,7 +1361,8 @@ function closePayload(payload: Buffer): CloseFrame | null {
 /**
  * The first close frame `side` sends on a connection, fed that side's bytes in order. Frames start
  * after the head that opens a WebSocket: the gateway's 101 answer, which settles `upgrade`, or the
- * app's request, once the gateway has accepted it. Any other head has none. The watcher stops for
+ * app's request, once the gateway has accepted it. Any other head has none. The answer's
+ * `Sec-WebSocket-Accept` isn't checked: the checks' gateway is OpenClaw's own, which computes it. The watcher stops for
  * good at the first frame the other side would reject by its framing (`frameAllowed`, or a close
  * payload it can't read): after that, no bytes are known to be a frame. It doesn't read
  * the payload of any other frame, so it can't tell one whose content would be rejected. It only
@@ -1405,7 +1406,7 @@ export function closeWatcher(
     }
     const length =
       size === 4 ? kept.readUInt16BE(2) : size === 10 ? Number(kept.readBigUInt64BE(2)) : short;
-    // Longer than any receiver takes. Its payload would never end, so no test can tell this apart.
+    // Longer than any receiver takes.
     if (length > Number.MAX_SAFE_INTEGER) return false;
     const opcode = first & 0x0f;
     if (opcode === 0x8) {

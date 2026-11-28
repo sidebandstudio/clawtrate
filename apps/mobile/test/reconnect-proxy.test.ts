@@ -397,6 +397,21 @@ describe("closeWatcher", () => {
     expect(unmasked(closeFrame(1000, "", MASK))).toBeNull();
   });
 
+  it("looks at nothing after a frame longer than any receiver takes", () => {
+    for (const length of ["8000000000000000", "0020000000000000"]) {
+      const watch = accepted("gateway");
+      const header = Buffer.concat([Buffer.from([0x82, 127]), Buffer.from(length, "hex")]);
+      expect(watch(header)).toBeNull();
+      const copy = vi.spyOn(Buffer.prototype, "copy");
+      try {
+        expect(watch(RESTART)).toBeNull();
+        expect(copy, `a length of 0x${length}`).not.toHaveBeenCalled();
+      } finally {
+        copy.mockRestore();
+      }
+    }
+  });
+
   it("copies no more than a frame's header, and the payload of a close", () => {
     const watch = accepted("app");
     const copied: number[] = [];
