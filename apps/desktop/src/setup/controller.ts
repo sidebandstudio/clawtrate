@@ -480,9 +480,13 @@ export class SetupController implements SetupHost {
       else if (signs !== "nothing") look = { ...look, outcome: "cant-tell", reason: "shape" };
       else if (leftover) look = { ...look, leftover: true };
     }
-    // A program an install started may still be running: setting up isn't offered, since it
-    // would move that attempt's files. A step's own card stays; Try again looks once more.
-    if (look.outcome === "not-found" && this.installer?.().running?.()) {
+    // A program an install started may still be running: setting up isn't offered, nor
+    // Continue or Remove for a profile the look found stopped, since each would move or use
+    // that attempt's files. A step's own card stays; Try again looks once more. A gateway that
+    // answers, Clawtrate's own included, is offered as usual: Connect reads its settings and
+    // pairs, and moves nothing of the attempt's.
+    const held = this.installer?.().running?.() === true;
+    if (held && look.outcome !== "running") {
       if (attempt !== this.attempt) return;
       this.publish({
         ...initialSetupState,
@@ -492,8 +496,10 @@ export class SetupController implements SetupHost {
       });
       return;
     }
-    this.stillRunning = null;
-    const recovery = await this.installRecovery();
+    // While it is held, an answering gateway is offered as usual, with no recovery: Connect
+    // pairs with that gateway and touches nothing of the held attempt's.
+    if (!held) this.stillRunning = null;
+    const recovery = held ? null : await this.installRecovery();
     if (attempt !== this.attempt) return;
     if (
       recovery &&
@@ -889,7 +895,10 @@ export class SetupController implements SetupHost {
     if (attempt !== this.attempt) return false;
     if (!outcome.ok) {
       this.log(`setting OpenClaw up failed: ${outcome.failure.kind}`);
-      const recovery = outcome.failure.retry ? null : await this.installRecovery(make);
+      // A program that may still run: the card offers no recovery, which would move or use the
+      // attempt's files. The look works it out again once the running check clears.
+      const running = outcome.failure.cleanup === "running" || outcome.failure.kind === "running";
+      const recovery = outcome.failure.retry || running ? null : await this.installRecovery(make);
       if (attempt !== this.attempt) return false;
       this.publish({
         ...this.state,
