@@ -39,6 +39,16 @@ const broken = (code: string, status: number | null, stdout = "", stderr = ""): 
   stderr,
   error: Object.assign(new Error(`spawnSync xcrun ${code}`), { code }),
 });
+/** A real program that writes `stderr` and then is ended by SIGKILL, run as simctl is. */
+const killed = (stderr: string) =>
+  runWithin(
+    process.execPath,
+    [
+      "-e",
+      `require("node:fs").writeSync(2, ${JSON.stringify(stderr)}); process.kill(process.pid, "SIGKILL")`,
+    ],
+    10_000,
+  );
 
 /**
  * A stand-in for `xcrun simctl` that gives these results in turn, with each run, limit and pause it
@@ -152,6 +162,34 @@ describe("a run that ended with an error of its own", () => {
     expect(() => quit(standIn(failure(nothing)).run)).not.toThrow();
     expect(() => quit(standIn(broken("ENOBUFS", 1, "", nothing)).run)).toThrow(
       new Error(`simctl terminate booted com.example.app: the run failed with ENOBUFS\n${nothing}`),
+    );
+  });
+});
+
+describe("a run a signal ended", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("comes back from Node with the signal, no exit status and no error of its own", () => {
+    const result = killed(TIMED_OUT);
+    expect(result).toMatchObject({ status: null, signal: "SIGKILL", stderr: TIMED_OUT });
+    expect(result.error).toBeUndefined();
+  });
+
+  it("fails a read at once, naming the signal, even with CoreSimulator's timeout on stderr", () => {
+    const simctl = standIn(killed(TIMED_OUT), answer("https://example.com/report"));
+    expect(() => simctlRead(["pbpaste", "booted"], simctl.run, simctl.pause)).toThrow(
+      new Error(`simctl pbpaste booted: ended by SIGKILL\n${TIMED_OUT}`),
+    );
+    expect(simctl.runs).toHaveLength(1);
+    expect(simctl.pauses).toEqual([]);
+  });
+
+  it("is never taken by quit for an app with nothing to close", () => {
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    vi.stubEnv("CLAWTRATE_IOS_BUNDLE", "com.example.app");
+    const nothing = "found nothing to terminate\n";
+    expect(() => quit(standIn(killed(nothing)).run)).toThrow(
+      new Error(`simctl terminate booted com.example.app: ended by SIGKILL\n${nothing}`),
     );
   });
 });

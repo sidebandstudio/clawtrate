@@ -456,8 +456,15 @@ export function near(a: number[], b: number[], tolerance = 6): boolean {
  * How one `xcrun simctl` run ended. `error` is set when it did not run to its
  * end: `ETIMEDOUT` when its time limit stopped it, `ENOBUFS` when it printed
  * more than is kept. Its exit status may still be 0, its output cut short.
+ * `signal` is set when a signal ended it, with no status and often no error.
  */
-export type SimctlResult = { status: number | null; stdout: string; stderr: string; error?: Error };
+export type SimctlResult = {
+  status: number | null;
+  signal?: NodeJS.Signals | null;
+  stdout: string;
+  stderr: string;
+  error?: Error;
+};
 
 /** Runs `xcrun simctl` with these arguments, stopped once it has taken `limitMs`. */
 export type SimctlRunner = (args: string[], limitMs: number) => SimctlResult;
@@ -516,6 +523,14 @@ function stoppedAtLimit(result: SimctlResult): boolean {
   return (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
 }
 
+/**
+ * Whether the run came to an exit of its own: an exit status, with no signal and no error of the
+ * run's own. Only then does what simctl said about the outcome count.
+ */
+function exited(result: SimctlResult): boolean {
+  return !result.error && result.signal == null && typeof result.status === "number";
+}
+
 /** A run's output, or an error that names the command and holds what simctl said. */
 function simctlOutput(args: string[], result: SimctlResult, limitMs: number): string {
   if (stoppedAtLimit(result))
@@ -528,6 +543,9 @@ function simctlOutput(args: string[], result: SimctlResult, limitMs: number): st
     const code = (result.error as NodeJS.ErrnoException).code ?? result.error.message;
     throw new Error(`simctl ${args.join(" ")}: the run failed with ${code}\n${result.stderr}`);
   }
+  // A run a signal ended said what it had up to then, which is no answer.
+  if (result.signal)
+    throw new Error(`simctl ${args.join(" ")}: ended by ${result.signal}\n${result.stderr}`);
   if (result.status !== 0) throw new Error(`simctl ${args.join(" ")}: ${result.stderr}`);
   return result.stdout;
 }
@@ -572,9 +590,9 @@ function simctlTimedOut(stderr: string): boolean {
  * and then it fails with the last error. A read our own limit stopped is the
  * same thing without CoreSimulator's word for it, and is asked again too. Any
  * other error fails at once, including one of the run's own such as ENOBUFS,
- * and CoreSimulator's timeout counts only from a run with none. Never use it
- * for a command that changes the device: one that timed out may still have
- * taken effect.
+ * and CoreSimulator's timeout counts only from a run that came to an exit of
+ * its own, not one a signal ended. Never use it for a command that changes the
+ * device: one that timed out may still have taken effect.
  *
  * With `total`, the read has `total.ms` in all from its start: each attempt is
  * given the smaller of its own limit and what is left, no attempt starts once
@@ -597,7 +615,7 @@ export function simctlRead(
     const result = run(args, within);
     const timedOut =
       stoppedAtLimit(result) ||
-      (!result.error && result.status !== 0 && simctlTimedOut(result.stderr));
+      (exited(result) && result.status !== 0 && simctlTimedOut(result.stderr));
     if (!timedOut || attempt === SIMCTL_READ_ATTEMPTS) return simctlOutput(args, result, within);
     if (end - clock() <= SIMCTL_READ_PAUSE) throw ranOut();
     pause(SIMCTL_READ_PAUSE);
@@ -809,8 +827,8 @@ export function quit(run: SimctlRunner = xcrunSimctl) {
   const args = ["terminate", env.device, env.bundle];
   const limit = simctlLimit(args);
   const result = run(args, limit);
-  // An app that is not running has nothing to close, said by a run that ended by itself.
-  if (!result.error && /found nothing to terminate/.test(result.stderr)) return;
+  // An app that is not running has nothing to close, said by a run that came to its own exit.
+  if (exited(result) && /found nothing to terminate/.test(result.stderr)) return;
   simctlOutput(args, result, limit);
 }
 
