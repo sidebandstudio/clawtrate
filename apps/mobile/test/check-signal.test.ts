@@ -177,7 +177,9 @@ describe("the Simulator check stopped early", () => {
     );
     const printed = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      expect(await main()).not.toBe(0);
+      // The signal decides the run's own code, and a cleanup that failed makes the process's 1.
+      expect(await main()).toBe(130);
+      expect(process.exitCode).toBe(1);
       expect(printed).toHaveBeenCalledWith(
         `Could not shut down ${io.name}: spawnSync xcrun ETIMEDOUT`,
       );
