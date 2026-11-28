@@ -265,7 +265,7 @@ A bounded, read-only reader. It never repairs a file or a permission, and runs n
     - at most 32 levels of nesting;
     - at most 20,000 tokens;
     - the keys of every object recorded, for the rejections below.
-  - The parse runs in a worker with `resourceLimits` and a deadline.
+  - The parse runs in a worker with `resourceLimits` and a deadline. A worker that gives no answer within it says nothing about the file, so it is started again, a bounded number of times, each with a longer deadline (`docs/decisions.md`, "A settings read that gives no answer is read again"); only then is the read unfinished.
   - It rejects:
     - duplicate keys;
     - the names `__proto__`, `constructor` and `prototype`;
