@@ -290,6 +290,14 @@ describe("local pairing at the gateway's default", () => {
     }
   });
 
+  it("--first-bot is refused by setup, list and prune before they run", async () => {
+    for (const command of ["setup", "list", "prune"]) {
+      await expect(main([command, "--first-bot"], {})).rejects.toThrow(
+        `--first-bot is a start option; ${command} does not take it`,
+      );
+    }
+  });
+
   it("is read back from the record of start options", () => {
     const runDir = temp();
     for (const [text, ok] of [

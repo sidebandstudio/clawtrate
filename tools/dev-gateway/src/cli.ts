@@ -3436,6 +3436,21 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
   // The selector is validated before any command runs or any path is built.
   const selected = selectInstance(values.instance, env);
   const [command, ...rest] = positionals;
+  // Start options are refused before any command runs, setup, list and prune included.
+  if (command && command !== "start" && command !== "up") {
+    for (const option of [
+      "default-local-pairing",
+      "first-bot",
+      "with-images",
+      "with-message-tool",
+      "with-http-api",
+      "with-skill-review",
+      "renew-timeout-ms",
+    ] as const) {
+      if (values[option] !== undefined && values[option] !== false)
+        throw new Error(`--${option} is a start option; ${command} does not take it`);
+    }
+  }
   if (command === "setup") {
     if (selected !== null)
       throw new Error("setup is for this checkout; it does not take --instance");
@@ -3472,22 +3487,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
     process.exitCode = command ? 1 : 0;
     return;
   }
-  for (const option of [
-    "default-local-pairing",
-    "first-bot",
-    "with-images",
-    "with-message-tool",
-    "with-http-api",
-    "with-skill-review",
-  ] as const) {
-    if (values[option] && command !== "start" && command !== "up") {
-      throw new Error(`--${option} is a start option; ${command} does not take it`);
-    }
-  }
   const renew = values["renew-timeout-ms"];
-  if (renew !== undefined && command !== "start" && command !== "up") {
-    throw new Error(`--renew-timeout-ms is a start option; ${command} does not take it`);
-  }
   const inst = openInstance(selected);
   const runId = values["run-id"];
   switch (command) {
