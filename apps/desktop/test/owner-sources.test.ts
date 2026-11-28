@@ -21,6 +21,15 @@ const ALLOWED: Record<string, string> = {
   // Static: built once from constants, never grown.
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
   "packages/core/src/bot-names.ts:PLACEHOLDERS": "static, the template's two name placeholders",
+  "packages/core/src/bot-names.ts:QUIET_TOOLS":
+    "static, the tools whose result is no outside content",
+  "packages/core/src/bot-names.ts:FILE_TOOLS": "static, the file tools a source is named for",
+  "packages/core/src/bot-names.ts:CONVERSATION_TOOLS":
+    "static, the tools that return another conversation's history or results",
+  "packages/core/src/bot-names.ts:NAME_WRITES": "static, the tools that write the name line",
+  "packages/core/src/bot-names.ts:SOURCES": "static, the five sources a record entry may name",
+  "packages/core/src/bot-names.ts:WHOSE":
+    "static, the three classifications a record entry may hold",
   "packages/core/src/send-marker.ts:ABORT_WORDS": "static, the gateway's 43 stop words",
   "packages/core/src/send-marker.ts:MARKER_SENTENCES": "static, the marker's two sentences",
   "packages/core/src/task-names.ts:NAMING_MODELS":
@@ -103,6 +112,8 @@ const ALLOWED: Record<string, string> = {
     "the words for those steps, one each, gone when it returns",
   "packages/core/src/accounts-engine.ts:readAll>sent":
     "one accounts read's number per listed bot, as its request was sent, at most `MAX_BOTS`, gone when it returns",
+  "packages/core/src/accounts-engine.ts:writeModel>paths":
+    "one model write's replaced paths, one, gone when it returns",
   "packages/core/src/scopes.ts:IMPLIED_BY_WRITE": "static, the scopes write implies",
   "packages/core/src/state-bounds.ts:SESSION_ROW_FIELDS": "static, the twenty-one fields read",
   "packages/core/src/state-bounds.ts:SESSION_ROW_IDS": "static, five field names",
@@ -150,6 +161,8 @@ const ALLOWED: Record<string, string> = {
     "static, an empty list copied on write",
   "packages/core/src/accounts.ts:initialAccountsState.bindings":
     "static, an empty list copied on write",
+  "packages/core/src/accounts.ts:initialAccountsState.modelsRefused":
+    "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.budgets": "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.counts": "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.limits.providers":
@@ -196,6 +209,8 @@ const ALLOWED: Record<string, string> = {
     "one history read; the run ids that read established, at most 40 messages' runs, dropped when it returns",
   "packages/core/src/client.ts:readRecipientRuns>activeBefore":
     "one history read; the run ids active before it was asked, at most the named ids', dropped when it returns",
+  "packages/core/src/client.ts:resumeUpgrade>granted":
+    "one hello; the gateways named by the access waiters it grants, at most `MAX_ACCESS_WAITERS`, dropped once its identity answers",
   "packages/core/src/client.ts:botDeleteContext>listedUnder":
     "one delete; the bot each listed task is under as the delete is sent, at most `MAX_LISTED_TASKS`, dropped with the context",
   "packages/core/src/client.ts:readRecipientRuns>inferred":
@@ -324,22 +339,10 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/avatar.ts:LANTERN_HEADPHONES.box.left": "static, one headphone cup's centre",
   "packages/core/src/avatar.ts:LANTERN_HEADPHONES.box.right": "static, one headphone cup's centre",
   "packages/core/src/avatar.ts:wornAt>placed": "per call, at most three shapes for one pose",
-  "packages/core/src/guides.ts:applyGuidesChange>errors":
-    "one call; one sentence per instructions file it changed, returned to the caller",
-  "packages/core/src/guides.ts:applyGuidesChange>onList":
-    "one call; the bot ids of the one agents.list it read, dropped when it returns",
-  "packages/core/src/guides.ts:applyGuidesChange>kept":
-    "one call; the bot ids of the one agents.list it read and the record's, returned in the record",
-  "packages/core/src/guides.ts:applyGuidesChange>refused":
-    "one call; a reason per bot of the one agents.list it read, returned in the record",
-  "packages/core/src/guides.ts:applyGuidesChange>missing":
-    "one call; the folders of the one agents.list it read, returned to the caller",
-  "packages/core/src/guides.ts:applyGuidesChange>elsewhere":
-    "one call; at most MAX_GUIDES_HISTORY_BOTS (512) bot ids of the one gateway history it read, dropped when it returns",
-  "packages/core/src/guides.ts:applyGuidesChange>held":
-    "one call; the bot ids of the one agents.list it read, saved to the gateway's history and dropped when it returns",
-  "packages/core/src/guides.ts:recordRemoval>holding":
-    "one call; the folders of the one agents.list its change read, returned to that change",
+  "packages/core/src/guides.ts:SECTION_FIRST_LINES":
+    "static, the first line of each section a build has written (two)",
+  "packages/core/src/guides.ts:SECTION_LAST_LINES":
+    "static, the last line of each section a build has written (two)",
   "packages/core/src/guides.ts:readGuidesLimits>shown":
     "one call; the bot ids of the one agents.list its caller read, held by the limit function that call returns",
 };

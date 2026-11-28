@@ -16,6 +16,7 @@
 //                             several (two new accounts appeared while it ran)
 //   keyread=fail              a key saved directly whose read afterwards fails
 //   keyfails=1                xAI's key goes through a sign-in that refuses it
+//   plugin=1                  a plugin's provider the app has no name or logo for, with two sign-ins
 //   saved=1                   a sign-in that ended uncleanly left an account behind
 //   kept=1                    the gateway has no main bot with a shared store
 //   create=failed|slow|checking|partial   how New bot's Create goes
@@ -52,6 +53,7 @@
 //                             (sending until releaseClear(), then cleared)
 
 import { isUpdateRunScene, type UpdateRunScene } from "./openclaw-update.ts";
+import { GATEWAY_ID } from "./bridge-fixture.ts";
 import {
   ADMIN_SCOPES,
   INTERACTIVE_SCOPES,
@@ -88,6 +90,8 @@ export type AccountParams = {
   labels: "none" | "same" | null;
   /** xAI's key goes through a sign-in on the gateway, which refuses it. */
   keyfails: boolean;
+  /** A plugin adds a provider Clawtrate has no name or logo for. */
+  plugin: boolean;
   /** A key saved directly whose read afterwards fails; Check again reads it. */
   keyread: boolean;
   /**
@@ -115,6 +119,13 @@ export type AccountParams = {
   version: string | null;
   /** How Unlock or Clear order ends, when the address names it. */
   clear: string | null;
+  /**
+   * The open bot's model and its model list (#799): `refused`, the list doesn't allow the bot's
+   * own model; `added`, Clawtrate has just added it, with Undo.
+   */
+  modellist: "refused" | "added" | null;
+  /** How Undo of that line ends: refused by the host before any write, or its write failed. */
+  undo: "refused" | "failed" | null;
 };
 
 export function accountParams(params: URLSearchParams): AccountParams {
@@ -133,6 +144,7 @@ export function accountParams(params: URLSearchParams): AccountParams {
     bot: params.get("bot"),
     defacct: params.get("defacct") === "1",
     keyfails: params.get("keyfails") === "1",
+    plugin: params.get("plugin") === "1",
     keyread: params.get("keyread") === "fail",
     picturesave:
       params.get("picturesave") === "hold" ||
@@ -158,6 +170,14 @@ export function accountParams(params: URLSearchParams): AccountParams {
         : null,
     refresh: params.get("refresh"),
     allowlist: params.get("allowlist") === "1",
+    modellist:
+      params.get("modellist") === "refused" || params.get("modellist") === "added"
+        ? (params.get("modellist") as "refused" | "added")
+        : null,
+    undo:
+      params.get("undo") === "refused" || params.get("undo") === "failed"
+        ? (params.get("undo") as "refused" | "failed")
+        : null,
     openclawRun: isUpdateRunScene(params.get("openclawRun"))
       ? (params.get("openclawRun") as UpdateRunScene)
       : null,
@@ -181,6 +201,7 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   defacct: false,
   labels: null,
   keyfails: false,
+  plugin: false,
   keyread: false,
   picturesave: null,
   finish: null,
@@ -193,6 +214,8 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   openclawRun: null,
   version: null,
   clear: null,
+  modellist: null,
+  undo: null,
 };
 
 /** The fixture's endings of an Unlock or Clear that keep the order, with the words each carries. */
@@ -318,6 +341,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
   const bindings: BotBinding[] = none
     ? [
         bound("main", "openai/gpt-5.5", "medium", now),
+        bound("clawtrate-main-bot", "openai/gpt-5.5", "medium", now),
         bound("marlow", "openai/gpt-5.5", "low", now),
         bound("otto", "openai/gpt-5.5", "medium", now),
         bound("pip", "openai/gpt-5.5-mini", "low", now),
@@ -325,6 +349,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
       ]
     : [
         bound("main", "openai/gpt-5.5", "medium", now),
+        bound("clawtrate-main-bot", "openai/gpt-5.5", "medium", now),
         bound("marlow", "openai/gpt-5.5@openai:work", "low", now),
         bound("otto", "openai/gpt-5.5@openai:work", "medium", now, {
           order: { ids: ["openai:work"], stored: true, configured: null },
@@ -348,6 +373,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
       {
         id: "xai/xai-oauth",
         provider: "xai",
+        providerLabel: "xAI (Grok)",
         label: "xAI",
         hint: "SuperGrok or X Premium",
         kind: "device-code",
@@ -357,6 +383,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
       {
         id: "openai/openai-device-code",
         provider: "openai",
+        providerLabel: "OpenAI",
         label: "ChatGPT",
         hint: "Plus, Pro or Business",
         kind: "device-code",
@@ -366,6 +393,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
       {
         id: "openai/openai",
         provider: "openai",
+        providerLabel: "OpenAI",
         label: "ChatGPT in the browser",
         hint: "Plus, Pro or Business",
         kind: "oauth",
@@ -375,6 +403,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
       {
         id: "openai/openai-token-sharing",
         provider: "openai",
+        providerLabel: "OpenAI",
         label: "Sign in with ChatGPT",
         hint: "on the gateway's machine",
         kind: "oauth",
@@ -384,6 +413,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
       {
         id: "github-copilot/github-copilot",
         provider: "github-copilot",
+        providerLabel: "Copilot",
         label: "GitHub Copilot",
         hint: "Copilot subscription",
         kind: "device-code",
@@ -393,6 +423,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
       {
         id: "github-copilot/github-copilot-enterprise",
         provider: "github-copilot",
+        providerLabel: "Copilot",
         label: "GitHub Copilot Enterprise",
         hint: "Your company's GitHub",
         kind: "device-code",
@@ -402,6 +433,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
       {
         id: "minimax/minimax-global-oauth",
         provider: "minimax-portal",
+        providerLabel: "MiniMax",
         label: "MiniMax",
         hint: "Coding plan",
         kind: "device-code",
@@ -409,19 +441,66 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         group: "subscription",
       },
       {
+        id: "minimax/minimax-cn-oauth",
+        provider: "minimax-portal",
+        providerLabel: "MiniMax",
+        label: "MiniMax China",
+        hint: "Coding plan",
+        kind: "device-code",
+        flow: "code",
+        group: "subscription",
+      },
+      {
+        id: "opencode-go/opencode-go-console",
+        provider: "opencode-go",
+        providerLabel: "OpenCode Go",
+        label: "OpenCode Go",
+        hint: "Go plan",
+        kind: "oauth",
+        flow: "paste",
+        group: "subscription",
+      },
+      {
         id: "openrouter/openrouter-oauth",
         provider: "openrouter",
+        providerLabel: "OpenRouter",
         label: "OpenRouter",
         hint: "Credits",
         kind: "oauth",
         flow: "paste",
         group: "token",
       },
+      // A plugin's provider Clawtrate has no name or logo for: shown under the gateway's name.
+      ...(params.plugin
+        ? [
+            {
+              id: "nimbus/nimbus-device",
+              provider: "nimbus",
+              providerLabel: "Nimbus Cloud",
+              label: "Nimbus device login",
+              hint: null,
+              kind: "device-code",
+              flow: "code" as const,
+              group: "subscription" as const,
+            },
+            {
+              id: "nimbus/nimbus-browser",
+              provider: "nimbus",
+              providerLabel: "Nimbus Cloud",
+              label: "Nimbus in the browser",
+              hint: null,
+              kind: "oauth",
+              flow: "paste" as const,
+              group: "subscription" as const,
+            },
+          ]
+        : []),
       ...(params.keyfails
         ? [
             {
               id: "xai/xai-api-key",
               provider: "xai",
+              providerLabel: "xAI (Grok)",
               label: "xAI API key",
               hint: null,
               kind: "api-key",
@@ -508,11 +587,43 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         ),
       }
     : state;
+  if (params.modellist) {
+    // The bot's model as the rest of the address leaves it.
+    const locked = withLock(own, params, now);
+    const botId = params.bot ?? "otto";
+    const binding = locked.bindings.find((b) => b.botId === botId);
+    const ref = { provider: binding?.provider ?? "openai", model: binding?.model ?? "gpt-5.5" };
+    return params.modellist === "refused"
+      ? { ...locked, modelsRefused: [{ botId, ...ref, why: null }] }
+      : { ...locked, allowed: allowedLine(botId, ref, now) };
+  }
   // The picker arrives after the accounts, when the page calls releasePicker().
   if (params.catalog === "latepicker") return withLock({ ...own, models: [] }, params, now);
   if (params.catalog === "pickercut")
     return withLock({ ...own, modelsCut: [{ provider: "openai", total: 140 }] }, params, now);
   return withLock(own, params, now);
+}
+
+/** The line after a model went on a bot's model list (#799): the gateway's default list. */
+function allowedLine(
+  botId: string,
+  ref: { provider: string; model: string },
+  at: number,
+): AccountsState["allowed"] {
+  const entry = `${ref.provider}/${ref.model}`;
+  return {
+    id: `allowed-${at}`,
+    // The fixture's one gateway: the line is shown only there.
+    gatewayId: GATEWAY_ID,
+    botId,
+    ...ref,
+    entry,
+    scope: "gateway",
+    revision: "0".repeat(64),
+    status: "added",
+    error: null,
+    at,
+  };
 }
 
 /**
@@ -1079,7 +1190,9 @@ export function accountCommand(
         provider: method.provider,
         label: method.label,
         flow: method.flow,
-        forBot: params.kept ? (command.botId ?? "otto") : "main",
+        forBot: params.kept
+          ? (command.botId ?? (get().bots.length === 1 ? get().bots[0]?.id : null) ?? "otto")
+          : "main",
         keptOnly: params.kept,
         stage: "starting",
         step: null,
@@ -1101,7 +1214,7 @@ export function accountCommand(
             error: "OpenClaw setup is already in progress; try again when it finishes.",
           });
         if (stage === "starting") return;
-        if (stage === "connected") {
+        if (stage === "connected" || stage === "reconnected") {
           // The person approves on the provider's page a moment later.
           signIn({
             stage: "waiting",
@@ -1117,7 +1230,29 @@ export function accountCommand(
               sensitive: false,
             },
           });
-          later(500, () => connected());
+          later(500, () => {
+            if (stage === "connected") return connected();
+            const connection = get().connection;
+            set({ ...get(), connection: { ...connection, status: "reconnecting" } });
+            signIn({ stage: "ended", step: null });
+            later(1_000, () => {
+              // Only while this reconnect still owns the state: a disconnect or another
+              // connection since is left as it is.
+              const now = get().connection;
+              if (now.status !== "reconnecting" || now.target !== connection.target) return;
+              const connectedAt = (connection.connectedAt ?? Date.now()) + 1;
+              const state = get();
+              set({
+                ...state,
+                connection: { ...connection, connectedAt },
+                accounts: {
+                  ...state.accounts,
+                  readOn: { ...gatewayStamp(connection), connectedAt },
+                },
+              });
+              connected(true);
+            });
+          });
           return;
         }
         if (stage === "several") {
@@ -1384,6 +1519,13 @@ export function accountCommand(
           new Error("This change was made for another gateway, so nothing was sent."),
         );
       const name = command.name.trim() || "New bot";
+      const check =
+        (command.account?.endsWith(":second") || command.account?.endsWith(":unusable")) &&
+        (params.create === "account-unusable" || params.create === "account-unchecked")
+          ? params.create === "account-unusable"
+            ? "unusable"
+            : "unchecked"
+          : null;
       put((a) => ({
         ...a,
         creation: {
@@ -1394,6 +1536,7 @@ export function accountCommand(
           error: null,
           missing: [],
           uncertain: false,
+          ...(check ? { accountCheck: "checking" as const } : {}),
         },
       }));
       if (params.create === "slow") {
@@ -1406,7 +1549,9 @@ export function accountCommand(
       const answer = (run: () => void) =>
         params.create === "release" || params.create === "release-failed"
           ? ((globalThis as unknown as { releaseCreate: () => void }).releaseCreate = run)
-          : later(500, run);
+          : check
+            ? deferred(run, 500)
+            : later(500, run);
       // As the host does (`forgetGatewayState`): what a gateway answers after another has
       // replaced it changes nothing kept; only the reply goes back.
       const asked = get().connection.gatewayId;
@@ -1417,10 +1562,26 @@ export function accountCommand(
             else resolve({ botId: "made-elsewhere", missing: [] });
             return;
           }
-          if (params.create === "failed" || params.create === "release-failed") {
+          if (
+            check ||
+            params.create === "failed" ||
+            params.create === "release-failed" ||
+            params.create === "uncertain"
+          ) {
             put((a) =>
               a.creation
-                ? { ...a, creation: { ...a.creation, status: "failed", error: "refused" } }
+                ? {
+                    ...a,
+                    creation: {
+                      ...a.creation,
+                      status: "failed",
+                      error: "refused",
+                      uncertain: params.create === "uncertain",
+                      ...(check && command.account
+                        ? { accountCheck: check, accountChecked: command.account }
+                        : {}),
+                    },
+                  }
                 : a,
             );
             reject(new Error("Could not create the bot."));
@@ -1551,6 +1712,73 @@ export function accountCommand(
           return { ...next, evidence: { ...b.evidence, status, checkedAt: Date.now() } };
         }),
       }));
+      // Under a model list that refuses the bot's model, the model goes on it in the same write.
+      if (params.modellist) {
+        const provider =
+          command.type === "changeBotAccount"
+            ? command.provider
+            : (accounts().bindings.find((b) => b.botId === command.botId)?.provider ?? "openai");
+        put((a) => ({
+          ...a,
+          modelsRefused: a.modelsRefused.filter((each) => each.botId !== command.botId),
+          allowed: allowedLine(command.botId, { provider, model: command.model }, Date.now()),
+        }));
+      }
+      return Promise.resolve();
+    }
+    case "setBotEffort": {
+      // As the engine does: only for the model the menu was drawn for, and only the effort.
+      const binding = accounts().bindings.find((b) => b.botId === command.botId);
+      if (binding?.provider !== command.provider || binding.model !== command.model)
+        return Promise.reject(
+          new Error("The bot's model has changed since this was shown, so nothing was changed."),
+        );
+      put((a) => ({
+        ...a,
+        bindings: a.bindings.map((b) =>
+          b.botId === command.botId ? { ...b, effort: command.effort } : b,
+        ),
+      }));
+      return Promise.resolve();
+    }
+    case "allowBotModel": {
+      const refused = accounts().modelsRefused.find((each) => each.botId === command.botId);
+      // As the engine does: only for the model the button named.
+      if (refused && (refused.provider !== command.provider || refused.model !== command.model))
+        return Promise.reject(
+          new Error("The bot's model has changed since this was shown, so nothing was changed."),
+        );
+      if (refused)
+        put((a) => ({
+          ...a,
+          modelsRefused: a.modelsRefused.filter((each) => each.botId !== command.botId),
+          allowed: allowedLine(command.botId, refused, Date.now()),
+        }));
+      return Promise.resolve();
+    }
+    case "undoModelAllowed": {
+      const allowed = accounts().allowed;
+      // As the engine does: only for the line the screen shows.
+      if (allowed?.botId !== command.botId || allowed.id !== command.id)
+        return Promise.reject(
+          new Error("That change is no longer the latest one here, so nothing was undone."),
+        );
+      if (params.undo === "refused")
+        return Promise.reject(new Error("The gateway this screen showed is no longer connected."));
+      if (params.undo === "failed") {
+        const error = "gateway request timeout for config.patch";
+        put((a) => ({ ...a, allowed: { ...allowed, status: "failed", error, at: Date.now() } }));
+        return Promise.reject(new Error(error));
+      }
+      if (allowed.status === "added" || allowed.status === "failed")
+        put((a) => ({
+          ...a,
+          modelsRefused: [
+            ...a.modelsRefused.filter((each) => each.botId !== allowed.botId),
+            { botId: allowed.botId, provider: allowed.provider, model: allowed.model, why: null },
+          ],
+          allowed: { ...allowed, status: "undone", at: Date.now() },
+        }));
       return Promise.resolve();
     }
     case "setBotPicture": {
@@ -1667,7 +1895,7 @@ export function accountCommand(
       return undefined;
   }
 
-  function connected() {
+  function connected(recovered = false) {
     const current = accounts().signIn;
     if (!current) return;
     const id = `${current.provider}:second`;
@@ -1686,7 +1914,12 @@ export function accountCommand(
             ),
           ],
       signIn: a.signIn
-        ? { ...a.signIn, stage: "connected", step: null, result: result([id]) }
+        ? {
+            ...a.signIn,
+            stage: recovered ? "ended" : "connected",
+            step: null,
+            result: result([id]),
+          }
         : null,
     }));
   }

@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -44,7 +45,7 @@ function senders(dir: string, tops: string[]): Record<string, number> {
   const found: Record<string, number> = {};
   for (const top of tops) {
     for (const file of sources(join(dir, top))) {
-      const count = readFileSync(file, "utf8").match(SEND)?.length ?? 0;
+      const count = named(file, readFileSync(file, "utf8"));
       if (count > 0) found[relative(dir, file).split(sep).join("/")] = count;
     }
   }
@@ -52,7 +53,34 @@ function senders(dir: string, tops: string[]): Record<string, number> {
 }
 
 /**
- * A send of the method: a `request(` call naming it, the way every engine sends a gateway
+ * Any way a string can spell the name: each character as itself or as an escape (`\x2e`, `\u002e`,
+ * `\u{2e}`, `\56`, `\.`), with line continuations between them. A file without a match has no
+ * string whose value is the name, so it needs no parse. Parsing every file was the scan's cost.
+ */
+const ESCAPE = /\\(?:u\{[0-9a-f]+\}|u[0-9a-f]{4}|x[0-9a-f]{2}|[0-7]{1,3}|.)/.source;
+const CONTINUATIONS = /(?:\\(?:\r\n|[\r\n\u2028\u2029]))*/.source;
+const SPELLED = new RegExp(
+  [..."device.pair.list"].map((c) => `(?:${c === "." ? "\\." : c}|${ESCAPE})`).join(CONTINUATIONS),
+  "i",
+);
+
+/**
+ * The method's name as a string in `text`, wherever it is: a send passes it straight or through a
+ * variable or a constant, and either needs the string. A comment's mention isn't one.
+ */
+function named(file: string, text: string): number {
+  if (!SPELLED.test(text)) return 0;
+  let count = 0;
+  const visit = (node: ts.Node): void => {
+    if (ts.isStringLiteralLike(node) && node.text === "device.pair.list") count += 1;
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest));
+  return count;
+}
+
+/**
+ * The one send in `list()`: a `request(` call naming it, the way every engine sends a gateway
  * method (`ctx.request`, `client.request`), however the call is wrapped across lines. A
  * comment's mention isn't one.
  */
@@ -83,6 +111,49 @@ describe("device.pair.list's sender", () => {
         writeFileSync(join(dir, path), send);
       }
       expect(senders(dir, ["packages", "apps"])).toEqual({ "apps/app/src/reads.ts": 1 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("is found when the method's name is passed through a constant", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pair-list-senders-"));
+    try {
+      mkdirSync(join(dir, "packages/lib/src"), { recursive: true });
+      writeFileSync(
+        join(dir, "packages/lib/src/reads.ts"),
+        [
+          "// Mentions `device.pair.list` in a comment, which sends nothing.",
+          'const METHOD = "device.pair.list";',
+          "export const read = (ctx) => ctx.request(METHOD, {});",
+          "",
+        ].join("\n"),
+      );
+      expect(senders(dir, ["packages"])).toEqual({ "packages/lib/src/reads.ts": 1 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("is found when the method's name is spelled with escapes", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pair-list-senders-"));
+    try {
+      const spellings = [
+        String.raw`"device\x2epair.list"`,
+        String.raw`"\u{64}evice\u002Epair.lis\164"`,
+        String.raw`'device\.pair\.list'`,
+        "`device.pair.\\\nlist`",
+      ];
+      mkdirSync(join(dir, "packages/lib/src"), { recursive: true });
+      spellings.forEach((spelling, i) =>
+        writeFileSync(
+          join(dir, `packages/lib/src/read${i}.ts`),
+          `export const read = (ctx) => ctx.request(${spelling}, {});\n`,
+        ),
+      );
+      expect(senders(dir, ["packages"])).toEqual(
+        Object.fromEntries(spellings.map((_, i) => [`packages/lib/src/read${i}.ts`, 1])),
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -30,6 +30,7 @@ import { openInstance } from "../tools/dev-gateway/src/cli.ts";
 import { provenEndpoint } from "../tools/dev-gateway/src/endpoint.ts";
 import { gatedSpawn, parseJsonOutput } from "../tools/dev-gateway/src/env.ts";
 import { runDirFor } from "../tools/dev-gateway/src/instance.ts";
+import { packagedCarried } from "../apps/desktop/packaging/carried-plugins.ts";
 import { fuseMismatches } from "../apps/desktop/packaging/fuse-check.ts";
 import { newerCopy, packagedManifest } from "../apps/desktop/packaging/newer-copy.ts";
 import { parseVersion } from "../apps/desktop/src/main/update/version.ts";
@@ -55,8 +56,8 @@ import {
   mainWindowTitle,
   taskbarOverlayDescription,
   windowsProcesses,
-  type OverlayRead,
 } from "./windows.ts";
+import { overlayEvidence, type OverlayStep } from "./overlay-diagnostics.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const INSTANCE = process.env.CLAWTRATE_DEV_INSTANCE!;
@@ -140,6 +141,10 @@ test.afterAll(async () => {
   await browser?.close();
 });
 
+/** The taskbar overlay check's report, kept at its failure, or here if it timed out before its catch. */
+const overlay = overlayEvidence(APP_EXIT);
+test.afterEach(() => overlay.after(test.info()));
+
 test("opens its window from the packaged app on the connect screen", async () => {
   expect(USER_DATA).toBe(realpathSync.native(USER_DATA));
   // The renderer is the one inside the app's archive, not the source tree.
@@ -197,14 +202,16 @@ test("opens its window from the packaged app on the connect screen", async () =>
   }));
   expect(page_.require).toBe("undefined");
   expect(page_.process).toBe("undefined");
-  // The whole bridge: six functions and the platform name. `attach` hands a file's
+  // The whole bridge: seven functions and the platform name. `attach` hands a file's
   // bytes to the main process for a later message, `save` hands it the bytes of a file
-  // the Work pane holds to save where the person chooses, and `setBadge` gives it the
-  // number of unread tasks for the dock badge; anything else here is a regression.
+  // the Work pane holds to save where the person chooses, `setBadge` gives it the
+  // number of unread tasks for the dock badge, and `onChatLink` hears each Clawtrate
+  // link the main process validated, never the raw link; anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
     "desktopUpdates",
     "hello",
+    "onChatLink",
     "onState",
     "platform",
     "save",
@@ -305,23 +312,28 @@ test("shows unread tasks as an overlay on its taskbar button, and clears it at z
         window as unknown as { clawtrateHost: { setBadge(n: number): void } }
       ).clawtrateHost.setBadge(value);
     }, count);
-  const reads: OverlayRead[] = [];
-  let step = { phase: "set", expected: "3 unread" };
+  const steps = overlay.begin();
+  const phase = async (name: OverlayStep["phase"], count: number, expected: string) => {
+    const step: OverlayStep = {
+      phase: name,
+      expected,
+      started: Date.now(),
+      badgeCallReturned: false,
+      reads: [],
+    };
+    steps.push(step);
+    await setBadge(count);
+    step.badgeCallReturned = true;
+    await expect
+      .poll(() => taskbarOverlayDescription(APP_ID, step.reads), { timeout: 15_000 })
+      .toBe(expected);
+  };
   try {
-    await setBadge(3);
-    await expect
-      .poll(() => taskbarOverlayDescription(APP_ID, reads), { timeout: 15_000 })
-      .toBe(step.expected);
-    step = { phase: "clear", expected: "" };
-    await setBadge(0);
-    await expect
-      .poll(() => taskbarOverlayDescription(APP_ID, reads), { timeout: 15_000 })
-      .toBe(step.expected);
+    await phase("set", 3, "3 unread");
+    await phase("clear", 0, "");
   } catch (error) {
-    await test.info().attach("taskbar-overlay", {
-      body: JSON.stringify({ ...step, lastReads: reads.slice(-5) }, null, 2),
-      contentType: "application/json",
-    });
+    // A report CI keeps, in this test's output folder; the test fails with its own error.
+    await overlay.failed(test.info());
     throw error;
   }
 });
@@ -400,6 +412,18 @@ test("keeps the fuses it was packaged with", async () => {
   // Read from the binary as it was built or installed: Node's own entry points
   // off, and only its archive loaded, checked against its hash.
   expect(await fuseMismatches(packagedExecutable(APP), process.platform)).toEqual([]);
+});
+
+test("carries the voice plugin outside its archive, as the list inside it names it", () => {
+  const { list, tarballs } = packagedCarried(
+    WINDOWS ? join(APP, "resources") : join(APP, "Contents/Resources"),
+  );
+  expect(list.plugins.map((plugin) => plugin.pluginId)).toEqual(["clawtrate-voice"]);
+  expect(readdirSync(tarballs)).toEqual(list.plugins.map((plugin) => plugin.file));
+  for (const plugin of list.plugins) {
+    const bytes = readFileSync(join(tarballs, plugin.file));
+    expect(`sha512-${createHash("sha512").update(bytes).digest("base64")}`).toBe(plugin.integrity);
+  }
 });
 
 function runEndpoint() {

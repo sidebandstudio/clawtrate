@@ -27,6 +27,7 @@ import {
   staysInView,
   type Thought,
   segmentFromStep,
+  replyRow,
   textPlaced,
   type FeedEntry,
   type FeedGroup,
@@ -63,6 +64,12 @@ import { Markdown } from "../Markdown.tsx";
 import { MessageUnit } from "../Messages.tsx";
 import { BotFiles } from "../BotFiles.tsx";
 import { Pictures } from "../Pictures.tsx";
+import {
+  SkillNoteBody,
+  SkillNoteLine,
+  skillNotesWords,
+  type SkillNoteItem,
+} from "../SkillNotes.tsx";
 import { useShowCommands, useShowThinking } from "../preferences.ts";
 import {
   ActionEnvContext,
@@ -189,9 +196,10 @@ function callEntries(
 /**
  * Whether the engine's run already draws text block `i` of its history item: the text right before
  * a call the engine places text beside, known by that call's id, never by its words. No history
- * row names an item of the `assistant` stream, so every other text of the run is drawn from
- * history, even while the engine still streams it as the reply: drawn twice until the run ends,
- * rather than text the person already read disappearing.
+ * row names an item of the `assistant` stream. The reply's own row is known only by where it
+ * stands (`replyRow`); every other text of the run is drawn from history, even while the engine
+ * still streams it as the reply: drawn twice until the run ends, rather than text the person
+ * already read disappearing.
  */
 function shownByEngine(run: Run, blocks: TranscriptItem["blocks"], i: number): boolean {
   const next = blocks.slice(i + 1).find((block) => block.kind !== "reasoning");
@@ -318,6 +326,8 @@ function itemEntries(
   tally: Tally,
   fromEngine = false,
   record: EngineRecord | null = null,
+  /** The text block that holds the reply the engine still draws (`replyRow`), or -1. */
+  reply = -1,
 ): FeedEntry<FeedRef>[] {
   const reasoningSteps = run ? run.steps.filter((s) => s.kind === "reasoning") : [];
   const reasoningBlocks = item.blocks.filter((b) => b.kind === "reasoning").length;
@@ -329,8 +339,9 @@ function itemEntries(
   const seen = new Map<string, number>();
   item.blocks.forEach((block, i) => {
     if (block.kind === "text") {
-      // The engine already shows this text for its run, before the call it came with.
-      if (fromEngine && run && shownByEngine(run, item.blocks, i)) return;
+      // The engine already shows this text for its run, before the call it came with, or as its
+      // reply.
+      if (fromEngine && run && (i === reply || shownByEngine(run, item.blocks, i))) return;
       const head = block.text.slice(0, 64);
       const n = (seen.get(head) ?? 0) + 1;
       seen.set(head, n);
@@ -692,6 +703,12 @@ export function ActionScope({
       engineRuns.flatMap((run) => run.steps.flatMap((s) => (s.toolCallId ? [s.toolCallId] : []))),
     );
     const engineRunIds = new Set(engineRuns.map((run) => run.id));
+    // The block history holds an engine run's reply in, known by where it stands (`replyRow`).
+    const replies = new Map<string, { run: string; block: number }>();
+    for (const run of engineRuns) {
+      const row = replyRow(run, transcript.items);
+      if (row) replies.set(row.itemId, { run: run.id, block: row.block });
+    }
     // Each assistant item's run, and each run's last item, in one pass.
     const runOf = new Map<string, Run | undefined>();
     const lastItem = new Map<string, string>();
@@ -729,7 +746,18 @@ export function ActionScope({
         run && drawn && !fromEngine
           ? engineRecord(run, inRows, drawn, lastItem.get(run.id) === item.id, tally)
           : null;
-      const entries = itemEntries(item, run, index, skip, cards, tally, fromEngine, record);
+      const reply = replies.get(item.id);
+      const entries = itemEntries(
+        item,
+        run,
+        index,
+        skip,
+        cards,
+        tally,
+        fromEngine,
+        record,
+        reply && reply.run === run?.id ? reply.block : -1,
+      );
       const placed = { pictures: placePictures(item, entries), files: placeFiles(item, entries) };
       built.push({ id: item.id, entries, revision: run?.reasoningRevision ?? 0, placed });
     }
@@ -1088,8 +1116,21 @@ export function RunFeed({ runId, reply }: { runId: string; reply: (run: Run) => 
   return <Groups groups={feed.groups} revision={feed.revision} reply={reply} />;
 }
 
-/** The run line of a finished run (7.7), counting every call of the run, card or not. */
-export function RunLine({ run }: { run: Run }) {
+/**
+ * The run line of a finished run (7.7), counting every call of the run, card or not. The gateway's
+ * skill notes that follow the run fold into it (F-560); with no line to fold into, they are a line
+ * of their own.
+ */
+export function RunLine({
+  run,
+  notes = [],
+  botName = "",
+}: {
+  run: Run;
+  notes?: readonly SkillNoteItem[];
+  botName?: string;
+}) {
+  const taskKey = useContext(ActionEnvContext)?.taskKey ?? "";
   // Counted from what the transcript draws of the run, against what the gateway reported.
   const drawn = useContext(FeedsContext)?.accounts.get(run.id);
   const calls = useMemo(
@@ -1105,14 +1146,33 @@ export function RunLine({ run }: { run: Run }) {
   const list = hidden?.groups.length ? (
     <Groups groups={hidden.groups} revision={hidden.revision} reply={() => null} />
   ) : null;
+  const alone =
+    notes.length > 0 ? <SkillNoteLine notes={notes} taskKey={taskKey} botName={botName} /> : null;
   if (!line)
     return list && isTerminal(run.state) ? (
-      <ActionsLine id={`run:${run.id}`} calls={callsOf(hidden!.groups)}>
-        {list}
-      </ActionsLine>
-    ) : null;
+      <>
+        <ActionsLine id={`run:${run.id}`} calls={callsOf(hidden!.groups)}>
+          {list}
+        </ActionsLine>
+        {alone}
+      </>
+    ) : (
+      alone
+    );
   return (
-    <RunLineView runId={run.id} line={line} model={run.model}>
+    <RunLineView
+      runId={run.id}
+      line={line}
+      model={run.model}
+      notes={
+        notes.length > 0
+          ? {
+              words: skillNotesWords(notes),
+              body: <SkillNoteBody notes={notes} taskKey={taskKey} botName={botName} />,
+            }
+          : null
+      }
+    >
       {list}
     </RunLineView>
   );

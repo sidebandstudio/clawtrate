@@ -12,21 +12,10 @@ import {
 import { listMemory, readMemory, writeMemory } from "./memory.ts";
 import { startTasksFrom } from "./start-tasks.ts";
 import {
-  applyGuidesChange,
-  GUIDES_DEFAULT_KEY,
-  GUIDES_DEFAULT_NOT_SAVED,
-  GUIDES_NOT_READ,
-  GUIDES_ON_NOT_RECORDED,
-  GUIDES_NOT_RECORDED,
-  GUIDES_NOT_SAVED,
-  guidesKey,
-  offRecord,
-  parseGuidesRecord,
+  keepGuidesCurrent,
+  oldGuidesKeys,
   readGuideFolders,
-  withdrawnRecord,
   type BotGuidesAnswer,
-  type GuidesChange,
-  type GuidesRecord,
 } from "./guides.ts";
 import {
   readVoice,
@@ -59,8 +48,9 @@ import {
   AdminNeededError,
   type CreateBotInput,
   type CreatedBot,
+  isCertainRefusal,
 } from "./accounts-engine.ts";
-import { BotNames } from "./bot-names.ts";
+import { BotNames, CLAIM_DELAY_MS, NAME_RECORD_KEY } from "./bot-names.ts";
 import type { ModelList, ModelRefresh, OrderClear } from "./accounts.ts";
 import {
   dismissCheckInSave,
@@ -148,6 +138,7 @@ import {
   linkedRunOf,
   builtinToolNames,
   mcpToolMap,
+  BOT_MESSAGE_TOOL,
   recipientLinks,
   recipientRunIds,
   type LinkedRun,
@@ -215,6 +206,7 @@ import {
   type RawRecord,
 } from "./mapping.ts";
 import { holdsUpdateNotice, mainToReadAgain } from "./update-notice.ts";
+import { SKILL_REVIEW_RUN_PREFIX } from "./skill-notes.ts";
 import {
   MAX_SEARCHES_IN_FLIGHT,
   searchFiles,
@@ -242,6 +234,8 @@ import {
   questionMarkers,
   runsWithQuestionMarkers,
   bindRun,
+  markStoppedAsFollowUp,
+  unmarkStoppedAsFollowUp,
   markStoppedForTimeouts,
   noteRunRequest,
   timeoutsInARow,
@@ -289,11 +283,15 @@ import {
   settleMissingQuestions,
   settleQuestionsOfEndedRuns,
   settleVanishedRuns,
+  settleQuietEnds,
+  quietPending,
+  quietToRead,
   retainActivity,
   startLocalRun,
   questionPending,
   startQueuedRun,
   updateMessage,
+  unfollowed,
   type CaughtUp,
   type EngineContext,
   type OutgoingMessage,
@@ -400,6 +398,15 @@ import {
 } from "./task-actions.ts";
 import { nameTask } from "./task-names.ts";
 import { endsRun, fromActivity, WaitingIndex } from "./waiting.ts";
+import {
+  coveredRuns,
+  failedByRow,
+  runAliases,
+  QUIET_CHECK_CHARS,
+  QUIET_CHECK_ROWS,
+  QuietChecks,
+  quietInHistory,
+} from "./quiet-end.ts";
 import { mentionRows, slashRows, type MenuRow } from "./composer-menus.ts";
 import { listedBots } from "./gateway-bot.ts";
 import {
@@ -439,6 +446,13 @@ export const GATEWAY_CHANGED_MESSAGE = "The selected gateway changed. Choose aga
 
 /** Deferred Stops of an archive or a delete kept for their runs' aborts (`deferredStops`). */
 export const MAX_DEFERRED_STOPS = 32;
+/** Turns the gateway owes a task after a Stop of this client's stopped a recipient (`followUps`). */
+export const MAX_FOLLOW_UPS = 32;
+/**
+ * How long such a turn is waited for once the recipient's stop is confirmed. The gateway starts
+ * it as soon as it sees the recipient's run end, and waits at most 60 s for that end.
+ */
+export const FOLLOW_UP_WAIT_MS = 120_000;
 /** A resend of a message the gateway refused the marker on, held by a question that opened meanwhile. */
 const HELD_FOR_QUESTION = Symbol("held for a question");
 /** Why a deferred Stop was given up: every place for its check is held by a Stop still waiting. */
@@ -461,6 +475,10 @@ export const CONNECTION_CHANGED =
   "The connection changed since this screen was read, so nothing was sent. Look again, then try again.";
 /** Why a write stamped with one gateway's identity is not sent to another (`requireSameGateway`). */
 const ANOTHER_GATEWAY = "This change was made for another gateway, so nothing was sent.";
+const UNNAMED_GATEWAY = "The gateway hasn't said which gateway it is, so nothing was sent.";
+/** The identity read failed or named none: a retry may read it, unlike another gateway's. */
+const IDENTITY_UNREAD =
+  "Clawtrate couldn't confirm which gateway this is, so nothing was sent. Try again.";
 /** Why a file a bot handed over isn't read: its row came from another gateway (`readChatFile`). */
 export const FILE_FROM_ANOTHER_GATEWAY =
   "This file was listed by another gateway, so it wasn't read. Look again, then try again.";
@@ -539,16 +557,21 @@ function sessionOf(value: unknown): string | null {
  * A task this client names (`taskNames`): `waiting` for the gateway to accept the message it is
  * named from (`first`: the creation's message, or an empty task's first with text), with the ids of
  * the messages it sent there before with no text (a picture or a file alone), or `naming` while its
- * name is made. With the session the task was created as, when known.
+ * name is made. With the session the task was created as, when known, and the gateway it was made
+ * on, when its identity was read.
  */
 type TaskNaming = {
   stage: "waiting" | "naming";
   sessionId: string | null;
+  gatewayId: string | null;
   textless: string[];
   /** The message it is named from, once the gateway accepts its `chat.send`; null until chosen. */
   first: string | null;
-  /** Created with that message (`createTask`): no other message can come before it. */
-  withMessage: boolean;
+  /**
+   * This client's messages with text sent there after `first`, oldest first, up to
+   * `MAX_TEXTLESS_SENDS`: the next takes its place if it is deleted or taken back (`releaseFirst`).
+   */
+  later: string[];
 };
 /** Titles made from tasks' first messages the client keeps (`firstMessageTitles`); the oldest goes past it. */
 export const MAX_FIRST_MESSAGE_TITLES = 200;
@@ -807,6 +830,8 @@ export type ClientOptions = {
   creationCheckMs?: number;
   /** First wait before a read answered as passing is asked again; `READ_AGAIN_MS` unless a test shortens it. */
   readAgainMs?: number;
+  /** How long a device that didn't send a run waits before applying a name its bot wrote (`CLAIM_DELAY_MS`). */
+  nameClaimDelayMs?: number;
   /**
    * Counts the host sets for its device. Each defaults to the bound the
    * retention arithmetic assumes and may only be lower: `trackedTasks`, the
@@ -819,6 +844,12 @@ export type ClientOptions = {
    * never requested, so every write fails at once.
    */
   readOnly?: boolean;
+  /**
+   * Whether Clawtrate keeps its section in the bots' instructions current (guides.ts). Always,
+   * in every shipped host; only checks of other features turn it off, so their gateways see no
+   * file reads they don't count on.
+   */
+  keepGuides?: boolean;
   /**
    * Local connect: the proved sockets for a gateway saved with `route`, asked as
    * each connection to it opens, or null when the host can't prove that route
@@ -1190,6 +1221,8 @@ type Waiter = {
   reject: (error: Error) => void;
   /** Who asked: a viewer's operations are withdrawn with `withdraw` when it goes away. */
   owner: object | null;
+  /** The gateway a task change's stamp named: after a reconnect, its access is asked of it only. */
+  gatewayId: string | null;
 };
 
 /** The approval kinds' list methods and readers. */
@@ -1364,6 +1397,10 @@ function withAlarm(state: ClawtrateState): ClawtrateState {
 export const ALARM_FRACTION = 0.8;
 
 /** A finite number, or null. */
+/** When the gateway said the run started (its lifecycle `start`), for `historyCoversRun`. */
+const startOf = (runs: readonly Run[], id: string): number | null =>
+  runs.find((run) => run.id === id)?.reportedStartAt ?? null;
+
 const numberOr = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
 
@@ -1619,6 +1656,8 @@ export class ClawtrateClient {
   private rows = new Map<string, RawRecord>();
   /** Which tasks wait for the person, across every bot (`waiting.ts`), for the rail. */
   private readonly waiting = new WaitingIndex();
+  /** What history said of a marked failure of a task this client does not follow (#680). */
+  private readonly quietChecks = new QuietChecks();
   /** Tasks whose read on opening is on its way: one per task at a time, however often it is asked. */
   private readonly openedReads = new Set<string>();
   /** Reads and writes of the rail's arrangement in the order they were asked, and the latest shown. */
@@ -1677,10 +1716,21 @@ export class ClawtrateClient {
   /** The last guide change in line (`oneGuidesChangeAtATime`). */
   private guidesChanges: Promise<unknown> = Promise.resolve();
   /**
-   * The connection whose guide change after its connect found the gateway unnamed: it runs again
-   * once when that connection learns the name (`confirmGatewayIdentity`).
+   * The connection whose guide change after its connect didn't know the gateway's identity: it
+   * runs again once, when that connection learns it (`confirmGatewayIdentity`).
    */
   private guidesUnnamed: { generation: number; epoch: number } | null = null;
+  /**
+   * Settled once the change after this connection's connect is in line (or won't be): a read of
+   * the guides made before then waits for it, so it shows what that change leaves.
+   */
+  private guidesConnectPass: { epoch: number; queued: Promise<void> } | null = null;
+  /**
+   * Settled once this connection's route has decided its binding from the saved record
+   * (`bindRouteIdentity`): until then an upkeep write can't know which gateway the route is for.
+   * True only when the record was read and the route may go on as this connection's gateway.
+   */
+  private routeBinding: { epoch: number; decided: Promise<boolean> } | null = null;
   /** Bots of this connection whose `AGENTS.md` didn't exist yet at its guide change (`keepGuides`). */
   private readonly guidesMissing = new Set<string>();
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1715,6 +1765,14 @@ export class ClawtrateClient {
   /** The user asked for write access and it is not settled yet. */
   private upgradeWanted = false;
   /**
+   * What the person asked for themselves within the ask wanted, or null when it was raised only
+   * for operations waiting on it: what is left once those are withdrawn (#782).
+   */
+  private directAsk: { tier: "interactive" | "admin" | "held" | "full"; pairing: boolean } | null =
+    null;
+  /** The connection whose identity `resumeUpgrade` reads before its waiters' access is asked. */
+  private resumeRead: number | null = null;
+  /**
    * What the request under way asks for: the interactive tier, admin with it,
    * (`held`) the scopes the connection held when device access was asked for, or (`full`)
    * the six, the offer of full control accepted.
@@ -1735,6 +1793,8 @@ export class ClawtrateClient {
    * connection stops before the gateway answers, to try again.
    */
   private fullAttempt: Promise<void> | null = null;
+  /** The gateway the offer of full control was accepted on: its request is asked of no other (#902). */
+  private fullGateway: string | null = null;
   /** The scopes a `held` request keeps, as the connection held them when it was made. */
   private heldBase: readonly string[] = [];
   /** The access request under way also asks for device access (`operator.pairing`). */
@@ -1827,6 +1887,16 @@ export class ClawtrateClient {
    * until the run is no longer stopping. At most `MAX_DEFERRED_STOPS`, none let go while waiting.
    */
   private readonly deferredStops = new Map<string, () => boolean>();
+  /**
+   * The turn the gateway will start in a task because a Stop of this client's stopped a
+   * recipient's run whose send left the reply to come later (#645), by
+   * `task\u0000recipient session\u0000recipient run`: the stopped run of the task, when the wait
+   * for that turn ends, the run found to be it, whether its stop was asked, and the connection it
+   * was made on (`target` and `epoch`): a wait never acts on another gateway or connection. Gone
+   * once the wait ends or the connection changes, and all of them when the host is pointed at
+   * another gateway. At most `MAX_FOLLOW_UPS`.
+   */
+  private readonly followUps = new Map<string, FollowUp>();
   /** Task creations not yet settled, oldest first (`MAX_CREATIONS`). */
   private readonly creations = new Map<string, TaskCreation>();
   private readonly creationTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -1906,7 +1976,8 @@ export class ClawtrateClient {
       })),
     connected: () => this.state.connection.status === "connected",
     admin: () => this.holds(ADMIN_SCOPE) && this.state.connection.scopes.includes(ADMIN_SCOPE),
-    refreshBots: () => this.refreshBots(),
+    serverVersion: () => this.state.connection.serverVersion,
+    refreshBots: async () => void (await this.refreshBots()),
     gateway: () => this.readGatewayIdentity(),
     gatewayNow: () => this.state.connection.gatewayId,
     readStamp: () => ({
@@ -1943,7 +2014,7 @@ export class ClawtrateClient {
     withdrawn: (owner) => this.withdrawnOwners.has(owner),
     target: () => this.target,
   });
-  /** Names bots wrote for themselves, waiting for the person (`bot-names.ts`); its state is `botNames`. */
+  /** Names bots wrote for themselves, applied with Undo (`bot-names.ts`); its state is `botNames`. */
   private readonly botNames = new BotNames({
     request: (method, params) => this.request(method, params),
     bots: () => this.state.bots,
@@ -1951,8 +2022,8 @@ export class ClawtrateClient {
       this.state.connection.status === "connected" &&
       this.state.connection.canAdmin &&
       !this.options.readOnly,
-    gateway: () => this.state.connection.gatewayId ?? this.state.connection.gatewayUrl,
     stamp: () => gatewayStamp(this.state.connection),
+    generation: () => `${this.generation}:${this.epoch}`,
     sameGateway: async (stamp) => {
       await this.requireSameGateway(stamp);
     },
@@ -1971,11 +2042,77 @@ export class ClawtrateClient {
       };
     },
     refreshBots: () => this.refreshBots(),
+    // Read only when a read that began after this call has published the task's history: a read
+    // in flight runs once more after it (`loadTranscript`), on the same connection and the same
+    // opening of the task. A failed last read leaves the task in error, keeping an earlier read's
+    // time, and so does one without live updates, which can't be told from it; Try again on a
+    // failed read sets it loading with that time too: none of these is read.
+    readHistory: async (key) => {
+      if (!this.tracked(key)) return false;
+      const generation = this.generation;
+      const epoch = this.epoch;
+      const incarnation = this.incarnations.get(key);
+      const since = this.now();
+      await this.loadTranscript(key, false, null).catch(() => {});
+      const read = this.state.transcripts[key];
+      return (
+        generation === this.generation &&
+        epoch === this.epoch &&
+        this.tracked(key) &&
+        this.incarnations.get(key) === incarnation &&
+        read !== undefined &&
+        read.status === "ready" &&
+        (read.loadedAt ?? Number.NEGATIVE_INFINITY) >= since
+      );
+    },
+    // A run some of whose steps aren't kept is a run whose steps aren't known. A person's message
+    // in the conversation after the run's own and before its end joined it as a steer.
+    runFacts: (sessionKey, runId) => {
+      const transcript = this.state.transcripts[sessionKey];
+      const run = transcript?.runs.find((each) => each.id === runId);
+      if (!transcript || !run) return { steps: null, steered: false, owner: false };
+      const anchor = run.anchorItemId
+        ? transcript.items.findIndex((item) => item.id === run.anchorItemId)
+        : -1;
+      // The run's own message (a keyed anchor, not merely where it is drawn), stored as the owner's.
+      const owner =
+        run.anchorKeyed === true && anchor !== -1 && transcript.items[anchor]!.owner === true;
+      const end = run.endedAt ?? Number.POSITIVE_INFINITY;
+      const steered =
+        anchor !== -1 &&
+        transcript.items
+          .slice(anchor + 1)
+          // An untimed input (a steer history marks, or any other) may be inside the run: it rules
+          // out direct attribution. A timed one counts only within the run's time: history's steer
+          // mark doesn't say which run, and a later run's steer isn't this one's.
+          .some(
+            (item) => item.role === "user" && (item.timestamp === null || item.timestamp <= end),
+          );
+      return {
+        steps:
+          run.omittedSteps === 0
+            ? run.steps.map((step) => ({
+                toolName: step.toolName,
+                args: step.argsText?.text ?? null,
+                ok: step.status === "done",
+              }))
+            : null,
+        steered,
+        owner,
+      };
+    },
     missingScope: (error) => {
       this.noteMissingScope(error);
       return isMissingScope(error);
     },
-    publish: (botNames) => this.store.update((state) => ({ ...state, botNames })),
+    certainRefusal: (error) => isCertainRefusal(error),
+    now: () => this.now(),
+    waitToClaim: () =>
+      new Promise((resolve) =>
+        setTimeout(resolve, this.options.nameClaimDelayMs ?? CLAIM_DELAY_MS),
+      ),
+    publishLines: (botNames) => this.store.update((state) => ({ ...state, botNames })),
+    publishRecord: (botNameRecord) => this.store.update((state) => ({ ...state, botNameRecord })),
     log: (message) => this.log("warn", message),
   });
   /**
@@ -3002,7 +3139,8 @@ export class ClawtrateClient {
       key,
       after.runs.flatMap((run) => [
         ...run.steps.map((step) => step.id),
-        ...(run.error?.raw ? [runErrorRawId(run.id)] : []),
+        // Also while a marked end waits for history: it may yet be the failure, Raw and all (#680).
+        ...(run.error?.raw || run.quietError?.raw ? [runErrorRawId(run.id)] : []),
       ]),
     );
   }
@@ -3150,7 +3288,10 @@ export class ClawtrateClient {
    * When it is approved the client stores the rotated device token and
    * reconnects asking for exactly what was granted of that set.
    */
-  async requestAccess(tier: "interactive" | "admin" | "pairing" = "interactive"): Promise<void> {
+  async requestAccess(
+    tier: "interactive" | "admin" | "pairing" = "interactive",
+    forWaiter = false,
+  ): Promise<void> {
     if (this.options.readOnly)
       throw new Error("This host only reads; it does not ask for more access.");
     // A full pairing's grant is the gateway's limit, a narrower one too: nothing asks again,
@@ -3161,14 +3302,25 @@ export class ClawtrateClient {
     // A request for admin is never narrowed by a later one for less, and device access
     // (`operator.pairing`) is asked for only by name, added to the scopes the connection
     // holds and nothing else: from a read connection it asks for no power to send or answer.
-    const pairing = tier === "pairing" || (this.upgradeWanted && this.pairingWanted);
+    const raise = (base: { tier: string; pairing: boolean } | null) => ({
+      tier:
+        tier === "admin" || base?.tier === "admin"
+          ? ("admin" as const)
+          : tier === "interactive" || base?.tier === "interactive"
+            ? ("interactive" as const)
+            : ("held" as const),
+      pairing: tier === "pairing" || !!base?.pairing,
+    });
     const waiting = this.upgradeWanted ? this.upgradeTier : null;
-    const wanted =
-      tier === "admin" || waiting === "admin"
-        ? "admin"
-        : tier === "interactive" || waiting === "interactive"
-          ? "interactive"
-          : "held";
+    // While the reconnect's identity is read, the waiters' gateway is unknown: the person's ask
+    // goes with its own tier, and theirs joins it once the read names their gateway.
+    const { tier: wanted, pairing } = raise(
+      !this.upgradeWanted
+        ? null
+        : this.resumeRead === this.epoch
+          ? this.directAsk
+          : { tier: this.upgradeTier, pairing: this.pairingWanted },
+    );
     if (wanted === "held" && waiting !== "held")
       this.heldBase = ADMIN_SCOPES.filter((scope) => this.state.connection.scopes.includes(scope));
     const target = [...this.tierScopes(wanted), ...(pairing ? [PAIRING_SCOPE] : [])];
@@ -3181,6 +3333,8 @@ export class ClawtrateClient {
     }
     this.upgradeTier = wanted;
     this.pairingWanted = pairing;
+    const direct = this.upgradeWanted ? this.directAsk : null;
+    this.directAsk = forWaiter ? direct : raise(direct);
     this.upgradeWanted = true;
     if (this.state.connection.status === "connected") this.startUpgrade();
   }
@@ -3234,8 +3388,10 @@ export class ClawtrateClient {
       this.scopeUpgrade?.cancelScopeUpgrade();
       this.scopeUpgrade = null;
       this.upgradeTier = "full";
+      this.fullGateway = binding.stamp.gatewayId;
       this.pairingWanted = false;
       this.upgradeWanted = true;
+      this.directAsk = { tier: "full", pairing: false };
       this.startUpgrade();
     })();
     this.fullAttempt = attempt;
@@ -3511,6 +3667,80 @@ export class ClawtrateClient {
       );
   }
 
+  /**
+   * After a hello, access queued for a task change is asked only of the gateway its stamp named
+   * (#782): the request waits for this connection's identity, and a change whose gateway this
+   * isn't is refused, rather than asking a gateway that answered the reconnect at the same address.
+   */
+  private resumeUpgrade(named: string | null = null): void {
+    // A waiter this hello grants (`settleAccessWaiters`) is gone by the read, but still named
+    // its gateway. One withdrawn meanwhile names none.
+    const granted = new Set(
+      this.accessWaiters
+        .filter((waiter) => this.holds(waiter.scope))
+        .map((waiter) => waiter.gatewayId),
+    );
+    granted.delete(null);
+    if (this.accessWaiters.every((waiter) => waiter.gatewayId === null)) {
+      if (this.accessWaiters.length === 0) {
+        // Operations all withdrawn since asked for nothing: no gateway is asked for them, and
+        // what the person asked for goes on as they asked it.
+        if (!this.directAsk) return this.dropAsk();
+        this.upgradeTier = this.directAsk.tier;
+        this.pairingWanted = this.directAsk.pairing;
+        // The hello kept the withdrawn changes' tier, so it didn't take what this one holds.
+        if (this.upgradeTier === "held")
+          this.heldBase = ADMIN_SCOPES.filter((scope) =>
+            this.state.connection.scopes.includes(scope),
+          );
+      }
+      // An accept of full control waits for the read to name the gateway it was made for.
+      if (this.upgradeTier !== "full" || named === this.fullGateway) return this.startUpgrade();
+    }
+    const epoch = this.epoch;
+    this.resumeRead = epoch;
+    void this.readGatewayIdentity().then((id) => {
+      if (this.resumeRead === epoch) this.resumeRead = null;
+      if (epoch !== this.epoch || !this.upgradeWanted) return;
+      const waiters = this.accessWaiters;
+      this.accessWaiters = waiters.filter(
+        (waiter) => waiter.gatewayId === null || waiter.gatewayId === id,
+      );
+      for (const waiter of waiters)
+        if (!this.accessWaiters.includes(waiter))
+          waiter.reject(new Error(id === null ? IDENTITY_UNREAD : ANOTHER_GATEWAY));
+      // A device-access ask sent during the read went alone: the changes on this gateway need write.
+      if (this.accessWaiters.length > 0 && this.upgradeTier === "held") {
+        this.upgradeTier = "interactive";
+        this.scopeUpgrade?.cancelScopeUpgrade();
+        this.scopeUpgrade = null;
+      }
+      // An accept of full control made on another gateway, or on one this read can't name, ends
+      // as a failure the person can try again from Settings, never quietly, and nothing is sent.
+      // An accept still being saved keeps its place: its tier isn't set yet.
+      if (this.upgradeTier === "full" && id !== this.fullGateway) {
+        this.fullAttempt = null;
+        this.failAccess(
+          new AccessRequestError("error", id === null ? IDENTITY_UNREAD : ANOTHER_GATEWAY),
+        );
+        return;
+      }
+      if (this.accessWaiters.length > 0 || (id !== null && granted.has(id)))
+        return this.startUpgrade();
+      // A request asked for on this connection meanwhile is under way: its answer settles it.
+      if (this.scopeUpgrade) return;
+      // No waiter is left: as if none had waited.
+      this.resumeUpgrade(id);
+    });
+  }
+
+  /** A queued ask no one waits on any more goes, and the access state with it. */
+  private dropAsk(): void {
+    this.upgradeWanted = false;
+    this.pairingWanted = false;
+    this.setUpgrade(initialScopeUpgrade);
+  }
+
   private failAccess(error: AccessRequestError): void {
     this.upgradeWanted = false;
     this.pairingWanted = false;
@@ -3550,7 +3780,11 @@ export class ClawtrateClient {
    * will not bring one, so the operation fails at once and stays retryable.
    * `owner` names the viewer that asked, so its operations can be withdrawn.
    */
-  private ensureScope(scope: string, owner: object | null = null): Promise<void> {
+  private ensureScope(
+    scope: string,
+    owner: object | null = null,
+    gatewayId: string | null = null,
+  ): Promise<void> {
     if (this.holds(scope)) return Promise.resolve();
     const connection = this.state.connection;
     if (connection.status === "error" || connection.status === "idle" || !this.protocol) {
@@ -3573,7 +3807,7 @@ export class ClawtrateClient {
       );
     }
     const waiting = new Promise<void>((resolve, reject) => {
-      this.accessWaiters.push({ scope, resolve, reject, owner });
+      this.accessWaiters.push({ scope, resolve, reject, owner, gatewayId });
     });
     // Not meant to be held yet, or held and then lost (capped or revoked) on a
     // live connection: ask the gateway's owner. Otherwise the connection is
@@ -3582,7 +3816,7 @@ export class ClawtrateClient {
       !this.state.connection.requestedScopes.includes(scope) ||
       this.state.connection.status === "connected"
     ) {
-      this.requestAccess().catch((error: unknown) => {
+      this.requestAccess("interactive", true).catch((error: unknown) => {
         this.failAccess(new AccessRequestError("error", errorMessage(error)));
       });
     }
@@ -4013,6 +4247,8 @@ export class ClawtrateClient {
       // The message a task waits to be named from goes under its new key.
       const naming = this.taskNames.get(key);
       if (naming?.first === messageId) naming.first = id;
+      if (naming?.later.includes(messageId))
+        naming.later = naming.later.map((each) => (each === messageId ? id : each));
       const kept = this.attachmentContent.get(messageId);
       if (kept) {
         this.attachmentContent.delete(messageId);
@@ -4094,6 +4330,7 @@ export class ClawtrateClient {
         message.status !== "handled")
     )
       return;
+    this.releaseFirst(key, messageId);
     this.dropAttachments(messageId);
     this.updateActivity(key, (activity) => ({
       ...removeMessage(activity, messageId),
@@ -4107,6 +4344,7 @@ export class ClawtrateClient {
   cancelQueued(key: string, messageId: string): void {
     const message = this.outgoing(key, messageId);
     if (!message || (message.status !== "queued" && message.status !== "held")) return;
+    this.releaseFirst(key, messageId);
     // A cancelled message is never sent: its files are not kept.
     this.dropAttachments(messageId);
     this.updateActivity(key, (activity) =>
@@ -4141,6 +4379,7 @@ export class ClawtrateClient {
 
   takeBack(key: string, messageId: string): { text: string; attachments: OutgoingAttachment[] } {
     const { text, attachments: files } = this.peekTakeBack(key, messageId);
+    this.releaseFirst(key, messageId);
     this.dropAttachments(messageId);
     this.updateActivity(key, (activity) =>
       updateMessage(cancelQueuedRun(activity, messageId, this.now()), messageId, {
@@ -4364,9 +4603,10 @@ export class ClawtrateClient {
       this.keepTaskName(key, {
         stage: "waiting",
         sessionId,
+        gatewayId: this.state.connection.gatewayId,
         textless: [],
         first: id,
-        withMessage: true,
+        later: [],
       });
     }
     // A caller holds one interest in the new task; one settled later is kept for its message.
@@ -4651,6 +4891,11 @@ export class ClawtrateClient {
       // A send that starts its own run names that run's request: what a failed turn's
       // "Copy request ID" gives (F-301). A steer joins a run another frame started.
       const starts = message.mode !== "steer";
+      // A run it starts runs under the message's id: the name a bot takes in it is judged by it,
+      // and by the files it carried. A steer makes the run it joins more than one message's.
+      const files = this.attachmentContent.get(messageId)?.files ?? [];
+      if (starts) this.botNames.sent(key, message.id, message.text, files.length > 0);
+      else if (message.runId) this.botNames.steered(message.runId);
       const send = (frame: typeof params) =>
         this.request("chat.send", frame, {
           onSent: (requestId) => {
@@ -4818,7 +5063,11 @@ export class ClawtrateClient {
       }
     }
     // Accepted is not confirmed: the files stay until history holds the message or the user deletes it.
-    if (command) this.dropAttachments(messageId);
+    if (command) {
+      this.dropAttachments(messageId);
+      // A command names no task: one waiting to be named from it waits for the next message.
+      this.releaseFirst(key, messageId);
+    }
     // Accepted: the message a task waits to be named from may be shown to a model now.
     else this.nameAccepted(key, messageId, message.text);
     this.scheduleHistory(key);
@@ -5105,6 +5354,10 @@ export class ClawtrateClient {
         noteStoppedWith(activity, runId, (now) => ({ ...now, [kind]: [...now[kind], sessionKey] })),
       );
     const rawOf = (step: Run["steps"][number]) => step.raw ?? this.raw.get(key, step.id);
+    // The connection the run ended on: no retry goes to another gateway, and the wait for the
+    // gateway's own turn is recorded only on this connection (#645).
+    const target = this.target;
+    const epoch = this.epoch;
     const recipients = recipientLinks([run], rawOf).map(async (link) => {
       if (!link.sessionKey) return;
       const known = link.runId ? transcript.linkedRuns[link.runId] : undefined;
@@ -5112,10 +5365,17 @@ export class ClawtrateClient {
       if (!link.runId) return note("uncertain", link.sessionKey);
       const params = { sessionKey: link.sessionKey, runId: link.runId };
       for (let attempt = 0; ; attempt += 1) {
+        // Never asked of another gateway: after a switch, a retry's wait for access can end on it.
+        if (this.target !== target) return note("unanswered", link.sessionKey);
         try {
           const stopped = asRecord(await this.request("chat.abort", params));
           // `aborted: false`: nothing of it was running any more.
-          if (stopped?.aborted === true) note("bots", link.sessionKey);
+          if (stopped?.aborted === true) {
+            note("bots", link.sessionKey);
+            // Its reply was to come later: the gateway now starts a turn here by itself (#645).
+            if (link.deliveryPending && this.target === target && this.epoch === epoch)
+              this.expectFollowUp(key, link.sessionKey, link.runId, runId);
+          }
           return;
         } catch (error) {
           this.logFailure("warn", "chat.abort of a recipient", error);
@@ -5133,6 +5393,185 @@ export class ClawtrateClient {
       }
     });
     await Promise.all(recipients);
+  }
+
+  /**
+   * A recipient's run this client stopped for a Stop in `key` had its reply still to come
+   * (`delivery: {status: "pending"}`). Once that run ends without a reply, the gateway itself
+   * starts one turn in `key` (OpenClaw 2026.10.6 and 2026.11.10, `runSessionsSendA2AFlow`): a
+   * message, sent as the recipient's, that the delivery failed and the bot may retry. That turn is
+   * waited for here and stopped once found (`stopFollowUps`).
+   */
+  private expectFollowUp(
+    key: string,
+    sessionKey: string,
+    recipientRunId: string,
+    stoppedRunId: string,
+  ): void {
+    const now = this.now();
+    // Expired waits, and waits of an earlier connection (a reconnect to the same address keeps
+    // them), give way before the bound is checked: neither can stop anything any more.
+    for (const [held, each] of this.followUps)
+      if (each.until <= now || each.target !== this.target || each.epoch !== this.epoch)
+        this.followUps.delete(held);
+    if (this.followUps.size >= MAX_FOLLOW_UPS) return;
+    const id = (value: string) => capId(value, MAX_ID_CHARS);
+    this.followUps.set(`${key}\u0000${id(sessionKey)}\u0000${id(recipientRunId)}`, {
+      stopped: stoppedRunId,
+      until: now + FOLLOW_UP_WAIT_MS,
+      claimedBy: null,
+      asked: false,
+      target: this.target,
+      epoch: this.epoch,
+    });
+    // It may be shown already.
+    this.afterActivity(key);
+  }
+
+  /**
+   * Stop the turn the gateway started by itself in `key` after a Stop of this client's (#645), as
+   * that Stop would have: the person stopped the exchange, and that turn may redo it. It is found
+   * by what the gateway sends, never by its words: the first run of the task after the stopped
+   * one that was started by an inter-session message (its keyed row) from the stopped recipient's
+   * session through `sessions_send`, and not already another awaited turn. That run claims the
+   * wait whatever its state: one that ended before it was seen leaves a later message from that
+   * bot alone. It is stopped only while still active, and only on the gateway the wait was made
+   * on. Where the turn can't be told from a wanted one it runs: the gateway's relay of a reply,
+   * and its note for another send, have the same form, so nothing is stopped when the
+   * recipient's run is known to have finished well (the abort came too late: this is its reply),
+   * or when another send of this task to that session could be the one answered (`mayBeAnswer`).
+   * A claimed turn whose stop was withheld (no write access yet, or not yet the task's current
+   * run) is looked at again on later passes; its stop is asked once. A turn the person has
+   * steered is theirs, and runs (`steeredByPerson`).
+   */
+  private stopFollowUps(key: string, transcript: Transcript): void {
+    if (this.followUps.size === 0) return;
+    const now = this.now();
+    const claimed = new Set<string>();
+    for (const [held, expected] of this.followUps)
+      if (held.startsWith(`${key}\u0000`) && expected.claimedBy) claimed.add(expected.claimedBy);
+    for (const [held, expected] of [...this.followUps]) {
+      const [task, sessionKey, recipientRunId] = held.split("\u0000") as [string, string, string];
+      if (task !== key) continue;
+      if (
+        expected.until <= now ||
+        expected.target !== this.target ||
+        expected.epoch !== this.epoch
+      ) {
+        this.followUps.delete(held);
+        continue;
+      }
+      if (expected.asked) continue;
+      let run: Run | undefined;
+      if (expected.claimedBy) run = findRun(transcript, expected.claimedBy);
+      else {
+        const stopped = findRun(transcript, expected.stopped);
+        run = transcript.runs.find(
+          (each) =>
+            each.id !== expected.stopped &&
+            !claimed.has(each.id) &&
+            startedAfter(each, stopped) &&
+            startedBySend(transcript, each, sessionKey),
+        );
+        if (!run) continue;
+        this.followUps.set(held, { ...expected, claimedBy: run.id });
+        claimed.add(run.id);
+      }
+      if (!run || !isActive(run.state) || run.state === "stopping" || run.stopRequestedAt !== null)
+        continue;
+      if (transcript.linkedRuns[recipientRunId]?.state === "completed") continue;
+      if (steeredByPerson(transcript, run)) continue;
+      if (this.mayBeAnswer(transcript, key, sessionKey, recipientRunId, run)) continue;
+      if (!this.state.connection.canWrite || this.options.readOnly) continue;
+      if (runningRunId(transcript, run.id) !== run.id || !run.bound) continue;
+      this.followUps.set(held, { ...this.followUps.get(held)!, asked: true });
+      void this.stopFollowUp(key, run.id, expected.stopped, sessionKey, expected);
+      // One per pass: the change runs this again with the task as it is now.
+      return;
+    }
+  }
+
+  /**
+   * The Stop of a turn the gateway started by itself (#645), apart from the person's own Stop:
+   * it withdraws no steer and parks no message (`parkAfterStop` leaves a run stopped as a
+   * follow-up alone), since what the person sends meanwhile is theirs. One abort, sent only on
+   * the connection its wait was made on (`target` and `epoch`): it is never retried, so it never
+   * reaches another connection. The stopped run's note names the turn only once the gateway
+   * confirms the abort (`aborted: true`). Anything else (refused, no answer, `aborted: false`)
+   * takes the marker back, with nothing said: what ends the turn then is not this stop.
+   */
+  private async stopFollowUp(
+    key: string,
+    runId: string,
+    stoppedRunId: string,
+    sessionKey: string,
+    connection: { target: number; epoch: number },
+  ): Promise<void> {
+    const giveUp = () =>
+      this.updateActivity(key, (activity) => unmarkStoppedAsFollowUp(activity, runId));
+    if (this.target !== connection.target || this.epoch !== connection.epoch) return;
+    this.updateActivity(key, (activity) =>
+      requestStop(markStoppedAsFollowUp(activity, runId), runId, this.now()),
+    );
+    try {
+      const result = asRecord(await this.request("chat.abort", { sessionKey: key, runId }));
+      if (result?.aborted === true) {
+        this.updateActivity(key, (activity) =>
+          noteStoppedWith(activity, stoppedRunId, (now) => ({
+            ...now,
+            followUps: [...now.followUps, sessionKey],
+          })),
+        );
+        return;
+      }
+      giveUp();
+      // Nothing was aborted: the turn ended already. Its terminal event or history settles it.
+      if (result?.aborted === false) this.scheduleHistory(key);
+    } catch (error) {
+      this.noteMissingScope(error);
+      giveUp();
+    }
+  }
+
+  /**
+   * Whether `run` could instead answer another of this task's sends to `sessionKey` whose reply was
+   * to come later: the gateway starts a turn of the same form for each, its reply or its note that
+   * the delivery failed, once that send's recipient's run has ended, and nothing in that turn
+   * names the send it answers. So any such send counts while its recipient's run is not known to
+   * be still going, however many turns of that form came since: one of them may have been the
+   * other bot's own message, and the answer still to come. A send whose recipient's run finished
+   * well always counts, awaited or not: its reply is owed. Otherwise a send doesn't count when
+   * `run` made it (a turn doesn't answer its own message), or when what the gateway starts for it
+   * is itself awaited as the follow-up of a Stop.
+   */
+  private mayBeAnswer(
+    transcript: Transcript,
+    key: string,
+    sessionKey: string,
+    recipientRunId: string,
+    run: Run,
+  ): boolean {
+    const rawOf = (step: Run["steps"][number]) => step.raw ?? this.raw.get(key, step.id);
+    return transcript.runs.some(
+      (sender) =>
+        sender.id !== run.id &&
+        recipientLinks([sender], rawOf).some((link) => {
+          if (link.sessionKey !== sessionKey || !link.deliveryPending) return false;
+          // A send whose recipient's run isn't named: nothing is awaited for it, and its reply
+          // could be this turn.
+          if (!link.runId) return true;
+          const runId = capId(link.runId, MAX_ID_CHARS);
+          const linked = transcript.linkedRuns[runId];
+          // Its recipient finished well, its abort too late or never sent: its real reply is owed,
+          // and could be this turn, whatever else awaits it.
+          if (linked?.state === "completed") return true;
+          // The send whose stopped recipient this turn answers, or another that a Stop awaits too.
+          if (runId === recipientRunId) return false;
+          if (this.followUps.has(`${key}\u0000${sessionKey}\u0000${runId}`)) return false;
+          // Still running: what the gateway starts for it comes only after it ends.
+          return !(linked && isActive(linked.state));
+        }),
+    );
   }
 
   // Approvals -------------------------------------------------------------------
@@ -5820,10 +6259,13 @@ export class ClawtrateClient {
     if (next.runs.length > FOREIGN_RUNS_PER_SESSION) {
       next = { ...next, runs: next.runs.slice(-FOREIGN_RUNS_PER_SESSION) };
     }
-    // Steps of foreign runs are not shown; keep only the run states, within the run bound.
+    // Steps of foreign runs are not shown; keep only the run states, within the run bound. Nor is
+    // a run followed while its task is not open (`Run.followed`).
     next = {
       ...next,
-      runs: next.runs.map((run) => enforce(RUN, run.steps.length ? { ...run, steps: [] } : run)),
+      runs: next.runs.map((run) =>
+        enforce(RUN, unfollowed(run.steps.length ? { ...run, steps: [] } : run)),
+      ),
     };
     // The id pairs the session's turns were named by, newest kept, as a task's own are.
     const aliasKeys = Object.keys(next.queueAliases);
@@ -5836,6 +6278,11 @@ export class ClawtrateClient {
       };
     this.foreign.delete(sessionKey);
     this.foreign.set(sessionKey, next);
+    // A quiet end is one only once its history has been read (#680).
+    const quiet = [...quietPending(next.runs)].filter(
+      (id) => findRun(before, id)?.quietEnd !== "pending",
+    );
+    if (quiet.length > 0) void this.settleForeignQuiet(sessionKey, new Set(quiet));
     while (this.foreign.size > FOREIGN_SESSIONS) {
       const oldest = this.foreign.keys().next().value as string;
       this.foreign.delete(oldest);
@@ -6002,7 +6449,7 @@ export class ClawtrateClient {
 
   /**
    * What the composer's "/" or "@" menu lists for a task (`composer-menus.ts`), read now and
-   * kept nowhere (F-071, F-070). Each read is `operator.read`.
+   * kept nowhere (F-071, F-070). Each read is `operator.read`, `skills.library.list` included.
    */
   async readComposerMenu(key: string, trigger: "/" | "@"): Promise<MenuRow[]> {
     if (this.state.connection.status !== "connected")
@@ -6017,12 +6464,15 @@ export class ClawtrateClient {
       return mentionRows(listedBots(this.state), routines);
     }
     const agentId = botIdFromSessionKey(key);
-    const [skills, metadata] = await Promise.all([
+    const [skills, metadata, library] = await Promise.all([
       agentId ? this.request("skills.status", { agentId }).catch(() => null) : null,
       this.request("chat.metadata", { sessionKey: key }).catch(() => null),
+      // The library skills this task has, the person's own among them.
+      this.request("skills.library.list", { sessionKey: key }).catch(() => null),
     ]);
-    if (skills === null && metadata === null) throw new Error("The gateway did not list them.");
-    return slashRows(skills, metadata);
+    if (skills === null && metadata === null && library === null)
+      throw new Error("The gateway did not list them.");
+    return slashRows(skills, metadata, library);
   }
 
   /**
@@ -6234,18 +6684,19 @@ export class ClawtrateClient {
       phase: "end" | "error";
       pairs: ReadonlyArray<readonly [string, string]>;
     } | null = null,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    // True once its read was answered and applied: a read refused, failed or out of date is not.
     // The read carries its own invalidation token: a deletion of this session
     // cancels it, however many deletions of other sessions follow, and nothing
     // else does. Admission stays within the map and per-session caps.
     const token = { cancelled: false };
     let tokens = this.foreignReads.get(sessionKey);
     if (!tokens) {
-      if (this.foreignReads.size >= MAX_FOREIGN_READ_SESSIONS) return;
+      if (this.foreignReads.size >= MAX_FOREIGN_READ_SESSIONS) return false;
       tokens = new Set();
       this.foreignReads.set(sessionKey, tokens);
     }
-    if (tokens.size >= MAX_FOREIGN_READS_PER_SESSION) return;
+    if (tokens.size >= MAX_FOREIGN_READS_PER_SESSION) return false;
     tokens.add(token);
     try {
       // What this read may settle was active before it was asked, so a run whose
@@ -6255,11 +6706,15 @@ export class ClawtrateClient {
           .filter((run) => ids.has(run.id) && !isTerminal(run.state))
           .map((run) => run.id),
       );
+      // Quiet ends this read may settle: those that ended before it was asked (#680).
+      const quietBefore = quietPending(
+        (this.foreign.get(sessionKey)?.runs ?? []).filter((run) => ids.has(run.id)),
+      );
       let history: RawRecord | null;
       try {
         history = asRecord(await this.request("chat.history", { sessionKey, limit: 40 }));
       } catch {
-        return;
+        return false;
       }
       if (
         generation !== this.generation ||
@@ -6268,11 +6723,14 @@ export class ClawtrateClient {
         // A deletion of this session while the read was on its way supersedes it.
         token.cancelled
       )
-        return;
-      const aliases = Object.fromEntries([
-        ...(terminal?.pairs ?? []),
-        ...historyQueuePairs(history?.messages),
-      ]);
+        return false;
+      // The page's pairs, then those already known, which win: the session's own (retained) and
+      // the terminal frame's.
+      const aliases: Record<string, string> = {
+        ...Object.fromEntries(historyQueuePairs(history?.messages)),
+        ...(this.foreign.get(capId(sessionKey, MAX_ID_CHARS))?.queueAliases ?? {}),
+        ...Object.fromEntries(terminal?.pairs ?? []),
+      };
       const { messages, inFlight } = throughRunAliases(
         history?.messages,
         asRecord(history?.inFlightRun),
@@ -6323,20 +6781,88 @@ export class ClawtrateClient {
           ended,
           inferred,
         );
-        const settled =
+        // Only what the read holds whole: the others are read on (`settleForeignQuiet`).
+        const settled = settleQuietEnds(
           runs.length === merged.length && runs.every((run, i) => run === merged[i])
             ? merged
-            : runs;
+            : runs,
+          coveredRuns(history, quietBefore, (id) => startOf(merged, id), aliases),
+        );
         return {
           ...aliased,
           runs: [...aliased.runs.filter((run) => !ids.has(run.id)), ...settled],
         };
       });
+      return true;
     } finally {
       tokens.delete(token);
       if (tokens.size === 0 && this.foreignReads.get(sessionKey) === tokens)
         this.foreignReads.delete(sessionKey);
     }
+  }
+
+  /**
+   * A run of a session nobody has open ended with an end the gateway marked not to show (#680):
+   * its history says whether that is a quiet answer. One the read did not settle (refused, failed,
+   * or from an earlier connection) stays the failure it was sent as.
+   */
+  private async settleForeignQuiet(sessionKey: string, ids: Set<string>): Promise<void> {
+    const read = await this.readRecipientRuns(sessionKey, ids, this.generation);
+    // Those its read didn't hold whole: read on once (`readQuiet`). A read that wasn't answered
+    // isn't read on: each stays the failure it was sent as.
+    const held = this.foreign.get(sessionKey);
+    const left = quietPending((held?.runs ?? []).filter((run) => ids.has(run.id)));
+    const quiet =
+      read && left.size > 0 && held
+        ? await this.readQuiet(sessionKey, left, held.queueAliases, (id) => startOf(held.runs, id))
+        : null;
+    if (!this.foreign.has(sessionKey)) return;
+    this.updateForeign(sessionKey, (activity) => {
+      const runs = settleQuietEnds(
+        settleQuietEnds(activity.runs, quiet ?? new Set()),
+        ids,
+        quiet === null ? "unread" : "failed",
+      );
+      return runs === activity.runs ? activity : { ...activity, runs };
+    });
+    // The sidebar shows such a task's row by this run (`quietAnswer`).
+    this.publishTasks();
+  }
+
+  /**
+   * One read on, of `QUIET_CHECK_ROWS` rows, for marked ends a read didn't hold whole (#680): the
+   * runs among `ids` it holds whole (`historyCoversRun`) with no row that answered nothing. Null
+   * when the read failed.
+   */
+  private async readQuiet(
+    sessionKey: string,
+    ids: ReadonlySet<string>,
+    aliases: Readonly<Record<string, string>>,
+    started: (runId: string) => number | null,
+  ): Promise<Set<string> | null> {
+    let history: RawRecord | null;
+    try {
+      history = asRecord(
+        await this.request("chat.history", {
+          sessionKey,
+          limit: QUIET_CHECK_ROWS,
+          maxChars: QUIET_CHECK_CHARS,
+        }),
+      );
+    } catch {
+      return null;
+    }
+    // The page's own pairs too: a queued run's rows can be under the gateway's id for it.
+    // A pair the client already knows wins over one inferred from the page.
+    const pairs: Readonly<Record<string, string>> = {
+      ...Object.fromEntries(historyQueuePairs(history?.messages)),
+      ...aliases,
+    };
+    return new Set(
+      [...coveredRuns(history, ids, started, pairs)].filter((id) =>
+        runAliases(id, pairs).every((each) => quietInHistory(history?.messages, each)),
+      ),
+    );
   }
 
   /** Copy the state of every recipient run a task's `sessions_send` results name, where it is known. */
@@ -6641,6 +7167,14 @@ export class ClawtrateClient {
   }
 
   /**
+   * The gateway marks its skill notes (`mapHistory`'s `skillNotesMarked`): OpenClaw 2026.11.10, by
+   * its reported version. An unmarked row of the note's form is then a bot's, never the note.
+   */
+  private marksSkillNotes(): boolean {
+    return openClawAtLeast(this.state.connection.serverVersion, 2026, 11, 10);
+  }
+
+  /**
    * A history item whole, as the gateway has it now, returned without being
    * kept: the way to read text cut to its bound (`TranscriptItem.cut`).
    */
@@ -6652,6 +7186,7 @@ export class ClawtrateClient {
       mapHistory(history?.messages, {
         startedAt: startedTaskSince(history),
         gatewayEvents: this.writesEvents(),
+        skillNotesMarked: this.marksSkillNotes(),
       }).find((item) => item.id === itemId) ?? null
     );
   }
@@ -6895,15 +7430,13 @@ export class ClawtrateClient {
       protocol && this.protocol === protocol && this.epoch === epoch && this.target === target
         ? this.request(method, params)
         : Promise.reject(new Error(CONNECTION_CHANGED));
-    // A bot made in Clawtrate gets the guides right away, as every bot does while the switch is
-    // on, on the connection it was made on. It never fails the creation.
-    if (gatewayId && !this.options.readOnly && this.state.connection.canAdmin)
-      await this.guidesByThemselves(
-        async () => gatewayId,
-        request,
-        () => true,
-        created.botId,
-      ).catch((error: unknown) => this.logFailure("warn", "guides for a new bot", error));
+    // A bot made in Clawtrate gets the guides right away, as every bot does, on the connection it
+    // was made on, once the gateway is known to be the one it was made on. It never fails the
+    // creation.
+    if (gatewayId !== null && (await this.routeIdentityHolds(gatewayId)) && this.guidesWritable())
+      await this.guidesByThemselves(request, created.botId).catch((error: unknown) =>
+        this.logFailure("warn", "guides for a new bot", error),
+      );
     return created;
   }
 
@@ -6911,9 +7444,9 @@ export class ClawtrateClient {
    * Finish a bot whose creation is partial, by its id: what is missing, never a second bot. With
    * `stamp`, as for `createBot`, nothing is sent unless it is still the gateway connected.
    */
-  async finishBot(botId: string, stamp?: GatewayStamp): Promise<CreatedBot> {
-    if (stamp === undefined) return this.accounts.finishBot(botId);
-    return this.accounts.finishBot(botId, await this.requireSameGateway(stamp));
+  async finishBot(botId: string, stamp?: GatewayStamp, account?: string): Promise<CreatedBot> {
+    if (stamp === undefined) return this.accounts.finishBot(botId, undefined, account);
+    return this.accounts.finishBot(botId, await this.requireSameGateway(stamp), account);
   }
 
   dismissBotCreation(): void {
@@ -6957,6 +7490,48 @@ export class ClawtrateClient {
     return this.accounts.setModel(botId, model, effort, this.sameConnection(stamp));
   }
 
+  /**
+   * The Effort menu (#799): the bot's effort alone, for the model the menu was drawn for
+   * (`shown`), and nothing if the bot's model has moved. With `stamp`, as for `changeBotAccount`.
+   */
+  async setBotEffort(
+    botId: string,
+    shown: { provider: string; model: string },
+    effort: string,
+    stamp?: GatewayStamp,
+  ): Promise<void> {
+    if (stamp === undefined) return this.accounts.setEffort(botId, shown, effort);
+    await this.requireSameGateway(stamp);
+    return this.accounts.setEffort(botId, shown, effort, this.sameConnection(stamp));
+  }
+
+  /**
+   * "Allow <model>" (#799): the model the button names (`shown`) onto the model list that refuses
+   * it, while the bot still runs on it. With `stamp`, as for `changeBotAccount`.
+   */
+  async allowBotModel(
+    botId: string,
+    shown: { provider: string; model: string },
+    stamp?: GatewayStamp,
+  ): Promise<void> {
+    if (stamp === undefined) return this.accounts.allowModel(botId, shown);
+    await this.requireSameGateway(stamp);
+    return this.accounts.allowModel(botId, shown, this.sameConnection(stamp));
+  }
+
+  /**
+   * Undo of "Added <model> to …" (#799): that one entry out again, for the addition the screen
+   * shows (`shown`: its bot and its id). With `stamp`, as above.
+   */
+  async undoModelAllowed(
+    shown: { botId: string; id: string },
+    stamp?: GatewayStamp,
+  ): Promise<void> {
+    if (stamp === undefined) return this.accounts.undoAllowed(shown);
+    await this.requireSameGateway(stamp);
+    return this.accounts.undoAllowed(shown, this.sameConnection(stamp));
+  }
+
   /** With `stamp`, as for `changeBotAccount`. */
   async removeBotFallbacks(botId: string, stamp?: GatewayStamp): Promise<void> {
     if (stamp === undefined) return this.accounts.removeFallbacks(botId);
@@ -6983,12 +7558,13 @@ export class ClawtrateClient {
   }
 
   /**
-   * Rename on a name card: `name` and `gatewayId` must be the ones it shows (`bot-names.ts`).
-   * Nothing is sent unless that gateway is still the one connected.
+   * Undo a name a bot took (`bot-names.ts`): only for the change the record still holds, only to
+   * put back `from`, the name the line or the settings showed, on the gateway they read it from
+   * (`stamp`).
    */
-  acceptBotName(botId: string, name: string, stamp: GatewayStamp): Promise<void> {
+  undoBotName(botId: string, run: string, from: string, stamp: GatewayStamp): Promise<void> {
     if (this.options.readOnly) return Promise.reject(new Error("This host only reads."));
-    return this.botNames.accept(botId, name, stamp);
+    return this.botNames.undo(botId, run, from, stamp);
   }
 
   /**
@@ -7056,14 +7632,9 @@ export class ClawtrateClient {
     return this.deviceApprovals.refuse(requestId, why, listedOn);
   }
 
-  /** Not now on a name card: kept on this device for that bot and that name. */
-  /** Not now, with whether it answered the card shown now. */
-  async declineBotName(
-    botId: string,
-    name: string,
-    stamp: GatewayStamp,
-  ): Promise<{ declined: boolean }> {
-    return { declined: await this.botNames.decline(botId, name, stamp) };
+  /** Put a bot's name line away on this device, only while it is the change `run` names. Nothing is sent. */
+  async dismissBotName(botId: string, run: string, stamp: GatewayStamp): Promise<void> {
+    this.botNames.dismiss(botId, run, stamp);
   }
 
   /** A new picture for a bot: a creature with its choice inside, or the person's own (`avatar.ts`). */
@@ -7116,13 +7687,13 @@ export class ClawtrateClient {
     this.requireSameTarget(stamp);
     if (!alive()) throw new Error("Not connected to the gateway.");
     const gatewayId = stamp.gatewayId;
-    if (gatewayId === null)
-      throw new Error("The gateway hasn't said which gateway it is, so nothing was sent.");
+    if (gatewayId === null) throw new Error(UNNAMED_GATEWAY);
     const here = await this.readGatewayIdentity();
     // A bot command can be the first to identify this connection after discovery got no ID.
     this.confirmGatewayIdentity(here, alive);
     if (!alive()) throw new Error(CONNECTION_CHANGED);
-    // `gatewayId` is known here, so a gateway that names none (null) never matches it.
+    // An identity that wasn't read never matches, but it isn't known to be another gateway's.
+    if (here === null) throw new Error(IDENTITY_UNREAD);
     if (here !== gatewayId) throw new Error(ANOTHER_GATEWAY);
     return { gatewayId, target: stamp.target };
   }
@@ -7415,13 +7986,18 @@ export class ClawtrateClient {
     }
   }
 
-  /** Read the bot list again, after a bot was created or changed here. */
-  private async refreshBots(): Promise<void> {
+  /**
+   * Read the bot list again, after a bot was created or changed here. Answers with every bot the
+   * reply lists, past the display's cap too, held by no one (a name check reads it once), or null
+   * when the reply wasn't the newest on this connection and was set aside.
+   */
+  private async refreshBots(): Promise<ReturnType<typeof mapAgents> | null> {
     const generation = this.generation;
     const issued = ++this.botsIssued;
     const result = await this.request("agents.list", {});
-    if (generation !== this.generation || !this.newestBots(issued)) return;
+    if (generation !== this.generation || !this.newestBots(issued)) return null;
     this.applyBots(result);
+    return mapAgents(result);
   }
 
   /**
@@ -7618,17 +8194,23 @@ export class ClawtrateClient {
   }
 
   /**
-   * Clawtrate's guides in the bots' `AGENTS.md` (guides.ts), read now, with this device's record
-   * for the gateway and whether the voice plugin adds its guide too, stamped with where it was
-   * read. A guide change on its way (one of Clawtrate's own after a connect included) finishes
-   * first, so what is shown is what it left. A record that can't be read is said, never guessed.
-   * Reads need `operator.read`.
+   * Clawtrate's guides in the bots' `AGENTS.md` (guides.ts), read now, stamped with where they were
+   * read. A guide change on its way (Clawtrate's own after a connect included) finishes first, so
+   * what is shown is what it left. Reads need `operator.read`.
    */
   async readBotGuides(): Promise<BotGuidesAnswer> {
-    await this.guidesChanges;
+    // Bound to the connection it was asked on, before any wait: one that changes meanwhile
+    // never answers for the one asked about.
     const protocol = this.protocol;
     const epoch = this.epoch;
     const target = this.target;
+    // The change after this connection's connect is put in line only once its first reads are
+    // done: a read made before then waits for it to be in line, then for it to finish.
+    const pass = this.guidesConnectPass;
+    if (pass?.epoch === epoch) await pass.queued;
+    await this.guidesChanges;
+    if (this.protocol !== protocol || this.epoch !== epoch || this.target !== target)
+      throw new Error(CONNECTION_CHANGED);
     const alive = () =>
       protocol !== null &&
       this.protocol === protocol &&
@@ -7637,146 +8219,20 @@ export class ClawtrateClient {
       this.state.connection.status === "connected";
     const gatewayId = await this.readGatewayIdentity();
     this.confirmGatewayIdentity(gatewayId, alive);
-    // Learning the name can queue Clawtrate's own change on this connection: what is shown is
+    // Learning the name here can put the change that waited for it in line: what is shown is
     // what that change leaves.
     await this.guidesChanges;
-    const record =
-      gatewayId === null ? null : await this.guidesRecord(gatewayId).catch(() => undefined);
-    // Off only by the device-wide default: this gateway has no choice of its own yet.
-    const inherited =
-      gatewayId !== null &&
-      record?.on === false &&
-      (await this.host.storage.get(guidesKey(gatewayId)).catch(() => "")) === null;
-    // Every read goes out on the connection this one began on: one gateway's record is never shown
-    // with another's files.
+    // Every read goes out on the connection this one began on: one gateway's files are never
+    // shown as another's.
     const request = (method: string, params: unknown) =>
       alive() ? this.request(method, params) : Promise.reject(new Error(CONNECTION_CHANGED));
-    const [folders, voice] = await Promise.all([
-      readGuideFolders(request, record ?? null),
-      readVoice(request, this.voiceAdvertised).catch(() => null),
-    ]);
-    return {
-      folders,
-      record: record ?? null,
-      unreadable: record === undefined,
-      inherited,
-      voicePlugin: voice?.status === "read" && voice.on && voice.hook === "allowed",
-      errors: [],
-      stamp: { gatewayId: alive() ? gatewayId : null, target },
-    };
+    const folders = await readGuideFolders(request);
+    return { folders, stamp: { gatewayId: alive() ? gatewayId : null, target } };
   }
 
   /**
-   * Change the guides as the person asked (`GuidesChange`: the switch, a row's Add, Replace or
-   * Remove), on the gateway and bots the screen was read from (`stamp`), then read them back: the
-   * answer is what the files hold, never what was sent. Each writes the bots' files, so each needs
-   * `operator.admin`. The voice plugin's own setting is never changed from here. Nothing is sent
-   * or saved once `owner`, the viewer that asked, is gone.
-   */
-  async changeBotGuides(
-    change: GuidesChange,
-    stamp: GatewayStamp,
-    owner: object | null = null,
-  ): Promise<BotGuidesAnswer> {
-    if (change.action === "auto") throw new Error("invalid guides change");
-    if (this.options.readOnly || !this.state.connection.canAdmin)
-      throw new AdminNeededError("Changing the bots' instructions");
-    const { gatewayId } = await this.requireSameGateway(stamp);
-    this.checkNotWithdrawn(owner);
-    const protocol = this.protocol;
-    const epoch = this.epoch;
-    const request = (method: string, params: unknown) =>
-      protocol && this.protocol === protocol && this.epoch === epoch && this.target === stamp.target
-        ? this.request(method, params)
-        : Promise.reject(new Error(CONNECTION_CHANGED));
-    const storage = this.host.storage;
-    const ok = (done: Promise<unknown>) =>
-      done.then(
-        () => true,
-        () => false,
-      );
-    const save = (record: GuidesRecord) =>
-      ok(storage.set(guidesKey(gatewayId), JSON.stringify(record)));
-    /** Saved when it differs from `was`: false only when a save was needed and failed. */
-    const saveIfChanged = (record: GuidesRecord | null, was: GuidesRecord | null) =>
-      !record || JSON.stringify(record) === JSON.stringify(was) ? true : save(record);
-    /** What a failed save after a change says: that files changed only when some did. */
-    const notSaved = (wrote: boolean) => (wrote ? GUIDES_NOT_RECORDED : GUIDES_NOT_SAVED);
-    const { errors } = await this.oneGuidesChangeAtATime(async () => {
-      // The viewer may have gone while the change waited its turn, or while the record was read:
-      // then nothing is sent or saved.
-      this.checkNotWithdrawn(owner);
-      const before = await this.guidesRecord(gatewayId).catch(() => undefined);
-      this.checkNotWithdrawn(owner);
-      // Unreadable: whether the switch is off can't be told, so nothing is changed.
-      if (before === undefined) return { record: null, errors: [GUIDES_NOT_READ] };
-      // The switch is saved first, off and on, as this gateway's own choice: if it can't be,
-      // nothing is changed, so the files and this device's record never disagree about what the
-      // person last asked for. Off holds from then on: nothing this device does adds a section
-      // while it lasts. Off is also saved as the device-wide default, so a gateway this device has
-      // no record of reads off too; On changes this gateway only and leaves that default as it
-      // is, so a gateway showing Off by the default keeps it until it is turned on there.
-      if (change.action === "switch") {
-        const first = withdrawnRecord(change) ?? { on: true, bots: before?.bots ?? [] };
-        if (!(await saveIfChanged(first, before)))
-          return { record: before, errors: [GUIDES_NOT_SAVED] };
-        const unseen =
-          !change.on && !(await ok(storage.set(GUIDES_DEFAULT_KEY, JSON.stringify(offRecord()))))
-            ? [GUIDES_DEFAULT_NOT_SAVED]
-            : [];
-        // A failure after the saves keeps what was saved, and says so with what failed.
-        const result = await applyGuidesChange(request, first, change).catch((error: unknown) => ({
-          record: first,
-          errors: [error instanceof Error ? error.message : String(error)],
-          wrote: false,
-          missing: [] as string[][],
-        }));
-        // A file that doesn't exist yet is read again when a run of its bot ends, as after a connect.
-        if (change.on) this.armGuidesMissing(result.missing.flat(), stamp.target);
-        if (change.on && !(await saveIfChanged(result.record, first)))
-          return {
-            ...result,
-            errors: [...result.errors, result.wrote ? GUIDES_NOT_RECORDED : GUIDES_ON_NOT_RECORDED],
-          };
-        return { ...result, errors: [...unseen, ...result.errors] };
-      }
-      // A row's Add, Replace or Remove is saved last, once the files hold it.
-      const result = await applyGuidesChange(request, before, change);
-      if (!(await saveIfChanged(result.record, before)))
-        return { ...result, errors: [...result.errors, notSaved(result.wrote)] };
-      return result;
-    });
-    // A read-back that fails still carries what the change said, the saves' warnings included.
-    const read = await this.readBotGuides().catch((error: unknown) => {
-      if (errors.length === 0) throw error;
-      throw new Error(
-        [...errors, error instanceof Error ? error.message : String(error)].join(" "),
-      );
-    });
-    return { ...read, errors };
-  }
-
-  /**
-   * This device's record for a gateway, or null when it has none. With none, the device-wide
-   * default applies: off once the person turned the switch off on any gateway. Turning it on for
-   * a gateway saves that gateway's own record and leaves the default as it is. A read the host's storage refuses, or a stored value that isn't a record, fails: it is
-   * never taken for no record, which reads as on.
-   */
-  private async guidesRecord(gatewayId: string): Promise<GuidesRecord | null> {
-    const unreadable = () => new Error("This device's record of the guides can't be read.");
-    const stored = await this.host.storage.get(guidesKey(gatewayId));
-    if (stored !== null) return parseGuidesRecord(stored) ?? Promise.reject(unreadable());
-    const fallback = await this.host.storage.get(GUIDES_DEFAULT_KEY);
-    if (fallback === null) return null;
-    const read = parseGuidesRecord(fallback);
-    if (!read) throw unreadable();
-    return read.on ? null : offRecord();
-  }
-
-  /**
-   * The guide changes (the person's, a new bot's, the one after a connect) run one at a time,
-   * each from reading the record to saving it, so none acts on a record another changed
-   * meanwhile: turning the switch off is never undone by a change that read the record before it.
+   * The guide changes (a new bot's, the one after a connect, the one after a run) run one at a
+   * time, so two never write the same file from the same read.
    */
   private oneGuidesChangeAtATime<T>(run: () => Promise<T>): Promise<T> {
     const turn = this.guidesChanges.then(run, run);
@@ -7784,84 +8240,101 @@ export class ClawtrateClient {
     return turn;
   }
 
+  /** Whether this client writes the bots' files at all: admin access, not read-only, not turned off. */
+  private guidesWritable(): boolean {
+    return (
+      this.options.keepGuides !== false && !this.options.readOnly && this.state.connection.canAdmin
+    );
+  }
+
   /**
-   * Clawtrate's own guide change (`auto`), with nothing asked: while the switch is on (no record
-   * yet reads as on, unless the device-wide default is off), with admin access and not from a
-   * read-only viewer, every bot this device never knew the section in gets it, unless its file
-   * doesn't exist yet or would grow past the gateway's own limit, and an older one is brought up
-   * to date, each held to the hash read; `bot` keeps it to one bot. What holds a marked section is
-   * recorded, so a section cleared later reads as removed and is left. It is saved after the
-   * files, and a failure is logged, never shown or thrown. Answers whether the gateway named
-   * itself, and the bots whose file doesn't exist yet.
+   * Clawtrate's own guide change, with nothing asked (`keepGuidesCurrent`): every bot's section
+   * kept as this build writes it, or `bot`'s alone, each file held to the hash read. A failure is
+   * logged, never shown or thrown, and nothing is remembered of it: the next occasion tries again.
+   * Answers the bots whose file doesn't exist yet.
    */
   private async guidesByThemselves(
-    identify: () => Promise<string | null>,
     request: (method: string, params: unknown) => Promise<unknown>,
-    current: () => boolean,
     bot?: string,
-  ): Promise<{ named: boolean; missing: string[] }> {
-    const { errors, named, missing } = await this.oneGuidesChangeAtATime(async () => {
-      const nothing = { errors: [] as string[], named: true, missing: [] as string[] };
-      const gatewayId = await identify();
-      if (gatewayId === null) return { ...nothing, named: false };
-      if (!current()) return nothing;
-      // A record that can't be read may say off: nothing is written until it can be.
-      const record = await this.guidesRecord(gatewayId).catch(() => undefined);
-      if (record === undefined) return { ...nothing, errors: [GUIDES_NOT_READ] };
-      if (!current()) return nothing;
-      const result = await applyGuidesChange(
-        request,
-        record,
-        bot === undefined ? { action: "auto" } : { action: "auto", bot },
-      ).catch((error: unknown) => ({
-        record: null,
-        errors: [error instanceof Error ? error.message : String(error)],
-        missing: [] as string[][],
-      }));
-      if (result.record && JSON.stringify(result.record) !== JSON.stringify(record))
-        await this.host.storage
-          .set(guidesKey(gatewayId), JSON.stringify(result.record))
-          .catch((error: unknown) => result.errors.push(String(error)));
-      return { errors: result.errors, named: true, missing: result.missing.flat() };
-    });
+    /** Decided in line, just before: whether to write at all. */
+    ready: () => Promise<boolean> = async () => true,
+  ): Promise<string[]> {
+    const { errors, missing } = await this.oneGuidesChangeAtATime(async () =>
+      (await ready())
+        ? keepGuidesCurrent(request, bot).catch((error: unknown) => ({
+            errors: [error instanceof Error ? error.message : String(error)],
+            missing: [] as string[],
+          }))
+        : { errors: [] as string[], missing: [] as string[] },
+    );
     for (const error of errors) this.logFailure("warn", "guides", error);
-    return { named, missing };
+    return missing;
   }
 
   /**
    * Clawtrate's own guide change on the gateway now connected (`guidesByThemselves`): after each
    * connect, for every bot; with `bot`, for one bot only (one made outside Clawtrate that the bot
-   * list showed on this connection, or one whose file was missing and whose run just ended).
-   * When the gateway doesn't name itself, the change runs again once, as soon as this connection
-   * learns its name (`confirmGatewayIdentity`). The bots whose file doesn't exist yet are read
-   * again, once each on this connection, when a run of theirs ends (`guidesAfterRun`).
+   * list showed on this connection, or one whose file was missing and whose run just ended). The
+   * bots whose file doesn't exist yet are read again, once each on this connection, when a run of
+   * theirs ends (`guidesAfterRun`).
    */
   private async keepGuides(
     generation: number,
     epoch: number,
-    options: { bot?: string; gatewayId?: string; afterRun?: boolean } = {},
+    options: { bot?: string; afterRun?: boolean; gatewayId?: string } = {},
   ): Promise<void> {
     const current = () =>
       generation === this.generation &&
       epoch === this.epoch &&
       this.state.connection.status === "connected" &&
-      this.state.connection.canAdmin &&
-      !this.options.readOnly;
+      this.guidesWritable();
     if (!current()) return;
-    if (options.bot === undefined) this.guidesMissing.clear();
+    if (options.bot === undefined) {
+      this.guidesMissing.clear();
+      // What builds before #795 kept on this device for their switch: nothing reads it now.
+      for (const key of oldGuidesKeys(this.state.connection.gatewayId))
+        void this.host.storage.delete(key).catch(() => undefined);
+    }
+    // In line at once, so a read of the guides made meanwhile waits for what it leaves. Nothing
+    // is written until the gateway has named itself, as the saved route's gateway when the
+    // connection has one: while it hasn't, the change waits for the name (`guidesUnnamed`).
     const known = options.gatewayId;
-    // In line at once, so a read of the guides made meanwhile waits for what it leaves.
-    const { named, missing } = await this.guidesByThemselves(
-      known === undefined ? () => this.readGatewayIdentity() : async () => known,
+    const missing = await this.guidesByThemselves(
       (method, params) =>
         current() ? this.request(method, params) : Promise.reject(new Error(CONNECTION_CHANGED)),
-      current,
       options.bot,
+      async () => {
+        // Named meanwhile by another read on this connection: that name, confirmed.
+        const id = known ?? (await this.readGatewayIdentity()) ?? this.state.connection.gatewayId;
+        if (!current()) return false;
+        if (id === null) {
+          this.guidesUnnamed = { generation, epoch };
+          return false;
+        }
+        // Learned here first, the route's saved record is checked for it before anything is
+        // written; publishing the name stays with the connection's own reads.
+        if (known === undefined && this.bindRouteIdentity(id, current) === "changed") return false;
+        if (!current()) return false;
+        return this.routeIdentityHolds(id);
+      },
     );
     if (!current()) return;
-    if (!named && options.bot === undefined) this.guidesUnnamed = { generation, epoch };
     // Read again once each: not after the read a run's end asked for.
     if (!options.afterRun) this.armGuidesMissing(missing, this.target);
+  }
+
+  /**
+   * Whether `id` can be this connection's gateway as its saved route knows it: a route that has
+   * bound an identity accepts only that one; no route, or one not bound yet, accepts any.
+   */
+  private async routeIdentityHolds(id: string): Promise<boolean> {
+    // Another client on this store may have bound the route since this one loaded it.
+    const binding = this.routeBinding;
+    if (binding?.epoch === this.epoch && !(await binding.decided)) return false;
+    const settings = this.settings;
+    return (
+      settings?.route === undefined || settings.gatewayId === undefined || settings.gatewayId === id
+    );
   }
 
   /**
@@ -7869,7 +8342,7 @@ export class ClawtrateClient {
    * the connection now open (`target`), with admin access.
    */
   private armGuidesMissing(bots: string[], target: number): void {
-    if (this.target !== target || !this.state.connection.canAdmin || this.options.readOnly) return;
+    if (this.target !== target || !this.guidesWritable()) return;
     for (const id of bots)
       if (this.guidesMissing.size < MAX_BOTS) this.guidesMissing.add(capId(id, MAX_ID_CHARS));
   }
@@ -7918,6 +8391,38 @@ export class ClawtrateClient {
       on,
     );
     return { ...voice, stamp };
+  }
+
+  /**
+   * Undo what a background skill review changed, the gateway's own way (OpenClaw 2026.11.10,
+   * `skills.workshop.undo`, which needs `operator.admin`): `undone` is false when the gateway says
+   * it was already undone. A refusal comes back with the gateway's words.
+   */
+  async undoSkillChange(
+    agentId: string,
+    reviewId: string,
+    stamp: GatewayStamp,
+    owner: object | null = null,
+  ): Promise<{ undone: boolean }> {
+    if (this.options.readOnly || !this.state.connection.canAdmin)
+      throw new Error("Undoing a skill change needs admin access to the gateway.");
+    // The connection the guard checks is the one the undo goes out on, as for the bots' voice.
+    const protocol = this.protocol;
+    const epoch = this.epoch;
+    const alive = () =>
+      protocol !== null &&
+      this.protocol === protocol &&
+      this.epoch === epoch &&
+      this.target === stamp.target &&
+      this.state.connection.status === "connected";
+    await this.requireSameGateway(stamp);
+    if (!alive()) throw new Error(CONNECTION_CHANGED);
+    this.checkNotWithdrawn(owner);
+    const answer = await protocol!.request("skills.workshop.undo", {
+      agentId,
+      runId: `${SKILL_REVIEW_RUN_PREFIX}${reviewId}`,
+    });
+    return { undone: asRecord(answer)?.status === "undone" };
   }
 
   /** A task's files and the folder it works in, read now (`sessions.files.list`, `sessions.describe`). */
@@ -8184,6 +8689,10 @@ export class ClawtrateClient {
     return this.fileTransfers.chunk(owner, id, index);
   }
 
+  holdsFile(id: string, owner: object): boolean {
+    return this.fileTransfers.holds(owner, id);
+  }
+
   /** Drop a file's transfer before its last part was read. */
   releaseFile(id: string, owner: object = DIRECT_CALLER): void {
     this.fileTransfers.release(owner, id);
@@ -8388,6 +8897,9 @@ export class ClawtrateClient {
         (run.state === "stopping" || (run.state === "stopped" && !run.outcomeKnown));
       if (!waiting) this.unsentStops.delete(id);
     }
+    // The turn the gateway starts by itself after a recipient this client stopped (#645).
+    // Read after `refreshLinkedRuns`: a recipient it has just seen finish keeps its reply running.
+    this.stopFollowUps(key, this.state.transcripts[key] ?? transcript);
     for (const run of transcript.runs) {
       // A run this client stopped has ended as stopped: stop what its messages started (F-296).
       if (
@@ -9664,8 +10176,10 @@ export class ClawtrateClient {
     }
     this.creationWaiters.clear();
     this.unsentStops.clear();
+    this.followUps.clear();
     this.approvalOutcomes.clear();
     this.waiting.clear();
+    this.quietChecks.clear();
     this.unrouted.clear();
     this.recipients.clear();
     this.spawnedBy.clear();
@@ -9960,6 +10474,13 @@ export class ClawtrateClient {
     };
     // Update is held from this moment until what this device keeps for the gateway is read.
     if (!this.isSetup(this.settings?.url)) this.openclawUpdates.onConnected();
+    // In place before anyone hears of the connect: a read of the guides that a subscriber makes
+    // on `connected` waits for this connect's own pass (`readBotGuides`).
+    let passQueued = () => {};
+    this.guidesConnectPass = {
+      epoch: this.epoch,
+      queued: new Promise<void>((done) => (passQueued = done)),
+    };
     this.setConnection({
       status: "connected",
       serverVersion: this.isSetup(this.settings?.url)
@@ -9996,11 +10517,18 @@ export class ClawtrateClient {
       this.upgradeTier = "interactive";
       this.pairingWanted = false;
     } else if (this.upgradeWanted) {
-      this.startUpgrade();
+      this.resumeUpgrade();
     }
     this.settleAccessWaiters();
     this.checkCreations();
     this.checkUnknownDecisions();
+    // A new connection: a run's stream followed on the last one may have lost frames since.
+    for (const [key, transcript] of Object.entries(this.state.transcripts))
+      if (transcript.runs.some((run) => run.followed || run.textAfter))
+        this.updateActivity(key, (activity) => ({
+          ...activity,
+          runs: activity.runs.map(unfollowed),
+        }));
     // Whether the computer plugin is loaded comes from the hello's methods; panes that lost a
     // connection while control was held read the browser's leases again before offering anything.
     this.computer.reconnected();
@@ -10016,15 +10544,18 @@ export class ClawtrateClient {
     this.pendingResync = null;
     this.quietReconnect = false;
     const epoch = this.epoch;
-    void this.bootstrap(generation, reason).then(() => {
-      if (generation !== this.generation || epoch !== this.epoch) return;
-      this.accounts.onHello();
-      // Every connect reads the list again: runs that started or ended while away are in it.
-      if (this.state.connection.status === "connected") void this.routines.load();
-      this.usage.onHello();
-      if (!this.isSetup(this.settings?.url)) void this.openclawUpdates.onHello();
-      void this.keepGuides(generation, epoch);
-    });
+    void this.bootstrap(generation, reason)
+      .then(() => {
+        if (generation !== this.generation || epoch !== this.epoch) return;
+        this.accounts.onHello();
+        // Every connect reads the list again: runs that started or ended while away are in it.
+        if (this.state.connection.status === "connected") void this.routines.load();
+        this.usage.onHello();
+        if (!this.isSetup(this.settings?.url)) void this.openclawUpdates.onHello();
+        void this.keepGuides(generation, epoch);
+      })
+      // The change is in line by now (keepGuides puts it there before its first await), or won't be.
+      .finally(passQueued);
   }
 
   /** After a connect, read back every approval whose last decision got no answer. */
@@ -10053,8 +10584,12 @@ export class ClawtrateClient {
     if (this.bindRouteIdentity(id, current) === "changed") return;
     this.accounts.onGateway(id);
     // Clearing another gateway's creation can notify a host that stops the connection.
-    if (current() && this.state.connection.gatewayId !== id) this.setConnection({ gatewayId: id });
+    const named = this.state.connection.gatewayId !== id;
+    if (current() && named) this.setConnection({ gatewayId: id });
     if (current()) this.settleReadStamps(id);
+    // The record of name changes is this gateway's: read again once the gateway is named, as a
+    // retried identity read names it after the connection's own read found it unnamed.
+    if (current() && named) void this.botNames.loadRecord();
     // The guide change after this connection's connect found it unnamed: once, now it is named.
     const unnamed = this.guidesUnnamed;
     if (current() && unnamed?.generation === this.generation && unnamed.epoch === this.epoch) {
@@ -10092,24 +10627,31 @@ export class ClawtrateClient {
       void this.changeConnection(() => this.dropRouteToken(url, deviceId, used));
       return "changed";
     }
-    void this.changeConnection(async () => {
+    const decided = this.changeConnection(async () => {
       const now = this.settings;
-      if (!current() || now?.url !== url || now.route !== route) return;
+      if (!current() || now?.url !== url || now.route !== route) return false;
       // Decided from the record as it is now: another client on this store may have saved the
       // route's identity since this one read it.
       const saved = await this.savedSettings();
-      if (!current() || saved?.url !== url || saved.route !== route) return;
+      if (!current() || saved?.url !== url || saved.route !== route) return false;
       const bound = now.gatewayId ?? saved.gatewayId;
       if (bound === undefined) {
         await this.writeRecord({ ...saved, gatewayId: id });
         if (this.settings === now) this.settings = { ...now, gatewayId: id };
-        return;
+        return true;
       }
       if (this.settings === now) this.settings = { ...now, gatewayId: bound };
-      if (bound === id) return;
+      if (bound === id) return true;
       this.stopChangedRoute(url);
       await this.dropRouteToken(url, deviceId, used);
-    }).catch(() => this.log("warn", "Could not check which gateway answers on this route."));
+      return false;
+    }).catch(() => {
+      // A record that couldn't be read says nothing of which gateway the route is for: no upkeep
+      // write goes until another check reads it.
+      this.log("warn", "Could not check which gateway answers on this route.");
+      return false;
+    });
+    this.routeBinding = { epoch: this.epoch, decided };
   }
 
   /**
@@ -10310,6 +10852,7 @@ export class ClawtrateClient {
       if (this.tracked(key)) void this.loadTranscript(key, true, resync);
     }
     void this.loadSidebar(generation);
+    void this.botNames.loadRecord();
     void this.loadWaitingQuestions(generation);
     void this.loadWaitingApprovals(generation);
 
@@ -10423,6 +10966,60 @@ export class ClawtrateClient {
   }
 
   /**
+   * Whether the task's row reports a failure whose end the gateway marked not to show
+   * (`suppressErrorNotice`, OpenClaw 2026.11.10) and that end is a quiet answer (#680). The run
+   * this client holds says; for one it doesn't hold, the gateway's history, read once. Until that
+   * read has looked, it is the quiet answer it is meant to be; a read refused or failed leaves
+   * the failure.
+   */
+  private quietAnswer(key: string): boolean {
+    const row = this.rows.get(key);
+    const runId = row?.suppressErrorNotice === true ? row.lastRunId : null;
+    if (typeof runId !== "string" || !runId) return false;
+    const transcript = this.state.transcripts[key];
+    const foreign = this.foreign.get(capId(key, MAX_ID_CHARS));
+    const run =
+      (transcript ? findRun(transcript, runId) : undefined) ??
+      (foreign ? findRun(foreign, runId) : undefined);
+    // The run this client holds says, unless all it knows of it is history's rows, none of which
+    // answered nothing: then the row's check says, as for a run it doesn't hold.
+    const fromRowsAlone =
+      run?.origin === "history" && run.state === "completed" && run.unansweredInHistory !== true;
+    if (run && !fromRowsAlone) return run.state === "completed" && run.quietEnd !== undefined;
+    const verdict = this.quietChecks.verdict(key, runId, this.epoch);
+    if (verdict !== undefined) return verdict === "pending" || verdict === "quiet";
+    const check = this.quietChecks.begin(key, runId, this.epoch);
+    if (check === null) return false;
+    void this.checkQuiet(key, runId, check);
+    return true;
+  }
+
+  /**
+   * Whether the list leaves the row out whatever it waits for: a channel chat or another tool's
+   * session while its switch is off. One a viewer has open stays listed until that viewer leaves
+   * it, so turning a switch off or answering what it waited on never closes a conversation in use.
+   */
+  private hiddenRow(task: { key: string; channel?: unknown; otherTool?: unknown }): boolean {
+    if (this.openSessions.has(task.key)) return false;
+    return (
+      (!!task.channel && !this.showChannelChats) ||
+      (!!task.otherTool && !this.showOtherToolSessions)
+    );
+  }
+
+  /** Read the task's history for the run its row names, and say what it showed (`quietAnswer`). */
+  private async checkQuiet(key: string, runId: string, check: number): Promise<void> {
+    const epoch = this.epoch;
+    // Unread: the failure stays, and a later connection reads again.
+    // The row's start is its latest run's: the gateway writes the two together.
+    const started = numberOr(this.rows.get(key)?.startedAt);
+    const quiet = await this.readQuiet(key, new Set([runId]), {}, () => started);
+    const verdict = quiet === null ? "unread" : quiet.has(runId) ? "quiet" : "failed";
+    this.quietChecks.settle(key, check, verdict);
+    if (verdict !== "quiet" && epoch === this.epoch) this.publishTasks();
+  }
+
+  /**
    * Keep the title a message makes for its task (the line the sidebar would preview it as, cut to a
    * title), made from the outgoing message `from` or, with null, from the task's history; true
    * when what is kept changed.
@@ -10478,10 +11075,24 @@ export class ClawtrateClient {
       showOtherToolSessions: true,
       firstMessageTitle: (key) => this.firstMessageTitle(key),
     });
+    // A check of a row's marked failure lasts while the row reports it for that run (#680).
+    this.quietChecks.retain((key, runId) => {
+      const row = this.rows.get(key);
+      return row?.suppressErrorNotice === true && row.lastRunId === runId;
+    });
     // What waits for the person, and whose latest run was stopped (`waiting.ts`): a task the
     // engine follows by its runs, any other by the gateway's events.
     for (const [botId, tasks] of Object.entries(tasksByBot)) {
-      for (const [index, task] of tasks.entries()) {
+      for (const [index, row] of tasks.entries()) {
+        // A failure the row reports with an end the gateway marked not to show, which is a quiet
+        // answer: the run ended with nothing to show, as on OpenClaw 2026.10.6 (#680).
+        // A row the list hides (below) starts no check: it would hold one of the checks' places
+        // for as long as it reports the failure (#780).
+        const task =
+          row.status === "failed" && !this.hiddenRow(row) && this.quietAnswer(row.key)
+            ? { ...row, status: "done" as const }
+            : row;
+        if (task !== row) tasks[index] = task;
         // A row with no active run ends what waited before it; a newer marker stays.
         if (task.status !== "running") this.waiting.settle(task.key, task.updatedAt);
         // A run the row says started after a failure: the failure is no longer the latest (#664).
@@ -10510,15 +11121,7 @@ export class ClawtrateClient {
         }
       }
       if (this.showChannelChats && this.showOtherToolSessions) continue;
-      // One a viewer has open stays listed until that viewer leaves it, so turning a switch off or
-      // answering what it waited on never closes a conversation in use.
-      const shown = tasks.filter(
-        (task) =>
-          task.status === "waiting" ||
-          this.openSessions.has(task.key) ||
-          ((!task.channel || this.showChannelChats) &&
-            (!task.otherTool || this.showOtherToolSessions)),
-      );
+      const shown = tasks.filter((task) => task.status === "waiting" || !this.hiddenRow(task));
       if (shown.length > 0) tasksByBot[botId] = shown;
       else delete tasksByBot[botId];
     }
@@ -10866,6 +11469,9 @@ export class ClawtrateClient {
         .filter((run) => run.bound && !isTerminal(run.state) && run.state !== "queued")
         .map((run) => run.id),
     );
+    // Quiet ends this read may settle: those that ended before it was asked (#680), and those an
+    // earlier read failed for (#767).
+    const quietBefore = quietToRead(this.state.transcripts[key]?.runs ?? []);
     // The task's live events come only through its subscription: asked again like the reads.
     // A subscription that failed for good stays failed through later history reads, and each of
     // them tries it again; only one that succeeds clears it.
@@ -10901,7 +11507,11 @@ export class ClawtrateClient {
       if (pairs.length > 0) {
         this.updateActivity(key, (activity) =>
           pairs.reduce(
-            (next, [gateway, client]) => registerRunAlias(next, gateway, client),
+            // A pair already known wins over one the page infers for the same id (#680).
+            (next, [gateway, client]) =>
+              next.queueAliases[gateway] !== undefined
+                ? next
+                : registerRunAlias(next, gateway, client),
             activity,
           ),
         );
@@ -10918,11 +11528,17 @@ export class ClawtrateClient {
       // The gateway has a turn of this task in flight or queued: a run history only infers to
       // have ended is not ended by this read.
       const busy = inFlightId !== null || holdsInput(history);
-      const fromHistory = runsFromHistory(
+      // What the rows alone rebuild, the run the row says failed unseen failed too (#766).
+      const fromHistory = failedByRow(
+        runsFromHistory(
+          messages,
+          inFlight,
+          { ...ctx, raw: scratch },
+          { windowCut: history?.hasMore === true, busy },
+        ),
         messages,
-        inFlight,
-        { ...ctx, raw: scratch },
-        { windowCut: history?.hasMore === true, busy },
+        this.rows.get(key),
+        this.state.transcripts[key]?.queueAliases ?? {},
       );
       const current = this.state.transcripts[key] ?? this.emptyTranscript(key);
       const merge = mergeHistoryRuns(current.runs, fromHistory, ctx, busy);
@@ -10936,12 +11552,21 @@ export class ClawtrateClient {
           .filter((message) => message.status === "sending" || message.status === "awaiting-access")
           .map((message) => message.id),
       );
-      const runs = settleUnboundStops(
-        settleVanishedRuns(merge.runs, activeBefore, historyIds, inFlightId, ctx, busy),
-        inFlightId,
-        historyIds,
-        awaitingAnswer,
-        ctx,
+      const runs = settleQuietEnds(
+        settleUnboundStops(
+          settleVanishedRuns(merge.runs, activeBefore, historyIds, inFlightId, ctx, busy),
+          inFlightId,
+          historyIds,
+          awaitingAnswer,
+          ctx,
+        ),
+        // Only what the read holds whole: the others are read on (`settleQuietLater`).
+        coveredRuns(
+          history,
+          quietBefore,
+          (id) => startOf(merge.runs, id),
+          this.state.transcripts[key]?.queueAliases ?? {},
+        ),
       );
       // A Stop asked before the gateway named its run: the run in flight under the send's id
       // is that run, named now, and is stopped; so is one settled earlier with no known outcome.
@@ -10965,6 +11590,7 @@ export class ClawtrateClient {
       const items = mapHistory(messages, {
         startedAt: startedTaskSince(history),
         gatewayEvents: this.writesEvents(),
+        skillNotesMarked: this.marksSkillNotes(),
       });
       this.sentSources.set(key, sentSources(messages));
       const rebuilt: Transcript = {
@@ -10987,6 +11613,8 @@ export class ClawtrateClient {
       };
       this.retainTaskRaw(key, rebuilt);
       this.setTranscript(key, () => withLive(rebuilt));
+      const left = quietToRead(rebuilt.runs.filter((run) => quietBefore.has(run.id)));
+      if (left.size > 0) void this.settleQuietLater(key, left, generation);
       // A read is news of its own: the runs it leaves active are asked again.
       this.endChecked.delete(key);
       this.afterActivity(key);
@@ -11004,13 +11632,40 @@ export class ClawtrateClient {
       if (current.workspaceRoot === undefined) void this.readWorkspaceRoot(key, generation);
     } catch (error) {
       if (stale()) return;
+      const before = this.state.transcripts[key]?.runs ?? [];
       // Without its subscription, that is what the task says: Try again reads both again.
       this.setTranscript(key, (current) => ({
         ...(current ?? this.emptyTranscript(key)),
+        // History unread can't show a quiet end to be one: each stays the failure it was sent as.
+        runs: settleQuietEnds(current?.runs ?? [], quietBefore, "unread"),
         status: "error",
         error: live ? errorMessage(error) : LIVE_UPDATES_NOT_STARTED,
       }));
+      // A run it failed may be a recipient another open task's card follows (as a read does).
+      this.refreshLinkersOf(key, before, this.state.transcripts[key]?.runs ?? []);
     }
+  }
+
+  /**
+   * Marked ends a task's own history read didn't hold whole (#680): read on once (`readQuiet`);
+   * each is a quiet answer only if that read shows it, and otherwise the failure it was sent as.
+   */
+  private async settleQuietLater(key: string, ids: Set<string>, generation: number): Promise<void> {
+    // A read the socket's end cut off says nothing: the next connection's read of the task does.
+    const epoch = this.epoch;
+    const held = this.state.transcripts[key];
+    const quiet = await this.readQuiet(key, ids, held?.queueAliases ?? {}, (id) =>
+      startOf(held?.runs ?? [], id),
+    );
+    if (generation !== this.generation || epoch !== this.epoch) return;
+    this.updateActivity(key, (activity) => {
+      const runs = settleQuietEnds(
+        settleQuietEnds(activity.runs, quiet ?? new Set()),
+        ids,
+        quiet === null ? "unread" : "failed",
+      );
+      return runs === activity.runs ? activity : { ...activity, runs };
+    });
   }
 
   private scheduleHistory(key: string, resync: CaughtUp["reason"] | null = null): void {
@@ -11086,11 +11741,17 @@ export class ClawtrateClient {
     }
     this.updateActivity(key, (activity, ctx) => applyAgentEvent(activity, payload, ctx).activity);
     const phase = asRecord(payload.data)?.phase;
+    // A run of an open task starting: its bot's IDENTITY.md as the run finds it (`runStarted`).
+    if (payload.stream === "lifecycle" && phase === "start" && this.openSessions.has(key)) {
+      const botId = botIdFromSessionKey(key);
+      if (botId) void this.botNames.runStarted(botId, payload.runId);
+    }
     if (payload.stream === "lifecycle" && (phase === "end" || phase === "error")) {
       this.scheduleHistory(key);
       // Only while a viewer has the task open: a task kept for its unsettled work reads nothing.
       const botId = botIdFromSessionKey(key);
-      if (botId && this.openSessions.has(key)) void this.botNames.afterRun(botId, payload.runId);
+      if (botId && this.openSessions.has(key))
+        void this.botNames.afterRun(botId, key, payload.runId);
     }
   }
 
@@ -11184,6 +11845,8 @@ export class ClawtrateClient {
         const keys = asRecord(event.payload)?.keys;
         if (Array.isArray(keys) && keys.includes(SIDEBAR_PREF_KEY))
           void this.loadSidebar(this.generation);
+        if (Array.isArray(keys) && keys.includes(NAME_RECORD_KEY))
+          void this.botNames.onPrefsChanged(keys);
         this.usage.onPrefsChanged(keys);
         return;
       }
@@ -11442,6 +12105,7 @@ export class ClawtrateClient {
   private actionContext(
     owner: object | null,
     bound: number | null = null,
+    gatewayId: string | null = null,
   ): TaskActionContext & SidebarContext {
     const generation = this.generation;
     // The connection the action's first request went on, and whether it has sent a write yet.
@@ -11468,7 +12132,10 @@ export class ClawtrateClient {
       ensureWrite: async () => {
         if (this.options.readOnly)
           throw new Error("This host only reads; it does not change tasks.");
-        await this.ensureScope(WRITE_SCOPE, owner);
+        // Bound to a connection that has gone, it asks none that replaced it, as `request` sends none.
+        if (epoch !== null && epoch !== this.epoch)
+          throw new Error(wrote ? CONNECTION_CHANGED_AFTER_SEND : CONNECTION_CHANGED);
+        await this.ensureScope(WRITE_SCOPE, owner, gatewayId);
         this.checkNotWithdrawn(owner);
       },
       now: () => this.now(),
@@ -11534,9 +12201,10 @@ export class ClawtrateClient {
       this.keepTaskName(key, {
         stage: "waiting",
         sessionId,
+        gatewayId: this.state.connection.gatewayId,
         textless: [],
         first: null,
-        withMessage: false,
+        later: [],
       });
     }
     return key;
@@ -11553,8 +12221,14 @@ export class ClawtrateClient {
    */
   private noteFirstSend(key: string, message: OutgoingMessage): void {
     const kept = this.taskNames.get(key);
-    // Its message is chosen already: only that one, once accepted, names the task.
-    if (kept?.stage !== "waiting" || kept.first !== null) return;
+    if (kept?.stage !== "waiting") return;
+    if (kept.first !== null) {
+      // Its message is chosen already: only that one, once accepted, names the task. One with no
+      // text is still this client's own row (`onlyOwnRows`), if that one is deleted or taken back.
+      const sent = message.text ? kept.later : kept.textless;
+      if (sent.length < MAX_TEXTLESS_SENDS) sent.push(message.id);
+      return;
+    }
     const row = this.rows.get(capId(key, MAX_ID_CHARS));
     if (!this.taskBot(key) || (kept.textless.length === 0 && row?.lastMessagePreview)) {
       this.taskNames.delete(key);
@@ -11571,8 +12245,8 @@ export class ClawtrateClient {
 
   /**
    * The gateway accepted a message's `chat.send`: the one a task this client names waits for starts
-   * its name, once. For an empty task it is checked again against the task's history as the gateway
-   * has it then (`onlyOwnRows`), which this client's copy can be behind.
+   * its name, once. It is checked again against the task's history as the gateway has it then
+   * (`onlyOwnRows`), which this client's copy can be behind.
    */
   private nameAccepted(key: string, messageId: string, text: string): void {
     const kept = this.taskNames.get(key);
@@ -11582,8 +12256,47 @@ export class ClawtrateClient {
       this.taskNames.delete(key);
       return;
     }
-    const ownSends = kept.withMessage ? undefined : [...kept.textless, messageId];
-    this.startNaming(key, bot, text, kept.sessionId, ownSends);
+    // A task created with its message too: another device can send in it before this one does.
+    this.startNaming(key, bot, text, kept.sessionId, [...kept.textless, messageId]);
+  }
+
+  /**
+   * The person deleted or took back a message before the gateway accepted it, or the gateway
+   * handled it as a command. If it was the one a task waits to be named from, the next with text
+   * this client sent after it there (`later`) takes its place: one still in the outbox, or one
+   * history holds, which has left it. Only those free the place: a message history confirmed
+   * still names the task once its answer comes.
+   */
+  private releaseFirst(key: string, messageId: string): void {
+    const kept = this.taskNames.get(key);
+    if (kept?.stage !== "waiting" || kept.first !== messageId) return;
+    const transcript = this.state.transcripts[key];
+    const sent = (id: string) => transcript?.outbox.find((each) => each.id === id);
+    const held = (id: string) =>
+      transcript?.items.find((item) => item.idempotencyKey === `${id}:user`);
+    // Those before it were deleted, taken back, cancelled or a command: they name nothing.
+    const at = kept.later.findIndex((id) => {
+      const message = sent(id);
+      if (message) return message.status !== "cancelled" && message.status !== "handled";
+      return held(id) !== undefined;
+    });
+    const next = at < 0 ? null : kept.later[at]!;
+    kept.first = next;
+    kept.later = at < 0 ? [] : kept.later.slice(at + 1);
+    // Accepted already: its text goes only to the gateway the task was made on, which another can
+    // have replaced at the same address since.
+    if (
+      next === null ||
+      kept.gatewayId === null ||
+      kept.gatewayId !== this.state.connection.gatewayId
+    )
+      return;
+    const message = sent(next);
+    if (message?.status === "sent") this.nameAccepted(key, next, message.text);
+    else if (!message) {
+      const text = held(next)?.blocks.find((block) => block.kind === "text")?.text ?? "";
+      this.nameAccepted(key, next, text);
+    }
   }
 
   /** Note a task this client names; the oldest goes past `MAX_NAMED_TASKS`. */
@@ -11608,20 +12321,24 @@ export class ClawtrateClient {
     botId: string,
     text: string,
     sessionId: string | null,
-    ownSends?: string[],
+    ownSends: string[],
   ): void {
     this.keepTaskName(key, {
       stage: "naming",
       sessionId,
+      gatewayId: null,
       textless: [],
       first: null,
-      withMessage: false,
+      later: [],
     });
     const ctx = this.actionContext(null, this.epoch);
-    const botModel = this.state.bots.find((bot) => bot.id === botId)?.model ?? null;
     void nameTask(
-      { request: ctx.request, row: () => this.rows.get(capId(key, MAX_ID_CHARS)) ?? null },
-      { key, sessionId, botId, botModel, text, ...(ownSends ? { ownSends } : {}) },
+      {
+        request: ctx.request,
+        row: () => this.rows.get(capId(key, MAX_ID_CHARS)) ?? null,
+        botModel: () => this.state.bots.find((bot) => bot.id === botId)?.model ?? null,
+      },
+      { key, sessionId, botId, text, ownSends },
     )
       .catch(() => null)
       .finally(() => {
@@ -11651,13 +12368,17 @@ export class ClawtrateClient {
     // screen wasn't read on is never asked for it. A connected host runs the guard itself first:
     // right after a hello the identity is still being read, and the guard waits for it.
     this.requireSameTarget(stamp);
+    // No gateway answers to a stamp that names none, so none is asked, connected or not.
+    if (stamp.gatewayId === null) throw new Error(UNNAMED_GATEWAY);
     if (this.state.connection.status === "connected") await this.requireSameGateway(stamp);
     // A viewer that closed during that wait had no access waiter to withdraw yet.
     this.checkNotWithdrawn(owner);
-    await this.actionContext(owner).ensureWrite();
+    // Asked while reconnecting, the access waits for the next gateway to name itself
+    // (`resumeUpgrade`).
+    await this.actionContext(owner, null, stamp.gatewayId).ensureWrite();
     const epoch = this.epoch;
     await this.requireSameGateway(stamp);
-    return this.actionContext(owner, epoch);
+    return this.actionContext(owner, epoch, stamp.gatewayId);
   }
 
   /** With `stamp`, as for `archiveTask`. */
@@ -12578,6 +13299,62 @@ export function hostLimit(value: number | undefined, max: number, name: string):
   if (!Number.isInteger(value) || value < 1 || value > max)
     throw new RangeError(`${name} must be a whole number from 1 to ${max}.`);
   return value;
+}
+
+/** A turn the gateway owes a task after a Stop of this client's stopped a recipient (#645). */
+type FollowUp = {
+  /** The task's run whose Stop stopped the recipient. */
+  stopped: string;
+  /** When the wait ends, by this client's clock. */
+  until: number;
+  /** The run found to be that turn, once found. */
+  claimedBy: string | null;
+  /** Its stop has been asked: it is not asked again. */
+  asked: boolean;
+  /** The connection target the wait was made on (`ClawtrateClient.target`). */
+  target: number;
+  /** The connection the wait was made on (`ClawtrateClient.epoch`): a reconnect lets it go. */
+  epoch: number;
+};
+
+/**
+ * The person has steered `run`: a steer of theirs went into it from this device (its key's alias,
+ * kept from when its frame left while the gateway holds it or once it joined), or a message of
+ * theirs shows in the task after the message that started it (a steer from anywhere, or a message
+ * queued behind it). A steer the gateway took in is part of the run, so the run is theirs, and no
+ * automatic stop takes it (#645).
+ */
+function steeredByPerson(transcript: Transcript, run: Run): boolean {
+  if (Object.values(transcript.steerAliases).includes(run.id)) return true;
+  const at = transcript.items.findIndex((item) => item.id === run.anchorItemId);
+  return at >= 0 && transcript.items.slice(at + 1).some((item) => item.role === "user");
+}
+
+/**
+ * `run` started after `stopped`, by the gateway's own start times (one task's turns run one after
+ * another). Without both times, only a run still going and not being stopped counts (#645).
+ */
+function startedAfter(run: Run, stopped: Run | undefined): boolean {
+  const at = run.reportedStartAt;
+  const from = stopped?.reportedStartAt ?? null;
+  if (at !== null && from !== null) return at > from;
+  return isActive(run.state) && run.state !== "stopping" && run.stopRequestedAt === null;
+}
+
+/**
+ * The run was started by a message from `sessionKey` through `sessions_send`, as the gateway keeps
+ * it: an inter-session row keyed by the run (#645).
+ */
+function startedBySend(transcript: Transcript, run: Run, sessionKey: string): boolean {
+  return (
+    run.anchorKeyed === true &&
+    transcript.interSession.some(
+      (message) =>
+        message.itemId === run.anchorItemId &&
+        message.sourceTool === BOT_MESSAGE_TOOL &&
+        message.sourceSessionKey === sessionKey,
+    )
+  );
 }
 
 function errorMessage(error: unknown): string {

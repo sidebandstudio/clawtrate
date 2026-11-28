@@ -5,7 +5,7 @@
 // leaving no trace.
 
 import { sha256Hex, utf8Bytes } from "../src/bytes.ts";
-import { GUIDES_NOT_SAVED, GUIDES_OFF, guidesKey, withSection } from "../src/guides.ts";
+import { withSection } from "../src/guides.ts";
 import { describe, expect, it, vi } from "vitest";
 import {
   ACCOUNTS,
@@ -36,7 +36,12 @@ import { CLIENT_OWNERS } from "../src/owners.ts";
 import { ClawtrateClient } from "../src/client.ts";
 import { ADMIN_SCOPES, INTERACTIVE_SCOPES, READ_SCOPES } from "../src/scopes.ts";
 import { ACCOUNTS_READ_CUT_OFF, AccountsEngine, identityFile } from "../src/accounts-engine.ts";
-import { initialAccountsState, modelIdProblem, type AccountsState } from "../src/accounts.ts";
+import {
+  FIRST_BOT_PROBE_MS,
+  initialAccountsState,
+  modelIdProblem,
+  type AccountsState,
+} from "../src/accounts.ts";
 import { AccountsGateway, accountsClient, CHOICES, IDENTITY_TEMPLATE } from "./accounts-fake.ts";
 import { FAST, stampOn, URL_A } from "./client-harness.ts";
 import type { helloOk } from "./fake-gateway.ts";
@@ -101,9 +106,22 @@ describe("the Model menu's lists", () => {
     expect(accounts().accounts.map((a) => a.id)).toContain("acme:work");
     expect(accounts().bindings.length).toBeGreaterThan(0);
     expect(accounts().models).toEqual([]);
+    expect(accounts().modelsStatus).toBe("loading");
     held.resolve();
     await loading;
     expect(accounts().models.map((m) => m.id)).toEqual(["dev-1", "dev-2", "dev-1"]);
+    expect(accounts().modelsStatus).toBe("ready");
+    client.stop();
+  });
+
+  it("F-504: a failed model list has an error state after the accounts read back", async () => {
+    const gateway = new AccountsGateway();
+    gateway.pickerCatalog = () => {
+      throw new GatewayError({ code: "UNAVAILABLE", message: "No catalogue" });
+    };
+    const { client, accounts } = await accountsClient({ gateway });
+    expect(accounts().status).toBe("ready");
+    expect(accounts().modelsStatus).toBe("error");
     client.stop();
   });
 
@@ -155,6 +173,23 @@ describe("the Model menu's lists", () => {
     await until(() => accounts().models.length > 0);
     expect(accounts().models).toHaveLength(MAX_CATALOG_MODELS);
     expect(accounts().modelsCut).toEqual([{ provider: "globex", total: 40 }]);
+    client.stop();
+  });
+
+  it("F-504: setup finds an account provider's model beyond the ordinary picker bound", async () => {
+    const fake = new AccountsGateway();
+    fake.pickerCatalog = () => ({
+      models: [
+        ...Array.from({ length: MAX_CATALOG_MODELS }, (_, i) => ({
+          id: `m-${i}`,
+          provider: "another-provider",
+        })),
+        { id: "late", provider: "acme" },
+      ],
+    });
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    expect(accounts().models.some((model) => model.provider === "acme")).toBe(false);
+    expect(accounts().firstBotModels).toContainEqual({ provider: "acme", model: "late" });
     client.stop();
   });
 
@@ -254,6 +289,49 @@ describe("the Model menu's lists", () => {
   const nothingPublished = (state: AccountsState) =>
     expect([state.accounts, state.models, state.modelsCut]).toEqual([[], [], []]);
 
+  it("F-504: after a reconnect, an interrupted sign-in rechecks an earlier failed account read", async () => {
+    const fake = new AccountsGateway();
+    const status = fake.gateway.handlers["models.authStatus"]!;
+    const { engine, state } = engineOn(fake);
+    await engine.load();
+    await engine.startSignIn(CHOICES.device, null);
+    engine.onClose();
+    fake.gateway.handlers["models.authStatus"] = () => {
+      throw new Error("The gateway did not answer the account read");
+    };
+    engine.onHello();
+    await until(() => state().signIn?.result?.readFailed === true && state().status === "error");
+    fake.gateway.handlers["models.authStatus"] = status;
+    fake.shared.push({ id: "acme:recovered", provider: "acme", type: "oauth" });
+    engine.onHello();
+    await until(() => state().signIn?.result?.added.includes("acme:recovered") === true);
+    expect(state().signIn).toMatchObject({
+      stage: "ended",
+      result: { added: ["acme:recovered"], landed: "shared", readFailed: false },
+    });
+  });
+
+  it.each([
+    ["models.authLogin", "The gateway didn’t confirm that the sign-in started."],
+    ["wizard.next", "The gateway didn’t confirm that the sign-in finished."],
+  ])(
+    "F-504: a lost answer to %s is uncertain and checks the accounts again",
+    async (method, words) => {
+      const fake = new AccountsGateway();
+      fake.gateway.handlers[method] = () => {
+        throw new Error("gateway request timed out");
+      };
+      const { engine, state } = engineOn(fake);
+      await engine.load();
+      await engine.startSignIn(CHOICES.device, null);
+      expect(state().signIn).toMatchObject({
+        stage: "ended",
+        error: words,
+        result: { added: [], readFailed: false },
+      });
+    },
+  );
+
   it("F-478: an account read answered after a gateway switch publishes nothing, and its preferences never reach the next gateway", async () => {
     const fake = new AccountsGateway();
     // The old gateway's record says Clawtrate set an account for otto.
@@ -307,6 +385,45 @@ describe("the Model menu's lists", () => {
     // Not left loading, and nothing the gateway said is shown.
     expect(state()).toMatchObject({ status: "error", error: ACCOUNTS_READ_CUT_OFF });
     expect(JSON.stringify(state())).not.toContain("clawtrate-dev-key");
+  });
+
+  it("F-592: a load cut off after one bot's reading was shown leaves that reading, not a failure", async () => {
+    const fake = new AccountsGateway();
+    let connected = true;
+    const { engine, state } = engineOn(fake, { connected: () => connected });
+    await engine.load();
+    const status = fake.gateway.handlers["models.authStatus"]!;
+    const held = deferred<void>();
+    fake.gateway.handlers["models.authStatus"] = async (params) => {
+      if ((params as { agentId: string }).agentId !== "main") return status(params);
+      await held.promise;
+      throw new Error("connection closed");
+    };
+    const otto = () => state().bindings.find((b) => b.botId === "otto")!.evidence;
+    const first = otto().readSeq ?? 0;
+    const loading = engine.load();
+    await until(() => (otto().readSeq ?? 0) > first);
+    connected = false;
+    held.resolve();
+    await loading;
+    const main = state().bindings.find((b) => b.botId === "main")!.evidence;
+    expect(main).toMatchObject({ status: "failed", error: ACCOUNTS_READ_CUT_OFF });
+    expect(otto()).toMatchObject({ error: null, attemptSeq: otto().readSeq });
+    expect(otto().status).not.toBe("failed");
+  });
+
+  it("F-592: a first load that a bot's read fails publishes no bot's reading before the accounts are read", async () => {
+    const fake = new AccountsGateway();
+    const { engine, state } = engineOn(fake);
+    const status = fake.gateway.handlers["models.authStatus"]!;
+    fake.gateway.handlers["models.authStatus"] = async (params) => {
+      if ((params as { agentId: string }).agentId === "main") throw new Error("not now");
+      return status(params);
+    };
+    // Otto's reading isn't shown without its gateway's accounts: Clear order and Unlock aren't
+    // offered from it, so no press can be stamped as a gateway that answers later.
+    await engine.load().catch(() => {});
+    expect(state().bindings.find((b) => b.botId === "otto")).toBeUndefined();
   });
 
   it("F-478: the default bot's model list answered after a gateway switch publishes nothing", async () => {
@@ -390,6 +507,24 @@ describe("the Model menu's lists", () => {
 });
 
 describe("the accounts as each bot sees them", () => {
+  it("F-504: with no listed bots, setup reads the gateway's accounts and models without inventing a bot id", async () => {
+    const fake = new AccountsGateway();
+    fake.bots = [];
+    fake.own.main = fake.shared;
+    fake.shared = [];
+    fake.gateway.handlers["models.authStatus"] = (params) => {
+      expect(params).toEqual({ refresh: true });
+      return fake.status("main");
+    };
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    expect(fake.gateway.calls("models.authStatus")).toEqual([{ refresh: true }]);
+    expect(fake.gateway.calls("models.list")).toEqual([{}]);
+    expect(accounts().accounts.find((account) => account.id === "acme:work")?.keptBy).toBeNull();
+    expect(accounts().firstBotModels).toContainEqual({ provider: "acme", model: "dev-1" });
+    expect(accounts().bindings).toEqual([]);
+    client.stop();
+  });
+
   it("reads every bot's refreshed view, and tells shared accounts from those one bot keeps", async () => {
     const { client, fake, accounts } = await accountsClient();
     const views = fake.gateway.calls("models.authStatus") as Array<{
@@ -446,6 +581,32 @@ describe("the accounts as each bot sees them", () => {
     expect(accounts().accounts.find((a) => a.id === "acme:studio")?.keptBy).toBe("otto");
     // No `main` bot: a sign-in cannot be shared, and that is known before it starts.
     expect(accounts().mainShared).toBe(false);
+    client.stop();
+  });
+
+  it.each([
+    { dir: null, shared: true },
+    { dir: "/fixture/profile/agents/main/agent", shared: true },
+    { dir: "/fixture/another-profile/agents/main/agent", shared: false },
+  ])("F-504: only canonical main shares its accounts (directory=$dir)", async ({ dir, shared }) => {
+    const fake = new AccountsGateway();
+    fake.bots = [{ id: "main", name: "Main" }];
+    fake.own.main = fake.shared;
+    fake.shared = [];
+    if (dir) {
+      const agents = fake.config.agents as { entries: Record<string, unknown> };
+      agents.entries.main = { agentDir: dir };
+    }
+    const getConfig = fake.gateway.handlers["config.get"]!;
+    fake.gateway.handlers["config.get"] = async (params) => ({
+      ...((await getConfig(params)) as object),
+      path: "/fixture/profile/openclaw.json",
+    });
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    expect(accounts().mainShared).toBe(shared);
+    expect(accounts().accounts.find((a) => a.id === "acme:work")?.keptBy).toBe(
+      shared ? null : "main",
+    );
     client.stop();
   });
 
@@ -553,6 +714,31 @@ describe("a bot's account: bound, locked, and the gateway choosing", () => {
     }
     // The account Otto keeps is listed, as Otto's: Pip's binding does not make it Pip's.
     expect(accounts().accounts.find((a) => a.id === "acme:studio")?.keptBy).toBe("otto");
+    client.stop();
+  });
+
+  it("a bot's own provider listed 70th, past the read's cap, keeps its account", async () => {
+    const fake = new AccountsGateway();
+    const status = fake.status.bind(fake);
+    const fillers = Array.from({ length: 69 }, (_, i) => ({
+      provider: `filler${i}`,
+      profiles: [{ profileId: `filler${i}:a`, type: "api_key", source: "inherited" }],
+    }));
+    fake.status = (agentId) => {
+      const answer = status(agentId) as { providers: Array<{ provider: string }> };
+      const acme = answer.providers.filter((each) => each.provider === "acme");
+      return { ...answer, providers: [...fillers, ...acme] };
+    };
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    for (const read of ["the first read", "a check of the lock"]) {
+      const pip = binding(accounts(), "pip");
+      expect({ read, missing: pip.accountMissing, word: accountWord(pip) }).toEqual({
+        read,
+        missing: false,
+        word: "bound",
+      });
+      await client.checkLock("pip");
+    }
     client.stop();
   });
 
@@ -982,6 +1168,198 @@ describe("a bot left half-made", () => {
     client.stop();
   });
 
+  it("F-504: an unusable subscription writes nothing and the API key can create the bot", async () => {
+    const gateway = new AccountsGateway();
+    gateway.shared = [
+      { id: "acme:home", provider: "acme", type: "oauth" },
+      { id: "acme:work", provider: "acme", type: "api_key" },
+    ];
+    const { client, fake, accounts } = await accountsClient({ gateway });
+    fake.gateway.handlers["models.probe"] = (params) => {
+      const { profileId } = params as { profileId: string };
+      const status = profileId === "acme:work" ? "ok" : "no_model";
+      return {
+        provider: "acme",
+        status,
+        results: [{ profileId, status, label: "Profile Work · acme/dev-2" }],
+      };
+    };
+    await expect(
+      client.createBot({ ...input, account: "acme:home", verifyAccountModel: true }),
+    ).rejects.toThrow("This account can’t run a model here.");
+    expect(accounts().creation).toMatchObject({
+      status: "failed",
+      accountCheck: "unusable",
+      accountChecked: "acme:home",
+    });
+    expect(fake.gateway.calls("agents.create")).toEqual([]);
+    expect(fake.gateway.calls("sessions.create")).toEqual([]);
+    await expect(client.createBot({ ...input, verifyAccountModel: true })).resolves.toEqual({
+      botId: "viral",
+      missing: [],
+    });
+    expect(fake.gateway.calls("agents.create")).toEqual([
+      expect.objectContaining({ model: "acme/dev-2@acme:work" }),
+    ]);
+    expect(fake.gateway.calls("sessions.patch")).toEqual([]);
+    client.stop();
+  });
+
+  it.each(["timeout", "bad-model", "refused"])(
+    "F-504: an account check the gateway cannot confirm writes nothing (%s)",
+    async (why) => {
+      const { client, fake, accounts } = await accountsClient();
+      fake.gateway.handlers["models.probe"] = () => {
+        if (why === "refused")
+          throw new GatewayError({ code: "FORBIDDEN", message: "No permission for models.probe" });
+        const status = why === "timeout" ? "timeout" : "ok";
+        return {
+          provider: "acme",
+          status,
+          results: [{ profileId: "acme:work", status, label: "Profile Work · acme/unlisted" }],
+        };
+      };
+      await expect(client.createBot({ ...input, verifyAccountModel: true })).rejects.toThrow(
+        "Clawtrate couldn’t check this account.",
+      );
+      expect(accounts().creation).toMatchObject({ status: "failed", accountCheck: "unchecked" });
+      expect(fake.gateway.calls("models.probe")).toHaveLength(1);
+      expect(fake.gateway.calls("agents.create")).toHaveLength(0);
+      expect(fake.gateway.calls("sessions.create")).toHaveLength(0);
+      client.stop();
+    },
+  );
+
+  it("F-504: one Create sends one probe with its account and time limit", async () => {
+    const { client, fake } = await accountsClient();
+    const answer = deferred<unknown>();
+    fake.gateway.handlers["models.probe"] = () => answer.promise;
+    const sent = client.createBot({ ...input, verifyAccountModel: true });
+    await until(() => fake.gateway.calls("models.probe").length === 1);
+    await expect(client.createBot({ ...input, verifyAccountModel: true })).rejects.toThrow(
+      "A bot is already being created.",
+    );
+    expect(fake.gateway.calls("agents.create")).toHaveLength(0);
+    answer.resolve({
+      provider: "acme",
+      status: "ok",
+      results: [{ profileId: "acme:work", status: "ok", label: "Profile Work · acme/dev-2" }],
+    });
+    await sent;
+    expect(fake.gateway.calls("models.probe")).toEqual([
+      { agentId: "main", provider: "acme", profileId: "acme:work", timeoutMs: FIRST_BOT_PROBE_MS },
+    ]);
+    client.stop();
+  });
+
+  it.each([true, false])(
+    "F-504: without the probe, setup checks the task catalogue and won't repeat an unusable account (%s)",
+    async (projected) => {
+      const { client, fake } = await accountsClient();
+      const list = fake.gateway.handlers["models.list"]!;
+      fake.gateway.handlers["sessions.patch"] = () => ({ ok: true });
+      fake.gateway.handlers["models.list"] = (params) => {
+        if (!(params as { sessionKey?: string }).sessionKey) return list(params);
+        expect(params).toEqual({ sessionKey: "agent:viral:main", provider: "acme" });
+        expect(fake.gateway.calls("sessions.patch").at(-1)).toEqual({
+          key: "agent:viral:main",
+          model: "acme/dev-1@acme:work",
+        });
+        return {
+          accountSelection: projected
+            ? { kind: "shared", authProfileId: "acme:work" }
+            : { kind: "automatic" },
+          models: [
+            { id: "dev-1", provider: "acme", available: false },
+            { id: "dev-2", provider: "acme", available: true },
+          ],
+        };
+      };
+      const made = await client.createBot({ ...input, verifyAccountModel: true });
+      expect(made.missing).toEqual(projected ? [] : ["account-model"]);
+      const created = (fake.config.agents as { entries: Record<string, { model: unknown }> })
+        .entries.viral!;
+      expect(created.model).toEqual({
+        primary: projected ? "acme/dev-2@acme:work" : "acme/dev-1@acme:work",
+        fallbacks: [],
+      });
+      expect(fake.gateway.calls("sessions.patch").at(-1)).toEqual({
+        key: "agent:viral:main",
+        model: null,
+      });
+      if (!projected) {
+        await expect(client.finishBot("viral")).rejects.toThrow(
+          "Choose another account to finish this bot.",
+        );
+        expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+      }
+      client.stop();
+    },
+  );
+
+  /** The task catalogue as it reads with an account projected into the new conversation. */
+  const taskCatalogue = (
+    fake: Awaited<ReturnType<typeof accountsClient>>["fake"],
+    models: (account: string) => Array<Record<string, unknown>> | null,
+  ) => {
+    const list = fake.gateway.handlers["models.list"]!;
+    fake.gateway.handlers["sessions.patch"] = () => ({ ok: true });
+    fake.gateway.handlers["models.list"] = (params) => {
+      if (!(params as { sessionKey?: string }).sessionKey) return list(params);
+      const patched = fake.gateway.calls("sessions.patch").at(-1) as { model: string };
+      const account = patched.model.slice(patched.model.indexOf("@") + 1);
+      const rows = models(account);
+      return rows
+        ? { accountSelection: { kind: "shared", authProfileId: account }, models: rows }
+        : { accountSelection: { kind: "automatic" }, models: [] };
+    };
+  };
+
+  it("F-504: Finish writes the effort the account check corrected, not the one it refused", async () => {
+    const { client, fake } = await accountsClient();
+    taskCatalogue(fake, () => [
+      {
+        id: "dev-1",
+        provider: "acme",
+        available: true,
+        thinkingLevels: ["low"],
+        thinkingDefault: "low",
+      },
+    ]);
+    // The first settings write is refused; the check's own correction lands.
+    fake.failPatch = "the gateway refused the patch";
+    const made = await client.createBot({ ...input, effort: "high", verifyAccountModel: true });
+    expect(made.missing).toEqual(["fallbacks"]);
+    expect(await client.finishBot("viral")).toEqual({ botId: "viral", missing: [] });
+    const entries = (fake.config.agents as { entries: Record<string, Record<string, unknown>> })
+      .entries;
+    expect(entries.viral).toMatchObject({
+      model: { primary: "acme/dev-1@acme:work", fallbacks: [] },
+      thinkingDefault: "low",
+    });
+    client.stop();
+  });
+
+  it("F-504: Finish on another account removes the effort set for the account it replaced", async () => {
+    const { client, fake } = await accountsClient();
+    // The first account's model can't be confirmed; the second's can, and it has no effort levels.
+    taskCatalogue(fake, (account) =>
+      account === "acme:home" ? [{ id: "dev-1", provider: "acme", available: true }] : null,
+    );
+    const made = await client.createBot({ ...input, effort: "high", verifyAccountModel: true });
+    expect(made.missing).toEqual(["account-model"]);
+    const entries = () =>
+      (fake.config.agents as { entries: Record<string, Record<string, unknown>> }).entries;
+    expect(entries().viral?.thinkingDefault).toBe("high");
+    expect(await client.finishBot("viral", undefined, "acme:home")).toEqual({
+      botId: "viral",
+      missing: [],
+    });
+    expect(entries().viral?.model).toEqual({ primary: "acme/dev-1@acme:home", fallbacks: [] });
+    expect(entries().viral).not.toHaveProperty("thinkingDefault");
+    client.stop();
+  });
+
   it("a bot list that can't be read after the write is no proof it was created: partial until a read shows it", async () => {
     const { client, fake, accounts } = await accountsClient();
     const list = fake.gateway.handlers["agents.list"]!;
@@ -1152,6 +1530,11 @@ describe("a bot left half-made", () => {
         throw new GatewayError({ code: "UNAVAILABLE", message: "create answer unavailable" });
       };
       await expect(viewer.apply(command)).rejects.toThrow("create answer unavailable");
+      client.dismissBotCreation();
+      await expect(viewer.apply({ ...command, name: "Juniper" })).rejects.toThrow(
+        "Check whether Viral was created before making another bot.",
+      );
+      expect(fake.gateway.calls("agents.create")).toHaveLength(1);
       fake.bots.push({ id: "viral", name: "Viral" });
       fake.seedWorkspace("viral");
       fake.seedWorkspace("viral");
@@ -1223,17 +1606,15 @@ describe("a bot made in New bot starts as itself, without OpenClaw's first-run q
       (each) => each.method,
     );
 
-  it("gets Clawtrate's guides at the top of its AGENTS.md while the switch is on, a device with no record's included, and none while it is off", async () => {
-    for (const record of [null, { on: true, bots: [] }, { on: false, bots: [] }]) {
+  it("gets Clawtrate's guides at the top of its AGENTS.md, on a device that had turned them off too", async () => {
+    // What builds before #795 kept for their switch, off included: nothing reads it now.
+    for (const stored of [null, { on: true, bots: [] }, { on: false, bots: [] }]) {
       const fake = new AccountsGateway();
       fake.identity = "gw-guides";
       const { client, storage } = await accountsClient({ gateway: fake, guides: true });
-      if (record) await storage.set(guidesKey("gw-guides"), JSON.stringify(record));
-      const on = record?.on ?? true;
+      if (stored) await storage.set("clawtrate.guides.gw-guides", JSON.stringify(stored));
       expect(await client.createBot({ ...input })).toEqual({ botId: "viral", missing: [] });
-      expect(fake.files.get("viral")!.get("AGENTS.md")).toBe(
-        on ? withSection("# AGENTS.md\n") : "# AGENTS.md\n",
-      );
+      expect(fake.files.get("viral")!.get("AGENTS.md")).toBe(withSection("# AGENTS.md\n"));
       // Nothing else of the bot's, or of another bot's, was written for it.
       expect(
         fake.gateway
@@ -1241,13 +1622,7 @@ describe("a bot made in New bot starts as itself, without OpenClaw's first-run q
           .map(
             (call) => `${(call as { agentId: string }).agentId}/${(call as { name: string }).name}`,
           ),
-      ).toEqual(on ? ["viral/IDENTITY.md", "viral/AGENTS.md"] : ["viral/IDENTITY.md"]);
-      // This device knows it added it, so a section cleared later reads as removed.
-      if (on)
-        expect(JSON.parse(storage.data.get(guidesKey("gw-guides"))!)).toEqual({
-          on: true,
-          bots: ["viral"],
-        });
+      ).toEqual(["viral/IDENTITY.md", "viral/AGENTS.md"]);
       client.stop();
     }
   });
@@ -1255,28 +1630,24 @@ describe("a bot made in New bot starts as itself, without OpenClaw's first-run q
   it("gets no guides on a connection other than the one it was made on", async () => {
     const fake = new AccountsGateway();
     fake.identity = "gw-guides";
-    const { client, storage } = await accountsClient({ gateway: fake, guides: true });
-    await storage.set(guidesKey("gw-guides"), JSON.stringify({ on: true, bots: [] }));
-    // Right after the bot is made, as its guides are looked up, the connection is replaced by a
-    // new one to the same gateway. Once: the new connection's own reads go through as usual.
+    const { client } = await accountsClient({ gateway: fake, guides: true });
+    // As the new bot's AGENTS.md is read for its guides, the connection is replaced by a new one
+    // to the same gateway. Once: the new connection's own reads go through as usual.
     let switched = false;
-    const get = storage.get.bind(storage);
-    storage.get = async (key: string) => {
-      if (
-        key !== guidesKey("gw-guides") ||
-        switched ||
-        fake.gateway.calls("agents.create").length === 0
-      )
-        return get(key);
-      switched = true;
-      const was = client.state.connection.connectedAt;
-      fake.gateway.dropAll();
-      await until(
-        () =>
-          client.state.connection.status === "connected" &&
-          client.state.connection.connectedAt !== was,
-      );
-      return get(key);
+    const get = fake.gateway.handlers["agents.files.get"]!;
+    fake.gateway.handlers["agents.files.get"] = async (params) => {
+      const { agentId, name } = params as { agentId: string; name: string };
+      if (!switched && agentId === "viral" && name === "AGENTS.md") {
+        switched = true;
+        const was = client.state.connection.connectedAt;
+        fake.gateway.dropAll();
+        await until(
+          () =>
+            client.state.connection.status === "connected" &&
+            client.state.connection.connectedAt !== was,
+        );
+      }
+      return get(params);
     };
     expect(await client.createBot({ ...input })).toEqual({ botId: "viral", missing: [] });
     expect(switched).toBe(true);
@@ -1288,65 +1659,6 @@ describe("a bot made in New bot starts as itself, without OpenClaw's first-run q
         .calls("agents.files.set")
         .filter((call) => (call as { name: string }).name === "AGENTS.md"),
     ).toEqual([]);
-    client.stop();
-  });
-
-  it("never gets its guides once the person turned the switch off while it was made", async () => {
-    const fake = new AccountsGateway();
-    fake.identity = "gw-guides";
-    const { client, storage } = await accountsClient({ gateway: fake, guides: true });
-    await storage.set(guidesKey("gw-guides"), JSON.stringify({ on: true, bots: ["pip"] }));
-    const { stamp } = await client.readBotGuides();
-    // Right after the new bot's guides read the record (on), the person turns the switch off.
-    let off: Promise<unknown> | null = null;
-    const get = storage.get.bind(storage);
-    storage.get = async (key: string) => {
-      if (off || key !== guidesKey("gw-guides") || fake.gateway.calls("agents.create").length === 0)
-        return get(key);
-      const read = await get(key);
-      off = client.changeBotGuides({ action: "switch", on: false }, stamp);
-      // Left to finish first if it may: the bot's guides must not undo it.
-      await Promise.race([off, new Promise<void>((resolve) => setTimeout(resolve, 200))]);
-      return read;
-    };
-    expect(await client.createBot({ ...input })).toEqual({ botId: "viral", missing: [] });
-    expect(off).not.toBeNull();
-    await off;
-    expect(fake.files.get("viral")!.get("AGENTS.md")).toBe("# AGENTS.md\n");
-    expect(JSON.parse((await get(guidesKey("gw-guides")))!)).toEqual({ on: false, bots: [] });
-    client.stop();
-  });
-
-  it("gets no guides once the switch is off, also with every bot's section already taken out", async () => {
-    const fake = new AccountsGateway();
-    fake.identity = "gw-guides";
-    for (const bot of fake.bots) {
-      fake.seedWorkspace(bot.id);
-      fake.files.get(bot.id)!.set("AGENTS.md", withSection("# AGENTS.md\n"));
-    }
-    const { client, storage } = await accountsClient({ gateway: fake, guides: true });
-    const everyone = fake.bots.map((bot) => bot.id);
-    await storage.set(guidesKey("gw-guides"), JSON.stringify({ on: true, bots: everyone }));
-    const { stamp, folders } = await client.readBotGuides();
-    expect(folders.every((folder) => folder.state === "current")).toBe(true);
-    const off = await client.changeBotGuides({ action: "switch", on: false }, stamp);
-    expect(off.record).toEqual({ on: false, bots: [] });
-    for (const bot of everyone) expect(fake.files.get(bot)!.get("AGENTS.md")).toBe("# AGENTS.md\n");
-    expect(await client.createBot({ ...input })).toEqual({ botId: "viral", missing: [] });
-    expect(fake.files.get("viral")!.get("AGENTS.md")).toBe("# AGENTS.md\n");
-    client.stop();
-  });
-
-  it("gets guides again once the switch is turned back on", async () => {
-    const fake = new AccountsGateway();
-    fake.identity = "gw-guides";
-    const { client, storage } = await accountsClient({ gateway: fake, guides: true });
-    await storage.set(guidesKey("gw-guides"), JSON.stringify({ on: false, bots: [] }));
-    const { stamp } = await client.readBotGuides();
-    const on = await client.changeBotGuides({ action: "switch", on: true }, stamp);
-    expect(on.record).toEqual({ on: true, bots: [] });
-    expect(await client.createBot({ ...input })).toEqual({ botId: "viral", missing: [] });
-    expect(fake.files.get("viral")!.get("AGENTS.md")).toBe(withSection("# AGENTS.md\n"));
     client.stop();
   });
 
@@ -1366,51 +1678,17 @@ describe("a bot made in New bot starts as itself, without OpenClaw's first-run q
     client.stop();
   });
 
-  it("an Add from a screen read before the switch was turned off adds nothing", async () => {
-    // Another window turned the switch off; this one still showed a row's Add and pressed it.
+  it("is made even when its guides can't be written", async () => {
     const fake = new AccountsGateway();
     fake.identity = "gw-guides";
-    const { client, storage } = await accountsClient({ gateway: fake, guides: true });
-    const shown = await client.readBotGuides();
-    fake.seedWorkspace("pip");
-    await storage.set(guidesKey("gw-guides"), JSON.stringify({ on: false, bots: [] }));
-    const added = await client.changeBotGuides({ action: "add", bots: ["pip"] }, shown.stamp);
-    expect(added.errors).toEqual([GUIDES_OFF]);
-    expect(fake.files.get("pip")!.get("AGENTS.md")).toBe("# AGENTS.md\n");
-    expect(JSON.parse(storage.data.get(guidesKey("gw-guides"))!)).toEqual({ on: false, bots: [] });
+    const set = fake.gateway.handlers["agents.files.set"]!;
+    fake.gateway.handlers["agents.files.set"] = (params) => {
+      if ((params as { name: string }).name === "AGENTS.md") throw new Error("disk full");
+      return set(params);
+    };
+    const { client } = await accountsClient({ gateway: fake, guides: true });
     expect(await client.createBot({ ...input })).toEqual({ botId: "viral", missing: [] });
     expect(fake.files.get("viral")!.get("AGENTS.md")).toBe("# AGENTS.md\n");
-    client.stop();
-  });
-
-  it("follows the record really saved after an Off that couldn't be saved", async () => {
-    const fake = new AccountsGateway();
-    fake.identity = "gw-guides";
-    const { client, storage } = await accountsClient({ gateway: fake, guides: true });
-    await storage.set(guidesKey("gw-guides"), JSON.stringify({ on: true, bots: [] }));
-    const set = storage.set.bind(storage);
-    storage.set = (key: string, value: string) =>
-      key === guidesKey("gw-guides") ? Promise.reject(new Error("disk full")) : set(key, value);
-    const shown = await client.readBotGuides();
-    const off = await client.changeBotGuides({ action: "switch", on: false }, shown.stamp);
-    expect(off.errors).toEqual([GUIDES_NOT_SAVED]);
-    // Nothing was turned off, so the switch is still on as this device holds it, and it acts.
-    expect(off.record).toEqual({ on: true, bots: [] });
-    expect(await client.createBot({ ...input })).toEqual({ botId: "viral", missing: [] });
-    expect(fake.files.get("viral")!.get("AGENTS.md")).toBe(withSection("# AGENTS.md\n"));
-    client.stop();
-  });
-
-  it("is made even when this device can't save its record of the guides afterwards", async () => {
-    const fake = new AccountsGateway();
-    fake.identity = "gw-guides";
-    const { client, storage } = await accountsClient({ gateway: fake, guides: true });
-    await storage.set(guidesKey("gw-guides"), JSON.stringify({ on: true, bots: [] }));
-    const set = storage.set.bind(storage);
-    storage.set = (key: string, value: string) =>
-      key === guidesKey("gw-guides") ? Promise.reject(new Error("disk full")) : set(key, value);
-    expect(await client.createBot({ ...input })).toEqual({ botId: "viral", missing: [] });
-    expect(fake.files.get("viral")!.get("AGENTS.md")).toBe(withSection("# AGENTS.md\n"));
     client.stop();
   });
 
@@ -1555,7 +1833,7 @@ describe("a bot made in New bot starts as itself, without OpenClaw's first-run q
 
   it("names the bot, and names a picture only when one was chosen, in lines the gateway reads", () => {
     expect(identityFile("  Maple \n Leaf ", false)).toBe(
-      "# IDENTITY.md - Who Am I?\n\n- **Name:** Maple Leaf\n\nYour name was chosen in Clawtrate when you were made. Keep it unless the person asks for another.\n\nWhen the person gives you a new name, write it on the `- Name:` line above and tell them it shows once they confirm it in Clawtrate.\n",
+      "# IDENTITY.md - Who Am I?\n\n- **Name:** Maple Leaf\n\nYour name was chosen in Clawtrate when you were made. Keep it unless the person asks for another.\n\nWhen the person gives you a new name, write it on the `- Name:` line above. Clawtrate shows it as your name after your turn, when it can.\n",
     );
     const withPicture = identityFile("Maple", true);
     expect(withPicture).toMatch(/^- \*\*Picture:\*\* chosen in Clawtrate/m);
@@ -1620,6 +1898,22 @@ describe("how an account was made", () => {
 });
 
 describe("sign-ins, through the gateway's own methods", () => {
+  it("F-504: a sign-in on the gateway's only canonical main is shared", async () => {
+    const fake = new AccountsGateway();
+    fake.bots = [{ id: "main", name: "Main" }];
+    fake.shared = [];
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    await client.startSignIn(CHOICES.device, null);
+    fake.answerDevice();
+    await until(() => accounts().signIn?.stage === "connected");
+    expect(accounts().signIn?.result).toMatchObject({
+      added: ["acme:travel"],
+      landed: "shared",
+      keptBy: null,
+    });
+    client.stop();
+  });
+
   it("a link and a code: starting, waiting with the code and the link, connected, and where it landed", async () => {
     const fake = new AccountsGateway();
     fake.orders.otto = { acme: ["acme:work"] };

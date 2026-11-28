@@ -13,7 +13,17 @@
 //   approval on, and a program of the test's own in front of it.
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -23,6 +33,8 @@ import {
   ClawtrateClient,
   createBridgeSession,
   FULL_SCOPES,
+  GATEWAY_PROTOCOL,
+  parseBridgeCommand,
   PROOF_REFUSAL_LINES,
   type SetupLook,
 } from "@clawtrate/core";
@@ -38,16 +50,18 @@ import {
 } from "../../../packages/core/test/fake-gateway.ts";
 import { leaveLook, thisComputer } from "../../../packages/ui/src/this-computer.ts";
 import { localGatewayBuild } from "../packaging/config.ts";
+import type { Installer } from "../src/setup/install.ts";
 import { SetupController } from "../src/setup/controller.ts";
 import { localPortAllowed, provedRouteFor, type LocalConnect } from "../src/setup/local-connect.ts";
 import { OPENCLAW_PINS } from "../src/setup/openclaw-pins.ts";
-import { HeldToken } from "../src/setup/settings-reader.ts";
-import { SetupRefusedError } from "../src/setup/world.ts";
+import { HeldToken, PARSE_RETRIES } from "../src/setup/settings-reader.ts";
+import { productionWorld, SetupRefusedError } from "../src/setup/world.ts";
 import {
   FOLDER,
   freePort,
   openclawBin,
   standIn,
+  standInParseWorker,
   startGateway,
   type DevGateway,
 } from "./fixtures/local-gateway.ts";
@@ -67,7 +81,10 @@ beforeAll(() => {
   chmodSync(scratch, 0o700);
   if (mac) {
     helper = join(scratch, "helper");
-    execFileSync("/usr/bin/xcrun", localGatewayBuild(helper));
+    // clang's two-architecture build leaves empty folders in TMPDIR: the scratch folder takes them.
+    execFileSync("/usr/bin/xcrun", localGatewayBuild(helper), {
+      env: { ...process.env, TMPDIR: scratch },
+    });
   }
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -104,6 +121,8 @@ function standInHelper(dir: string): string {
       `: > "${dir}/ran"`,
       `echo "$1" >> "${dir}/commands"`,
       `f="${dir}/answer-$1-$2"`,
+      'if [ -f "$f.timeout-once" ]; then /bin/rm -f "$f.timeout-once"; : > "$f.timed-out"; exec /bin/sleep 25; fi',
+      'if [ -f "$f.timeout-after" ]; then /bin/mv "$f.timeout-after" "$f.timeout-once"; fi',
       `id="1 1"; [ -f "${dir}/identity-$2" ] && id=$(/bin/cat "${dir}/identity-$2")`,
       'case "$1" in prove*) [ "$5 $6" = "$id" ] || { printf \'refused replaced\\n\'; exit 0; };; esac',
       "answer() {",
@@ -192,13 +211,13 @@ function proofFile(dir: string, folder: string, answer: Buffer | string, once = 
  * A WebSocket server of the test's own in front of core's fake gateway: each connection it
  * accepts after the upgrade is one of the fake gateway's sockets.
  */
-async function bridged(gateway: FakeGateway) {
+async function bridged(gateway: FakeGateway, listenPort = 0) {
   // Every TCP connection the port accepts is counted, upgraded to a socket or not.
   const http = createHttpServer();
   let accepted = 0;
   http.on("connection", () => (accepted += 1));
   const server = new WebSocketServer({ server: http });
-  await new Promise<void>((done) => http.listen(0, "127.0.0.1", done));
+  await new Promise<void>((done) => http.listen(listenPort, "127.0.0.1", done));
   const port = (http.address() as AddressInfo).port;
   server.on("connection", (ws) => {
     const fake = gateway.createWebSocket(`ws://127.0.0.1:${port}`);
@@ -238,7 +257,16 @@ function silentGateway(): FakeGateway {
  * box) or without, whose saved route reopens only through local connect, and setup with local
  * connect on. Its own socket factory refuses: every socket is local connect's.
  */
-function localApp(local: LocalConnect, options: { secure?: boolean; dataDir?: string } = {}) {
+function localApp(
+  local: LocalConnect,
+  options: {
+    secure?: boolean;
+    dataDir?: string;
+    startWaitMs?: number;
+    worker?: URL;
+    installer?: () => Installer;
+  } = {},
+) {
   const dataDir = options.dataDir ?? mkdtempSync(join(scratch, "app-"));
   const host = createNodeHost({
     dataDir,
@@ -251,8 +279,13 @@ function localApp(local: LocalConnect, options: { secure?: boolean; dataDir?: st
   const writes: { key: string; value: string | null }[] = [];
   // A write the test says the store refuses, before anything is kept.
   let refuse: ((key: string, value: string) => boolean) | null = null;
+  // How long each read waits before the store answers, as a store on a busy computer can.
+  let readDelayMs = 0;
   const storage = {
-    get: (key: string) => host.storage.get(key),
+    get: async (key: string) => {
+      if (readDelayMs > 0) await sleep(readDelayMs);
+      return host.storage.get(key);
+    },
     delete: async (key: string) => {
       writes.push({ key, value: null });
       await host.storage.delete(key);
@@ -277,11 +310,25 @@ function localApp(local: LocalConnect, options: { secure?: boolean; dataDir?: st
   const dialog = vi.fn(async () => true);
   const setup = new SetupController({
     client,
-    open: async () => new SetupRefusedError("missing"),
+    open: async () =>
+      options.installer
+        ? {
+            world: {
+              ...productionWorld({ home: local.home, appData: dataDir, platform }),
+              candidates: [],
+            },
+            run: async () => {
+              throw new Error("Setup cannot run a discovered program.");
+            },
+            identify: () => ({ state: "exited", how: "absent" }),
+          }
+        : new SetupRefusedError("missing"),
+    ...(options.installer ? { installer: options.installer } : {}),
     stopPrograms: () => {},
     confirm: dialog,
     log: (line) => lines.push(line),
-    localConnect: { ...local, worker: WORKER },
+    localConnect: { ...local, worker: options.worker ?? WORKER },
+    ...(options.startWaitMs === undefined ? {} : { startWaitMs: options.startWaitMs }),
   });
   return {
     client,
@@ -292,6 +339,7 @@ function localApp(local: LocalConnect, options: { secure?: boolean; dataDir?: st
     writes,
     local,
     refuseWrites: (rule: (key: string, value: string) => boolean) => (refuse = rule),
+    slowReads: (ms: number) => (readDelayMs = ms),
   };
 }
 
@@ -385,6 +433,174 @@ describe.skipIf(!mac)(
         drops.mockRestore();
         client.stop();
         await server.close();
+      }
+    });
+
+    it.each(["none", "look", "pairing"] as const)(
+      "F-505: install pairs with all six scopes and no second confirmation (helper timeout: %s)",
+      async (slowAt) => {
+        const home = newHome();
+        const gateway = silentGateway();
+        const server = await bridged(gateway);
+        const local: LocalConnect = {
+          home,
+          helper: standInHelper(home),
+          platform,
+          sandboxed: true,
+          deadlineMs: slowAt === "none" ? SLOW : 2_000,
+        };
+        const folder = ".openclaw-clawtrate";
+        const marker = join(home, `answer-prove-private-${folder}.timeout-once`);
+        const installer = () =>
+          ({
+            leftoverProgram: async () => null,
+            run: async () => {
+              settingsFile(home, folder, tokenSettings(server.port, "new-gateway-token"));
+              proofFile(home, folder, provedAnswer(home, folder, server.port, "2026.11.10"));
+              if (slowAt === "look") writeFileSync(marker, "");
+              if (slowAt === "pairing")
+                writeFileSync(join(home, `answer-prove-private-${folder}.timeout-after`), "");
+              return { ok: true, port: server.port, env: {}, program: join(home, "stand-in") };
+            },
+          }) as unknown as Installer;
+        const { client, setup, dialog } = localApp(local, { installer });
+        try {
+          await client.start({ resume: false });
+          await setup.lookAtStart();
+          expect(setup.current.look?.outcome).toBe("not-found");
+          await setup.install();
+          await until(() => setup.current.phase === "done", 60_000);
+          expect(existsSync(marker)).toBe(false);
+          expect(existsSync(join(home, `answer-prove-private-${folder}.timed-out`))).toBe(
+            slowAt !== "none",
+          );
+          expect(dialog).toHaveBeenCalledTimes(1);
+          expect(gateway.connects).toHaveLength(1);
+          expect(gateway.connects[0]).toMatchObject({ auth: { token: "new-gateway-token" } });
+          const { scopes } = gateway.connects[0] as { scopes: string[] };
+          expect([...scopes].sort()).toEqual([...FULL_SCOPES].sort());
+          expect(client.state.connection).toMatchObject({ status: "connected", fullPairing: true });
+        } finally {
+          client.stop();
+          await server.close();
+        }
+      },
+    );
+
+    it.each(["slow-once", "never"] as const)(
+      "F-505: after the install, a settings read whose worker gives no answer is read again by itself before any card (worker: %s)",
+      async (mode) => {
+        const home = newHome();
+        const gateway = silentGateway();
+        const server = await bridged(gateway);
+        const local: LocalConnect = {
+          home,
+          helper: standInHelper(home),
+          platform,
+          sandboxed: true,
+          deadlineMs: 2_000,
+        };
+        const folder = ".openclaw-clawtrate";
+        const worker = standInParseWorker(mkdtempSync(join(scratch, "worker-")), mode);
+        const installer = () =>
+          ({
+            leftoverProgram: async () => null,
+            run: async () => {
+              settingsFile(home, folder, tokenSettings(server.port, "new-gateway-token"));
+              proofFile(home, folder, provedAnswer(home, folder, server.port, "2026.11.10"));
+              return { ok: true, port: server.port, env: {}, program: join(home, "stand-in") };
+            },
+          }) as unknown as Installer;
+        const { client, setup } = localApp(local, { installer, worker: worker.url });
+        // Every screen setup published, read for a "can't tell" card.
+        const published = vi.spyOn(client, "setSetup");
+        const cards = () =>
+          published.mock.calls
+            .map(([state]) => state?.look)
+            .filter((look) => look?.outcome === "cant-tell")
+            .map((look) => look?.reason);
+        try {
+          await client.start({ resume: false });
+          await setup.lookAtStart();
+          expect(setup.current.look?.outcome).toBe("not-found");
+          // Nothing was parsed before the install wrote its profile's settings.
+          expect(worker.starts()).toBe(0);
+          await setup.install();
+          if (mode === "slow-once") {
+            // Without the read again: the unfinished read's card, and no Connect.
+            await until(() => setup.current.phase === "done", 60_000);
+            expect(cards()).toEqual([]);
+            expect(gateway.connects).toHaveLength(1);
+          } else {
+            expect(setup.current).toMatchObject({
+              phase: "found",
+              look: { outcome: "cant-tell", reason: "settings-unfinished" },
+            });
+            expect(new Set(cards())).toEqual(new Set(["settings-unfinished"]));
+            expect(worker.starts()).toBe(PARSE_RETRIES + 1);
+            expect(gateway.connects).toHaveLength(0);
+          }
+        } finally {
+          published.mockRestore();
+          client.stop();
+          await server.close();
+        }
+      },
+    );
+
+    it("F-602: a Connect whose read of the settings gives no answer lands on the unfinished read's card, not a change", async () => {
+      const home = newHome();
+      const gateway = silentGateway();
+      const server = await bridged(gateway);
+      const local: LocalConnect = {
+        home,
+        helper: standInHelper(home),
+        platform,
+        sandboxed: true,
+        deadlineMs: 1_000,
+      };
+      settingsFile(home, ".openclaw", tokenSettings(server.port, "a-gateway-token"));
+      proofFile(home, ".openclaw", provedAnswer(home, ".openclaw", server.port));
+      // The look's parse answers; Connect's never does.
+      const worker = standInParseWorker(mkdtempSync(join(scratch, "worker-")), "answers-once");
+      const { client, setup } = localApp(local, { worker: worker.url });
+      try {
+        await client.start({ resume: false });
+        await setup.look();
+        expect(setup.current.look).toMatchObject({ outcome: "running", port: server.port });
+        await setup.connect();
+        // Without the rule: "This changed since you looked."
+        expect(setup.current).toMatchObject({
+          phase: "found",
+          failure: null,
+          look: { outcome: "cant-tell", reason: "settings-unfinished" },
+        });
+        expect(worker.starts()).toBe(1 + PARSE_RETRIES + 1);
+        expect(gateway.connects).toHaveLength(0);
+      } finally {
+        client.stop();
+        await server.close();
+      }
+    });
+
+    it("F-602: Back during a look's unanswered parse starts no further attempt", async () => {
+      const home = newHome();
+      settingsFile(home, ".openclaw", tokenSettings(await freePort(), "a-gateway-token"));
+      const worker = standInParseWorker(mkdtempSync(join(scratch, "worker-")), "never");
+      const { client, setup } = localApp(
+        { home, helper: standInHelper(home), platform, sandboxed: true, deadlineMs: 1_000 },
+        { worker: worker.url },
+      );
+      try {
+        const looking = setup.look();
+        await until(() => worker.starts() === 1, 10_000);
+        setup.cancel();
+        await looking;
+        // Past the time a second and a third attempt would have started.
+        await sleep(4_000);
+        expect(worker.starts()).toBe(1);
+      } finally {
+        client.stop();
       }
     });
 
@@ -510,6 +726,402 @@ describe.skipIf(!mac)(
         await server.close();
       }
     });
+
+    it.each(["default", "clawtrate"] as const)(
+      "F-602: starts only the %s LaunchAgent on request and offers Connect with full control",
+      async (profile) => {
+        const home = newHome();
+        const port = await freePort();
+        const folder = profile === "default" ? ".openclaw" : ".openclaw-clawtrate";
+        const label = profile === "default" ? "ai.openclaw.gateway" : "ai.openclaw.clawtrate";
+        const agents = join(home, "Library", "LaunchAgents");
+        const plist = join(agents, `${label}.plist`);
+        mkdirSync(agents, { recursive: true });
+        writeFileSync(plist, "stand-in");
+        settingsFile(home, folder, tokenSettings(port, "a-gateway-token"));
+        const other = profile === "default" ? "clawtrate" : "default";
+        settingsFile(
+          home,
+          other === "default" ? ".openclaw" : ".openclaw-clawtrate",
+          tokenSettings(await freePort(), "another-gateway-token"),
+        );
+        const gateway = silentGateway();
+        let server: Awaited<ReturnType<typeof bridged>> | undefined;
+        const run = vi.fn(async ([action]: string[]) => {
+          if (action === "kickstart" && !server) return 1;
+          if (action === "bootstrap") {
+            server = await bridged(gateway, port);
+            proofFile(home, folder, provedAnswer(home, folder, port));
+          }
+          // Bootstrap can start the job even when a second kickstart is refused.
+          return action === "kickstart" ? 1 : 0;
+        });
+        const app = localApp({
+          home,
+          helper: standInHelper(home),
+          platform,
+          sandboxed: true,
+          deadlineMs: SLOW,
+          launchd: { labelAt: async () => label, run },
+        });
+        const session = createBridgeSession(app.client, { setup: app.setup });
+        try {
+          await app.client.start({ resume: false });
+          await app.setup.lookAtStart();
+          expect(app.setup.current.look).toMatchObject({
+            outcome: "stopped",
+            profile,
+            canStart: true,
+            others: [`profile ${other}`],
+          });
+          expect(run).not.toHaveBeenCalled();
+          await session.apply(parseBridgeCommand({ type: "setupStart" }));
+          const domain = `gui/${process.getuid!()}`;
+          expect(run.mock.calls.map(([args]) => args)).toEqual([
+            ["kickstart", `${domain}/${label}`],
+            ["bootstrap", domain, plist],
+            ["kickstart", `${domain}/${label}`],
+          ]);
+          expect(app.setup.current.look).toMatchObject({
+            outcome: "running",
+            profile,
+            port,
+            others: [`profile ${other}`],
+          });
+          expect(gateway.connects).toHaveLength(0);
+          await app.setup.connect();
+          await until(() => app.setup.current.phase === "done", 30_000);
+          expect(gateway.connects[0]).toMatchObject({ scopes: FULL_SCOPES });
+          expect(app.dialog).not.toHaveBeenCalled();
+        } finally {
+          session.dispose();
+          app.client.stop();
+          await server?.close();
+        }
+      },
+      SLOW,
+    );
+
+    it.each(["missing", "link", "wrong label", "changed port"] as const)(
+      "F-602: Start never asks launchd when the existing service is unsafe or the look changed (%s)",
+      async (problem) => {
+        const home = newHome();
+        const port = await freePort();
+        const label = "ai.openclaw.gateway";
+        const agents = join(home, "Library", "LaunchAgents");
+        const plist = join(agents, `${label}.plist`);
+        mkdirSync(agents, { recursive: true });
+        if (problem === "link") {
+          writeFileSync(join(home, "other.plist"), "stand-in");
+          symlinkSync(join(home, "other.plist"), plist);
+        } else if (problem !== "missing") {
+          writeFileSync(plist, "stand-in");
+        }
+        settingsFile(home, ".openclaw", tokenSettings(port, "a-gateway-token"));
+        const run = vi.fn(async () => 0);
+        const app = localApp({
+          home,
+          helper: standInHelper(home),
+          platform,
+          sandboxed: true,
+          deadlineMs: SLOW,
+          launchd: {
+            labelAt: async () => (problem === "wrong label" ? "another.job" : label),
+            run,
+          },
+        });
+        try {
+          await app.setup.look();
+          const changed = problem === "changed port";
+          expect(app.setup.current.look).toMatchObject({ outcome: "stopped", canStart: changed });
+          if (changed) {
+            const changedPort = await freePort();
+            settingsFile(home, ".openclaw", tokenSettings(changedPort, "a-gateway-token"));
+            await app.setup.start();
+            expect(app.setup.current.look?.port).toBe(changedPort);
+          } else {
+            await expect(app.setup.start()).rejects.toThrow("There is nothing to start.");
+          }
+          expect(run).not.toHaveBeenCalled();
+        } finally {
+          app.client.stop();
+        }
+      },
+      SLOW,
+    );
+
+    it.each(["refused", "unanswered", "cancelled"] as const)(
+      "F-602: a Start that is %s returns a usable stopped card",
+      async (ending) => {
+        const home = newHome();
+        const port = await freePort();
+        const label = "ai.openclaw.gateway";
+        const agents = join(home, "Library", "LaunchAgents");
+        mkdirSync(agents, { recursive: true });
+        writeFileSync(join(agents, `${label}.plist`), "stand-in");
+        settingsFile(home, ".openclaw", tokenSettings(port, "a-gateway-token"));
+        const kick = deferred<number>();
+        const run = vi.fn(async () =>
+          ending === "cancelled" ? kick.promise : ending === "refused" ? 1 : 0,
+        );
+        const local = {
+          home,
+          helper: standInHelper(home),
+          platform,
+          sandboxed: true,
+          deadlineMs: SLOW,
+          launchd: { labelAt: async () => label, run },
+        };
+        const app = localApp(local, { startWaitMs: 0 });
+        try {
+          await app.setup.look();
+          const starting = app.setup.start();
+          expect(app.setup.current.phase).toBe("starting");
+          if (ending === "cancelled") {
+            await until(() => run.mock.calls.length === 1);
+            app.setup.cancel();
+            kick.resolve(1);
+          }
+          await starting;
+          if (ending === "cancelled") {
+            expect(run).toHaveBeenCalledTimes(1);
+          } else {
+            expect(app.setup.current.failure).toMatchObject({
+              kind: "not-started",
+              reason: ending === "unanswered" ? "no-answer" : null,
+            });
+            app.setup.cancel();
+          }
+          await until(() => app.setup.current.phase === "found", 30_000);
+          expect(app.setup.current).toMatchObject({
+            phase: "found",
+            look: { outcome: "stopped", canStart: true },
+          });
+          const reopened = localApp(local, { dataDir: app.dataDir });
+          try {
+            await reopened.setup.lookAtStart();
+            expect(reopened.setup.current.look).toMatchObject({
+              outcome: "stopped",
+              canStart: true,
+            });
+          } finally {
+            reopened.client.stop();
+          }
+        } finally {
+          app.client.stop();
+        }
+      },
+      SLOW,
+    );
+
+    it.each([
+      {
+        code: "AUTH_TOKEN_MISMATCH",
+        expectedProtocol: undefined,
+        kind: "token-refused",
+        reason: null,
+      },
+      { code: "PROTOCOL_MISMATCH", expectedProtocol: 1, kind: "protocol", reason: "gateway-older" },
+      { code: "PROTOCOL_MISMATCH", expectedProtocol: 99, kind: "protocol", reason: "client-older" },
+      {
+        code: "PROTOCOL_MISMATCH",
+        expectedProtocol: GATEWAY_PROTOCOL,
+        kind: "protocol",
+        reason: null,
+      },
+    ])(
+      "F-602: a proved gateway's $code refusal becomes $kind ($reason)",
+      async ({ code, expectedProtocol, kind, reason }) => {
+        const home = newHome();
+        const gateway = silentGateway();
+        gateway.connectReply = () => ({
+          ok: false,
+          error: {
+            code: code === "AUTH_TOKEN_MISMATCH" ? "UNAUTHORIZED" : "INVALID_REQUEST",
+            message: "refused",
+            details: { code, expectedProtocol },
+          },
+        });
+        const server = await bridged(gateway);
+        settingsFile(home, ".openclaw", tokenSettings(server.port, "a-gateway-token"));
+        proofFile(home, ".openclaw", provedAnswer(home, ".openclaw", server.port));
+        const app = localApp({
+          home,
+          helper: standInHelper(home),
+          platform,
+          sandboxed: true,
+          deadlineMs: SLOW,
+        });
+        try {
+          await app.client.start({ resume: false });
+          await app.setup.look();
+          await app.setup.connect();
+          await until(() => app.setup.current.phase === "failed", 30_000);
+          expect(app.setup.current.failure).toMatchObject({ kind, reason });
+          expect(JSON.stringify(app.setup.current)).not.toContain("a-gateway-token");
+          await until(() => app.client.state.connection.gatewayUrl === null, 30_000);
+          await app.setup.look();
+          expect(app.setup.current).toMatchObject({ phase: "found", look: { outcome: "running" } });
+        } finally {
+          app.client.stop();
+          await server.close();
+        }
+      },
+      SLOW,
+    );
+
+    function pendingService() {
+      const home = newHome();
+      const label = "ai.openclaw.gateway";
+      const agents = join(home, "Library", "LaunchAgents");
+      mkdirSync(agents, { recursive: true });
+      writeFileSync(join(agents, `${label}.plist`), "stand-in");
+      const labelAt = vi.fn(async () => label);
+      const pending = deferred<number>();
+      const run = vi.fn(() => pending.promise);
+      const app = localApp({
+        home,
+        helper: standInHelper(home),
+        platform,
+        sandboxed: true,
+        deadlineMs: SLOW,
+        launchd: { labelAt, run },
+      });
+      return { home, app, pending, run, labelAt };
+    }
+
+    it(
+      "F-602: Back keeps looking until an accepted Start's gateway is listening",
+      async () => {
+        const { home, app, pending, run, labelAt } = pendingService();
+        const port = await freePort();
+        settingsFile(home, ".openclaw", tokenSettings(port, "a-gateway-token"));
+        let server: Awaited<ReturnType<typeof bridged>> | undefined;
+        try {
+          await app.setup.look();
+          const starting = app.setup.start();
+          await until(() => run.mock.calls.length === 1, 30_000);
+          app.setup.cancel();
+          expect(app.setup.current.phase).toBe("looking");
+          const observations = labelAt.mock.calls.length;
+          pending.resolve(0);
+          await until(() => labelAt.mock.calls.length > observations, 30_000);
+          // At least one look saw the port closed after launchd accepted the request.
+          await sleep(300);
+          expect(app.setup.current.phase).toBe("looking");
+          server = await bridged(silentGateway(), port);
+          proofFile(home, ".openclaw", provedAnswer(home, ".openclaw", port));
+          await starting;
+          await until(() => app.setup.current.phase === "found", 30_000);
+          expect(app.setup.current.look).toMatchObject({ outcome: "running", port });
+        } finally {
+          pending.resolve(1);
+          app.setup.reset();
+          app.client.stop();
+          await server?.close();
+        }
+      },
+      SLOW,
+    );
+
+    it(
+      "F-602: leaving and reopening while Start is pending cannot launch it twice",
+      async () => {
+        const { home, app, pending, run, labelAt } = pendingService();
+        const port = await freePort();
+        settingsFile(home, ".openclaw", tokenSettings(port, "a-gateway-token"));
+        try {
+          await app.setup.look();
+          const starting = app.setup.start();
+          await until(() => run.mock.calls.length === 1, 30_000);
+          app.setup.cancel();
+          app.setup.cancel();
+          expect(app.setup.current.phase).toBe("idle");
+          const observations = labelAt.mock.calls.length;
+          const reopening = app.setup.look();
+          expect(
+            await Promise.race([
+              reopening.then(() => "finished"),
+              sleep(300).then(() => "waiting"),
+            ]),
+          ).toBe("waiting");
+          expect(labelAt.mock.calls).toHaveLength(observations);
+          await expect(app.setup.start()).rejects.toThrow("There is nothing to start.");
+          expect(run).toHaveBeenCalledTimes(1);
+          pending.resolve(1);
+          await starting;
+          await reopening;
+          expect(app.setup.current.look).toMatchObject({ outcome: "stopped", canStart: true });
+          expect(run).toHaveBeenCalledTimes(1);
+        } finally {
+          pending.resolve(1);
+          app.setup.reset();
+          app.client.stop();
+        }
+      },
+      SLOW,
+    );
+
+    it.each(["settings", "empty", "link"] as const)(
+      "F-602: detects a named profile by its own settings file metadata (%s)",
+      async (state) => {
+        const home = newHome();
+        const profile = "Work_Lab";
+        const path = join(home, `.openclaw-${profile}`);
+        mkdirSync(path, { mode: 0o700 });
+        if (state === "settings") writeFileSync(join(path, "openclaw.json"), "never parsed");
+        if (state === "link") {
+          writeFileSync(join(home, "other.json"), "never followed");
+          symlinkSync(join(home, "other.json"), join(path, "openclaw.json"));
+        }
+        const app = localApp({
+          home,
+          helper: standInHelper(home),
+          platform,
+          sandboxed: true,
+          deadlineMs: SLOW,
+        });
+        try {
+          await app.setup.lookAtStart();
+          expect(app.setup.current).toMatchObject({ phase: "found", unasked: true });
+          const look =
+            state === "settings"
+              ? { outcome: "named-profile", profile, port: null }
+              : { outcome: "not-found", profile: null };
+          expect(app.setup.current.look).toMatchObject(look);
+          expect(readFileSync(join(home, "commands"), "utf8").trim().split("\n")).toEqual([
+            "read-private",
+            "read-private",
+          ]);
+          await expect(app.setup.connect()).rejects.toThrow("nothing to connect to");
+        } finally {
+          app.client.stop();
+        }
+      },
+      SLOW,
+    );
+
+    it(
+      "F-602: a settings worker that cannot finish still leaves a result",
+      async () => {
+        const home = newHome();
+        settingsFile(home, ".openclaw", tokenSettings(await freePort(), "a-gateway-token"));
+        const app = localApp(
+          { home, helper: standInHelper(home), platform, sandboxed: true, deadlineMs: SLOW },
+          { worker: new URL("./missing-worker.ts", import.meta.url) },
+        );
+        try {
+          await app.setup.look();
+          expect(app.setup.current.look).toMatchObject({
+            outcome: "cant-tell",
+            reason: "settings-unfinished",
+          });
+        } finally {
+          app.client.stop();
+        }
+      },
+      SLOW,
+    );
 
     it("F-602: says what the look found, and offers only a gateway it proved", async () => {
       const listening = await bridged(silentGateway());
@@ -637,7 +1249,7 @@ describe.skipIf(!mac)(
             const dialled = listening.accepted();
             await setup.lookAtStart();
             const label = JSON.stringify(entry.look);
-            expect(setup.current.phase, label).toBe("found");
+            expect(setup.current, label).toMatchObject({ phase: "found", unasked: true });
             expect(setup.current.look, label).toMatchObject(entry.look);
             expect(JSON.stringify(setup.current), label).not.toContain("a-gateway-token");
             if (entry.look.reason === "tls") {
@@ -657,43 +1269,103 @@ describe.skipIf(!mac)(
       }
     });
 
-    it("F-602: settings changed in place to TLS off while the gateway still serves TLS: Connect fails with its ways on, and isn't retried", async () => {
-      // What the reader knows is the settings file; the gateway runs on what it loaded when it
-      // started. A file edited to TLS off since then names a listener that still speaks TLS.
+    for (const slow of [false, true])
+      it(`F-602: settings changed in place to TLS off while the gateway still serves TLS: Connect fails with its ways on, and isn't retried${slow ? ", also when setup's disconnect is slower than the client's own retry" : ""}`, async () => {
+        // What the reader knows is the settings file; the gateway runs on what it loaded when it
+        // started. A file edited to TLS off since then names a listener that still speaks TLS.
+        const home = newHome();
+        execFileSync(
+          "/usr/bin/openssl",
+          [
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=127.0.0.1",
+            "-keyout",
+            join(home, "tls-key.pem"),
+            "-out",
+            join(home, "tls-cert.pem"),
+          ],
+          { stdio: "ignore" },
+        );
+        let plaintext = 0;
+        let dials = 0;
+        const listener = createTlsServer(
+          {
+            key: readFileSync(join(home, "tls-key.pem")),
+            cert: readFileSync(join(home, "tls-cert.pem")),
+          },
+          (socket) => socket.destroy(),
+        );
+        listener.on("tlsClientError", () => (plaintext += 1));
+        // Every TCP connection, counted apart from the TLS errors it may end in.
+        // And how many of them the listener still has open: none once each has closed its side.
+        let open = 0;
+        listener.on("connection", (socket) => {
+          dials += 1;
+          open += 1;
+          socket.once("close", () => (open -= 1));
+        });
+        await new Promise<void>((done) => listener.listen(0, "127.0.0.1", done));
+        const port = (listener.address() as AddressInfo).port;
+        const local: LocalConnect = {
+          home,
+          helper: standInHelper(home),
+          platform,
+          sandboxed: true,
+          deadlineMs: SLOW,
+        };
+        settingsFile(home, ".openclaw", tokenSettings(port, "a-gateway-token"));
+        proofFile(home, ".openclaw", provedAnswer(home, ".openclaw", port));
+        const { client, setup, slowReads } = localApp(local);
+        try {
+          await client.start({ resume: false });
+          await setup.look();
+          expect(setup.current.look).toMatchObject({ outcome: "running", port });
+          // From after the look: what Connect itself dials. The look's socket is counted once the
+          // listener has closed it, with any TLS error it ended in, before the counts are taken.
+          await until(() => open === 0, 15_000);
+          const dialsBefore = dials;
+          const plaintextBefore = plaintext;
+          // The failed attempt's disconnect reads the store before it closes anything: held well
+          // past the client's own first retry (50 to 60 ms here), that retry comes due first.
+          if (slow) slowReads(500);
+          await setup.connect();
+          // Not left on Connecting, and not retried for ever: failed, with Look again and Advanced
+          // (the card's ways on after a failed Connect).
+          await until(() => setup.current.phase === "failed", 60_000);
+          expect(setup.current.failure).toMatchObject({ kind: "unanswered", port });
+          await until(() => client.state.connection.status === "idle", 15_000);
+          // One dial, its plaintext refused by the TLS listener, and no retry before idle or after.
+          expect(dials - dialsBefore).toBe(1);
+          expect(plaintext - plaintextBefore).toBe(1);
+          await sleep(1_000);
+          expect(dials - dialsBefore).toBe(1);
+          expect(plaintext - plaintextBefore).toBe(1);
+          // A look again finds it as before, and Connect may be pressed again.
+          await setup.look();
+          expect(setup.current.look).toMatchObject({ outcome: "running", port });
+        } finally {
+          client.stop();
+          await new Promise((done) => listener.close(done));
+        }
+      });
+
+    it("F-602: paired, then a drop while the bots load and a reconnect nothing answers: setup goes on watching, and is done once the bots are read", async () => {
       const home = newHome();
-      execFileSync(
-        "/usr/bin/openssl",
-        [
-          "req",
-          "-x509",
-          "-newkey",
-          "rsa:2048",
-          "-nodes",
-          "-days",
-          "1",
-          "-subj",
-          "/CN=127.0.0.1",
-          "-keyout",
-          join(home, "tls-key.pem"),
-          "-out",
-          join(home, "tls-cert.pem"),
-        ],
-        { stdio: "ignore" },
-      );
-      let plaintext = 0;
-      let dials = 0;
-      const listener = createTlsServer(
-        {
-          key: readFileSync(join(home, "tls-key.pem")),
-          cert: readFileSync(join(home, "tls-cert.pem")),
-        },
-        (socket) => socket.destroy(),
-      );
-      listener.on("tlsClientError", () => (plaintext += 1));
-      // Every TCP connection, counted apart from the TLS errors it may end in.
-      listener.on("connection", () => (dials += 1));
-      await new Promise<void>((done) => listener.listen(0, "127.0.0.1", done));
-      const port = (listener.address() as AddressInfo).port;
+      const gateway = silentGateway();
+      // The first read of the bots is held: the drop comes while they load. Later reads answer.
+      const held = deferred<unknown>();
+      const answer = gateway.handlers["agents.list"]!;
+      let lists = 0;
+      gateway.handlers["agents.list"] = (params) =>
+        (lists += 1) === 1 ? held.promise : answer(params);
+      const server = await bridged(gateway);
       const local: LocalConnect = {
         home,
         helper: standInHelper(home),
@@ -701,35 +1373,41 @@ describe.skipIf(!mac)(
         sandboxed: true,
         deadlineMs: SLOW,
       };
-      settingsFile(home, ".openclaw", tokenSettings(port, "a-gateway-token"));
-      proofFile(home, ".openclaw", provedAnswer(home, ".openclaw", port));
+      settingsFile(home, ".openclaw", tokenSettings(server.port, "a-gateway-token"));
+      proofFile(home, ".openclaw", provedAnswer(home, ".openclaw", server.port));
       const { client, setup } = localApp(local);
+      const phases: string[] = [];
+      const stop = client.store.subscribe((state) => {
+        const phase = state.setup?.phase;
+        if (phase && phases.at(-1) !== phase) phases.push(phase);
+      });
       try {
         await client.start({ resume: false });
         await setup.look();
-        expect(setup.current.look).toMatchObject({ outcome: "running", port });
-        // From after the look: what Connect itself dials.
-        await sleep(200);
-        const dialsBefore = dials;
-        const plaintextBefore = plaintext;
         await setup.connect();
-        // Not left on Connecting, and not retried for ever: failed, with Look again and Advanced
-        // (the card's ways on after a failed Connect).
-        await until(() => setup.current.phase === "failed", 60_000);
-        expect(setup.current.failure).toMatchObject({ kind: "unanswered", port });
-        await until(() => client.state.connection.status === "idle", 15_000);
-        // One dial, its plaintext refused by the TLS listener, and no retry before idle or after.
-        expect(dials - dialsBefore).toBe(1);
-        expect(plaintext - plaintextBefore).toBe(1);
-        await sleep(1_000);
-        expect(dials - dialsBefore).toBe(1);
-        expect(plaintext - plaintextBefore).toBe(1);
-        // A look again finds it as before, and Connect may be pressed again.
-        await setup.look();
-        expect(setup.current.look).toMatchObject({ outcome: "running", port });
+        // The first paired hello: the connection is the person's now, its bots still loading.
+        await until(() => client.state.connection.status === "connected", 60_000);
+        expect(client.state.discovery.status).toBe("loading");
+        expect(setup.current.phase).toBe("connecting");
+        // It drops, and the next socket ends before anything answers.
+        gateway.refuseConnections = true;
+        gateway.dropAll();
+        await until(
+          () =>
+            client.state.connection.status === "reconnecting" &&
+            client.state.connection.error?.code === "UNREACHABLE",
+          60_000,
+        );
+        // The gateway answers again: the client's own retry connects and reads the bots.
+        gateway.refuseConnections = false;
+        await until(() => setup.current.phase === "done", 60_000);
+        expect(client.state.connection.status).toBe("connected");
+        expect(client.state.bots.length).toBeGreaterThan(0);
+        expect(phases).not.toContain("failed");
       } finally {
+        stop();
         client.stop();
-        await new Promise((done) => listener.close(done));
+        await server.close();
       }
     });
 
@@ -1235,48 +1913,51 @@ describe.skipIf(!mac)(
       }
     });
 
-    it("F-602: Use This computer, then Connect at the same address with the bots kept, and nothing answers: Connect fails with its ways on, and isn't retried", async () => {
-      const run = await refusedThenStaged("replaced");
-      const statuses: string[] = [];
-      const stop = run.app.client.store.subscribe((state) => {
-        const { status } = state.connection;
-        if (statuses.at(-1) !== status) statuses.push(status);
-      });
-      // Something of the test's own on the same port now: it accepts and ends every connection
-      // before anything answers.
-      let accepted = 0;
-      const ender = createServer((socket) => {
-        accepted += 1;
-        socket.destroy();
-      });
-      try {
-        await run.press();
-        expect(run.app.setup.current.look).toMatchObject({ outcome: "running" });
-        // The bots the earlier connection read are still shown: a new connection at the same
-        // address with them is `reconnecting`, not `connecting`.
-        expect(run.app.client.state.bots.length).toBeGreaterThan(0);
-        await run.server.close();
-        await new Promise<void>((done) => ender.listen(run.server.port, "127.0.0.1", done));
-        statuses.length = 0;
-        await run.session.apply({ type: "setupConnect" });
-        await until(() => run.app.setup.current.phase === "failed", 60_000);
-        expect(run.app.setup.current.failure).toMatchObject({
-          kind: "unanswered",
-          port: run.server.port,
+    for (const slow of [false, true])
+      it(`F-602: Use This computer, then Connect at the same address with the bots kept, and nothing answers: Connect fails with its ways on, and isn't retried${slow ? ", also when setup's disconnect is slower than the client's own retry" : ""}`, async () => {
+        const run = await refusedThenStaged("replaced");
+        const statuses: string[] = [];
+        const stop = run.app.client.store.subscribe((state) => {
+          const { status } = state.connection;
+          if (statuses.at(-1) !== status) statuses.push(status);
         });
-        expect(statuses).toContain("reconnecting");
-        // Not retried behind Connecting: no further connection after a second.
-        await sleep(500);
-        const tries = accepted;
-        expect(tries).toBeGreaterThan(0);
-        await sleep(1_000);
-        expect(accepted).toBe(tries);
-      } finally {
-        stop();
-        run.app.client.stop();
-        await new Promise((done) => ender.close(done));
-      }
-    });
+        // Something of the test's own on the same port now: it accepts and ends every connection
+        // before anything answers.
+        let accepted = 0;
+        const ender = createServer((socket) => {
+          accepted += 1;
+          socket.destroy();
+        });
+        try {
+          await run.press();
+          expect(run.app.setup.current.look).toMatchObject({ outcome: "running" });
+          // The bots the earlier connection read are still shown: a new connection at the same
+          // address with them is `reconnecting`, not `connecting`.
+          expect(run.app.client.state.bots.length).toBeGreaterThan(0);
+          await run.server.close();
+          await new Promise<void>((done) => ender.listen(run.server.port, "127.0.0.1", done));
+          statuses.length = 0;
+          // Held past the client's own first retry, as in the TLS case above.
+          if (slow) run.app.slowReads(500);
+          await run.session.apply({ type: "setupConnect" });
+          await until(() => run.app.setup.current.phase === "failed", 60_000);
+          expect(run.app.setup.current.failure).toMatchObject({
+            kind: "unanswered",
+            port: run.server.port,
+          });
+          expect(statuses).toContain("reconnecting");
+          // Not retried: one connection, until setup's disconnect selected the earlier gateway
+          // again, and none after.
+          await until(() => run.app.client.state.connection.status === "disconnected", 15_000);
+          expect(accepted).toBe(1);
+          await sleep(1_000);
+          expect(accepted).toBe(1);
+        } finally {
+          stop();
+          run.app.client.stop();
+          await new Promise((done) => ender.close(done));
+        }
+      });
 
     /**
      * After a refused reconnect, Use This computer finds a second gateway of this account's

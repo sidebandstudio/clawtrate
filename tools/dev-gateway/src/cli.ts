@@ -56,6 +56,7 @@ import {
   processState,
   processVerdict,
   readMarker,
+  readOnlyIdentity,
   readRunRecord,
   recordPending,
   recordProcess,
@@ -92,6 +93,7 @@ import {
   providerEnv,
   type Gated,
   type InstancePaths,
+  type RunResult,
 } from "./env.ts";
 import {
   BROWSER_PORT_OFFSET,
@@ -125,6 +127,7 @@ import {
   type InstancePorts,
 } from "./registry.ts";
 import { CODING_AGENT_SERVER } from "./coding-agent-mcp.ts";
+import { CODING_AGENT_IDLE_MS, childrenReport, readProcessTable } from "./children.ts";
 import { IMAGE_API_KEY, IMAGE_MODEL_REF, IMAGE_PROVIDER_ID } from "./scripted-images.ts";
 import { contractProblems, matching, optional, type Contract } from "./contract.ts";
 import { accountStoreProblems } from "./account-stores.ts";
@@ -151,8 +154,28 @@ import {
   type DevPlugin,
   type PluginRule,
 } from "./dev-plugins.ts";
-import { SEED_CAPS, SEED_SCOPES, seedExample, verifyExample } from "./examples.ts";
-import { OperatorSession } from "./operator.ts";
+import {
+  MAIN_TASK_QUIET_MS,
+  SEED_ANSWER_MS,
+  SEED_CAPS,
+  SEED_SCOPES,
+  SEEDED_MAIN_TASKS,
+  offeredInAnswer,
+  seedExampleExplained,
+  settleTasks,
+  verifyExample,
+  type OfferedTools,
+} from "./examples.ts";
+import { OFFERED_TOOLS_PATH } from "./fake-provider.ts";
+import {
+  CLI_DEFAULT_MS,
+  GIVE_UP_PAUSE_MS,
+  OperatorSession,
+  realClock,
+  unsettledApproval,
+  type Approval,
+  type Clock,
+} from "./operator.ts";
 import {
   MESSAGING_PAIR,
   messagingPartner,
@@ -285,14 +308,21 @@ export const CODING_AGENT_SCRIPT = fileURLToPath(new URL("./coding-agent-mcp.ts"
  * which asks a person about every command it has no approved rule for. Only
  * the messaging pair may message each other.
  */
-function botEntries(stateDir: string, browserBots: readonly string[] | null) {
+function botEntries(stateDir: string, browserBots: readonly string[] | null, firstBot = false) {
   const entries: Record<
     string,
-    { workspace: string; tools: Record<string, unknown>; subagents?: { allowAgents: string[] } }
+    {
+      workspace: string;
+      agentDir?: string;
+      tools: Record<string, unknown>;
+      subagents?: { allowAgents: string[] };
+    }
   > = {};
   for (const bot of SEED_BOTS) {
+    if (firstBot && bot.id !== "main") continue;
     const partner = messagingPartner(bot.id);
     entries[bot.id] = {
+      ...(firstBot ? { agentDir: join(stateDir, "agents", "main", "agent") } : {}),
       // Where `agents add` used to put them: the built-in bot in workspace/, the others in workspaces/<id>.
       workspace:
         bot.id === "main" ? join(stateDir, "workspace") : join(stateDir, "workspaces", bot.id),
@@ -415,6 +445,8 @@ export function browserConfig(
 export type StartOptions = {
   /** The scripted provider accounts (accounts.ts); named instances only. */
   accounts?: boolean;
+  /** Only the gateway's own bot, with scripted sign-in available and no saved credentials. */
+  firstBot?: boolean;
   /**
    * Leave `gateway.nodes.pairing.autoApproveLocal` unset, at the gateway's own
    * default, instead of false; named instances only. For research into what
@@ -464,7 +496,8 @@ export function devConfig(
   chromium?: string,
 ) {
   const form = shapeOf(options.openclaw ?? OPENCLAW_VERSION);
-  const accounts = options.accounts ? accountsConfig(ports.providerPort, stateDir) : null;
+  const accounts =
+    options.accounts || options.firstBot ? accountsConfig(ports.providerPort, stateDir) : null;
   const owner = plugins.find((plugin) => plugin.botBrowsers);
   const browsers = owner?.botBrowsers
     ? browserConfig(
@@ -493,6 +526,9 @@ export function devConfig(
     },
     discovery: { mdns: { mode: "off" } },
     update: { checkOnStart: false },
+    // No skill-folder watcher: on macOS, closing it could hold a restart 15 s to minutes while
+    // the system's file-event service was busy (#914).
+    skills: { load: { watch: false } },
     // Everything the gateway itself fetches from beyond loopback (the plugin
     // catalog and its feed, plugin downloads, a remote tool server) goes
     // through this proxy, the instance's own scripted model, which refuses it
@@ -505,7 +541,7 @@ export function devConfig(
         [PROVIDER_ID]: {
           baseUrl: `http://127.0.0.1:${ports.providerPort}/v1`,
           api: "openai-completions",
-          apiKey: "scripted-dev-provider",
+          ...(options.firstBot ? {} : { apiKey: "scripted-dev-provider" }),
           models: [
             {
               id: MODEL_ID,
@@ -533,7 +569,7 @@ export function devConfig(
       },
     },
     // Each scripted account's label; the credentials are in the account stores.
-    ...(accounts ? { auth: accounts.auth } : {}),
+    ...(accounts ? { auth: options.firstBot ? { profiles: {} } : accounts.auth } : {}),
     ...(accounts ? { logging: accounts.logging } : {}),
     agents: {
       defaults: {
@@ -547,7 +583,7 @@ export function devConfig(
       // The bots are declared here so their tool policy is part of the checked
       // config from the first start. Several bots need explicit ownership.
       ownership: "explicit",
-      entries: botEntries(stateDir, owner?.botBrowsers?.bots ?? null),
+      entries: botEntries(stateDir, owner?.botBrowsers?.bots ?? null, options.firstBot),
     },
     tools: {
       // Offer tools directly instead of behind tool_search/tool_call wrappers,
@@ -576,6 +612,8 @@ export function devConfig(
         ...(browsers ? ["browser"] : []),
         ...(options.images ? ["image_generate"] : []),
         ...(options.messageTool ? ["message"] : []),
+        // A tool only the running version has that a scenario uses (versions.ts).
+        ...form.extraAllowedTools,
         // 2026.11.10 adds skill_library beside skill_workshop itself (skillLibraryToolSplit).
         ...(options.skillReview ? form.skillReviewTools : []),
       ],
@@ -596,6 +634,11 @@ export function devConfig(
     // The stand-in coding agent: a local command server, no network, run in
     // the instance's own folder.
     mcp: {
+      // The gateway starts the server for each task's first turn, since every bot may call
+      // it, and by default keeps it until the task is deleted or the gateway stops: one
+      // server for each task, three processes and about 270 MB each (#845). It ends a
+      // server once its task has been idle this long, checking once a minute.
+      sessionIdleTtlMs: CODING_AGENT_IDLE_MS,
       servers: {
         [CODING_AGENT_SERVER]: {
           transport: "stdio",
@@ -772,7 +815,7 @@ export function devConfigContract(
   ) as unknown as Record<string, Record<string, unknown>>;
   // With accounts, the gateway itself writes profile entries (labels, sign-ins,
   // the CLI's saves): scripted accounts only, each of a closed shape.
-  if (options.accounts) {
+  if (options.accounts || options.firstBot) {
     (contract as Record<string, unknown>).auth = authContract();
     // A provider's list may grow by its later model (`LATER_MODELS`), as a check writes it.
     const providers = contract.models!.providers as Record<string, Record<string, unknown>>;
@@ -785,7 +828,13 @@ export function devConfigContract(
   const entries = (contract.agents!.entries as Record<string, Record<string, unknown>>) ?? {};
   for (const bot of SEED_BOTS) {
     // `agents set-identity` during the seed.
-    entries[bot.id]!.identity = optional({ name: bot.name, emoji: bot.emoji, theme: bot.theme });
+    const entry = entries[bot.id];
+    if (!entry) continue;
+    entry.identity = optional({
+      name: bot.name,
+      ...(bot.emoji === undefined ? {} : { emoji: bot.emoji }),
+      ...(bot.theme === undefined ? {} : { theme: bot.theme }),
+    });
   }
   // The CLI stamps the version that last wrote the config, and the migrations
   // it considers applied, whenever it writes it.
@@ -860,6 +909,7 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
     Object.keys(recorded).some(
       (key) =>
         key !== "accounts" &&
+        key !== "firstBot" &&
         key !== "defaultLocalPairing" &&
         key !== "renewTimeoutMs" &&
         key !== "images" &&
@@ -869,6 +919,7 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
         key !== "openclaw",
     ) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).accounts) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).firstBot) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).defaultLocalPairing) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).images) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).messageTool) ||
@@ -915,13 +966,52 @@ function writeFreshConfig(
   options: StartOptions = {},
 ): DevConnection {
   const token = randomBytes(24).toString("base64url");
-  writeFileSync(
-    inst.configPath,
-    `${JSON.stringify(devConfig(token, ports, inst.stateDir, plugins, options), null, 2)}\n`,
-    {
-      mode: 0o600,
-    },
-  );
+  const config = devConfig(token, ports, inst.stateDir, plugins, options);
+  const onboard = options.firstBot
+    ? inst.runner.runSync([
+        "onboard",
+        "--non-interactive",
+        "--accept-risk",
+        "--auth-choice",
+        "skip",
+        "--gateway-bind",
+        "loopback",
+        "--gateway-auth",
+        "token",
+        "--gateway-port",
+        String(ports.gatewayPort),
+        "--workspace",
+        join(inst.stateDir, "workspace"),
+        "--no-install-daemon",
+        "--skip-health",
+        "--skip-skills",
+        "--json",
+      ])
+    : null;
+  if (onboard && onboard.status !== 0) {
+    throw new Error(`first-bot onboarding failed:\n${onboard.stdout}${onboard.stderr}`);
+  }
+  if (onboard) {
+    const fresh = JSON.parse(readFileSync(inst.configPath, "utf8")) as {
+      agents?: { entries?: Record<string, { agentDir?: string }> };
+      auth?: { profiles?: Record<string, unknown> };
+    };
+    const entries = fresh.agents?.entries ?? {};
+    if (
+      Object.keys(entries).some((id) => id !== "main") ||
+      entries.main?.agentDir !== config.agents.entries.main?.agentDir ||
+      Object.keys(fresh.auth?.profiles ?? {}).length > 0
+    ) {
+      throw new Error(
+        "The first-bot fixture no longer matches the onboarding roster and accounts.",
+      );
+    }
+  }
+  // Keep the roster and account store as onboard created them, with the dev tool's
+  // model, network and tool policies in force before the gateway starts.
+  writeFileSync(inst.configPath, `${JSON.stringify(config, null, 2)}\n`, {
+    mode: 0o600,
+  });
   const connection = {
     url: `ws://127.0.0.1:${ports.gatewayPort}`,
     token,
@@ -937,7 +1027,7 @@ function writeFreshConfig(
   if (validation.status !== 0) {
     throw new Error(`generated config is invalid:\n${validation.stdout}${validation.stderr}`);
   }
-  if (options.accounts) {
+  if (options.accounts && !options.firstBot) {
     // Each account saved the way the gateway's own command line saves one,
     // its made-up credential on stdin; the config must still keep the contract.
     for (const account of SCRIPTED_ACCOUNTS) {
@@ -1157,7 +1247,11 @@ export async function execPolicyProblems(inst: DevInstance): Promise<string[]> {
   const scopes = snapshot.effectivePolicy?.scopes ?? [];
   if (scopes.length === 0) return ["the gateway reported no exec policy scopes"];
   const problems = scopes.flatMap((scope) => execScopeProblem(scope) ?? []);
-  if (!scopes.some((scope) => scope.agentId === SHELL_BOT)) {
+  if (recordedStartOptions(inst).firstBot) {
+    if (scopes.some((scope) => scope.agentId && scope.agentId !== "main")) {
+      problems.push("a first-bot fixture must have only the gateway's own bot");
+    }
+  } else if (!scopes.some((scope) => scope.agentId === SHELL_BOT)) {
     problems.push(`the gateway reported no exec policy for ${SHELL_BOT}`);
   }
   return problems;
@@ -1288,7 +1382,7 @@ async function startScriptedNode(
     async () => (device = nodeDeviceRequest(await json(["devices", "list"]))) !== null,
     120_000,
   );
-  await must(inst, ["devices", "approve", device!.requestId]);
+  await mustApprove(inst, "devices", device!.requestId, device!.deviceId);
   let request: string | null = null;
   await waitFor(
     `${SCRIPTED_NODE_NAME}'s command approval request`,
@@ -1296,7 +1390,7 @@ async function startScriptedNode(
       (request = nodeCommandRequest(await json(["nodes", "pending"]), device!.deviceId)) !== null,
     120_000,
   );
-  await must(inst, ["nodes", "approve", request!]);
+  await mustApprove(inst, "nodes", request!, device!.deviceId);
 }
 
 const RUN_ID_PATTERN = /^[0-9a-f]{48}$/;
@@ -1315,6 +1409,7 @@ export async function start(
     runId?: string;
     plugins?: string[];
     accounts?: boolean;
+    firstBot?: boolean;
     defaultLocalPairing?: boolean;
     /** A paired machine: the gateway's own node host (`scripted-node.ts`); named instances only. */
     node?: boolean;
@@ -1336,7 +1431,7 @@ export async function start(
   }
   const runId = options.runId ?? newRunId();
   if (!RUN_ID_PATTERN.test(runId)) throw new Error("--run-id must be 48 lowercase hex digits");
-  if (options.accounts && inst.name === null) {
+  if ((options.accounts || options.firstBot) && inst.name === null) {
     throw new Error("the default instance never has scripted accounts; use --instance <name>");
   }
   if (options.defaultLocalPairing && inst.name === null) {
@@ -1359,7 +1454,8 @@ export async function start(
     );
   }
   const startOptions: StartOptions = {
-    ...(options.accounts ? { accounts: true } : {}),
+    ...(options.accounts || options.firstBot ? { accounts: true } : {}),
+    ...(options.firstBot ? { firstBot: true } : {}),
     ...(options.defaultLocalPairing ? { defaultLocalPairing: true } : {}),
     ...(options.renewTimeoutMs !== undefined ? { renewTimeoutMs: options.renewTimeoutMs } : {}),
     ...(options.images ? { images: true } : {}),
@@ -1371,7 +1467,7 @@ export async function start(
   // plugin, or whose addition breaks the rule for plugins.
   const plugins = loadPlugins(inst, options.plugins ?? []);
   const signIns = plugins.filter((plugin) => plugin.providers.length > 0);
-  if (signIns.length > 0 && !options.accounts) {
+  if (signIns.length > 0 && !startOptions.accounts) {
     throw new Error(
       `plugin ${signIns[0]!.name} declares sign-ins for the scripted account providers; start with --with-accounts`,
     );
@@ -1537,11 +1633,13 @@ export async function start(
     }
     // Pip's workspace holds a picture and a git checkout for the Work pane's Files tab,
     // seeded or not: the scenario check reads the picture on an unseeded instance.
-    const filesWorkspace = join(inst.stateDir, "workspaces", FILES_BOT);
-    assertInside(filesWorkspace, inst.stateDir);
-    seedWorkspaceFiles(filesWorkspace);
-    // Unseeded starts are for checks that need a running gateway, not its data.
-    if (options.seed !== false) await seed(inst);
+    if (!options.firstBot) {
+      const filesWorkspace = join(inst.stateDir, "workspaces", FILES_BOT);
+      assertInside(filesWorkspace, inst.stateDir);
+      seedWorkspaceFiles(filesWorkspace);
+      // Unseeded starts are for checks that need a running gateway, not its data.
+      if (options.seed !== false) await seed(inst);
+    }
   });
 }
 
@@ -1812,6 +1910,9 @@ async function stopLocked(inst: DevInstance): Promise<void> {
     const target = { role, pid: pid!, identity: identity!, ...(port ? { port } : {}) };
     (verdict.state === "alive" ? targets : exited).push(target);
   }
+  // What the gateway holds at the end of its use, before it and its children go.
+  const gateway = targets.find((target) => target.role === "gateway");
+  if (gateway) reportChildren(gateway.pid, (line) => console.log(`  gateway ${line}`));
   let confirmed = true;
   const openPorts: string[] = [];
   // Stopped means its PID is gone and so is its listener: a reset checks the port next.
@@ -1890,6 +1991,13 @@ export async function reset(inst: DevInstance, options: { runId?: string } = {})
   });
 }
 
+/** The gateway's children, and a warning when its coding-agent servers last too long (#845). */
+function reportChildren(gatewayPid: number, log: (line: string) => void): void {
+  const { line, warning } = childrenReport(readProcessTable(), gatewayPid);
+  log(`${"children".padEnd(12)}${line}`);
+  if (warning) log(`${"warning".padEnd(12)}${warning}`);
+}
+
 /** Report what is running. OpenClaw is asked only when the guard allows it. */
 export async function status(
   inst: DevInstance,
@@ -1917,6 +2025,7 @@ export async function status(
             ? "being started"
             : "stopped";
     log(`${role.padEnd(12)}${shown}`);
+    if (role === "gateway" && state === "alive") reportChildren(pid!, log);
   }
   const inUse = inUseRefusal(
     runner.stateDir,
@@ -1932,14 +2041,206 @@ export async function status(
   if (connection) log(`url         ${connection.url}`);
 }
 
+/** A failed OpenClaw command, named with its profile, and what it printed. */
+const failure = (inst: DevInstance, args: string[], result: RunResult) =>
+  new Error(
+    `openclaw ${profileArgs(inst.name).join(" ")} ${args.join(" ")} failed:\n${result.stdout}${result.stderr}`,
+  );
+
 async function must(inst: DevInstance, args: string[]): Promise<string> {
   const result = await inst.runner.run(args);
-  if (result.status !== 0) {
-    throw new Error(
-      `openclaw ${profileArgs(inst.name).join(" ")} ${args.join(" ")} failed:\n${result.stdout}${result.stderr}`,
-    );
-  }
+  if (result.status !== 0) throw failure(inst, args, result);
   return result.stdout;
+}
+
+/**
+ * OpenClaw's CLI gave up on the gateway: it timed out, lost the connection, or never finished
+ * connecting. Its words don't say whether the gateway carried the request out (#907). Both pinned
+ * versions end such a failure with "OpenClaw took too long to respond.", "Lost the connection to
+ * OpenClaw." or "Couldn't connect to OpenClaw."; `devices list` and `gateway call` print a
+ * `gateway_transport_error` instead, and the nodes commands a `cli_error` that says "gateway
+ * timeout after <ms>ms" before the same line. A connection the gateway refuses, such as a token
+ * mismatch, prints none of these.
+ */
+export function cliGaveUp(output: string): boolean {
+  return (
+    /OpenClaw took too long to respond|Lost the connection to OpenClaw|Couldn't connect to OpenClaw|gateway timeout after \d+ ?ms/.test(
+      output,
+    ) || isTransportFailure(output)
+  );
+}
+
+/** The CLI's answer for a request id that isn't pending: unknown, or approved already. */
+export function noPendingRequest(output: string): boolean {
+  return /No pending device request matches|Unknown node pairing requestId/.test(output);
+}
+
+/**
+ * One `openclaw <devices|nodes> approve <requestId>`, given `timeoutMs` for each of the two
+ * gateway calls it makes (a pairing list, then the approve). Not approved, with what it printed,
+ * when the CLI gave up on the gateway. On a `retry`, any failure is not approved, and the caller's
+ * next look decides: the call that gave up may have approved the request ("not pending"), and when
+ * the CLI's own pairing list times out it swallows that and sends the approve without the scopes
+ * the request asks for, which the gateway refuses (2026.10.6 prints only "The CLI command
+ * failed."). A real refusal, such as a token the gateway rejects, fails that look. A first call
+ * for an id `listed` just before is not approved, too, when it says the request isn't pending.
+ * Any other failure of a first call is a refusal and throws with the CLI's output, as do the
+ * guard's refusal and a missing program, which the runner throws before OpenClaw runs.
+ */
+export async function approveCall(
+  inst: DevInstance,
+  kind: "devices" | "nodes",
+  requestId: string,
+  timeoutMs: number,
+  retry: boolean,
+  listed = false,
+): Promise<Approval> {
+  const args = [kind, "approve", requestId, "--timeout", String(Math.round(timeoutMs))];
+  const result = await inst.runner.run(args);
+  if (result.status === 0) return { approved: true };
+  const output = `${result.stdout}${result.stderr}`;
+  if (retry || cliGaveUp(output) || (listed && noPendingRequest(output))) {
+    return { approved: false, output: failure(inst, args, result).message };
+  }
+  throw failure(inst, args, result);
+}
+
+/**
+ * Where request `requestId` stands, read with the CLI given `timeoutMs`: still pending, approved
+ * at or after `since` (a paired row for `id`, the device or node it is for, whose `approvedAtMs`
+ * is that late), or gone. Devices come from `devices list`. Nodes come from the gateway's
+ * `node.pair.list`, whose paired rows are nodes whose commands were approved; `nodes list` also
+ * merges in every node whose device is paired.
+ */
+async function pairingState(
+  inst: DevInstance,
+  kind: "devices" | "nodes",
+  requestId: string,
+  id: string | undefined,
+  timeoutMs: number,
+  since: number,
+): Promise<"pending" | "approved" | "gone"> {
+  type Row = Record<string, unknown>;
+  const ms = String(Math.round(timeoutMs));
+  const args =
+    kind === "devices"
+      ? ["devices", "list", "--json", "--timeout", ms]
+      : ["gateway", "call", "node.pair.list", "--params", "{}", "--json", "--timeout", ms];
+  const list = parseJsonOutput<{ pending?: Row[]; paired?: Row[] }>(await must(inst, args));
+  if ((list.pending ?? []).some((row) => row.requestId === requestId)) return "pending";
+  const key = kind === "devices" ? "deviceId" : "nodeId";
+  const approvedNow = (row: Row) =>
+    id !== undefined &&
+    row[key] === id &&
+    typeof row.approvedAtMs === "number" &&
+    row.approvedAtMs >= since;
+  return (list.paired ?? []).some(approvedNow) ? "approved" : "gone";
+}
+
+/**
+ * How one approval by id may take its time. The first approve call gives each of its two gateway
+ * calls `firstApproveMs`, later ones `approveMs`, and each look `lookMs`; `startMs` is allowed for
+ * the CLI's own start-up. After the first approve call, and the look after it, which always run,
+ * a call starts only when it and the look it may need after it fit before the deadline.
+ */
+export type ApproveLimits = {
+  limitMs: number;
+  firstApproveMs: number;
+  approveMs: number;
+  lookMs: number;
+  startMs: number;
+};
+
+/** The paired machine's approvals in `start`: 180 s, half a minute for each gateway call. */
+export const NODE_APPROVAL: ApproveLimits = {
+  limitMs: SEED_ANSWER_MS,
+  firstApproveMs: 30_000,
+  approveMs: 30_000,
+  lookMs: CLI_DEFAULT_MS,
+  startMs: 5_000,
+};
+
+/** How an approval by id ended: approved, or not, and why. A refusal throws. */
+export type Settled = { approved: true } | { approved: false; why: string };
+
+/**
+ * Approve one pending request by id, for device or node `id`, read from a list just before. The
+ * first approve call always runs. After a call that gave up it looks whether the gateway approved
+ * (that first look always runs, too), and approves again, after a pause, only while the same
+ * request is still pending; a look that gives up is made again after a pause. Calls after the first
+ * two start only when they fit before `deadline` (see `ApproveLimits`). The id came from a list, so
+ * a call saying the request isn't pending is looked at too: an earlier call, or another caller, may
+ * have approved it. An approval counts from `since`, the start of the list that showed the request
+ * pending, or from this attempt's start when no list is named.
+ */
+export async function approveById(
+  inst: DevInstance,
+  kind: "devices" | "nodes",
+  requestId: string,
+  id: string | undefined,
+  options: { limits?: ApproveLimits; deadline?: number; clock?: Clock; since?: number } = {},
+): Promise<Settled> {
+  const limits = options.limits ?? NODE_APPROVAL;
+  const clock = options.clock ?? realClock;
+  const started = clock.now();
+  const since = options.since ?? started;
+  const deadline = options.deadline ?? started + limits.limitMs;
+  const left = () => deadline - clock.now();
+  const lookTakes = limits.lookMs + limits.startMs;
+  const approveTakes = 2 * limits.approveMs + limits.startMs;
+  const what = `${kind} request ${requestId}`;
+  let calls = 0;
+  let output = "";
+  /** What the last look printed, while the looks after the last approve call have all given up. */
+  let lookOutput = "";
+  const unsettled = (more = ""): Settled => ({
+    approved: false,
+    why:
+      [
+        unsettledApproval(what, clock.now() - started, calls, output),
+        ...(lookOutput ? [`The last look printed:\n${lookOutput.trim()}`] : []),
+      ].join("\n") + more,
+  });
+  let result = await approveCall(inst, kind, requestId, limits.firstApproveMs, false, true);
+  for (;;) {
+    if (result.approved) return result;
+    calls += 1;
+    output = result.output;
+    let state: "pending" | "approved" | "gone" | null = null;
+    lookOutput = "";
+    for (let looks = 0; state === null; looks += 1) {
+      if (looks > 0) {
+        if (left() < GIVE_UP_PAUSE_MS + lookTakes) return unsettled();
+        await clock.sleep(GIVE_UP_PAUSE_MS);
+      }
+      try {
+        state = await pairingState(inst, kind, requestId, id, limits.lookMs, since);
+        lookOutput = "";
+      } catch (error) {
+        if (!cliGaveUp(String(error))) throw error;
+        lookOutput = error instanceof Error ? error.message : String(error);
+      }
+    }
+    if (state === "approved") return { approved: true };
+    if (state === "gone") {
+      return unsettled("\nThe request is no longer pending and was not approved.");
+    }
+    if (left() < GIVE_UP_PAUSE_MS + approveTakes + lookTakes) return unsettled();
+    await clock.sleep(GIVE_UP_PAUSE_MS);
+    result = await approveCall(inst, kind, requestId, limits.approveMs, true);
+  }
+}
+
+/** `approveById` with the paired machine's limits, where anything but approved stops `start`. */
+export async function mustApprove(
+  inst: DevInstance,
+  kind: "devices" | "nodes",
+  requestId: string,
+  id: string,
+  clock?: Clock,
+): Promise<void> {
+  const settled = await approveById(inst, kind, requestId, id, clock ? { clock } : {});
+  if (!settled.approved) throw new Error(settled.why);
 }
 
 /** A fixture RPC can take longer than the CLI's default on a loaded test runner. */
@@ -1966,8 +2267,12 @@ export async function callGateway<T>(
 export function isTransportFailure(error: unknown): boolean {
   const text = error instanceof Error ? error.message : String(error);
   // The gateway client's own error, or the CLI's for a gateway it couldn't reach: commands
-  // other than `gateway call`, such as `approvals get`, report that as a `cli_error`.
-  return /"type":\s*"gateway_transport_error"|Gateway not reachable at /.test(text);
+  // other than `gateway call`, such as `approvals get`, report that as a `cli_error`. They word
+  // a connect the gateway didn't finish within the CLI's fixed 15 s as "gateway closed (4000):
+  // connect timeout" (#883); `gateway call` reports the same as a transport error.
+  return /"type":\s*"gateway_transport_error"|Gateway not reachable at |gateway closed \(4000\): connect timeout/.test(
+    text,
+  );
 }
 
 /**
@@ -2006,6 +2311,128 @@ export async function retryOnTransport<T>(
         `  the gateway didn't answer ${options.what ?? "a call"}; trying again in ${delays[attempt]! / 1000} s`,
       );
       await wait(delays[attempt]!);
+    }
+  }
+}
+
+/**
+ * OpenClaw's two answers to a read of its agent database registry while another agent database is
+ * being registered (#1075). In 2026.10.6, 2026.11.10 and 2026.11.11 the registry throws
+ * `AgentDatabaseRegistryChangedError` with the first while a registration the read must wait for
+ * has begun and not settled, and with the second when one settled during the read; `sessions.list`
+ * and `chat.history` can meet either. It ends by itself when the registration settles, committed or
+ * rolled back, and 2026.10.6's own session-store reads wait for that and read again. The gateway
+ * sends the error as it sends any its handler throws: `UNAVAILABLE`, the class name before the
+ * words, and no `retryable` of its own.
+ */
+export const REGISTRY_ANSWERS: readonly string[] = [
+  "AgentDatabaseRegistryChangedError: Agent database registry ownership is changing during discovery",
+  "AgentDatabaseRegistryChangedError: Agent database registry changed during discovery; retry the read.",
+];
+
+/**
+ * The error a failed `gateway call` printed, as `must` throws it, or null. Only the CLI's own
+ * failure counts: a top-level JSON object with `ok: false` whose `error` is a
+ * `gateway_request_error`, so its code and message are read together. Other JSON in the output,
+ * such as a warning with an `error` of its own, is skipped. With no such failure, or more than
+ * one, it is null, and the failure is handled as it was before #1075.
+ */
+function gatewayError(error: unknown): Record<string, unknown> | null {
+  const text = error instanceof Error ? error.message : String(error);
+  const failures: Record<string, unknown>[] = [];
+  // Each top-level object begins a line: the command's line comes first, and its `--params`
+  // don't begin one.
+  const starts = /^\{/gm;
+  for (let match = starts.exec(text); match; match = starts.exec(text)) {
+    for (let end = text.indexOf("}", match.index); end >= 0; end = text.indexOf("}", end + 1)) {
+      let answer: { ok?: unknown; error?: { type?: unknown } } | null;
+      try {
+        answer = JSON.parse(text.slice(match.index, end + 1));
+      } catch {
+        continue;
+      }
+      if (answer?.ok === false && answer.error?.type === "gateway_request_error")
+        failures.push(answer.error as Record<string, unknown>);
+      starts.lastIndex = end + 1;
+      break;
+    }
+  }
+  return failures.length === 1 ? failures[0]! : null;
+}
+
+/** A `gateway call` the gateway answered with one of `REGISTRY_ANSWERS`, as `must` throws it. */
+export function isRegistryChanging(error: unknown): boolean {
+  const failure = gatewayError(error);
+  return (
+    failure?.code === "UNAVAILABLE" &&
+    typeof failure.message === "string" &&
+    REGISTRY_ANSWERS.includes(failure.message)
+  );
+}
+
+/**
+ * How long one seed operation keeps reading again after `REGISTRY_ANSWERS`, from its first such
+ * answer, and the waits it uses, one after the other across the operation's reads. 30 s is what
+ * the seed gives that state, not how long it lasts: on the iPhone job that met it the gateway's
+ * agent database opens took 1 to 5 s, one registration may wait up to OpenClaw's 10 s SQLite
+ * admission limit, and a rollback, its settling and the next registration can add more.
+ */
+export const REGISTRY_ALLOWANCE_MS = 30_000;
+export const REGISTRY_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 15_000];
+
+/**
+ * Whether a read that failed with `error` is read again: after a wait when it is a registry answer
+ * and the operation's allowance has room for the next wait, which this has waited out. Otherwise
+ * false, and the failure is handled as it was before #1075.
+ */
+export type RegistryAllowance = (error: unknown, what: string) => Promise<boolean>;
+
+/**
+ * One seed operation's allowance for `REGISTRY_ANSWERS`: a create's read-back loop, a turn's
+ * recovery loop, or a task's final check. It is made once for the operation and given to each of
+ * its reads, so a later poll in the same loop doesn't get a fresh one. Its cost over the seed
+ * without it: one operation takes at most `REGISTRY_ALLOWANCE_MS` longer, plus the reads it
+ * repeats inside it, each after a call that had already answered. Nothing else changes: no read's
+ * `--timeout`, transport handling, error or polling schedule. The seed's recovery loops have no
+ * overall time bound, with or without it.
+ */
+export function registryAllowance(
+  options: {
+    sleep?: (ms: number) => Promise<unknown>;
+    log?: (line: string) => void;
+    now?: () => number;
+  } = {},
+): RegistryAllowance {
+  const wait = options.sleep ?? sleep;
+  const log = options.log ?? console.log;
+  const now = options.now ?? Date.now;
+  let first: number | null = null;
+  let waits = 0;
+  return async (error, what) => {
+    if (!isRegistryChanging(error)) return false;
+    first ??= now();
+    const delay = REGISTRY_RETRY_DELAYS_MS[waits];
+    if (delay === undefined || now() + delay - first > REGISTRY_ALLOWANCE_MS) return false;
+    waits += 1;
+    log(
+      `  the gateway is registering an agent database; reading ${what} again in ${delay / 1000} s`,
+    );
+    await wait(delay);
+    return true;
+  };
+}
+
+/** `read`, read again while `allowance` says so; any other failure is thrown as it is. */
+export async function readThroughRegistry<T>(
+  read: () => Promise<T>,
+  allowance: RegistryAllowance,
+  what: string,
+): Promise<T> {
+  for (;;) {
+    try {
+      return await read();
+    } catch (error) {
+      if (!(await allowance(error, what))) throw error;
     }
   }
 }
@@ -2274,8 +2701,9 @@ async function configureBot(
     ]);
   }
   mkdirSync(workspace, { recursive: true });
-  writeFileSync(join(workspace, "AGENTS.md"), bot.instructions);
-  // One command per bot, not one `config.patch` for all four: after that patch, two of four
+  // The gateway's own bot keeps OpenClaw's starting files.
+  if (bot.instructions !== undefined) writeFileSync(join(workspace, "AGENTS.md"), bot.instructions);
+  // One command per bot, not one `config.patch` for all of them: after that patch, two of four
   // iPhone jobs on GitHub's runner timed out on the next gateway call (#571).
   await must(inst, [
     "agents",
@@ -2284,10 +2712,8 @@ async function configureBot(
     bot.id,
     "--name",
     bot.name,
-    "--emoji",
-    bot.emoji,
-    "--theme",
-    bot.theme,
+    ...(bot.emoji === undefined ? [] : ["--emoji", bot.emoji]),
+    ...(bot.theme === undefined ? [] : ["--theme", bot.theme]),
     "--json",
   ]);
 }
@@ -2387,31 +2813,44 @@ export function checkHistory(messages: HistoryMessage[], task: SeedTask): string
 
 /**
  * Run a bot's scripted conversations. Sessions are independent, so bots run in parallel.
- * `existing` is the bot's task keys as the seed found them.
+ * `existing` is the bot's task keys as the seed found them. `clock` is for tests.
  */
-async function seedConversations(
+export async function seedConversations(
   inst: DevInstance,
   bot: SeedBot,
   existing: Set<string>,
+  clock: {
+    sleep?: (ms: number) => Promise<unknown>;
+    log?: (line: string) => void;
+    now?: () => number;
+  } = {},
 ): Promise<void> {
   for (const task of bot.tasks) {
     const key = sessionKeyFor(bot.id, task.slug);
     const alreadySeeded = existing.has(key);
     // Made as Clawtrate makes a task, by an operator (`createdVia: "operator"`), so the sample
     // conversations count as the person's own; the turns then run in it as the gateway's owner.
-    if (!alreadySeeded) {
+    // A main conversation is the gateway's: its first message makes it.
+    if (!alreadySeeded && !task.main) {
       const session = { key, agentId: bot.id, label: task.label };
+      const allowance = registryAllowance(clock);
       await createSeedSession({
         session,
         create: () => callGateway(inst, "sessions.create", session),
         // The bot's tasks the gateway finds for the key, then the one with exactly that key.
         find: async () =>
           (
-            await callGateway<{ sessions?: ListedSession[] }>(inst, "sessions.list", {
-              agentId: bot.id,
-              search: key,
-            })
+            await readThroughRegistry(
+              () =>
+                callGateway<{ sessions?: ListedSession[] }>(inst, "sessions.list", {
+                  agentId: bot.id,
+                  search: key,
+                }),
+              allowance,
+              `sessions.list for ${key}`,
+            )
           ).sessions?.find((row) => row.key === key),
+        ...clock,
       });
     }
     for (const [index, turn] of (alreadySeeded ? [] : task.turns).entries()) {
@@ -2430,24 +2869,36 @@ async function seedConversations(
             "--json",
           ]),
         );
+      const allowance = registryAllowance(clock);
       const history = async () =>
         (
-          await callGateway<{ messages?: HistoryMessage[] }>(inst, "chat.history", {
-            sessionKey: key,
-            limit: 200,
-          })
+          await readThroughRegistry(
+            () =>
+              callGateway<{ messages?: HistoryMessage[] }>(inst, "chat.history", {
+                sessionKey: key,
+                limit: 200,
+              }),
+            allowance,
+            `chat.history for ${key}`,
+          )
         ).messages ?? [];
-      const problem = await runSeedTurn({ turn, index, send, history, what: key });
+      const problem = await runSeedTurn({ turn, index, send, history, what: key, ...clock });
       if (problem) throw new Error(`${bot.name} / ${task.label}: ${problem}`);
     }
     // A read, so safe to try again.
+    const allowance = registryAllowance(clock);
     const history = await retryOnTransport(
       () =>
-        callGateway<{ messages?: HistoryMessage[] }>(inst, "chat.history", {
-          sessionKey: key,
-          limit: 200,
-        }),
-      { what: `chat.history for ${key}` },
+        readThroughRegistry(
+          () =>
+            callGateway<{ messages?: HistoryMessage[] }>(inst, "chat.history", {
+              sessionKey: key,
+              limit: 200,
+            }),
+          allowance,
+          `chat.history for ${key}`,
+        ),
+      { what: `chat.history for ${key}`, ...clock },
     );
     const problems = checkHistory(history.messages ?? [], task);
     if (problems.length > 0) {
@@ -2456,23 +2907,73 @@ async function seedConversations(
         : "";
       throw new Error(`${bot.name} / ${task.label}: ${problems.join("; ")}${advice}`);
     }
-    console.log(
+    (clock.log ?? console.log)(
       `  ${bot.name}: ${task.label}${alreadySeeded ? " (already seeded, verified)" : ""}`,
     );
   }
 }
 
-export async function seed(inst: DevInstance): Promise<void> {
+/**
+ * The seed's health check. After each probe that fails it looks again: a gateway the tool's guard
+ * refuses, or whose port is closed, is gone, and the seed stops at once. One whose port is open but
+ * whose health call doesn't answer within its 3 s is asked again after the seed's waits: on a
+ * loaded Mac a gateway the start had just found healthy missed one such call (#883).
+ */
+export async function seedHealth(
+  inst: DevInstance,
+  options: {
+    delays?: readonly number[];
+    sleep?: (ms: number) => Promise<unknown>;
+    log?: (line: string) => void;
+    now?: () => number;
+  } = {},
+): Promise<void> {
+  const delays = options.delays ?? SEED_RETRY_DELAYS_MS;
+  const wait = options.sleep ?? sleep;
+  const log = options.log ?? console.log;
+  const now = options.now ?? Date.now;
+  const started = now();
+  /** Stops the seed when the gateway is gone. */
+  const stopIfGone = async () => {
+    // The guard refuses when the gateway's process has exited, or the state isn't the one this
+    // checkout last started. Neither clears by waiting: the tool starts the gateway itself, and
+    // nothing restarts it as the same process.
+    const refusal = inst.runner.refusal();
+    if (refusal)
+      throw new Error(`the development gateway is gone, so waiting won't help: ${refusal}`);
+    if (!(await inst.listening(inst.runner.gatewayPort()))) {
+      throw new Error(
+        `the development gateway is not running. Run \`pnpm dev-gateway start${instanceFlag(inst)}\` first.`,
+      );
+    }
+  };
+  let health = await gatewayHealth(inst);
+  let tries = 1;
+  for (;;) {
+    if (health.healthy) return;
+    await stopIfGone();
+    const delay = delays[tries - 1];
+    if (delay === undefined) break;
+    log(`  the gateway didn't answer its health check; trying again in ${delay / 1000} s`);
+    await wait(delay);
+    health = await gatewayHealth(inst);
+    tries += 1;
+  }
+  throw new Error(
+    `the development gateway's port was open on the last look, but it didn't answer its health check in ${Math.round((now() - started) / 1000)} s (${tries} tries); last: ${health.seen}`,
+  );
+}
+
+export async function seed(
+  inst: DevInstance,
+  options: Parameters<typeof seedHealth>[1] = {},
+): Promise<void> {
   const refusal = inst.runner.refusal();
   if (refusal) throw new Error(refusal);
   await withLogTails(inst, "the seed", async () => {
     // Inside the diagnostics: a gateway that no longer answers its health call is one whose log
     // says why.
-    if (!(await gatewayHealthy(inst))) {
-      throw new Error(
-        `the development gateway is not running. Run \`pnpm dev-gateway start${instanceFlag(inst)}\` first.`,
-      );
-    }
+    await seedHealth(inst, options);
     await seedBotsAndTasks(inst);
   });
 }
@@ -2512,13 +3013,17 @@ export function instancePorts(inst: DevInstance): InstancePorts {
 
 /**
  * Connect a paired operator client to the instance: a new device key, its
- * pairing request approved by id through the guarded runner.
+ * pairing request approved by id through the guarded runner. `timeoutMs` is
+ * the whole connect's limit, the approval's CLI call included, and each
+ * request's after it (60 s by default).
  */
 export async function openOperator(
   inst: DevInstance,
   displayName: string,
   scopes: string[],
   caps: string[],
+  timeoutMs?: number,
+  clock?: Clock,
 ): Promise<OperatorSession> {
   const connection = readDevConnection(inst.connectionFile);
   if (!connection) throw new Error(`${label(inst)} has no connection file; start it first`);
@@ -2528,9 +3033,10 @@ export async function openOperator(
     scopes,
     caps,
     displayName,
-    approvePairing: async (requestId) => {
-      await must(inst, ["devices", "approve", requestId]);
-    },
+    approvePairing: (requestId, call) =>
+      approveCall(inst, "devices", requestId, call.timeoutMs, call.retry),
+    ...(timeoutMs === undefined ? {} : { timeoutMs, requestTimeoutMs: timeoutMs }),
+    ...(clock ? { clock } : {}),
   });
 }
 
@@ -2546,7 +3052,16 @@ async function seedScenarioExamples(
   console.log(
     `Seeding live examples as the user, through a paired client "${SEED_CLIENT}" (scopes ${SEED_SCOPES.join(", ")})`,
   );
-  const op = await openOperator(inst, SEED_CLIENT, SEED_SCOPES, SEED_CAPS);
+  // On a loaded hosted runner this connect took about 40 s of its 60, most of it the approval's
+  // CLI call; on a loaded Mac one `sessions.patch` took the gateway 55 s (#883).
+  const op = await openOperator(inst, SEED_CLIENT, SEED_SCOPES, SEED_CAPS, SEED_ANSWER_MS);
+  // Read only to explain a failed coding-agent example; whatever it throws is ignored there.
+  const offeredTools: OfferedTools = async (session, signal) => {
+    const { providerPort } = instancePorts(inst);
+    const url = `http://127.0.0.1:${providerPort}${OFFERED_TOOLS_PATH}?session=${encodeURIComponent(session)}`;
+    const answer = await fetch(url, { signal });
+    return offeredInAnswer(answer.status, await answer.json(), session);
+  };
   try {
     for (const example of SCENARIO_EXAMPLES) {
       const key = sessionKeyFor(example.botId, example.slug);
@@ -2557,8 +3072,13 @@ async function seedScenarioExamples(
         continue;
       }
       console.log(`  ${bot}: ${example.label}`);
-      await seedExample(op, example, console.log);
+      await seedExampleExplained(op, example, console.log, offeredTools);
     }
+    // The gateway runs turns of its own in a bot's main task, after the seed's (#576).
+    console.log(
+      `Waiting until the bots' main tasks have had no run for ${MAIN_TASK_QUIET_MS / 1000} s`,
+    );
+    await settleTasks(op, SEEDED_MAIN_TASKS);
   } finally {
     await op.close();
     // The seed's device is not left paired.
@@ -2568,24 +3088,104 @@ async function seedScenarioExamples(
   }
 }
 
-type PendingDevice = { requestId: string; clientId?: string; displayName?: string };
+type PendingDevice = {
+  requestId: string;
+  deviceId?: string;
+  clientId?: string;
+  displayName?: string;
+};
 
-export async function approve(inst: DevInstance, requestId?: string): Promise<string[]> {
-  const listed = parseJsonOutput<{ pending?: PendingDevice[] }>(
-    await must(inst, ["devices", "list", "--json"]),
-  );
+/**
+ * The `approve` command's limits (#907). The first list and the first approve call get the CLI's
+ * own 10 s, as a single try always had; the command's clock starts when that list returns. Then,
+ * within 50 s, a look after a call that gave up, and a second approve call and its look, each
+ * gateway call given 4 s, with 3 s allowed for each CLI start-up and a 1 s pause before each retry.
+ * Each approve call is two gateway calls, so with one request pending the worst run is the first
+ * list (10 s and start-up) and 49 s after it: about 63 s with a 3 s start-up, inside an
+ * end-to-end test's 90 s. The 50 s bound only the tries after a request's first: every pending
+ * request has its first approve call and the look after it, as a single try always had, so each
+ * further one adds up to 30 s (about 93 s for two, 123 s for three).
+ */
+export const APPROVE_COMMAND: ApproveLimits = {
+  limitMs: 50_000,
+  firstApproveMs: CLI_DEFAULT_MS,
+  approveMs: 4_000,
+  lookMs: 4_000,
+  startMs: 3_000,
+};
+
+/**
+ * Approve pending Clawtrate requests, or the one `requestId` names, in one run, and print
+ * `Approved …` for each that is approved, also one approved by a call the CLI gave up on. Nothing
+ * pending is not a failure. A request that is not approved when its time is up fails the command,
+ * with what was tried, for how long, and the last output; so does a refusal, after the other
+ * requests have had their turn. Returns the ids approved.
+ */
+export async function approve(
+  inst: DevInstance,
+  requestId?: string,
+  options: { limits?: ApproveLimits; clock?: Clock; log?: (line: string) => void } = {},
+): Promise<string[]> {
+  const log = options.log ?? console.log;
+  const limits = options.limits ?? APPROVE_COMMAND;
+  const clock = options.clock ?? realClock;
+  let deadline: number | null = null;
+  let listed: { pending?: PendingDevice[] } | null = null;
+  /** When the list that showed the requests pending started: an approval from then on counts. */
+  let listedFrom = 0;
+  const lookTakes = limits.lookMs + limits.startMs;
+  for (let lists = 0; listed === null; lists += 1) {
+    listedFrom = clock.now();
+    try {
+      // The first list has the CLI's own limit; one made again has a look's.
+      const args = ["devices", "list", "--json"];
+      if (lists > 0) args.push("--timeout", String(limits.lookMs));
+      listed = parseJsonOutput<{ pending?: PendingDevice[] }>(await must(inst, args));
+    } catch (error) {
+      if (!cliGaveUp(String(error))) throw error;
+      deadline ??= clock.now() + limits.limitMs;
+      // Again only when it, the first approve call and the look after it still fit.
+      const firstTakes = 2 * limits.firstApproveMs + limits.startMs;
+      if (deadline - clock.now() < GIVE_UP_PAUSE_MS + lookTakes + firstTakes + lookTakes) {
+        throw new Error(
+          `Could not list the pending requests in ${lists + 1} tries.\n${error instanceof Error ? error.message : String(error)}`,
+          { cause: error },
+        );
+      }
+      await clock.sleep(GIVE_UP_PAUSE_MS);
+    }
+  }
+  deadline ??= clock.now() + limits.limitMs;
   const pending = (listed.pending ?? []).filter((request) =>
     requestId ? request.requestId === requestId : request.displayName?.startsWith("Clawtrate"),
   );
   if (pending.length === 0) {
-    console.log(requestId ? `No pending request ${requestId}` : "No pending Clawtrate requests");
+    log(requestId ? `No pending request ${requestId}` : "No pending Clawtrate requests");
     return [];
   }
+  const approved: string[] = [];
+  const failures: string[] = [];
   for (const request of pending) {
-    await must(inst, ["devices", "approve", request.requestId]);
-    console.log(`Approved ${request.displayName ?? "device"} (${request.requestId})`);
+    const name = `${request.displayName ?? "device"} (${request.requestId})`;
+    try {
+      const settled = await approveById(inst, "devices", request.requestId, request.deviceId, {
+        limits,
+        deadline,
+        clock,
+        since: listedFrom,
+      });
+      if (settled.approved) {
+        log(`Approved ${name}`);
+        approved.push(request.requestId);
+      } else {
+        failures.push(`Not approved: ${name}\n${settled.why}`);
+      }
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : String(error));
+    }
   }
-  return pending.map((request) => request.requestId);
+  if (failures.length > 0) throw new Error(failures.join("\n"));
+  return approved;
 }
 
 export type ListedInstance = {
@@ -2946,9 +3546,39 @@ export async function lockOrder(
   return (await lockMode(inst)) === "stopped" ? withGatewayStopped(inst, change) : change();
 }
 
+/**
+ * Stop a named instance's running gateway and start it again on the same state and port: a real
+ * restart, which closes every connection. With `account`, that scripted account is saved by the
+ * gateway's own command line while the gateway is stopped, as an owner saves a named account
+ * outside Clawtrate (OpenClaw 2026.11.10 refuses `--profile-id` beside a running gateway).
+ * Clawtrate the application never does this; the tool does, so that checks can.
+ */
+export async function restartGateway(inst: DevInstance, account?: string): Promise<void> {
+  if (inst.name === null) throw new Error("restart acts only on a named development instance");
+  const saving = account === undefined ? null : SCRIPTED_ACCOUNTS.find((a) => a.id === account);
+  if (saving === undefined) throw new Error(`not a scripted account: ${JSON.stringify(account)}`);
+  const refusal = inst.runner.refusal();
+  if (refusal) throw new Error(refusal);
+  if (saving) {
+    const store = "bot" in saving.store ? saving.store.bot : "main";
+    const problems = accountStoreProblems(inst.stateDir, readConfigForLock(inst), store);
+    if (problems.length > 0)
+      throw new Error(`refusing to save ${saving.id}: ${problems.join("; ")}`);
+  }
+  if (!(await gatewayHealthy(inst))) throw new Error(`${label(inst)} is not running`);
+  await withGatewayStopped(inst, async () => {
+    if (!saving) return;
+    const { args, stdin } = saveAccountCommand(saving);
+    const saved = inst.runner.runSync(args, { input: stdin });
+    if (saved.status !== 0) {
+      throw new Error(`could not save account ${saving.id}:\n${saved.stdout}${saved.stderr}`);
+    }
+  });
+}
+
 const USAGE =
   "usage: pnpm dev-gateway setup   (OpenClaw 2026.10.6 for this tool; start does it when needed)\n" +
-  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-http-api] [--with-skill-review] [--with-plugin <plugin>]... [--renew-timeout-ms <ms>]\n" +
+  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-http-api] [--with-skill-review] [--with-plugin <plugin>]... [--renew-timeout-ms <ms>]\n" +
   "       pnpm dev-gateway lock --instance <name> --agent <bot> --provider <provider> <profileId>\n" +
   "       pnpm dev-gateway unlock --instance <name> --agent <bot> --provider <provider>\n" +
   "       pnpm dev-gateway <list [--json]|prune>   (every instance on this machine)";
@@ -2960,6 +3590,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
       instance: { type: "string" },
       json: { type: "boolean", default: false },
       "no-seed": { type: "boolean", default: false },
+      "first-bot": { type: "boolean", default: false },
       "run-id": { type: "string" },
       "with-plugin": { type: "string", multiple: true },
       "with-accounts": { type: "boolean", default: false },
@@ -2979,6 +3610,21 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
   // The selector is validated before any command runs or any path is built.
   const selected = selectInstance(values.instance, env);
   const [command, ...rest] = positionals;
+  // Start options are refused before any command runs, setup, list and prune included.
+  if (command && command !== "start" && command !== "up") {
+    for (const option of [
+      "default-local-pairing",
+      "first-bot",
+      "with-images",
+      "with-message-tool",
+      "with-http-api",
+      "with-skill-review",
+      "renew-timeout-ms",
+    ] as const) {
+      if (values[option] !== undefined && values[option] !== false)
+        throw new Error(`--${option} is a start option; ${command} does not take it`);
+    }
+  }
   if (command === "setup") {
     if (selected !== null)
       throw new Error("setup is for this checkout; it does not take --instance");
@@ -2994,7 +3640,8 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
         `${command} covers every instance on this machine; it does not take --instance or CLAWTRATE_DEV_INSTANCE`,
       );
     }
-    if (command === "list") list({ json: values.json });
+    // `list` only reads markers and prints, so it alone may identify live processes everywhere.
+    if (command === "list") list({ json: values.json, identify: readOnlyIdentity });
     else await prune();
     return;
   }
@@ -3015,21 +3662,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
     process.exitCode = command ? 1 : 0;
     return;
   }
-  for (const option of [
-    "default-local-pairing",
-    "with-images",
-    "with-message-tool",
-    "with-http-api",
-    "with-skill-review",
-  ] as const) {
-    if (values[option] && command !== "start" && command !== "up") {
-      throw new Error(`--${option} is a start option; ${command} does not take it`);
-    }
-  }
   const renew = values["renew-timeout-ms"];
-  if (renew !== undefined && command !== "start" && command !== "up") {
-    throw new Error(`--renew-timeout-ms is a start option; ${command} does not take it`);
-  }
   const inst = openInstance(selected);
   const runId = values["run-id"];
   switch (command) {
@@ -3043,6 +3676,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
         ...(runId ? { runId } : {}),
         plugins: values["with-plugin"] ?? [],
         accounts: values["with-accounts"],
+        firstBot: values["first-bot"],
         defaultLocalPairing: values["default-local-pairing"],
         node: values["with-node"],
         images: values["with-images"],
@@ -3054,6 +3688,8 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
     case "stop":
       return stop(inst);
     case "seed":
+      if (recordedStartOptions(inst).firstBot)
+        throw new Error("A first-bot instance stays unseeded.");
       return seed(inst);
     case "routines": {
       const ids = await addScriptedRoutines(async (method, params) =>

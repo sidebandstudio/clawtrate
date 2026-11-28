@@ -87,8 +87,9 @@
         - radio "Daily"
         - radio "Weekly" [checked]
       - text: Tokens
+      - button "About Tokens"
       - textbox "Tokens" [invalid]: "900"
-      - paragraph: "A whole number of 1,000 or more. Counts the total the gateway reports for Otto each week, your time: input, output and cache. A warning: nothing on the gateway stops a bot at its budget."
+      - paragraph: "A warning only: nothing on the gateway stops a bot at its budget."
       - paragraph: Enter a whole number of 1,000 or more.
       - button "Save budget" [disabled]
       - button "Cancel"
@@ -98,7 +99,6 @@
       - radio "Today"
       - radio "This week" [checked]
       - radio "30 days"
-    - paragraph: From the gateway's usage records for Otto this week (Nov 16, your time), as of 5:39 PM.
     - term: Input
     - definition: 322,000 tokens
     - term: Output
@@ -111,7 +111,6 @@
     - definition: 1,640,000 tokens
     - term: Cost
     - definition: About $3.29
-    - paragraph: The gateway's estimate from its configured prices, in US dollars, as of 5:39 PM.
     - heading "By source" [level=4]
     - list:
       - 'listitem "Messages from people: 1,240,000 tokens"': Messages from people

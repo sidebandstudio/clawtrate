@@ -48,13 +48,22 @@ export const DEFAULT_LIMITS: SendLimits = {
   payloadBytes: 25 * MIB,
   files: 20,
 };
-/** The tag each kind of "/" or "@" row carries (F-071, F-070). */
+/** The tag each kind of "/" or "@" row carries (F-071, F-070): whose a skill is, in words. */
 const TAG: Record<MenuRow["kind"], string> = {
-  skill: "Skill",
+  "your-skill": "Your skill",
+  "team-skill": "Team skill",
+  skill: "Bot skill",
   command: "Command",
   bot: "Bot",
   routine: "Routine",
 };
+
+/**
+ * What a row and its chip show: a library skill by its slug, since the generated command name it
+ * inserts (`/skill s_tide_tabl_…`) means nothing to a person; anything else by what it inserts.
+ */
+const shown = (row: MenuRow) =>
+  row.kind === "your-skill" || row.kind === "team-skill" ? row.name : row.insert;
 
 /** How long a touch on Send is held before its menu opens. */
 const LONG_PRESS_MS = 500;
@@ -531,7 +540,7 @@ export function Composer({
       setTokens((current) => [...current, row]);
     }
     setPicker(null);
-    onAnnounce(`${row.insert} added`);
+    onAnnounce(`${shown(row)} added`);
     focusRef.current?.focus();
   };
 
@@ -558,6 +567,36 @@ export function Composer({
           choose(shownRows[Math.min(active, shownRows.length - 1)]!);
           return;
         }
+      }
+    }
+    // Up in an empty field brings back the person's latest message in this task, to edit and send
+    // again (after a Stop, say). In a draft it moves the caret, as ever.
+    if (
+      event.key === "ArrowUp" &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !command(event) &&
+      !event.nativeEvent.isComposing &&
+      text === "" &&
+      tokens.length === 0 &&
+      files.length === 0
+    ) {
+      // A sent message not in history yet is the newest; one on the shelf keeps its own Edit.
+      const shelf = shelfMessages(transcript);
+      const last = (
+        transcript?.outbox.filter((message) => !shelf.includes(message)).at(-1)?.text ??
+        transcript?.items
+          .findLast((item) => item.role === "user")
+          ?.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : []))
+          .join("\n")
+      )?.trim();
+      if (last) {
+        event.preventDefault();
+        setText(last);
+        const field = event.currentTarget;
+        requestAnimationFrame(() => field.setSelectionRange(last.length, last.length));
+        onAnnounce("Last message back in the field");
+        return;
       }
     }
     if (
@@ -848,7 +887,7 @@ export function Composer({
                       onPointerDown={(event) => event.preventDefault()}
                       onClick={() => choose(row)}
                     >
-                      <span className="composer-menu-name">{row.insert}</span>
+                      <span className="composer-menu-name">{shown(row)}</span>
                       {row.description && (
                         <span className="composer-menu-description">{row.description}</span>
                       )}
@@ -869,11 +908,11 @@ export function Composer({
                   data-testid="token-chip"
                 >
                   <span className="chip-tag">{TAG[token.kind]}</span>
-                  <b>{token.insert}</b>
+                  <b>{shown(token)}</b>
                   <button
                     type="button"
                     className="chip-remove"
-                    aria-label={`Remove ${token.insert}`}
+                    aria-label={`Remove ${shown(token)}`}
                     onClick={() => {
                       setTokens((current) => current.filter((_, at) => at !== index));
                       focusRef.current?.focus();

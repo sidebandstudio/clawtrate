@@ -10,6 +10,8 @@
 //   &usage=ages                                               Pip's figure is an hour older; the routine's budget is in Tokyo
 //   &usage=routinesfail                                       the first read of the routines fails
 //   &budget=none|warn|reached|daily|invalid                   Otto's budget
+//   &budget=elsewhere                                         Otto's budget was saved in another time zone
+//   &budget=recountfailed                                     Otto's budget's recount failed; its earlier count is kept
 //   &plimit=near|reached                                      a provider's reported limit
 //   &uview=usage                                              open Otto's Usage page
 
@@ -42,7 +44,7 @@ export type UsageParams = {
     | "ages"
     | "routinesfail"
     | null;
-  budget: "none" | "warn" | "reached" | "daily" | "invalid" | null;
+  budget: "none" | "warn" | "reached" | "daily" | "invalid" | "elsewhere" | "recountfailed" | null;
   plimit: "near" | "reached" | null;
 };
 
@@ -68,7 +70,15 @@ export function usageParams(params: URLSearchParams): UsageParams {
       "ages",
       "routinesfail",
     ]),
-    budget: pick("budget", ["none", "warn", "reached", "daily", "invalid"]),
+    budget: pick("budget", [
+      "none",
+      "warn",
+      "reached",
+      "daily",
+      "invalid",
+      "elsewhere",
+      "recountfailed",
+    ]),
     plimit: pick("plimit", ["near", "reached"]),
   };
 }
@@ -88,7 +98,13 @@ const WEEK: Record<
   { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number }
 > = {
   otto: { input: 322_000, output: 51_000, cacheRead: 1_244_900, cacheWrite: 22_100, cost: 3.29 },
-  main: { input: 498_000, output: 91_000, cacheRead: 1_610_000, cacheWrite: 40_000, cost: 5.92 },
+  "clawtrate-main-bot": {
+    input: 498_000,
+    output: 91_000,
+    cacheRead: 1_610_000,
+    cacheWrite: 40_000,
+    cost: 5.92,
+  },
   marlow: { input: 120_000, output: 31_000, cacheRead: 402_000, cacheWrite: 9_000, cost: 1.1 },
   pip: { input: 90_000, output: 22_000, cacheRead: 260_000, cacheWrite: 7_000, cost: 0.74 },
 };
@@ -98,7 +114,7 @@ const SOURCES: Record<
   { people: number; routines: number; bots: number; unattributed: number }
 > = {
   otto: { people: 1_240_000, routines: 312_000, bots: 41_200, unattributed: 46_800 },
-  main: { people: 2_239_000, routines: 0, bots: 0, unattributed: 0 },
+  "clawtrate-main-bot": { people: 2_239_000, routines: 0, bots: 0, unattributed: 0 },
   marlow: { people: 520_000, routines: 0, bots: 42_000, unattributed: 0 },
   pip: { people: 379_000, routines: 0, bots: 0, unattributed: 0 },
 };
@@ -151,7 +167,12 @@ export function fixtureUsage(now: number, params: UsageParams): UsageState {
       routineName: null,
       period: params.budget === "daily" ? "daily" : "weekly",
       tokens: LIMITS[params.budget ?? ""] ?? 2_500_000,
-      timeZone,
+      timeZone:
+        params.budget === "elsewhere"
+          ? timeZone === "Asia/Tokyo"
+            ? "America/New_York"
+            : "Asia/Tokyo"
+          : timeZone,
       setAt: now - 86_400_000,
     });
   budgets.push({
@@ -185,7 +206,10 @@ export function fixtureUsage(now: number, params: UsageParams): UsageState {
           asOf: at,
           counting: params.usage === "computing",
           partial: false,
-          error: null,
+          error:
+            !budget.routineId && params.budget === "recountfailed"
+              ? "usage.cost timed out after 60 seconds."
+              : null,
         },
   );
   const windows = params.plimit

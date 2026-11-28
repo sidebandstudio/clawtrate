@@ -35,12 +35,14 @@ import { AccountChoices, GATEWAY_CHOICE, gatewayLine } from "./AccountChoices.ts
 import { ClearOrderConfirm, ClearOutcome, type ClearAsk } from "./ClearOrder.tsx";
 import { settleBotSettingsRequest, settlement, useBotSettingsRequest } from "./settings-request.ts";
 import { Connect } from "./Connect.tsx";
+import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { UpdateOpenClawNote } from "./UpdateOpenClaw.tsx";
 import { ManageGroup } from "./DeleteBot.tsx";
 import { connectionKey, RunsOnPage, RunsOnRow, usePlacement } from "../machines/RunsOn.tsx";
 import { BotMemory, MemoryRow } from "../memory/BotMemory.tsx";
 import { StartTasksRow } from "./StartTasks.tsx";
+import { NameChanges } from "./NameLine.tsx";
 import { AdminBar, CommandBlock, GrantedBar, Note, useGranted, Wait } from "./parts.tsx";
 import {
   accountName,
@@ -194,6 +196,7 @@ export function BotSettings({
     : null;
   const word = binding ? accountWord(binding) : null;
   const name = bot.name;
+  const nameChangesKey = JSON.stringify([connection.gatewayId, connection.target, bot.id]);
   // Where the bot runs (controls.md section 14): read while the tab shows its first page or that page.
   const placement = usePlacement(
     bot.id,
@@ -220,6 +223,9 @@ export function BotSettings({
     setPick(null);
     setAsk(null);
     setPressed(null);
+    // Another bot's save may still be out: its error and its wait are that bot's, not this one's.
+    setError(null);
+    setSaving(false);
   }
 
   // Every connect clears the gateway's id until its identity read answers, the reconnect that
@@ -233,6 +239,13 @@ export function BotSettings({
   useLayoutEffect(() => {
     drawnBot.current = bot.id;
   });
+  // A save answers only while it is the latest one on the bot that sent it: one sent before a
+  // switch away and back would otherwise end the wait, show its error, or move the page of the
+  // save after it.
+  const saveAttempt = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    saveAttempt.current = null;
+  }, [bot.id]);
   const focusIn = useCallback((selector: string) => {
     const forBot = drawnBot.current;
     requestAnimationFrame(() => {
@@ -256,13 +269,17 @@ export function BotSettings({
     setPickEffort(null);
     setChoicesRead(accounts.readOn ?? shownStamp(connection));
   }
-  const go = (next: View, focus: string = "[data-bs-focus]") => {
+  const go = (next: View, focus: string = "[data-bs-focus]", pick: string | null = null) => {
+    // From an answer, `bot` is the bot it was asked for (#781): once another is drawn, its page stays.
+    if (drawnBot.current !== bot.id) return;
     setView(next);
     setError(null);
     if (next === "account" && view !== "account") setPressed(null);
     if (next === "change" && view !== "change")
       setChoicesRead(accounts.readOn ?? shownStamp(connection));
-    if (next !== "change") setPick(null);
+    setPick(pick);
+    setPickModel(null);
+    setPickEffort(null);
     focusIn(focus);
   };
 
@@ -278,7 +295,7 @@ export function BotSettings({
   }
   if (request && request.seq !== requestShown && request.botId === bot.id) {
     setRequestShown(request.seq);
-    setView(request.part === "account" ? "account" : "main");
+    setView(request.part === "model" ? "main" : request.part);
     setError(null);
     setPick(null);
   }
@@ -445,6 +462,7 @@ export function BotSettings({
         <StartTasksRow name={name} botId={bot.id} transcripts={transcripts} />
         {extraGroups}
         {runsOnRow}
+        <NameChanges key={nameChangesKey} bot={bot} />
         <ManageGroup bot={bot} onDelete={onDeleteBot} />
       </div>
     );
@@ -514,6 +532,25 @@ export function BotSettings({
         );
       }
     };
+    // The effort alone, for the model this menu was drawn for: the host writes nothing if the
+    // bot's model has moved since (#799).
+    const saveEffort = async (drawn: { provider: string; model: string }, nextEffort: string) => {
+      setError(null);
+      try {
+        await bridge.invoke({
+          type: "setBotEffort",
+          botId: bot.id,
+          ...drawn,
+          effort: nextEffort,
+          stamp: await screenStamp(bridge, shownOn),
+        });
+        announce("Effort saved");
+      } catch (failure) {
+        setError(
+          `Couldn't save the effort: ${failure instanceof Error ? failure.message : String(failure)}`,
+        );
+      }
+    };
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         <h3 className="b-tabgroup">Model</h3>
@@ -572,7 +609,7 @@ export function BotSettings({
                   }
                   void saveModel(next, effort);
                 }}
-                onEffort={(effort) => void saveModel(model, effort)}
+                onEffort={(effort) => void saveEffort({ provider, model }, effort)}
               />
             </div>
             <p className="b-hint" id="b-model-line">
@@ -591,10 +628,13 @@ export function BotSettings({
             <UpdateOpenClawNote />
           </>
         )}
+        {/* The model and the list that limits it (#799): what was added, or why tasks can't start. */}
+        <ModelAllowedLine botId={bot.id} botName={name} />
         <MemoryRow onOpen={() => go("memory")} />
         <StartTasksRow name={name} botId={bot.id} transcripts={transcripts} />
         {extraGroups}
         {runsOnRow}
+        <NameChanges key={nameChangesKey} bot={bot} />
         <ManageGroup bot={bot} onDelete={onDeleteBot} />
         {foot}
       </div>
@@ -614,14 +654,8 @@ export function BotSettings({
           connection={connection}
           info={info}
           announce={announce}
-          onDone={(added) => {
-            // Back to the choice, with the new account chosen; Save takes it once it is listed.
-            setPick(added);
-            setPickModel(null);
-            setPickEffort(null);
-            setView("change");
-            focusIn("[data-bs-focus]");
-          }}
+          // Back to the choice, with the new account chosen; Save takes it once it is listed.
+          onDone={(added) => go("change", "[data-bs-focus]", added)}
           onLeave={() => go("change", "[data-bs='connect']")}
         >
           {(page) => (
@@ -636,7 +670,7 @@ export function BotSettings({
                 >
                   <BackIcon />
                 </button>
-                <h3 tabIndex={-1} data-bs-focus="">
+                <h3 tabIndex={-1} data-bs-focus="" data-bs-connect="">
                   {page.title}
                 </h3>
               </div>
@@ -683,6 +717,8 @@ export function BotSettings({
     const ready = changed && listedNow && targetProvider !== null && model !== null;
     const save = async () => {
       if (!ready || !targetProvider || !model) return;
+      const attempt = {};
+      saveAttempt.current = attempt;
       setSaving(true);
       setError(null);
       try {
@@ -700,14 +736,12 @@ export function BotSettings({
             ? `${name} now has no fixed account`
             : `${name} now runs on ${target ? accountName(target, accounts) : chosen}`,
         );
-        setPick(null);
-        setPickModel(null);
-        setPickEffort(null);
-        go("account");
+        if (saveAttempt.current === attempt) go("account");
       } catch (failure) {
-        setError(failure instanceof Error ? failure.message : String(failure));
+        if (saveAttempt.current === attempt)
+          setError(failure instanceof Error ? failure.message : String(failure));
       } finally {
-        setSaving(false);
+        if (saveAttempt.current === attempt) setSaving(false);
       }
     };
     const was = account;
