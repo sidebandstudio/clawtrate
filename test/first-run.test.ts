@@ -771,22 +771,19 @@ describe("Packaged first run artifact", () => {
     for (const { run } of steps) expect(run ?? "").not.toMatch(/\|\s*tee\b|spctl[^\n]*\|/);
   });
 
-  it("walks main again on a wider list, in runs that are never cancelled", () => {
+  it("walks a pull request that changes the client, the conversation or Settings, and main again on the lockfile too, in runs that are never cancelled", () => {
     const pr = workflow.on.pull_request.paths;
     expect(pr).toEqual(
       expect.arrayContaining([
         "packages/ui/src/ConnectScreen.tsx",
         "tools/dev-gateway/src/scripts.ts",
+        "packages/ui/src/Settings.tsx",
+        "packages/ui/src/Conversation.tsx",
+        "packages/core/src/client.ts",
       ]),
     );
     expect(workflow.on.push.branches).toEqual(["main"]);
-    expect(workflow.on.push.paths).toEqual([
-      ...pr,
-      "packages/ui/src/Settings.tsx",
-      "packages/ui/src/Conversation.tsx",
-      "packages/core/src/client.ts",
-      "pnpm-lock.yaml",
-    ]);
+    expect(workflow.on.push.paths).toEqual([...pr, "pnpm-lock.yaml"]);
     for (const path of workflow.on.push.paths)
       expect(path.includes("*") || existsSync(join(import.meta.dirname, "..", path))).toBe(true);
     expect(workflow.concurrency).toEqual({
