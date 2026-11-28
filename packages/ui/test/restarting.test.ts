@@ -1,4 +1,4 @@
-// F-105: while OpenClaw restarts, every place that says the connection's state says
+// F-616: while OpenClaw restarts, every place that says the connection's state says
 // "Restarting OpenClaw…", from core's `connection.restart` and its deadline, through one function
 // (`connectionAway`); without it each says what it always did, and an update this app follows
 // says its own words everywhere instead.
@@ -94,7 +94,7 @@ const transcript: Transcript = {
   runs: [reading],
 };
 
-describe("F-105: the connection strip while OpenClaw restarts", () => {
+describe("F-616: the connection strip while OpenClaw restarts", () => {
   it("lost, it says Restarting OpenClaw… with saved messages and Retry, and no countdown", () => {
     for (const status of ["reconnecting", "connecting"] as const) {
       expect(strip(with_({ ...down, status, restart: RESTART }))).toEqual({
@@ -164,7 +164,7 @@ describe("F-105: the connection strip while OpenClaw restarts", () => {
   });
 });
 
-describe("F-105: the footer, Settings and what is announced", () => {
+describe("F-616: the footer, Settings and what is announced", () => {
   it("the footer says Restarting OpenClaw… up or down, and Reconnecting… without one", () => {
     expect(footer(with_({ ...down, restart: RESTART }))).toBe(RESTARTING_WORDS);
     expect(footer(with_({ ...up, restart: RESTART }))).toBe(RESTARTING_WORDS);
@@ -223,7 +223,7 @@ describe("F-105: the footer, Settings and what is announced", () => {
   });
 });
 
-describe("F-105: the run line and the composer while OpenClaw restarts", () => {
+describe("F-616: the run line and the composer while OpenClaw restarts", () => {
   it("the run line says Restarting OpenClaw with what was last seen, before the close too", () => {
     const lost = { connected: false, interactive: true };
     expect(
@@ -287,7 +287,7 @@ function everySurface(s: ClawtrateState) {
   };
 }
 
-describe("F-105: one source decides the words for every place", () => {
+describe("F-616: one source decides the words for every place", () => {
   it("announced, before the socket closes, every place says the restart", () => {
     const said = everySurface(with_({ ...up, restart: RESTART }));
     for (const [where, words] of Object.entries(said))
@@ -335,7 +335,7 @@ describe("F-105: one source decides the words for every place", () => {
   });
 });
 
-describe("F-105: first setup's connecting screens say a restart Settings says", () => {
+describe("F-616: first setup's connecting screens say a restart Settings says", () => {
   const info: HostInfo = {
     kind: "desktop",
     version: "test",

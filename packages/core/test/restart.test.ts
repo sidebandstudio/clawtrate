@@ -1,4 +1,4 @@
-// #913: a gateway restart is said while it plausibly lasts, beside the connection's status. The
+// F-616 (#913): a gateway restart is said while it plausibly lasts, beside the connection's status. The
 // frames are OpenClaw's own: `shutdown` `{reason, restartExpectedMs: 1500}` before a restart and
 // `{reason}` alone before a stop (2026.10.6 and 2026.11.10 alike), then a 1012 close either way;
 // a config write's answer carries `sentinel.payload.stats.requiresRestart`.
@@ -44,7 +44,7 @@ const write = (client: ClawtrateClient, method: string, params: unknown = {}) =>
 
 const restartOf = (client: ClawtrateClient) => client.state.connection.restart ?? null;
 
-describe("a restart this app asked for (#913)", () => {
+describe("F-616: a restart this app asked for", () => {
   it("is said from the drop that follows a write the gateway restarts to apply, until the next hello", async () => {
     const gateway = grantingGateway();
     gateway.handlers["config.patch"] = () => patchAnswer(true);
@@ -209,7 +209,7 @@ describe("a restart this app asked for (#913)", () => {
   });
 });
 
-describe("a restart the gateway announced (#913)", () => {
+describe("F-616: a restart the gateway announced", () => {
   it("is said from the announcement, while the socket is still open, through the drop, until the next hello", async () => {
     const gateway = grantingGateway();
     const { client } = await openTask({ gateway });
@@ -262,7 +262,7 @@ describe("a restart the gateway announced (#913)", () => {
   });
 });
 
-describe("an unannounced drop (#913)", () => {
+describe("F-616: an unannounced drop", () => {
   it("is shown as it always was: reconnecting, with no restart", async () => {
     const gateway = grantingGateway();
     const { client } = await openTask({ gateway });
@@ -281,7 +281,7 @@ describe("an unannounced drop (#913)", () => {
   });
 });
 
-describe("the wait for a restart (#913)", () => {
+describe("F-616: the wait for a restart", () => {
   it("runs out: then the connection reads as lost, as any other", async () => {
     const gateway = grantingGateway();
     const { client } = await openTask({ gateway, client: { restartWaitMs: 150 } });
@@ -454,7 +454,7 @@ describe("the wait for a restart (#913)", () => {
   });
 });
 
-describe("a restart during a send (#913)", () => {
+describe("F-616: a restart during a send", () => {
   it("nothing the old connection may have delivered is sent again on the new one", async () => {
     const gateway = grantingGateway();
     const answer = deferred<unknown>();
@@ -475,7 +475,7 @@ describe("a restart during a send (#913)", () => {
   });
 });
 
-describe("another gateway at the same address (#913)", () => {
+describe("F-616: another gateway at the same address", () => {
   it("is never said to be restarting: a restart, or an ask, is the gateway's that it was made on", async () => {
     const gateway = grantingGateway();
     let identity = "gateway-a";
@@ -508,7 +508,7 @@ describe("another gateway at the same address (#913)", () => {
   });
 });
 
-describe("what ends a restart, or an ask, besides the next hello (#913)", () => {
+describe("F-616: what ends a restart, or an ask, besides the next hello", () => {
   it("a reconnect that waits for the gateway's owner is said as such, not as a restart", async () => {
     const gateway = grantingGateway();
     const { client } = await openTask({ gateway });
