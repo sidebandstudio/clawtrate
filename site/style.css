@@ -1701,6 +1701,10 @@ html:not(.js) .dl-cmd {
   margin: 0 auto;
   padding: clamp(64px, 7vw, 104px) var(--edge) 0;
 }
+/* With no beta's list, the deploy fills in nothing and the section takes no room. */
+.dl-news:empty {
+  display: none;
+}
 .whats-new summary {
   display: flex;
   align-items: center;
