@@ -2165,6 +2165,17 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     expect(nameWritten([rename("Pip", "Juniper"), other], "Juniper")).toBe(true);
     const around = own("edit", { path: "IDENTITY.md", ...spans });
     expect(nameWritten([rename("Pip", "Juniper"), around], "Juniper")).toBe(true);
+    // A later write that took the Name line away leaves the run no name, whatever puts Juniper
+    // back: an edit of the line to text without one, a whole file without it, a patch removing it.
+    const removed = [
+      own("edit", { path: "IDENTITY.md", oldText: "- Name: Juniper\n", newText: "" }),
+      own("write", { path: "IDENTITY.md", content: "- Creature: owl\n" }),
+      own("apply_patch", {
+        input: "*** Begin Patch\n*** Update File: IDENTITY.md\n-- Name: Juniper\n*** End Patch",
+      }),
+    ];
+    for (const removal of removed)
+      expect(nameWritten([rename("Pip", "Juniper"), removal], "Juniper")).toBe(false);
   });
 
   it("F-552: all 64 of an earlier build's Not now answers carry over: the oldest of a full record still holds", async () => {

@@ -303,8 +303,9 @@ function ownIdentityFile(tool: string, args: string | null): boolean {
  * write of that file that changed its `Name:` line (an edit's new text, a write's content, a
  * patch's added lines naming another name than its text before) set that name. A write that
  * changed only other lines, before or after it, doesn't count; one whose arguments aren't all
- * here wrote no name. A name someone else put in the file meanwhile, or an earlier name of the
- * same run another writer put back, isn't the run's.
+ * here wrote no name. A later write that took the line away (a whole file without it, or the
+ * line's text replaced by text without one) leaves the run no name. A name someone else put in
+ * the file meanwhile, or an earlier name of the same run another writer put back, isn't the run's.
  */
 export function nameWritten(steps: readonly RunStepFacts[] | null, name: string): boolean {
   // Each write's name on the line, made plain: undefined when it left the line as it was, null
@@ -348,7 +349,12 @@ export function nameWritten(steps: readonly RunStepFacts[] | null, name: string)
     };
     return pairs.reduce<string | null | undefined>((was, { before, after }) => {
       const to = named(after);
-      if (to === null) return was;
+      if (to === null) {
+        // No name after it: a whole file written without the line, or a part that had the line
+        // replaced by text without one, took the line away. That leaves no name of the run's.
+        if (step.toolName === "write") return typeof after === "string" ? null : was;
+        return typeof after === "string" && named(before) !== null ? null : was;
+      }
       if (step.toolName === "edit" && typeof before !== "string") return null;
       return to === named(before) ? was : to;
     }, undefined);
