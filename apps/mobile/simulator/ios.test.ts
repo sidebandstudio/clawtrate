@@ -210,6 +210,15 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * licenses step's five swipes, these scrolls get 180 s instead of `scrollTo`'s 30 s.
  */
 const LARGEST_TEXT_SCROLL_MS = 180_000;
+/**
+ * How long a scroll in the Settings sheet may take. The sheet is a little taller than the screen,
+ * so each of its rows is a swipe or two away. Maestro looks before each swipe and not after the
+ * last, so one swipe takes two looks, and on a hosted runner each look, swipe and settle takes
+ * about 16 s (#1050). `scrollTo`'s 30 s left no room for a slow look: F-519 ran out with the row
+ * already in view (#774). 120 s fits two swipes, three looks, at 40 s a cycle, about ten times the
+ * local pace. A scroll stops once its row is in view, so a passing check takes no longer.
+ */
+const SETTINGS_SCROLL_MS = 120_000;
 
 function expectSwitcherCover({
   data,
@@ -1388,7 +1397,7 @@ describe("the iOS app", () => {
     const settings = (on: boolean, to?: boolean): Step[] => [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }, 20_000),
-      scrollTo({ id: "licenses-open" }, "DOWN"),
+      scrollTo({ id: "licenses-open" }, "DOWN", SETTINGS_SCROLL_MS),
       see({ id: "settings-conversation", text: lit(SETTINGS_WORDS.conversation) }),
       see({ id: "channel-chats", text: lit(SETTINGS_WORDS.channelChats), checked: on }),
       see({ id: "channel-chats-note", text: `${lit("Off by default.")} .*` }),
@@ -1414,7 +1423,7 @@ describe("the iOS app", () => {
     await steps("channel-chats-settings", [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }, 20_000),
-      scrollTo({ id: "licenses-open" }, "DOWN"),
+      scrollTo({ id: "licenses-open" }, "DOWN", SETTINGS_SCROLL_MS),
       see({ id: "channel-chats", checked: false }),
     ]);
     await shoot("settings-channel-chats");
@@ -1450,18 +1459,18 @@ describe("the iOS app", () => {
       see({ id: "gateway-state-text", text: "Connected" }),
       see({ id: "granted-scopes", text: "operator\\.read" }),
       see({ id: "gateway-device", text: lit(`Clawtrate iPhone · ${deviceId.slice(0, 8)}`) }),
-      scrollTo({ id: "forget-keeps" }, "DOWN"),
+      scrollTo({ id: "forget-keeps" }, "DOWN", SETTINGS_SCROLL_MS),
       see({
         id: "forget-keeps",
         text: lit(
           "This device keeps its identity and any saved device token. Pairings are managed on the gateway.",
         ),
       }),
-      scrollTo({ id: "gateway-address" }, "UP"),
+      scrollTo({ id: "gateway-address" }, "UP", SETTINGS_SCROLL_MS),
     ]);
     await shoot("settings");
     await steps("licenses", [
-      scrollTo({ id: "licenses-open" }, "DOWN"),
+      scrollTo({ id: "licenses-open" }, "DOWN", SETTINGS_SCROLL_MS),
       tap({ id: "licenses-open" }),
       waitFor({ id: "licenses" }, 20_000),
       see("Figtree"),
@@ -1564,7 +1573,7 @@ describe("the iOS app", () => {
     await steps("forget", [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }, 20_000),
-      scrollTo({ id: "forget" }, "DOWN"),
+      scrollTo({ id: "forget" }, "DOWN", SETTINGS_SCROLL_MS),
       tap({ id: "forget" }),
       waitFor({ id: "address-field" }, 30_000),
     ]);
