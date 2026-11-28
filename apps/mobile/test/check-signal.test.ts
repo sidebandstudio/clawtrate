@@ -182,4 +182,32 @@ describe("the Simulator check stopped early", () => {
     expect(calls()).toEqual([gatewayCommand("reset")]);
     expect(io.rmSync).not.toHaveBeenCalled();
   });
+
+  it("says why the dev tool never ran when it can't be started, and that its start failed", async () => {
+    const original = io.spawnSync.getMockImplementation()!;
+    const spawnFailed = new Error(`spawnSync ${process.execPath} ENOENT`);
+    io.spawnSync.mockImplementation((...call: unknown[]) =>
+      call[0] === process.execPath && (call[1] as string[])[1] === "start"
+        ? ({ status: null, stderr: "", error: spawnFailed } as unknown as ReturnType<
+            typeof original
+          >)
+        : original(),
+    );
+    const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(main()).rejects.toThrow(
+        new Error("pnpm dev-gateway start failed; its output above says which step."),
+      );
+      expect(printed).toHaveBeenCalledWith(`pnpm dev-gateway start: ${spawnFailed.message}`);
+      expect(calls()).toEqual([
+        gatewayCommand("start"),
+        ["xcrun", ["simctl", "shutdown", io.device]],
+        ["xcrun", ["simctl", "delete", io.device]],
+        gatewayCommand("reset"),
+      ]);
+    } finally {
+      io.spawnSync.mockImplementation(original);
+      printed.mockRestore();
+    }
+  });
 });

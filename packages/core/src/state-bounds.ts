@@ -179,6 +179,7 @@ import {
   type CheckInsState,
 } from "./check-ins.ts";
 import { MAX_ACTION_FACTS_CHARS } from "./actions.ts";
+import { MAX_RECORD_CHANGES } from "./bot-names.ts";
 import type {
   Bot,
   ClawtrateState,
@@ -202,7 +203,8 @@ import type {
   TranscriptItem,
   ChatFile,
   ChatPicture,
-  NameProposal,
+  NameLine,
+  NameRecordChange,
   SentAttachment,
 } from "./types.ts";
 
@@ -708,6 +710,7 @@ const item = flagged<TranscriptItem>()({
     sender: NAME,
   }),
   idempotencyKey: ID,
+  owner: FLAG,
   runless: FLAG,
   skillNote,
   brief: FLAG,
@@ -852,13 +855,31 @@ const bot = flagged<Bot>()({
   isDefault: FLAG,
   ownerless: FLAG,
 });
-const nameProposal = object<NameProposal>()({
+const nameLine = object<NameLine>()({
   botId: ID,
-  name: NAME,
   from: NAME,
-  stamp: object<NameProposal["stamp"]>()({ gatewayId: ID, target: NUMBER }),
+  to: NAME,
+  stamp: object<NameLine["stamp"]>()({ gatewayId: ID, target: NUMBER }),
+  run: ID,
+  whose: ENUM,
+  source: ENUM,
   status: ENUM,
+  reason: ENUM,
+  after: NAME,
   error: text(MAX_MESSAGE_LINE_CHARS),
+});
+const nameRecordChange = object<NameRecordChange>()({
+  bot: ID,
+  field: ENUM,
+  from: NAME,
+  to: NAME,
+  at: NUMBER,
+  run: ID,
+  whose: ENUM,
+  source: ENUM,
+  file: ID,
+  done: NUMBER,
+  undone: NUMBER,
 });
 const updateRun = object<UpdateRunView>()({
   runId: ID,
@@ -1323,7 +1344,9 @@ const botCreation = object<BotCreationState>()({
   slow: FLAG,
   botId: ID,
   error: text(MAX_MESSAGE_LINE_CHARS),
-  missing: list(5, ENUM),
+  accountCheck: ENUM,
+  accountChecked: ID,
+  missing: list(6, ENUM),
   uncertain: FLAG,
 });
 const accountWrite = object<AccountWrite>()({
@@ -1378,6 +1401,14 @@ export const ACCOUNTS: Bound = object<AccountsState>()({
   methods: list(MAX_SIGNIN_METHODS, signInMethod),
   keyProviders: list(MAX_KEY_PROVIDERS, keyProvider),
   models: list(MAX_CATALOG_MODELS, catalogModel),
+  modelsStatus: ENUM,
+  firstBotModels: list(
+    MAX_ACCOUNTS,
+    object<{ provider: string; model: string }>()({
+      provider: ID,
+      model: ID,
+    }),
+  ),
   modelsCut: list(MAX_KEY_PROVIDERS, pickerCut),
   modelAllowlist,
   bindings: list(MAX_BOTS, binding),
@@ -1543,7 +1574,11 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   showOtherToolSessions: FLAG,
   showGatewayBot: FLAG,
   usage: USAGE,
-  botNames: list(MAX_BOTS, nameProposal),
+  botNames: list(MAX_BOTS, nameLine),
+  botNameRecord: object<NonNullable<ClawtrateState["botNameRecord"]>>()({
+    stamp: object<NameLine["stamp"]>()({ gatewayId: ID, target: NUMBER }),
+    changes: list(MAX_RECORD_CHANGES, nameRecordChange),
+  }),
   openclawUpdating,
   deviceRequests: DEVICE_REQUESTS,
 });

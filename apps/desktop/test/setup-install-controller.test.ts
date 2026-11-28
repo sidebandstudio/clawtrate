@@ -30,6 +30,7 @@ import { quitGate } from "../src/setup/quit.ts";
 import type { Opened } from "../src/setup/sandbox.ts";
 import { productionWorld } from "../src/setup/world.ts";
 import { lookLocally, readToken } from "../src/setup/local-look.ts";
+import { HeldToken } from "../src/setup/settings-reader.ts";
 
 vi.mock("../src/setup/local-look.ts", () => ({
   lookLocally: vi.fn(),
@@ -306,6 +307,26 @@ describe("F-501: nothing is downloaded or run before the host's own dialog", () 
 });
 
 describe("F-502 F-505: the steps, then the look of the gateway just set up", () => {
+  it("F-602: a token Connect's read returns after Back is dropped all the same", async () => {
+    const fake = harness();
+    let give: (token: HeldToken) => void = () => {};
+    vi.mocked(readToken).mockImplementationOnce(
+      () => new Promise<HeldToken>((done) => (give = done)),
+    );
+    await notFound(fake);
+    const installing = fake.setup.install();
+    await until(() => fake.setup.current.phase === "connecting", "Connect reads the token");
+    // Back, while the read is under way.
+    fake.setup.cancel();
+    const token = new HeldToken("a-token-read-late");
+    const drop = vi.spyOn(token, "drop");
+    give(token);
+    await installing;
+    // Without the fix: the late token is never dropped.
+    expect(drop).toHaveBeenCalledTimes(1);
+    expect(() => token.reveal()).toThrow("This token was dropped.");
+  });
+
   it("F-502 F-505: the four steps lead straight to local Connect for the profile and port just installed", async () => {
     const fake = harness();
     await notFound(fake);
@@ -333,6 +354,7 @@ describe("F-502 F-505: the steps, then the look of the gateway just set up", () 
       expect.anything(),
       expect.anything(),
       expect.objectContaining({ profile: "clawtrate", port: PORT }),
+      expect.any(Function),
     );
     expect(fake.asked).toEqual([]);
   });
