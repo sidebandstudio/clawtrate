@@ -19,6 +19,8 @@ export const FLOW_START_MS = 60_000;
 export const RUN_OWN_MS = 180_000;
 /** How much longer than `--timeout` OpenClaw's CLI waits for the run's end (990 s for 960). */
 export const CLI_PAST_TIMEOUT_S = 30;
+/** No run's `--timeout` is shorter than this, the one every check used before, as its margin is. */
+export const MIN_TIMEOUT_S = 960;
 
 /** Maestro flows, each by the name `steps` runs it under. */
 export type Flows = Readonly<Record<string, Step[]>>;
@@ -43,15 +45,24 @@ export function flowsLimitMs(flows: Flows): number {
 
 /**
  * A held run's `--timeout`: its flows' limits while held and after release, and the margin, one
- * `FLOW_START_MS` for each flow and `RUN_OWN_MS`. `cliWaitS` is how long the CLI waits.
+ * `FLOW_START_MS` for each flow and `RUN_OWN_MS`, never less than `MIN_TIMEOUT_S`. `neededS` is the
+ * part of it that is derived, and `cliWaitS` how long the CLI waits.
  */
 export function runLimit(run: HeldRun) {
   const heldMs = flowsLimitMs(run.held);
   const releasedMs = flowsLimitMs(run.released);
   const flows = Object.keys(run.held).length + Object.keys(run.released).length;
   const marginMs = flows * FLOW_START_MS + RUN_OWN_MS;
-  const timeoutS = Math.ceil((heldMs + releasedMs + marginMs) / 1000);
-  return { heldMs, releasedMs, marginMs, timeoutS, cliWaitS: timeoutS + CLI_PAST_TIMEOUT_S };
+  const neededS = Math.ceil((heldMs + releasedMs + marginMs) / 1000);
+  const timeoutS = Math.max(neededS, MIN_TIMEOUT_S);
+  return {
+    heldMs,
+    releasedMs,
+    marginMs,
+    neededS,
+    timeoutS,
+    cliWaitS: timeoutS + CLI_PAST_TIMEOUT_S,
+  };
 }
 
 type Annotate = (message: string, type: "notice") => Promise<unknown>;
@@ -93,7 +104,9 @@ export function startHeld(
       await annotate(
         `${run.name}: ${lasted}. The CLI waits ${limit.cliWaitS} s: the flows' limits, ` +
           `${seconds(limit.heldMs)} held and ${seconds(limit.releasedMs)} after release, ` +
-          `a ${seconds(limit.marginMs)} margin and the CLI's own ${CLI_PAST_TIMEOUT_S} s.`,
+          `a ${seconds(limit.marginMs)} margin` +
+          (limit.timeoutS > limit.neededS ? `, ${MIN_TIMEOUT_S} s at least,` : "") +
+          ` and the CLI's own ${CLI_PAST_TIMEOUT_S} s.`,
         "notice",
       );
       if (failure) throw new Error(`${run.name}: ${failure.message}`, { cause: failure });

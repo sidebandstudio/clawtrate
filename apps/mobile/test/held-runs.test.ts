@@ -10,6 +10,7 @@ import {
   F017_RUN,
   f020Runs,
   MAESTRO_LOOKUP_MS,
+  MIN_TIMEOUT_S,
   runLimit,
   startHeld,
   type Flows,
@@ -53,11 +54,19 @@ describe("a run a check holds open", () => {
   it.each(HELD_RUNS.map((run) => [run.name, run] as const))(
     "%s: a longer step, held or after release, lengthens its --timeout as much",
     (_, run) => {
-      const { timeoutS } = runLimit(run);
+      const { neededS } = runLimit(run);
       for (const part of ["held", "released"] as const) {
         const grown = runLimit(longer(run, part, 600_000));
-        expect(grown.timeoutS - timeoutS, part).toBeGreaterThanOrEqual(600);
+        expect(grown.neededS - neededS, part).toBeGreaterThanOrEqual(600);
+        expect(grown.timeoutS, part).toBe(Math.max(grown.neededS, MIN_TIMEOUT_S));
       }
+    },
+  );
+
+  it.each(HELD_RUNS.map((run) => [run.name, run] as const))(
+    "%s: its --timeout is never shorter than the one every check used before",
+    (_, run) => {
+      expect(runLimit(run).timeoutS).toBeGreaterThanOrEqual(MIN_TIMEOUT_S);
     },
   );
 
