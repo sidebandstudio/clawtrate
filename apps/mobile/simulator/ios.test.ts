@@ -59,6 +59,7 @@ import {
   APP_LOG_TOTAL_MS,
   appLog,
   backInFront,
+  backWhereItWas,
   closeWithin,
   containerHits,
   deadPort,
@@ -75,6 +76,7 @@ import {
   inject,
   launch,
   layout,
+  leaving,
   lit,
   measuredWindows,
   moves,
@@ -108,11 +110,13 @@ import {
   tap,
   tapsTaken,
   tapUntilGone,
+  tapUntilShown,
   textSize,
   timedAppLog,
   transcriptLinkTap,
   typeInto,
   until,
+  viewerFailure,
   waitFor,
   waitGone,
   workspaceFor,
@@ -659,13 +663,13 @@ describe("the iOS app", () => {
     annotate,
   }) => {
     // The app switcher's picture of the app is the cover: the background and the mark.
-    const left = Date.now();
+    const left = leaving();
     await steps("to-home-screen", [{ pressKey: "home" }]);
-    expectSwitcherCover(await switcherSnapshot(left));
+    expectSwitcherCover(await switcherSnapshot(left.since));
     activate();
     // When Home doesn't show, the device is asked why, and a running app is launched once more.
     await backInFront((name) => steps(name, [waitFor({ id: "home" }, 30_000)]), {
-      since: left,
+      ...left,
       annotate,
     });
   });
@@ -1032,6 +1036,8 @@ describe("the iOS app", () => {
     // Nothing so far, touch and hold included, has opened a link or reached the listener.
     expect(browserRequests).toBe(0);
     expect(running(SAFARI)).toBe(false);
+    // The app's process as it leaves, to tell once it is back whether iOS ended it (#1109).
+    const leftForNotes = leaving();
     // A link whose text is another address opens at once in the system browser: the system
     // starts Safari, which was not running before, and the listener gets its GET. The system
     // says so; the driver is not asked about a screen while Safari starts.
@@ -1044,8 +1050,13 @@ describe("the iOS app", () => {
     );
     expect(hidden).toEqual({ hasAuthorization: false, hasCookie: false });
     activate();
-    await steps("back-for-plain", [waitFor({ id: "transcript" }, 30_000), see(browserText)]);
+    await backWhereItWas(
+      "back-for-plain",
+      (name) => steps(name, [waitFor({ id: "transcript" }, 30_000), see(browserText)]),
+      leftForNotes,
+    );
     // An address written as itself opens at once the same way.
+    const leftForCheck = leaving();
     await steps("open-link", [await transcriptLinkTap(new RegExp(`^${browserText}$`))]);
     const request = await until(
       "Safari's loopback GET",
@@ -1055,15 +1066,20 @@ describe("the iOS app", () => {
     expect(request).toEqual({ hasAuthorization: false, hasCookie: false });
     // Back from the browser, the app is where it was.
     activate();
-    await steps("back-from-browser", [
-      waitFor({ id: "transcript" }, 30_000),
-      // Where it was: at the end of the task, the link it opened in view.
-      see(browserText),
-      tap({ id: "back" }),
-      waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
-      tap({ id: "back" }),
-      waitFor({ id: "home" }, 20_000),
-    ]);
+    await backWhereItWas(
+      "back-from-browser",
+      (name) =>
+        steps(name, [
+          waitFor({ id: "transcript" }, 30_000),
+          // Where it was: at the end of the task, the link it opened in view.
+          see(browserText),
+          tap({ id: "back" }),
+          waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
+          tap({ id: "back" }),
+          waitFor({ id: "home" }, 20_000),
+        ]),
+      leftForCheck,
+    );
     const log = timedAppLog(
       Math.ceil((Date.now() - started) / 1000) + 30,
       APP_LOG_TOTAL_MS,
@@ -2072,7 +2088,9 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-557: on iPhone, a picture you sent from another device shows in your message when the gateway's address is protected, read back with this device's token in one header and no cookie, and a redirect isn't followed; at a loopback ws:// address the message says this connection can't load it and nothing is asked for", async () => {
+  it("F-557: on iPhone, a picture you sent from another device shows in your message when the gateway's address is protected, read back with this device's token in one header and no cookie, and a redirect isn't followed; at a loopback ws:// address the message says this connection can't load it and nothing is asked for", async ({
+    annotate,
+  }) => {
     // Pictures of the check's own, sent with a message as another device sends them.
     const solid = (rgb: [number, number, number]) =>
       encodePng({
@@ -2239,12 +2257,38 @@ describe("the iOS app", () => {
       expect(asked.some(holds)).toBe(false);
       expect(asked.some((request) => request.url.startsWith("/elsewhere"))).toBe(false);
 
-      // A tap opens it larger, as on the desktop, and Close brings the chat back.
-      await steps("picture-larger", [
-        tap({ id: "sent-picture", text: lit(alt) }),
-        waitFor({ id: "picture-viewer-close" }, 20_000),
-        see({ text: lit(alt) }),
-      ]);
+      // A tap opens it larger, as on the desktop, and Close brings the chat back. On CI a tap now
+      // and then didn't open it, with the picture loaded and wholly on screen (#1106), so the check
+      // taps again while the viewer isn't up, as a person would, and never while it is: a tap at
+      // that point then lands on its backdrop and closes it.
+      const openViewer = tapUntilShown(
+        { id: "sent-picture", text: lit(alt) },
+        { id: "picture-viewer" },
+        "Tap the picture",
+      );
+      const tapped = Date.now();
+      let opening: string;
+      try {
+        opening = await steps("picture-larger", [
+          ...openViewer,
+          waitFor({ id: "picture-viewer-close" }, 20_000),
+          see({ text: lit(alt) }),
+        ]);
+      } catch (error) {
+        // Maestro's failure, with how many taps ran and UIKit's lines about presenting a screen
+        // since the first, read in a minute at most.
+        const bound = 60_000;
+        throw await viewerFailure(
+          error,
+          openViewer,
+          () => appLog(Math.ceil((Date.now() - tapped) / 1000), bound),
+          bound,
+        );
+      }
+      // Which tap opened it, said in the run's report (a notice on CI). The first, on run after
+      // run, is the healthy baseline; a later tap often would point at the app.
+      const opened = tapsTaken(openViewer, opening, "the picture viewer", "opened");
+      await annotate(opened.message, opened.type);
       await shoot("sent-picture-larger");
       await steps("picture-larger-closed", [
         tap({ id: "picture-viewer-close" }),
