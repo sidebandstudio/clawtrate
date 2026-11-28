@@ -17,7 +17,9 @@ pnpm dev-gateway reset --instance acct     # when you are done
 
 Use `--first-bot` in place of `--with-accounts` to test setup on a gateway with only its own bot. The tool runs noninteractive onboarding with `--auth-choice skip`, then starts the gateway with the usual development restrictions. The fixture has no saved accounts, test key for the default model or sample conversations. With the sign-in plugin, sign in to Acme through Clawtrate before sending a message.
 
-### What the instance contains
+### What a `--with-accounts` instance contains
+
+A `--first-bot` instance has the same scripted providers and none of the accounts below.
 
 Two scripted providers besides `scripted`, both served by the instance's scripted model, with no key in their config entry:
 
