@@ -580,8 +580,9 @@ export function Chat({
         />
       </View>
     );
-  } else if (transcript.status === "error" && !hasConversation) {
-    // Its history may have loaded empty while its live updates didn't start (#592).
+  } else if (transcript.status === "error" && (!hasConversation || rows.length === 0)) {
+    // Its history may have loaded empty while its live updates didn't start (#592), or hold only
+    // items that draw nothing, such as thinking.
     body = (
       <Empty
         title={transcript.error === LIVE_UPDATES_NOT_STARTED ? W.liveNotStarted : W.loadFailed}

@@ -319,6 +319,16 @@ describe("#652: a task whose live updates couldn't be started, on iPhone", () =>
       key: KEY,
       failed: LIVE_UPDATES_NOT_STARTED,
     });
+    // So does one whose items draw nothing: a reply of thinking alone, with no time to stamp.
+    const thinking: TranscriptItem = {
+      id: "a1",
+      role: "assistant",
+      timestamp: null,
+      blocks: [{ kind: "reasoning", text: "Which disk is it?" }],
+      model: null,
+    };
+    const hidden = draw(chat(withTask(connected(), unsubscribed({ items: [thinking] }))));
+    expect(strings(byId(hidden, "chat-empty"))).toEqual(strings(empty));
     // A history that couldn't be read keeps its own title.
     const unread = draw(
       chat(withTask(connected(), transcript({ status: "error", error: "busy", items: [] }))),
