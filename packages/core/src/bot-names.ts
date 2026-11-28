@@ -1445,11 +1445,20 @@ export class BotNames {
     const record = this.published;
     if (!record || !sameStamp(record.stamp, this.ctx.stamp())) return;
     const bots = this.ctx.bots();
+    // Whether `run` is a change of the bot the record lists before `latest`: its line is replaced
+    // by the later one's, whenever this device set it.
+    const earlier = (botId: string, run: string, latest: NameRecordChange) => {
+      const at = record.changes.findIndex((each) => each.bot === botId && each.run === run);
+      return at !== -1 && at < record.changes.indexOf(latest);
+    };
     for (const bot of bots) {
-      const latest = record.changes.filter((each) => each.bot === bot.id).at(-1);
+      // A later claim still under way doesn't hide the line of the change before it that landed.
+      const latest = record.changes.findLast(
+        (each) =>
+          each.bot === bot.id && (each.undone !== undefined || landed(each, record.changes, bots)),
+      );
       if (!latest || this.dismissed.has(latest.run)) continue;
       const undone = latest.undone !== undefined;
-      if (!undone && !landed(latest, record.changes, bots)) continue;
       const shown = this.lines.get(bot.id);
       if (shown && ["renaming", "undoing"].includes(shown.line.status)) continue;
       if (shown && shown.line.run === latest.run) {
@@ -1457,7 +1466,12 @@ export class BotNames {
         const status = shown.line.status;
         if (!undone && (status === "renamed" || status === "undone")) continue;
         if (undone && status === "undone") continue;
-      } else if (shown && shown.at > (latest.undone ?? latest.done ?? latest.at)) continue;
+      } else if (
+        shown &&
+        shown.at > (latest.undone ?? latest.done ?? latest.at) &&
+        !earlier(bot.id, shown.line.run, latest)
+      )
+        continue;
       this.setLine({
         botId: bot.id,
         from: latest.from,

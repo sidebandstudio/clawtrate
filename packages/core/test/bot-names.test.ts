@@ -1029,6 +1029,22 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     expect(restarted.lines()).toEqual([]);
   });
 
+  it("F-552: after a restart, a later claim still under way doesn't hide the line of the rename before it; once it lands, its line replaces that one", async () => {
+    const gw = gateway();
+    gw.state.bots = [bot("pip", "Juniper"), bot("otto", "Otto")];
+    const maple = change({ run: runTag("run-2"), from: "Juniper", to: "Maple", at: NOW - 500 });
+    gw.state.record = record({
+      changes: [change({ done: NOW - 900 }), { ...maple, whose: "bot" }],
+      claims: [{ bot: "pip", op: runTag("op-2"), run: maple.run, at: NOW - 500 }],
+    });
+    const restarted = device(gw);
+    await restarted.engine.loadRecord();
+    expect(restarted.line()).toMatchObject({ from: "Pip", to: "Juniper", status: "renamed" });
+    gw.state.bots = [bot("pip", "Maple"), bot("otto", "Otto")];
+    restarted.engine.onBots(gw.state.bots);
+    expect(restarted.line()).toMatchObject({ from: "Juniper", to: "Maple", whose: "bot" });
+  });
+
   it("F-552: after Undo, the file picked up again with no write of a run's changes nothing; a fresh request for the same name is applied, with its line", async () => {
     const gw = gateway();
     const me = device(gw);
