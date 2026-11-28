@@ -13,6 +13,7 @@ import {
   scenarioRounds,
   selectScenarios,
 } from "./scenarios.ts";
+import { isSessionStateNotice } from "./scripts.ts";
 import {
   SCENARIO_EXAMPLES,
   SEED_BOTS,
@@ -178,8 +179,15 @@ export function checkExampleHistory(rows: HistoryRow[], example: ScenarioExample
       `expected the scripted calls and arguments ${JSON.stringify(scripted.calls)}, found ${JSON.stringify(found.calls)}`,
     );
   }
-  // The person's own turn; a message from another bot is not a user row in chat.history.
-  const users = rows.filter((row) => row.role === "user").length;
+  // The person's own turn; a message from another bot is not a user row in chat.history. The
+  // gateway's notice that a task the bot's main task watches changed is a user row it writes
+  // itself, after the seed (#576), so a seeded instance's main task has one (#1062): the notice's
+  // text alone, marked as the gateway's own. A person's copy of the text has no such mark.
+  const isNotice = (row: HistoryRow) =>
+    rec(row.provenance).kind === "internal_system" &&
+    rec(row.provenance).sourceTool === "session" &&
+    isSessionStateNotice(textOf(row));
+  const users = rows.filter((row) => row.role === "user" && !isNotice(row)).length;
   if (users !== 1) problems.push(`expected one user turn, found ${users}`);
   const calls = rows.flatMap((row) =>
     row.role === "assistant" && Array.isArray(row.content)

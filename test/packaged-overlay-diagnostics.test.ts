@@ -28,6 +28,7 @@ import { performance } from "node:perf_hooks";
 import { inspect } from "node:util";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { debuggingPort } from "../e2e-packaged/desktop-driver.ts";
+import type * as Driver from "../e2e-packaged/desktop-driver.ts";
 import globalSetup, {
   CHECKOUT,
   exitedWithin,
@@ -56,9 +57,10 @@ import {
 } from "../e2e-packaged/windows.ts";
 
 // Stand-ins for the Windows run's app, its process list, its close request,
-// its debugging port and its temporary folder, for a write that fails and a
-// read that is refused, and a watch on the teardown's record of the app's
-// exit, which goes on to the real one; every other call is the real one.
+// its debugging port and its temporary folder, for a write, a removal or a
+// look at a folder that fails and a read that is refused, and a watch on the
+// teardown's record of the app's exit, which goes on to the real one; every
+// other call is the real one.
 vi.mock("node:child_process", async (importOriginal) => {
   const real = await importOriginal<typeof ChildProcesses>();
   return {
@@ -102,6 +104,7 @@ vi.mock(import("../e2e-packaged/overlay-diagnostics.ts"), async (actual) => {
   return { ...real, recordTeardownExit: vi.fn(real.recordTeardownExit) };
 });
 const realChildProcess = await vi.importActual<typeof ChildProcesses>("node:child_process");
+const realDriver = await vi.importActual<typeof Driver>("../e2e-packaged/desktop-driver.ts");
 const realFs = await vi.importActual<typeof Fs>("node:fs");
 const realOs = await vi.importActual<typeof Os>("node:os");
 const realDiagnostics = await vi.importActual<typeof Diagnostics>(
@@ -1132,6 +1135,18 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
     steps?: number;
     /** How long the run's cleanup may take in all, in real time: STALL_MS but in tests of the run itself. */
     cleanup?: number;
+    /**
+     * Whether Windows has ended the app before Node reports it (#326): its
+     * handle then ends nothing, as Node's kill of a process already gone, and
+     * the stand-in's own exit is the one reported, late.
+     */
+    lateExit?: boolean;
+    /**
+     * Whether the executable is one that never exists, so that the real spawn
+     * fails: Node reports ENOENT by an error event a tick later, never an exit,
+     * and no process starts.
+     */
+    unstarted?: boolean;
   };
   type Run = {
     /** The setup, once, while the run is open; it resolves to the teardown, which the same holds for. */
@@ -1148,6 +1163,89 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
      * the cause.
      */
     exitAsked: () => Promise<void>;
+    /** Runs the exit handlers the setup added, as the runner's own exit would. */
+    exit: () => void;
+  };
+
+  /**
+   * Rows for processes the list says name the run's data folder, made up for
+   * the list alone: no process is behind any of these PIDs, and forceEnd is a
+   * stand-in that ends nothing. Each command line names its program first, as
+   * Windows lists one.
+   */
+  const claims = (userData: string): WindowsProcess[] => {
+    const exe = `"${join(process.env.CLAWTRATE_PACKAGED_APP!, "Clawtrate.exe")}"`;
+    return [
+      // A helper as Chromium starts one, and another program given the same profile.
+      {
+        pid: 0xfffffffc,
+        ppid: 4,
+        command: `${exe} --type=renderer --user-data-dir="${userData}" /prefetch:1`,
+      },
+      {
+        pid: 0xfffffff8,
+        ppid: 4,
+        command: `"C:\\Program Files\\Other\\Other.exe" --user-data-dir="${userData}"`,
+      },
+      // One that only names a file in the folder, and a helper of a folder beside it.
+      {
+        pid: 0xfffffff4,
+        ppid: 4,
+        command: `"C:\\Windows\\System32\\findstr.exe" error "${userData}\\debug.log"`,
+      },
+      {
+        pid: 0xfffffff0,
+        ppid: 4,
+        command: `${exe} --type=renderer --user-data-dir="${userData}2" /prefetch:1`,
+      },
+    ];
+  };
+  /** What the run says of processes still naming its data folder: their PIDs alone. */
+  const leftover = (pids: number[]) =>
+    `processes whose command line names the run's data folder are still running and were not ended: pid ${pids.join(", ")}; check them by hand`;
+
+  /** The error listeners each app this file started had from its start: the run's own (watched). */
+  const runListeners = new WeakMap<ChildProcess, unknown[]>();
+  /** The app's listeners for `event` but the run's own, so those the setup and its cleanup left. */
+  const setupListeners = (app: ChildProcess, event: "spawn" | "error") =>
+    app.listeners(event).filter((listener) => !runListeners.get(app)?.includes(listener));
+
+  /**
+   * The clock of a teardown's wait for the app's helpers, from just before the
+   * teardown starts: performance.now stands still but for what each look takes,
+   * as `look` says, and for each wait of 200 ms or less, which fires at once
+   * having passed its time. Each look, with the time the teardown gave it, and
+   * each wait is noted in order. Other timers run as asked.
+   */
+  const helperClock = () => {
+    // A whole millisecond, so that what is left of the 10 seconds is exact.
+    const start = Math.floor(performance.now());
+    let passed = 0;
+    const steps: string[] = [];
+    const now = vi.spyOn(performance, "now").mockImplementation(() => start + passed);
+    const waits = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      callback: (...args: unknown[]) => void,
+      ms?: number,
+      ...args: unknown[]
+    ) => {
+      if (ms === undefined || ms > 200) return realSetTimeout(callback, ms, ...args);
+      steps.push(`wait ${ms}`);
+      passed += ms;
+      return realSetTimeout(callback, 0, ...args);
+    }) as unknown as typeof setTimeout);
+    return {
+      steps,
+      /** Notes a look and the time it was given, its default if none, and moves the clock on by `ms`. */
+      look: (ms: number) => {
+        steps.push(`look ${vi.mocked(windowsProcesses).mock.lastCall![0] ?? "default"}`);
+        passed += ms;
+      },
+      passed: () => passed,
+      restore: () => {
+        now.mockRestore();
+        waits.mockRestore();
+      },
+    };
   };
 
   /**
@@ -1293,14 +1391,27 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
         spawn: (file, args, options) => {
           if (spawned) return realChildProcess.spawn(file, args, options);
           spawned = true;
+          if (stand.unstarted) {
+            // A name no file has, in this test's folder. No process, so nothing to list or reap.
+            const missing = join(root!, `missing-${randomBytes(6).toString("hex")}.exe`);
+            const failed = realChildProcess.spawn(missing, [], { cwd: root, stdio: "ignore" });
+            // Node 24's kill of such a handle throws EINVAL, and Node 26's returns false.
+            vi.spyOn(failed, "kill").mockImplementation(() => {
+              throw Object.assign(new Error("kill EINVAL"), { code: "EINVAL", syscall: "kill" });
+            });
+            launched = { args: [...args], app: failed };
+            return failed;
+          }
           app = watched(
             realChildProcess.spawn(process.execPath, ["-e", standIn(quits !== "never")], {
               cwd: root,
               stdio: [quits === "never" ? "ignore" : "pipe", "ignore", "ignore"],
             }),
           );
+          runListeners.set(app, app.listeners("error"));
           listed = { pid: app.pid!, ppid: process.pid, command: args.join(" ") };
           launched = { args: [...args], app };
+          if (stand.lateExit) vi.spyOn(app, "kill").mockReturnValue(false);
           return app;
         },
         tmpdir: () => root!,
@@ -1380,6 +1491,10 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
             Promise.race([exitAsked, first]),
           );
         },
+        exit: () => {
+          for (const listener of process.listeners("exit"))
+            if (!listeners.includes(listener)) listener(0);
+        },
       };
       const steps = stand.steps ?? STALL_MS;
       timer = realSetTimeout(() => {
@@ -1399,6 +1514,10 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
     await attempt(() => vi.useRealTimers());
     const deadline = performance.now() + (stand.cleanup ?? STALL_MS);
     const left = () => Math.max(0, Math.floor(deadline - performance.now()));
+    // A kill a test replaced, one that ends nothing or throws, goes first: the app is reaped by its own.
+    await attempt(() => {
+      if (app && vi.isMockFunction(app.kill)) vi.mocked(app.kill).mockRestore();
+    });
     await attempt(() => app && reap(app, left()));
     // Once the app is gone, what the test started ends; a setup parked at its port never will.
     for (const entry of given) {
@@ -1534,14 +1653,23 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
       () => {
         throw new Error("stand-in: the process list failed");
       },
-      "stand-in: the process list failed",
+      [
+        "asking the app to close failed: ERROR: stand-in refusal",
+        "the wait for the app's helpers to quit stopped early: the process list could not be read",
+        "whether any process still names the run's data folder is unknown: the process list could not be read",
+      ].join("\n"),
     ],
     ["is already empty", () => [], "asking the app to close failed: ERROR: stand-in refusal"],
   ])(
     "after a refused close, when the process list %s before Node reports the exit, gives the exit a short chance for the record alone",
     async (_listing, listing, failure) => {
       await windowsRun(
-        { refusal: "ERROR: stand-in refusal", quits: "when its exit is asked for", listing },
+        {
+          refusal: "ERROR: stand-in refusal",
+          quits: "when its exit is asked for",
+          listing,
+          lateExit: true,
+        },
         async ({ setup, sidecar, exitAsks, exitAsked }) => {
           const teardown = await setup();
           // The wait's own timer stands still, so only the app's exit can end it.
@@ -1557,6 +1685,7 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
             afterClose: "not asked",
             lastReported: { code: 0, signal: null },
           });
+          expect(forceEnd, "the app, unreported, is never ended by PID").not.toHaveBeenCalled();
         },
       );
     },
@@ -1564,7 +1693,7 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
 
   it("keeps the exit unknown when Node reports none within the bound, and its stand-in app is reaped after the teardown rejects", async () => {
     const app = await windowsRun(
-      { refusal: "ERROR: stand-in refusal", quits: "never", listing: () => [] },
+      { refusal: "ERROR: stand-in refusal", quits: "never", listing: () => [], lateExit: true },
       async ({ setup, sidecar, exitAsks, exitAsked }) => {
         const teardown = await setup();
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -1580,10 +1709,582 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
         await expect(running).rejects.toThrow("asking the app to close failed");
         expect(exitAsks()).toBe(1);
         expect(JSON.parse(readFileSync(sidecar, "utf8")).lastReported).toBe("not reported");
+        expect(forceEnd).not.toHaveBeenCalled();
       },
     );
     expect(app && exitOf(app), "ended by the test, by its handle").not.toBe("not reported");
   });
+
+  it("never ends by PID an app Node saw end by a signal, though another process now has its PID, and keeps how it ended", async () => {
+    let reused = 0;
+    await windowsRun(
+      {
+        // Once the app is gone, a row for another program Windows gave its PID; no process is behind it.
+        listing: (running) =>
+          running ? [running] : [{ pid: reused, ppid: 4, command: "C:\\stand-in\\other.exe" }],
+      },
+      async ({ setup, sidecar, launched }) => {
+        const teardown = await setup();
+        const app = launched()!.app;
+        reused = app.pid!;
+        // Ended by its handle, by the test, before the teardown comes to ask it to close.
+        app.kill();
+        expect(await exitedWithin(app, 10_000)).toBe(true);
+        await expect(teardown()).rejects.toThrow(
+          "the app exited before it was asked to close, with SIGTERM",
+        );
+        expect(forceEnd).not.toHaveBeenCalled();
+        expect(JSON.parse(readFileSync(sidecar, "utf8"))).toEqual({
+          beforeClose: { code: null, signal: "SIGTERM" },
+          afterClose: "not asked",
+          lastReported: { code: null, signal: "SIGTERM" },
+        });
+      },
+    );
+  });
+
+  it.each([
+    ["Node still holds it", false, undefined, 1],
+    ["Node saw it end by a signal and the list shows its PID again", true, 3, 3],
+  ])(
+    "at the runner's exit, when %s, ends the app by its handle alone and nothing by PID, whatever a listed command line claims, and fails the run naming each process still listed by PID alone",
+    async (_case, endedFirst, before, after) => {
+      const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+      const exitCode = process.exitCode;
+      let rows: WindowsProcess[] = [];
+      try {
+        await windowsRun(
+          { quits: "never", listing: () => rows },
+          async ({ setup, launched, exit }) => {
+            await setup();
+            const { app, args } = launched()!;
+            expect(
+              setupListeners(app, "spawn").length + setupListeners(app, "error").length,
+              "none left",
+            ).toBe(0);
+            const userData = vi.mocked(debuggingPort).mock.lastCall![0];
+            const place = process.env.CLAWTRATE_PACKAGED_PLACE!;
+            const kill = vi.spyOn(app, "kill");
+            if (endedFirst) {
+              app.kill();
+              expect(await exitedWithin(app, 10_000)).toBe(true);
+            }
+            const exe = join(process.env.CLAWTRATE_PACKAGED_APP!, "Clawtrate.exe");
+            const others = claims(userData);
+            rows = [
+              // The app's own row by its PID; once Node has seen the app end, another process's.
+              { pid: app.pid!, ppid: process.pid, command: `"${exe}" ${args.join(" ")}` },
+              // The runner itself, as if given the same profile.
+              { pid: process.pid, ppid: 4, command: `node.exe --user-data-dir="${userData}"` },
+              ...others,
+            ];
+            process.exitCode = before;
+            exit();
+            expect(forceEnd, "nothing is ended by PID").not.toHaveBeenCalled();
+            expect(askToClose).not.toHaveBeenCalled();
+            expect(
+              kill,
+              endedFirst ? "the test's own kill alone" : "by its handle",
+            ).toHaveBeenCalledOnce();
+            expect(await exitedWithin(app, 10_000)).toBe(true);
+            expect(exitOf(app)).toEqual({ code: null, signal: "SIGTERM" });
+            const listed = [...(endedFirst ? [app.pid!] : []), ...others.map(({ pid }) => pid)];
+            expect(printed.mock.calls).toEqual([[leftover(listed)]]);
+            const said = printed.mock.calls.flat().join("\n");
+            for (const text of [userData, "--user-data-dir", "Other.exe", "findstr"])
+              expect(said, "no command line in the report").not.toContain(text);
+            expect(process.exitCode, "an exit code already set is kept").toBe(after);
+            expect(existsSync(place), "the run's folder").toBe(false);
+          },
+        );
+      } finally {
+        process.exitCode = exitCode;
+      }
+    },
+  );
+
+  it("when the app quits as asked but processes naming its data folder stay listed, waits 50 times 200 ms for its helpers, then looks once more, ends none of them, fails the run naming what that last look lists by PID alone, once, and keeps how the app quit", async () => {
+    const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+    const exitCode = process.exitCode;
+    let clock: ReturnType<typeof helperClock> | undefined;
+    let rows: WindowsProcess[] = [];
+    let looks = 0;
+    try {
+      await windowsRun(
+        {
+          // Each look takes no time on the teardown's clock and lists the first
+          // helper again under a new PID, so the report shows which look it came from.
+          listing: () => {
+            clock!.look(0);
+            looks += 1;
+            return [...rows, { ...rows[0]!, pid: 0xffff0000 + looks }];
+          },
+        },
+        async ({ setup, sidecar, exit }) => {
+          const teardown = await setup();
+          const place = process.env.CLAWTRATE_PACKAGED_PLACE!;
+          rows = claims(vi.mocked(debuggingPort).mock.lastCall![0]);
+          clock = helperClock();
+          const verdict = await teardown().then(
+            () => undefined,
+            (error: unknown) => error,
+          );
+          clock.restore();
+          // Each look given what is left of the 10 seconds, then finish's own look.
+          expect(clock.steps).toEqual([
+            ...Array.from({ length: 50 }, (_, i) => [
+              `look ${10_000 - 200 * i}`,
+              "wait 200",
+            ]).flat(),
+            "look default",
+          ]);
+          expect(clock.passed()).toBe(10_000);
+          expect(String(verdict)).toBe(
+            `Error: ${leftover([...rows.map(({ pid }) => pid), 0xffff0000 + looks])}`,
+          );
+          expect(forceEnd).not.toHaveBeenCalled();
+          expect(JSON.parse(readFileSync(sidecar, "utf8"))).toEqual({
+            beforeClose: "not reported",
+            afterClose: { code: 0, signal: null },
+            lastReported: { code: 0, signal: null },
+          });
+          expect(existsSync(place), "the run's folder").toBe(false);
+          expect(console.log, "no claim the run cleaned up").not.toHaveBeenCalledWith(
+            expect.stringContaining("Closed the packaged app"),
+          );
+          // The runner's exit after the teardown adds nothing.
+          exit();
+          expect(printed).not.toHaveBeenCalled();
+          expect(process.exitCode).toBe(exitCode);
+        },
+      );
+    } finally {
+      clock?.restore();
+      process.exitCode = exitCode;
+    }
+  });
+
+  it.each([
+    // How long each look takes on the teardown's clock; the ones after finish's own take none.
+    ["a first look that lists nothing ends it", [0], false, ["look 10000", "look default"], 0, []],
+    [
+      "slow looks that list helpers end it at 10 seconds, the last pause cut to the time left",
+      [4_900, 4_850],
+      true,
+      ["look 10000", "wait 200", "look 4900", "wait 50", "look default"],
+      10_000,
+      [],
+    ],
+    [
+      "slow looks that list helpers end it at 10 seconds, the last look cut short by the time left",
+      [4_900, 6_000],
+      true,
+      ["look 10000", "wait 200", "look 4900", "look default"],
+      10_000,
+      [
+        "the wait for the app's helpers to quit stopped early: the process list could not be read (ETIMEDOUT)",
+      ],
+    ],
+  ])(
+    "when %s: no look takes more than is left of 10 seconds or 5, none starts and no pause does once they are spent, and finish still looks once more",
+    async (_case, takes, listed, steps, passed, before) => {
+      let clock: ReturnType<typeof helperClock> | undefined;
+      let rows: WindowsProcess[] = [];
+      let looks = 0;
+      try {
+        await windowsRun(
+          {
+            // As the real query: one given less time than it takes is ended at its limit, and throws.
+            listing: () => {
+              const given = vi.mocked(windowsProcesses).mock.lastCall![0] ?? 5_000;
+              const took = takes[looks] ?? 0;
+              looks += 1;
+              const limit = Math.min(given, 5_000);
+              clock!.look(Math.min(took, limit));
+              if (took > limit)
+                throw Object.assign(new Error("spawnSync powershell.exe ETIMEDOUT"), {
+                  code: "ETIMEDOUT",
+                });
+              return listed ? rows : [];
+            },
+          },
+          async ({ setup, sidecar }) => {
+            const teardown = await setup();
+            const place = process.env.CLAWTRATE_PACKAGED_PLACE!;
+            rows = claims(vi.mocked(debuggingPort).mock.lastCall![0]);
+            clock = helperClock();
+            const verdict = await teardown().then(
+              () => undefined,
+              (error: unknown) => error,
+            );
+            clock.restore();
+            expect(clock.steps).toEqual(steps);
+            expect(clock.passed()).toBe(passed);
+            expect(verdict && String(verdict)).toBe(
+              listed
+                ? `Error: ${[...before, leftover(rows.map(({ pid }) => pid))].join("\n")}`
+                : undefined,
+            );
+            expect(forceEnd).not.toHaveBeenCalled();
+            expect(existsSync(place), "the run's folder").toBe(false);
+            expect(JSON.parse(readFileSync(sidecar, "utf8")).afterClose).toEqual({
+              code: 0,
+              signal: null,
+            });
+          },
+        );
+      } finally {
+        clock?.restore();
+      }
+    },
+  );
+
+  it("when the process list fails at the wait's first look after a refused close, keeps the refusal first, says the wait stopped by fixed words and an allowed code alone, ends the app by its handle, looks once more and has removed the run's folder when the teardown rejects, though the app never exits", async () => {
+    const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { path, error } = fakeError("ETIMEDOUT");
+    let looks = 0;
+    await windowsRun(
+      {
+        refusal: "ERROR: stand-in refusal",
+        quits: "never",
+        lateExit: true,
+        // Failing once, at the wait's first look; the last look lists the app Node still holds.
+        listing: (running) => {
+          looks += 1;
+          if (looks === 1) throw error;
+          return running ? [running] : [];
+        },
+      },
+      async ({ setup, sidecar, launched }) => {
+        const teardown = await setup();
+        const { app } = launched()!;
+        const place = process.env.CLAWTRATE_PACKAGED_PLACE!;
+        const verdict = String(await teardown().catch((caught: unknown) => caught));
+        expect(verdict).toBe(
+          [
+            "Error: asking the app to close failed: ERROR: stand-in refusal",
+            "the wait for the app's helpers to quit stopped early: the process list could not be read (ETIMEDOUT)",
+          ].join("\n"),
+        );
+        expect(verdict).not.toContain(path);
+        expect(looks, "the failed look, then the last").toBe(2);
+        expect(app.kill, "by its handle, once").toHaveBeenCalledOnce();
+        expect(exitOf(app), "the app still runs").toBe("not reported");
+        expect(existsSync(place), "removed before the runner's exit").toBe(false);
+        expect(forceEnd).not.toHaveBeenCalled();
+        expect(JSON.parse(readFileSync(sidecar, "utf8"))).toEqual({
+          beforeClose: "not reported",
+          afterClose: "not asked",
+          lastReported: "not reported",
+        });
+        expect(printed).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  it.each([
+    ["the teardown, after an otherwise clean quit", false],
+    ["the runner's exit, after the app's handle was refused, with an exit code already set", true],
+  ])(
+    "when the process list fails at the last look, in %s, says so by fixed words and an allowed code alone after the earlier failures, still removes the run's folder and claims nothing of what runs",
+    async (_case, atExit) => {
+      const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+      const exitCode = process.exitCode;
+      // A code that is a system name, and one that is none.
+      const { path, error } = fakeError(atExit ? "C:\\fake-code" : "ETIMEDOUT");
+      const unknown =
+        "whether any process still names the run's data folder is unknown: the process list could not be read";
+      let looks = 0;
+      try {
+        await windowsRun(
+          {
+            quits: atExit ? "never" : "when asked to close",
+            // Empty at the wait's look, then failing once, at the last look; at the exit there is no wait.
+            listing: () => {
+              looks += 1;
+              if (looks === (atExit ? 1 : 2)) throw error;
+              return [];
+            },
+          },
+          async ({ setup, launched, exit }) => {
+            const teardown = await setup();
+            const { app } = launched()!;
+            const place = process.env.CLAWTRATE_PACKAGED_PLACE!;
+            let said: string;
+            if (atExit) {
+              refuseKill(app, "EPERM");
+              process.exitCode = 3;
+              exit();
+              said = printed.mock.calls.flat().join("\n");
+              expect(said).toBe(
+                [`the app (pid ${app.pid}) could not be ended by its handle (EPERM)`, unknown].join(
+                  "\n",
+                ),
+              );
+              expect(process.exitCode, "the exit code already set").toBe(3);
+            } else {
+              said = String(await teardown().catch((caught: unknown) => caught));
+              expect(said).toBe(`Error: ${unknown} (ETIMEDOUT)`);
+              exit();
+              expect(printed, "nothing more at the runner's exit").not.toHaveBeenCalled();
+            }
+            expect(looks, "the last look is the one that failed").toBe(atExit ? 1 : 2);
+            expect(said).not.toContain(path);
+            expect(rmSync).toHaveBeenCalledWith(place, expect.anything());
+            expect(existsSync(place), "the run's folder").toBe(false);
+            expect(console.log).not.toHaveBeenCalledWith(
+              expect.stringContaining("Closed the packaged app"),
+            );
+            expect(forceEnd).not.toHaveBeenCalled();
+          },
+        );
+      } finally {
+        process.exitCode = exitCode;
+      }
+    },
+  );
+
+  it("for an executable that cannot start, at the runner's exit, ends nothing by handle or PID though processes with its profile are listed, names them by PID alone, once, and the setup still rejects with Node's own error", async () => {
+    const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+    const exitCode = process.exitCode;
+    let rows: WindowsProcess[] = [];
+    try {
+      await windowsRun(
+        {
+          unstarted: true,
+          port: realDriver.debuggingPort,
+          listing: () => rows,
+          // The setup's own teardown waits 50 times 200 ms for the processes listed, in real time.
+          steps: 20_000,
+        },
+        async ({ setup, launched, exit }) => {
+          // Spawned, with its error not yet reported, once this returns.
+          const failed = setup();
+          const place = process.env.CLAWTRATE_PACKAGED_PLACE!;
+          const { app: child, args } = launched()!;
+          expect(child.pid).toBeUndefined();
+          rows = claims(args[0]!.slice("--user-data-dir=".length));
+          exit();
+          expect(existsSync(place), "removed at the runner's exit").toBe(false);
+          const error = await failed.then(
+            () => undefined,
+            (caught: unknown) => caught,
+          );
+          expect(error).toMatchObject({ code: "ENOENT", path: child.spawnfile });
+          expect(child.kill).not.toHaveBeenCalled();
+          expect(forceEnd).not.toHaveBeenCalled();
+          expect(printed.mock.calls).toEqual([
+            [leftover(rows.map(({ pid }) => pid))],
+            [`Error: the app exited before it was asked to close, with ${child.exitCode}`],
+          ]);
+          expect(process.exitCode).toBe(1);
+        },
+      );
+    } finally {
+      process.exitCode = exitCode;
+    }
+  }, 40_000);
+
+  it.each([
+    ["its setup fails", false],
+    ["the runner exits first", true],
+  ])(
+    "for an executable that cannot start, when %s, rejects the setup with Node's own error, waits for no debugging port, ends nothing by handle or PID and removes the run's folder",
+    async (_case, exitsFirst) => {
+      const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+      const app = await windowsRun(
+        // The real wait, which would read only this run's own profile.
+        { unstarted: true, port: realDriver.debuggingPort },
+        async ({ setup, root, sidecar, launched, exit }) => {
+          // Spawned, with its error not yet reported, once this returns.
+          const failed = setup();
+          const place = process.env.CLAWTRATE_PACKAGED_PLACE!;
+          const child = launched()!.app;
+          expect([child.pid, exitOf(child)]).toEqual([undefined, "not reported"]);
+          if (exitsFirst) {
+            exit();
+            expect(existsSync(place), "removed at the runner's exit").toBe(false);
+          }
+          const error = await failed.then(
+            () => undefined,
+            (caught: unknown) => caught,
+          );
+          expect(error).toMatchObject({
+            code: "ENOENT",
+            errno: child.exitCode,
+            path: child.spawnfile,
+          });
+          expect(child.listenerCount("spawn") + child.listenerCount("error")).toBe(0);
+          expect(existsSync(place), place).toBe(false);
+          expect(debuggingPort).not.toHaveBeenCalled();
+          expect(child.kill).not.toHaveBeenCalled();
+          expect(askToClose).not.toHaveBeenCalled();
+          expect(forceEnd).not.toHaveBeenCalled();
+          const ended = { code: child.exitCode, signal: null };
+          expect(printed.mock.calls).toEqual([
+            [`Error: the app exited before it was asked to close, with ${child.exitCode}`],
+          ]);
+          const kept = readFileSync(sidecar, "utf8");
+          expect(JSON.parse(kept)).toEqual({
+            beforeClose: ended,
+            afterClose: "not asked",
+            lastReported: ended,
+          });
+          for (const name of [basename(root), basename(child.spawnfile)])
+            expect(kept, "no path in the uploaded record").not.toContain(name);
+        },
+      );
+      expect(app, "no process started").toBeUndefined();
+    },
+  );
+
+  /**
+   * Makes the kill of this test's own app throw, as Node's does when Windows
+   * refuses to end a process, with a made-up path in its text. Returns that path.
+   */
+  const refuseKill = (app: ChildProcess, code: string) => {
+    const { path, error } = fakeError(code);
+    vi.spyOn(app, "kill").mockImplementation(() => {
+      throw error;
+    });
+    return path;
+  };
+
+  it.each([
+    ["its setup fails", true, false],
+    ["its teardown runs, with the busy folder reading as absent", false, true],
+  ])(
+    "when %s and ending the app by its handle throws, keeps the earlier verdict, tries to remove the run's folder and counts that it threw, and names each failure once by its code alone, never ending the app by PID",
+    async (_case, setupFails, hidden) => {
+      const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+      const synthetic: string[] = [];
+      // The run's folder stays busy, as one a running app holds would.
+      vi.mocked(rmSync).mockImplementation((path, options) => {
+        if (path !== process.env.CLAWTRATE_PACKAGED_PLACE) return realFs.rmSync(path, options);
+        const busy = fakeError("EBUSY");
+        synthetic.push(busy.path);
+        throw busy.error;
+      });
+      // As a folder Windows denies a look at, which reads as absent.
+      if (hidden)
+        vi.mocked(existsSync).mockImplementation(
+          (path) => path !== process.env.CLAWTRATE_PACKAGED_PLACE && realFs.existsSync(path),
+        );
+      await windowsRun(
+        {
+          refusal: "ERROR: stand-in refusal",
+          quits: "never",
+          listing: () => [],
+          port: async (_userData, app) => {
+            synthetic.push(refuseKill(app, "EPERM"));
+            if (setupFails) throw new Error("stand-in: no debugging port");
+            return 1;
+          },
+        },
+        async ({ setup, sidecar, launched }) => {
+          let verdict: string;
+          if (setupFails) {
+            await expect(setup()).rejects.toThrow("stand-in: no debugging port");
+            expect(printed).toHaveBeenCalledOnce();
+            verdict = String(printed.mock.calls[0]![0]);
+          } else {
+            const teardown = await setup();
+            verdict = String(await teardown().catch((error: unknown) => error));
+            expect(printed).not.toHaveBeenCalled();
+          }
+          const { app } = launched()!;
+          const place = process.env.CLAWTRATE_PACKAGED_PLACE!;
+          expect(verdict).toBe(
+            [
+              "Error: asking the app to close failed: ERROR: stand-in refusal",
+              `the app (pid ${app.pid}) could not be ended by its handle (EPERM)`,
+              "the run's folder could not be removed (EBUSY)",
+            ].join("\n"),
+          );
+          expect(synthetic).toHaveLength(2);
+          for (const path of [...synthetic, place]) expect(verdict).not.toContain(path);
+          expect(app.kill).toHaveBeenCalledOnce();
+          expect(rmSync).toHaveBeenCalledWith(place, expect.anything());
+          expect(forceEnd).not.toHaveBeenCalled();
+          expect(JSON.parse(readFileSync(sidecar, "utf8"))).toEqual({
+            beforeClose: "not reported",
+            afterClose: "not asked",
+            lastReported: "not reported",
+          });
+        },
+      );
+    },
+  );
+
+  it("at the runner's exit, when ending the app by its handle throws, prints the refusal without its text, still removes the run's folder and fails the run, never ending the app by PID", async () => {
+    const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+    const exitCode = process.exitCode;
+    try {
+      await windowsRun({ quits: "never" }, async ({ setup, launched, exit }) => {
+        await setup();
+        const { app } = launched()!;
+        // A code that is no system name: none is printed.
+        const synthetic = refuseKill(app, "C:\\fake-code");
+        const place = process.env.CLAWTRATE_PACKAGED_PLACE!;
+        expect(() => exit()).not.toThrow();
+        expect(printed.mock.calls).toEqual([
+          [`the app (pid ${app.pid}) could not be ended by its handle`],
+        ]);
+        expect(printed.mock.calls.flat().join("\n")).not.toContain(synthetic);
+        expect(app.kill).toHaveBeenCalledOnce();
+        expect(existsSync(place)).toBe(false);
+        expect(forceEnd, "the process list names the app's PID").not.toHaveBeenCalled();
+        expect(process.exitCode).toBe(1);
+      });
+    } finally {
+      process.exitCode = exitCode;
+    }
+  });
+
+  it.each([
+    ["Windows refuses by an error event", true],
+    ["the kill only returns false", false],
+  ])(
+    "at the runner's exit before the app's start is reported, when %s, sees what the kill raises though the wait for the start listens too, and keeps an exit code already set",
+    async (_case, refused) => {
+      const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+      const exitCode = process.exitCode;
+      try {
+        await windowsRun({}, async ({ setup, launched, exit }) => {
+          // Spawned with a PID, its start not yet reported, once this returns.
+          const started = setup().then(
+            () => "started",
+            (error: unknown) => error,
+          );
+          const { app } = launched()!;
+          const { path, error } = fakeError("EPERM");
+          // Node's kill on a refusal other than "no such process": an error event, then false.
+          vi.spyOn(app, "kill").mockImplementation(() => {
+            if (refused) app.emit("error", error);
+            return false;
+          });
+          const waiting = setupListeners(app, "error");
+          expect(waiting, "the wait for the start").toHaveLength(1);
+          process.exitCode = 3;
+          exit();
+          expect(app.kill).toHaveBeenCalledOnce();
+          expect(setupListeners(app, "error"), "no listener of the cleanup's").toEqual(
+            refused ? [] : waiting,
+          );
+          expect(process.exitCode).toBe(3);
+          expect(printed.mock.calls).toEqual(
+            refused ? [[`the app (pid ${app.pid}) could not be ended by its handle (EPERM)`]] : [],
+          );
+          expect(printed.mock.calls.flat().join("\n")).not.toContain(path);
+          expect(await started, "the wait for the start, as before").toBe(
+            refused ? error : "started",
+          );
+        });
+      } finally {
+        process.exitCode = exitCode;
+      }
+    },
+  );
 
   it("asks for no exit, and so waits for none, when there is no report to write it beside", async () => {
     await windowsRun(
