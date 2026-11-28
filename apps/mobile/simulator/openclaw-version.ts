@@ -115,6 +115,15 @@ async function run(args: string[], signal: AbortSignal): Promise<string> {
   return result.stdout;
 }
 
+/** The version `openclaw --version` printed, whole, prerelease and all, or null. */
+export function printedVersion(stdout: string): string | null {
+  return (
+    /(?<![0-9A-Za-z.])v?(\d{4}\.\d{1,2}\.\d{1,3}(?:-[0-9A-Za-z.]{1,40})?)(?![0-9A-Za-z])/.exec(
+      stdout,
+    )?.[1] ?? null
+  );
+}
+
 /** The reads against the checks' own instance, read-only. */
 export function instanceReads(): VersionReads {
   return {
@@ -123,7 +132,6 @@ export function instanceReads(): VersionReads {
         () => operator("Clawtrate version check", ["operator.read"]),
         (deviceId) => run(["devices", "remove", deviceId], signal),
       ),
-    cli: async (signal) =>
-      /\b(\d{4}\.\d{1,2}\.\d{1,3})\b/.exec(await run(["--version"], signal))?.[1] ?? null,
+    cli: async (signal) => printedVersion(await run(["--version"], signal)),
   };
 }

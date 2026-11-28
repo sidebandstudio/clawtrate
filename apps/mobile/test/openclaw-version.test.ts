@@ -4,7 +4,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import { OperatorSession } from "../../../tools/dev-gateway/src/operator.ts";
-import { helloVersion, ranOn, type HelloClient } from "../simulator/openclaw-version.ts";
+import {
+  helloVersion,
+  printedVersion,
+  ranOn,
+  type HelloClient,
+} from "../simulator/openclaw-version.ts";
 
 type Req = { type: "req"; id: string; method: string };
 
@@ -169,5 +174,17 @@ describe("the line saying which OpenClaw a job ran on", () => {
     expect(await helloVersion(() => Promise.resolve(client), unpair)).toBeNull();
     expect(close).toHaveBeenCalledOnce();
     expect(unpair.mock.calls).toEqual([["device-1"]]);
+  });
+});
+
+describe("the version openclaw --version printed", () => {
+  it.each([
+    ["OpenClaw 2026.11.10 (4c0a8f1)\n", "2026.11.10"],
+    ["2026.12.1-beta.2\n", "2026.12.1-beta.2"],
+    ["openclaw v2026.12.1-beta.2 (build 7)", "2026.12.1-beta.2"],
+    ["openclaw: command not found", null],
+    ["", null],
+  ])("is read whole from %j", (stdout, version) => {
+    expect(printedVersion(stdout)).toBe(version);
   });
 });
