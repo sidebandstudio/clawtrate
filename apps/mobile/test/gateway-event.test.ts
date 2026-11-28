@@ -337,7 +337,7 @@ function pressEvent(event: () => NativeElement): NativeElement {
 }
 
 describe("iPhone gateway events (#699)", () => {
-  it("F-613: Chat opens event text after redacting a held token", () => {
+  it("F-568: Chat opens event text after redacting a held token", () => {
     const token = "example-event-credential";
     const secrets = createSecrets();
     secrets.learn("connection", JSON.stringify({ token }));
@@ -352,13 +352,13 @@ describe("iPhone gateway events (#699)", () => {
     ["empty", eventRow("")],
     ["whitespace-only", eventRow("  \n\t")],
     ["differently shaped", { ...eventRow(EXEC), idempotencyKey: "client:user" }],
-  ])("F-613: a %s event stays a single system line", (_case, raw) => {
+  ])("F-568: a %s event stays a single system line", (_case, raw) => {
     const line = eventInChat(raw).event();
     expect(line.type).toBe(Txt);
     expect(line.props.children).toBe(LINE);
   });
 
-  it("F-613: the event and attribution can wrap across lines", () => {
+  it("F-568: the event and attribution can wrap across lines", () => {
     const { event } = eventInChat(eventRow(EXEC));
     const [, , details] = childrenOf(pressEvent(event));
     for (const line of childrenOf(details!)) {
@@ -368,14 +368,14 @@ describe("iPhone gateway events (#699)", () => {
     }
   });
 
-  it("F-613: the disclosure keeps native font scaling on", () => {
+  it("F-568: the disclosure keeps native font scaling on", () => {
     const { event } = eventInChat(eventRow(EXEC));
     const [line, toggle, details] = childrenOf(pressEvent(event));
     for (const text of [line!, childrenOf(toggle!)[0]!, ...childrenOf(details!)])
       expect(renderChild(text).props.allowFontScaling ?? true).toBe(true);
   });
 
-  it("F-613: the system line is read without the event body", () => {
+  it("F-568: the system line is read without the event body", () => {
     const { event } = eventInChat(eventRow(EXEC));
     const [closedLine] = childrenOf(event());
     const [openedLine] = childrenOf(pressEvent(event));
@@ -385,7 +385,7 @@ describe("iPhone gateway events (#699)", () => {
     }
   });
 
-  it("F-613: opening a long event keeps its button and attribution in view", () => {
+  it("F-568: opening a long event keeps its button and attribution in view", () => {
     // The reader is at the end, and the text pushes the end 780 points down.
     const { scroll, sendScroll, scrollTo, scrollToEnd } = openInChat(eventRow(EXEC.repeat(20)), {
       height: 1_500,
@@ -401,7 +401,7 @@ describe("iPhone gateway events (#699)", () => {
     expect(scrollToEnd).toHaveBeenCalledWith({ animated: false });
   });
 
-  it("F-613: a short event opened at the end keeps the next message in view", () => {
+  it("F-568: a short event opened at the end keeps the next message in view", () => {
     // The event is the last row, and its text adds 80 points.
     const { resize, scrollTo, scrollToEnd, jumpShown } = openInChat(eventRow(EXEC), {
       height: 1_500,
@@ -421,7 +421,7 @@ describe("iPhone gateway events (#699)", () => {
     ["a short event", EXEC, { height: 1_600, offset: 1_100, added: 80 }, false],
     // The button is held under the header, and closing leaves the reader 48 points from the end.
     ["a long event", EXEC.repeat(20), { height: 1_850, offset: 1_290, added: 780 }, true],
-  ])("F-613: %s closed again at the end follows the next message", (_case, text, at, held) => {
+  ])("F-568: %s closed again at the end follows the next message", (_case, text, at, held) => {
     const { resize, close, scrollToEnd, jumpShown } = openInChat(eventRow(text), at);
     expect(jumpShown()).toBe(held);
 
