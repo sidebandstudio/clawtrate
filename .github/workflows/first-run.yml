@@ -1,0 +1,80 @@
+name: Packaged first-run settings retry
+
+on:
+  pull_request:
+    paths:
+      - "apps/desktop/packaging/**"
+      - "apps/desktop/src/setup/**"
+      - "apps/desktop/src/main/**"
+      - "packages/ui/src/setup/**"
+      - "packages/ui/src/**/FirstBot*"
+      - "packages/ui/src/Shell.tsx"
+      - "packages/ui/src/bots/NewBot.tsx"
+      - "e2e-packaged/first-run/**"
+      - "test/first-run.test.ts"
+      - ".github/workflows/first-run.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: first-run-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  first-run:
+    runs-on: macos-15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        walk: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the pull request app
+        run: |
+          pnpm package:mac
+          app="$PWD/apps/desktop/dist/mac-arm64/Clawtrate.app"
+          helper_source=$(node e2e-packaged/first-run/add-local-gateway-helper.ts "$app")
+          echo "APP=$app" >> "$GITHUB_ENV"
+          echo "FIRST_RUN_HELPER_SOURCE=$helper_source" >> "$GITHUB_ENV"
+      - name: Make a disposable keychain the default
+        run: |
+          path="$RUNNER_TEMP/first-run.keychain-db"
+          password="$(openssl rand -hex 24)"
+          security create-keychain -p "$password" "$path"
+          security set-keychain-settings -lut 3600 "$path"
+          security unlock-keychain -p "$password" "$path"
+          # The runner keychain paths are unquoted, one per line.
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$path" $(security list-keychains -d user | tr -d '"')
+          security default-keychain -d user -s "$path"
+      - name: Move Apple developer tools aside
+        run: bash e2e-packaged/first-run/without-developer-tools.sh
+      - name: Drive the packaged app
+        env:
+          FIRST_RUN_INSTALL_ONLY: "1"
+        run: node e2e-packaged/first-run/check.ts "$APP" "$RUNNER_TEMP/first-run"
+      - name: Upload the result and screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: packaged-first-run-${{ matrix.walk }}
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/first-run/result.json
+            ${{ runner.temp }}/first-run/*.png
+            ${{ runner.temp }}/first-run/settings-read.log
+          retention-days: 7
+      - name: Restore Apple developer tools
+        if: always()
+        run: bash e2e-packaged/first-run/without-developer-tools.sh restore
