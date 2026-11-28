@@ -2345,13 +2345,14 @@ describe("the iOS app", () => {
         tap(save),
         waitFor("Save to Files", 60_000),
         // The header's name and size are iOS's own caption, filled in after the sheet is up:
-        // waited for, as the size below is, never assumed at once.
-        waitFor("reviews-draft", 20_000),
+        // waited for, as the size below is, never assumed at once. As long as the sheet: on a
+        // loaded runner the sheet took most of its minute and the name came after 20 s (#963).
+        waitFor("reviews-draft", 60_000),
         // While the sheet is open the row says nothing: no failure, no outcome yet.
         notSee({ id: "bot-file-note" }),
         // iOS reads the size from the file once it has the sheet up: given a moment, never
         // assumed at once.
-        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), 20_000),
+        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), 60_000),
         notSee({ id: "bot-file-note" }),
       ]);
       await shoot("bot-files-share-sheet");
@@ -2395,7 +2396,7 @@ describe("the iOS app", () => {
       await steps("file-sheet-again", [
         tap(save),
         waitFor("Save to Files", 60_000),
-        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), 20_000),
+        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), 60_000),
         notSee({ id: "bot-file-note" }),
       ]);
       const [again, ...more] = sharedFolders();
