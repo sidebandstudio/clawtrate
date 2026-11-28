@@ -200,6 +200,9 @@ describe("the Simulator check stopped early", () => {
       );
       expect(printed).toHaveBeenCalledWith(`pnpm dev-gateway start: ${spawnFailed.message}`);
       expect(calls()).toEqual([
+        ["xcrun", ["simctl", "boot", io.device]],
+        ["xcrun", ["simctl", "bootstatus", io.device, "-b"]],
+        ["xcrun", ["simctl", "ui", io.device, "appearance", "light"]],
         gatewayCommand("start"),
         ["xcrun", ["simctl", "shutdown", io.device]],
         ["xcrun", ["simctl", "delete", io.device]],
