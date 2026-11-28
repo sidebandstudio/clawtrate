@@ -134,7 +134,11 @@ describe("the Simulator check stopped early", () => {
       setImmediate(() => child.emit("exit", 0));
       return child;
     });
+    const logged = vi.spyOn(console, "log");
     expect(await main()).toBe(130);
+    // The install is timed apart from the appearance command.
+    expect(logged).toHaveBeenCalledWith(`simctl install ${io.device} took 0 s`);
+    logged.mockRestore();
     expect(io.spawn).not.toHaveBeenCalled();
     expect(calls()).toEqual([
       ["xcrun", ["simctl", "boot", io.device]],

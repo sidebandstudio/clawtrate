@@ -79,17 +79,38 @@ function attempt(run: SimctlRun, args: string[], limitMs: number): SimctlResult 
 }
 
 /**
- * The last lines a stopped run printed, such as the wait's last status: the device's name, its
- * boot status and the data migration plugin it was waiting on, which hold no paths or secrets.
+ * The lines the wait prints that are quoted when it is stopped: the device it watches, its boot
+ * status, the state it is waiting on and how long data migration has taken. A plugin's reason is
+ * cut to the plugin's bundle name. Any other line could hold a path or a secret, so it is dropped.
  */
-function lastPrinted(stdout: string): string {
+const STATUS_LINES = [
+  /^Monitoring boot status for [A-Za-z0-9 ]+ \([0-9A-F-]+\)\.$/,
+  /^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d{4}\] Status=\d+, isTerminal=(?:YES|NO), Elapsed=\d+:\d\d\.$/,
+  /^Waiting on [A-Za-z ]+$/,
+  /^Migration Elapsed:\d+:\d\d seconds$/,
+];
+
+/** One line the wait printed, as it may be quoted, or `undefined` when it may not be. */
+function statusLine(line: string): string | undefined {
+  const plugin = /^Reason:Running plugin ([A-Za-z0-9.-]+)(?: \(|$)/.exec(line);
+  if (plugin) return `Reason:Running plugin ${plugin[1]}`;
+  return STATUS_LINES.some((known) => known.test(line)) ? line : undefined;
+}
+
+/**
+ * What a stopped step's note says it printed. For the wait, its last four status lines, at most
+ * 300 characters; nothing it printed is quoted for any other step.
+ */
+function printed(args: string[], stdout: string): string {
+  if (args[0] !== "bootstatus") return "";
   const lines = stdout
     .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
+    .map((line) => statusLine(line.trim()))
+    .filter((line) => line !== undefined)
     .slice(-4)
     .join(" / ");
-  return lines.length > 300 ? `…${lines.slice(-299)}` : lines;
+  if (!lines) return " after printing no status lines";
+  return ` after printing "${lines.length > 300 ? `…${lines.slice(-299)}` : lines}"`;
 }
 
 /** Runs one step within its limit; `undefined` when its whole limit stopped it. */
@@ -183,10 +204,9 @@ export function bootDevice(
       log(`${simctl} took ${Math.round((now() - started) / 1000)} s`);
       return result;
     }
-    const printed = lastPrinted(result.stdout);
     seen.push(
       `${simctl} stopped after ${Math.round(limitMs / 1000)} s with no answer` +
-        (printed ? ` after printing "${printed}"` : ""),
+        printed(args, result.stdout),
     );
     if (limitMs < limit(args)) throw outOfTime();
     return undefined;

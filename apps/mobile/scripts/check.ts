@@ -244,7 +244,12 @@ export async function main(): Promise<number> {
         killSignal: "SIGKILL",
       }),
     );
+    // Timed apart from the appearance command, which `bootDevice` times, so CI shows each.
+    const installing = Date.now();
     simctl(env, "install", record.device, APP_PATH);
+    console.log(
+      `simctl install ${record.device} took ${Math.round((Date.now() - installing) / 1000)} s`,
+    );
     if (stopping) return 130;
 
     console.log(

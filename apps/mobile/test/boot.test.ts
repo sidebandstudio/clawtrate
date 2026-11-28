@@ -26,8 +26,24 @@ const WAITING =
   "\t\tMigration Elapsed:03:40 seconds\n\n";
 const WAITING_LAST =
   "[2026-11-28 15:30:25 +0000] Status=2, isTerminal=NO, Elapsed=03:58. / Waiting on Data Migration / " +
-  "Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic) / " +
-  "Migration Elapsed:03:40 seconds";
+  "Reason:Running plugin com.apple.-0LaunchServicesMigrator / Migration Elapsed:03:40 seconds";
+// A home path and secrets that a wait could print among its status lines. The home folder is put
+// together here, so that no tracked file names one.
+const HOME_DIR = ["", "Users", "someone"].join("/");
+const HOME = `${HOME_DIR}/Library/Keychains/login.keychain-db`;
+const TOKEN = "ghp_0123456789abcdefghijABCDEFGHIJ0123";
+const KEY = "sk-test-0123456789abcdefghij0123456789abcdefgh";
+const LEAKY =
+  `Monitoring boot status for Clawtrate checks ${"11".repeat(24)} (${UDID}).\n` +
+  "[2026-11-28 15:30:25 +0000] Status=2, isTerminal=NO, Elapsed=03:58.\n" +
+  "\tWaiting on Data Migration\n" +
+  `\t\tReason:Copying ${HOME}\n` +
+  `\t\tReason:Running plugin com.apple.Example (token ${TOKEN})\n` +
+  `\tUsing credential ${KEY}\n` +
+  "\t\tMigration Elapsed:03:40 seconds\n";
+const LEAKY_LAST =
+  "[2026-11-28 15:30:25 +0000] Status=2, isTerminal=NO, Elapsed=03:58. / Waiting on Data Migration / " +
+  "Reason:Running plugin com.apple.Example / Migration Elapsed:03:40 seconds";
 // What spawnSync reports when the time limit stopped a run; simctl may still have exited 0.
 const TIMED_OUT = Object.assign(new Error("spawnSync xcrun ETIMEDOUT"), { code: "ETIMEDOUT" });
 /** `result` as a run its time limit stopped. */
@@ -49,10 +65,17 @@ const UI: Run = [["ui", UDID, "appearance", "light"], 6 * 60_000];
 const LIGHT = `simctl ${UI[0].join(" ")}`;
 const NO_ANSWER = `CoreSimulator did not answer for the Simulator device ${UDID}`;
 const OUT_OF_TIME = `The 30-minute budget for booting the Simulator device ${UDID} ran out`;
-/** How a step stopped at its limit, or at `seconds`, is noted, with what it printed last. */
+/**
+ * How a step stopped at its limit, or at `seconds`, is noted: for the wait, with the status lines
+ * it printed last.
+ */
 const stop = ([args, limitMs]: Run, seconds = limitMs / 1000, printed = "") =>
   `simctl ${args.join(" ")} stopped after ${seconds} s with no answer` +
-  (printed ? ` after printing "${printed}"` : "");
+  (args[0] !== "bootstatus"
+    ? ""
+    : printed
+      ? ` after printing "${printed}"`
+      : " after printing no status lines");
 
 /**
  * `bootDevice` against a stand-in that gives these results in turn, with each run and its time
@@ -209,12 +232,46 @@ describe("bootDevice when the wait is stopped at its limit", () => {
   });
 
   it("keeps only the end of what the wait printed last", () => {
-    const lines = ["1", "2", "3", "4", "5"].map((digit) => digit.repeat(100));
+    const lines = ["A", "B", "C", "D", "E"].map((letter) => `Waiting on ${letter.repeat(100)}`);
     const simctl = simulator(ok(), stopped(ok(lines.join("\n"))), ok(), ok(), stopped(ok()));
     const last = lines.slice(-4).join(" / ");
     expect(simctl.boot).toThrow(
       new Error(`${NO_ANSWER}: ${stop(WAIT, 240, `…${last.slice(-299)}`)}, then ${stop(WAIT)}.`),
     );
+  });
+
+  it("quotes only the wait's known status lines, never a path or a secret it printed", () => {
+    const simctl = simulator(ok(), stopped(ok(LEAKY)), ok(), ok(), stopped(ok(LEAKY)));
+    let failed = "";
+    try {
+      simctl.boot();
+    } catch (error) {
+      failed = (error as Error).message;
+    }
+    expect(failed).toBe(
+      `${NO_ANSWER}: ${stop(WAIT, 240, LEAKY_LAST)}, then ${stop(WAIT, 240, LEAKY_LAST)}.`,
+    );
+    expect(simctl.logged).toContain(
+      `The device ${UDID} did not finish booting (${stop(WAIT, 240, LEAKY_LAST)}); ` +
+        "shutting it down and booting it once more…",
+    );
+    const said = [...simctl.logged, failed].join("\n");
+    for (const secret of [HOME, HOME_DIR, TOKEN, KEY]) expect(said).not.toContain(secret);
+  });
+
+  it("says the wait printed no status lines when none of its lines is known", () => {
+    const simctl = simulator(ok(), stopped(ok(`${HOME}\n${TOKEN}\n`)), ok(), ok(), stopped(ok()));
+    expect(simctl.boot).toThrow(new Error(`${NO_ANSWER}: ${stop(WAIT)}, then ${stop(WAIT)}.`));
+  });
+
+  it("quotes nothing a stopped boot, shutdown or appearance command printed", () => {
+    const simctl = simulator(
+      ok(),
+      ok(ALREADY),
+      stopped(ok(`${HOME} ${TOKEN}`)),
+      stopped(ok(`${HOME} ${TOKEN}`)),
+    );
+    expect(simctl.boot).toThrow(new Error(`${NO_ANSWER}: ${stop(UI)}, then ${stop(UI)}.`));
   });
 
   it("fails at once when the one boot more was spent on a device found shut down", () => {
