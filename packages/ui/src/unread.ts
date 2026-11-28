@@ -1,4 +1,10 @@
-import type { Task } from "@clawtrate/core";
+import {
+  seenThroughSkillNote,
+  seenThroughUpdateNotice,
+  updateNoticeScope,
+  type ClawtrateState,
+  type Task,
+} from "@clawtrate/core";
 
 /**
  * When this viewer last read each task, as the task's activity time at that
@@ -30,4 +36,37 @@ export function unreadCount(
     for (const task of tasks) if (task.key !== onScreenKey && isUnread(task, seen)) count += 1;
   }
   return count;
+}
+
+/** No local reads: unread is the gateway's alone. */
+const NOTHING_SEEN: SeenMap = Object.freeze({}) as SeenMap;
+
+/**
+ * What this viewer read, for unread. On a connection that writes, nothing: the gateway's word
+ * alone. On a read-only one, its own memory, past the gateway's update line where that is all that
+ * came since (F-590): the notice alone doesn't make a task unread.
+ */
+export function unreadSeenOf(
+  seen: SeenMap,
+  gatewayOwnsUnread: boolean,
+  state: Pick<
+    ClawtrateState,
+    "bots" | "tasksByBot" | "transcripts" | "connection" | "openclawUpdating"
+  >,
+): SeenMap {
+  if (gatewayOwnsUnread) return NOTHING_SEEN;
+  const scope = updateNoticeScope(state);
+  const updates = Boolean(scope.updated?.length) && scope.mainKey !== null;
+  let next: SeenMap | null = null;
+  for (const each of Object.values(state.tasksByBot).flat()) {
+    // A skill note by itself doesn't mark a task unread (F-560), nor does an update line (F-590).
+    const transcript = state.transcripts[each.key];
+    const pastNotes = seenThroughSkillNote(each, seen[each.key], transcript, scope);
+    const through = updates
+      ? seenThroughUpdateNotice(each, pastNotes, transcript, scope)
+      : pastNotes;
+    if (through !== undefined && through !== seen[each.key])
+      (next ??= { ...seen })[each.key] = through;
+  }
+  return next ?? seen;
 }
