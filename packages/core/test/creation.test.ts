@@ -12,7 +12,7 @@ import {
   MAX_TRACKED_TASKS,
 } from "../src/client.ts";
 import { MAX_CREATIONS } from "../src/state-bounds.ts";
-import { INTERACTIVE_SCOPES } from "../src/scopes.ts";
+import { INTERACTIVE_SCOPES, READ_SCOPES } from "../src/scopes.ts";
 import { FAST, grantingGateway, openTask, URL_A } from "./client-harness.ts";
 import {
   deferred,
@@ -237,7 +237,7 @@ describe("a creation without an answer", () => {
 });
 
 describe("a creation recovered after its answer was lost (#749)", () => {
-  it("stamps its first message with the gateway it was asked of, when the reconnect can't name it", async () => {
+  it("F-282: stamps its first message with the gateway it was asked of, when the reconnect can't name it", async () => {
     const gateway = grantingGateway();
     const create = idempotentCreate(gateway);
     const { client } = await openTask({ gateway, client: { ...FASTER, creationCheckMs: 5_000 } });
@@ -328,6 +328,49 @@ describe("a creation the gateway refused", () => {
       expect(client.state.creations).toEqual([]);
     } finally {
       viewer.dispose();
+      client.stop();
+    }
+  });
+
+  it("F-282: is retried only on the gateway it was asked of, not on another answering at the same address", async () => {
+    const { client, gateway } = await openTask();
+    try {
+      gateway.handlers["sessions.create"] = () => {
+        throw new GatewayError({ code: "UNAVAILABLE", message: "capacity is full" });
+      };
+      await expect(client.createTask("otto", "do this")).rejects.toThrow("capacity is full");
+      const [creation] = client.state.creations;
+      gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "replacement" });
+      gateway.dropAll();
+      await until(() => client.state.connection.gatewayId === "replacement", 3_000);
+      await expect(client.retryCreation(creation!.id)).rejects.toThrow(
+        "written for another gateway",
+      );
+      expect(gateway.calls("sessions.create")).toHaveLength(1);
+      expect(client.state.creations).toMatchObject([{ id: creation!.id, status: "failed" }]);
+    } finally {
+      client.stop();
+    }
+  });
+});
+
+describe("a creation asked for while the connection is down (#749)", () => {
+  it("F-282: asks a read-only device's access of no other gateway answering at the same address", async () => {
+    const { client, gateway } = await openTask({ held: READ_SCOPES });
+    try {
+      gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "pending" });
+      gateway.handlers["device.scopes.waitUpgrade"] = () => new Promise(() => {});
+      gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "replacement" });
+      gateway.dropAll();
+      await until(() => client.state.connection.status === "reconnecting");
+      const creation = client.createTask("otto", "do this");
+      creation.catch(() => {});
+      const upgrades = () => gateway.calls("device.scopes.requestUpgrade");
+      await until(() => client.state.creations.length === 0 || upgrades().length > 0, 4_000);
+      expect(upgrades()).toEqual([]);
+      await expect(creation).rejects.toThrow("written for another gateway");
+      expect(gateway.calls("sessions.create")).toEqual([]);
+    } finally {
       client.stop();
     }
   });

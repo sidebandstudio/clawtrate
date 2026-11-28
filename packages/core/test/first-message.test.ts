@@ -254,7 +254,7 @@ describe.each(["2026.10.6", "2026.11.10"])(
       client.stop();
     });
 
-    it("the connection drops between the two and another gateway answers at the same address: the message isn't sent there, and stays Not sent", async () => {
+    it("F-282: the connection drops between the two and another gateway answers at the same address: the message isn't sent there, and stays Not sent", async () => {
       const gateway = gatewayOf(version);
       const created = gateway.handlers["sessions.create"]!;
       gateway.handlers["sessions.create"] = (params) => {
@@ -277,7 +277,7 @@ describe.each(["2026.10.6", "2026.11.10"])(
       ["another gateway", "gateway-x", false],
       ["the same gateway", "gateway-test", true],
     ])(
-      "the connection drops while write access is approved and %s answers: the task is asked of it only if it is the one it was written for",
+      "F-282: the connection drops while write access is approved and %s answers: the task is asked of it only if it is the one it was written for",
       async (_name, answering, created) => {
         const gateway = gatewayOf(version);
         const approved = deferred<void>();
@@ -313,7 +313,7 @@ describe.each(["2026.10.6", "2026.11.10"])(
       },
     );
 
-    it("a viewer closed while the gateway is named: no access is asked for its task", async () => {
+    it("F-282: a viewer closed while the gateway is named: no access is asked for its task", async () => {
       const gateway = gatewayOf(version);
       gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "up-1" });
       const { client } = await openTask({ gateway, held: READ_SCOPES });
