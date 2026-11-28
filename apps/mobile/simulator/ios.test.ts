@@ -1491,10 +1491,12 @@ describe("the iOS app", () => {
     // pass between two of Maestro's looks, so they aren't asserted on their own. Reconnect opened
     // one socket that got the gateway's hello, and no other since, so nothing dropped and
     // reconnected. On a slow hosted runner the app can give up on several connects the gateway
-    // hasn't answered and open another each time (#611, #1032), so any number of such abandoned
-    // connects before it are allowed: none of them dropped, and the 180 s wait above bounds how
-    // many. Two that each got hello are a drop and a reconnect, and fail. The list is logged either
-    // way.
+    // hasn't answered and open another each time (#611, #1032), so up to three such abandoned
+    // connects before it are allowed: none of them dropped. #678's run had two. The 180 s wait
+    // above is Maestro's wait for the connected dot and only limits how long they can go on; the
+    // list is read after the wait of up to 120 s below for the strip to go. Neither bounds how many,
+    // so the rule caps them, and a fourth fails as a retry storm. Two that each got hello are a
+    // drop and a reconnect, and fail. The list is logged either way.
     await steps("reconnect-settles", [
       waitGone({ id: "status-strip" }, 120_000),
       see({ id: "connection-dot-connected" }),
