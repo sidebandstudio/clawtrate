@@ -287,7 +287,7 @@ export type ModelAllowlist = { whole: string[]; wildcards: boolean; prefixWildca
 
 /** The longest model id Clawtrate sends. */
 export const MAX_MODEL_ID_CHARS = 512;
-/** The longest model reference Put back sends: the bridge's `putBackModel` takes no longer. */
+/** The longest model reference Put back offers, in JSON characters as the state bounds it. */
 export const MAX_PUT_BACK_MODEL_CHARS = 512;
 
 /**

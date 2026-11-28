@@ -2089,7 +2089,7 @@ describe("sign-ins, through the gateway's own methods", () => {
     }
   });
 
-  it("an unsure read that finishes after its connection closed is dropped, not shown as found", async () => {
+  it("an unsure read that finishes after its connection closed is dropped, and read again on the next one", async () => {
     const fake = new AccountsGateway();
     const { client, accounts } = await accountsClient({ gateway: fake });
     try {
@@ -2116,6 +2116,14 @@ describe("sign-ins, through the gateway's own methods", () => {
       await new Promise<void>((resolve) => setTimeout(resolve, 20));
       // What the closed connection's gateway listed is not published as this sign-in's result.
       expect(accounts().signIn?.result ?? null).toBeNull();
+      // The next connection reads it again, and the sign-in stays unsure.
+      await until(() => client.state.connection.status === "connected", 8000);
+      await until(() => accounts().signIn?.result != null);
+      expect(accounts().signIn).toMatchObject({
+        stage: "failed",
+        unsure: true,
+        result: { added: ["acme:made-up"] },
+      });
     } finally {
       client.stop();
     }

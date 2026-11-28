@@ -411,23 +411,31 @@ describe("a Claude plan's setup token (#932)", () => {
     }
   });
 
-  it("Put back isn't offered for a model longer than the bridge takes", async () => {
-    const { fake } = setupGateway();
-    const { client, accounts } = await accountsClient({ setupTokenSignIn: true, gateway: fake });
-    try {
-      const before = `acme/${"made-up-".repeat(64)}`;
-      expect(before.length).toBeGreaterThan(512);
-      const entries = (fake.config.agents as { entries: Record<string, Json> }).entries;
-      entries.main = { ...entries.main, model: { primary: before } };
-      await client.startSignIn(SETUP_TOKEN_METHOD, null);
-      await client.answerSignIn(TOKEN);
-      await until(() => accounts().signIn?.stage === "connected");
-      await new Promise<void>((resolve) => setTimeout(resolve, 20));
-      expect(accounts().signIn?.result?.modelChange ?? null).toBeNull();
-    } finally {
-      client.stop();
-    }
-  });
+  for (const [length, offered] of [
+    [510, true],
+    [511, false],
+    [512, false],
+    [600, false],
+  ] as const)
+    it(`Put back is offered for a ${length}-character model only if the state keeps it whole`, async () => {
+      const { fake } = setupGateway();
+      const { client, accounts } = await accountsClient({ setupTokenSignIn: true, gateway: fake });
+      try {
+        // The state bounds it at 512 JSON characters: the quotes count.
+        const before = `acme/${"m".repeat(length - "acme/".length)}`;
+        const entries = (fake.config.agents as { entries: Record<string, Json> }).entries;
+        entries.main = { ...entries.main, model: { primary: before } };
+        await client.startSignIn(SETUP_TOKEN_METHOD, null);
+        await client.answerSignIn(TOKEN);
+        await until(() => accounts().signIn?.stage === "connected");
+        await new Promise<void>((resolve) => setTimeout(resolve, 20));
+        expect(accounts().signIn?.result?.modelChange ?? null).toEqual(
+          offered ? { before, after: MODEL } : null,
+        );
+      } finally {
+        client.stop();
+      }
+    });
 
   it("cancels by id while setup is still reading the model, before opening a gateway session", async () => {
     const { fake } = setupGateway();

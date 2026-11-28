@@ -1981,7 +1981,8 @@ export class AccountsEngine {
     // whose connection closed meanwhile: it read another connection's gateway, and the read after
     // a reconnect is made again.
     if (ctx.get().signIn?.id !== id || turn !== this.signInReads) return;
-    if (!ctx.connected() || !sameStamp(stamp, ctx.readStamp())) return;
+    const now = ctx.readStamp();
+    if (!ctx.connected() || !sameStamp(stamp, now) || stamp.connectedAt !== now.connectedAt) return;
     const ended = ctx.get().signIn!;
     // "Connected" only when the read after it shows the account; otherwise what is known.
     const stage =
@@ -2092,12 +2093,11 @@ export class AccountsEngine {
     const before = this.modelBefore.model;
     const after = this.ctx.get().bindings.find((b) => b.botId === signIn.forBot)?.primary ?? null;
     if (after === before) return;
-    // Put back sends both through the bridge, which takes ids of at most 512 characters.
-    if (
-      (before?.length ?? 0) > MAX_PUT_BACK_MODEL_CHARS ||
-      (after?.length ?? 0) > MAX_PUT_BACK_MODEL_CHARS
-    )
-      return;
+    // Put back sends both back through the bridge, and the state keeps them in its bound: each
+    // is measured as that bound counts it, in JSON characters.
+    const fits = (model: string | null) =>
+      model === null || JSON.stringify(model).length <= MAX_PUT_BACK_MODEL_CHARS;
+    if (!fits(before) || !fits(after)) return;
     this.setSignIn(id, { result: { ...signIn.result, modelChange: { before, after } } });
   }
 
@@ -3851,8 +3851,12 @@ export class AccountsEngine {
     } else if (signIn && isActive(signIn)) {
       this.setSignIn(signIn.id, { stage: "ended", step: null, cancelling: false, saving: false });
     }
+    // So is one that ended unsure (it stays failed) whose read the closed connection dropped.
     const ended = this.ctx.get().signIn;
-    if (ended?.stage === "ended" && (ended.result === null || ended.result.readFailed)) {
+    if (
+      (ended?.stage === "ended" || (ended?.stage === "failed" && ended.unsure)) &&
+      (ended.result === null || ended.result.readFailed)
+    ) {
       // The gateway's setup session isn't bound to a connection (#932): it is ended here, then
       // what it may have saved is removed; never on another gateway answering at the address.
       const cancelled =
