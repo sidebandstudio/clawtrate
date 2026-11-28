@@ -1712,7 +1712,7 @@ describe.each([
       task.client.stop();
     });
 
-    it("a late answer to a read asked before is not taken for the answer to the read asked after it", async () => {
+    it("a reread asked while an earlier read is out asks nothing until that read's late answer applies, then its own answer applies", async () => {
       const task = await sentThenReplaced(REFUSED);
       await until(() => task.message()?.status === "failed");
       // A read asked while the task is A, its answer, as it was then, coming late.
@@ -1726,15 +1726,43 @@ describe.each([
         await late.promise;
         return asItWas;
       };
-      const asked = task.gateway.calls("chat.history").length;
+      const requests = () => task.gateway.calls("chat.history").length;
+      const asked = requests();
+      const before = task.mark();
       task.client.reloadSession(KEY);
-      await until(() => task.gateway.calls("chat.history").length > asked);
+      await until(() => task.mark() > before);
+      const earlier = task.mark();
+      // Each answer the transcript takes, by the read its last row names, with its session and the
+      // reads asked of the gateway by then.
+      const taken: Array<{ read: string | null; sessionId?: string; requests: number }> = [];
+      let last = task.transcript().items.at(-1)?.model ?? null;
+      const stop = task.client.store.subscribe(() => {
+        const read = task.transcript().items.at(-1)?.model ?? null;
+        if (read === last) return;
+        last = read;
+        const { sessionId } = task.transcript();
+        taken.push({
+          read,
+          ...(sessionId !== undefined ? { sessionId } : {}),
+          requests: requests(),
+        });
+      });
       task.history.sessionId = "s-B";
       task.history.messages = REPLACEMENT;
       const reread = task.reread();
+      // The earlier read is still out, and the reread has asked nothing of its own.
+      expect(requests()).toBe(asked + 1);
+      expect(taken).toEqual([]);
       late.resolve();
       await reread;
-      expect(task.transcript().sessionId).toBe("s-B");
+      stop();
+      // The earlier answer applied first, before any other read was asked; then exactly one read was
+      // asked, and its own answer applied.
+      expect(taken).toEqual([
+        { read: `read ${earlier}`, sessionId: "s-A", requests: asked + 1 },
+        { read: `read ${earlier + 1}`, sessionId: "s-B", requests: asked + 2 },
+      ]);
+      expect(requests()).toBe(asked + 2);
       task.client.stop();
     });
 
@@ -1758,6 +1786,140 @@ describe.each([
         task.client.stop();
       },
     );
+  },
+);
+
+describe.each([
+  ["", false],
+  [", with the clock stopped", true],
+])(
+  "a task closed and opened again while an earlier read of it applies%s (F-105, F-278)",
+  (_, stopped) => {
+    let clock: { mockRestore(): void } | null = null;
+    beforeEach(() => {
+      if (stopped) clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    });
+    afterEach(() => {
+      clock?.mockRestore();
+      clock = null;
+    });
+
+    /** A user row with its own key, then a row of the run the gateway queued it as: a pair. */
+    const QUEUED_A = [
+      {
+        role: "user",
+        content: "Check the disk.",
+        __openclaw: { id: "a-1", seq: 1, idempotencyKey: "send-1:user" },
+      },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "It is fine." }],
+        __openclaw: { id: "a-2", seq: 2, runId: "gw-run-1" },
+      },
+    ];
+
+    /**
+     * A task whose history names `s-A`. Its next read (`old`) answers `QUEUED_A` as `s-A`; given
+     * `late`, it answers a row of `s-A` with no queued pair instead, once `late` says so, so that only
+     * the read's own check of its task stands between it and the task. Every read after that is
+     * answered as `s-B` with `rowsB`, once `answerB` is called.
+     */
+    async function reopening(late?: Promise<void>) {
+      const gateway = grantingGateway();
+      let reads = 0;
+      const gateB = deferred<void>();
+      const rowsB: unknown[] = [
+        { role: "user", content: "From the channel.", __openclaw: { id: "b-1", seq: 1 } },
+      ];
+      gateway.handlers["chat.history"] = async (params) => {
+        const read = params as { sessionKey: string; maxChars?: number };
+        if (read.sessionKey !== KEY || read.maxChars !== undefined)
+          return { messages: [], hasMore: false };
+        reads += 1;
+        if (reads === 1) return { sessionId: "s-A", messages: [], hasMore: false };
+        if (reads === 2) {
+          if (!late) return { sessionId: "s-A", messages: QUEUED_A, hasMore: false };
+          await late;
+          return { sessionId: "s-A", messages: [QUEUED_A[0]], hasMore: false };
+        }
+        await gateB.promise;
+        return { sessionId: "s-B", messages: rowsB, hasMore: false };
+      };
+      const opened = await openTask({ gateway });
+      return { ...opened, rowsB, reads: () => reads, answerB: () => gateB.resolve() };
+    }
+
+    /** Close the task's last view and open it again from a store listener, once the old read's queued pair is told. */
+    function reopenOnPair(client: Awaited<ReturnType<typeof reopening>>["client"]) {
+      let reopened = false;
+      const stop = client.store.subscribe(() => {
+        if (reopened || client.state.transcripts[KEY]?.queueAliases["gw-run-1"] !== "send-1")
+          return;
+        reopened = true;
+        client.closeSession(KEY);
+        client.openSession(KEY);
+      });
+      return { reopened: () => reopened, stop };
+    }
+
+    it("the old answer, whose queued pair the store hears first, puts nothing in the reopened task, which takes its own", async () => {
+      const { client, transcript, reads, answerB } = await reopening();
+      const listener = reopenOnPair(client);
+      client.reloadSession(KEY);
+      // The reopened task's own read is asked, and held.
+      await until(() => listener.reopened() && reads() === 3);
+      listener.stop();
+      // Until that read is answered, nothing of the old answer: no session, no rows, still loading.
+      expect(transcript()).toMatchObject({ status: "loading", items: [] });
+      expect(transcript().sessionId).toBeUndefined();
+      answerB();
+      await until(() => transcript().status === "ready");
+      expect(transcript().sessionId).toBe("s-B");
+      expect(transcript().items.map((item) => item.blocks)).toEqual([
+        [{ kind: "text", text: "From the channel." }],
+      ]);
+      client.stop();
+    });
+
+    it("a message written in the reopened task before its own answer is bound to no session, and that answer confirms it by its key", async () => {
+      const { client, transcript, reads, answerB, rowsB } = await reopening();
+      const listener = reopenOnPair(client);
+      client.reloadSession(KEY);
+      await until(() => listener.reopened() && reads() === 3);
+      listener.stop();
+      const id = client.sendMessage(KEY, "Are you there?");
+      const message = () => transcript().outbox.find((each) => each.id === id);
+      // Written while no answer of the reopened task names a session: bound to none, never `s-A`.
+      expect(message()).not.toHaveProperty("sessionId");
+      rowsB.push({
+        role: "user",
+        content: "Are you there?",
+        __openclaw: { id: "b-2", seq: 2, idempotencyKey: `${id}:user` },
+      });
+      answerB();
+      await until(() => transcript().status === "ready" && message() === undefined);
+      expect(transcript().sessionId).toBe("s-B");
+      client.stop();
+    });
+
+    it("an answer to a read asked before the task was closed, coming after the reopened task's own, changes nothing", async () => {
+      const late = deferred<void>();
+      const { client, transcript, reads, answerB } = await reopening(late.promise);
+      client.reloadSession(KEY);
+      await until(() => reads() === 2);
+      const oldRead = client.historyReadsSettled(KEY);
+      client.closeSession(KEY);
+      client.openSession(KEY);
+      answerB();
+      await until(() => transcript()?.status === "ready" && transcript().sessionId === "s-B");
+      const shown = transcript();
+      late.resolve();
+      await oldRead;
+      // The old answer came after the reopened task's own, and published nothing.
+      expect(transcript()).toBe(shown);
+      expect(transcript().sessionId).toBe("s-B");
+      client.stop();
+    });
   },
 );
 

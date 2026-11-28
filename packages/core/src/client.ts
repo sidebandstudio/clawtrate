@@ -11462,6 +11462,9 @@ export class ClawtrateClient {
             activity,
           ),
         );
+        // That update is told to the store's listeners at once, and one may close the task and
+        // open it again: this read then belongs to the task before, and its answer goes nowhere.
+        if (stale()) return;
       }
       const { messages, inFlight } = throughRunAliases(
         history?.messages,
