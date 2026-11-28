@@ -4,7 +4,12 @@
 // a config write's answer carries `sentinel.payload.stats.requiresRestart`.
 import { describe, expect, it } from "vitest";
 import type { ClawtrateClient } from "../src/client.ts";
-import { RESTART_ASK_MS, RESTART_WAIT_MS } from "../src/restart.ts";
+import {
+  RESTART_ASK_MS,
+  RESTART_CHECK_MS,
+  RESTART_DROP_MS,
+  RESTART_WAIT_MS,
+} from "../src/restart.ts";
 import { createRemoteBridge } from "../src/remote-bridge.ts";
 import type { WebSocketLike } from "../src/host.ts";
 import { initialState, type ClawtrateState } from "../src/types.ts";
@@ -87,19 +92,120 @@ describe("a restart this app asked for (#913)", () => {
     client.stop();
   });
 
-  it("an ask older than the gateway's longest wait for running work is not the drop's cause", async () => {
+  it("an unannounced drop later than the short window after the ask is not the drop's cause", async () => {
     let clock = 1_000_000;
     const gateway = grantingGateway();
     gateway.handlers["config.patch"] = () => patchAnswer(true);
     const { client } = await openTask({ gateway });
     (client as unknown as { host: { now: () => number } }).host.now = () => clock;
     await write(client, "config.patch");
-    clock += RESTART_ASK_MS + 1;
+    // Both versions closed 2.2 to 3.4 s after the answer: a drop 15 s on is a crash or the network.
+    expect(RESTART_DROP_MS).toBe(15_000);
+    clock += RESTART_DROP_MS + 1;
+    const seen: Array<ClawtrateState["connection"]["restart"]> = [];
+    const stop = client.store.subscribe((state) => seen.push(state.connection.restart));
+    gateway.refuseConnections = true;
+    gateway.dropAll();
+    await until(() => client.state.connection.status === "reconnecting");
+    await sleep(60);
+    stop();
+    expect(seen.every((restart) => restart == null)).toBe(true);
+    client.stop();
+  });
+
+  it("an announcement within the gateway's longest wait for running work is still the asked restart", async () => {
+    let clock = 1_000_000;
+    const gateway = grantingGateway();
+    gateway.handlers["config.patch"] = () => patchAnswer(true);
+    const { client } = await openTask({ gateway });
+    (client as unknown as { host: { now: () => number } }).host.now = () => clock;
+    await write(client, "config.patch");
+    clock += RESTART_ASK_MS - 1;
+    gateway.emit("shutdown", RESTARTING);
+    await until(() => restartOf(client) !== null);
+    expect(restartOf(client)).toMatchObject({ cause: "asked" });
+    client.stop();
+  });
+
+  it("the gateway's stop notice after a write that restarts is a stop: its drop isn't a restart", async () => {
+    const gateway = grantingGateway();
+    gateway.handlers["config.patch"] = () => patchAnswer(true);
+    const { client } = await openTask({ gateway });
+    await write(client, "config.patch");
+    const seen: Array<ClawtrateState["connection"]["restart"]> = [];
+    const stop = client.store.subscribe((state) => seen.push(state.connection.restart));
+    gateway.emit("shutdown", STOPPING);
+    await sleep(20);
+    gateway.refuseConnections = true;
+    gateway.dropAll();
+    await until(() => client.state.connection.status === "reconnecting");
+    await sleep(60);
+    stop();
+    expect(seen.every((restart) => restart == null)).toBe(true);
+    client.stop();
+  });
+
+  it("a stop notice after an announced restart ends it", async () => {
+    const gateway = grantingGateway();
+    const { client } = await openTask({ gateway });
+    gateway.emit("shutdown", RESTARTING);
+    await until(() => restartOf(client) !== null);
+    gateway.emit("shutdown", STOPPING);
+    await until(() => restartOf(client) === null);
     gateway.refuseConnections = true;
     gateway.dropAll();
     await until(() => client.state.connection.status === "reconnecting");
     expect(restartOf(client)).toBeNull();
     client.stop();
+  });
+
+  it("the first reconnect the gateway refuses ends it", async () => {
+    const gateway = grantingGateway();
+    gateway.handlers["config.patch"] = () => patchAnswer(true);
+    const { client } = await openTask({
+      gateway,
+      client: { reconnect: { initialMs: 50, maxMs: 50 } },
+    });
+    await write(client, "config.patch");
+    gateway.refuseConnections = true;
+    gateway.dropAll();
+    await until(() => restartOf(client) !== null);
+    // A port shut while the gateway restarts is part of every restart: still waiting.
+    await sleep(120);
+    expect(restartOf(client)).not.toBeNull();
+    // Answered and refused: the gateway is up, and isn't restarting.
+    gateway.connectReply = () => ({
+      ok: false,
+      error: { code: "UNAVAILABLE", message: "not now" },
+    });
+    gateway.refuseConnections = false;
+    await until(() => client.state.connection.error?.message === "not now");
+    expect(client.state.connection.status).toBe("reconnecting");
+    expect(restartOf(client)).toBeNull();
+    client.stop();
+  });
+
+  it("is noted for a write made through any engine: accounts, check-ins, a delete", async () => {
+    type Sends = { request: (m: string, p: unknown) => Promise<unknown> };
+    const paths: Array<(client: ClawtrateClient) => Sends> = [
+      (client) => (client as unknown as { accounts: { ctx: Sends } }).accounts.ctx,
+      (client) =>
+        (client as unknown as { checkInsContext: () => { link: () => Sends } })
+          .checkInsContext()
+          .link(),
+      (client) => (client as unknown as { deleteLink: () => Sends }).deleteLink(),
+    ];
+    for (const path of paths) {
+      const gateway = grantingGateway();
+      gateway.handlers["config.patch"] = () => patchAnswer(true);
+      const { client } = await openTask({ gateway });
+      await path(client).request("config.patch", { raw: "{}", baseHash: "hash-1" });
+      gateway.refuseConnections = true;
+      gateway.dropAll();
+      await until(() => client.state.connection.status === "reconnecting");
+      expect(restartOf(client)).toMatchObject({ cause: "asked" });
+      client.stop();
+    }
   });
 });
 
@@ -220,6 +326,56 @@ describe("the wait for a restart (#913)", () => {
     await until(() => client.state.connection.status === "connected");
     expect(restartOf(client)).toBeNull();
     await asked;
+    client.stop();
+  });
+
+  it("past its deadline by the wall clock, it ends at the next change of the connection, its timer not yet run", async () => {
+    let clock = 5_000_000;
+    const gateway = grantingGateway();
+    const { client } = await openTask({
+      gateway,
+      client: { reconnect: { initialMs: 50, maxMs: 50 } },
+    });
+    (client as unknown as { host: { now: () => number } }).host.now = () => clock;
+    gateway.emit("shutdown", RESTARTING);
+    await until(() => restartOf(client) !== null);
+    gateway.refuseConnections = true;
+    gateway.dropAll();
+    await until(() => client.state.connection.status === "reconnecting");
+    // A Linux host slept: its timers' clock stood still while the wall clock passed 180 s, the
+    // ceiling the decision states.
+    clock += 180_001;
+    await until(() => restartOf(client) === null);
+    expect(client.state.connection.status).toBe("reconnecting");
+    client.stop();
+  });
+
+  it(
+    "past its deadline by the wall clock with nothing changing, it ends within a check of waking",
+    async () => {
+      let clock = 5_000_000;
+      const gateway = grantingGateway();
+      const { client } = await openTask({ gateway });
+      (client as unknown as { host: { now: () => number } }).host.now = () => clock;
+      gateway.emit("shutdown", RESTARTING);
+      await until(() => restartOf(client) !== null);
+      clock += RESTART_WAIT_MS;
+      await until(() => restartOf(client) === null, RESTART_CHECK_MS + 3_000);
+      expect(client.state.connection.status).toBe("connected");
+      client.stop();
+    },
+    RESTART_CHECK_MS + 10_000,
+  );
+
+  it("a wait that ran out isn't started again by another announcement before the next hello", async () => {
+    const gateway = grantingGateway();
+    const { client } = await openTask({ gateway, client: { restartWaitMs: 100 } });
+    gateway.emit("shutdown", RESTARTING);
+    await until(() => restartOf(client) !== null);
+    await until(() => restartOf(client) === null);
+    gateway.emit("shutdown", RESTARTING);
+    await sleep(40);
+    expect(restartOf(client)).toBeNull();
     client.stop();
   });
 

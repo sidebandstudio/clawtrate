@@ -1965,7 +1965,7 @@ export class ClawtrateClient {
   private readonly accounts = new AccountsEngine({
     request: (method, params, options) => {
       if (!this.protocol) return Promise.reject(new NotSentError());
-      return this.protocol.request(method, params, options);
+      return this.sent(this.protocol, method, params, options);
     },
     readAgain: (read, current) => this.readAgain(read, current),
     get: () => this.state.accounts,
@@ -7659,7 +7659,7 @@ export class ClawtrateClient {
           alive,
           request: (method, params, options) =>
             protocol && alive()
-              ? protocol.request(method, params, options)
+              ? this.sent(protocol, method, params, options)
               : Promise.reject(new NotSentError()),
         };
       },
@@ -7848,7 +7848,9 @@ export class ClawtrateClient {
     return {
       alive,
       request: (method, params) =>
-        protocol && alive() ? protocol.request(method, params) : Promise.reject(new NotSentError()),
+        protocol && alive()
+          ? this.sent(protocol, method, params)
+          : Promise.reject(new NotSentError()),
     };
   }
 
@@ -10360,11 +10362,14 @@ export class ClawtrateClient {
     }
 
     const pause = setup || shouldPauseGatewayReconnect({ details: error.details });
+    // A gateway that answers and refuses this device is up: whatever restart was said is over.
+    this.restarts.end();
     this.setConnection({
       status: pause ? "error" : this.everConnected ? "reconnecting" : "connecting",
       pairing: null,
       error: { code, message, hint },
       ...(refused ? { paired: false } : {}),
+      ...(this.state.connection.restart ? { restart: null } : {}),
     });
     // The gateway stopped accepting this device: work waiting for access will not get it on this connection.
     if (pause) {
@@ -11700,8 +11705,9 @@ export class ClawtrateClient {
     }
     switch (event.event) {
       case "shutdown":
-        // The gateway closes next: a restart when it says one is expected (`restart.ts`).
+        // The gateway closes next: a restart when it says one is expected, else a stop (`restart.ts`).
         if (announcesRestart(event.payload)) this.restarts.announced();
+        else this.restarts.stopped();
         return;
       case "update.available":
         // While a setup connection is open, the report is held, never published.
@@ -12627,17 +12633,26 @@ export class ClawtrateClient {
     // The log policy of the connection this goes out on: a late failure is logged with it,
     // never with that of a connection that replaced it.
     const quiet = this.quiet();
-    return this.protocol.request(method, params, options).then(
-      (answer) => {
-        // A write the gateway restarts to apply.
-        if (answerRestarts(method, answer)) this.restarts.asked();
-        return answer;
-      },
-      (error: unknown) => {
-        if (typeof error === "object" && error !== null) this.dispatchedQuiet.set(error, quiet);
-        throw error;
-      },
-    );
+    return this.sent(this.protocol, method, params, options).catch((error: unknown) => {
+      if (typeof error === "object" && error !== null) this.dispatchedQuiet.set(error, quiet);
+      throw error;
+    });
+  }
+
+  /**
+   * Every request of this client's and its engines' goes out here: an answer that says the
+   * gateway restarts to apply a write (`answerRestarts`) is noted, whichever engine wrote it.
+   */
+  private sent(
+    protocol: GatewayProtocolClient<Plan>,
+    method: string,
+    params: unknown,
+    options?: Parameters<GatewayProtocolClient<Plan>["request"]>[2],
+  ): Promise<unknown> {
+    return protocol.request(method, params, options).then((answer) => {
+      if (answerRestarts(method, answer)) this.restarts.asked();
+      return answer;
+    });
   }
 
   private setConnection(patch: Partial<ConnectionState>): void {
@@ -12653,6 +12668,9 @@ export class ClawtrateClient {
     if (changedTarget || (patch.status !== undefined && !comingBack(patch.status))) {
       this.restarts.end();
       if (this.state.connection.restart) patch = { ...patch, restart: null };
+    } else if (patch.restart === undefined && this.restarts.lapsed()) {
+      // Past its deadline by the wall clock, whatever a timer stopped by a host's sleep says.
+      patch = { ...patch, restart: null };
     }
     const scrubbed = this.scrubConnection(patch);
     this.store.update((state) => ({ ...state, connection: { ...state.connection, ...scrubbed } }));

@@ -9,9 +9,10 @@
 // gateway may first wait up to five minutes for running work, still connected.
 //
 // The fact lives beside the connection's status, never in it: `ConnectionState.restart` is set
-// from the announcement, or from the drop that follows a restart this app asked for, and goes
-// at the next hello, when the wait runs out, when the connection stops or is pointed elsewhere.
-// A client that doesn't read it sees the connection exactly as before.
+// from the announcement, or from a drop soon after a restart this app asked for, and goes at the
+// next hello, when the wait runs out (by the wall clock), when the gateway says it stops, when a
+// reconnect is refused, when the connection stops or is pointed elsewhere. A client that doesn't
+// read it sees the connection exactly as before.
 
 import { asRecord } from "./mapping.ts";
 
@@ -33,11 +34,27 @@ export type ConnectionRestart = {
 export const RESTART_WAIT_MS = 180_000;
 
 /**
- * How long after a write that restarts the gateway its drop is still that restart: OpenClaw
- * waits for running work up to `DEFAULT_RESTART_DEFERRAL_TIMEOUT_MS`, 300 s, on both versions
- * (`restart-budget`), with a minute's margin. A drop later than this is shown as any other.
+ * How long after a write that restarts the gateway an announcement of a restart is that write's
+ * (`cause: "asked"`): OpenClaw waits for running work up to `DEFAULT_RESTART_DEFERRAL_TIMEOUT_MS`,
+ * 300 s, on both versions (`restart-budget`), still connected, with a minute's margin.
  */
 export const RESTART_ASK_MS = 360_000;
+
+/**
+ * How long after a write that restarts the gateway a drop the gateway didn't announce is still
+ * that restart. Both versions closed 2.2 to 3.4 s after the write's answer on development
+ * gateways under load, and announce every restart 14 to 90 ms before they close; a restart that
+ * first waits for running work announces itself too. A later unannounced drop is a stop, a crash
+ * or the network, and is shown as any other.
+ */
+export const RESTART_DROP_MS = 15_000;
+
+/**
+ * How often a wait looks at the wall clock. The deadline is an epoch time, but a timer's clock
+ * stops while a Linux host sleeps: a host that slept past the deadline reads it within this long
+ * of waking, and at the first change of the connection before that.
+ */
+export const RESTART_CHECK_MS = 5_000;
 
 /** Whether a `shutdown` event announces a restart: its `restartExpectedMs` is a number. */
 export function announcesRestart(payload: unknown): boolean {
@@ -64,6 +81,8 @@ type RestartContext = {
 /** The restart fact of one client's connection, and the ask that may lead to it. */
 export class RestartWatch {
   private askedAt: number | null = null;
+  /** A wait was started on this connection: none starts again before the next hello. */
+  private waited = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly ctx: RestartContext;
@@ -79,35 +98,73 @@ export class RestartWatch {
 
   /** The gateway announced a restart on the open connection. */
   announced(): void {
-    this.begin(this.askHolds() ? "asked" : "announced");
+    this.begin(this.askedWithin(RESTART_ASK_MS) ? "asked" : "announced");
   }
 
-  /** The connection dropped: a restart only when this app asked for one. */
+  /** The gateway said it stops (`shutdown` without `restartExpectedMs`): never a restart. */
+  stopped(): void {
+    this.askedAt = null;
+    this.clear();
+  }
+
+  /** The connection dropped: a restart only soon after a write of this app's asked for one. */
   dropped(): void {
-    if (this.askHolds()) this.begin("asked");
+    if (this.askedWithin(RESTART_DROP_MS)) this.begin("asked");
+    else this.askedAt = null;
   }
 
-  /** A hello, a stop, or the host pointed elsewhere: no restart, and no ask, carries over. */
+  /** A hello, a stop, a refused reconnect, or the host pointed elsewhere: nothing carries over. */
   end(): void {
     this.askedAt = null;
-    if (this.timer !== null) clearTimeout(this.timer);
-    this.timer = null;
+    this.waited = false;
+    this.stopTimer();
   }
 
-  private askHolds(): boolean {
-    return this.askedAt !== null && this.ctx.now() - this.askedAt <= RESTART_ASK_MS;
+  /** Whether the published wait is past its deadline by the wall clock; its timer stops if so. */
+  lapsed(): boolean {
+    const current = this.ctx.current();
+    if (!current || this.ctx.now() < current.until) return false;
+    this.stopTimer();
+    return true;
+  }
+
+  private askedWithin(ms: number): boolean {
+    return this.askedAt !== null && this.ctx.now() - this.askedAt <= ms;
   }
 
   /** The first sign starts the wait; a later one, before the next hello, doesn't extend it. */
   private begin(cause: ConnectionRestart["cause"]): void {
     this.askedAt = null;
-    if (this.ctx.current()) return;
+    if (this.waited || this.ctx.current()) return;
+    this.waited = true;
     const since = this.ctx.now();
-    const waitMs = this.ctx.waitMs();
-    this.ctx.publish({ cause, since, until: since + waitMs });
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      this.ctx.publish(null);
-    }, waitMs);
+    this.ctx.publish({ cause, since, until: since + this.ctx.waitMs() });
+    this.check();
+  }
+
+  /** Looks at the wall clock again at most `RESTART_CHECK_MS` later, until the deadline. */
+  private check(): void {
+    this.stopTimer();
+    const current = this.ctx.current();
+    if (!current) return;
+    const left = current.until - this.ctx.now();
+    if (left <= 0) return this.ctx.publish(null);
+    this.timer = setTimeout(
+      () => {
+        this.timer = null;
+        this.check();
+      },
+      Math.min(left, RESTART_CHECK_MS),
+    );
+  }
+
+  private clear(): void {
+    this.stopTimer();
+    if (this.ctx.current()) this.ctx.publish(null);
+  }
+
+  private stopTimer(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
   }
 }
