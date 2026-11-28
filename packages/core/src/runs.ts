@@ -4086,6 +4086,28 @@ function gatewayAuthored(message: RawRecord): boolean {
   return provenance?.kind === "internal_system";
 }
 
+/** What a history request keeps of one message, to match it by sequence number (`reconcileOutbox`). */
+export type SequenceEvidence = Pick<OutgoingMessage, "id" | "messageSeq" | "sessionId">;
+
+/**
+ * What a history request keeps of the outbox as it is asked: of each message the gateway had
+ * accepted with a sequence number, that number, its id and the session it was bound to, and
+ * nothing else of it (no words, no files). At most one task's outbox, dropped with the request.
+ */
+export function sequenceEvidence(outbox: readonly OutgoingMessage[]): SequenceEvidence[] {
+  return outbox
+    .filter(
+      (message) =>
+        (message.status === "sent" || message.status === "unconfirmed") &&
+        message.messageSeq !== null,
+    )
+    .map((message) => ({
+      id: message.id,
+      messageSeq: message.messageSeq,
+      ...(message.sessionId !== undefined ? { sessionId: message.sessionId } : {}),
+    }));
+}
+
 /**
  * Match outgoing messages to the user rows history now holds, by identifiers
  * only: the row's idempotency key, or the `messageSeq` `chat.send` returned
@@ -4097,16 +4119,18 @@ function gatewayAuthored(message: RawRecord): boolean {
  * when the read named none or a session past the id cap): a row of another
  * session, whatever its key or sequence number, is no evidence of it, and one
  * bound to a session past the id cap (empty) is settled by none. `asked` is
- * the outbox as it stood when the read was asked: only a sequence number a
- * message already held then is matched, since the read may have been answered
- * from before a number the message was given since, and a row at that number
- * is then another message's. A key is matched however early the read was asked.
+ * what the outbox held when the read was asked (`sequenceEvidence`): only a
+ * sequence number a message already held then, bound to the session it is
+ * bound to now, is matched, since the read may have been answered from before
+ * a number the message was given since, or before a Resend bound it to another
+ * session, and a row at that number is then another message's. A key is
+ * matched however early the read was asked.
  */
 export function reconcileOutbox(
   activity: TaskActivity,
   messages: unknown,
   sessionId: string | null = null,
-  asked: readonly OutgoingMessage[] = activity.outbox,
+  asked: readonly SequenceEvidence[] = activity.outbox,
 ): TaskActivity {
   const rows = (Array.isArray(messages) ? messages : [])
     .map((entry, index) => ({ message: asRecord(entry), index }))
@@ -4139,7 +4163,12 @@ export function reconcileOutbox(
       byKey ??
       ((outgoing.status === "sent" || outgoing.status === "unconfirmed") &&
       outgoing.messageSeq !== null &&
-      asked.some((each) => each.id === outgoing.id && each.messageSeq === outgoing.messageSeq)
+      asked.some(
+        (each) =>
+          each.id === outgoing.id &&
+          each.messageSeq === outgoing.messageSeq &&
+          each.sessionId === outgoing.sessionId,
+      )
         ? rows.find((row) => {
             if (used.has(row.index) || num(meta(row.message).seq) !== outgoing.messageSeq)
               return false;

@@ -20,6 +20,7 @@ import {
   RAW_INLINE_LIMIT,
   RawTable,
   reconcileOutbox,
+  sequenceEvidence,
   registerSteerAlias,
   retainActivity,
   requestStop,
@@ -1068,6 +1069,51 @@ describe("outbox reconciliation (F-075, F-107)", () => {
       outbox: [message("m1", { status: "sent", messageSeq: 99 })],
     };
     expect(reconcileOutbox(keyed, rows, null, []).outbox).toEqual([]);
+  });
+
+  it("matches by sequence number only with evidence of the session the message is bound to now (F-278)", () => {
+    const resent = message("m2", {
+      status: "sent",
+      text: "Second",
+      messageSeq: 8,
+      sessionId: "s-B",
+    });
+    const activity: TaskActivity = { ...emptyActivity, outbox: [resent] };
+    // Asked while it was written for another session, or bound to none: a row at 8 may be another's.
+    expect(
+      reconcileOutbox(activity, rows, "s-B", [{ id: "m2", messageSeq: 8, sessionId: "s-A" }]),
+    ).toBe(activity);
+    expect(reconcileOutbox(activity, rows, "s-B", [{ id: "m2", messageSeq: 8 }])).toBe(activity);
+    expect(
+      reconcileOutbox(activity, rows, "s-B", [{ id: "m2", messageSeq: 8, sessionId: "s-B" }])
+        .outbox,
+    ).toEqual([]);
+    // Its own key is matched whatever the request kept.
+    const keyed: TaskActivity = {
+      ...emptyActivity,
+      outbox: [message("m1", { status: "sent", sessionId: "s-B" })],
+    };
+    expect(reconcileOutbox(keyed, rows, "s-B", []).outbox).toEqual([]);
+  });
+
+  it("keeps, of the outbox a request is asked with, only ids, sequence numbers and sessions", () => {
+    const words = {
+      text: "Private words.",
+      attachments: [{ fileName: "notes.txt", mimeType: "text/plain", sizeBytes: 4 }],
+      replyToId: "m-0",
+    };
+    expect(
+      sequenceEvidence([
+        message("m1", { status: "sent", messageSeq: 3, sessionId: "s-A", ...words }),
+        message("m2", { status: "unconfirmed", messageSeq: 4, ...words }),
+        message("m3", { status: "sent", messageSeq: null, ...words }),
+        message("m4", { status: "sending", messageSeq: 5, sessionId: "s-A", ...words }),
+        message("m5", { status: "failed", messageSeq: 6, ...words }),
+      ]),
+    ).toEqual([
+      { id: "m1", messageSeq: 3, sessionId: "s-A" },
+      { id: "m2", messageSeq: 4 },
+    ]);
   });
 
   it("settles a message bound to no session from any history, as before", () => {

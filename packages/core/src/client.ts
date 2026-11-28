@@ -279,6 +279,7 @@ import {
   retireStopIntent,
   revertStop,
   runsFromHistory,
+  sequenceEvidence,
   settleMissingQuestions,
   settleQuestionsOfEndedRuns,
   settleVanishedRuns,
@@ -4236,12 +4237,27 @@ export class ClawtrateClient {
             ),
         ),
       };
-      const next = updateMessage(cleared, messageId, {
+      const changed = updateMessage(cleared, messageId, {
         mode,
         status,
         error: null,
         runId: mode === "steer" ? active!.id : null,
       });
+      // The person's new attempt is written in the session the task's history last came from, as
+      // a new message is (`sendMessage`): only that session's history settles it from now on. A
+      // sequence number the session it was bound to gave it names no row of another session: it
+      // goes with that binding, whether or not this attempt is ever answered.
+      const next = {
+        ...changed,
+        outbox: changed.outbox.map((each) => {
+          if (each.id !== messageId) return each;
+          const fresh = { ...each };
+          if (activity.sessionId !== undefined) fresh.sessionId = activity.sessionId;
+          else delete fresh.sessionId;
+          if (fresh.sessionId !== each.sessionId) fresh.messageSeq = null;
+          return fresh;
+        }),
+      };
       const updated = next.outbox.find((each) => each.id === messageId)!;
       if (status === "sending" && !active) return startLocalRun(next, updated, this.now());
       if (status === "queued") return queueLocalRun(next, updated, this.now());
@@ -11414,14 +11430,15 @@ export class ClawtrateClient {
         if (stale()) return;
       }
       // The outbox as the answered request was asked, each try asked again taking it anew: its
-      // answer confirms by sequence number only a number a message held by then. One a send's
-      // answer gives later is confirmed by the read that answer asks for (`deliver`), which runs
-      // once this one ends (`loadTranscript`).
-      let asked = (this.state.transcripts[key] ?? emptyActivity).outbox;
+      // answer confirms by sequence number only a number a message held by then, in the session
+      // it was bound to then (`sequenceEvidence`, ids and numbers only). One a send's answer gives
+      // later is confirmed by the read that answer asks for (`deliver`), which runs once this one
+      // ends (`loadTranscript`).
+      let asked = sequenceEvidence((this.state.transcripts[key] ?? emptyActivity).outbox);
       const history = asRecord(
         await this.readAgain(
           () => {
-            asked = (this.state.transcripts[key] ?? emptyActivity).outbox;
+            asked = sequenceEvidence((this.state.transcripts[key] ?? emptyActivity).outbox);
             return this.request("chat.history", { sessionKey: key, limit: HISTORY_LIMIT });
           },
           () => !stale(),

@@ -10,7 +10,7 @@
 // a history block with the step history rebuilt. All three must agree, and
 // the outcome must be the one the result establishes. Invented content only.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   applyAgentEvent,
   emptyActivity,
@@ -22,10 +22,24 @@ import {
   runsFromHistory,
 } from "../src/index.ts";
 import { capId } from "../src/bounds.ts";
+import type * as Runs from "../src/runs.ts";
 import type { Run, Step } from "../src/runs.ts";
 import { MAX_ID_CHARS } from "../src/state-bounds.ts";
 import { grantingGateway, KEY, openTask } from "./client-harness.ts";
 import { deferred, GatewayError, sleep, until } from "./fake-gateway.ts";
+
+/** What each history request kept of the outbox, as the client handed it to `reconcileOutbox`. */
+const evidence = vi.hoisted(() => ({ asked: [] as unknown[][] }));
+vi.mock("../src/runs.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof Runs>();
+  return {
+    ...actual,
+    reconcileOutbox: (...args: Parameters<typeof actual.reconcileOutbox>) => {
+      evidence.asked.push(args[3] === undefined ? [] : [...args[3]]);
+      return actual.reconcileOutbox(...args);
+    },
+  };
+});
 
 type Rec = Record<string, unknown>;
 type Case = {
@@ -1426,6 +1440,341 @@ describe("a read whose first try failed, asked again (F-075, F-278)", () => {
     await answer();
     expect(run()).toMatchObject({ messageId: id, anchorItemId: null });
     expect(message()).toMatchObject({ text: "Free some space.", status: "sent", sessionId: "s-A" });
+    client.stop();
+  });
+});
+
+/** The row the fixture's nth read of a task ends with: a bot's line of no run, which settles nothing. */
+const readMark = (n: number) => ({
+  role: "assistant",
+  content: [{ type: "text", text: `Read ${n}.` }],
+  model: `read ${n}`,
+  __openclaw: { id: `read-${n}` },
+});
+
+/**
+ * A task whose history names `s-A`, and a message sent to it. `first` is the gateway's answer to
+ * that send (a refusal when it throws); each later send is answered by the next of `later`, as
+ * the gateway that takes it. Every answer to a read of the task's history ends with the row that
+ * names that read (`readMark`), which the transcript shows last once the answer is applied: each
+ * wait names the read it waits for, whatever the clock says. Reads can be held (`hold`) and
+ * answered one at a time (`release`); a run's short quiet check (`maxChars`) reads no transcript,
+ * and is neither counted nor held.
+ */
+async function sentThenReplaced(
+  first: () => unknown,
+  later: Array<() => unknown> = [],
+  client: { requestTimeoutMs?: number } = {},
+) {
+  const gateway = grantingGateway();
+  const history: { sessionId?: string; messages: unknown[]; inFlightRun?: { runId: string } } = {
+    sessionId: "s-A",
+    messages: FIRST,
+  };
+  const held: Array<{ read: number; answer: () => void }> = [];
+  let holding = false;
+  let asked = 0;
+  gateway.handlers["chat.history"] = async (params) => {
+    const read = params as { sessionKey: string; maxChars?: number };
+    if (read.sessionKey !== KEY || read.maxChars !== undefined)
+      return { ...history, hasMore: false };
+    const n = (asked += 1);
+    if (holding) await new Promise<void>((answer) => held.push({ read: n, answer }));
+    return { ...history, messages: [...history.messages, readMark(n)], hasMore: false };
+  };
+  const answers = [first, ...later];
+  gateway.handlers["chat.send"] = () => answers.shift()!();
+  const opened = await openTask({ gateway, client });
+  const id = opened.client.sendMessage(KEY, "Free some space.");
+  const message = () => opened.transcript().outbox.find((each) => each.id === id);
+  /** The read whose answer the transcript shows now, by the row it ends with. */
+  const applied = () => {
+    const model = opened.transcript().items.at(-1)?.model;
+    return model?.startsWith("read ") ? Number(model.slice("read ".length)) : 0;
+  };
+  /** Reads of the task one at a time: a read asked while one is out would wait for it, unasked. */
+  const ask = async () => {
+    await opened.client.historyReadsSettled(KEY);
+    const before = asked;
+    opened.client.reloadSession(KEY);
+    return before;
+  };
+  return {
+    ...opened,
+    history,
+    id,
+    message,
+    sends: () => gateway.calls("chat.send").length,
+    /** How many reads of the task were asked so far, for `readAfter`. */
+    mark: () => asked,
+    /** The task read again, and that read's answer, with what `history` holds now, applied. */
+    reread: async () => {
+      const before = await ask();
+      await until(() => applied() > before);
+    },
+    /** Hold every read asked from now on, and ask one. */
+    hold: async () => {
+      holding = true;
+      await ask();
+      await until(() => held.length === 1);
+    },
+    /** Answer the oldest held read with what `history` holds now, and wait for it applied. */
+    release: async () => {
+      await until(() => held.length > 0);
+      const { read, answer } = held.shift()!;
+      answer();
+      await until(() => applied() >= read);
+    },
+    /** Wait for the answer to a read asked after `mark`: the one the latest send's answer asks for. */
+    readAfter: (mark: number) => until(() => applied() > mark),
+  };
+}
+
+const REFUSED = () => {
+  throw new GatewayError({ code: "INVALID_REQUEST", message: "The gateway is busy." });
+};
+
+/** The replacement session's row of the person's message, with its own key, at sequence 4. */
+const keyedInB = (id: string) => ({
+  role: "user",
+  content: "Free some space.",
+  __openclaw: { id: "b-4", seq: 4, idempotencyKey: `${id}:user` },
+});
+
+/** The run the Resend started, as the read left it: anchored to a row, or not. */
+const anchorOf = (task: { transcript: () => { runs: Run[] } }, runId: string) =>
+  task.transcript().runs.find((run) => run.id === runId)?.anchorItemId ?? null;
+
+describe.each([
+  ["", false],
+  [", with the clock stopped", true],
+])(
+  "Resend into the task that replaced the one a message was written in%s (F-075, F-278)",
+  (_, stopped) => {
+    // A stopped clock gives every read the same time: no wait of the fixture may depend on it.
+    let clock: { mockRestore(): void } | null = null;
+    beforeEach(() => {
+      if (stopped) clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    });
+    afterEach(() => {
+      clock?.mockRestore();
+      clock = null;
+    });
+
+    it("refused in A, replaced by B, sent again by the person: B's row with its key confirms it, after two sends and no third", async () => {
+      const task = await sentThenReplaced(REFUSED, [
+        () => {
+          task.history.messages = [...REPLACEMENT, keyedInB(task.id)];
+          return { runId: "run-2", status: "started", messageSeq: 4 };
+        },
+      ]);
+      await until(() => task.message()?.status === "failed");
+      task.history.sessionId = "s-B";
+      task.history.messages = REPLACEMENT;
+      await task.reread();
+      expect(task.transcript().sessionId).toBe("s-B");
+      expect(task.message()).toMatchObject({ status: "failed", sessionId: "s-A" });
+      const at = task.mark();
+      task.client.retryMessage(KEY, task.id);
+      // The person's new attempt is written in the session the task shows now.
+      expect(task.message()).toMatchObject({ sessionId: "s-B" });
+      await task.readAfter(at);
+      expect(task.message()).toBeUndefined();
+      await sleep(200);
+      expect(task.sends()).toBe(2);
+      task.client.stop();
+    });
+
+    it("sent again into B, the read its acceptance asks for confirms it by its sequence number", async () => {
+      const task = await sentThenReplaced(REFUSED, [
+        () => {
+          task.history.messages = [
+            ...REPLACEMENT,
+            { role: "user", content: "Free some space.", __openclaw: { id: "b-4", seq: 4 } },
+          ];
+          return { runId: "run-2", status: "started", messageSeq: 4 };
+        },
+      ]);
+      await until(() => task.message()?.status === "failed");
+      task.history.sessionId = "s-B";
+      task.history.messages = REPLACEMENT;
+      await task.reread();
+      const at = task.mark();
+      task.client.retryMessage(KEY, task.id);
+      await task.readAfter(at);
+      expect(task.message()).toBeUndefined();
+      expect(task.sends()).toBe(2);
+      task.client.stop();
+    });
+
+    it("not sent again, B's row with its exact key settles nothing: it stays as written for A", async () => {
+      const task = await sentThenReplaced(REFUSED);
+      await until(() => task.message()?.status === "failed");
+      task.history.sessionId = "s-B";
+      task.history.messages = [...REPLACEMENT, keyedInB(task.id)];
+      await task.reread();
+      await task.reread();
+      expect(task.message()).toMatchObject({
+        text: "Free some space.",
+        status: "failed",
+        sessionId: "s-A",
+      });
+      expect(task.sends()).toBe(1);
+      task.client.stop();
+    });
+
+    it("a read asked before the Resend, while it was written for A, can't confirm it by A's sequence number in B", async () => {
+      // Accepted in A at 3, never seen; the task replaced by B, which holds another person's row at
+      // 3; a read asked; then the Resend, which the gateway takes elsewhere at 3 too.
+      const task = await sentThenReplaced(
+        () => ({ runId: "run-1", status: "started", messageSeq: 3 }),
+        [() => ({ runId: "run-2", status: "started", messageSeq: 3 })],
+      );
+      await until(() => task.message()?.status === "sent");
+      task.gateway.emit("chat", { runId: "run-1", sessionKey: KEY, seq: 9, state: "final" });
+      await until(() => task.message()?.status === "unconfirmed");
+      task.history.sessionId = "s-B";
+      task.history.messages = REPLACEMENT;
+      await task.reread();
+      await task.hold();
+      task.client.retryMessage(KEY, task.id);
+      await until(() => task.message()?.status === "sent" && task.sends() === 2);
+      await task.release();
+      expect(task.message()).toMatchObject({ status: "sent", messageSeq: 3, sessionId: "s-B" });
+      expect(anchorOf(task, "run-2")).toBeNull();
+      task.client.stop();
+    });
+
+    it("a read asked while the Resend is on its way can't confirm it by the sequence number its acceptance gives", async () => {
+      const answer = deferred<void>();
+      const task = await sentThenReplaced(
+        () => ({ runId: "run-1", status: "started", messageSeq: 3 }),
+        [
+          async () => {
+            await answer.promise;
+            return { runId: "run-2", status: "started", messageSeq: 3 };
+          },
+        ],
+      );
+      await until(() => task.message()?.status === "sent");
+      task.gateway.emit("chat", { runId: "run-1", sessionKey: KEY, seq: 9, state: "final" });
+      await until(() => task.message()?.status === "unconfirmed");
+      task.history.sessionId = "s-B";
+      task.history.messages = REPLACEMENT;
+      await task.reread();
+      task.client.retryMessage(KEY, task.id);
+      await until(() => task.sends() === 2);
+      // Bound to B, it holds no sequence number of A's: that went with A.
+      expect(task.message()).toMatchObject({
+        status: "sending",
+        messageSeq: null,
+        sessionId: "s-B",
+      });
+      await task.hold();
+      answer.resolve();
+      await until(() => task.message()?.status === "sent");
+      await task.release();
+      expect(task.message()).toMatchObject({ status: "sent", messageSeq: 3, sessionId: "s-B" });
+      expect(anchorOf(task, "run-2")).toBeNull();
+      task.client.stop();
+    });
+
+    it("its reply lost, then a run B reports under its id and a second Resend that sends nothing: B's row at A's sequence number settles nothing, B's row with its key does", async () => {
+      // Accepted in A at 3, never seen. The task replaced by B, which holds another person's row
+      // at 3. The person's Resend goes to B, whose reply never comes.
+      const task = await sentThenReplaced(
+        () => ({ runId: "run-1", status: "started", messageSeq: 3 }),
+        [() => new Promise<never>(() => {})],
+        { requestTimeoutMs: 200 },
+      );
+      await until(() => task.message()?.status === "sent");
+      task.gateway.emit("chat", { runId: "run-1", sessionKey: KEY, seq: 9, state: "final" });
+      await until(() => task.message()?.status === "unconfirmed");
+      task.history.sessionId = "s-B";
+      task.history.messages = REPLACEMENT;
+      await task.reread();
+      task.history.inFlightRun = { runId: task.id };
+      task.client.retryMessage(KEY, task.id);
+      // Bound to B by the person's Resend, it keeps no sequence number of A's, answered or not.
+      expect(task.message()).toMatchObject({ sessionId: "s-B", messageSeq: null });
+      await until(() => task.message()?.status === "unknown");
+      expect(task.transcript().runs.find((run) => run.id === task.id)?.bound).toBe(true);
+      // The second Resend finds B running it: out already, and nothing is sent.
+      task.client.retryMessage(KEY, task.id);
+      expect(task.message()).toMatchObject({ status: "sent", sessionId: "s-B", messageSeq: null });
+      await task.reread();
+      expect(task.message()).toMatchObject({ text: "Free some space.", sessionId: "s-B" });
+      expect(task.sends()).toBe(2);
+      task.history.messages = [...REPLACEMENT, keyedInB(task.id)];
+      await task.reread();
+      expect(task.message()).toBeUndefined();
+      expect(task.sends()).toBe(2);
+      task.client.stop();
+    });
+
+    it("a late answer to a read asked before is not taken for the answer to the read asked after it", async () => {
+      const task = await sentThenReplaced(REFUSED);
+      await until(() => task.message()?.status === "failed");
+      // A read asked while the task is A, its answer, as it was then, coming late.
+      const answerNow = task.gateway.handlers["chat.history"]!;
+      const late = deferred<void>();
+      let delaying = true;
+      task.gateway.handlers["chat.history"] = async (params) => {
+        if (!delaying) return answerNow(params);
+        delaying = false;
+        const asItWas = await answerNow(params);
+        await late.promise;
+        return asItWas;
+      };
+      const asked = task.gateway.calls("chat.history").length;
+      task.client.reloadSession(KEY);
+      await until(() => task.gateway.calls("chat.history").length > asked);
+      task.history.sessionId = "s-B";
+      task.history.messages = REPLACEMENT;
+      const reread = task.reread();
+      late.resolve();
+      await reread;
+      expect(task.transcript().sessionId).toBe("s-B");
+      task.client.stop();
+    });
+
+    it.each([
+      ["no session, as a message written now is", undefined, undefined],
+      ["no id, for a session past the id cap", `s-${"x".repeat(MAX_ID_CHARS)}`, ""],
+    ])(
+      "sent again while the task shows %s, it is bound as a message written now would be",
+      async (_, named, bound) => {
+        const task = await sentThenReplaced(REFUSED, [
+          () => ({ runId: "run-2", status: "started" }),
+        ]);
+        await until(() => task.message()?.status === "failed");
+        if (named === undefined) delete task.history.sessionId;
+        else task.history.sessionId = named;
+        task.history.messages = [];
+        await task.reread();
+        task.client.retryMessage(KEY, task.id);
+        if (bound === undefined) expect(task.message()).not.toHaveProperty("sessionId");
+        else expect(task.message()).toMatchObject({ sessionId: bound });
+        task.client.stop();
+      },
+    );
+  },
+);
+
+describe("what a history request keeps of the outbox (F-278)", () => {
+  it("each try keeps, as it is asked, the ids, sequence numbers and sessions of what the gateway accepted, and no words", async () => {
+    const { client, history, send, failFirst, answer, message } = await askedAgain();
+    const id = await send();
+    await failFirst();
+    history.messages = [
+      ...FIRST,
+      { role: "user", content: "Free some space.", __openclaw: { id: "a-3", seq: 3 } },
+    ];
+    evidence.asked.length = 0;
+    await answer();
+    // The try asked after the send was accepted, taken anew: the first try, asked before, held none.
+    expect(evidence.asked).toEqual([[{ id, messageSeq: 3, sessionId: "s-A" }]]);
+    expect(message()).toBeUndefined();
     client.stop();
   });
 });
