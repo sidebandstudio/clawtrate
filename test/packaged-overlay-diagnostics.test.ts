@@ -8,6 +8,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -796,6 +797,31 @@ describe("the taskbar overlay report", () => {
       }
     }
   });
+
+  // A folder under one this process may not search reads as absent to a check first; it is
+  // listed instead, so the refusal is printed. POSIX permissions, and not as root, who has them all.
+  it.skipIf(typeof process.getuid !== "function" || process.getuid() === 0)(
+    "warns about an output folder it may not reach, and says nothing of one that isn't there",
+    async () => {
+      const dir = ownedTemp("clawtrate-overlay-unreachable-");
+      const closed = join(dir, "closed");
+      try {
+        mkdirSync(join(closed, "project"), { recursive: true });
+        chmodSync(closed, 0o000);
+        const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+        const exit = { beforeClose: "not reported", afterClose: "not asked" } as const;
+        const last = vi.fn(async () => ({ code: 0, signal: null }));
+        await recordTeardownExit([join(closed, "project"), join(dir, "absent")], exit, last);
+        expect(last).not.toHaveBeenCalled();
+        expect(printed.mock.calls).toEqual([
+          ["how the app quit could not be recorded beside the overlay report (EACCES)"],
+        ]);
+      } finally {
+        chmodSync(closed, 0o700);
+        removeOwned(dir);
+      }
+    },
+  );
 
   it("writes the teardown's exit beside the next report when one can't take it, asking for the last exit once", async () => {
     const dir = ownedTemp("clawtrate-overlay-sidecars-");

@@ -5,7 +5,7 @@
 // returned: `undefined` for a read that failed or timed out.
 import type { TestInfo } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { OverlayRead } from "./windows.ts";
 
@@ -192,13 +192,14 @@ export async function recordTeardownExit(
     const unlisted = [...outputDirs];
     for (let dir = unlisted.shift(); dir !== undefined; dir = unlisted.shift()) {
       try {
-        if (!existsSync(dir)) continue;
+        // Listed, not checked for first: a check says "not there" also for a folder this process
+        // may not reach. Only a folder that isn't there is passed over without a word.
         for (const entry of readdirSync(dir, { withFileTypes: true })) {
           if (entry.isDirectory()) unlisted.push(join(dir, entry.name));
           else if (entry.isFile() && entry.name === OVERLAY_REPORT) folders.push(dir);
         }
       } catch (problem) {
-        warn(problem);
+        if ((problem as { code?: unknown } | null)?.code !== "ENOENT") warn(problem);
       }
     }
     if (folders.length === 0) return;
