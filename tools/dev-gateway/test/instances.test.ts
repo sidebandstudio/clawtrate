@@ -4,6 +4,7 @@
 // lock workers, stopped by PID.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { devConfig, list, prune, reset, sandboxProblems, start, stop } from "../src/cli.ts";
@@ -266,6 +267,11 @@ describe("per-instance folders, markers and the spawn boundary", () => {
     expect(nodeDir).toMatch(/\/tools\/dev-gateway\/\.run\/path\/[0-9a-f]{12}$/);
     expect(system).toEqual(["/usr/bin", "/bin", "/usr/sbin", "/sbin"]);
     expect(readdirSync(standIns!)).toContain("claude");
+    // #933: a home of the instance's own, there before OpenClaw starts, with no profile in it;
+    // OpenClaw's own folders still follow the person's home.
+    expect(call!.env.HOME).toBe(join(stateDir, "home"));
+    expect(readdirSync(call!.env.HOME!)).toEqual([]);
+    expect(call!.env.OPENCLAW_HOME).toBe(homedir());
   });
 
   it("refuses to run on Windows before anything else", () => {
@@ -297,6 +303,7 @@ describe("per-instance folders, markers and the spawn boundary", () => {
       [
         "PATH",
         "HOME",
+        "OPENCLAW_HOME",
         "OPENCLAW_PROFILE",
         "OPENCLAW_STATE_DIR",
         "OPENCLAW_CONFIG_PATH",

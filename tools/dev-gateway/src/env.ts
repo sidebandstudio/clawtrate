@@ -234,6 +234,18 @@ function allowlisted(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
+ * The home folder OpenClaw runs with: one of the instance's own, inside its state folder, empty of
+ * profile files (#933). Before a command a bot runs on the gateway, both versions read a `PATH`
+ * from a login shell (`$SHELL -l -c`, here `/bin/sh -l -c`, since no `SHELL` is passed) started
+ * with the process's `HOME` and without `ZDOTDIR` (`dist/shell-env-*.mjs`). That shell reads the
+ * profile files in that home, so with the person's own it would run whatever they call. OpenClaw's
+ * own folders follow `OPENCLAW_HOME`, which stays the person's home, so they don't move.
+ */
+export function gatewayHome(stateDir: string): string {
+  return join(stateDir, "home");
+}
+
+/**
  * The whole environment OpenClaw runs with: an allowlist from the caller plus
  * the dev profile paths. Provider keys, tokens, base URLs and profile overrides
  * in the caller's shell never reach the gateway or the CLI.
@@ -255,7 +267,8 @@ export function openclawEnv(
     ...(instance.name !== null && source.FS_SAFE_NATIVE_MODE === "require"
       ? { FS_SAFE_NATIVE_MODE: "require" }
       : {}),
-    HOME: homedir(),
+    HOME: gatewayHome(instance.stateDir),
+    OPENCLAW_HOME: homedir(),
     OPENCLAW_PROFILE: profileFor(instance.name),
     OPENCLAW_STATE_DIR: instance.stateDir,
     OPENCLAW_CONFIG_PATH: join(instance.stateDir, "openclaw.json"),
@@ -407,6 +420,7 @@ export class OpenclawRunner {
       stateDir: this.stateDir,
       gatewayPort: this.gatewayPort(),
     };
+    mkdirSync(gatewayHome(this.stateDir), { recursive: true });
     return {
       cwd: this.stateDir,
       env: openclawEnv(process.env, instance, this.nodeDir(), agentStandInsDir()),

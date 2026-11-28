@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -12,7 +13,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -28,6 +29,7 @@ import {
 import {
   AGENT_STAND_INS_DIR,
   agentStandInsDir,
+  gatewayHome,
   gatewayPath,
   nodeLinkDir,
   openclawEnv,
@@ -308,6 +310,7 @@ describe("child process environment", () => {
       ...PASSTHROUGH_ENV,
       "PATH",
       "HOME",
+      "OPENCLAW_HOME",
       "OPENCLAW_PROFILE",
       "OPENCLAW_STATE_DIR",
       "OPENCLAW_CONFIG_PATH",
@@ -486,6 +489,100 @@ describe("a gateway's PATH (#933)", () => {
   it("is what the seeded config puts first for a command run on the gateway", () => {
     expect(devConfig("t").tools.exec.pathPrepend).toEqual([AGENT_STAND_INS]);
     expect(AGENT_STAND_INS_DIR).toBe(AGENT_STAND_INS);
+  });
+});
+
+describe("the gateway's home (#933)", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+  const temp = () => {
+    const dir = mkdtempSync(join(tmpdir(), "clawtrate-home-"));
+    dirs.push(dir);
+    return dir;
+  };
+  /** The profile files a login or interactive sh, bash or zsh reads in its home. */
+  const PROFILES = [
+    ...[".zshenv", ".zprofile", ".zshrc", ".zlogin"],
+    ...[".profile", ".bash_profile", ".bashrc"],
+  ];
+  /**
+   * The login shells OpenClaw starts to read a `PATH` (`dist/shell-env-*.mjs`): the process's
+   * `$SHELL` when /etc/shells lists it, else `/bin/sh`, with `-l -c`; bash with `-lic` for the
+   * environment import, which the development config refuses (`env.shellEnv`).
+   */
+  const LOGIN_SHELLS = [
+    ["/bin/sh", "-l", "-c"],
+    ["/bin/bash", "-l", "-c"],
+    ["/bin/bash", "-lic"],
+    ["/bin/zsh", "-l", "-c"],
+    ["/bin/zsh", "-lic"],
+  ].filter(([shell]) => existsSync(shell!));
+
+  /** A person's home whose every profile file runs a program by its full path, which notes it. */
+  const trappedHome = () => {
+    const home = temp();
+    const marker = join(home, "ran.txt");
+    const tool = join(home, "bin", "agent-tool");
+    mkdirSync(join(home, "bin"));
+    writeFileSync(tool, `#!/bin/sh\nprintf '%s\\n' "$1" >> '${marker}'\n`);
+    chmodSync(tool, 0o755);
+    for (const file of PROFILES) writeFileSync(join(home, file), `'${tool}' ${file}\n`);
+    const ran = () => (existsSync(marker) ? readFileSync(marker, "utf8").trim() : "");
+    return { home, ran };
+  };
+
+  /** One login shell as OpenClaw starts it: the gateway's environment, without `ZDOTDIR`. */
+  const loginShell = (argv: string[], env: NodeJS.ProcessEnv, cwd: string) => {
+    const { ZDOTDIR: _, ...rest } = env;
+    return spawnSync(argv[0]!, [...argv.slice(1), "printf '\\0'; env -0"], {
+      cwd,
+      env: rest,
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 15_000,
+    });
+  };
+
+  it("is a folder of the instance's own, whatever home, shell or profile the caller has", () => {
+    const stateDir = join(temp(), ".openclaw-clawtrate-dev-alpha");
+    const caller = {
+      PATH: "/usr/bin",
+      HOME: "/somewhere/else",
+      SHELL: "/bin/zsh",
+      ZDOTDIR: "/somewhere/else/.zsh",
+      ENV: "/somewhere/else/.shrc",
+      BASH_ENV: "/somewhere/else/.bashrc",
+      OPENCLAW_LOAD_SHELL_ENV: "1",
+      OPENCLAW_HOME: "/somewhere/else",
+    };
+    const env = openclawEnv(caller, { name: "alpha", stateDir, gatewayPort: 19240 });
+    expect(gatewayHome(stateDir)).toBe(join(stateDir, "home"));
+    expect(env.HOME).toBe(join(stateDir, "home"));
+    // OpenClaw's own folders resolve as before: from the home this tool runs under.
+    expect(env.OPENCLAW_HOME).toBe(homedir());
+    for (const key of ["SHELL", "ZDOTDIR", "ENV", "BASH_ENV", "OPENCLAW_LOAD_SHELL_ENV"])
+      expect(env[key], key).toBeUndefined();
+  });
+
+  it("keeps a login shell the gateway starts from running anything a person's profile calls", () => {
+    const person = trappedHome();
+    const stateDir = join(temp(), ".openclaw-clawtrate-dev-alpha");
+    mkdirSync(gatewayHome(stateDir), { recursive: true });
+    const instance = { name: "alpha", stateDir, gatewayPort: 19240 };
+    const env = openclawEnv({ HOME: person.home, LANG: "C" }, instance);
+    expect(LOGIN_SHELLS.length).toBeGreaterThan(1);
+    for (const argv of LOGIN_SHELLS) {
+      const run = loginShell(argv, env, stateDir);
+      expect(run.status, `${argv.join(" ")}: ${run.stderr}`).toBe(0);
+      expect(person.ran(), argv.join(" ")).toBe("");
+    }
+    // The same shells with the person's home run their profile: the tripwire is live.
+    for (const argv of LOGIN_SHELLS) {
+      const before = person.ran();
+      loginShell(argv, { ...env, HOME: person.home }, stateDir);
+      expect(person.ran().length, argv.join(" ")).toBeGreaterThan(before.length);
+    }
   });
 });
 
