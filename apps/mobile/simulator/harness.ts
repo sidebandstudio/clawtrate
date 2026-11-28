@@ -597,6 +597,8 @@ function simctlTimedOut(stderr: string): boolean {
  * With `total`, the read has `total.ms` in all from its start: each attempt is
  * given the smaller of its own limit and what is left, no attempt starts once
  * it is spent, and it fails rather than pause when the pause would spend it.
+ * A last attempt stopped at a limit that `total` cut short fails as `total`
+ * running out, not as its own limit.
  */
 export function simctlRead(
   args: string[],
@@ -616,7 +618,10 @@ export function simctlRead(
     const timedOut =
       stoppedAtLimit(result) ||
       (exited(result) && result.status !== 0 && simctlTimedOut(result.stderr));
-    if (!timedOut || attempt === SIMCTL_READ_ATTEMPTS) return simctlOutput(args, result, within);
+    if (!timedOut || attempt === SIMCTL_READ_ATTEMPTS) {
+      if (stoppedAtLimit(result) && within < limit) throw ranOut();
+      return simctlOutput(args, result, within);
+    }
     if (end - clock() <= SIMCTL_READ_PAUSE) throw ranOut();
     pause(SIMCTL_READ_PAUSE);
   }

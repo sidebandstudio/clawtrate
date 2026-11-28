@@ -266,6 +266,16 @@ describe("a read with a time limit in all (#1048)", () => {
     expect(simctl.pauses).toEqual([]);
   });
 
+  it("fails as its time running out when that cut the last attempt short and our limit stopped it", () => {
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    // F-557's minute: two 20-second timeouts and their pauses leave the last attempt 18 seconds.
+    const simctl = clocked(20_000, [failure(TIMED_OUT), failure(TIMED_OUT), stopped()]);
+    expect(() => appLog(45, 60_000, simctl.run, simctl.pause, simctl.now)).toThrow(
+      /^simctl spawn booted log show .*: ran out of its 60000 ms$/,
+    );
+    expect(simctl.limits).toEqual([60_000, 39_000, 18_000]);
+  });
+
   it("gives the token checks' log read as long in all as one attempt, so one that hangs is not asked again", () => {
     vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
     const simctl = clocked(Infinity, [stopped(), answer("never read")]);
