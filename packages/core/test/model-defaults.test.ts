@@ -10,6 +10,8 @@ import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
 import { gatewayStamp, initialState } from "../src/types.ts";
 import { parseBridgeCommand, type BridgeCommand } from "../src/bridge.ts";
 import { enforceState } from "../src/state-bounds.ts";
+import { NotSentError } from "../src/client.ts";
+import { DEFAULTS_NOT_SENT } from "../src/accounts-engine.ts";
 
 /** Both versions answered these for the paths a Models change writes. */
 const HOT = { "agents.defaults.model": "hot", "agents.defaults.thinkingDefault": "hot" } as const;
@@ -37,6 +39,33 @@ const primaryOf = (fake: AccountsGateway) =>
 const fallbacksOf = (fake: AccountsGateway) =>
   (fake.config.agents as { defaults: { model: { fallbacks?: string[] | null } } }).defaults.model
     .fallbacks;
+
+/**
+ * The fake's config as another device wrote it, with `${NAME}` substitutions; `config.get` answers
+ * with them resolved, and the config as written in `parsed`, as OpenClaw does.
+ */
+function substitutes(fake: AccountsGateway, values: Record<string, string>) {
+  const resolve = (value: unknown): unknown =>
+    typeof value === "string"
+      ? value.replace(/\$\{(\w+)\}/g, (whole, name: string) => values[name] ?? whole)
+      : Array.isArray(value)
+        ? value.map(resolve)
+        : value && typeof value === "object"
+          ? Object.fromEntries(Object.entries(value).map(([key, each]) => [key, resolve(each)]))
+          : value;
+  const get = fake.gateway.handlers["config.get"]!;
+  fake.gateway.handlers["config.get"] = (params) => {
+    const answer = get(params) as { config: unknown };
+    return { ...answer, config: resolve(answer.config), parsed: answer.config };
+  };
+}
+
+const sentModel = (fake: AccountsGateway) =>
+  (
+    JSON.parse((fake.gateway.calls("config.patch").at(-1) as { raw: string }).raw) as {
+      agents: { defaults: { model: Record<string, unknown> } };
+    }
+  ).agents.defaults.model;
 
 /** Every acme account is expired in otto's auth view, so no acme account is usable by all. */
 function acmeExpiredForOtto(fake: AccountsGateway) {
@@ -486,6 +515,125 @@ describe("F-569: Settings › Models: the defaults every bot uses", () => {
       );
       expect(fake.gateway.calls("config.patch")).toHaveLength(sent);
     }
+  });
+
+  it("a Put back confirmed with Save and restart leaves a substitution another device wrote since", async () => {
+    const { client, fake, stamp, accounts } = await models();
+    substitutes(fake, { MODEL_REF: "acme/dev-2" });
+    await client.setModelDefaults({ primary: "acme/dev-2" }, false, stamp);
+    fake.config.gateway = { reload: { mode: "off" } };
+    fake.revision += 1;
+    await client.putBackModelDefaults(stamp, accounts().defaultsChange?.id);
+    const held = accounts().defaultsChange;
+    expect(held).toMatchObject({ status: "held", putBack: true });
+    // Another device writes `${MODEL_REF}`, which resolves to the same model.
+    (fake.config.agents as { defaults: Record<string, unknown> }).defaults.model = {
+      primary: "${MODEL_REF}",
+    };
+    fake.revision += 1;
+    const sent = fake.gateway.calls("config.patch").length;
+    await client.setModelDefaults({}, true, stamp, undefined, held?.id);
+    expect(fake.gateway.calls("config.patch")).toHaveLength(sent);
+    expect(accounts().defaultsChange).toMatchObject({ status: "changedSince" });
+    expect(primaryOf(fake)).toBe("${MODEL_REF}");
+  });
+
+  it("a backup edit sends every other backup as the config writes it, substitutions untouched", async () => {
+    const fake = withLookup(new AccountsGateway());
+    fake.config.agents = {
+      ...(fake.config.agents as object),
+      defaults: { model: { primary: "acme/dev-1", fallbacks: ["acme/dev-2", "${BACKUP_REF}"] } },
+    };
+    substitutes(fake, { BACKUP_REF: "globex/dev-1" });
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    const stamp = gatewayStamp(client.state.connection);
+    expect(accounts().defaults?.fallbacks).toEqual(["acme/dev-2", "globex/dev-1"]);
+    // Removing the first sends the second as written.
+    await client.setModelDefaults({}, false, stamp, { operation: "remove", model: "acme/dev-2" });
+    expect(sentModel(fake)).toEqual({ fallbacks: ["${BACKUP_REF}"] });
+    expect(fallbacksOf(fake)).toEqual(["${BACKUP_REF}"]);
+    expect(accounts().defaults?.fallbacks).toEqual(["globex/dev-1"]);
+    expect(accounts().defaultsChange?.status).toBe("saved");
+    // Adding one keeps it too.
+    await client.setModelDefaults({}, false, stamp, { operation: "add", model: "acme/dev-2" });
+    expect(sentModel(fake)).toEqual({ fallbacks: ["${BACKUP_REF}", "acme/dev-2"] });
+    // Changing the default beside it sends no backup list at all.
+    await client.setModelDefaults({ primary: "acme/dev-1@acme:work" }, false, stamp);
+    expect(sentModel(fake)).toEqual({ primary: "acme/dev-1@acme:work" });
+    expect(fallbacksOf(fake)).toEqual(["${BACKUP_REF}", "acme/dev-2"]);
+  });
+
+  it("a backup list OpenClaw supplies as one substitution can't be edited here", async () => {
+    const fake = withLookup(new AccountsGateway());
+    fake.config.agents = {
+      ...(fake.config.agents as object),
+      defaults: { model: { primary: "acme/dev-1", fallbacks: ["acme/dev-2"] } },
+    };
+    const get = fake.gateway.handlers["config.get"]!;
+    fake.gateway.handlers["config.get"] = (params) => ({
+      ...(get(params) as object),
+      parsed: { agents: { defaults: { model: { primary: "acme/dev-1", fallbacks: "${LIST}" } } } },
+    });
+    const { client } = await accountsClient({ gateway: fake });
+    const stamp = gatewayStamp(client.state.connection);
+    await expect(
+      client.setModelDefaults({}, false, stamp, { operation: "remove", model: "acme/dev-2" }),
+    ).rejects.toThrow("OpenClaw supplies the backup list indirectly.");
+    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+  });
+
+  it("a held change whose Save and restart sent nothing stays held, and the same change saves", async () => {
+    const fake = withLookup(new AccountsGateway());
+    fake.config.gateway = { reload: { mode: "off" } };
+    const run = await accountsClient({ gateway: fake });
+    const stamp = gatewayStamp(run.client.state.connection);
+    await run.client.setModelDefaults({ primary: "acme/dev-2" }, false, stamp);
+    const held = run.accounts().defaultsChange;
+    expect(held).toMatchObject({ status: "held" });
+    // The client can't send the patch: nothing leaves it.
+    const protocol = (
+      run.client as unknown as {
+        protocol: { request: (method: string, ...rest: unknown[]) => Promise<unknown> };
+      }
+    ).protocol;
+    const request = protocol.request.bind(protocol);
+    protocol.request = (method, ...rest) =>
+      method === "config.patch" ? Promise.reject(new NotSentError()) : request(method, ...rest);
+    await expect(run.client.setModelDefaults({}, true, stamp, undefined, held?.id)).rejects.toThrow(
+      DEFAULTS_NOT_SENT,
+    );
+    protocol.request = request;
+    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+    expect(run.accounts().defaultsChange).toEqual(held);
+    // Try again: the same change is sent once.
+    const patch = fake.gateway.handlers["config.patch"]!;
+    fake.gateway.handlers["config.patch"] = (params) => {
+      const answer = patch(params);
+      setTimeout(() => fake.gateway.dropAll(), 5);
+      return answer;
+    };
+    await run.client.setModelDefaults({}, true, stamp, undefined, held?.id);
+    expect(fake.gateway.calls("config.patch")).toHaveLength(1);
+    expect(primaryOf(fake)).toBe("acme/dev-2");
+  });
+
+  it("a whole list refuses a second copy of a backup already there", async () => {
+    const fake = withLookup(new AccountsGateway());
+    fake.config.agents = {
+      ...(fake.config.agents as object),
+      defaults: { model: { primary: "acme/dev-1", fallbacks: ["acme/dev-2@acme:work"] } },
+    };
+    const { client } = await accountsClient({ gateway: fake });
+    const stamp = gatewayStamp(client.state.connection);
+    await expect(
+      client.setModelDefaults(
+        { fallbacks: ["acme/dev-2@acme:work", "acme/dev-2@acme:work"] },
+        false,
+        stamp,
+      ),
+    ).rejects.toThrow("A backup model is listed twice.");
+    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+    expect(fallbacksOf(fake)).toEqual(["acme/dev-2@acme:work"]);
   });
 
   it("a whole list may keep a backup whose own account expired, but adds none", async () => {

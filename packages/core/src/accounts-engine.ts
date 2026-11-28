@@ -261,6 +261,9 @@ export const MAX_CREATE_AVATAR_CHARS = MAX_PICTURE_CHARS;
 /** The most steps one sign-in is followed through before Clawtrate stops it. */
 export const MAX_SIGNIN_STEPS = 64;
 
+/** Said when confirming a held Models change sent nothing: it can be tried again as it is. */
+export const DEFAULTS_NOT_SENT = "Nothing reached OpenClaw, so nothing changed. Try again.";
+
 export class AccountsEngine {
   /** How each account was made, from Clawtrate's own record of the sign-ins it started. */
   private readonly kinds = new Map<string, KindRecord>();
@@ -3722,6 +3725,7 @@ export class AccountsEngine {
     if (!read?.config || read.valid === false || typeof read.hash !== "string" || !read.hash)
       throw new Error("OpenClaw didn't provide a configuration revision to save against.");
     const found = readModelDefaults(read.config);
+    const authored = Object.hasOwn(read, "parsed") ? readModelDefaults(read.parsed) : found;
     const undoing = previous?.status === "saved" || previous?.putBack === true;
     if (!undoing)
       this.checkDefaults(edit ? {} : requested, edit, found.primary, found.fallbacks ?? []);
@@ -3741,6 +3745,21 @@ export class AccountsEngine {
       this.showDefaults(found, readSeq);
       throw new Error("Changed on another device. Choose the change again to save.");
     }
+    // Every backup this change keeps is sent back as the config writes it: a substitution another
+    // device wrote in one entry stays theirs. Entries match the resolved list one for one.
+    const written = authored.fallbacks ?? [];
+    if (editingBackups && written.length !== list.length)
+      throw new Error(
+        "OpenClaw supplies the backup list indirectly. The backup list can't be edited here.",
+      );
+    const asWritten = (fallbacks: string[] | null): string[] | null => {
+      if (!fallbacks) return fallbacks;
+      const left = list.map((ref, i) => ({ ref, as: written[i]! }));
+      return fallbacks.map((ref) => {
+        const at = left.findIndex((each) => each.ref === ref);
+        return at < 0 ? ref : left.splice(at, 1)[0]!.as;
+      });
+    };
     let after = requested;
     if (edit) {
       const key = (ref: string) => {
@@ -3748,7 +3767,7 @@ export class AccountsEngine {
         return parsed ? `${parsed.provider}/${parsed.model}` : ref;
       };
       // The model as the catalog names it, with the account the edit was checked for.
-      const written = (ref: string) => {
+      const named = (ref: string) => {
         const parsed = resolveDefaultsModel(ref, ctx.get().models);
         return parsed ? formatModelRef(parsed) : ref;
       };
@@ -3767,18 +3786,19 @@ export class AccountsEngine {
         edit.operation === "remove" && index >= 0
           ? list.toSpliced(index, 1)
           : edit.operation === "add" && !exists
-            ? [...list, written(edit.model)]
+            ? [...list, named(edit.model)]
             : found.fallbacks;
       after = { fallbacks };
     }
     const fields = Object.keys(after) as Array<keyof DefaultsValues>;
     const before = defaultsValues(found, fields);
     const expected = previous?.status === "saved" ? previous.after : previous?.before;
-    const authored = Object.hasOwn(read, "parsed") ? readModelDefaults(read.parsed) : found;
-    // Put back also compares what is written: a substitution another device wrote since, which
-    // resolves to the same model, is still theirs.
+    // Put back, and a held change confirmed later, also compare what is written: a substitution
+    // another device wrote since, which resolves to the same model, is still theirs. (A held change
+    // made over a substitution, `canPutBack` false, compared only what it resolves to.)
     const rewritten =
-      previous?.status === "saved" &&
+      previous !== null &&
+      (previous.status === "saved" || previous.canPutBack !== false) &&
       expected !== undefined &&
       !sameDefaults(expected, defaultsValues(authored, fields));
     if (
@@ -3803,7 +3823,11 @@ export class AccountsEngine {
       throw new Error(
         "OpenClaw supplies the default model indirectly. The backup list can't be edited here.",
       );
-    const patchValues = preservePrimary ? { ...after, primary: found.primary } : after;
+    const readBackValues = preservePrimary ? { ...after, primary: found.primary } : after;
+    const patchValues =
+      "fallbacks" in readBackValues
+        ? { ...readBackValues, fallbacks: asWritten(readBackValues.fallbacks ?? null) }
+        : readBackValues;
     const restart = !unchanged && (found.reloadOff || (await this.restartBound(ctx, fields)));
     assertReady();
     // The accounts may have changed during the lookup.
@@ -3857,6 +3881,13 @@ export class AccountsEngine {
           stale && ctx.connected() && named() && !retired()
             ? await ctx.request("config.get", {}).then(asRecord, () => null)
             : null;
+        const unsent = !sent || (error instanceof Error && error.name === "NotSentError");
+        if (unsent && previous?.status === "held") {
+          // Nothing reached OpenClaw: the same change waits for Save and restart again.
+          if (!retired() && ctx.get().defaultsChange?.id === change.id)
+            this.setDefaultsChange(previous);
+          throw new Error(DEFAULTS_NOT_SENT, { cause: error });
+        }
         if (!retired() && ctx.get().defaultsChange?.id === change.id) {
           const failed: DefaultsChange = {
             ...change,
@@ -3878,7 +3909,7 @@ export class AccountsEngine {
       this.setDefaultsChange({ ...change, status: "restarting", at: ctx.now() });
     await this.readBackDefaults(
       change,
-      patchValues,
+      readBackValues,
       read.configRevisionHash,
       acknowledged,
       noop,
