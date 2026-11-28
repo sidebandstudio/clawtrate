@@ -341,6 +341,15 @@ describe("the card for this computer, after This computer", () => {
     expect(html).toContain(">Look again</button>");
   });
 
+  it("F-602: after the host read again by itself, the unfinished read's card offers Look again first; settings it can't use offer Advanced first", () => {
+    const order = (reason: SetupLook["reason"]) => {
+      const html = render(local(), found({ outcome: "cant-tell", reason, access: null }));
+      return html.indexOf(">Look again</button>") < html.indexOf(">Use Advanced</button>");
+    };
+    expect(order("settings-unfinished")).toBe(true);
+    expect(order("settings")).toBe(false);
+  });
+
   it("without local connect, the card is as it was", () => {
     const info: HostInfo = { ...local(), setup: { look: true, pair: true, platform: "darwin" } };
     const html = render(

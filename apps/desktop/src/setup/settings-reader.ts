@@ -35,8 +35,15 @@ import {
 import { accountHome, packagedApp, personsLaunch, SetupRefusedError } from "./world.ts";
 
 export const SETTINGS_LIMIT = 1024 * 1024;
-/** The helper's deadline, and the parse worker's. */
+/** The helper's deadline, and the parse worker's first. */
 export const READ_DEADLINE_MS = 2_000;
+/**
+ * A parse whose worker gave no answer (still starting at its deadline on a busy computer, or
+ * ended before it answered) says nothing about the settings: it is started again this many
+ * times, each with twice the last one's time, before the look says it couldn't finish. Settings
+ * the worker answered it can't use are said at once. At the usual deadline: 2 + 4 + 8 = 14 s.
+ */
+export const PARSE_RETRIES = 2;
 const WORKER_LIMITS = { maxOldGenerationSizeMb: 32, maxYoungGenerationSizeMb: 8, stackSizeMb: 4 };
 /** All the helper may write: "ok <device> <inode>\n" and at most the limit, or one refusal line. */
 const HELPER_OUTPUT_LIMIT = SETTINGS_LIMIT + 45;
@@ -299,7 +306,10 @@ async function readProfile(
   if (opened.kind === "refused") return opened;
   const text = opened.bytes.toString("utf8");
   opened.bytes.fill(0);
-  const parsed = await parseInWorker(text, profile, options.worker, options.deadlineMs);
+  const deadlineMs = options.deadlineMs ?? READ_DEADLINE_MS;
+  let parsed = await parseInWorker(text, profile, options.worker, deadlineMs);
+  for (let retry = 1; retry <= PARSE_RETRIES && unanswered(parsed); retry += 1)
+    parsed = await parseInWorker(text, profile, options.worker, deadlineMs * 2 ** retry);
   if (parsed.kind !== "found") return parsed;
   return {
     kind: "found",
@@ -622,6 +632,10 @@ async function readThroughProc(home: FileHandle, folder: string, file: string): 
     await dir?.close();
   }
 }
+
+/** The worker gave no answer: it crashed, met a limit or its deadline, or answered nothing usable. */
+const unanswered = (parsed: Parsed) =>
+  parsed.kind === "refused" && parsed.reason === "unreadable" && parsed.why === "worker";
 
 /** The lexer, `json5` and the rules, in a worker with resource limits and a deadline. */
 export function parseInWorker(

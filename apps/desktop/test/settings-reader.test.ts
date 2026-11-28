@@ -38,6 +38,7 @@ import {
   holdHome,
   openSettingsFile,
   parseInWorker,
+  PARSE_RETRIES,
   preflight,
   readBounded,
   readLocalSettings,
@@ -45,6 +46,7 @@ import {
   SETTINGS_LIMIT,
 } from "../src/setup/settings-reader.ts";
 import { accountHome, packagedApp, SetupRefusedError } from "../src/setup/world.ts";
+import { standInParseWorker } from "./fixtures/stand-in-parse-worker.ts";
 
 const ROOT = join(import.meta.dirname, "../../..");
 const WORKER = new URL("../src/setup/settings-parse.ts", import.meta.url);
@@ -870,6 +872,45 @@ parentPort.postMessage({ kind: "found", token, port: 1 });\n`;
       reason: "credential",
       why: "empty",
     });
+  });
+});
+
+describe.skipIf(!posix)("a parse that gives no answer is read again (#1079)", () => {
+  const readWith = (path: string, worker: URL, deadlineMs: number) =>
+    readLocalSettings({ home: path, platform, helper, sandboxed: true, worker, deadlineMs });
+  const deadlineMs = 1_000;
+  /** Each start's deadline doubles: the whole wait of every start the bound allows. */
+  const allStarts = Array.from({ length: PARSE_RETRIES + 1 }, (_, at) => deadlineMs * 2 ** at);
+  const whole = allStarts.reduce((sum, each) => sum + each, 0);
+
+  it("F-602: a worker still starting at its deadline once is started again, and the settings are found", async () => {
+    const { path } = home();
+    const worker = standInParseWorker(path, "slow-once");
+    const [result] = await readWith(path, worker.url, deadlineMs);
+    // Without the retry: the unfinished read, and the look's card.
+    expect(result!.outcome).toMatchObject({ kind: "found", port: 19555 });
+    expect(worker.starts()).toBeGreaterThanOrEqual(2);
+  });
+
+  it("F-602: a worker that never answers is the unfinished read once the bounded retries are spent, not before and not later", async () => {
+    const { path } = home();
+    const worker = standInParseWorker(path, "never");
+    const started = Date.now();
+    const [result] = await readWith(path, worker.url, deadlineMs);
+    const took = Date.now() - started;
+    expect(result!.outcome).toEqual(workerFailed);
+    expect(took).toBeGreaterThanOrEqual(whole - 50);
+    expect(took).toBeLessThan(whole + 5_000);
+    expect(worker.starts()).toBeLessThanOrEqual(PARSE_RETRIES + 1);
+  }, 30_000);
+
+  it("F-602: settings the worker answered it can't use are said at once, with no second start", async () => {
+    const { path } = home({ text: "{ gateway: { port: 19555, auth: { token: 1 } } }" });
+    const worker = standInParseWorker(path, "real");
+    const [result] = await readWith(path, worker.url, 10_000);
+    expect(result!.outcome).toMatchObject({ kind: "refused" });
+    expect(result!.outcome).not.toEqual(workerFailed);
+    expect(worker.starts()).toBe(1);
   });
 });
 

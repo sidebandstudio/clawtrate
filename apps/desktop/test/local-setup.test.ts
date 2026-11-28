@@ -54,7 +54,7 @@ import type { Installer } from "../src/setup/install.ts";
 import { SetupController } from "../src/setup/controller.ts";
 import { localPortAllowed, provedRouteFor, type LocalConnect } from "../src/setup/local-connect.ts";
 import { OPENCLAW_PINS } from "../src/setup/openclaw-pins.ts";
-import { HeldToken } from "../src/setup/settings-reader.ts";
+import { HeldToken, PARSE_RETRIES } from "../src/setup/settings-reader.ts";
 import { productionWorld, SetupRefusedError } from "../src/setup/world.ts";
 import {
   FOLDER,
@@ -64,6 +64,7 @@ import {
   startGateway,
   type DevGateway,
 } from "./fixtures/local-gateway.ts";
+import { standInParseWorker } from "./fixtures/stand-in-parse-worker.ts";
 
 const platform = process.platform;
 const mac = platform === "darwin";
@@ -480,6 +481,67 @@ describe.skipIf(!mac)(
           expect([...scopes].sort()).toEqual([...FULL_SCOPES].sort());
           expect(client.state.connection).toMatchObject({ status: "connected", fullPairing: true });
         } finally {
+          client.stop();
+          await server.close();
+        }
+      },
+    );
+
+    it.each(["slow-once", "never"] as const)(
+      "F-505: after the install, a settings read whose worker gives no answer is read again by itself before any card (worker: %s)",
+      async (mode) => {
+        const home = newHome();
+        const gateway = silentGateway();
+        const server = await bridged(gateway);
+        const local: LocalConnect = {
+          home,
+          helper: standInHelper(home),
+          platform,
+          sandboxed: true,
+          deadlineMs: 2_000,
+        };
+        const folder = ".openclaw-clawtrate";
+        const worker = standInParseWorker(mkdtempSync(join(scratch, "worker-")), mode);
+        const installer = () =>
+          ({
+            leftoverProgram: async () => null,
+            run: async () => {
+              settingsFile(home, folder, tokenSettings(server.port, "new-gateway-token"));
+              proofFile(home, folder, provedAnswer(home, folder, server.port, "2026.11.10"));
+              return { ok: true, port: server.port, env: {}, program: join(home, "stand-in") };
+            },
+          }) as unknown as Installer;
+        const { client, setup } = localApp(local, { installer, worker: worker.url });
+        // Every screen setup published, read for a "can't tell" card.
+        const published = vi.spyOn(client, "setSetup");
+        const cards = () =>
+          published.mock.calls
+            .map(([state]) => state?.look)
+            .filter((look) => look?.outcome === "cant-tell")
+            .map((look) => look?.reason);
+        try {
+          await client.start({ resume: false });
+          await setup.lookAtStart();
+          expect(setup.current.look?.outcome).toBe("not-found");
+          // Nothing was parsed before the install wrote its profile's settings.
+          expect(worker.starts()).toBe(0);
+          await setup.install();
+          if (mode === "slow-once") {
+            // Without the read again: the unfinished read's card, and no Connect.
+            await until(() => setup.current.phase === "done", 60_000);
+            expect(cards()).toEqual([]);
+            expect(gateway.connects).toHaveLength(1);
+          } else {
+            expect(setup.current).toMatchObject({
+              phase: "found",
+              look: { outcome: "cant-tell", reason: "settings-unfinished" },
+            });
+            expect(new Set(cards())).toEqual(new Set(["settings-unfinished"]));
+            expect(worker.starts()).toBe(PARSE_RETRIES + 1);
+            expect(gateway.connects).toHaveLength(0);
+          }
+        } finally {
+          published.mockRestore();
           client.stop();
           await server.close();
         }
