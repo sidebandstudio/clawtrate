@@ -223,6 +223,7 @@ describe("a routine that ends itself", () => {
       job: { ...job, name: "Another name" },
     });
     await h.fire("cron_changed", { action: "removed", jobId: "j1" });
+    await h.fire("after_tool_call", removed(), {});
     expect(await h.ended.lookup("j1:rr")).toMatchObject({
       definition: { name: job.name },
       complete: false,
@@ -241,17 +242,56 @@ describe("a routine that ends itself", () => {
     expect(await h.ended.lookup("j1:rr")).toBeUndefined();
   });
 
-  it("the gateway's own report of the removal settles it too", async () => {
-    const h = host();
-    h.fire("before_prompt_build", {}, routine);
-    await h.fire("before_tool_call", remove, {});
-    await h.fire("cron_changed", { action: "removed", jobId: "j1" });
-    expect(await h.ended.lookup("j1:rr")).toMatchObject({
-      jobId: "j1",
-      definition: null,
-      complete: false,
-    });
-  });
+  it.each([
+    ["removed: false", { result: { details: { ok: true, removed: false } } }],
+    ["not found", { error: "cron job not found: j1" }],
+    ["no removed: true", { result: { details: { ok: true } } }],
+  ])(
+    "a removal by someone else while the routine's own waits isn't journaled as the routine's, when its call answers %s",
+    async (_answer, outcome) => {
+      const h = host();
+      await h.fire("cron_changed", { action: "started", jobId: "j1", job });
+      await h.fire("before_prompt_build", {}, routine);
+      expect(await h.fire("before_tool_call", remove, {})).toBeUndefined();
+      // A person removes it first: the report doesn't say who did.
+      await h.fire("cron_changed", { action: "removed", jobId: "j1", job });
+      expect(await h.ended.lookup("j1:rr")).toBeUndefined();
+      await h.fire("after_tool_call", { ...remove, ...outcome }, {});
+      expect(await h.ended.lookup("j1:rr")).toBeUndefined();
+    },
+  );
+
+  it.each(["data", "job"])(
+    "an add carrying the routine in job.%s journals the routine, not its wrapper",
+    async (wrapper) => {
+      const h = host();
+      await h.fire("before_prompt_build", {}, typed);
+      const fullJob = {
+        name: job.name,
+        schedule: job.schedule,
+        payload: job.payload,
+        delivery: { mode: "none" },
+      };
+      const add = call("automations", { action: "add", job: { [wrapper]: fullJob } }, "a1");
+      const passed = (await h.fire("before_tool_call", add, toolCtx)) as { params: Json };
+      const initial = { ...job, enabled: false, updatedAtMs: 10 };
+      await h.fire("cron_changed", { action: "added", jobId: "j1", job: initial });
+      await h.fire(
+        "after_tool_call",
+        { ...add, params: passed.params, result: { details: initial } },
+        toolCtx,
+      );
+      await h.fire("before_prompt_build", {}, routine);
+      expect(await h.fire("before_tool_call", remove, {})).toBeUndefined();
+      await h.fire("after_tool_call", removed(), {});
+      expect(await h.ended.lookup("j1:rr")).toMatchObject({
+        complete: true,
+        definition: { ...fullJob, id: "j1", enabled: false },
+      });
+      const kept = (await h.ended.lookup("j1:rr")) as { definition: Json };
+      expect(kept.definition).not.toHaveProperty(wrapper);
+    },
+  );
 
   it.each(["matching", "changed", "delivery-only", "early edit", "run completion"])(
     "journals the current routine when the gateway reports %s",

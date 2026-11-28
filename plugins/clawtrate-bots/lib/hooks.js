@@ -91,6 +91,14 @@ export function addedId(result) {
   return null;
 }
 
+/**
+ * The routine a scheduler `add` saves from its `job`: its `data`, else its
+ * nested `job`, else the `job` itself, as the tool reads it on both versions
+ * (2026.10.6 dist/cron-tool-B3cH3Sr5.mjs:322-323, `canonicalizeCronToolObject`;
+ * 2026.11.10 dist/cron-tool-creator-cap-DfAgOD5V.mjs, the same).
+ */
+const savedJobOf = (job) => (isRecord(job.data) ? job.data : isRecord(job.job) ? job.job : job);
+
 /** A tool result's JSON: its details, else its first text block parsed. */
 function resultJson(result) {
   if (isRecord(result?.details) && Object.keys(result.details).length > 0) return result.details;
@@ -272,7 +280,7 @@ export function createHooks(api, options = {}) {
     if (action === "add" && !failed) {
       // The plugin's own full copy of a routine made through a call it held.
       const id = addedId(event.result);
-      const job = isRecord(event.params?.job) ? event.params.job : null;
+      const job = isRecord(event.params?.job) ? savedJobOf(event.params.job) : null;
       if (id && job) {
         const result = resultJson(event.result);
         const added = result?.job ?? result;
@@ -289,7 +297,11 @@ export function createHooks(api, options = {}) {
     const pending = ending.get(callId);
     if (pending) {
       ending.delete(callId);
-      if (!failed) await settleEnd(pending);
+      // Only this call's own answer says it removed the routine: both versions
+      // answer `removed: true` only when this call removed it, and "not found"
+      // when it was already gone (2026.10.6 dist/cron-DuUhgXqx.mjs:1805-1810,
+      // `cron.remove`; 2026.11.10 dist/cron-8fPzZKdn.mjs, the same).
+      if (!failed && resultJson(event.result)?.removed === true) await settleEnd(pending);
     }
   }
 
@@ -305,12 +317,8 @@ export function createHooks(api, options = {}) {
     const id = typeof event?.jobId === "string" ? event.jobId : null;
     if (!id) return;
     if (event.action === "removed") {
-      // A removal let through, confirmed by the gateway itself.
-      for (const [callId, pending] of ending)
-        if (pending.jobId === id) {
-          ending.delete(callId);
-          await settleEnd(pending).catch(() => {});
-        }
+      // The report doesn't say who removed it, so a self-removal let through
+      // stays pending until its own call answers.
       definitions.delete(id);
       return;
     }
