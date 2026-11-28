@@ -28,7 +28,7 @@ The engine keeps the marker on the step and on the history block, as `mcpApp {se
 
 ## Request to OpenClaw
 
-The text below is ready to file with OpenClaw. It has not been filed.
+Filed as openclaw/openclaw#207628, with the text below.
 
 ```text
 Title: Standalone MCP App page for a view a paired device requested
