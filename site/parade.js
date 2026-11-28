@@ -7,9 +7,10 @@
 // eyes follow the pointer and the nearest one notices it. A press plays a Claw's
 // moment and swaps what it wears for the next accessory.
 //
-// The arrival and the wave are scroll-driven animations where the browser has view
-// timelines; elsewhere one requestAnimationFrame loop sets the same animations' time
-// from the scroll position. The loop, the timers and the pointer listener run only
+// The arrival is a scroll-driven animation where the browser has view timelines;
+// elsewhere one requestAnimationFrame loop sets the same animations' time from the
+// scroll position. The accessories and the wave are moments the scroll sets off as it
+// passes their points, so a Claw never rests halfway through one. The loop, the timers and the pointer listener run only
 // while the band is on screen, the page is visible and motion is allowed. Under
 // reduced motion every Claw stands in place, dressed, in a still pose; a press still
 // swaps what it wears.
@@ -28,7 +29,9 @@
   // Where each part happens, as a share of the band's scroll (see measure()).
   const ARRIVE = (i) => [0.1 + 0.04 * i, 0.3 + 0.04 * i];
   const DRESS = (i) => 0.5 + 0.045 * i;
-  const WAVE = (i) => [0.82 + 0.018 * i - 0.06, 0.82 + 0.018 * i + 0.06];
+  // Crossing this point sends a wave down the line, left to right going down the page and
+  // right to left coming back.
+  const WAVE = 0.86;
   // What each family does, by the spec's poses: on the way in, and at rest.
   const TRAVEL = { clawling: "working", shellfolk: "shell", lantern: "thinking" };
   const HABITS = {
@@ -50,6 +53,7 @@
       gaze: art.dataset.gaze.split(" ").map(Number),
       arrive: null,
       wave: null,
+      waveTimer: 0,
       travel: false,
       waving: false,
       dressed: true,
@@ -206,7 +210,6 @@
     measure();
     claws.forEach((claw) => {
       claw.arrive?.cancel();
-      claw.wave?.cancel();
     });
     // A scroll-driven timeline where there is one: the browser moves the Claws itself.
     timeline = "ViewTimeline" in window ? new window.ViewTimeline({ subject: stage }) : null;
@@ -221,11 +224,7 @@
     claws.forEach((claw) => {
       const options = { duration: 1000, fill: "both" };
       claw.arrive = claw.go.animate(arrival(claw), { ...options, ...range(ARRIVE(claw.i)) });
-      claw.wave = claw.hop.animate(WAVE_FRAMES, { ...options, ...range(WAVE(claw.i)) });
-      if (!timeline) {
-        claw.arrive.pause();
-        claw.wave.pause();
-      }
+      if (!timeline) claw.arrive.pause();
     });
     last = -1;
     tick(true);
@@ -233,8 +232,7 @@
   function unbuild() {
     claws.forEach((claw) => {
       claw.arrive?.cancel();
-      claw.wave?.cancel();
-      claw.arrive = claw.wave = null;
+      claw.arrive = null;
     });
   }
 
@@ -242,6 +240,7 @@
   let running = false;
   let frame = 0;
   let last = -1;
+  let lastP = null;
   let lastY = 0;
   let lastT = 0;
   let pointer = null;
@@ -253,16 +252,10 @@
       const p = (y - from) / span;
       claws.forEach((claw) => {
         const [a0, a1] = ARRIVE(claw.i);
-        const [w0, w1] = WAVE(claw.i);
         const a = clamp((p - a0) / (a1 - a0));
-        const w = clamp((p - w0) / (w1 - w0));
-        if (!timeline) {
-          claw.arrive.currentTime = a * 1000;
-          claw.wave.currentTime = w * 1000;
-        }
+        if (!timeline) claw.arrive.currentTime = a * 1000;
         // A Shellfolk comes out of its shell a little before it stops.
         claw.travel = a > 0 && a < (claw.family === "shellfolk" ? 0.86 : 0.97);
-        claw.waving = w > 0.25 && w < 0.75;
         dress(claw, p >= DRESS(claw.i), force !== true);
         pose(claw);
       });
@@ -283,12 +276,32 @@
             });
           }, claw.i * 45);
         });
+      if (force !== true && lastP !== null && lastP < WAVE !== p < WAVE) wave(p >= WAVE);
+      lastP = p;
       last = y;
     }
     lastY = y;
     lastT = now;
     if (pointer) look();
     if (running) frame = requestAnimationFrame(tick);
+  }
+
+  // The wave: each Claw hops and celebrates in turn.
+  function wave(down) {
+    claws.forEach((claw) => {
+      const at = (down ? claw.i : claws.length - 1 - claw.i) * 75;
+      claw.wave?.cancel();
+      claw.wave = claw.hop.animate(WAVE_FRAMES, { duration: 720, delay: at });
+      clearTimeout(claw.waveTimer);
+      claw.waveTimer = setTimeout(() => {
+        claw.waving = true;
+        pose(claw);
+        claw.waveTimer = setTimeout(() => {
+          claw.waving = false;
+          pose(claw);
+        }, 1000);
+      }, at);
+    });
   }
 
   function look() {
@@ -380,7 +393,10 @@
     claws.forEach((claw) => {
       clearTimeout(claw.beat);
       clearTimeout(claw.scramble);
-      claw.beat = claw.scramble = 0;
+      clearTimeout(claw.waveTimer);
+      claw.wave?.cancel();
+      claw.beat = claw.scramble = claw.waveTimer = 0;
+      claw.waving = false;
       claw.habit = null;
       claw.notice?.cancel();
       claw.art.style.removeProperty("--look-x");
