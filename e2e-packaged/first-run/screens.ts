@@ -55,6 +55,22 @@ export function screenOf(elements: readonly Element[]): PictureScreen | null {
   return null;
 }
 
+/**
+ * How many scripted replies the open conversation shows: those in its Transcript region, or
+ * none while it is still the bot's empty first conversation, which the app shows without a
+ * Transcript region. Null when the window shows neither.
+ */
+export function repliesShown(
+  transcript: readonly string[],
+  window: readonly Element[],
+  reply: string,
+): number | null {
+  if (transcript.includes("AXTranscript\tfound")) {
+    return transcript.filter((line) => line.includes(reply)).length;
+  }
+  return has(window, /^Send a message to start$/, ["AXHeading", "AXStaticText"]) ? 0 : null;
+}
+
 const HOME = /\/(?:Users|home)\/|~\//;
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/;
 const IPV4 = /(?<![0-9.])(\d{1,3})\.\d{1,3}\.\d{1,3}\.\d{1,3}(?![0-9.])/g;

@@ -18,6 +18,7 @@ import {
   grantedScopes,
   pictureDecision,
   privateText,
+  repliesShown,
   REQUIRED_SCOPES,
   screenOf,
 } from "../e2e-packaged/first-run/screens.ts";
@@ -539,6 +540,42 @@ describe("Packaged first run Gateway page", () => {
       "Message Juniper",
     );
     expect(composerLabel([{ role: "AXStaticText", text: "Message Juniper" }])).toBeNull();
+  });
+
+  it("counts replies in the transcript, and none in the empty first conversation", () => {
+    const reply = "This is the scripted development model.";
+    const empty = [
+      { role: "AXHeading", text: "Send a message to start" },
+      { role: "AXTextArea", text: "Message Juniper" },
+    ];
+    // A new conversation has no Transcript region: its empty first state is no replies.
+    expect(repliesShown(["AXTranscript\tmissing"], empty, reply)).toBe(0);
+    // Neither a transcript nor that empty state: nothing is known.
+    expect(
+      repliesShown(
+        ["AXTranscript\tmissing"],
+        [{ role: "AXHeading", text: "Nothing here yet" }],
+        reply,
+      ),
+    ).toBeNull();
+    expect(
+      repliesShown(
+        ["AXTranscript\tmissing"],
+        [{ role: "AXStaticText", text: `Juniper said: ${reply}` }],
+        reply,
+      ),
+    ).toBeNull();
+    // Once the Transcript is there it alone counts, whatever else the window shows.
+    const transcript = [
+      "AXHeading\tNew task",
+      "AXStaticText\tHello from the packaged first-run check.",
+      `AXStaticText\t${reply}`,
+      "AXTranscript\tfound",
+    ];
+    expect(repliesShown(transcript, empty, reply)).toBe(1);
+    expect(repliesShown(transcript.slice(0, 2).concat("AXTranscript\tfound"), empty, reply)).toBe(
+      0,
+    );
   });
 });
 

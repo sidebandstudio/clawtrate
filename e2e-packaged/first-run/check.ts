@@ -38,6 +38,7 @@ import {
   gatewayVersionOf,
   grantedScopes,
   pictureDecision,
+  repliesShown,
   REQUIRED_SCOPES,
 } from "./screens.ts";
 import { observeMac } from "./system-observation.ts";
@@ -609,11 +610,9 @@ async function observeAccountSheet(savedAt: number): Promise<NonNullable<typeof 
   }
 }
 
-/** How many of the scripted model's replies the open conversation's transcript shows. */
+/** How many of the scripted model's replies the open conversation shows, by the latest read. */
 async function transcriptReplies(): Promise<number | null> {
-  const lines = (await ax("transcript")).split("\n");
-  if (!lines.includes("AXTranscript\tfound")) return null;
-  return lines.filter((line) => line.includes(SCRIPTED_REPLY)).length;
+  return repliesShown((await ax("transcript")).split("\n"), latest, SCRIPTED_REPLY);
 }
 
 try {
@@ -739,13 +738,19 @@ try {
       throw new Stop("probe-no-scripted-response", "Create bot made no scripted request.");
     }
 
+    // A new conversation has no Transcript region until its first message; its empty state
+    // counts as no replies only while the composer is still the one Create opened.
     let repliesBefore: number | null = null;
     for (let tries = 0; tries < 20 && repliesBefore === null; tries += 1) {
-      repliesBefore = await transcriptReplies();
+      await readWindow();
+      if (composerLabel(latest) === conversation) repliesBefore = await transcriptReplies();
       if (repliesBefore === null) await sleep(500);
     }
     if (repliesBefore === null) {
-      throw new Stop("transcript-not-found", "The new conversation shows no transcript.");
+      throw new Stop(
+        "transcript-not-found",
+        "The new conversation shows neither a transcript nor its empty first state.",
+      );
     }
     if ((await ax("compose")) !== "ok") throw new Stop("action-failed", "No composer focus.");
     const requestsBeforeSend = await successfulScriptedRequests(provider!);
