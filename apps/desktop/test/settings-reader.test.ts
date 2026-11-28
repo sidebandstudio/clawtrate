@@ -987,10 +987,12 @@ describe.skipIf(!posix)(
       });
       try {
         await readWith(path, worker.url);
+        // The last worker's exit isn't waited for: no other starts after it.
+        expect(startsAtExit).toEqual([1, 2]);
+        await vi.waitFor(() => expect(startsAtExit).toEqual([1, 2, 3]), { timeout: 5_000 });
       } finally {
         slow.mockRestore();
       }
-      expect(startsAtExit).toEqual([1, 2, 3]);
     }, 30_000);
 
     it("F-602: a worker that hasn't exited within the bound ends the read as unfinished, and no other starts", async () => {
@@ -1019,6 +1021,86 @@ describe.skipIf(!posix)(
       expect(lines.map((line) => line.replace(/\d+ ms/, "<ms> ms"))).toEqual([
         "[setup] settings read: attempt 1 of 3 gave no answer (deadline) in <ms> ms; giving up",
       ]);
+    }, 30_000);
+
+    /** `terminate` that waits `ms` first (or forever, with null), noting when each worker has exited. */
+    function slowExit(ms: number | null) {
+      const terminate = Worker.prototype.terminate;
+      const ended: Worker[] = [];
+      const exits: number[] = [];
+      const spy = vi.spyOn(Worker.prototype, "terminate").mockImplementation(async function (
+        this: Worker,
+      ) {
+        ended.push(this);
+        if (ms === null) return new Promise<number>(() => {});
+        await new Promise((done) => setTimeout(done, ms));
+        const code = await terminate.call(this);
+        exits.push(Date.now());
+        return code;
+      });
+      return {
+        exits,
+        restore: async () => {
+          spy.mockRestore();
+          await Promise.all(ended.map((each) => terminate.call(each)));
+        },
+      };
+    }
+
+    it("F-602: a parse that answers is returned at once, before its worker has exited", async () => {
+      const { path } = home();
+      const worker = standInParseWorker(path, "lingers");
+      const exit = slowExit(1_500);
+      try {
+        const [result] = await readWith(path, worker.url, { deadlineMs: 10_000 });
+        expect(result!.outcome).toMatchObject({ kind: "found", port: 19555 });
+        // Without the fix: the answer waits for the exit.
+        expect(exit.exits).toEqual([]);
+      } finally {
+        await exit.restore();
+      }
+    }, 30_000);
+
+    it("F-602: a later read waits for a worker that answered and is still exiting, then reads (r4727672987)", async () => {
+      const { path } = home();
+      const worker = standInParseWorker(path, "lingers");
+      const exit = slowExit(1_000);
+      // How many workers had started when the first one exited.
+      let startsAtFirstExit = -1;
+      void vi
+        .waitFor(() => expect(exit.exits.length).toBeGreaterThan(0), { timeout: 10_000 })
+        .then(() => (startsAtFirstExit = worker.starts()));
+      try {
+        const [first] = await readWith(path, worker.url, { deadlineMs: 10_000 });
+        expect(first!.outcome).toMatchObject({ kind: "found" });
+        // Connect's read, separate from the look's.
+        const [second] = await readWith(path, worker.url, { deadlineMs: 10_000 });
+        expect(second!.outcome).toMatchObject({ kind: "found" });
+        expect(worker.starts()).toBe(2);
+        // Without the fix: the second worker starts while the first is still exiting.
+        expect(startsAtFirstExit).toBe(1);
+      } finally {
+        await exit.restore();
+      }
+    }, 30_000);
+
+    it("F-602: a later read ends unfinished, with no worker started, while a worker that answered hasn't exited", async () => {
+      const { path } = home();
+      const worker = standInParseWorker(path, "lingers");
+      const exit = slowExit(null);
+      try {
+        const [first] = await readWith(path, worker.url, { deadlineMs: 10_000 });
+        // The answer already given stands.
+        expect(first!.outcome).toMatchObject({ kind: "found" });
+        const started = Date.now();
+        const [second] = await readWith(path, worker.url, { deadlineMs: 10_000 });
+        expect(second!.outcome).toEqual(workerFailed);
+        expect(Date.now() - started).toBeGreaterThanOrEqual(WORKER_EXIT_MS - 50);
+        // Without the fix: a second worker beside the first.
+        expect(worker.starts()).toBe(1);
+      } finally {
+        await exit.restore();
+      }
     }, 30_000);
 
     it("F-602: once the caller has moved on, a parse that gave no answer isn't started again", async () => {
