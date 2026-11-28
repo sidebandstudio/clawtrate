@@ -58,6 +58,7 @@ import {
   activate,
   appLog,
   backInFront,
+  backWhereItWas,
   closeWithin,
   containerHits,
   deadPort,
@@ -74,6 +75,7 @@ import {
   inject,
   launch,
   layout,
+  leaving,
   lit,
   measuredWindows,
   moves,
@@ -651,13 +653,13 @@ describe("the iOS app", () => {
     annotate,
   }) => {
     // The app switcher's picture of the app is the cover: the background and the mark.
-    const left = Date.now();
+    const left = leaving();
     await steps("to-home-screen", [{ pressKey: "home" }]);
-    expectSwitcherCover(await switcherSnapshot(left));
+    expectSwitcherCover(await switcherSnapshot(left.since));
     activate();
     // When Home doesn't show, the device is asked why, and a running app is launched once more.
     await backInFront((name) => steps(name, [waitFor({ id: "home" }, 30_000)]), {
-      since: left,
+      ...left,
       annotate,
     });
   });
@@ -1018,6 +1020,8 @@ describe("the iOS app", () => {
     // Nothing so far, touch and hold included, has opened a link or reached the listener.
     expect(browserRequests).toBe(0);
     expect(running(SAFARI)).toBe(false);
+    // The app's process as it leaves, to tell once it is back whether iOS ended it (#1109).
+    const leftForNotes = leaving();
     // A link whose text is another address opens at once in the system browser: the system
     // starts Safari, which was not running before, and the listener gets its GET. The system
     // says so; the driver is not asked about a screen while Safari starts.
@@ -1030,8 +1034,13 @@ describe("the iOS app", () => {
     );
     expect(hidden).toEqual({ hasAuthorization: false, hasCookie: false });
     activate();
-    await steps("back-for-plain", [waitFor({ id: "transcript" }, 30_000), see(browserText)]);
+    await backWhereItWas(
+      "back-for-plain",
+      (name) => steps(name, [waitFor({ id: "transcript" }, 30_000), see(browserText)]),
+      leftForNotes,
+    );
     // An address written as itself opens at once the same way.
+    const leftForCheck = leaving();
     await steps("open-link", [await transcriptLinkTap(new RegExp(`^${browserText}$`))]);
     const request = await until(
       "Safari's loopback GET",
@@ -1041,15 +1050,20 @@ describe("the iOS app", () => {
     expect(request).toEqual({ hasAuthorization: false, hasCookie: false });
     // Back from the browser, the app is where it was.
     activate();
-    await steps("back-from-browser", [
-      waitFor({ id: "transcript" }, 30_000),
-      // Where it was: at the end of the task, the link it opened in view.
-      see(browserText),
-      tap({ id: "back" }),
-      waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
-      tap({ id: "back" }),
-      waitFor({ id: "home" }, 20_000),
-    ]);
+    await backWhereItWas(
+      "back-from-browser",
+      (name) =>
+        steps(name, [
+          waitFor({ id: "transcript" }, 30_000),
+          // Where it was: at the end of the task, the link it opened in view.
+          see(browserText),
+          tap({ id: "back" }),
+          waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
+          tap({ id: "back" }),
+          waitFor({ id: "home" }, 20_000),
+        ]),
+      leftForCheck,
+    );
     expect(appLog(Math.ceil((Date.now() - started) / 1000) + 30)).not.toContain(env.token);
   });
 

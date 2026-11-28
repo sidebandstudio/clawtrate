@@ -279,6 +279,7 @@ import {
   requestStop,
   retireStopIntent,
   revertStop,
+  runHasAnswer,
   runsFromHistory,
   settleMissingQuestions,
   settleQuestionsOfEndedRuns,
@@ -6287,7 +6288,14 @@ export class ClawtrateClient {
       const oldest = this.foreign.keys().next().value as string;
       this.foreign.delete(oldest);
     }
-    const changed = next.runs.some((run) => findRun(before, run.id)?.state !== run.state);
+    const changed = next.runs.some((run) => {
+      const prev = findRun(before, run.id);
+      return (
+        prev?.state !== run.state ||
+        prev?.outcomeKnown !== run.outcomeKnown ||
+        (prev ? runHasAnswer(prev) : false) !== runHasAnswer(run)
+      );
+    });
     if (!changed) return;
     for (const key of Object.keys(this.state.transcripts)) {
       this.refreshLinkedRuns(key);
@@ -6902,7 +6910,8 @@ export class ClawtrateClient {
         ([id, run]) =>
           current[id]?.state === run.state &&
           current[id]?.endedAt === run.endedAt &&
-          current[id]?.outcomeKnown === run.outcomeKnown,
+          current[id]?.outcomeKnown === run.outcomeKnown &&
+          current[id]?.hasAnswer === run.hasAnswer,
       );
     if (!same)
       this.setTranscript(key, () => ({ ...this.state.transcripts[key]!, linkedRuns: linked }));
@@ -8842,9 +8851,14 @@ export class ClawtrateClient {
    * follows it now, not at its own next change.
    */
   private refreshLinkersOf(key: string, before: Run[], after: Run[]): void {
-    const changed = after.filter(
-      (run) => findRun({ ...emptyActivity, runs: before }, run.id)?.state !== run.state,
-    );
+    const changed = after.filter((run) => {
+      const prev = findRun({ ...emptyActivity, runs: before }, run.id);
+      return (
+        prev?.state !== run.state ||
+        prev?.outcomeKnown !== run.outcomeKnown ||
+        (prev ? runHasAnswer(prev) : false) !== runHasAnswer(run)
+      );
+    });
     if (changed.length === 0) return;
     for (const transcript of Object.values(this.state.transcripts)) {
       if (transcript.sessionKey === key) continue;
