@@ -6,31 +6,26 @@
   const still = window.matchMedia("(prefers-reduced-motion: reduce)");
   const hover = window.matchMedia("(any-hover: hover) and (any-pointer: fine)");
   const EASE = "cubic-bezier(0.2, 0.7, 0.2, 1)";
-  const SPRING = "cubic-bezier(0.3, 1.45, 0.5, 1)";
 
   // The name's entrance, once on load and again when the logo is pressed. Clawtrate is
-  // OpenClaw plus orchestrate, and both takes show it. Take 1, the downbeat: the logo (a
-  // claw holding a baton) gives a conductor's downbeat, the name's letters come up from
-  // behind their baseline left to right, the slogan rises under it, and a second beat
-  // lights "Claw" then "trate" in both lines. Take 2 (?intro=2), the contraction: the
-  // slogan opens large on one line, its other letters fade and close up, and "Claw" and
-  // "trate" glide together along one baseline into the name, the logo slides in and the
-  // slogan returns. The moving letters are copies laid over the real text at the real
-  // text's places, so nothing moves the layout, and every copy goes when it ends.
+  // OpenClaw plus orchestrate, and the downbeat shows it: the logo (a claw holding a
+  // baton) gives a conductor's downbeat, the name's letters come up from behind their
+  // baseline left to right, the slogan rises under it, and a second beat lights "Claw"
+  // then "trate" in both lines. The moving letters are copies laid over the real text at
+  // the real text's places, so nothing moves the layout, and every copy goes when it ends.
   // Transform, opacity and clip-path only.
   const name = document.querySelector("[data-name]");
-  const take = /[?&]intro=2(&|$)/.test(location.search) ? 2 : 1;
   let show = null;
-  function intro(first) {
+  function intro(first, late) {
     if (!name) return;
     if (first) {
-      root.classList.remove("intro", "intro-1", "intro-2");
-      // Too late (a slow font) or no motion: the name as it is.
-      if (still.matches || performance.now() > 1400) return;
+      root.classList.remove("intro");
+      // Too late (the font still loading) or no motion: the name as it is.
+      if (still.matches || late || performance.now() > 1400) return;
     }
     end();
     try {
-      show = (take === 2 ? contraction : downbeat)();
+      show = downbeat();
     } catch {
       end();
     }
@@ -230,130 +225,15 @@
     return finish(current);
   }
 
-  function contraction() {
-    const current = begin([word, slogan, logo]);
-    const { layer, animations } = current;
-    const play = (el, frames, options) => animations.push(el.animate(frames, options));
-    const finals = glyphs(word);
-    const font = fontOf(word);
-    const floor = baseline(word);
-    const width = name.getBoundingClientRect().width;
-    // The slogan, set in the name's own type on one line, measured before it moves.
-    const set = document.createElement("span");
-    set.className = "g";
-    set.style.cssText = `${font};line-height:normal`;
-    set.innerHTML = slogan.innerHTML;
-    layer.append(set);
-    const sx = glyphs(set);
-    const setFloor = baseline(set);
-    const left0 = sx[0].x;
-    const span = sx[sx.length - 1].x + sx[sx.length - 1].w - left0;
-    // As large as one line across the window allows, centred on the name.
-    const scale = Math.min(0.62, Math.min(window.innerWidth * 0.92, 1240) / span);
-    // Which slogan letters become the name's: "Claw" and "trate".
-    let k = 0;
-    const target = sx.map((g) =>
-      g.node.parentElement.classList.contains("frag") ? finals[k++] : null,
-    );
-    set.remove();
-    // A letter that goes closes up toward the letters that stay on its left, or the
-    // name's first letter.
-    let lastX = finals[0].x;
-    const close = sx.map((g, i) => {
-      if (target[i]) lastX = target[i].x + target[i].w;
-      return target[i] ? target[i].x : lastX;
-    });
-    // At the start: the set slogan centred, its baseline on the name's.
-    const x0 = (width - span * scale) / 2;
-    const y0 = floor - setFloor * scale;
-    const ease = "cubic-bezier(0.65, 0, 0.2, 1)";
-    const T0 = 380;
-    const T = 820;
-    sx.forEach((g, i) => {
-      const stays = Boolean(target[i]);
-      const startY = y0 + g.y * scale;
-      const from = `translate(${x0 + (g.x - left0) * scale}px, ${startY}px) scale(${scale})`;
-      const toX = close[i];
-      const to = `translate(${toX}px, ${floor - setFloor + g.y}px) scale(1)`;
-      const make = (lit) => {
-        const el = document.createElement("span");
-        el.textContent = g.char;
-        el.className = lit ? "g lit" : "g";
-        el.style.cssText = `${font};line-height:${g.h}px;transform-origin:0 0;transform:${from}`;
-        layer.append(el);
-        return el;
-      };
-      if (stays) {
-        const plain = make(false);
-        const lit = make(true);
-        [plain, lit].forEach((el) =>
-          play(el, [{ transform: from }, { transform: to }], {
-            duration: T,
-            delay: T0,
-            easing: ease,
-            fill: "both",
-          }),
-        );
-        // Accent at the start, the name's own colour once together.
-        play(lit, [{ opacity: 1 }, { opacity: 0 }], {
-          duration: 300,
-          delay: T0 + T - 160,
-          fill: "both",
-        });
-        play(plain, [{ opacity: 0 }, { opacity: 1 }], {
-          duration: 300,
-          delay: T0 + T - 160,
-          fill: "both",
-        });
-      } else {
-        const gone = make(false);
-        play(gone, [{ transform: from }, { transform: to }], {
-          duration: T,
-          delay: T0,
-          easing: ease,
-          fill: "both",
-        });
-        play(gone, [{ opacity: 1 }, { opacity: 0 }], {
-          duration: 260,
-          delay: T0 - 60,
-          easing: "ease-out",
-          fill: "both",
-        });
-      }
-    });
-    // The logo slides in beside the word as it settles, and the slogan returns beneath.
-    logo.style.removeProperty("opacity");
-    play(
-      logo,
-      [
-        { opacity: 0, transform: "translateX(-40%) rotate(-8deg) scale(0.8)" },
-        { opacity: 1, transform: "none" },
-      ],
-      {
-        duration: 560,
-        delay: T0 + T - 260,
-        easing: "cubic-bezier(0.3, 1.35, 0.5, 1)",
-        fill: "backwards",
-      },
-    );
-    slogan.style.removeProperty("opacity");
-    play(
-      slogan,
-      [
-        { opacity: 0, transform: "translateY(0.4em)" },
-        { opacity: 1, transform: "none" },
-      ],
-      { duration: 460, delay: T0 + T - 160, easing: EASE, fill: "backwards" },
-    );
-    return finish(current);
-  }
-
   if (name) {
     const fonts = document.fonts ? document.fonts.ready : Promise.resolve();
-    Promise.race([fonts, new Promise((done) => setTimeout(done, 700))]).then(
-      () => intro(true),
-      () => intro(true),
-    );
+    Promise.race([
+      fonts.then(
+        () => false,
+        () => false,
+      ),
+      new Promise((done) => setTimeout(() => done(true), 700)),
+    ]).then((late) => intro(true, late));
     // Pressing the logo plays it again. It is a flourish for a pointer: the heading reads
     // the same without it.
     logo.addEventListener("click", () => !still.matches && intro(false));

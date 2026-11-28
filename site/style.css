@@ -1350,10 +1350,9 @@ html:not(.js) .hero .cmd {
 }
 
 /* The name's entrance (live.js). Until it starts, what it brings in is not shown; without
-   live.js everything shows after a moment. Take 1 keeps the logo from the first frame. */
+   live.js everything shows after a moment. The logo shows from the first frame. */
 .intro .name-word,
-.intro .slogan,
-.intro-2 .name-logo {
+.intro .slogan {
   opacity: 0;
   animation: intro-show 1ms 1800ms forwards;
 }
