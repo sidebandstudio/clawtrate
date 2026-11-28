@@ -497,10 +497,16 @@ check(!existsSync(place.stateDir), "~/.openclaw-clawtrate is gone");
 check(!existsSync(place.serviceFile), "the profile's service definition is absent");
 check(!existsSync(unpacked), "the check's unpacked tarball is gone");
 check(!existsSync(deviceDir), "the check's device store is gone");
-check(
-  readdirSync(dirname(place.programDir)).length === 0,
-  "nothing else of the install is in the app-data folder (no staging or removal folder)",
-);
+{
+  // Names only, so a red check says what was left: it once took a half hour to find one empty file.
+  const left = readdirSync(dirname(place.programDir));
+  check(
+    left.length === 0,
+    `nothing else of the install is in the app-data folder (no staging or removal folder)${
+      left.length ? `; found ${left.map((name) => JSON.stringify(name)).join(", ")}` : ""
+    }`,
+  );
+}
 {
   /** `launchctl print` of a label: only exit 113 with launchd's own words is "no such job". */
   const noJob = (label: string) => {
