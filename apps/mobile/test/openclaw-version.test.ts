@@ -120,6 +120,42 @@ describe("the line saying which OpenClaw a job ran on", () => {
     expect(started.every((signal) => signal.aborted)).toBe(true);
   });
 
+  it("keeps the hello's version when the cleanup after it never ends", async () => {
+    const client = {
+      serverVersion: "2026.11.10",
+      deviceId: "device-1",
+      close: () => new Promise<void>(() => {}),
+    } as unknown as HelloClient;
+    expect(
+      await ranOn(
+        {
+          hello: (_signal, seen) =>
+            helloVersion(
+              () => Promise.resolve(client),
+              () => Promise.resolve(),
+              seen,
+            ),
+          cli: version("2026.11.10"),
+        },
+        50,
+      ),
+    ).toEqual({
+      message:
+        "These checks ran on OpenClaw 2026.11.10, as the gateway's hello says; the rest wasn't read within 0 s",
+      type: "warning",
+    });
+  });
+
+  it("reads a prerelease with a hyphen in its name", async () => {
+    expect(
+      await ranOn({ hello: version("2026.12.1-beta-2"), cli: version("2026.12.1-beta-2") }),
+    ).toEqual({
+      message:
+        "These checks ran on OpenClaw 2026.12.1-beta-2: the gateway's hello and openclaw --version both say so",
+      type: "notice",
+    });
+  });
+
   it("keeps the hello's version when only openclaw --version never ends", async () => {
     const never = () => new Promise<string | null>(() => {});
     expect(await ranOn({ hello: version("2026.11.10"), cli: never }, 50)).toEqual({
@@ -181,6 +217,7 @@ describe("the version openclaw --version printed", () => {
   it.each([
     ["OpenClaw 2026.11.10 (4c0a8f1)\n", "2026.11.10"],
     ["2026.12.1-beta.2\n", "2026.12.1-beta.2"],
+    ["OpenClaw 2026.12.1-beta-2 (4c0a8f1)\n", "2026.12.1-beta-2"],
     ["openclaw v2026.12.1-beta.2 (build 7)", "2026.12.1-beta.2"],
     ["openclaw: command not found", null],
     ["", null],

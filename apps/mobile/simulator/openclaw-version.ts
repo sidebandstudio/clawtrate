@@ -14,8 +14,11 @@ import { env, operator, type ReportLine } from "./harness.ts";
  * whole read is out of time, so a command still running is ended.
  */
 export type VersionReads = {
-  /** The gateway's own report: `server.version` in its hello. */
-  hello: (signal: AbortSignal) => Promise<string | null>;
+  /**
+   * The gateway's own report: `server.version` in its hello. `seen` is told as soon as the hello
+   * has come, before anything else the read does, so cleanup that hangs can't lose it.
+   */
+  hello: (signal: AbortSignal, seen: (version: string | null) => void) => Promise<string | null>;
   /** The command line's: `openclaw --version`. */
   cli: (signal: AbortSignal) => Promise<string | null>;
 };
@@ -24,13 +27,16 @@ export type VersionReads = {
 const READ_LIMIT_MS = 2 * 60_000;
 
 /** An OpenClaw version as npm publishes one, such as 2026.11.10, with a prerelease or without. */
-const VERSION = /^\d{4}\.\d{1,2}\.\d{1,3}(?:-[0-9A-Za-z.]{1,40})?$/;
+const VERSION = /^\d{4}\.\d{1,2}\.\d{1,3}(?:-[0-9A-Za-z.-]{1,40})?$/;
+
+/** A value that reads as a version, or null. */
+const asVersion = (value: string | null): string | null =>
+  typeof value === "string" && VERSION.test(value) ? value : null;
 
 /** The version a read gave, or null for a failure or anything else. */
 async function read(how: () => Promise<string | null>): Promise<string | null> {
   try {
-    const value = await how();
-    return typeof value === "string" && VERSION.test(value) ? value : null;
+    return asVersion(await how());
   } catch {
     return null;
   }
@@ -46,8 +52,12 @@ export async function ranOn(reads: VersionReads, limitMs = READ_LIMIT_MS): Promi
     timer = setTimeout(() => resolve(true), limitMs);
   });
   const both = Promise.all([
-    read(() => reads.hello(outOfTime.signal)).then((value) => {
-      hello = value;
+    read(() =>
+      reads.hello(outOfTime.signal, (value) => {
+        hello = asVersion(value);
+      }),
+    ).then((value) => {
+      hello = value ?? hello;
     }),
     read(() => reads.cli(outOfTime.signal)).then((value) => {
       cli = value;
@@ -98,8 +108,10 @@ export type HelloClient = Pick<OperatorSession, "serverVersion" | "deviceId" | "
 export async function helloVersion(
   open: () => Promise<HelloClient>,
   unpair: (deviceId: string) => Promise<unknown>,
+  seen: (version: string | null) => void = () => {},
 ): Promise<string | null> {
   const client = await open();
+  seen(client.serverVersion);
   try {
     return client.serverVersion;
   } finally {
@@ -118,7 +130,7 @@ async function run(args: string[], signal: AbortSignal): Promise<string> {
 /** The version `openclaw --version` printed, whole, prerelease and all, or null. */
 export function printedVersion(stdout: string): string | null {
   return (
-    /(?<![0-9A-Za-z.])v?(\d{4}\.\d{1,2}\.\d{1,3}(?:-[0-9A-Za-z.]{1,40})?)(?![0-9A-Za-z])/.exec(
+    /(?<![0-9A-Za-z.])v?(\d{4}\.\d{1,2}\.\d{1,3}(?:-[0-9A-Za-z.-]{1,40})?)(?![0-9A-Za-z])/.exec(
       stdout,
     )?.[1] ?? null
   );
@@ -127,10 +139,11 @@ export function printedVersion(stdout: string): string | null {
 /** The reads against the checks' own instance, read-only. */
 export function instanceReads(): VersionReads {
   return {
-    hello: (signal) =>
+    hello: (signal, seen) =>
       helloVersion(
         () => operator("Clawtrate version check", ["operator.read"]),
         (deviceId) => run(["devices", "remove", deviceId], signal),
+        seen,
       ),
     cli: async (signal) => printedVersion(await run(["--version"], signal)),
   };
