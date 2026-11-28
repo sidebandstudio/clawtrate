@@ -103,14 +103,19 @@ function chooseDevice(env: NodeJS.ProcessEnv): { runtime: string; type: string; 
 }
 
 function devGateway(...args: string[]): number {
-  return (
-    spawnSync(process.execPath, [join(REPO, "tools/dev-gateway/src/cli.ts"), ...args], {
+  const result = spawnSync(
+    process.execPath,
+    [join(REPO, "tools/dev-gateway/src/cli.ts"), ...args],
+    {
       cwd: REPO,
       // The approved workspace listing in the seed fixture uses byte order.
       env: { ...process.env, LC_ALL: "C" },
       stdio: "inherit",
-    }).status ?? 1
+    },
   );
+  // A tool that never started printed nothing of its own, so say why here.
+  if (result.error) console.error(`pnpm dev-gateway ${args[0]}: ${result.error.message}`);
+  return result.status ?? 1;
 }
 
 /** A loopback port nothing listens on, for what must not reach the network. */
