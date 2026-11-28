@@ -90,6 +90,8 @@ import {
   Proxy,
   quit,
   reconnectedOnce,
+  reconnectFailure,
+  reconnectNotice,
   reduceMotion,
   reinstall,
   running,
@@ -1440,7 +1442,9 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("on iPhone, Settings shows the gateway, this device and the read scope it holds, and the fonts' licenses; a reinstall offers the old gateway as a choice; Disconnect keeps the pairing until Reconnect, and Use another gateway forgets the gateway but keeps the device", async () => {
+  it("on iPhone, Settings shows the gateway, this device and the read scope it holds, and the fonts' licenses; a reinstall offers the old gateway as a choice; Disconnect keeps the pairing until Reconnect, and Use another gateway forgets the gateway but keeps the device", async ({
+    annotate,
+  }) => {
     await steps("settings", [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }, 20_000),
@@ -1518,7 +1522,10 @@ describe("the iOS app", () => {
     // above is Maestro's wait for the connected dot and only limits how long they can go on; the
     // list is read after the wait of up to 120 s below for the strip to go. Neither bounds how many,
     // so the rule caps them, and a fourth fails as a retry storm. Two that each got hello are a
-    // drop and a reconnect, and fail. The list is logged either way.
+    // drop and a reconnect, and fail. The list is logged either way, and the run's report (a notice
+    // on CI) says how many there were and how many with hello closed, so a rising rate shows. A
+    // failure says which side closed each one, as the proxy saw it, and adds the app's own lines
+    // about its connection since the tap, read in a minute at most (#1145).
     await steps("reconnect-settles", [
       waitGone({ id: "status-strip" }, 120_000),
       see({ id: "connection-dot-connected" }),
@@ -1526,9 +1533,19 @@ describe("the iOS app", () => {
     const since = upgrades().slice(sockets);
     const opened = describeConnections(since, tapped);
     console.log(`WebSockets since Reconnect was tapped:\n${opened}`);
-    expect(reconnectedOnce(since), `Reconnect did not settle on one connection:\n${opened}`).toBe(
-      true,
-    );
+    const count = reconnectNotice(since);
+    await annotate(count.message, count.type);
+    const settled = reconnectedOnce(since);
+    const bound = 60_000;
+    const why = settled
+      ? opened
+      : await reconnectFailure(
+          since,
+          tapped,
+          () => appLog(Math.ceil((Date.now() - tapped) / 1000), bound),
+          bound,
+        );
+    expect(settled, `Reconnect did not settle on one connection:\n${why}`).toBe(true);
 
     // Deleted and installed again, the app does not walk back into the gateway:
     // it offers it, and the same device reconnects when asked.
