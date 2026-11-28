@@ -311,16 +311,23 @@ export function useModelsSection({
             </InfoCard>
           </div>
           <div className="b-field">
-            <span id="b-models-backups">If it can't answer</span>
-            <span className="b-hint">
-              Bots that use the default model try these in order using their own accounts.
+            <span>
+              <span id="b-models-backups">If it can't answer</span>
+              <InfoTip id="models-backups-note" about="If it can't answer" />
             </span>
+            <InfoCard id="models-backups-note">
+              Bots that use the default model try these in order using their own accounts.
+            </InfoCard>
             {longBackups && (
               <span className="b-hint">
                 Lists with more than 16 backup models can't be edited here.
               </span>
             )}
-            <ul className="b-models-backups" aria-labelledby="b-models-backups">
+            <ul
+              className="b-models-backups"
+              aria-labelledby="b-models-backups"
+              aria-describedby="models-backups-note"
+            >
               {fallbacks.map((ref, index) => (
                 <li key={`${index}:${ref}`}>
                   <span>{modelWords(ref, accounts, true)}</span>

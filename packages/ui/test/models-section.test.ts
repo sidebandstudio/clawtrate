@@ -158,6 +158,18 @@ describe("F-613: Settings › Models", () => {
     expect(html).not.toContain('<span class="b-hint">What a bot uses');
   });
 
+  it("puts the backups' explanation behind their i, and the list is described by it", () => {
+    const html = render(accounts);
+    expect(html).toContain('aria-label="About If it can&#x27;t answer"');
+    expect(html).toContain(
+      'aria-labelledby="b-models-backups" aria-describedby="models-backups-note"',
+    );
+    expect(html).toContain(
+      '<p class="info-tip-card" id="models-backups-note" role="note" hidden="">Bots that use the default model try these in order using their own accounts.</p>',
+    );
+    expect(html).not.toContain('<span class="b-hint">Bots that use');
+  });
+
   it("after a change: one line, and Put back with the earlier value", () => {
     const html = render({ ...accounts, defaultsChange: change({}) });
     expect(html).toContain("Default model is now Swift 2, on Acme · Work.");
