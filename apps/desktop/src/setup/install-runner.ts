@@ -170,8 +170,9 @@ export class InstallRunner {
     // Once the app quits, nothing more starts.
     if (this.closed) return Promise.resolve(notStarted);
     const shared = lock ? openShared(lock, this.platform) : null;
-    if (shared === "held" || shared === "unknown" || shared === "free")
-      return Promise.resolve(notStarted);
+    // A clean-up holds the lock whole: nothing starts beside it. One that can't be opened at all
+    // starts unwatched rather than not at all; the look holds where the lock can't be trusted.
+    if (shared === "held") return Promise.resolve(notStarted);
     let closed = false;
     /** The app's own copy of the shared lock, given up once the keeper has it, or at the end. */
     const giveUp = () => {
@@ -206,7 +207,8 @@ export class InstallRunner {
         return;
       }
       let keeper: ChildProcess | null = null;
-      if (lock) {
+      // On macOS a keeper only with the lock the app opened for it; Linux's takes its own.
+      if (lock && (typeof shared === "number" || this.platform !== "darwin")) {
         try {
           keeper = startKeeper(
             lock,

@@ -83,6 +83,27 @@ describe.skipIf(!lockable)("the attempt's lock (#1043)", () => {
     expect(await testLock(file, platform)).toBe("free");
   }, 20_000);
 
+  it("F-502: a command whose lock can't be opened at all starts unwatched rather than not at all", async () => {
+    const dir = tempDir("attempt-lock-");
+    const marker = join(dir, "ran");
+    const result = await new InstallRunner().run(
+      {
+        program: "/usr/bin/touch",
+        args: [marker],
+        env: { PATH: "/usr/bin:/bin" },
+        cwd: dir,
+        timeoutMs: 5_000,
+        maxBytes: 1024,
+      },
+      () => {},
+      // A folder that isn't there, as on a share whose locks can't be taken.
+      join(dir, "missing", "attempt.lock"),
+    );
+    // Without the rule: on macOS, not started.
+    expect(result).toMatchObject({ exitCode: 0, failed: false });
+    expect(existsSync(marker)).toBe(true);
+  }, 20_000);
+
   it("F-502: a command doesn't start while a clean-up holds the lock whole", async () => {
     const dir = tempDir("attempt-lock-");
     const file = join(dir, "attempt.lock");
@@ -124,7 +145,7 @@ describe.skipIf(!lockable)("the attempt's lock (#1043)", () => {
 
   const shells = ["/bin/sh", "/bin/dash", "/bin/bash"].filter((shell) => existsSync(shell));
   for (const shell of shells)
-    it(`F-502: the keeper's loop, run by ${shell}, watches the group until it has ended, and holds when it can't ask`, async () => {
+    it(`F-502: the keeper's loop, run by ${shell}, watches the group until it has ended, and holds when it can't ask or may not`, async () => {
       const exits = (child: ChildProcess) =>
         new Promise<number | null>((done) => child.once("exit", (code) => done(code)));
       const group = spawn("/bin/sleep", ["1"], { stdio: "ignore", detached: true });
@@ -145,6 +166,23 @@ describe.skipIf(!lockable)("the attempt's lock (#1043)", () => {
       expect(blind.exitCode).toBeNull();
       blind.kill("SIGKILL");
       await ended;
+      // Members left that are another account's: `kill` says so with the same status as "no
+      // such process". Without reading its words, the keeper lets go while they run.
+      const denied = spawn(
+        shell,
+        [
+          "-c",
+          `kill() { echo "kill: Operation not permitted" >&2; return 1; }; ${KEEPER_LOOP}`,
+          "clawtrate-keeper",
+          "4242",
+        ],
+        { stdio: "ignore", env: { PATH: "/usr/bin:/bin" } },
+      );
+      const stopped = exits(denied);
+      await pause(400);
+      expect(denied.exitCode).toBeNull();
+      denied.kill("SIGKILL");
+      await stopped;
     }, 20_000);
 
   it("F-502: a lock on a mount that isn't local isn't trusted, by the mount that holds the folder", () => {
