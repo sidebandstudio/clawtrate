@@ -4609,6 +4609,10 @@ export class ClawtrateClient {
       (attached && attached.gatewayId !== stamp.gatewayId)
     )
       throw new Error(ANOTHER_GATEWAY);
+    // A message kept here goes only to the gateway it was written for (`deliver`): its retry is
+    // stamped here, so one written for another, or for none, is never retried here.
+    const written = kept?.message ?? outgoing;
+    if (written && written.gatewayId !== stamp.gatewayId) throw new Error(WRITTEN_FOR_ANOTHER);
     const message = kept?.message ?? outgoing ?? (plan?.kind === "text" ? plan : null);
     const files = kept?.files ?? attached?.files ?? [];
     if (!message || (outgoing && outgoing.attachments.length !== files.length))

@@ -1513,6 +1513,29 @@ describe("F-480 #988: recovering a message that never ran", () => {
     expect(files.hold(entry("later", 1))).toEqual([]);
   });
 
+  it("Try again on a message written before its gateway named itself sends nothing to the gateway that answers next", async () => {
+    const gateway = grantingGateway();
+    gateway.handlers["gateway.identity.get"] = () => {
+      throw new Error("unavailable");
+    };
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      const id = client.sendMessage(KEY, "Before its name");
+      await until(() => transcript().outbox[0]?.status === "failed", 4_000);
+      expect(neverRan(transcript().runs.find((run) => run.id === id)!)).toBe(true);
+      gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "replacement" });
+      gateway.dropAll();
+      await until(() => client.state.connection.gatewayId === "replacement", 3_000);
+      expect(() => client.retryNotRun(KEY, id)).toThrow(
+        "This message was written for another gateway, or one that hasn't said which it is, so it wasn't sent.",
+      );
+      await sleep(100);
+      expect(gateway.calls("chat.send")).toEqual([]);
+    } finally {
+      client.stop();
+    }
+  });
+
   it("resends every file, word and the reply reference after history removes the send", async () => {
     const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 - 60_000 }]);
     gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway" });
