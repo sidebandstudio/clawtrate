@@ -4,6 +4,7 @@
 // the approval with `exec.approval.resolve`, then checks the run's outcome and
 // the session's durable history.
 
+import { CODING_AGENT_SERVER } from "./coding-agent-mcp.ts";
 import { TERMINAL_CHAT_STATES, type GatewayEvent, type OperatorSession } from "./operator.ts";
 import {
   resolveRound,
@@ -393,7 +394,99 @@ export async function verifyExample(op: OperatorSession, example: ScenarioExampl
     );
   }
   if (problems.length > 0) {
-    throw new Error(`${example.botId} / ${example.label}: ${problems.join("; ")}`);
+    throw new ExampleMismatch(`${example.botId} / ${example.label}: ${problems.join("; ")}`);
+  }
+}
+
+/** An example's run ended, and its history is not what the script made. */
+export class ExampleMismatch extends Error {}
+
+/**
+ * The tools the latest model request in a task offered, as the scripted model recorded them;
+ * null when there is no record. It may throw: the seed only reads it to explain a failure.
+ */
+export type OfferedTools = (sessionKey: string, signal: AbortSignal) => Promise<string[] | null>;
+
+/** The look at the scripted model's record: one local request, answered at once. */
+export const OFFERED_LOOKUP_MS = 5_000;
+
+/**
+ * The tools in the scripted model's answer about task `sessionKey`: an HTTP 200 whose body names
+ * that task and lists its tools. Null for anything else.
+ */
+export function offeredInAnswer(
+  status: number,
+  body: unknown,
+  sessionKey: string,
+): string[] | null {
+  if (status !== 200) return null;
+  const { session, tools } = rec(body);
+  if (session !== sessionKey || !Array.isArray(tools)) return null;
+  return tools.every((tool) => typeof tool === "string") ? (tools as string[]) : null;
+}
+
+/** The coding agent's tools an example calls that a request offering `offered` lacked. */
+export function unofferedCoderTools(
+  example: ScenarioExample,
+  offered: readonly string[],
+): string[] {
+  const coder = `${CODING_AGENT_SERVER}__`;
+  return example.toolCalls.filter((name) => name.startsWith(coder) && !offered.includes(name));
+}
+
+/**
+ * Why a coding-agent example probably failed, when the record shows its request lacked the
+ * `coder__` tools it calls (#1036); null otherwise. Nothing the lookup does can change the
+ * outcome: an error, a slow answer, no record or a record with the tools gives null.
+ */
+export async function coderToolsNote(
+  example: ScenarioExample,
+  offeredTools: OfferedTools,
+): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error("no answer")), OFFERED_LOOKUP_MS);
+  try {
+    const late = new Promise<never>((_resolve, reject) =>
+      controller.signal.addEventListener("abort", () => reject(controller.signal.reason)),
+    );
+    late.catch(() => {});
+    const key = sessionKeyFor(example.botId, example.slug);
+    const offered = await Promise.race([offeredTools(key, controller.signal), late]);
+    if (offered === null) return null;
+    const missing = unofferedCoderTools(example, offered);
+    if (missing.length === 0) return null;
+    return (
+      `The task's model request was not offered ${missing.join(", ")}. The usual cause is that ` +
+      `the gateway's "${CODING_AGENT_SERVER}" server did not start within the 30 s OpenClaw gives ` +
+      `it on a slow runner, or OpenClaw was holding its start off after such a failure (#1036); ` +
+      `rerun the job.`
+    );
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Seed an example. When a coding-agent example's history is wrong and its request lacked the
+ * `coder__` tools, the failure says so; the seed stops either way.
+ */
+export async function seedExampleExplained(
+  op: OperatorSession,
+  example: ScenarioExample,
+  log: (line: string) => void,
+  offeredTools: OfferedTools,
+): Promise<void> {
+  try {
+    await seedExample(op, example, log);
+  } catch (error) {
+    if (!(error instanceof ExampleMismatch)) throw error;
+    if (example.toolCalls.every((name) => !name.startsWith(`${CODING_AGENT_SERVER}__`)))
+      throw error;
+    const note = await coderToolsNote(example, offeredTools);
+    if (note === null) throw error;
+    throw new ExampleMismatch(`${error.message}. ${note}`, { cause: error });
   }
 }
 

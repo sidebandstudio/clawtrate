@@ -159,10 +159,13 @@ import {
   SEED_CAPS,
   SEED_SCOPES,
   SEEDED_MAIN_TASKS,
-  seedExample,
+  offeredInAnswer,
+  seedExampleExplained,
   settleTasks,
   verifyExample,
+  type OfferedTools,
 } from "./examples.ts";
+import { OFFERED_TOOLS_PATH } from "./fake-provider.ts";
 import {
   CLI_DEFAULT_MS,
   GIVE_UP_PAUSE_MS,
@@ -2841,6 +2844,13 @@ async function seedScenarioExamples(
   // On a loaded hosted runner this connect took about 40 s of its 60, most of it the approval's
   // CLI call; on a loaded Mac one `sessions.patch` took the gateway 55 s (#883).
   const op = await openOperator(inst, SEED_CLIENT, SEED_SCOPES, SEED_CAPS, SEED_ANSWER_MS);
+  // Read only to explain a failed coding-agent example; whatever it throws is ignored there.
+  const offeredTools: OfferedTools = async (session, signal) => {
+    const { providerPort } = instancePorts(inst);
+    const url = `http://127.0.0.1:${providerPort}${OFFERED_TOOLS_PATH}?session=${encodeURIComponent(session)}`;
+    const answer = await fetch(url, { signal });
+    return offeredInAnswer(answer.status, await answer.json(), session);
+  };
   try {
     for (const example of SCENARIO_EXAMPLES) {
       const key = sessionKeyFor(example.botId, example.slug);
@@ -2851,7 +2861,7 @@ async function seedScenarioExamples(
         continue;
       }
       console.log(`  ${bot}: ${example.label}`);
-      await seedExample(op, example, console.log);
+      await seedExampleExplained(op, example, console.log, offeredTools);
     }
     // The gateway runs turns of its own in a bot's main task, after the seed's (#576).
     console.log(
