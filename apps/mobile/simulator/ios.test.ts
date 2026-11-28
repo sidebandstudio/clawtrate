@@ -57,6 +57,7 @@ import { DARK, LIGHT, TOUCH } from "../src/theme/tokens.ts";
 import {
   activate,
   appLog,
+  backInFront,
   closeWithin,
   containerHits,
   deadPort,
@@ -642,13 +643,19 @@ describe("the iOS app", () => {
     });
   }
 
-  it("on iPhone, the app switcher shows the privacy cover after leaving Home", async () => {
+  it("on iPhone, the app switcher shows the privacy cover after leaving Home", async ({
+    annotate,
+  }) => {
     // The app switcher's picture of the app is the cover: the background and the mark.
     const left = Date.now();
     await steps("to-home-screen", [{ pressKey: "home" }]);
     expectSwitcherCover(await switcherSnapshot(left));
     activate();
-    await steps("back-in-front", [waitFor({ id: "home" }, 30_000)]);
+    // When Home doesn't show, the device is asked why, and a running app is launched once more.
+    await backInFront((name) => steps(name, [waitFor({ id: "home" }, 30_000)]), {
+      since: left,
+      annotate,
+    });
   });
 
   it("on iPhone, the app switcher covers Settings while JavaScript is blocked", async () => {

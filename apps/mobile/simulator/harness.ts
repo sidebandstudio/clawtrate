@@ -18,7 +18,7 @@ import {
 import { request as httpRequest } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { createServer, Socket, type Server } from "node:net";
-import { networkInterfaces, tmpdir } from "node:os";
+import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket, WebSocketServer } from "ws";
@@ -503,6 +503,25 @@ export function simctlRead(
   }
 }
 
+/** Runs `xcrun simctl` with these arguments, stopped once it has taken `limitMs`. */
+export type SimctlRunner = (args: string[], limitMs: number) => SimctlResult;
+
+/**
+ * `xcrun simctl`, stopped at `limitMs`. It is killed outright, since a hung run may ignore
+ * SIGTERM. A run the limit stopped fails and says so, even when simctl exited 0 with its
+ * answer cut short.
+ */
+export const simctlWithin: SimctlRunner = (args, limitMs) => {
+  const result = spawnSync("xcrun", ["simctl", ...args], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: limitMs,
+    killSignal: "SIGKILL",
+  });
+  if ((result.error as NodeJS.ErrnoException | undefined)?.code !== "ETIMEDOUT") return result;
+  return { status: null, stdout: "", stderr: `stopped after ${limitMs / 1000} s with no answer\n` };
+};
+
 /** Block for `ms`, as the synchronous simctl runs around it do. */
 function sleepSync(ms: number) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -565,6 +584,177 @@ export function running(bundleId: string): boolean {
   return simctlRead(["spawn", env.device, "launchctl", "list"]).includes(
     `UIKitApplication:${bundleId}`,
   );
+}
+
+/** How long a read in the device may take before it is stopped. It answers in about a second. */
+const READ_LIMIT_MS = 60_000;
+/** How long a launch may take before it is stopped. It waits for the app's process to start. */
+const LAUNCH_LIMIT_MS = 2 * 60_000;
+
+/**
+ * Where this Mac writes crash reports. The Simulator's apps run as this Mac's processes, so
+ * their reports are written here too, and each names its device. The system later moves a
+ * report it has dealt with to Retired.
+ */
+const CRASH_REPORTS = ["", "Retired"].map((sub) =>
+  join(homedir(), "Library/Logs/DiagnosticReports", sub),
+);
+
+/** A crash report's exception type and the names of its crashed thread's top frames. */
+type CrashSummary = { exception: string; frames: string[] };
+
+/** How many of the crashed thread's frames a summary names. */
+const CRASH_FRAMES = 5;
+
+/**
+ * A crash report (`.ips`: a JSON header line, then a JSON body), summarised when it is the
+ * app's crash on this device, or null. Only the exception type and the frames' names are
+ * taken. A report also holds paths and the machine's details, and CI's log is public.
+ */
+function crashSummary(text: string, device: string, bundle: string): CrashSummary | null {
+  const split = text.indexOf("\n");
+  let body: {
+    coalitionName?: string;
+    exception?: { type?: string; signal?: string };
+    faultingThread?: number;
+    threads?: Array<{ frames?: Array<{ symbol?: string; imageIndex?: number }> }>;
+    usedImages?: Array<{ name?: string }>;
+  };
+  try {
+    // Bug type 309 is a crash.
+    const header = JSON.parse(text.slice(0, split)) as { bug_type?: string; bundleID?: string };
+    if (header.bug_type !== "309" || header.bundleID !== bundle) return null;
+    body = JSON.parse(text.slice(split + 1)) as typeof body;
+  } catch {
+    return null;
+  }
+  // The Simulator puts each of a device's processes in a coalition named after the device.
+  if (body.coalitionName !== `com.apple.CoreSimulator.SimDevice.${device}`) return null;
+  const { type = "an unknown exception", signal } = body.exception ?? {};
+  const frames = (body.threads?.[body.faultingThread ?? 0]?.frames ?? [])
+    .slice(0, CRASH_FRAMES)
+    .map(
+      (frame) =>
+        frame.symbol ?? body.usedImages?.[frame.imageIndex ?? -1]?.name ?? "an unnamed frame",
+    );
+  return { exception: signal ? `${type} (${signal})` : type, frames };
+}
+
+/** The newest crash report of the app on this device written since `since`, summarised, or null. */
+function newestCrash(folders: string[], since: number): CrashSummary | null {
+  const found: Array<{ time: number; summary: CrashSummary }> = [];
+  for (const folder of folders) {
+    let names: string[];
+    try {
+      names = readdirSync(folder);
+    } catch (error) {
+      // A folder that isn't there holds no reports.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
+    for (const name of names.filter((each) => each.endsWith(".ips"))) {
+      const file = join(folder, name);
+      const time = statSync(file).mtimeMs;
+      if (time < since) continue;
+      const summary = crashSummary(readFileSync(file, "utf8"), env.device, env.bundle);
+      if (summary) found.push({ time, summary });
+    }
+  }
+  return found.sort((a, b) => b.time - a.time)[0]?.summary ?? null;
+}
+
+/** What the device says of the app: whether its process runs and whether it crashed. No paths. */
+function findings(
+  run: SimctlRunner,
+  reports: string[],
+  since: number,
+): { running: boolean; crash: CrashSummary | null; said: string } {
+  let running = false;
+  let state: string;
+  try {
+    const list = simctlRead(["spawn", env.device, "launchctl", "list"], (args) =>
+      run(args, READ_LIMIT_MS),
+    );
+    // Each line is "PID\tStatus\tLabel". An app's label is "UIKitApplication:<bundle>[…]", and
+    // its PID is "-" while the system holds its job with no process.
+    const pid = list
+      .split("\n")
+      .map((line) => line.split("\t"))
+      .find(([, , label = ""]) => label.split("[")[0] === `UIKitApplication:${env.bundle}`)?.[0];
+    running = /^\d+$/.test(pid ?? "");
+    state = running
+      ? `the app's process is running (PID ${pid})`
+      : "the app's process isn't running";
+  } catch (error) {
+    state = `the device's process list couldn't be read (${(error as Error).message.trim()})`;
+  }
+  let crash: CrashSummary | null = null;
+  let crashed: string;
+  try {
+    crash = newestCrash(reports, since);
+    crashed = crash
+      ? `it crashed since the check began: ${crash.exception}, top frames ${crash.frames.join(" | ")}`
+      : "there's no crash report for it since the check began";
+  } catch (error) {
+    // An error's message names the folder, so only its code is said.
+    const code = (error as NodeJS.ErrnoException).code ?? "an error";
+    crashed = `the crash reports couldn't be searched (${code})`;
+  }
+  return { running, crash, said: `${state}, and ${crashed}` };
+}
+
+/**
+ * Wait for the app to come back to the front after `activate()` (#1100), with `wait`: Maestro's
+ * steps that wait for Home, under the name given. When Home doesn't show, the device is asked
+ * why: whether the app's process runs, and whether a crash report for it was written since
+ * `since`. The run's report says what it said, and so does a failure. A crash is the app's own
+ * failure, so it fails at once. An app that runs but stayed behind is launched once more and
+ * waited for again, and a second miss fails. Anything else fails at once. A read that fails is
+ * named instead, and never hides Maestro's own failure.
+ */
+export async function backInFront(
+  wait: (name: string) => Promise<unknown>,
+  {
+    since,
+    annotate,
+    run = simctlWithin,
+    reports = CRASH_REPORTS,
+  }: {
+    since: number;
+    annotate: (message: string, type: "notice") => Promise<unknown>;
+    run?: SimctlRunner;
+    reports?: string[];
+  },
+): Promise<void> {
+  const missed = (name: string) =>
+    wait(name).then(
+      () => null,
+      (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
+    );
+  const fail = (failure: Error, ...lines: string[]) =>
+    new Error([failure.message, ...lines].join("\n"), { cause: failure });
+
+  const first = await missed("back-in-front");
+  if (!first) return;
+  const before = findings(run, reports, since);
+  await annotate(`Home didn't show after the app was brought back: ${before.said}.`, "notice");
+  const found = `When Home didn't show, ${before.said}.`;
+  if (before.crash || !before.running) throw fail(first, found);
+
+  const args = ["launch", env.device, env.bundle, ...launchArgs];
+  try {
+    simctlOutput(args, run(args, LAUNCH_LIMIT_MS));
+  } catch (error) {
+    throw fail(first, found, `Launching it once more failed: ${(error as Error).message.trim()}`);
+  }
+  const second = await missed("back-in-front-again");
+  if (!second) {
+    await annotate("Home showed after the app was launched once more.", "notice");
+    return;
+  }
+  const after = findings(run, reports, since);
+  await annotate(`Home didn't show after one more launch either: ${after.said}.`, "notice");
+  throw fail(second, found, `After one more launch, ${after.said}.`);
 }
 
 /** Delete the app and install it again: iOS removes its data with it, not its Keychain items. */
