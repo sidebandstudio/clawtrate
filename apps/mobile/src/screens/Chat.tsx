@@ -68,8 +68,17 @@ const NEAR_END = 96;
 const TASK_LINE = "task-line";
 const rowKey = (row: ChatRow) => `${row.kind}:${row.id}`;
 
-/** An event the reader opened, and whether they were following the end when they did. */
-type OpenedEvent = { key: string; toggleY: number | null; positioned: boolean; following: boolean };
+/**
+ * An event the reader opened, whether they were following the end when they
+ * did, and whether content came in below it while it was held.
+ */
+type OpenedEvent = {
+  key: string;
+  toggleY: number | null;
+  positioned: boolean;
+  following: boolean;
+  newBelow: boolean;
+};
 
 function RowView({
   row,
@@ -477,7 +486,13 @@ export function Chat({
   const eventDisclosureChanged = (key: string, open: boolean, toggleY: number | null) => {
     if (open) {
       // Whether the end can still be followed waits for the opened height (`showOpenedEvent`).
-      openedEvent.current = { key, toggleY, positioned: false, following: following.current };
+      openedEvent.current = {
+        key,
+        toggleY,
+        positioned: false,
+        following: following.current,
+        newBelow: false,
+      };
       following.current = false;
       returning.current = null;
     } else {
@@ -644,10 +659,14 @@ export function Chat({
             const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
             // Before the view has its height, nothing says where the reader is.
             if (layoutMeasurement.height === 0) return;
-            const end =
-              contentSize.height - (contentOffset.y + layoutMeasurement.height) < NEAR_END;
-            // A scroll event from before expansion can still report the old end.
-            if (!end && openedEvent.current?.positioned) openedEvent.current = null;
+            const left = contentSize.height - (contentOffset.y + layoutMeasurement.height);
+            const held = openedEvent.current;
+            // Content that came in under a held event isn't followed, so the near-end
+            // margin doesn't count there: the hold lasts until the reader is within a
+            // point of the end. Otherwise leaving the margin ends the hold, though a
+            // scroll event from before expansion can still report the old end.
+            const end = left < (held?.newBelow ? 1 : NEAR_END);
+            if (held?.newBelow ? end : !end && held?.positioned) openedEvent.current = null;
             following.current = end && openedEvent.current === null;
             setAtEnd(end);
             scrollY.current = contentOffset.y;
@@ -678,7 +697,15 @@ export function Chat({
           }}
           onContentSizeChange={(contentWidth, height) => {
             setContentHeight(height);
+            const grew = height > extent.current.content;
             extent.current = { ...extent.current, content: height, contentWidth };
+            // A held event isn't followed, so content that comes in below it shows
+            // Jump to latest, however near the end the hold left the reader.
+            const held = openedEvent.current;
+            if (grew && held?.positioned) {
+              held.newBelow = true;
+              setAtEnd(false);
+            }
             // Closing can leave the reader at the end without a scroll event to say so.
             if (
               closedEvent.current &&

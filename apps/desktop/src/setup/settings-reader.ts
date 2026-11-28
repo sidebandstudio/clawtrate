@@ -40,17 +40,40 @@ export const READ_DEADLINE_MS = 2_000;
 /**
  * A parse whose worker gave no answer (still starting at its deadline on a busy computer, or
  * ended before it answered) says nothing about the settings: it is started again this many
- * times, each with twice the last one's time, before the look says it couldn't finish. Settings
- * the worker answered it can't use are said at once. At the usual deadline: 2 + 4 + 8 s, and up to
- * `WORKER_EXIT_MS` after each for its worker to exit: 20 s.
+ * times, each with `PARSE_GROWTH` times the last one's time, before the look says it couldn't finish. Settings
+ * the worker answered it can't use are said at once. At the usual deadline: 2 + 4 + 8 s of
+ * deadlines, and up to `WORKER_EXIT_MS` before each try for the last worker to exit.
  */
 export const PARSE_RETRIES = 2;
+/** How many times the last attempt's time each next attempt of a parse gets. */
+export const PARSE_GROWTH = 2;
 /**
- * How long a parse waits for its worker to have exited after it ended it, before the next
- * attempt starts: two workers at once would make a busy computer busier. A worker ended this
- * way stops at its next instruction; one that hasn't exited by then ends the read as unfinished.
+ * How long a parse waits, before its worker starts, for the last worker this reader ended to
+ * have exited, that of an earlier read too: two workers at once would make a busy computer
+ * busier. A worker ended this way stops at its next instruction; one that hasn't exited by then
+ * ends the read as unfinished, with no worker started.
  */
 export const WORKER_EXIT_MS = 2_000;
+
+/**
+ * The last parse worker this reader ended, until it has exited. Every read, a later and
+ * separate one too, waits for it before starting a worker of its own.
+ */
+let leaving: Promise<void> | null = null;
+
+/** Whether the last worker ended has exited, waiting up to `WORKER_EXIT_MS` for it. */
+async function lastExited(): Promise<boolean> {
+  const last = leaving;
+  if (!last) return true;
+  let wait: ReturnType<typeof setTimeout> | undefined;
+  const exited = await Promise.race([
+    last.then(() => true),
+    new Promise<boolean>((stalled) => (wait = setTimeout(() => stalled(false), WORKER_EXIT_MS))),
+  ]);
+  clearTimeout(wait);
+  if (exited && leaving === last) leaving = null;
+  return exited;
+}
 const WORKER_LIMITS = { maxOldGenerationSizeMb: 32, maxYoungGenerationSizeMb: 8, stackSizeMb: 4 };
 /** All the helper may write: "ok <device> <inode>\n" and at most the limit, or one refusal line. */
 const HELPER_OUTPUT_LIMIT = SETTINGS_LIMIT + 45;
@@ -329,25 +352,36 @@ async function readProfile(
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     // Just before each worker starts: none once the caller has moved on, or once one stalled.
     if (options.cancelled?.() || workers.stalled) break;
+    // The last worker ended, this read's or an earlier one's, has exited first: one that
+    // hasn't in time ends this read as unfinished, with no worker started.
+    if (attempt === 1 && !(await lastExited())) {
+      workers.stalled = true;
+      break;
+    }
+    if (options.cancelled?.()) break;
     const started = Date.now();
     const answer = await parseWorker(
       text,
       profile,
       options.worker,
-      deadlineMs * 2 ** (attempt - 1),
+      deadlineMs * PARSE_GROWTH ** (attempt - 1),
     );
     parsed = answer.parsed;
-    if (!answer.exited) workers.stalled = true;
-    const ms = Date.now() - started;
     if (!answer.noAnswer) {
+      // Answered at once: its worker's exit is waited for only before another starts.
       if (attempt > 1)
-        options.log?.(`[setup] settings read: attempt ${attempt} answered in ${ms} ms`);
+        options.log?.(
+          `[setup] settings read: attempt ${attempt} answered in ${Date.now() - started} ms`,
+        );
       break;
     }
     // A look or Connect that was left starts nothing more.
     if (options.cancelled?.()) break;
-    // The next attempt only once this one's worker has exited.
-    const last = attempt === attempts || !answer.exited;
+    // The next attempt only once this one's worker has exited; after the last, no wait.
+    const exited = attempt === attempts || (await lastExited());
+    if (!exited) workers.stalled = true;
+    const ms = Date.now() - started;
+    const last = attempt === attempts || !exited;
     options.log?.(
       last
         ? `[setup] settings read: attempt ${attempt} of ${attempts} gave no answer (${answer.noAnswer}) in ${ms} ms; giving up`
@@ -692,21 +726,19 @@ export async function parseInWorker(
 }
 
 /**
- * `parseInWorker`, with why the worker gave no answer when it gave none, resolved once its
- * worker has exited, or `WORKER_EXIT_MS` after it was ended, with whether it exited.
+ * `parseInWorker`, with why the worker gave no answer when it gave none, resolved as soon as it
+ * answered or its deadline passed. The worker is ended then, and kept as `leaving` until it
+ * has exited.
  */
 function parseWorker(
   text: string,
   profile: SettingsProfile,
   worker: URL,
   deadlineMs: number,
-): Promise<{ parsed: Parsed; noAnswer?: NoAnswer; exited: boolean }> {
+): Promise<{ parsed: Parsed; noAnswer?: NoAnswer }> {
   const failed = { kind: "refused", reason: "unreadable", why: "worker" } as const;
   if (Buffer.byteLength(text, "utf8") > SETTINGS_LIMIT)
-    return Promise.resolve({
-      parsed: { kind: "refused", reason: "unreadable", why: "large" },
-      exited: true,
-    });
+    return Promise.resolve({ parsed: { kind: "refused", reason: "unreadable", why: "large" } });
   return new Promise((done) => {
     let settled = false;
     let thread: Worker | undefined;
@@ -715,20 +747,17 @@ function parseWorker(
       settled = true;
       clearTimeout(timer);
       const answer = parsed ? { parsed } : { parsed: failed, noAnswer };
-      if (!thread) return done({ ...answer, exited: true });
-      let wait: ReturnType<typeof setTimeout> | undefined;
-      void Promise.race([
-        thread.terminate().then(
-          () => true,
-          () => true,
-        ),
-        new Promise<boolean>(
-          (stalled) => (wait = setTimeout(() => stalled(false), WORKER_EXIT_MS)),
-        ),
-      ]).then((exited) => {
-        clearTimeout(wait);
-        done({ ...answer, exited });
-      });
+      if (thread) {
+        const ended = thread;
+        leaving = new Promise<void>((gone) => {
+          ended.once("exit", () => gone());
+          void ended.terminate().then(
+            () => gone(),
+            () => gone(),
+          );
+        });
+      }
+      done(answer);
     };
     const timer = setTimeout(() => finish(null, "deadline"), deadlineMs);
     try {

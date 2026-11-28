@@ -22,6 +22,7 @@ import {
 } from "../src/scenarios.ts";
 import {
   DELIVERY_FAILED_SECONDS,
+  isSessionStateNotice,
   planReply,
   type ChatMessage,
   type ReplyStep,
@@ -177,7 +178,7 @@ describe("#take-name", () => {
   it("edits either form of the name line, from the directive or its phrase", () => {
     expect(take("#take-name Johnny", "# IDENTITY.md\n\n- **Name:** New bot\n")).toEqual({
       edits: [{ oldText: "- **Name:** New bot", newText: "- **Name:** Johnny" }],
-      said: "Johnny it is. It shows once you confirm it in Clawtrate.",
+      said: "Johnny it is.",
     });
     // The line as the gateway writes it after a rename.
     expect(take("#take-name Scout", "# IDENTITY.md\n\n- Name: Johnny\n").edits).toEqual([
@@ -408,6 +409,60 @@ describe("the planner", () => {
         ALL_TOOLS,
       ).at(-1),
     ).toMatchObject({ kind: "text", text: expect.stringContaining("It has no reply written for") });
+  });
+
+  it("gives the notice its 'nothing to say' only when both of its keys are the same task (#1066)", () => {
+    const notice = (key: string, again: string, since: number) =>
+      `Session "${key}" changed (other actor). Reconcile before acting: session_status sessionKey "${again}" changesSince ${since}.`;
+    const reply = (prompt: string) =>
+      planReply([{ role: "user", content: `[Sat 2026-11-28 06:03 EST] ${prompt}` }], ALL_TOOLS);
+    const fallback = { kind: "text", text: expect.stringContaining("It has no reply written for") };
+    const same = notice("agent:marlow:cover-letter", "agent:marlow:cover-letter", 3);
+    expect(reply(same)).toEqual([{ kind: "text", text: "NO_REPLY" }]);
+    // OpenClaw repeats the key it names. Two different keys are no notice of the gateway's, so
+    // the prompt gets the fallback, as any prompt with no script does.
+    expect(
+      reply(notice("agent:marlow:cover-letter", "agent:marlow:newsletter-intro", 3)).at(-1),
+    ).toMatchObject(fallback);
+    // One key a prefix of the other is no match either.
+    expect(
+      reply(notice("agent:marlow:cover", "agent:marlow:cover-letter", 3)).at(-1),
+    ).toMatchObject(fallback);
+    // Every line must be the notice, each with its own key twice.
+    expect(
+      reply(
+        `${same}\n${notice("agent:marlow:newsletter-intro", "agent:marlow:newsletter-intro", 8)}`,
+      ),
+    ).toEqual([{ kind: "text", text: "NO_REPLY" }]);
+    expect(
+      reply(
+        `${same}\n${notice("agent:marlow:newsletter-intro", "agent:marlow:cover-letter", 8)}`,
+      ).at(-1),
+    ).toMatchObject(fallback);
+  });
+
+  it("counts a text as the notice, where the seed's history check reads it too, only with both keys the same (#1066)", () => {
+    const notice = (key: string, again: string, since: number) =>
+      `Session "${key}" changed (other actor). Reconcile before acting: session_status sessionKey "${again}" changesSince ${since}.`;
+    // As 2026.10.6 wrote it into Marlow's main task (#1108).
+    const real = notice("agent:marlow:newsletter-intro", "agent:marlow:newsletter-intro", 7);
+    expect(isSessionStateNotice(real)).toBe(true);
+    expect(
+      isSessionStateNotice(
+        `${notice("agent:marlow:cover-letter", "agent:marlow:cover-letter", 3)}\n${real}`,
+      ),
+    ).toBe(true);
+    expect(
+      isSessionStateNotice(notice("agent:marlow:cover-letter", "agent:marlow:newsletter-intro", 7)),
+    ).toBe(false);
+    expect(isSessionStateNotice(notice("agent:marlow:cover", "agent:marlow:cover-letter", 7))).toBe(
+      false,
+    );
+    expect(
+      isSessionStateNotice(
+        `${real}\n${notice("agent:marlow:cover-letter", "agent:marlow:newsletter-intro", 3)}`,
+      ),
+    ).toBe(false);
   });
 });
 

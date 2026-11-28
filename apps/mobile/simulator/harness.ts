@@ -6,27 +6,32 @@
 
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
+  closeSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   rmSync,
   statSync,
   writeFileSync,
   type Dirent,
 } from "node:fs";
-import { request as httpRequest } from "node:http";
+import { request as httpRequest, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { createServer, Socket, type Server } from "node:net";
-import { networkInterfaces, tmpdir } from "node:os";
+import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket, WebSocketServer } from "ws";
+import { INBOUND_MEDIA_ROUTE } from "@clawtrate/core";
 import { callGateway, openInstance, openOperator } from "../../../tools/dev-gateway/src/cli.ts";
 import { IOS_STREAM_HOLD_FILE, parseJsonOutput } from "../../../tools/dev-gateway/src/env.ts";
 import type { OperatorSession } from "../../../tools/dev-gateway/src/operator.ts";
 import { decodePng } from "../../../tools/brand/src/png.ts";
 import { clockTime } from "../../../packages/ui/src/format.ts";
+import { PICTURE_REASONS, SENT_PICTURE_LINES } from "../src/presentation/sent-files.ts";
 
 const run = promisify(execFile);
 const REPO = join(import.meta.dirname, "../../..");
@@ -166,37 +171,141 @@ export function tapUntilGone(
   label: string,
   { tries = 3, ms = 10_000 }: { tries?: number; ms?: number } = {},
 ): Step[] {
+  return tapUntil(target, "notVisible", gone, label, tries, ms);
+}
+
+/**
+ * Tap `target` until `shown` shows, as `tapUntilGone` taps until something goes: the tap, then a
+ * wait of up to `ms` for it, at most `tries` times, and only while it isn't there, since a tap at
+ * the same point once it shows lands on it instead (a viewer's backdrop, which closes it). The last
+ * wait is the check's: not there then, the steps fail. `tapsTaken` tells which tap took.
+ */
+export function tapUntilShown(
+  target: Selector,
+  shown: Selector | string,
+  label: string,
+  { tries = 3, ms = 5_000 }: { tries?: number; ms?: number } = {},
+): Step[] {
+  return tapUntil(target, "visible", shown, label, tries, ms);
+}
+
+/**
+ * The taps and waits of `tapUntilGone` and `tapUntilShown`: each tap after the first only while
+ * `what` isn't yet `until`.
+ */
+function tapUntil(
+  target: Selector,
+  until: "visible" | "notVisible",
+  what: Selector | string,
+  label: string,
+  tries: number,
+  ms: number,
+): Step[] {
   const labels = Array.from({ length: tries }, (_, at) => `${label} (${at + 1} of ${tries})`);
   const tapAt = (each: number): Step => ({ tapOn: { ...target, label: labels[each - 1] } });
   const wait = (last: boolean): Step => ({
-    extendedWaitUntil: { notVisible: gone, timeout: ms, ...(last ? {} : { optional: true }) },
+    extendedWaitUntil: { [until]: what, timeout: ms, ...(last ? {} : { optional: true }) },
   });
+  const yet = until === "visible" ? "notVisible" : "visible";
   const commands: Step[] = [tapAt(1), wait(tries === 1)];
   for (let each = 2; each <= tries; each += 1)
     commands.push({
-      runFlow: { when: { visible: gone }, commands: [tapAt(each), wait(each === tries)] },
+      runFlow: { when: { [yet]: what }, commands: [tapAt(each), wait(each === tries)] },
     });
   tapLabels.set(commands, labels);
   return commands;
+}
+
+/**
+ * How many of a `tapUntilGone`'s or `tapUntilShown`'s taps ran, read from Maestro's output, which
+ * names each tap that ran as "<label>... COMPLETED". Null when the output doesn't tell, because it
+ * names a tap without the tap before it.
+ */
+function tapsRan(taps: Step[], output: string): number | null {
+  const ran = (tapLabels.get(taps) ?? []).map((label) => output.includes(`${label}... COMPLETED`));
+  const count = ran.includes(false) ? ran.indexOf(false) : ran.length;
+  return ran.slice(count).includes(true) ? null : count;
 }
 
 /** A line for the run's report, which CI shows as a notice or a warning even when it passes. */
 export type ReportLine = { message: string; type: "notice" | "warning" };
 
 /**
- * Which of a `tapUntilGone`'s taps closed `what`, for the run's report, read from Maestro's
- * output of steps that passed with them. Maestro names each tap that ran as "<label>...
- * COMPLETED", and steps that passed ended on the last tap that ran. When the output doesn't tell,
- * because it names no tap, or names one without the tap before it, a warning says so.
+ * Which of a `tapUntilGone`'s taps closed `what` (or a `tapUntilShown`'s opened it, as `done`
+ * says), for the run's report, read from Maestro's output of steps that passed with them. Steps
+ * that passed ended on the last tap that ran. When the output doesn't tell, because it names no
+ * tap, or names one without the tap before it, a warning says so.
  */
-export function tapsTaken(close: Step[], output: string, what: string): ReportLine {
-  const labels = tapLabels.get(close) ?? [];
-  const ran = labels.map((label) => output.includes(`${label}... COMPLETED`));
-  const taps = ran.includes(false) ? ran.indexOf(false) : ran.length;
-  if (taps === 0 || ran.slice(taps).includes(true))
-    return { message: `Maestro's output didn't say which tap closed ${what}`, type: "warning" };
-  const of = taps === 1 ? "" : ` of ${labels.length}`;
-  return { message: `${what} closed on tap ${taps}${of}`, type: "notice" };
+export function tapsTaken(
+  taps: Step[],
+  output: string,
+  what: string,
+  done: "closed" | "opened" = "closed",
+): ReportLine {
+  const count = tapsRan(taps, output);
+  if (!count)
+    return { message: `Maestro's output didn't say which tap ${done} ${what}`, type: "warning" };
+  const of = count === 1 ? "" : ` of ${tapLabels.get(taps)!.length}`;
+  return { message: `${what} ${done} on tap ${count}${of}`, type: "notice" };
+}
+
+/** A view controller as UIKit's log names one: its class and address, or `<private>`. */
+const CONTROLLER = /<(?:[A-Za-z_][\w.]*: 0x[\da-f]+|private)>/g;
+/** UIKit's line about a screen it didn't present or dismiss, captured from its first word. */
+const PRESENTATION_LINE =
+  /(?:^|\s)((?:Warning: )?(?:Attempt to (?:present|dismiss)|Presenting view controllers) .*)$/;
+/** The most of the app's lines about presentation a failure's message holds. */
+const PRESENTATION_LINES_SHOWN = 10;
+
+/**
+ * UIKit's lines about presenting a screen, from the app's log: each line that ends with a record
+ * that starts "Attempt to present", "Attempt to dismiss" or "Presenting view controllers", and
+ * only that record. The record is kept only when, past its first word and the view controllers it
+ * names (`CONTROLLER`), it holds nothing but lowercase words and plain punctuation, so no path,
+ * URL, token or session key can be in it. Any other line is dropped.
+ */
+export function presentationLines(log: string): string[] {
+  return log.split(/\r?\n/).flatMap((line) => {
+    const record = PRESENTATION_LINE.exec(line)?.[1];
+    if (!record || record.length > 400) return [];
+    const rest = record.replace(/^(?:Warning: )?\w+/, "").replace(CONTROLLER, "");
+    return /^[a-z ().,!]*$/.test(rest) ? [record] : [];
+  });
+}
+
+/**
+ * What F-557's check throws when its steps that open the picture viewer failed with `error`,
+ * Maestro's failure: its message, how many of `taps` ran, and the app's lines about presentation
+ * (`presentationLines`, the first `PRESENTATION_LINES_SHOWN` of them) from `log`, which is given
+ * `ms` and noted in a fixed line when it throws or runs past that. `error` is the cause.
+ */
+export async function viewerFailure(
+  error: unknown,
+  taps: Step[],
+  log: () => string | Promise<string>,
+  ms = 60_000,
+): Promise<Error> {
+  const maestro = error instanceof Error ? error.message : String(error);
+  const count = tapsRan(taps, maestro);
+  const tapped = count
+    ? `${count} of ${tapLabels.get(taps)!.length}`
+    : "Maestro's output didn't say";
+  const read = await within(log, ms);
+  const lines = read.ok ? presentationLines(read.value) : [];
+  const more = lines.length - PRESENTATION_LINES_SHOWN;
+  const why = [
+    `Taps on the picture: ${tapped}`,
+    "The app's lines about presentation since the first tap:",
+    ...(!read.ok
+      ? [`(the app's log couldn't be read: it ${read.why})`]
+      : lines.length === 0
+        ? ["(no presentation lines)"]
+        : [
+            ...lines.slice(0, PRESENTATION_LINES_SHOWN),
+            ...(more > 0 ? [`(and ${more} more)`] : []),
+          ]),
+  ];
+  return new Error(`${maestro}\n${why.join("\n")}`, { cause: error });
 }
 /**
  * Swipe until the element is wholly on screen. Maestro looks before each swipe
@@ -453,9 +562,14 @@ export function near(a: number[], b: number[], tolerance = 6): boolean {
 /** How one `xcrun simctl` run ended. */
 export type SimctlResult = { status: number | null; stdout: string; stderr: string };
 
-// The device's unified log (`appLog`) can run past spawnSync's 1 MB default.
-const xcrunSimctl = (args: string[]): SimctlResult =>
-  spawnSync("xcrun", ["simctl", ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+// The device's unified log (`appLog`) can run past spawnSync's 1 MB default. With `timeoutMs`, a
+// run that takes longer is stopped and fails.
+const xcrunSimctl = (args: string[], timeoutMs?: number): SimctlResult =>
+  spawnSync("xcrun", ["simctl", ...args], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    ...(timeoutMs ? { timeout: timeoutMs, killSignal: "SIGKILL" as const } : {}),
+  });
 
 /** A run's output, or an error that names the command and holds what simctl said. */
 function simctlOutput(args: string[], result: SimctlResult): string {
@@ -502,6 +616,34 @@ export function simctlRead(
     pause(1_000);
   }
 }
+
+/** Runs `xcrun simctl` with these arguments, stopped once it has taken `limitMs`. */
+export type SimctlRunner = (args: string[], limitMs: number) => SimctlResult;
+
+/**
+ * `xcrun simctl`, stopped at `limitMs`. It is killed outright, since a hung run may ignore
+ * SIGTERM. A run the limit stopped, one that couldn't run or whose answer passed the buffer
+ * (`ENOBUFS`), and one a signal ended all fail and say so, even when simctl exited 0 with its
+ * answer cut short.
+ */
+export const simctlWithin: SimctlRunner = (args, limitMs) => {
+  const result = spawnSync("xcrun", ["simctl", ...args], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: limitMs,
+    killSignal: "SIGKILL",
+  });
+  const code = (result.error as NodeJS.ErrnoException | undefined)?.code;
+  const ended =
+    code === "ETIMEDOUT"
+      ? `stopped after ${limitMs / 1000} s with no answer`
+      : result.error
+        ? `failed (${code ?? result.error.name})`
+        : result.signal
+          ? `ended by ${result.signal}`
+          : null;
+  return ended ? { status: null, stdout: "", stderr: `${ended}\n` } : result;
+};
 
 /** Block for `ms`, as the synchronous simctl runs around it do. */
 function sleepSync(ms: number) {
@@ -565,6 +707,364 @@ export function running(bundleId: string): boolean {
   return simctlRead(["spawn", env.device, "launchctl", "list"]).includes(
     `UIKitApplication:${bundleId}`,
   );
+}
+
+/** How long a read in the device may take before it is stopped. It answers in about a second. */
+const READ_LIMIT_MS = 60_000;
+/** How long a launch may take before it is stopped. It waits for the app's process to start. */
+const LAUNCH_LIMIT_MS = 2 * 60_000;
+
+/**
+ * Where this Mac writes crash reports. The Simulator's apps run as this Mac's processes, so
+ * their reports are written here too, and each names its device. The system later moves a
+ * report it has dealt with to Retired, keeping its time, so both are searched.
+ */
+const CRASH_REPORTS = ["", "Retired"].map((sub) =>
+  join(homedir(), "Library/Logs/DiagnosticReports", sub),
+);
+
+/** A crash report's exception type and the names of its crashed thread's top frames. */
+type CrashSummary = { exception: string; frames: string[] };
+
+/** How many of the crashed thread's frames a summary names, and how long each name may be. */
+const CRASH_FRAMES = 5;
+const FRAME_NAME_LIMIT = 200;
+/** How much of a report's start is read for its header line, which is under 1 KiB. */
+const HEADER_LIMIT = 4 * 1024;
+/** How much of the app's own report is read past its header. One is a few hundred KiB. */
+const BODY_LIMIT = 1024 * 1024;
+
+/** A JSON object, or null for anything else. */
+const record = (value: unknown) =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+/** An exception type or signal as a summary prints it: a name such as `EXC_CRASH`, or null. */
+const codeName = (value: unknown) =>
+  typeof value === "string" && /^[A-Z_]+$/.test(value) ? value : null;
+
+/**
+ * A frame's name as a summary prints it, or null when none of it may be printed. CI's log is
+ * public: a name with a `/` may be a path and is dropped whole, addresses are taken out, and
+ * what remains is one line of the characters of C++, Objective-C and Swift symbols.
+ */
+function frameName(value: unknown): string | null {
+  if (typeof value !== "string" || value.includes("/")) return null;
+  const kept = value
+    .replace(/0x[0-9a-f]*/gi, "")
+    .replace(/[^\w.$:<>~()[\]+,*&#\s-]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, FRAME_NAME_LIMIT)
+    .trim();
+  return kept || null;
+}
+
+/** The app's crash from a report's body: its exception type and its top frames' names. */
+function crashSummary(body: Record<string, unknown>): CrashSummary {
+  const exception = record(body.exception);
+  const type = codeName(exception?.type) ?? "unknown type";
+  const signal = codeName(exception?.signal);
+  const images = Array.isArray(body.usedImages) ? body.usedImages : [];
+  const threads = Array.isArray(body.threads) ? body.threads : [];
+  const faulting = typeof body.faultingThread === "number" ? body.faultingThread : 0;
+  const frames = record(threads[faulting])?.frames;
+  return {
+    exception: signal ? `${type} (${signal})` : type,
+    frames: (Array.isArray(frames) ? frames : []).slice(0, CRASH_FRAMES).map((each) => {
+      const frame = record(each);
+      const index = frame?.imageIndex;
+      const image = typeof index === "number" ? record(images[index]) : null;
+      return frameName(frame?.symbol) ?? frameName(image?.name) ?? "an unnamed frame";
+    }),
+  };
+}
+
+/** Up to `length` bytes of an open file, from `position`. */
+function readAt(fd: number, position: number, length: number): Buffer {
+  const buffer = Buffer.alloc(length);
+  let size = 0;
+  while (size < length) {
+    const got = readSync(fd, buffer, size, length - size, position + size);
+    if (got === 0) break;
+    size += got;
+  }
+  return buffer.subarray(0, size);
+}
+
+/**
+ * One crash report (`.ips`: a JSON header line, then a JSON body): the app's crash on this
+ * device written since `since`, or null for any other report. Its header is read first, and
+ * only the app's own body is read, up to BODY_LIMIT. A report that may be the app's but can't be
+ * read, or whose fields have the wrong types, is "unreadable". One that is gone by the time it
+ * is read was moved to Retired, and is found there.
+ */
+function crashReport(
+  file: string,
+  since: number,
+): { time: number; summary: CrashSummary } | "unreadable" | null {
+  try {
+    const time = statSync(file).mtimeMs;
+    if (time < since) return null;
+    const fd = openSync(file, "r");
+    try {
+      const start = readAt(fd, 0, HEADER_LIMIT);
+      const end = start.indexOf("\n");
+      if (end < 0) return "unreadable";
+      const header = record(JSON.parse(start.toString("utf8", 0, end)));
+      // Bug type 309 is a crash. One with no bundle id is another process's.
+      if (typeof header?.bug_type !== "string") return "unreadable";
+      if (header.bug_type !== "309" || header.bundleID === undefined) return null;
+      if (typeof header.bundleID !== "string") return "unreadable";
+      if (header.bundleID !== env.bundle) return null;
+      const rest = readAt(fd, end + 1, BODY_LIMIT + 1);
+      if (rest.length > BODY_LIMIT) return "unreadable";
+      const body = record(JSON.parse(rest.toString("utf8")));
+      if (typeof body?.coalitionName !== "string") return "unreadable";
+      // The Simulator puts each of a device's processes in a coalition named after the device.
+      if (body.coalitionName !== `com.apple.CoreSimulator.SimDevice.${env.device}`) return null;
+      return { time, summary: crashSummary(body) };
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : "unreadable";
+  }
+}
+
+/** A crash as a summary says it: its exception type, then its top frames' names. */
+const crashWords = (crash: CrashSummary) =>
+  `${crash.exception}, top frames ${crash.frames.join(" | ")}`;
+
+/** What a search of the crash reports found, and what it couldn't search, as `note` says. */
+type CrashState = { crash: CrashSummary | null; note: string; said: string };
+
+/**
+ * The app's newest crash on this device since `since`, from every report in `folders`. A report
+ * or a folder that can't be read is counted and skipped, and never hides the others.
+ */
+function crashState(folders: string[], since: number): CrashState {
+  let newest: { time: number; summary: CrashSummary } | null = null;
+  let unreadable = 0;
+  const unsearched: string[] = [];
+  for (const folder of folders) {
+    let names: string[];
+    try {
+      names = readdirSync(folder);
+    } catch (error) {
+      // A folder that isn't there holds no reports. An error's message names the folder, so
+      // only its code is said.
+      const code = (error as NodeJS.ErrnoException).code ?? "an error";
+      if (code !== "ENOENT") unsearched.push(code);
+      continue;
+    }
+    for (const name of names.filter((each) => each.endsWith(".ips"))) {
+      const found = crashReport(join(folder, name), since);
+      if (found === "unreadable") unreadable += 1;
+      else if (found && (!newest || found.time > newest.time)) newest = found;
+    }
+  }
+  const crash = newest?.summary ?? null;
+  const gaps = [
+    ...(unreadable ? [`${unreadable} unreadable report${unreadable === 1 ? "" : "s"}`] : []),
+    ...unsearched.map((code) => `a folder of reports couldn't be searched: ${code}`),
+  ];
+  const note = gaps.length ? ` (${gaps.join("; ")})` : "";
+  const said = crash
+    ? `it crashed since the check began: ${crashWords(crash)}`
+    : "no crash report for it was found since the check began";
+  return { crash, note, said: `${said}${note}` };
+}
+
+/** The app's process: its PID, null when it has none, or why the process list couldn't be read. */
+export type AppProcess = { pid: string | null } | { unread: string };
+
+/** The app's process now, from the device's process list. */
+export function appProcess(run: SimctlRunner = simctlWithin): AppProcess {
+  try {
+    const list = simctlRead(["spawn", env.device, "launchctl", "list"], (args) =>
+      run(args, READ_LIMIT_MS),
+    );
+    // Each line is "PID\tStatus\tLabel". An app's label is "UIKitApplication:<bundle>[…]", and
+    // its PID is "-" while the system holds its job with no process.
+    const pid = list
+      .split("\n")
+      .map((line) => line.split("\t"))
+      .find(([, , label = ""]) => label.split("[")[0] === `UIKitApplication:${env.bundle}`)?.[0];
+    return { pid: pid !== undefined && /^\d+$/.test(pid) ? pid : null };
+  } catch (error) {
+    return { unread: (error as Error).message.trim() };
+  }
+}
+
+/** When the app left the front, and its process then. */
+export type Left = { since: number; before: AppProcess };
+
+/** The time and the app's process, taken just before the app leaves the front. */
+export function leaving(run: SimctlRunner = simctlWithin): Left {
+  const since = Date.now();
+  return { since, before: appProcess(run) };
+}
+
+/**
+ * Whether iOS ended the app while it was away (#1109): its process `now` isn't the one it had
+ * `before` it left, or it had none then. `ended` says what the two reads showed, and `unknown`
+ * says which read failed when they can't be compared. Null when it is the same process.
+ */
+function continuity(
+  before: AppProcess,
+  now: AppProcess,
+): { ended: string } | { unknown: string } | null {
+  if ("unread" in before)
+    return {
+      unknown: `the device's process list couldn't be read when it left (${before.unread})`,
+    };
+  if ("unread" in now)
+    return {
+      unknown: `the device's process list couldn't be read once it was back (${now.unread})`,
+    };
+  if (before.pid !== null && before.pid === now.pid) return null;
+  const was = before.pid ? `was PID ${before.pid}` : "wasn't running";
+  const is = now.pid ? `is PID ${now.pid}` : "isn't running";
+  return { ended: `Its process ${was} when it left and ${is} now.` };
+}
+
+/** Why the app's process ended, from its crash report, or the lack of one. */
+const endedWhy = ({ crash, note }: CrashState) =>
+  crash
+    ? `It crashed since it left: ${crashWords(crash)}${note}.`
+    : `No crash report${note}, so iOS most likely ended it for memory.`;
+
+/** What the device says of the app: whether its process runs and whether it crashed. No paths. */
+function findings(
+  run: SimctlRunner,
+  reports: string[],
+  since: number,
+): { running: boolean; crash: CrashSummary | null; said: string } {
+  const app = appProcess(run);
+  const running = "pid" in app && app.pid !== null;
+  const state =
+    "unread" in app
+      ? `the device's process list couldn't be read (${app.unread})`
+      : running
+        ? `the app's process is running (PID ${app.pid})`
+        : "the app's process isn't running";
+  const { crash, said } = crashState(reports, since);
+  return { running, crash, said: `${state}, and ${said}` };
+}
+
+/**
+ * Wait for the app to come back to the front after `activate()` (#1100), with `wait`: Maestro's
+ * steps that wait for Home, under the name given. When Home doesn't show, the device is asked
+ * why: whether the app's process runs, and whether a crash report for it was written since
+ * `since`. The run's report says what it said, and so does a failure. A crash is the app's own
+ * failure, so it fails at once. An app that runs but stayed behind is launched once more and
+ * waited for again, and a second miss fails. Even when Home shows then, a crash written since
+ * fails it, and so does a process other than the one it had `before` it left (#1109). Anything
+ * else fails at once. A read that fails is named instead, and never hides Maestro's own failure.
+ */
+export async function backInFront(
+  wait: (name: string) => Promise<unknown>,
+  {
+    since,
+    before: leftAs,
+    annotate,
+    run = simctlWithin,
+    reports = CRASH_REPORTS,
+  }: Left & {
+    annotate: (message: string, type: "notice") => Promise<unknown>;
+    run?: SimctlRunner;
+    reports?: string[];
+  },
+): Promise<void> {
+  const missed = (name: string) =>
+    wait(name).then(
+      () => null,
+      (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
+    );
+  const fail = (failure: Error, ...lines: string[]) =>
+    new Error([failure.message, ...lines].join("\n"), { cause: failure });
+
+  const first = await missed("back-in-front");
+  if (!first) return;
+  const before = findings(run, reports, since);
+  await annotate(`Home didn't show after the app was brought back: ${before.said}.`, "notice");
+  const found = `When Home didn't show, ${before.said}.`;
+  if (before.crash || !before.running) throw fail(first, found);
+
+  const args = ["launch", env.device, env.bundle, ...launchArgs];
+  try {
+    simctlOutput(args, run(args, LAUNCH_LIMIT_MS));
+  } catch (error) {
+    throw fail(first, found, `Launching it once more failed: ${(error as Error).message.trim()}`);
+  }
+  const second = await missed("back-in-front-again");
+  if (!second) {
+    // The process is read before the crash reports, as in `findings`, so a report written during
+    // that read is found. The process may have ended after it was asked about: one more launch
+    // then started it again, and Home shows as it would after any cold start.
+    const compared = continuity(leftAs, appProcess(run));
+    const state = crashState(reports, since);
+    await annotate(
+      `Home showed after the app was launched once more, and ${state.said}.`,
+      "notice",
+    );
+    // A new process is said first, with its crash since the app left if it has one.
+    if (compared && "ended" in compared) {
+      const ended = `iOS had ended the app while it was away. ${compared.ended} ${endedWhy(state)}`;
+      throw fail(first, found, `After one more launch Home showed, but ${ended}`);
+    }
+    if (state.crash)
+      throw fail(first, found, `After one more launch Home showed, but ${state.said}.`);
+    if (compared) {
+      const unknown = `whether iOS ended the app while it was away isn't known: ${compared.unknown}`;
+      await annotate(`Home showed after one more launch, but ${unknown}.`, "notice");
+    }
+    return;
+  }
+  const after = findings(run, reports, since);
+  await annotate(`Home didn't show after one more launch either: ${after.said}.`, "notice");
+  throw fail(second, found, `After one more launch, ${after.said}.`);
+}
+
+/**
+ * Check, right after `activate()`, that the app is where it was when it `left` (#1109), with
+ * `wait`: Maestro's steps under `name`. A cold start opens on Home, so an app iOS ended while it
+ * was away comes back on Home, as if it had left its screen by itself. So its process is read
+ * first. A PID other than the one it left with, or none then, means iOS ended it: the check
+ * fails at once and says so, with the app's crash since it left or, with no crash report, that
+ * iOS most likely ended it for memory. It isn't launched again, since the check is that its
+ * screen survives, and a relaunch can't show that. The same process is left to `wait`, whose
+ * failure is the check's. A process list that couldn't be read is named after that failure.
+ */
+export async function backWhereItWas(
+  name: string,
+  wait: (name: string) => Promise<unknown>,
+  {
+    since,
+    before,
+    run = simctlWithin,
+    reports = CRASH_REPORTS,
+  }: Left & { run?: SimctlRunner; reports?: string[] },
+): Promise<void> {
+  const compared = continuity(before, appProcess(run));
+  if (compared && "ended" in compared) {
+    const why = endedWhy(crashState(reports, since));
+    throw new Error(
+      `iOS ended the app while it was away, so "${name}" can't find it where it was. ${compared.ended} ${why}`,
+    );
+  }
+  try {
+    await wait(name);
+  } catch (error) {
+    if (!compared) throw error;
+    const failed = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `${failed}\nWhether iOS ended the app while it was away isn't known: ${compared.unknown}.`,
+      { cause: error },
+    );
+  }
 }
 
 /** Delete the app and install it again: iOS removes its data with it, not its Keychain items. */
@@ -954,7 +1454,170 @@ export type FrontRequest = {
   /** How many Authorization fields it carried, before Node keeps only the first. */
   authorizations: number;
   cookie: string | undefined;
+  /** When it came, in milliseconds since the front opened. */
+  at: number;
+  /** The status the front answered with, once it answered. */
+  status?: number;
+  /** Milliseconds from its arrival until its answer was sent whole or its connection closed. */
+  ms?: number;
+  /** Whether its answer was sent whole, or its connection closed before that. */
+  ended?: "sent" | "closed";
 };
+
+/**
+ * Keep in `request` the status `res` answered with, and when and how the answer ended: sent
+ * whole, or cut off by a closed connection, including one closed before any answer.
+ */
+export function trackAnswer(request: FrontRequest, res: ServerResponse, opened: number): void {
+  res.once("finish", () => {
+    request.status = res.statusCode;
+    request.ended = "sent";
+    request.ms = Date.now() - opened - request.at;
+  });
+  res.once("close", () => {
+    if (request.ended) return;
+    if (res.headersSent) request.status = res.statusCode;
+    request.ended = "closed";
+    request.ms = Date.now() - opened - request.at;
+  });
+}
+
+/** The methods the front's log names; any other is `other`. */
+const FRONT_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
+/** F-557's own pictures, the only ones the front's log names. */
+const FRONT_PICTURES = ["shot", "moved"] as const;
+
+/**
+ * A request's route by a fixed name: the media route's `ticket` or `media` (its bytes) read, or
+ * `elsewhere`, with ` for <picture>` when it read one of F-557's own.
+ */
+function frontRoute(target: string): string {
+  let url: URL;
+  try {
+    url = new URL(target, "https://front");
+  } catch {
+    return "elsewhere";
+  }
+  if (url.pathname !== INBOUND_MEDIA_ROUTE) return "elsewhere";
+  const source = url.searchParams.get("source") ?? "";
+  const picture = FRONT_PICTURES.find((name) => source.startsWith(`media://inbound/${name}---`));
+  return `${url.searchParams.get("meta") === "1" ? "ticket" : "media"}${picture ? ` for ${picture}` : ""}`;
+}
+
+/**
+ * The front's requests, one line each, for a failure's message: when each came, its method, its
+ * route by a fixed name and the F-557 picture it read (`frontRoute`), and its answer's status and
+ * time. No path or query is ever printed: they are public in CI, a query holds the ticket, and
+ * Clawtrate's outgoing media path holds a task's session key.
+ */
+export function describeFrontRequests(requests: readonly FrontRequest[]): string {
+  if (requests.length === 0) return "(no requests)";
+  return requests
+    .map((request) => {
+      const method = FRONT_METHODS.has(request.method) ? request.method : "other";
+      const answer =
+        request.ended === "sent"
+          ? `${request.status} in ${request.ms} ms`
+          : request.ended === "closed"
+            ? `${request.status === undefined ? "no answer" : `${request.status}, cut off`}: closed after ${request.ms} ms`
+            : "no answer yet";
+      return `+${(request.at / 1000).toFixed(1)} s ${method} ${frontRoute(request.url)} -> ${answer}`;
+    })
+    .join("\n");
+}
+
+/** A line of the app's log that ends with exactly `pictureLogLine`'s record, which it captures. */
+const PICTURE_LINE = new RegExp(
+  `(?:^|\\s)(\\[picture\\] reason=(?:${PICTURE_REASONS.join("|")})(?: status=[1-5]\\d\\d)?)$`,
+);
+
+/**
+ * The app's reasons a picture didn't load, from its log: each line that ends with exactly the
+ * app's record (`[picture] reason=<one of PICTURE_REASONS>`, and ` status=<three digits>`), and
+ * only that record. Any other line holding `[picture]` is dropped, whatever else it says.
+ */
+export function pictureReasons(log: string): string[] {
+  return log.split(/\r?\n/).flatMap((line) => {
+    const record = PICTURE_LINE.exec(line)?.[1];
+    return record ? [record] : [];
+  });
+}
+
+/** A read for a failure's message, given `ms`: what it gave, or that it threw or ran past `ms`. */
+async function within<T>(
+  read: () => T | Promise<T>,
+  ms: number,
+): Promise<{ ok: true; value: T } | { ok: false; why: "threw" | "timed out" }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<{ ok: false; why: "timed out" }>((resolve) => {
+    timer = setTimeout(() => resolve({ ok: false, why: "timed out" }), ms);
+  });
+  try {
+    return await Promise.race([
+      Promise.resolve()
+        .then(read)
+        .then((value) => ({ ok: true as const, value })),
+      late,
+    ]);
+  } catch {
+    return { ok: false, why: "threw" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** What F-557's check reads to explain a failure at the protected address. */
+export type PictureFailureReads = {
+  /** Maestro's view of the screen, as text. */
+  screen: () => Promise<string>;
+  /** The front's requests, described (`describeFrontRequests`). */
+  front: () => string;
+  /** The app's log since the steps began. */
+  log: () => string | Promise<string>;
+};
+
+/**
+ * What F-557's check throws when its steps at the protected address failed with `error`,
+ * Maestro's failure. When the screen says the picture didn't load, the front's requests and the
+ * app's reasons are printed and added to `error`'s message, with `error` as the cause. When the
+ * screen can't be read, they are printed and `error` is thrown as it was, as it is when the screen
+ * shows another failure. Each read is given `ms`: one that throws or runs past it is noted in a
+ * fixed line, and anything else that fails here leaves `error` as it was.
+ */
+export async function pictureFailure(
+  error: unknown,
+  reads: PictureFailureReads,
+  ms = 60_000,
+): Promise<unknown> {
+  try {
+    const screen = await within(reads.screen, ms);
+    if (screen.ok && !screen.value.includes(SENT_PICTURE_LINES.failed)) return error;
+    const front = await within(reads.front, ms);
+    const log = await within(reads.log, ms);
+    const reasons = log.ok ? pictureReasons(log.value) : [];
+    const why = [
+      "The protected front's requests:",
+      front.ok ? front.value : `(they couldn't be described: it ${front.why})`,
+      "The app's reason:",
+      ...(!log.ok
+        ? [`(the app's log couldn't be read: it ${log.why})`]
+        : reasons.length > 0
+          ? reasons
+          : ["(none in the app's log)"]),
+    ].join("\n");
+    if (!screen.ok) {
+      console.log(`F-557: the screen couldn't be read (it ${screen.why}).\n${why}`);
+      return error;
+    }
+    console.log(`F-557: the picture didn't load.\n${why}`);
+    return new Error(`${error instanceof Error ? error.message : String(error)}\n${why}`, {
+      cause: error,
+    });
+  } catch {
+    console.log("F-557: what explains the failure couldn't be gathered; Maestro's failure stands.");
+    return error;
+  }
+}
 
 /** This Mac's own address on its network, never loopback: en0's, or the first there is. */
 function ownAddress(): string {
@@ -1037,10 +1700,11 @@ export async function protectedFront(
 
   const requests: FrontRequest[] = [];
   const sockets = new Set<Socket>();
+  const opened = Date.now();
   const server = createHttpsServer(
     { key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) },
     (req, res) => {
-      requests.push({
+      const request: FrontRequest = {
         method: req.method ?? "",
         url: req.url ?? "",
         authorization: req.headers.authorization,
@@ -1048,7 +1712,10 @@ export async function protectedFront(
           (field, i) => i % 2 === 0 && field.toLowerCase() === "authorization",
         ).length,
         cookie: req.headers.cookie,
-      });
+        at: Date.now() - opened,
+      };
+      requests.push(request);
+      trackAnswer(request, res, opened);
       const own = answer(new URL(req.url ?? "/", `https://${address}`));
       if (own) return void res.writeHead(own.status, own.headers).end();
       const upstream = httpRequest(
@@ -1315,9 +1982,12 @@ export async function relay(
   };
 }
 
-/** Maestro's whole view of the screen as text: every label and value the app exposes. */
-export async function screenText(): Promise<string> {
-  return hierarchy();
+/**
+ * Maestro's whole view of the screen as text: every label and value the app exposes. With
+ * `timeoutMs`, a read that takes longer is stopped and fails.
+ */
+export async function screenText(timeoutMs?: number): Promise<string> {
+  return hierarchy(timeoutMs);
 }
 
 /** How many of the app's own data files hold each needle, as UTF-8 or UTF-16. */
@@ -1360,17 +2030,21 @@ export function sharedFolders(): string[] {
 /**
  * The app's own log lines from the last `sinceSeconds`, from the device's
  * unified log. The start is fixed once, as a date `log show` takes, so a read
- * that is asked again still begins where the first one did.
+ * that is asked again still begins where the first one did. With `timeoutMs`,
+ * the read has that long in all: each attempt is given what is left of it and
+ * stopped once it runs past that, and no attempt starts once it is spent.
  */
 export function appLog(
   sinceSeconds: number,
-  run?: (args: string[]) => SimctlResult,
+  timeoutMs?: number,
+  run: (args: string[], timeoutMs?: number) => SimctlResult = xcrunSimctl,
   pause?: (ms: number) => void,
   now: () => number = Date.now,
 ): string {
   // UTC to the whole second, rounded down so the window holds all it was asked for.
   const from = new Date(now() - sinceSeconds * 1000).toISOString();
   const start = `${from.slice(0, 10)} ${from.slice(11, 19)}+0000`;
+  const deadline = timeoutMs === undefined ? undefined : now() + timeoutMs;
   return simctlRead(
     [
       "spawn",
@@ -1384,7 +2058,12 @@ export function appLog(
       "--predicate",
       'process == "Clawtrate"',
     ],
-    run,
+    (args) => {
+      if (deadline === undefined) return run(args);
+      const left = deadline - now();
+      if (left <= 0) throw new Error(`simctl ${args.join(" ")}: ran out of its ${timeoutMs} ms`);
+      return run(args, left);
+    },
     pause,
   );
 }
