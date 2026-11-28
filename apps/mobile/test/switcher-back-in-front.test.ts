@@ -25,7 +25,7 @@ const stopped = (limitMs: number): SimctlResult => ({
 
 /**
  * `launchctl list` in the device, as the iOS 27 Simulator prints it, with the app's process when
- * a PID is given. The share extension's label starts with the app's bundle id and is not the app.
+ * a PID is given. Another app's label there starts with the app's bundle id, and is not the app.
  */
 const processes = (pid?: number) =>
   answer(
@@ -33,7 +33,7 @@ const processes = (pid?: number) =>
       "PID\tStatus\tLabel",
       "-\t0\tcom.apple.progressd",
       "57932\t0\tUIKitApplication:com.apple.mobilecal[57a8][rb-legacy]",
-      `58001\t0\tUIKitApplication:${BUNDLE}.share[4d1e][rb-legacy]`,
+      `58001\t0\tUIKitApplication:${BUNDLE}.beta[4d1e][rb-legacy]`,
       ...(pid ? [`${pid}\t0\tUIKitApplication:${BUNDLE}[1b2c][rb-legacy]`] : []),
     ].join("\n") + "\n",
   );
@@ -235,7 +235,10 @@ describe("backInFront", () => {
     const device = simctl(processes(4242), answer(`${BUNDLE}: 4242\n`));
     const dir = reports(
       { name: "Clawtrate-before.ips", text: report(), at: SINCE - 60_000 },
-      { name: "Clawtrate-other-device.ips", text: report({ device: "0D36CCEA-OTHER" }) },
+      {
+        name: "Clawtrate-other-device.ips",
+        text: report({ device: "A0A0A0A0-1100-4000-8000-0000000000FF" }),
+      },
       { name: "Preferences.ips", text: report({ bundle: "com.apple.Preferences" }) },
       { name: "Clawtrate-stackshot.ips", text: report({ bugType: "288" }) },
       { name: "Clawtrate.crash.txt", text: report() },
