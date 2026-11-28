@@ -59,12 +59,12 @@ const after = (minutes: number, result: SimctlResult): Answer => ({
 // Each step with the time limit it runs under while the budget lasts.
 type Run = [string[], number];
 const BOOT: Run = [["boot", UDID], 10 * 60_000];
-const WAIT: Run = [["bootstatus", UDID, "-b"], 4 * 60_000];
+const WAIT: Run = [["bootstatus", UDID, "-b"], 6 * 60_000];
 const SHUTDOWN: Run = [["shutdown", UDID], 6 * 60_000];
 const UI: Run = [["ui", UDID, "appearance", "light"], 6 * 60_000];
 const LIGHT = `simctl ${UI[0].join(" ")}`;
 const NO_ANSWER = `CoreSimulator did not answer for the Simulator device ${UDID}`;
-const OUT_OF_TIME = `The 28-minute budget for booting the Simulator device ${UDID} ran out`;
+const OUT_OF_TIME = `The 30-minute budget for booting the Simulator device ${UDID} ran out`;
 /**
  * How a step stopped at its limit, or at `seconds`, is noted: for the wait, with the status lines
  * it printed last.
@@ -187,7 +187,7 @@ describe("bootDevice when the wait is stopped at its limit", () => {
     simctl.boot();
     expect(simctl.runs).toEqual([BOOT, WAIT, SHUTDOWN, BOOT, WAIT, UI]);
     expect(simctl.logged).toContain(
-      `The device ${UDID} did not finish booting (${stop(WAIT, 240, WAITING_LAST)}); ` +
+      `The device ${UDID} did not finish booting (${stop(WAIT, 360, WAITING_LAST)}); ` +
         "shutting it down and booting it once more…",
     );
   });
@@ -226,7 +226,7 @@ describe("bootDevice when the wait is stopped at its limit", () => {
   it("fails naming both stops and what the wait printed last when the second wait is stopped too", () => {
     const simctl = simulator(ok(), stopped(ok(WAITING)), ok(), ok(), stopped(ok()), ok(), ok());
     expect(simctl.boot).toThrow(
-      new Error(`${NO_ANSWER}: ${stop(WAIT, 240, WAITING_LAST)}, then ${stop(WAIT)}.`),
+      new Error(`${NO_ANSWER}: ${stop(WAIT, 360, WAITING_LAST)}, then ${stop(WAIT)}.`),
     );
     expect(simctl.runs).toHaveLength(5);
   });
@@ -236,7 +236,7 @@ describe("bootDevice when the wait is stopped at its limit", () => {
     const simctl = simulator(ok(), stopped(ok(lines.join("\n"))), ok(), ok(), stopped(ok()));
     const last = lines.slice(-4).join(" / ");
     expect(simctl.boot).toThrow(
-      new Error(`${NO_ANSWER}: ${stop(WAIT, 240, `…${last.slice(-299)}`)}, then ${stop(WAIT)}.`),
+      new Error(`${NO_ANSWER}: ${stop(WAIT, 360, `…${last.slice(-299)}`)}, then ${stop(WAIT)}.`),
     );
   });
 
@@ -249,10 +249,10 @@ describe("bootDevice when the wait is stopped at its limit", () => {
       failed = (error as Error).message;
     }
     expect(failed).toBe(
-      `${NO_ANSWER}: ${stop(WAIT, 240, LEAKY_LAST)}, then ${stop(WAIT, 240, LEAKY_LAST)}.`,
+      `${NO_ANSWER}: ${stop(WAIT, 360, LEAKY_LAST)}, then ${stop(WAIT, 360, LEAKY_LAST)}.`,
     );
     expect(simctl.logged).toContain(
-      `The device ${UDID} did not finish booting (${stop(WAIT, 240, LEAKY_LAST)}); ` +
+      `The device ${UDID} did not finish booting (${stop(WAIT, 360, LEAKY_LAST)}); ` +
         "shutting it down and booting it once more…",
     );
     const said = [...simctl.logged, failed].join("\n");
@@ -288,7 +288,7 @@ describe("bootDevice when the wait is stopped at its limit", () => {
     expect(simctl.boot).toThrow(
       new Error(
         `${NO_ANSWER}: ${LIGHT} found it shut down after its boot, ` +
-          `then ${stop(WAIT, 240, WAITING_LAST)}.`,
+          `then ${stop(WAIT, 360, WAITING_LAST)}.`,
       ),
     );
     expect(simctl.runs).toEqual([BOOT, WAIT, UI, BOOT, WAIT]);
@@ -308,7 +308,7 @@ describe("bootDevice when the wait is stopped at its limit", () => {
     );
     expect(simctl.boot).toThrow(
       new Error(
-        `The Simulator device ${UDID} is not booted: ${stop(WAIT, 240, WAITING_LAST)}, ` +
+        `The Simulator device ${UDID} is not booted: ${stop(WAIT, 360, WAITING_LAST)}, ` +
           `then ${LIGHT} found it shut down after booting once more.`,
       ),
     );
@@ -413,7 +413,7 @@ describe("bootDevice with a run stopped at its limit", () => {
   });
 });
 
-describe("bootDevice within its 28-minute budget", () => {
+describe("bootDevice within its 30-minute budget", () => {
   it("fits the longest recovery on CI's figures: a 7.5-minute boot, a stuck wait, a shutdown, a boot more and the slowest appearance command", () => {
     const simctl = simulator(
       after(7.5, ok()),
@@ -421,19 +421,27 @@ describe("bootDevice within its 28-minute budget", () => {
       after(3.625, ok()),
       after(7.5, ok()),
       after(0.125, ok(ALREADY)),
-      after(3.5625, ok()),
+      after(3.8, ok()),
     );
     simctl.boot();
-    // 22.75 minutes in, the appearance command has the 5.25 the budget has left.
-    expect(simctl.runs).toEqual([BOOT, WAIT, SHUTDOWN, BOOT, WAIT, [UI[0], 315_000]]);
+    // The wait after the boot more gets the 5.375 minutes left of the budget, and the appearance
+    // command, 24.75 minutes in, the 5.25 left after it.
+    expect(simctl.runs).toEqual([
+      BOOT,
+      WAIT,
+      SHUTDOWN,
+      BOOT,
+      [WAIT[0], 322_500],
+      [UI[0], 315_000],
+    ]);
   });
 
   it("cuts each step's limit to the time left, and passes when the steps answer within it", () => {
     const simctl = simulator(
-      after(7, ok()),
-      after(3.5, ok(ALREADY)),
-      after(5, SHUT_DOWN),
-      after(9, ok()),
+      after(7.5, ok()),
+      after(5, ok(ALREADY)),
+      after(5.5, SHUT_DOWN),
+      after(8.5, ok()),
       after(1, ok(ALREADY)),
       ok(),
     );
@@ -443,10 +451,10 @@ describe("bootDevice within its 28-minute budget", () => {
 
   it("fails naming the budget and every state when a recovery runs past it, with no second try", () => {
     const simctl = simulator(
-      after(7, ok()),
-      after(3.5, ok(ALREADY)),
-      after(5, SHUT_DOWN),
-      after(9, ok()),
+      after(7.5, ok()),
+      after(5, ok(ALREADY)),
+      after(5.5, SHUT_DOWN),
+      after(8.5, ok()),
       after(2.5, ok(ALREADY)),
       stopped(ok()),
       ok(),
@@ -462,10 +470,10 @@ describe("bootDevice within its 28-minute budget", () => {
 
   it("fails naming the budget and every state when no time is left for the next step", () => {
     const simctl = simulator(
-      after(7, ok()),
-      after(3.5, ok(ALREADY)),
-      after(5, SHUT_DOWN),
-      after(9, ok()),
+      after(7.5, ok()),
+      after(5, ok(ALREADY)),
+      after(5.5, SHUT_DOWN),
+      after(8.5, ok()),
       after(3.5, ok(ALREADY)),
       ok(),
     );
