@@ -541,6 +541,9 @@ export async function settleTasks(
   const pollMs = options.pollMs ?? 1_000;
   const started = Date.now();
   for (;;) {
+    // The tasks are all asked at this moment. A row says nothing about the time after it was
+    // read, so quiet time counts to here, not to when the slowest answer came back.
+    const askedAt = Date.now();
     const rows = (
       await Promise.all(
         keys.map(async (key) => {
@@ -557,7 +560,7 @@ export async function settleTasks(
       (row) => row.hasActiveRun === true || row.status === "running" || row.status === "queued",
     );
     const lastEnd = Math.max(0, ...rows.map((row) => row.endedAt ?? row.updatedAt ?? 0));
-    const quietFor = Date.now() - lastEnd;
+    const quietFor = askedAt - lastEnd;
     if (busy.length === 0 && quietFor >= quietMs) {
       const failed = rows.filter(endedBadly);
       if (failed.length === 0) return;

@@ -42,11 +42,11 @@ function standIn(turn: Turn | null) {
 }
 
 /** The wait's outcome, and how long it took, once the faked time has run out. */
-async function settle(op: { request: never }, runForMs: number) {
+async function settle(op: { request: never }, runForMs: number, keys = [MARLOW_MAIN]) {
   const begun = Date.now();
   let outcome: { ok: true } | { ok: false; error: Error } | null = null;
   let tookMs = -1;
-  void settleTasks(op, [MARLOW_MAIN]).then(
+  void settleTasks(op, keys).then(
     () => ((outcome = { ok: true }), (tookMs = Date.now() - begun)),
     (error: Error) => ((outcome = { ok: false, error }), (tookMs = Date.now() - begun)),
   );
@@ -121,6 +121,36 @@ describe("the seed waits for the gateway's own turns in the main tasks (#576)", 
     });
     const { outcome } = await settle(op, 5 * 60_000);
     expect(outcome).toEqual({ ok: true });
+  });
+
+  it("counts quiet time to when the tasks were asked, not to when the slowest answered", async () => {
+    // Marlow's row is read at once and is idle; Pip's read answers only after 60 s. A turn that
+    // starts in Marlow's task while Pip's is still being read is still waited for.
+    const PIP_MAIN = "agent:pip:main";
+    const begun = Date.now();
+    const turnFromMs = 25_000;
+    const turnToMs = 120_000;
+    const request = vi.fn(async (_method: string, params: { search?: string }) => {
+      if (params.search === PIP_MAIN) {
+        await new Promise((resolve) => setTimeout(resolve, 60_000));
+        return { sessions: [{ key: PIP_MAIN, status: "done", endedAt: begun }] };
+      }
+      const now = Date.now() - begun;
+      const done = { key: MARLOW_MAIN, status: "done", lastRunId: SEED_RUN, endedAt: begun };
+      if (now < turnFromMs) return { sessions: [done] };
+      if (now < turnToMs) {
+        return {
+          sessions: [{ ...done, status: "running", hasActiveRun: true, lastRunId: GATEWAY_RUN }],
+        };
+      }
+      return { sessions: [{ ...done, lastRunId: GATEWAY_RUN, endedAt: begun + turnToMs }] };
+    });
+    const { outcome, tookMs } = await settle({ request: request as never }, 5 * 60_000, [
+      MARLOW_MAIN,
+      PIP_MAIN,
+    ]);
+    expect(outcome).toEqual({ ok: true });
+    expect(tookMs).toBeGreaterThanOrEqual(turnToMs + MAIN_TASK_QUIET_MS);
   });
 
   it("stops the seed when that turn never ends, after a stated limit", async () => {
