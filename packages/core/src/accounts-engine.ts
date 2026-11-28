@@ -3643,8 +3643,15 @@ export class AccountsEngine {
       return state.accounts.some((a) => a.id === account && a.keptBy);
     };
     if (!edit && Object.keys(values).length === 0) throw new Error("Nothing to change.");
-    // A backup already in the list may stay as it is: only what this edit adds is checked.
-    const added = (values.fallbacks ?? []).filter((ref) => !currentFallbacks.includes(ref));
+    // A backup already in the list may stay as it is: only what this edit adds is checked, each
+    // entry counted, so a second copy of one already there is an addition.
+    const left = [...currentFallbacks];
+    const added = (values.fallbacks ?? []).filter((ref) => {
+      const at = left.indexOf(ref);
+      if (at < 0) return true;
+      left.splice(at, 1);
+      return false;
+    });
     const key = (ref: string) => {
       const parsed = resolveDefaultsModel(ref, state.models);
       return parsed ? `${parsed.provider}/${parsed.model}` : ref;
@@ -3660,10 +3667,7 @@ export class AccountsEngine {
         throw new Error(`At most ${MAX_FALLBACKS} backup models.`);
       // The same model twice, by provider and model, as one add compares it.
       if (
-        added.some((ref) =>
-          values.fallbacks!.some((other) => other !== ref && key(other) === key(ref)),
-        ) ||
-        new Set(added).size !== added.length
+        added.some((ref) => values.fallbacks!.filter((other) => key(other) === key(ref)).length > 1)
       )
         throw new Error("A backup model is listed twice.");
       if (!added.every((ref) => listed(ref, true)))

@@ -4,6 +4,7 @@
 // in the words of each OpenClaw version; and the section read-only without admin. Dark first,
 // then light for the section and a change, at the widest desktop size and at phone width.
 import { test, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 type Scene = { name: string; query: string; ready: (page: Page) => Promise<void> };
@@ -127,6 +128,36 @@ test.describe("Settings › Models in the fixture", () => {
     await expect(
       line.getByRole("button", { name: "Save and restart", exact: true }),
     ).toBeDisabled();
+  });
+
+  test("while the gateway is still naming itself, Cancel waits with Save and restart", async ({
+    page,
+  }) => {
+    await openFixture(page, `${ADMIN}&models=held`);
+    await models(page);
+    // The screen's read and the connection don't know the gateway's identity yet: the press
+    // waits for it before anything is sent.
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, gatewayId: null },
+        accounts: {
+          ...state.accounts,
+          readOn: {
+            gatewayId: null,
+            target: state.connection.target,
+            connectedAt: state.connection.connectedAt,
+          },
+        },
+      })),
+    );
+    const line = page.getByRole("status").filter({ hasText: "Cancel" });
+    await line.getByRole("button", { name: "Save and restart", exact: true }).click();
+    await expect(line.getByRole("button", { name: "Cancel", exact: true })).toBeDisabled();
   });
 
   test("Save and restart that fails before it is sent keeps both buttons, with why", async ({

@@ -521,6 +521,14 @@ describe("F-569: Settings › Models: the defaults every bot uses", () => {
       client.setModelDefaults({ fallbacks: ["acme/dev-1@acme:work"] }, false, stamp),
     ).rejects.toThrow("Choose a backup different from the default model.");
     expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+    // A second copy of a backup already in the list is an addition too.
+    await client.setModelDefaults({ fallbacks: ["acme/dev-2"] }, false, stamp);
+    const sent = fake.gateway.calls("config.patch").length;
+    await expect(
+      client.setModelDefaults({ fallbacks: ["acme/dev-2", "acme/dev-2"] }, false, stamp),
+    ).rejects.toThrow("A backup model is listed twice.");
+    expect(fake.gateway.calls("config.patch")).toHaveLength(sent);
+    expect(fallbacksOf(fake)).toEqual(["acme/dev-2"]);
   });
 
   it("requires a usable shared account in every bot's auth view", async () => {

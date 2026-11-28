@@ -134,12 +134,13 @@ export function useModelsSection({
   const defaults = accounts.defaults;
   const change = accounts.defaultsChange;
 
-  const run = async (command: Parameters<typeof bridge.invoke>[0]) => {
+  // Busy from the press: waiting for the gateway to name itself is part of the save.
+  const run = async (command: () => Promise<Parameters<typeof bridge.invoke>[0]>) => {
     const over = change?.at ?? null;
     setBusy(true);
     setRefused(null);
     try {
-      await bridge.invoke(command);
+      await bridge.invoke(await command());
     } catch (error) {
       // What the engine recorded in `defaultsChange` is said by its line; this is for the rest.
       setRefused({ text: error instanceof Error ? error.message : String(error), over });
@@ -149,24 +150,25 @@ export function useModelsSection({
   };
   const set = async (values: DefaultsValues, edit?: DefaultsBackupEdit, changeId?: string) => {
     setSetAside(null);
-    await run({
+    await run(async () => ({
       type: "setModelDefaults",
       values,
       restart: changeId !== undefined,
       ...(edit ? { edit } : {}),
       ...(changeId ? { changeId } : {}),
       stamp: await screenStamp(bridge, shownOn),
-    });
+    }));
   };
   const putBackRestarts = defaults?.reloadOff === true || change?.restart === true;
   const putBack = async () => {
     if (!change?.id) return;
-    await run({
+    const changeId = change.id;
+    await run(async () => ({
       type: "putBackModelDefaults",
-      changeId: change.id,
+      changeId,
       restart: putBackRestarts,
       stamp: await screenStamp(bridge, shownOn),
-    });
+    }));
   };
 
   const shared = accounts.accounts.filter(
