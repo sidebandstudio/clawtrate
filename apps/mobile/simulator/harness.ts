@@ -20,6 +20,7 @@ import {
   request as httpRequest,
   type ClientRequest,
   type IncomingMessage,
+  type Server as HttpServer,
   type ServerResponse,
 } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
@@ -131,9 +132,22 @@ export async function steps(
 const DRIVER_DID_NOT_START =
   /iOS driver not ready in time|operation never finished bootstrapping|IOSDriverTimeoutException/;
 
-/** A server's close, bounded: a socket that lingers does not hold the checks. */
-export function closeWithin(close: Promise<void>, ms = 5_000): Promise<void> {
-  return Promise.race([close, new Promise<void>((resolve) => setTimeout(resolve, ms))]);
+/**
+ * A server's close, or another end, bounded: a socket that lingers does not hold the checks.
+ * The bound's timer is cleared once either is done, so it doesn't outlive the close either.
+ */
+export async function closeWithin(close: Promise<void>, ms = 5_000): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      close,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export type Selector = { id?: string; text?: string; [key: string]: unknown };
@@ -281,12 +295,27 @@ async function mistyped(commands: Step[], output: string): Promise<string> {
 type Node = { attributes?: Record<string, string>; children?: Node[] };
 const BOUNDS = /\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/;
 
-/** How a Maestro command is run: `execFile`, as a promise of what it wrote. */
+/**
+ * How a Maestro command is run: a promise of what it wrote, which settles once the run has
+ * ended. With `signal`, the run is killed once the signal is aborted.
+ */
 export type MaestroRun = (
   file: string,
   args: string[],
-  options: { maxBuffer: number; signal?: AbortSignal; killSignal?: NodeJS.Signals },
+  options: { maxBuffer: number; signal?: AbortSignal },
 ) => Promise<{ stdout: string; stderr: string }>;
+
+/**
+ * `execFile`, killed with SIGKILL once `signal` is aborted. `execFile`'s own `signal` sends
+ * SIGTERM whatever `killSignal` says, which a process can ignore, and settles at once, while the
+ * process may still run; this settles only when the process has exited.
+ */
+const maestroRun: MaestroRun = (file, args, { signal, ...options }) => {
+  const running = run(file, args, options);
+  const kill = () => running.child.kill("SIGKILL");
+  signal?.addEventListener("abort", kill, { once: true });
+  return running.finally(() => signal?.removeEventListener("abort", kill));
+};
 
 /**
  * Maestro's view of the screen, as JSON text. Like `steps`, a driver that did
@@ -294,7 +323,7 @@ export type MaestroRun = (
  * installed afresh. With `signal`, the read ends when it is aborted: the try
  * running then is killed, and no try starts after it.
  */
-async function hierarchy(signal?: AbortSignal, maestro: MaestroRun = run): Promise<string> {
+async function hierarchy(signal?: AbortSignal, maestro: MaestroRun = maestroRun): Promise<string> {
   for (let attempt = 1; ; attempt += 1) {
     signal?.throwIfAborted();
     try {
@@ -306,10 +335,7 @@ async function hierarchy(signal?: AbortSignal, maestro: MaestroRun = run): Promi
           "hierarchy",
           attempt === 1 ? "--no-reinstall-driver" : "--reinstall-driver",
         ],
-        {
-          maxBuffer: 64 * 1024 * 1024,
-          ...(signal ? { signal, killSignal: "SIGKILL" as const } : {}),
-        },
+        { maxBuffer: 64 * 1024 * 1024, ...(signal ? { signal } : {}) },
       );
       return stdout;
     } catch (error) {
@@ -1044,6 +1070,9 @@ export function passToGateway(
       method: req.method,
       path: req.url,
       headers: req.headers,
+      // A connection of its own, closed with its answer: none is kept in Node's shared pool,
+      // where it would outlive the front.
+      agent: false,
     },
     (reply) => {
       const status = reply.statusCode ?? 502;
@@ -1232,28 +1261,35 @@ export function pictureReasons(log: string): string[] {
 
 /**
  * A read for a failure's message, given `ms`: what it gave, or that it threw or ran past `ms`.
- * Once `ms` has passed, the read's `signal` is aborted, before this returns, so a read that
- * follows its signal has stopped by then, and starts nothing more.
+ * Once `ms` has passed, the read's `signal` is aborted and the read is given as long again to
+ * end, so a read that follows its signal has ended, and started nothing more, before this
+ * returns. One that doesn't is left to itself after that.
  */
 async function within<T>(
   read: (signal: AbortSignal) => T | Promise<T>,
   ms: number,
 ): Promise<{ ok: true; value: T } | { ok: false; why: "threw" | "timed out" }> {
   const stop = new AbortController();
+  const reading = Promise.resolve().then(() => read(stop.signal));
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<{ ok: false; why: "timed out" }>((resolve) => {
-    timer = setTimeout(() => {
-      stop.abort();
-      resolve({ ok: false, why: "timed out" });
-    }, ms);
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
   });
   try {
-    return await Promise.race([
-      Promise.resolve()
-        .then(() => read(stop.signal))
-        .then((value) => ({ ok: true as const, value })),
+    const done = await Promise.race([
+      reading.then((value) => ({ ok: true as const, value })),
       late,
     ]);
+    if (done) return done;
+    stop.abort();
+    await closeWithin(
+      reading.then(
+        () => {},
+        () => {},
+      ),
+      ms,
+    );
+    return { ok: false, why: "timed out" };
   } catch {
     return { ok: false, why: "threw" };
   } finally {
@@ -1341,17 +1377,8 @@ function ownAddress(): string {
  */
 export async function protectedFront(
   gatewayPort: number,
-  answer: (url: URL) => { status: number; headers: Record<string, string> } | null = () => null,
-): Promise<{
-  url: string;
-  requests: FrontRequest[];
-  /** The device token the gateway last issued over this address, or null. */
-  issued: () => string | null;
-  /** The requests, described now (`describeFrontRequests`), with lines from `gatewayLog`. */
-  describe: (gatewayLog: string) => string;
-  /** Closes the front, and ends each request to the gateway still running. */
-  close: () => Promise<void>;
-}> {
+  answer: FrontAnswer = () => null,
+): Promise<Omit<Front, "port"> & { url: string }> {
   const address = ownAddress();
   const dir = mkdtempSync(join(tmpdir(), "clawtrate-front-"));
   const file = (name: string) => join(dir, name);
@@ -1396,31 +1423,70 @@ export async function protectedFront(
     ...["-out", file("cert.pem")],
   ]);
   simctl("keychain", env.device, "add-root-cert", file("ca.pem"));
+  const front = await serveFront(
+    createHttpsServer({ key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) }),
+    address,
+    gatewayPort,
+    answer,
+  );
+  return {
+    ...front,
+    url: `wss://${address}:${front.port}`,
+    close: async () => {
+      await front.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
 
+/** An answer of the check's own for a request to the front, by its address, or null. */
+export type FrontAnswer = (url: URL) => { status: number; headers: Record<string, string> } | null;
+
+/** A front that serves the gateway (`serveFront`). */
+export type Front = {
+  port: number;
+  requests: FrontRequest[];
+  /** The device token the gateway last issued over this address, or null. */
+  issued: () => string | null;
+  /** The requests, described now (`describeFrontRequests`), with lines from `gatewayLog`. */
+  describe: (gatewayLog: string) => string;
+  /** Closes the front, and ends each request to the gateway still running. */
+  close: () => Promise<void>;
+};
+
+/**
+ * The protected front's serving, on `server` at `address` (`protectedFront` gives it TLS): it
+ * takes connections from `address` alone, relays a WebSocket to the gateway on `gatewayPort`, and
+ * records each other request and passes it to the gateway (`passToGateway`), unless `answer`
+ * gives one of its own.
+ */
+export async function serveFront(
+  server: HttpServer,
+  address: string,
+  gatewayPort: number,
+  answer: FrontAnswer = () => null,
+): Promise<Front> {
   const requests: FrontRequest[] = [];
   const sockets = new Set<Socket>();
   const upstreams = new Set<ClientRequest>();
   const opened = Date.now();
-  const server = createHttpsServer(
-    { key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) },
-    (req, res) => {
-      const request: FrontRequest = {
-        method: req.method ?? "",
-        url: req.url ?? "",
-        authorization: req.headers.authorization,
-        authorizations: req.rawHeaders.filter(
-          (field, i) => i % 2 === 0 && field.toLowerCase() === "authorization",
-        ).length,
-        cookie: req.headers.cookie,
-        at: Date.now() - opened,
-      };
-      requests.push(request);
-      trackAnswer(request, res, opened);
-      const own = answer(new URL(req.url ?? "/", `https://${address}`));
-      if (own) return void res.writeHead(own.status, own.headers).end();
-      passToGateway(request, req, res, gatewayPort, opened, upstreams);
-    },
-  );
+  server.on("request", (req: IncomingMessage, res: ServerResponse) => {
+    const request: FrontRequest = {
+      method: req.method ?? "",
+      url: req.url ?? "",
+      authorization: req.headers.authorization,
+      authorizations: req.rawHeaders.filter(
+        (field, i) => i % 2 === 0 && field.toLowerCase() === "authorization",
+      ).length,
+      cookie: req.headers.cookie,
+      at: Date.now() - opened,
+    };
+    requests.push(request);
+    trackAnswer(request, res, opened);
+    const own = answer(new URL(req.url ?? "/", `https://${address}`));
+    if (own) return void res.writeHead(own.status, own.headers).end();
+    passToGateway(request, req, res, gatewayPort, opened, upstreams);
+  });
   // The gateway socket is relayed frame by frame, as `relay` does, to keep the device token the
   // gateway issues in its `hello-ok`: the token a ticket request must carry.
   const issued: string[] = [];
@@ -1469,7 +1535,7 @@ export async function protectedFront(
   });
   const port = (server.address() as { port: number }).port;
   return {
-    url: `wss://${address}:${port}`,
+    port,
     requests,
     issued: () => issued.at(-1) ?? null,
     describe: (gatewayLog) =>
@@ -1479,7 +1545,6 @@ export async function protectedFront(
       for (const socket of sockets) socket.destroy();
       endUpstreams(upstreams);
       await closeWithin(new Promise<void>((resolve) => server.close(() => resolve())));
-      rmSync(dir, { recursive: true, force: true });
     },
   };
 }

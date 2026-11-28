@@ -502,11 +502,17 @@ describe("F-557: your picture in the iPhone chat", () => {
         message: "The gateway sent no picture.",
         answered: 502,
       })) as Parameters<typeof loadSentPicture>[0],
-      // An answer whose status isn't three digits: answered, with no status the log can hold.
+      // Answers whose status isn't three digits from 100 to 599: answered, with no status the log
+      // can hold.
       (async () => ({
         status: "failed",
         message: "The gateway answered 600 for this picture.",
         answered: 600,
+      })) as Parameters<typeof loadSentPicture>[0],
+      (async () => ({
+        status: "failed",
+        message: "The gateway answered 99 for this picture.",
+        answered: 99,
       })) as Parameters<typeof loadSentPicture>[0],
     ];
     const lines: string[] = [];
@@ -518,6 +524,7 @@ describe("F-557: your picture in the iPhone chat", () => {
       "[picture] reason=threw",
       "[picture] reason=other",
       "[picture] reason=gateway-answered status=502",
+      "[picture] reason=gateway-answered",
       "[picture] reason=gateway-answered",
     ]);
   });

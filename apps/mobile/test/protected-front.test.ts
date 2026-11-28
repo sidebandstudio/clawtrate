@@ -3,21 +3,28 @@
 // log, which CI makes public. The check only prints them when a read fails there, so how they are
 // kept, written and gathered is proven here.
 
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import {
+  Agent,
   createServer,
+  globalAgent,
   request,
   type ClientRequest,
   type Server,
   type ServerResponse,
 } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  closeWithin,
   describeFrontRequests,
   endUpstreams,
   passToGateway,
   pictureFailure,
   pictureReasons,
   screenText,
+  serveFront,
   trackAnswer,
   type FrontRequest,
   type MaestroRun,
@@ -242,68 +249,84 @@ describe("F-557: the protected front keeps each answer's end", () => {
     server = null;
   });
 
-  /** A server that keeps each request's end, and answers `/slow` only after `wait` ms. */
-  async function front(wait: number) {
+  /**
+   * A server that keeps each request's end. It answers `/quick` at once, and hands `/slow` to the
+   * test (`held`) once it has it, unanswered: the test says when, and whether, it is answered.
+   */
+  async function front() {
     const requests: FrontRequest[] = [];
     const opened = Date.now();
+    let hold: (res: ServerResponse) => void = () => {};
     server = createServer((req, res) => {
       const each = asked({}, { url: req.url ?? "", at: Date.now() - opened });
       requests.push(each);
       trackAnswer(each, res, opened);
-      if (req.url === "/slow")
-        setTimeout(() => {
-          if (!res.destroyed) res.writeHead(200).end("late");
-        }, wait).unref();
+      if (req.url === "/slow") hold(res);
       else res.writeHead(201).end("ok");
     });
     await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
     const port = (server.address() as { port: number }).port;
-    return { requests, port, opened };
+    /** The next `/slow` request's answer, once the server has the request. */
+    const held = () => new Promise<ServerResponse>((resolve) => (hold = resolve));
+    return { requests, port, opened, held };
   }
 
-  /** A GET, and with `abortAfter`, when the app closed it (as `Date.now()` gave it). */
-  const get = (port: number, path: string, abortAfter?: number) =>
-    new Promise<number | undefined>((resolve) => {
-      let closed: number | undefined;
-      const req = request({ host: "127.0.0.1", port, path }, (res) => {
+  /** The app's GET, and the status it was answered, once its answer ended, or null. */
+  const ask = (port: number, path: string) => {
+    const app = request({ host: "127.0.0.1", port, path, agent: false });
+    const answered = new Promise<number | null>((resolve) => {
+      app.on("response", (res) => {
         res.resume();
-        res.on("end", () => resolve(closed));
+        res.on("end", () => resolve(res.statusCode ?? null));
       });
-      req.on("error", () => resolve(closed));
-      req.end();
-      if (abortAfter !== undefined)
-        setTimeout(() => {
-          closed = Date.now();
-          req.destroy();
-        }, abortAfter);
+      app.on("error", () => resolve(null));
     });
+    app.end();
+    return { app, answered };
+  };
 
   it("F-557: an answer sent whole keeps its status and how long it took", async () => {
-    const { requests, port } = await front(150);
-    await get(port, "/slow");
-    await get(port, "/quick");
-    expect(requests.map(({ url, status, ended }) => ({ url, status, ended }))).toEqual([
-      { url: "/slow", status: 200, ended: "sent" },
-      { url: "/quick", status: 201, ended: "sent" },
+    const { requests, port, opened, held } = await front();
+    const slow = held();
+    const app = ask(port, "/slow");
+    const res = await slow;
+    const sent = Date.now();
+    res.writeHead(200).end("late");
+    expect(await app.answered).toBe(200);
+    expect(await ask(port, "/quick").answered).toBe(201);
+    await expect.poll(() => requests.map(({ ended }) => ended)).toEqual(["sent", "sent"]);
+    expect(requests.map(({ url, status }) => ({ url, status }))).toEqual([
+      { url: "/slow", status: 200 },
+      { url: "/quick", status: 201 },
     ]);
-    expect(requests[0]!.ms).toBeGreaterThanOrEqual(140);
+    // Its end is when its answer was sent or after: by the order of the events.
+    expect(opened + requests[0]!.at + requests[0]!.ms!).toBeGreaterThanOrEqual(sent);
   });
 
   it("F-557: a connection closed before any answer keeps no status, and when it closed", async () => {
-    const { requests, port, opened } = await front(5_000);
-    const closed = (await get(port, "/slow", 100))!;
-    await expect.poll(() => requests[0]?.ended, { timeout: 2_000 }).toBe("closed");
+    const { requests, port, opened, held } = await front();
+    const slow = held();
+    const { app } = ask(port, "/slow");
+    // The server has the request, and doesn't answer it: then the app gives up.
+    await slow;
+    const closed = Date.now();
+    app.destroy();
+    await expect.poll(() => requests[0]?.ended).toBe("closed");
     expect(requests[0]!.status).toBeUndefined();
-    // Its end is when the app closed it or after, and before the answer was due: by the order of
-    // the events, not a length of time a busy machine can stretch.
+    // Its end is when the app closed it or after: by the order of the events, not a length of
+    // time a busy machine can stretch.
     expect(opened + requests[0]!.at + requests[0]!.ms!).toBeGreaterThanOrEqual(closed);
-    expect(requests[0]!.ms).toBeLessThan(5_000);
   });
 });
 
 describe("F-557: the protected front keeps the gateway's side of what it passed on", () => {
   const servers: Server[] = [];
+  // The app keeps its connections open between requests, as the iPhone does, and asks for the
+  // same of the gateway: the front passes that on.
+  let phone = new Agent({ keepAlive: true });
   afterEach(async () => {
+    phone.destroy();
+    phone = new Agent({ keepAlive: true });
     for (const server of servers.splice(0).filter((each) => each.listening)) {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -343,7 +366,7 @@ describe("F-557: the protected front keeps the gateway's side of what it passed 
 
   /** The app asks the front, and gives up once the gateway holds its request, as at its limit. */
   async function giveUp(port: number, held: ServerResponse[], requests: FrontRequest[]) {
-    const app = request({ host: "127.0.0.1", port, path: "/ticket" });
+    const app = request({ host: "127.0.0.1", port, path: "/ticket", agent: phone });
     app.on("error", () => {});
     app.end();
     await expect.poll(() => held.length).toBe(1);
@@ -396,7 +419,7 @@ describe("F-557: the protected front keeps the gateway's side of what it passed 
     const gonePort = await listen(gone);
     await new Promise<void>((resolve) => gone.close(() => resolve()));
     const { requests, upstreams, opened, port } = await front(gonePort);
-    const app = request({ host: "127.0.0.1", port, path: "/ticket" });
+    const app = request({ host: "127.0.0.1", port, path: "/ticket", agent: phone });
     app.on("error", () => {});
     app.end();
     await expect.poll(() => requests[0]?.ended).toBe("closed");
@@ -406,6 +429,58 @@ describe("F-557: the protected front keeps the gateway's side of what it passed 
       describeFrontRequests(requests, { opened, now: Date.now(), gatewayLog: "" }).split("\n")[0],
     ).toMatch(/ -> no answer: closed after \d+ ms; the gateway's connection failed after \d+ ms$/);
     await expect.poll(() => upstreams.size).toBe(0);
+  });
+
+  it("F-557: the front's close ends a request to the gateway still running, and keeps no socket in Node's pool", async () => {
+    const gateway = await holdingGateway();
+    const server = createServer();
+    servers.push(server);
+    const front = await serveFront(server, "127.0.0.1", gateway.port);
+    const ask = (path: string) => {
+      const app = request({ host: "127.0.0.1", port: front.port, path, agent: phone });
+      const answered = new Promise<number | undefined>((resolve) => {
+        app.on("response", (res) => {
+          res.resume();
+          res.on("end", () => resolve(res.statusCode));
+        });
+        app.on("error", () => resolve(undefined));
+      });
+      app.end();
+      return { app, answered };
+    };
+
+    // An answer the gateway gives whole: its connection closes with it, kept in no pool.
+    const whole = ask("/whole");
+    await expect.poll(() => gateway.held.length).toBe(1);
+    gateway.held[0]!.writeHead(200).end("{}");
+    expect(await whole.answered).toBe(200);
+    const pooled = [...Object.keys(globalAgent.sockets), ...Object.keys(globalAgent.freeSockets)];
+    expect(pooled.filter((name) => name.includes(`:${gateway.port}:`))).toEqual([]);
+
+    // A request the gateway still holds when the front closes, after the app gave up.
+    const kept = ask("/kept");
+    await expect.poll(() => gateway.held.length).toBe(2);
+    // The connection the request came on: an answer ends the response, not the connection,
+    // which closes when the front lets go of it, at the front's close, or once its answer came.
+    const connection = gateway.held[1]!.socket!;
+    const letGo = new Promise<void>((resolve) => connection.once("close", () => resolve()));
+    kept.app.destroy();
+    await expect.poll(() => front.requests[1]?.ended).toBe("closed");
+    await front.close();
+    // An answer the gateway gives now reaches nothing: the close ended the request.
+    gateway.held[1]!.writeHead(200).end("{}");
+    await letGo;
+    expect(front.requests[1]!.gateway).toEqual({});
+    // Nothing of the front holds the gateway.
+    await new Promise<void>((resolve) => gateway.server.close(() => resolve()));
+  });
+
+  it("F-557: a close bounded in time leaves no timer once it is done", async () => {
+    const timers = () => process.getActiveResourcesInfo().filter((each) => each === "Timeout");
+    // Done at once, so nothing but the close runs in between: no other timer comes or goes.
+    const before = timers().length;
+    await closeWithin(Promise.resolve(), 60_000);
+    expect(timers()).toHaveLength(before);
   });
 });
 
@@ -460,10 +535,23 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
     const spy = vi.spyOn(console, "log").mockImplementation(() => {});
     return { text: () => spy.mock.calls.map((call) => call.join(" ")).join("\n"), spy };
   };
+  /** What a test leaves to be undone after it, whether it passed or not. */
+  const cleanups: Array<() => unknown> = [];
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+    for (const cleanup of cleanups.splice(0)) cleanup();
   });
+  /** Whether a process runs, by its PID: one killed and reaped is gone. */
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   /**
    * Maestro's `hierarchy`, standing in for `screenText`: its first run says the driver didn't
@@ -529,6 +617,42 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
     await expect(read).rejects.toThrow();
     expect(runs).toHaveLength(1);
   });
+
+  it(
+    "F-557: a real screen read past its time is killed though it ignores SIGTERM, and has exited before the guard returns",
+    { timeout: 15_000 },
+    async () => {
+      printed();
+      const dir = mkdtempSync(join(tmpdir(), "clawtrate-maestro-"));
+      cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+      const started = join(dir, "started");
+      // Maestro, standing in: it ignores SIGTERM, as a process can, says it runs, by its PID,
+      // and runs on far longer than this test may: only a kill ends it in time.
+      const script = join(dir, "maestro");
+      writeFileSync(
+        script,
+        `#!/bin/sh\ntrap '' TERM\necho $$ > "${started}.part" && mv "${started}.part" "${started}"\nexec sleep 600\n`,
+        { mode: 0o755 },
+      );
+      vi.stubEnv("CLAWTRATE_IOS_MAESTRO", script);
+      vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+      // The guard's time runs out only once the stand-in runs: no timer decides the order.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const error = new Error(MAESTRO);
+      const guard = pictureFailure(
+        error,
+        reads({ screen: (signal) => screenText(signal) }),
+        60_000,
+      );
+      while (!existsSync(started)) await new Promise((resolve) => setImmediate(resolve));
+      const pid = Number(readFileSync(started, "utf8"));
+      cleanups.push(() => alive(pid) && process.kill(pid, "SIGKILL"));
+      expect(alive(pid)).toBe(true);
+      vi.advanceTimersByTime(60_000);
+      expect(await guard).toBe(error);
+      expect(alive(pid)).toBe(false);
+    },
+  );
 
   it("F-557: with the line on screen, the front's requests and the app's reason join Maestro's failure", async () => {
     const out = printed();
