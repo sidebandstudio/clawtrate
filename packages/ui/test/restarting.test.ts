@@ -14,7 +14,7 @@ import {
   type Step,
   type Transcript,
 } from "@clawtrate/core";
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
@@ -282,8 +282,12 @@ function everySurface(s: ClawtrateState) {
       interactive: true,
       away: away?.lead ?? null,
     }).phrase,
-    composer: composerFor(transcript, { bot: "Otto", connected, chosen: null, away: away?.lead })
-      .placeholder,
+    composer: composerFor(transcript, {
+      bot: "Otto",
+      connected,
+      chosen: null,
+      away: away?.lead ?? null,
+    }).placeholder,
   };
 }
 
@@ -342,21 +346,20 @@ describe("F-616: first setup's connecting screens say a restart Settings says", 
     devGateway: null,
     setup: { look: true, pair: true, platform: "darwin", local: true },
   };
-  const render = (element: Parameters<typeof createElement>[0], props: object) =>
+  const render = (child: ReactElement) =>
     renderToStaticMarkup(
-      createElement(BridgeProvider, {
-        bridge: { info } as ClawtrateBridge,
-        children: createElement(element, props as never),
-      }),
+      createElement(BridgeProvider, { bridge: { info } as ClawtrateBridge, children: child }),
     );
   const setupScreen = (connection: ConnectionState) =>
-    render(SetupFlow, {
-      view: "here",
-      onView: () => {},
-      info,
-      connection,
-      setup: { ...initialSetupState, phase: "connecting", step: 2 },
-    });
+    render(
+      createElement(SetupFlow, {
+        view: "here",
+        onView: () => {},
+        info,
+        connection,
+        setup: { ...initialSetupState, phase: "connecting", step: 2 },
+      }),
+    );
 
   it("setup's Connecting screen, with the first roster still being read, announced and then dropped", () => {
     for (const connection of [
@@ -372,15 +375,22 @@ describe("F-616: first setup's connecting screens say a restart Settings says", 
   });
 
   it("a typed gateway's first connect keeps its steps, saying the restart, with no alert", () => {
-    const html = render(ConnectScreen, {
-      info: { ...info, setup: undefined },
-      connection: {
-        ...down,
-        restart: RESTART,
-        error: { code: "UNREACHABLE", message: "Nothing answered at gateway.example.", hint: null },
-      },
-      discovery: initialState.discovery,
-    });
+    const { setup: _, ...typed } = info;
+    const html = render(
+      createElement(ConnectScreen, {
+        info: typed,
+        connection: {
+          ...down,
+          restart: RESTART,
+          error: {
+            code: "UNREACHABLE",
+            message: "Nothing answered at gateway.example.",
+            hint: null,
+          },
+        },
+        discovery: initialState.discovery,
+      }),
+    );
     expect(html).toContain('data-testid="setup-steps"');
     expect(html).toContain(RESTARTING_WORDS);
     expect(html).not.toContain("Nothing answered");
