@@ -6,7 +6,7 @@
 // row (`status: "failed"`, `lastRunError`); 2026.11.10, failing it at dispatch, keeps neither.
 
 import { describe, expect, it, vi } from "vitest";
-import { ADMIN_SCOPES } from "../src/scopes.ts";
+import { ADMIN_SCOPES, READ_SCOPES } from "../src/scopes.ts";
 import { MAX_ID_CHARS } from "../src/state-bounds.ts";
 import { mapHistory, mergeSessionRow } from "../src/mapping.ts";
 import {
@@ -1948,18 +1948,25 @@ describe("F-480 #988: recovering a message that never ran", () => {
       gatewayId = "second-gateway";
       gateway.dropAll();
       await until(() => client.state.connection.gatewayId === gatewayId);
+      // The stop left it Not sent; the replaced gateway took nothing of it away.
+      await until(
+        () => transcript().outbox.find((message) => message.id === id)?.status === "not-sent",
+      );
+      const kept = (client as unknown as { attachmentContent: Map<string, { files: unknown[] }> })
+        .attachmentContent;
+      expect(kept.get(id)?.files).toHaveLength(1);
+      // Send here goes only to the gateway it was written for: it waits again, and says why.
+      client.retryMessage(KEY, id);
+      await until(
+        () => transcript().outbox.find((message) => message.id === id)?.notSentReason !== undefined,
+      );
+      await sleep(50);
       expect(transcript().outbox.find((message) => message.id === id)).toMatchObject({
         status: "not-sent",
         notSentReason: "another-gateway",
         error: WRITTEN_FOR_ANOTHER,
       });
-      // Send here parks it again; nothing of it leaves.
-      client.retryMessage(KEY, id);
-      await until(
-        () => transcript().outbox.find((message) => message.id === id)?.status === "not-sent",
-      );
-      await sleep(50);
-      expect(transcript().outbox.find((message) => message.id === id)?.status).toBe("not-sent");
+      expect(kept.get(id)?.files).toHaveLength(1);
       expect(sendsOf(gateway, id)).toHaveLength(0);
     } finally {
       client.stop();
@@ -1976,6 +1983,45 @@ describe("F-480 #988: recovering a message that never ran", () => {
         notSentReason: "another-gateway",
         error: WRITTEN_FOR_ANOTHER,
       });
+      expect(sendsOf(gateway, id)).toHaveLength(0);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("files written offline on a read-only device wait as Not sent, kept, when another gateway answers, and ask it for no access", async () => {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
+    let gatewayId = "first-gateway";
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: gatewayId });
+    gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "pending" });
+    gateway.handlers["device.scopes.waitUpgrade"] = () => new Promise(() => {});
+    const { client, transcript } = await openTask({ gateway, held: READ_SCOPES });
+    try {
+      await until(() => client.state.connection.gatewayId === "first-gateway");
+      gatewayId = "second-gateway";
+      gateway.dropAll();
+      await until(() => client.state.connection.status === "reconnecting");
+      const id = client.sendMessage(KEY, "Read this.", {
+        attachments: [
+          { type: "file", fileName: "a.txt", mimeType: "text/plain", content: "Zmlyc3Q=" },
+        ],
+      });
+      const upgrades = () => gateway.calls("device.scopes.requestUpgrade");
+      await until(
+        () =>
+          transcript().outbox.find((message) => message.id === id)?.status === "not-sent" ||
+          upgrades().length > 0,
+        4_000,
+      );
+      expect(upgrades()).toEqual([]);
+      expect(transcript().outbox.find((message) => message.id === id)).toMatchObject({
+        status: "not-sent",
+        notSentReason: "another-gateway",
+        error: WRITTEN_FOR_ANOTHER,
+      });
+      const kept = (client as unknown as { attachmentContent: Map<string, { files: unknown[] }> })
+        .attachmentContent;
+      expect(kept.get(id)?.files).toHaveLength(1);
       expect(sendsOf(gateway, id)).toHaveLength(0);
     } finally {
       client.stop();

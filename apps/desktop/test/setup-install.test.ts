@@ -847,6 +847,68 @@ describe("F-502 F-503: each failure, named, with what the attempt left", () => {
     expect(stand.calls().filter((line) => line.includes("gateway install"))).toHaveLength(1);
   });
 
+  it("F-502: on Linux, a unit-state probe whose program outlives it never lets setup succeed, even when the gateway answers", async () => {
+    const stand = await make({ platform: "linux" });
+    // An earlier run: the unit is written and running, and the service install's answer was lost.
+    const interrupted = installer(stand, {
+      run: async (request, check) => {
+        const result = await runner.run(request, check);
+        return request.args.slice(2, 4).join(" ") === "gateway install"
+          ? { ...result, exitCode: 1 }
+          : result;
+      },
+    });
+    await runAll(interrupted);
+    const pending = await installer(stand).recovery();
+    expect(pending?.action).toBe("continue");
+    let probes = 0;
+    const lingeringProbe = (extra: Partial<InstallOptions> = {}) =>
+      installer(stand, {
+        ...extra,
+        run: async (request, check) => {
+          const result = await runner.run(request, check);
+          if (!request.args.includes("--property=ActiveState")) return result;
+          probes += 1;
+          return { ...result, lingering: true };
+        },
+      });
+    // Without the rule: the probe reads as a running unit, the gateway answers, and setup
+    // ends as installed while the probe's program may still run.
+    expect(await lingeringProbe().run(() => {}, "continue", pending?.id)).toMatchObject({
+      ok: false,
+      failure: { kind: "not-answering", step: 3, retry: false, cleanup: "running" },
+    });
+    expect(probes).toBe(1);
+    // Once the runner says the probe's program has ended, the gateway that answers finishes it.
+    expect(
+      await lingeringProbe({ programsLeft: () => false }).run(() => {}, "continue", pending?.id),
+    ).toMatchObject({ ok: true });
+    expect(probes).toBe(2);
+  });
+
+  it("F-505: a service install whose program outlived it and has since ended says its files were removed, not that a program still runs", async () => {
+    const stand = await make({ scenario: "service-fails" });
+    const { outcome } = await runAll(
+      installer(stand, {
+        // The runner's own answer: the group has ended by the time the failure is handled.
+        programsLeft: () => false,
+        run: async (request, check) => {
+          const result = await runner.run(request, check);
+          return request.args.slice(2, 4).join(" ") === "gateway install"
+            ? { ...result, lingering: true }
+            : result;
+        },
+      }),
+    );
+    // Without the rule: "still running" and the files kept, though both folders went to the Trash.
+    expect(outcome).toMatchObject({
+      ok: false,
+      failure: { kind: "service", step: 2, retry: true, cleanup: "removed" },
+    });
+    expect(existsSync(stand.place.stateDir)).toBe(false);
+    expect(existsSync(stand.place.programDir)).toBe(false);
+  });
+
   it("F-504: the service starts with Bonjour, wide-area discovery and Tailscale exposure off", async () => {
     const stand = await make();
     const checked = installer(stand, {
@@ -1246,12 +1308,12 @@ describe("F-501 F-503: what may run, and where", () => {
     expect(installTarget("linux", "arm", true)).toBeNull();
   });
 
-  it("F-503: the pins are OpenClaw 2026.11.10's published integrity and Node.js 24.22.1's published SHA-256", () => {
-    expect(PINS.version).toBe("2026.11.10");
-    expect(PINS.openclaw.url).toBe("https://registry.npmjs.org/openclaw/-/openclaw-2026.11.10.tgz");
+  it("F-503: the pins are OpenClaw 2026.11.11's published integrity and Node.js 24.22.1's published SHA-256", () => {
+    expect(PINS.version).toBe("2026.11.11");
+    expect(PINS.openclaw.url).toBe("https://registry.npmjs.org/openclaw/-/openclaw-2026.11.11.tgz");
     // Written out in full here, from the registry's dist.integrity and nodejs.org's SHASUMS256.txt.
     expect(PINS.openclaw.integrity).toBe(
-      "sha512-/FKDjxY1ZdUSXHx1a9b4EUpPRZywM3uv4181g22XImJfp/5+h+fFUZ7B7HthNrdYzq//05zH0Yf7mefzIlWFaQ==",
+      "sha512-WtdcNM9j4J65Uv/+0qoy44ydBLno1M2BN5S93kOZ1YYHGBJG9VsHT2TPmx1K1HnzjBbfMfEzL5RjTlRXN3TqTA==",
     );
     expect(PINS.nodeVersion).toBe("24.22.1");
     const published: Record<string, string> = {
@@ -1944,6 +2006,113 @@ describe("F-502 F-503: the CodeRabbit round's cases", () => {
     expect(stand.calls().some((line) => line.includes("onboard"))).toBe(false);
     expect(existsSync(stand.place.stateDir)).toBe(false);
     expect(existsSync(stand.place.programDir)).toBe(true);
+  });
+
+  it.each([
+    [
+      "the service's install",
+      (args: readonly string[]) => args.slice(2, 4).join(" ") === "gateway install",
+      "service",
+    ],
+    ["onboarding", (args: readonly string[]) => args.includes("onboard"), "onboard"],
+    [
+      "the discovery settings",
+      (args: readonly string[]) => args.includes("--batch-json"),
+      "onboard",
+    ],
+  ] as const)(
+    "F-502: a step whose program outlives it after onboarding (%s) keeps the files and says it is still running, so no recovery is offered",
+    async (_, matches, kind) => {
+      const stand = await make();
+      let reached = false;
+      const { outcome } = await runAll(
+        installer(stand, {
+          run: async (request, check) => {
+            const result = await runner.run(request, check);
+            if (!matches(request.args)) return result;
+            reached = true;
+            return { ...result, lingering: true };
+          },
+        }),
+      );
+      expect(reached).toBe(true);
+      // Without the rule: cleanup "kept", and the card offers Continue or Remove beside it.
+      expect(outcome).toMatchObject({
+        ok: false,
+        failure: { kind, step: 2, retry: false, cleanup: "running" },
+      });
+      expect(existsSync(stand.place.stateDir)).toBe(true);
+      expect(existsSync(stand.place.programDir)).toBe(true);
+    },
+  );
+
+  it("F-502: on Continue, a service start whose program outlives it says it is still running", async () => {
+    const stand = await make();
+    const interrupted = installer(stand, {
+      run: async (request, check) => {
+        const result = await runner.run(request, check);
+        if (request.args.slice(2, 4).join(" ") !== "gateway install") return result;
+        unlinkSync(join(stand.home, "stand-in-loaded"));
+        return { ...result, exitCode: 1 };
+      },
+    });
+    await runAll(interrupted);
+    const pending = await installer(stand).recovery();
+    expect(pending?.action).toBe("continue");
+    let reached = false;
+    const resumed = installer(stand, {
+      run: async (request, check) => {
+        const result = await runner.run(request, check);
+        if (request.args[0] !== "bootstrap" && request.args[1] !== "start") return result;
+        reached = true;
+        return { ...result, lingering: true };
+      },
+    });
+    expect(await resumed.run(() => {}, "continue", pending?.id)).toMatchObject({
+      ok: false,
+      failure: { kind: "service", retry: false, cleanup: "running" },
+    });
+    expect(reached).toBe(true);
+  });
+
+  it("F-502: a service manager's answer whose program outlived it is never taken as no service", async () => {
+    const stand = await make();
+    const { outcome } = await runAll(
+      installer(stand, {
+        run: async (request, check) => {
+          const result = await runner.run(request, check);
+          return request.args[0] === "print" || request.args.includes("--property=LoadState")
+            ? { ...result, lingering: true }
+            : result;
+        },
+      }),
+    );
+    // Without the rule: the probe's "no such service" is believed and the install goes on.
+    expect(outcome).toMatchObject({ ok: false, failure: { step: -1, cleanup: "running" } });
+    expect(existsSync(stand.place.programDir)).toBe(false);
+    expect(stand.calls()).toEqual([]);
+  });
+
+  it("F-502: a status read whose process group outlives it ends setup at once, still running, even when a later read would pass", async () => {
+    const stand = await make();
+    let statusReads = 0;
+    const { outcome } = await runAll(
+      installer(stand, {
+        run: async (request, check) => {
+          const result = await runner.run(request, check);
+          if (!request.args.includes("status")) return result;
+          statusReads += 1;
+          return statusReads === 1 ? { ...result, lingering: true } : result;
+        },
+      }),
+    );
+    expect(outcome).toMatchObject({
+      ok: false,
+      failure: { kind: "not-answering", step: 3, retry: false, cleanup: "running" },
+    });
+    expect(statusReads).toBe(1);
+    expect(existsSync(stand.place.programDir)).toBe(true);
+    expect(existsSync(stand.place.stateDir)).toBe(true);
   });
 
   it("F-502: a reader of the output that throws stops the step instead of leaving it unresolved", async () => {

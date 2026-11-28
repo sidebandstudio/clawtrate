@@ -57,10 +57,13 @@ import { DARK, LIGHT, TOUCH } from "../src/theme/tokens.ts";
 import {
   activate,
   appLog,
+  backInFront,
+  backWhereItWas,
   closeWithin,
   containerHits,
   deadPort,
   describeConnections,
+  describeFrontRequests,
   devGateway,
   devices,
   displays,
@@ -72,6 +75,7 @@ import {
   inject,
   launch,
   layout,
+  leaving,
   lit,
   measuredWindows,
   moves,
@@ -82,6 +86,7 @@ import {
   operator,
   relay,
   pasteboard,
+  pictureFailure,
   protectedFront,
   protocolFiveGateway,
   Proxy,
@@ -103,10 +108,12 @@ import {
   tap,
   tapsTaken,
   tapUntilGone,
+  tapUntilShown,
   textSize,
   transcriptLinkTap,
   typeInto,
   until,
+  viewerFailure,
   waitFor,
   waitGone,
   workspaceFor,
@@ -115,6 +122,7 @@ import {
   type Step,
 } from "./harness.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
+import { instanceReads, ranOn } from "./openclaw-version.ts";
 
 type SessionRow = {
   key: string;
@@ -198,6 +206,22 @@ async function creaturesAtFoot(screenId: string): Promise<boolean> {
 
 const hostOf = (url: string) => url.replace(/^ws:\/\//, "");
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * How long a scroll may take while the text is at its largest size. Each row is then several
+ * times taller, so reaching a row takes several times as many swipes, and on a hosted runner
+ * each look, swipe and settle takes about four times as long as locally (#541). Like the
+ * licenses step's five swipes, these scrolls get 180 s instead of `scrollTo`'s 30 s.
+ */
+const LARGEST_TEXT_SCROLL_MS = 180_000;
+/**
+ * How long a scroll in the Settings sheet may take. The sheet is a little taller than the screen,
+ * so each of its rows is a swipe or two away. Maestro looks before each swipe and not after the
+ * last, so one swipe takes two looks, and on a hosted runner each look, swipe and settle takes
+ * about 16 s (#1050). `scrollTo`'s 30 s left no room for a slow look: F-519 ran out with the row
+ * already in view (#774). 120 s fits two swipes, three looks, at 40 s a cycle, about ten times the
+ * local pace. A scroll stops once its row is in view, so a passing check takes no longer.
+ */
+const SETTINGS_SCROLL_MS = 120_000;
 
 function expectSwitcherCover({
   data,
@@ -267,6 +291,8 @@ let five: Awaited<ReturnType<typeof protocolFiveGateway>>;
 let echo: Awaited<ReturnType<typeof echoingGateway>>;
 let deviceId = "";
 let started = 0;
+/** Which OpenClaw this job runs on, read once from the gateway and said once (#1115). */
+let openclawRun: Promise<ReportLine> | null = null;
 /** The check's own reading task, and when its first message was stored. */
 let reading: { key: string; title: string };
 let firstNoteAt = 0;
@@ -320,6 +346,8 @@ const SAFARI = "com.apple.mobilesafari";
 
 beforeAll(async () => {
   started = Date.now();
+  // Read while the rest is set up; it never throws.
+  openclawRun = ranOn(instanceReads());
   proxy = new Proxy(Number(new URL(env.gateway).port));
   gateway = await proxy.start();
   five = await protocolFiveGateway();
@@ -351,7 +379,14 @@ afterAll(async () => {
 });
 
 // A run without the pairing check (one of CI's jobs, jobs.ts) pairs first, as that check does.
-beforeEach(async ({ task }) => {
+beforeEach(async ({ task, annotate }) => {
+  // The job's first check says which OpenClaw the job ran on: a notice on CI, a line in the log.
+  if (openclawRun) {
+    const line = await openclawRun;
+    openclawRun = null;
+    console.log(line.message);
+    await annotate(line.message, line.type);
+  }
   if (!deviceId && !startsOnItsOwn(task.name)) await pairedSession();
 }, 15 * 60_000);
 // A check that set the app up itself leaves it on another gateway, with a new identity: the next
@@ -635,13 +670,19 @@ describe("the iOS app", () => {
     });
   }
 
-  it("on iPhone, the app switcher shows the privacy cover after leaving Home", async () => {
+  it("on iPhone, the app switcher shows the privacy cover after leaving Home", async ({
+    annotate,
+  }) => {
     // The app switcher's picture of the app is the cover: the background and the mark.
-    const left = Date.now();
+    const left = leaving();
     await steps("to-home-screen", [{ pressKey: "home" }]);
-    expectSwitcherCover(await switcherSnapshot(left));
+    expectSwitcherCover(await switcherSnapshot(left.since));
     activate();
-    await steps("back-in-front", [waitFor({ id: "home" }, 30_000)]);
+    // When Home doesn't show, the device is asked why, and a running app is launched once more.
+    await backInFront((name) => steps(name, [waitFor({ id: "home" }, 30_000)]), {
+      ...left,
+      annotate,
+    });
   });
 
   it("on iPhone, the app switcher covers Settings while JavaScript is blocked", async () => {
@@ -1000,6 +1041,8 @@ describe("the iOS app", () => {
     // Nothing so far, touch and hold included, has opened a link or reached the listener.
     expect(browserRequests).toBe(0);
     expect(running(SAFARI)).toBe(false);
+    // The app's process as it leaves, to tell once it is back whether iOS ended it (#1109).
+    const leftForNotes = leaving();
     // A link whose text is another address opens at once in the system browser: the system
     // starts Safari, which was not running before, and the listener gets its GET. The system
     // says so; the driver is not asked about a screen while Safari starts.
@@ -1012,8 +1055,13 @@ describe("the iOS app", () => {
     );
     expect(hidden).toEqual({ hasAuthorization: false, hasCookie: false });
     activate();
-    await steps("back-for-plain", [waitFor({ id: "transcript" }, 30_000), see(browserText)]);
+    await backWhereItWas(
+      "back-for-plain",
+      (name) => steps(name, [waitFor({ id: "transcript" }, 30_000), see(browserText)]),
+      leftForNotes,
+    );
     // An address written as itself opens at once the same way.
+    const leftForCheck = leaving();
     await steps("open-link", [await transcriptLinkTap(new RegExp(`^${browserText}$`))]);
     const request = await until(
       "Safari's loopback GET",
@@ -1023,15 +1071,20 @@ describe("the iOS app", () => {
     expect(request).toEqual({ hasAuthorization: false, hasCookie: false });
     // Back from the browser, the app is where it was.
     activate();
-    await steps("back-from-browser", [
-      waitFor({ id: "transcript" }, 30_000),
-      // Where it was: at the end of the task, the link it opened in view.
-      see(browserText),
-      tap({ id: "back" }),
-      waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
-      tap({ id: "back" }),
-      waitFor({ id: "home" }, 20_000),
-    ]);
+    await backWhereItWas(
+      "back-from-browser",
+      (name) =>
+        steps(name, [
+          waitFor({ id: "transcript" }, 30_000),
+          // Where it was: at the end of the task, the link it opened in view.
+          see(browserText),
+          tap({ id: "back" }),
+          waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
+          tap({ id: "back" }),
+          waitFor({ id: "home" }, 20_000),
+        ]),
+      leftForCheck,
+    );
     expect(appLog(Math.ceil((Date.now() - started) / 1000) + 30)).not.toContain(env.token);
   });
 
@@ -1188,7 +1241,7 @@ describe("the iOS app", () => {
       await steps("largest-home", [
         waitFor({ id: "home" }),
         // At this size Otto's row may be below the fold.
-        scrollTo({ id: "bot-name-otto" }, "DOWN"),
+        scrollTo({ id: "bot-name-otto" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
       ]);
       // Wait for the rows to take the new size: Otto's time under its name.
       await until("the rows at the largest size", async () => {
@@ -1214,7 +1267,11 @@ describe("the iOS app", () => {
         tap({ id: "bot-otto" }),
         waitFor({ id: "bot-tasks-otto" }, 20_000),
         // At this size a task may be below the fold too.
-        scrollTo({ id: `task-title-${lit("agent:otto:disk-space")}` }, "DOWN"),
+        scrollTo(
+          { id: `task-title-${lit("agent:otto:disk-space")}` },
+          "DOWN",
+          LARGEST_TEXT_SCROLL_MS,
+        ),
       ]);
       const tasks = await layout();
       const titles = [...tasks.keys()].filter((id) => id.startsWith("task-title-"));
@@ -1366,7 +1423,7 @@ describe("the iOS app", () => {
     const settings = (on: boolean, to?: boolean): Step[] => [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }, 20_000),
-      scrollTo({ id: "licenses-open" }, "DOWN"),
+      scrollTo({ id: "licenses-open" }, "DOWN", SETTINGS_SCROLL_MS),
       see({ id: "settings-conversation", text: lit(SETTINGS_WORDS.conversation) }),
       see({ id: "channel-chats", text: lit(SETTINGS_WORDS.channelChats), checked: on }),
       see({ id: "channel-chats-note", text: `${lit("Off by default.")} .*` }),
@@ -1392,7 +1449,7 @@ describe("the iOS app", () => {
     await steps("channel-chats-settings", [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }, 20_000),
-      scrollTo({ id: "licenses-open" }, "DOWN"),
+      scrollTo({ id: "licenses-open" }, "DOWN", SETTINGS_SCROLL_MS),
       see({ id: "channel-chats", checked: false }),
     ]);
     await shoot("settings-channel-chats");
@@ -1428,18 +1485,18 @@ describe("the iOS app", () => {
       see({ id: "gateway-state-text", text: "Connected" }),
       see({ id: "granted-scopes", text: "operator\\.read" }),
       see({ id: "gateway-device", text: lit(`Clawtrate iPhone · ${deviceId.slice(0, 8)}`) }),
-      scrollTo({ id: "forget-keeps" }, "DOWN"),
+      scrollTo({ id: "forget-keeps" }, "DOWN", SETTINGS_SCROLL_MS),
       see({
         id: "forget-keeps",
         text: lit(
           "This device keeps its identity and any saved device token. Pairings are managed on the gateway.",
         ),
       }),
-      scrollTo({ id: "gateway-address" }, "UP"),
+      scrollTo({ id: "gateway-address" }, "UP", SETTINGS_SCROLL_MS),
     ]);
     await shoot("settings");
     await steps("licenses", [
-      scrollTo({ id: "licenses-open" }, "DOWN"),
+      scrollTo({ id: "licenses-open" }, "DOWN", SETTINGS_SCROLL_MS),
       tap({ id: "licenses-open" }),
       waitFor({ id: "licenses" }, 20_000),
       see("Figtree"),
@@ -1491,10 +1548,12 @@ describe("the iOS app", () => {
     // pass between two of Maestro's looks, so they aren't asserted on their own. Reconnect opened
     // one socket that got the gateway's hello, and no other since, so nothing dropped and
     // reconnected. On a slow hosted runner the app can give up on several connects the gateway
-    // hasn't answered and open another each time (#611, #1032), so any number of such abandoned
-    // connects before it are allowed: none of them dropped, and the 180 s wait above bounds how
-    // many. Two that each got hello are a drop and a reconnect, and fail. The list is logged either
-    // way.
+    // hasn't answered and open another each time (#611, #1032), so up to three such abandoned
+    // connects before it are allowed: none of them dropped. #678's run had two. The 180 s wait
+    // above is Maestro's wait for the connected dot and only limits how long they can go on; the
+    // list is read after the wait of up to 120 s below for the strip to go. Neither bounds how many,
+    // so the rule caps them, and a fourth fails as a retry storm. Two that each got hello are a
+    // drop and a reconnect, and fail. The list is logged either way.
     await steps("reconnect-settles", [
       waitGone({ id: "status-strip" }, 120_000),
       see({ id: "connection-dot-connected" }),
@@ -1540,7 +1599,7 @@ describe("the iOS app", () => {
     await steps("forget", [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }, 20_000),
-      scrollTo({ id: "forget" }, "DOWN"),
+      scrollTo({ id: "forget" }, "DOWN", SETTINGS_SCROLL_MS),
       tap({ id: "forget" }),
       waitFor({ id: "address-field" }, 30_000),
     ]);
@@ -1810,7 +1869,9 @@ describe("the iOS app", () => {
 
       textSize("accessibility-extra-extra-extra-large");
       // At the largest size each long text wraps: taller than two lines of its control.
-      await steps("long-tasks-largest", [scrollTo({ id: `task-title-${lit(DISK)}` }, "DOWN")]);
+      await steps("long-tasks-largest", [
+        scrollTo({ id: `task-title-${lit(DISK)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+      ]);
       await until("the task rows at the largest size", async () => {
         const at = await layout();
         const title = at.get(`task-title-${DISK}`)?.[0];
@@ -1818,7 +1879,9 @@ describe("the iOS app", () => {
         return title && time && time.y1 >= title.y2 - 1 ? true : null;
       });
       const title = await heightOf(`task-title-${DISK}`, LONG_TITLE);
-      await steps("long-control-title", [scrollTo({ id: `task-title-${lit(BACKUP)}` }, "DOWN")]);
+      await steps("long-control-title", [
+        scrollTo({ id: `task-title-${lit(BACKUP)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+      ]);
       expect(title).toBeGreaterThan(1.8 * (await heightOf(`task-title-${BACKUP}`, "Log")));
       await shoot("long-tasks-largest");
       await steps("long-home-largest", [
@@ -1826,7 +1889,7 @@ describe("the iOS app", () => {
         waitFor({ id: "home" }, 20_000),
         // The long pinned name can be taller than the screen: its short neighbour brings the
         // row of tiles into view, and the layout reads both.
-        scrollTo({ id: "pin-name-marlow" }, "UP"),
+        scrollTo({ id: "pin-name-marlow" }, "UP", LARGEST_TEXT_SCROLL_MS),
       ]);
       const pin = await heightOf("pin-name-pip", LONG_PIN);
       expect(pin).toBeGreaterThan(1.8 * (await heightOf("pin-name-marlow", "Mo")));
@@ -1836,13 +1899,15 @@ describe("the iOS app", () => {
           scrollUntilVisible: {
             element: { id: "bot-name-otto" },
             direction: "DOWN",
-            timeout: 30_000,
+            timeout: LARGEST_TEXT_SCROLL_MS,
             visibilityPercentage: 10,
           },
         },
       ]);
       const name = await heightOf("bot-name-otto", LONG_BOT);
-      await steps("long-control-row", [scrollTo({ id: `bot-name-${MAIN_BOT}` }, "DOWN")]);
+      await steps("long-control-row", [
+        scrollTo({ id: `bot-name-${MAIN_BOT}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+      ]);
       expect(name).toBeGreaterThan(1.8 * (await heightOf(`bot-name-${MAIN_BOT}`, "Jo")));
       await shoot("home-long-largest");
     } finally {
@@ -2017,7 +2082,9 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-557: on iPhone, a picture you sent from another device shows in your message when the gateway's address is protected, read back with this device's token in one header and no cookie, and a redirect isn't followed; at a loopback ws:// address the message says this connection can't load it and nothing is asked for", async () => {
+  it("F-557: on iPhone, a picture you sent from another device shows in your message when the gateway's address is protected, read back with this device's token in one header and no cookie, and a redirect isn't followed; at a loopback ws:// address the message says this connection can't load it and nothing is asked for", async ({
+    annotate,
+  }) => {
     // Pictures of the check's own, sent with a message as another device sends them.
     const solid = (rgb: [number, number, number]) =>
       encodePng({
@@ -2119,11 +2186,27 @@ describe("the iOS app", () => {
         waitFor({ id: "pairing" }, 90_000),
       ]);
       devGateway("approve");
-      await steps("picture-far", [
-        ...openTask(lineFor("moved.png")),
-        waitFor({ id: "sent-picture", text: lit(alt) }, 60_000),
-        see({ id: "sent-picture", text: lineFor("moved.png") }),
-      ]);
+      const farSince = Date.now();
+      try {
+        await steps("picture-far", [
+          ...openTask(lineFor("moved.png")),
+          waitFor({ id: "sent-picture", text: lit(alt) }, 60_000),
+          see({ id: "sent-picture", text: lineFor("moved.png") }),
+        ]);
+      } catch (error) {
+        // What the front was asked and answered, and the app's reason, each read in a minute at
+        // most; Maestro's failure is the one that stands.
+        const bound = 60_000;
+        throw await pictureFailure(
+          error,
+          {
+            screen: () => screenText(bound),
+            front: () => describeFrontRequests(front!.requests),
+            log: () => appLog(Math.ceil((Date.now() - farSince) / 1000) + 30, bound),
+          },
+          bound,
+        );
+      }
       await shoot("sent-picture-protected");
       // The exact picture sent, drawn from the bytes the gateway gave.
       const at = await layout();
@@ -2168,12 +2251,38 @@ describe("the iOS app", () => {
       expect(asked.some(holds)).toBe(false);
       expect(asked.some((request) => request.url.startsWith("/elsewhere"))).toBe(false);
 
-      // A tap opens it larger, as on the desktop, and Close brings the chat back.
-      await steps("picture-larger", [
-        tap({ id: "sent-picture", text: lit(alt) }),
-        waitFor({ id: "picture-viewer-close" }, 20_000),
-        see({ text: lit(alt) }),
-      ]);
+      // A tap opens it larger, as on the desktop, and Close brings the chat back. On CI a tap now
+      // and then didn't open it, with the picture loaded and wholly on screen (#1106), so the check
+      // taps again while the viewer isn't up, as a person would, and never while it is: a tap at
+      // that point then lands on its backdrop and closes it.
+      const openViewer = tapUntilShown(
+        { id: "sent-picture", text: lit(alt) },
+        { id: "picture-viewer" },
+        "Tap the picture",
+      );
+      const tapped = Date.now();
+      let opening: string;
+      try {
+        opening = await steps("picture-larger", [
+          ...openViewer,
+          waitFor({ id: "picture-viewer-close" }, 20_000),
+          see({ text: lit(alt) }),
+        ]);
+      } catch (error) {
+        // Maestro's failure, with how many taps ran and UIKit's lines about presenting a screen
+        // since the first, read in a minute at most.
+        const bound = 60_000;
+        throw await viewerFailure(
+          error,
+          openViewer,
+          () => appLog(Math.ceil((Date.now() - tapped) / 1000), bound),
+          bound,
+        );
+      }
+      // Which tap opened it, said in the run's report (a notice on CI). The first, on run after
+      // run, is the healthy baseline; a later tap often would point at the app.
+      const opened = tapsTaken(openViewer, opening, "the picture viewer", "opened");
+      await annotate(opened.message, opened.type);
       await shoot("sent-picture-larger");
       await steps("picture-larger-closed", [
         tap({ id: "picture-viewer-close" }),
@@ -2257,13 +2366,14 @@ describe("the iOS app", () => {
         tap(save),
         waitFor("Save to Files", 60_000),
         // The header's name and size are iOS's own caption, filled in after the sheet is up:
-        // waited for, as the size below is, never assumed at once.
-        waitFor("reviews-draft", 20_000),
+        // waited for, as the size below is, never assumed at once. As long as the sheet: on a
+        // loaded runner the sheet took most of its minute and the name came after 20 s (#963).
+        waitFor("reviews-draft", 60_000),
         // While the sheet is open the row says nothing: no failure, no outcome yet.
         notSee({ id: "bot-file-note" }),
         // iOS reads the size from the file once it has the sheet up: given a moment, never
         // assumed at once.
-        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), 20_000),
+        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), 60_000),
         notSee({ id: "bot-file-note" }),
       ]);
       await shoot("bot-files-share-sheet");
@@ -2307,7 +2417,7 @@ describe("the iOS app", () => {
       await steps("file-sheet-again", [
         tap(save),
         waitFor("Save to Files", 60_000),
-        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), 20_000),
+        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), 60_000),
         notSee({ id: "bot-file-note" }),
       ]);
       const [again, ...more] = sharedFolders();

@@ -592,6 +592,11 @@ export type Run = {
    */
   unansweredInHistory?: true;
   /**
+   * History holds a final assistant row of this run with readable text (not empty, thinking only,
+   * or an oversized placeholder). Kept through every merge, for `linkedRunOf`.
+   */
+  answeredInHistory?: true;
+  /**
    * The anchor the run's next reasoning block is numbered from: `t.<toolCallId>`
    * of the latest tool call, `c` when a history window began inside the run
    * so its start is not visible, or null for the run's start.
@@ -776,6 +781,11 @@ export type OutgoingMessage = {
    * went without it; sent again, it goes the same way, as the gateway took it.
    */
   unmarked?: true;
+  /**
+   * The identity of the gateway it was written for, once known; it goes to no other (`deliver`).
+   * Written before the gateway named itself, it takes the name its connection gives.
+   */
+  gatewayId?: string;
 };
 
 export type OutgoingAttachmentInfo = { fileName: string; mimeType: string; sizeBytes: number };
@@ -3163,6 +3173,18 @@ export function textPlaced(run: Pick<Run, "textItemId" | "preambles">): boolean 
 }
 
 /**
+ * Whether a run has a readable answer of its own: live reply text not already placed beside a tool
+ * call, or a final reply row in history. A marked quiet end (`quietEnd`) has none while history is
+ * pending or once settled as silent.
+ */
+export function runHasAnswer(
+  run: Pick<Run, "text" | "textItemId" | "preambles" | "answeredInHistory" | "quietEnd">,
+): boolean {
+  if (run.quietEnd !== undefined) return false;
+  return run.answeredInHistory === true || (run.text.trim() !== "" && !textPlaced(run));
+}
+
+/**
  * The text block of history that holds the run's reply while the engine still draws it, or null.
  * No row names an item of the `assistant` stream, so it is known by where it stands, never by its
  * words: the reply's item was the first to begin after a call this connection saw start, or after
@@ -3599,9 +3621,12 @@ export function runsFromHistory(
     // Only a final reply establishes completion. A last row that stops for a
     // tool, or no reply row at all, says the run ended but not how.
     const finished = finishRun(run, "completed", ctx, null, run.endedAt);
-    return stopReason === "stop" || stopReason === "length"
-      ? finished
-      : { ...finished, outcomeKnown: false };
+    if (stopReason === "stop" || stopReason === "length") {
+      const answered =
+        last !== undefined && !answeredNothing(last) && contentText(last.content).trim() !== "";
+      return answered ? { ...finished, answeredInHistory: true } : finished;
+    }
+    return { ...finished, outcomeKnown: false };
   });
 }
 
@@ -3850,6 +3875,10 @@ export function mergeHistoryRuns(
       // So is a row of it that answered nothing (#680).
       ...(fromRun.unansweredInHistory || current.unansweredInHistory
         ? { unansweredInHistory: true as const }
+        : {}),
+      // And a final reply row with readable text.
+      ...(fromRun.answeredInHistory || current.answeredInHistory
+        ? { answeredInHistory: true as const }
         : {}),
       // History's word that the gateway failed it before running it stays with the live error.
       ...(fromRun.error?.beforeReply && current.error && !current.error.beforeReply

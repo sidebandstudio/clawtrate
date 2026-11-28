@@ -415,6 +415,13 @@ export function RunEnding({
   };
   // What the last press came to; a turn-off's own read-back stands in for its unconfirmed answer.
   const said = pressed === "off" || pressed === null ? readback : computerUseResult;
+  // Like the card's other ways, never on a card whose gateway has since been replaced.
+  const connectAccount =
+    !run.retryGatewayChanged &&
+    connection?.canAdmin &&
+    connection.status === "connected" &&
+    ending.kind === "not-run" &&
+    (ending.cause?.kind === "no-account" || ending.cause?.kind === "account-missing");
   // The app's own limit and the gateway's are worded apart: each says who ended the turn.
   const title = notRun
     ? notRun.title
@@ -613,12 +620,23 @@ export function RunEnding({
       {(resend ||
         requestId ||
         raw ||
+        connectAccount ||
         details ||
         ways.length > 0 ||
         repair ||
         undo ||
         (turnBackOn && canAdmin)) && (
         <div className="turn-error-actions">
+          {connectAccount && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={() => requestBotSettings(bot.id, "connect")}
+            >
+              Connect an account
+            </button>
+          )}
           {repair && canAdmin && (
             <button
               ref={recoveryRef}

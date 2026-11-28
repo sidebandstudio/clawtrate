@@ -6,6 +6,7 @@ import {
   emptyActivity,
   enforceState,
   historyQueuePairs,
+  initialState,
   mapHistory,
   mergeHistoryRuns,
   newRun,
@@ -533,7 +534,7 @@ describe("#686: a not-run line sits only under the message its run is known to h
     expect(retryPlan(run, dropped)).toEqual({ kind: "words-cut" });
     const html = renderToStaticMarkup(
       createElement(BridgeProvider, {
-        bridge: { getState: () => ({ bots: [] }) } as unknown as ClawtrateBridge,
+        bridge: { getState: () => initialState } as unknown as ClawtrateBridge,
         children: createElement(RunEndingCard, {
           run,
           bot: { id: "otto", name: "Otto" } as Bot,
@@ -546,6 +547,51 @@ describe("#686: a not-run line sits only under the message its run is known to h
       "The full text of this message isn&#x27;t available here. To try again, send it again in full.",
     );
     expect(html).not.toContain("too long");
+  });
+
+  it.each([true, false])(
+    "F-480: a missing account links to provider sign-in when this connection can manage accounts (%s)",
+    (canAdmin) => {
+      const { transcript, run } = reloaded([userRow("run-a", "Hi", 1), failedRow("run-a", 2)]);
+      const html = renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: {
+            getState: () => ({
+              ...initialState,
+              connection: { ...initialState.connection, status: "connected", canAdmin },
+            }),
+          } as unknown as ClawtrateBridge,
+          children: createElement(RunEndingCard, {
+            run,
+            bot: { id: "otto", name: "Otto" } as Bot,
+            transcript,
+            taskKey: KEY,
+          }),
+        }),
+      );
+      expect(html.includes("Connect an account")).toBe(canAdmin);
+    },
+  );
+
+  it("F-480: a missing account on a gateway since replaced offers no Connect an account", () => {
+    const { transcript, run } = reloaded([userRow("run-a", "Hi", 1), failedRow("run-a", 2)]);
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: {
+          getState: () => ({
+            ...initialState,
+            connection: { ...initialState.connection, status: "connected", canAdmin: true },
+          }),
+        } as unknown as ClawtrateBridge,
+        children: createElement(RunEndingCard, {
+          run: { ...run, retryGatewayChanged: true },
+          bot: { id: "otto", name: "Otto" } as Bot,
+          transcript,
+          taskKey: KEY,
+        }),
+      }),
+    );
+    expect(html).not.toContain("Connect an account");
   });
 
   it("a run that started, then failed before replying: the gateway's row says nothing more", () => {

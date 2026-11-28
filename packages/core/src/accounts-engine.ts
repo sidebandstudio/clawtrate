@@ -9,8 +9,11 @@
 import {
   ACCOUNT_READ_CONCURRENCY,
   accountProvider,
+  catalogModel,
   endingOf,
   evaluateOrder,
+  FIRST_BOT_ACCOUNT_CHECK_MS,
+  FIRST_BOT_PROBE_MS,
   formatModelRef,
   INTENT_PREF_PREFIX,
   isBusy,
@@ -25,14 +28,17 @@ import {
   MAX_SECRET_JSON_CHARS,
   modelIdProblem,
   mergeAccounts,
+  modelForAccount,
   normalizeLabel,
   parseModelRef,
   prefBotId,
   prefProfileId,
   providerNotListed,
   readBotView,
+  readAccountProbe,
   unconfirmedOrder,
   readCatalog,
+  readFirstBotModels,
   readPickerCuts,
   readProviderCatalog,
   type ModelList,
@@ -51,6 +57,11 @@ import {
   readKeyProviders,
   readMethods,
   readModelConfig,
+  MAX_SIGNIN_METHODS,
+  SETUP_AUTH_START,
+  SETUP_TOKEN_METHOD,
+  SETUP_TOKEN_SIGN_IN_ENABLED,
+  setupTokenMethods,
   readStep,
   SIGNIN_WAIT_MS,
   MAX_SIGNIN_SECRETS,
@@ -71,6 +82,7 @@ import {
   type BotView,
   type LockCheck,
   type ModelRef,
+  MAX_PUT_BACK_MODEL_CHARS,
   ORDER_CLEAR_WAIT_MS,
   type OrderClear,
   type SignInResult,
@@ -123,8 +135,11 @@ export type AccountsContext = {
   connected(): boolean;
   /** The connection holds `operator.admin`. */
   admin(): boolean;
+  /** The latest hello's `features.methods` lists `method`; false when it lists none. */
+  offers(method: string): boolean;
   /** The OpenClaw version the gateway reports, which says how it reads a model list (#799). */
   serverVersion?(): string | null;
+  setupTokenSignIn?(): boolean;
   /** Read the bot list again (`agents.list`). */
   refreshBots(): Promise<void>;
   /** The connected gateway's identity (`gateway.identity.get`), or null when it names none. */
@@ -187,7 +202,7 @@ class WriteRetired extends Error {
 }
 
 /** A creation's steps after the bot is made, in the order they are written: one string, not a collection kept. */
-const STEP_ORDER = "identity preference fallbacks listed task";
+const STEP_ORDER = "identity preference fallbacks listed task account-model";
 
 /** A write needs admin; the access bar asks for it (bots.md section 2). */
 export class AdminNeededError extends Error {
@@ -206,6 +221,8 @@ export type CreateBotInput = {
   provider: string;
   model: string;
   effort: string | null;
+  /** First setup confirms a model against the new task's selected shared account. */
+  verifyAccountModel?: boolean;
 };
 
 /** Why a Refresh's answer is not given: it would be another gateway's, or another connection's. */
@@ -217,11 +234,23 @@ const entryOf = (config: RawRecord | null, botId: string) =>
 const providerOf = (entry: RawRecord | null) =>
   parseModelRef(readModelConfig(entry?.model).primary)?.provider ?? null;
 
+function declaresSeparateMainStore(config: RawRecord | null, main: RawRecord | null): boolean {
+  if (typeof main?.agentDir !== "string") return false;
+  const path = typeof config?.path === "string" ? config.path.replaceAll("\\", "/") : "";
+  // Onboarding can write the standard main directory explicitly. Check its full path
+  // against this gateway's config directory, so a separate store with the same name stays separate.
+  return (
+    !/^(?:\/|[A-Za-z]:\/).+\/openclaw\.json$/.test(path) ||
+    main.agentDir.replaceAll("\\", "/") !== path.replace(/openclaw\.json$/, "agents/main/agent")
+  );
+}
+
 /** The longest picture New bot sends. */
 export const MAX_CREATE_AVATAR_CHARS = MAX_PICTURE_CHARS;
 
 /** The most steps one sign-in is followed through before Clawtrate stops it. */
 export const MAX_SIGNIN_STEPS = 64;
+const MAX_SIGNIN_CANCEL_ID_CHARS = 512;
 
 export class AccountsEngine {
   /** How each account was made, from Clawtrate's own record of the sign-ins it started. */
@@ -241,6 +270,9 @@ export class AccountsEngine {
     botId: string | null;
     ref: ModelRef;
     effort: string | null;
+    /** Finish moved the bot to another account: an effort set for the old one is removed. */
+    clearEffort?: boolean;
+    verifyAccountModel?: boolean;
     intent: BindingIntent;
     /** A picture was chosen in New bot, and the gateway keeps it with the bot. */
     picture: boolean;
@@ -294,6 +326,19 @@ export class AccountsEngine {
   } | null = null;
   /** Aborts the sign-in's waiting request when it is cancelled or the connection goes. */
   private signInAbort: AbortController | null = null;
+  /** A viewer can cancel its start request before it has seen the gateway wizard's ID. */
+  private signInCancel: { attempt: string; request: string } | null = null;
+  /** The cancel ID the last attempt was started with: a later attempt that reuses it isn't named by it. */
+  private lastCancelRequest: string | null = null;
+  /** Each read after a sign-in takes the next number; only the newest one publishes. */
+  private signInReads = 0;
+  /**
+   * The bot's own model when the setup sign-in under way started, by that sign-in's id, and the
+   * gateway it was started on: only that gateway's session is ended and its saved token removed.
+   */
+  private modelBefore: { id: string; model: string | null; gateway: string | null } | null = null;
+  /** A cancel during setup admission waits for this request, then cancels that session. */
+  private setupStarting: { id: string; reply: Promise<unknown> } | null = null;
   /**
    * What the person typed into the sign-in under way (a key, a pasted code or
    * address), in the forms the gateway may echo it, held only while that
@@ -301,6 +346,11 @@ export class AccountsEngine {
    * before it enters the state or a log line. Forgotten when the sign-in ends.
    */
   private readonly secrets: string[] = [];
+  /**
+   * An unsure sign-in whose typed values are forgotten, and the model its read published while
+   * they were held: a later read (Check again) can't scrub, so it says only that model.
+   */
+  private scrubbedModel: { id: string; model: string | null } | null = null;
   private slowTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(ctx: AccountsContext) {
@@ -348,7 +398,12 @@ export class AccountsEngine {
         now.connectedAt === readOn.connectedAt
       );
     };
-    ctx.update((a) => ({ ...a, status: a.status === "ready" ? "ready" : "loading", error: null }));
+    ctx.update((a) => ({
+      ...a,
+      status: a.status === "ready" ? "ready" : "loading",
+      modelsStatus: "loading",
+      error: null,
+    }));
     // Where these reads stand among the engine's reads (`nextSeq`), and when they began.
     const seq = this.nextSeq();
     const startedAt = ctx.now();
@@ -398,7 +453,7 @@ export class AccountsEngine {
         configRead,
         settle(
           this.readViews(
-            bots.map((bot) => bot.id),
+            bots.length > 0 ? bots.map((bot) => bot.id) : [""],
             failed,
             sent,
             configRead,
@@ -466,18 +521,31 @@ export class AccountsEngine {
       // read is awaited for (a new bot's first task): the gateway refuses it alongside the reads
       // above ("Chat metadata access changed while preparing its metadata"). Not published after
       // a reset; a failed read keeps the rows there are.
-      const defaultBot = bots.find((bot) => bot.isDefault)?.id ?? bots[0]?.id ?? "main";
+      const defaultBot = bots.find((bot) => bot.isDefault)?.id ?? bots[0]?.id;
       // Kept while it is out: Create waits for it rather than overlap it (section 4).
       const picker = ctx
-        .readAgain(() => ctx.request("models.list", { agentId: defaultBot }), current)
+        .readAgain(
+          () => ctx.request("models.list", defaultBot ? { agentId: defaultBot } : {}),
+          current,
+        )
         .catch(() => null);
       this.pickerRead = picker;
       const answer = await picker;
       if (this.pickerRead === picker) this.pickerRead = null;
-      if (answer === null || resets !== this.resets) return;
+      if (!current()) return;
+      if (!Array.isArray(asRecord(answer)?.models)) {
+        ctx.update((a) => ({ ...a, modelsStatus: "error" }));
+        return;
+      }
       const models = readCatalog(answer);
       const modelsCut = readPickerCuts(answer);
-      ctx.update((a) => ({ ...a, models, modelsCut }));
+      ctx.update((a) => ({
+        ...a,
+        models,
+        modelsCut,
+        modelsStatus: "ready",
+        firstBotModels: readFirstBotModels(answer, a.accounts, a.defaultModel),
+      }));
     } catch (error) {
       // A failure of a read for another gateway is not this one's to show.
       if (resets !== this.resets) return;
@@ -725,11 +793,11 @@ export class AccountsEngine {
         Promise.allSettled(
           chunk.map((agentId) =>
             this.ctx
-              .request("models.authStatus", { agentId, refresh: true })
+              .request("models.authStatus", { ...(agentId ? { agentId } : {}), refresh: true })
               .then(async (answer) => {
                 // The bot's own provider first, so its account stays within the caps (#823).
                 const view = readBotView(answer, providerOf(entryOf(await config, agentId)));
-                if (!view.unavailable) await arrived(agentId, view, seq);
+                if (agentId && !view.unavailable) await arrived(agentId, view, seq);
                 return view;
               }),
           ),
@@ -804,10 +872,17 @@ export class AccountsEngine {
     const entries = asRecord(agents.entries) ?? {};
     const defaults = asRecord(agents.defaults) ?? {};
     const defaultModel = readModelConfig(defaults.model).primary;
-    const accounts = mergeAccounts(views, this.kinds);
     const main = asRecord(entries.main);
+    const mainShared =
+      (views.has("main") || views.has("")) && !declaresSeparateMainStore(config, main);
+    // With only canonical main, a saved credential is already in the store a new bot inherits.
+    const accounts = mergeAccounts(
+      views,
+      this.kinds,
+      mainShared && views.size === 1 ? (views.has("main") ? "main" : "") : null,
+    );
     const anyView = views.get("main") ?? [...views.values()][0];
-    const bindings = [...views.keys()].map((botId) => {
+    const bindings = [...views.keys()].filter(Boolean).map((botId) => {
       const before = previous.bindings.find((each) => each.botId === botId);
       // Numbered as its own request was sent.
       const own = sent?.get(botId) ?? seq;
@@ -832,10 +907,16 @@ export class AccountsEngine {
       readAt: at,
       labels: this.ctx.admin(),
       defaultModel,
-      // A `main` listed on the gateway, with no folder of its own configured (row 33).
-      mainShared: views.has("main") && (main === null || typeof main.agentDir !== "string"),
+      // A read of the gateway's standard shared store (row 33).
+      mainShared,
       accounts,
-      methods: readMethods(anyView?.capabilities ?? []),
+      methods: [
+        ...readMethods(anyView?.capabilities ?? []),
+        ...setupTokenMethods(
+          anyView?.capabilities ?? [],
+          this.setupTokenEnabled() && this.ctx.offers(SETUP_AUTH_START),
+        ),
+      ].slice(0, MAX_SIGNIN_METHODS),
       keyProviders: readKeyProviders(anyView),
       models: catalog,
       modelAllowlist: readModelAllowlist(config),
@@ -1311,9 +1392,15 @@ export class AccountsEngine {
     return botId ?? bots.find((bot) => bot.isDefault)?.id ?? bots[0]?.id ?? "main";
   }
 
+  private setupTokenEnabled(): boolean {
+    return this.ctx.setupTokenSignIn?.() ?? SETUP_TOKEN_SIGN_IN_ENABLED;
+  }
+
   /** Start one of the gateway's sign-ins (`models.authLogin`) and follow it (`wizard.next`). */
-  async startSignIn(methodId: string, botId: string | null): Promise<void> {
+  async startSignIn(methodId: string, botId: string | null, cancelId?: string): Promise<void> {
     this.requireAdmin("Connecting an account");
+    if (methodId === SETUP_TOKEN_METHOD && !this.setupTokenEnabled())
+      throw new Error("Connecting a Claude plan isn't available in this version.");
     const method = this.ctx.get().methods.find((each) => each.id === methodId);
     if (!method) throw new Error("The gateway does not offer that sign-in.");
     const active = this.ctx.get().signIn;
@@ -1338,9 +1425,11 @@ export class AccountsEngine {
         byKey: method.flow === "key",
         known: [],
         cancelUnknown: false,
+        unsure: false,
       },
       null,
       false,
+      cancelId,
     );
   }
 
@@ -1348,25 +1437,86 @@ export class AccountsEngine {
    * Run a sign-in to its end or to a step that waits for the person. `key`
    * answers the first sensitive step of an API key sign-in, then is dropped.
    */
-  private async begin(signIn: SignInState, key: string | null, untilEnd: boolean): Promise<void> {
+  private async begin(
+    signIn: SignInState,
+    key: string | null,
+    untilEnd: boolean,
+    cancelId?: string,
+  ): Promise<void> {
     const { ctx } = this;
+    const named = cancelId && cancelId.length <= MAX_SIGNIN_CANCEL_ID_CHARS ? cancelId : null;
+    // A cancel sent for an earlier attempt can arrive after this one starts: a reused ID names
+    // neither, so it never ends the replacement.
+    this.signInCancel =
+      named && named !== this.lastCancelRequest ? { attempt: signIn.id, request: named } : null;
+    if (named) this.lastCancelRequest = named;
     const before = this.accountsOf(signIn.provider);
     this.forgetSecrets();
     if (key !== null) this.holdSecret(key);
     ctx.update((a) => ({ ...a, signIn: { ...signIn, known: before } }));
     try {
-      await ctx.request("models.authLogin", {
-        sessionId: signIn.id,
-        authChoice: signIn.method,
-        agentId: signIn.forBot,
-      });
+      if (signIn.flow === "token") {
+        if (!(await this.startSetupSignIn(signIn))) return;
+      } else
+        await ctx.request("models.authLogin", {
+          sessionId: signIn.id,
+          authChoice: signIn.method,
+          ...(ctx.bots().length > 0 ? { agentId: signIn.forBot } : {}),
+        });
     } catch (error) {
+      if (!isRefusal(error)) {
+        this.setSignIn(signIn.id, {
+          stage: "ended",
+          error: ctx.connected() ? "The gateway didn’t confirm that the sign-in started." : null,
+        });
+        if (ctx.connected()) await this.afterSignIn(signIn.id, before);
+        else this.forgetSecrets();
+        return;
+      }
       const message = this.scrub(errorText(error));
-      this.setSignIn(signIn.id, { stage: isBusy(message) ? "busy" : "failed", error: message });
-      this.forgetSecrets();
+      const current = ctx.get().signIn;
+      if (current?.id === signIn.id && isActive(current)) {
+        this.setSignIn(signIn.id, { stage: isBusy(message) ? "busy" : "failed", error: message });
+        if (this.modelBefore?.id === signIn.id) this.modelBefore = null;
+        this.forgetSecrets();
+      }
       return;
     }
     await this.paused((pause) => this.follow(signIn.id, null, key, before, pause), untilEnd);
+  }
+
+  private async startSetupSignIn(signIn: SignInState): Promise<boolean> {
+    const { ctx } = this;
+    const opened = ctx.readStamp();
+    const config = asRecord(asRecord(await ctx.request("config.get", {}))?.config);
+    const current = ctx.get().signIn;
+    if (current?.id !== signIn.id || !isActive(current)) return false;
+    const now = ctx.readStamp();
+    if (
+      !config ||
+      !ctx.connected() ||
+      !sameStamp(opened, now) ||
+      opened.connectedAt !== now.connectedAt
+    )
+      throw new Error("Clawtrate could not read the bot's model on this connection.");
+
+    const entries = asRecord(asRecord(config.agents)?.entries);
+    const model = readModelConfig(asRecord(entries?.[signIn.forBot])?.model).primary;
+    this.modelBefore = { id: signIn.id, model, gateway: now.gatewayId };
+    const reply = ctx.request(SETUP_AUTH_START, {
+      sessionId: signIn.id,
+      authChoice: "setup-token",
+      agentId: signIn.forBot,
+    });
+    const starting = { id: signIn.id, reply };
+    this.setupStarting = starting;
+    try {
+      await reply;
+      const admitted = ctx.get().signIn;
+      return admitted?.id === signIn.id && isActive(admitted) && !admitted.cancelling;
+    } finally {
+      if (this.setupStarting === starting) this.setupStarting = null;
+    }
   }
 
   /**
@@ -1412,8 +1562,14 @@ export class AccountsEngine {
     this.secrets.splice(0, this.secrets.length, ...left);
   }
 
-  /** The sign-in is over: nothing it was given is held any more. */
+  /**
+   * The sign-in is over: nothing it was given is held any more. An unsure one that still stands
+   * keeps the model its read published, the only one a later read may say.
+   */
   private forgetSecrets(): void {
+    const signIn = this.ctx.get().signIn;
+    if (this.secrets.length > 0 && signIn?.unsure)
+      this.scrubbedModel = { id: signIn.id, model: signIn.result?.model ?? null };
     this.secrets.length = 0;
   }
 
@@ -1439,6 +1595,10 @@ export class AccountsEngine {
       }
       out.step = step as SignInState["step"];
     }
+    // A model read back that carries what was typed is no model reference: it is left out.
+    const model = out.result?.model;
+    if (out.result && typeof model === "string" && this.scrub(model) !== model)
+      out.result = { ...out.result, model: null };
     return out;
   }
 
@@ -1486,6 +1646,14 @@ export class AccountsEngine {
           this.forgetSecrets();
           return;
         }
+        if (!isRefusal(error)) {
+          this.setSignIn(id, {
+            stage: "ended",
+            step: null,
+            error: "The gateway didn’t confirm that the sign-in finished.",
+          });
+          return await this.afterSignIn(id, before);
+        }
         const message = this.scrub(errorText(error));
         this.setSignIn(id, { stage: endingOf("error", message), step: null, error: message });
         return await this.afterSignIn(id, before);
@@ -1497,7 +1665,11 @@ export class AccountsEngine {
       if (next?.done === true) {
         const status = typeof next.status === "string" ? next.status : null;
         const error = typeof next.error === "string" ? this.scrub(next.error) : null;
-        const stage = endingOf(status, error);
+        // A plan's setup sign-in that ends unconnected has its saved token removed after it (#932):
+        // never "saved, not confirmed".
+        const ending = endingOf(status, error);
+        const stage =
+          ending === "unconfirmed" && ctx.get().signIn?.flow === "token" ? "failed" : ending;
         this.setSignIn(id, {
           stage: stage === "connected" ? "checking" : stage,
           step: null,
@@ -1507,10 +1679,15 @@ export class AccountsEngine {
       }
       const step = readStep(next?.step);
       if (!step) {
+        // Its session may still be open: ended on this gateway, as the safety stop does. Whether
+        // the account connected stays unsure either way.
+        await ctx.request("wizard.cancel", { sessionId: id }).catch(() => undefined);
+        if (!stillMine()) return;
         this.setSignIn(id, {
           stage: "failed",
           step: null,
           error: "The gateway sent a step Clawtrate can't read.",
+          unsure: true,
         });
         return await this.afterSignIn(id, before);
       }
@@ -1532,9 +1709,18 @@ export class AccountsEngine {
           this.setSignIn(id, { stage: "checking", step: { ...step } });
           continue;
         }
-        this.setSignIn(id, { stage: "entering", step });
+        // A step asked again after an answer it refused: said so, in Clawtrate's own words.
+        const refused = typeof next?.error === "string" ? this.scrub(next.error) : null;
+        this.setSignIn(id, { stage: "entering", step, error: refused });
         pause();
         return;
+      }
+      // The setup sign-in asks, once its check has passed, whether the plan takes over from the
+      // bot's Anthropic connection (#932). The person chose the plan for this bot, so it does; the
+      // model change is said after it, with Put back.
+      if (step.type === "confirm" && ctx.get().signIn?.flow === "token") {
+        pending = { stepId: step.id, value: true };
+        continue;
       }
       // A choice Clawtrate does not offer: end it rather than guess.
       await ctx.request("wizard.cancel", { sessionId: id }).catch(() => undefined);
@@ -1553,6 +1739,7 @@ export class AccountsEngine {
     this.setSignIn(id, {
       stage: "failed",
       step: null,
+      unsure: true,
       error: `The gateway's sign-in went on for ${MAX_SIGNIN_STEPS} steps without asking for anything, so Clawtrate stopped following it. Check the accounts, or sign in on the gateway's machine.`,
     });
     await this.afterSignIn(id, before);
@@ -1562,16 +1749,19 @@ export class AccountsEngine {
    * Answer the step that waits for the person: a code or address pasted back,
    * or a company address. Sent once in the next `wizard.next` and kept nowhere.
    */
-  async answerSignIn(value: string): Promise<void> {
+  async answerSignIn(value: string, setupToken = false): Promise<void> {
     const signIn = this.ctx.get().signIn;
+    if ((setupToken || signIn?.flow === "token") && !this.setupTokenEnabled()) return;
+    if (setupToken && signIn?.flow !== "token") return;
     if (!signIn || signIn.stage !== "entering" || !signIn.step)
       throw new Error("No sign-in is waiting for an answer.");
     if (typeof value !== "string" || value.length === 0 || value.length > MAX_SECRET_CHARS)
       throw new Error("That can't be sent.");
     const stepId = signIn.step.id;
     this.holdSecret(value);
-    this.setSignIn(signIn.id, { stage: "checking" });
+    // The accounts as they are now are this answer's baseline, for its read and for Check again.
     const before = this.accountsOf(signIn.provider);
+    this.setSignIn(signIn.id, { stage: "checking", known: before });
     await this.paused((pause) => this.follow(signIn.id, { stepId, value }, null, before, pause));
   }
 
@@ -1581,10 +1771,46 @@ export class AccountsEngine {
    * late to cancel"; any other answer leaves it unknown, and the accounts are
    * read again.
    */
-  async cancelSignIn(): Promise<{ cancelled: boolean }> {
+  async cancelSignIn(id?: string, setupToken = false): Promise<{ cancelled: boolean }> {
     const signIn = this.ctx.get().signIn;
+    if ((setupToken || signIn?.flow === "token") && !this.setupTokenEnabled())
+      return { cancelled: false };
+    if (setupToken && signIn?.flow !== "token") return { cancelled: false };
+    const correlation = this.signInCancel;
+    if (
+      id !== undefined &&
+      signIn?.id !== id &&
+      (correlation?.request !== id || correlation.attempt !== signIn?.id)
+    )
+      return { cancelled: false };
     if (!signIn || !isActive(signIn)) return { cancelled: signIn?.stage === "cancelled" };
+    if (signIn.cancelling) return { cancelled: false };
+    if (
+      signIn.flow === "token" &&
+      signIn.stage === "starting" &&
+      this.modelBefore?.id !== signIn.id
+    ) {
+      // The config read is still pending. There is no gateway session to cancel.
+      this.setSignIn(signIn.id, { stage: "cancelled", step: null });
+      this.forgetSecrets();
+      void this.afterSignIn(signIn.id, signIn.known);
+      return { cancelled: true };
+    }
     this.setSignIn(signIn.id, { cancelling: true, cancelUnknown: false });
+    const starting = this.setupStarting;
+    if (starting?.id === signIn.id) {
+      const opened = this.ctx.readStamp();
+      await starting.reply.catch(() => {});
+      const current = this.ctx.get().signIn;
+      const now = this.ctx.readStamp();
+      if (
+        current?.id !== signIn.id ||
+        !this.ctx.connected() ||
+        !sameStamp(opened, now) ||
+        opened.connectedAt !== now.connectedAt
+      )
+        return { cancelled: false };
+    }
     let answer: RawRecord | null = null;
     let failure: unknown = null;
     try {
@@ -1644,19 +1870,26 @@ export class AccountsEngine {
   /** Read again where a finished sign-in's account landed, after that read failed. */
   async recheckSignIn(): Promise<void> {
     const signIn = this.ctx.get().signIn;
-    if (!signIn || signIn.stage !== "unverified") return;
-    this.setSignIn(signIn.id, { stage: "checking", result: null });
+    // One that ended where Clawtrate can't tell how has its accounts read again, and stays unsure.
+    const unsure = signIn?.stage === "failed" && signIn.unsure;
+    if (!signIn || (signIn.stage !== "unverified" && !unsure)) return;
+    this.setSignIn(signIn.id, { stage: unsure ? "failed" : "checking", result: null });
     await this.afterSignIn(signIn.id, signIn.known);
   }
 
   /**
    * Forget a sign-in that has ended. One still under way is cancelled first,
-   * and kept when the gateway did not confirm the cancel.
+   * and kept when the gateway did not confirm the cancel. With `id`, only that
+   * sign-in: another one, started since, is left as it is.
    */
-  async dismissSignIn(): Promise<{ dismissed: boolean }> {
+  async dismissSignIn(id?: string): Promise<{ dismissed: boolean }> {
     const signIn = this.ctx.get().signIn;
-    if (signIn && isActive(signIn) && !(await this.cancelSignIn()).cancelled)
+    if (id !== undefined && signIn?.id !== id) return { dismissed: false };
+    if (signIn && isActive(signIn) && !(await this.cancelSignIn(signIn.id)).cancelled)
       return { dismissed: false };
+    if (this.ctx.get().signIn?.id !== signIn?.id) return { dismissed: false };
+    if (this.modelBefore?.id === signIn?.id) this.modelBefore = null;
+    this.signInCancel = null;
     this.forgetSecrets();
     this.ctx.update((a) => ({ ...a, signIn: null }));
     return { dismissed: true };
@@ -1671,12 +1904,16 @@ export class AccountsEngine {
     const { ctx } = this;
     const signIn = ctx.get().signIn;
     if (signIn?.id !== id) return;
+    const turn = ++this.signInReads;
+    const stamp = ctx.readStamp();
     const result: SignInResult = {
       added: [],
       landed: null,
       keptBy: null,
       readFailed: false,
       locks: [],
+      modelChange: null,
+      model: null,
     };
     try {
       const other = ctx.bots().find((bot) => bot.id !== signIn.forBot)?.id ?? null;
@@ -1684,7 +1921,12 @@ export class AccountsEngine {
       // a failed Check now: a press begun before it sends nothing after it.
       const ids = other ? [signIn.forBot, other] : [signIn.forBot];
       const { seq, out } = this.statusRead(ctx, ids, () =>
-        ids.map((agentId) => ctx.request("models.authStatus", { agentId, refresh: true })),
+        ids.map((agentId) =>
+          ctx.request("models.authStatus", {
+            ...(ctx.bots().length > 0 ? { agentId } : {}),
+            refresh: true,
+          }),
+        ),
       );
       const read = (agentId: string, asked: Promise<unknown>) =>
         asked
@@ -1711,7 +1953,8 @@ export class AccountsEngine {
       const first = result.added.length === 1 ? result.added[0] : undefined;
       if (first) {
         const shared =
-          second?.profiles.some((p) => p.id === first && p.source !== "saved") ?? false;
+          second?.profiles.some((p) => p.id === first && p.source !== "saved") ??
+          (signIn.forBot === "main" && !signIn.keptOnly && ctx.get().mainShared);
         result.landed = shared ? "shared" : "kept";
         result.keptBy = shared ? null : signIn.forBot;
         if (signIn.stage === "checking" || signIn.stage === "unconfirmed")
@@ -1721,7 +1964,30 @@ export class AccountsEngine {
     } catch {
       result.readFailed = true;
     }
-    if (ctx.get().signIn?.id !== id) return;
+    // Whether the account connected isn't known: what the bot's model is now is read, and said.
+    if (signIn.unsure) {
+      result.model = await ctx
+        .request("config.get", {})
+        .then((snapshot) => {
+          const entries = asRecord(asRecord(asRecord(snapshot)?.config)?.agents)?.entries;
+          return readModelConfig(asRecord(asRecord(entries)?.[signIn.forBot])?.model).primary;
+        })
+        .catch(() => null);
+      // With what was typed forgotten, only the model a scrubbed read showed is said again.
+      const earlier = this.scrubbedModel?.id === id ? this.scrubbedModel : null;
+      if (earlier && result.model !== earlier.model) result.model = null;
+    }
+    // A read begun since (a second Check again) is newer: this one's answer is dropped. So is one
+    // whose connection closed meanwhile: it read another connection's gateway, and the read after
+    // a reconnect is made again.
+    if (ctx.get().signIn?.id !== id || turn !== this.signInReads) return;
+    // On the same connection and target only an identity known on both sides and different is
+    // another gateway's: one the gateway didn't name (or hasn't yet) never holds the sign-in.
+    const now = ctx.readStamp();
+    const otherGateway =
+      stamp.target !== now.target ||
+      (stamp.gatewayId !== null && now.gatewayId !== null && stamp.gatewayId !== now.gatewayId);
+    if (!ctx.connected() || otherGateway || stamp.connectedAt !== now.connectedAt) return;
     const ended = ctx.get().signIn!;
     // "Connected" only when the read after it shows the account; otherwise what is known.
     const stage =
@@ -1734,13 +2000,157 @@ export class AccountsEngine {
             : result.added.length === 1
               ? "connected"
               : "refreshed";
-    this.setSignIn(id, { result, stage, saving: false, cancelling: false });
     // The accounts read again while what it was given is still held: its errors are scrubbed too.
+    let overtaken = false;
     try {
+      if (ended.flow === "token" && stage !== "connected") {
+        const removed = await this.dropSetupLeftovers(id, ended.forBot, result.added);
+        // A Check again begun while the leftovers were removed is newer: it publishes, not this.
+        if (ctx.get().signIn?.id !== id || turn !== this.signInReads) {
+          overtaken = true;
+          return;
+        }
+        result.added = result.added.filter((profile) => !removed.includes(profile));
+        if (result.added.length === 0) {
+          result.landed = null;
+          result.keptBy = null;
+        }
+      }
+      this.setSignIn(id, { result, stage, saving: false, cancelling: false });
       await this.load();
+      if (ended.flow === "token" && stage === "connected") this.noteModelChange(id);
     } finally {
-      if (ctx.get().signIn?.id === id) this.forgetSecrets();
+      // An overtaken read, or one a Check again began after, leaves what is held to the newer
+      // one, which finishes the sign-in.
+      const newest = !overtaken && turn === this.signInReads;
+      const current = newest ? ctx.get().signIn : null;
+      if (newest && this.modelBefore?.id === id && (current?.id !== id || stage !== "unverified"))
+        this.modelBefore = null;
+      if (newest && current?.id === id) this.forgetSecrets();
     }
+  }
+
+  /**
+   * A setup sign-in that did not connect may leave its saved token behind, inactive (OpenClaw
+   * saves it before checking it). Removed again, so nothing of it stays on the gateway.
+   */
+  private async dropSetupLeftovers(id: string, botId: string, added: string[]): Promise<string[]> {
+    if (!this.setupTokenEnabled() || !this.onSetupGateway(id)) return [];
+    const candidates = added.filter((profile) => profile.startsWith("anthropic:setup-"));
+    if (candidates.length === 0) return [];
+
+    const { ctx } = this;
+    const stamp = ctx.readStamp();
+    try {
+      // A lost answer can follow a successful activation. The gateway declares the active
+      // profile in config and pins it on the bot. Never remove either kind of reference.
+      const snapshot = asRecord(await ctx.request("config.get", {}));
+      const config = asRecord(snapshot?.config);
+      const now = ctx.readStamp();
+      if (
+        !config ||
+        !this.onSetupGateway(id) ||
+        !sameStamp(stamp, now) ||
+        stamp.connectedAt !== now.connectedAt ||
+        ctx.get().signIn?.id !== id
+      )
+        return [];
+      const profiles = asRecord(asRecord(config.auth)?.profiles) ?? {};
+      const entries = asRecord(asRecord(config.agents)?.entries);
+      const primary = readModelConfig(asRecord(entries?.[botId])?.model).primary;
+      const account = parseModelRef(primary)?.account;
+      const inactive = candidates.filter(
+        (profile) => !Object.hasOwn(profiles, profile) && profile !== account,
+      );
+      if (inactive.length === 0) return [];
+      await ctx.request("models.authLogout", {
+        provider: "anthropic",
+        profileIds: inactive,
+        agentId: botId,
+      });
+      return inactive;
+    } catch {
+      this.log("a setup sign-in's saved token was not removed");
+      return [];
+    }
+  }
+
+  /** The connection is to the gateway the setup sign-in `id` was started on. */
+  private onSetupGateway(id: string): boolean {
+    const started = this.modelBefore;
+    return (
+      started?.id === id && started.gateway !== null && started.gateway === this.ctx.gatewayNow()
+    );
+  }
+
+  /** The bot's own model, as read after the sign-in, beside what it was before it. */
+  private noteModelChange(id: string): void {
+    const signIn = this.ctx.get().signIn;
+    if (
+      signIn?.id !== id ||
+      !signIn.result ||
+      this.modelBefore?.id !== id ||
+      !this.onSetupGateway(id)
+    )
+      return;
+    const before = this.modelBefore.model;
+    const after = this.ctx.get().bindings.find((b) => b.botId === signIn.forBot)?.primary ?? null;
+    if (after === before) return;
+    // Put back sends both back through the bridge, and the state keeps them in its bound: each
+    // is measured as that bound counts it, in JSON characters.
+    const fits = (model: string | null) =>
+      model === null || JSON.stringify(model).length <= MAX_PUT_BACK_MODEL_CHARS;
+    if (!fits(before) || !fits(after)) return;
+    this.setSignIn(id, { result: { ...signIn.result, modelChange: { before, after } } });
+  }
+
+  /**
+   * Put back the bot's model a setup sign-in changed: only while the bot still has the model the
+   * sign-in gave it (docs/design/gateway-settings.md); a later change is left as it is.
+   */
+  async putBackModel(
+    botId: string,
+    before: string | null,
+    after: string | null,
+    beforeSend: (sent: boolean) => void,
+  ): Promise<void> {
+    if (!this.setupTokenEnabled()) return;
+    this.requireAdmin("Changing a bot's settings");
+    const { ctx, check } = this.checked(beforeSend);
+    const signInId = ctx.get().signIn?.id;
+    await this.patch(
+      (config) => {
+        if (!config?.hash || typeof config.hash !== "string")
+          throw new Error("The gateway didn't confirm the config revision.");
+        const entries = asRecord(asRecord(asRecord(config.config)?.agents)?.entries);
+        const entry = asRecord(entries?.[botId]);
+        if (!entry || readModelConfig(entry.model).primary !== after)
+          throw new Error("The bot's model has changed since, so it was left as it is.");
+        // Keep the bot's own fallbacks when restoring its primary.
+        const onlyPrimary = Object.keys(asRecord(entry.model) ?? {}).every(
+          (key) => key === "primary",
+        );
+        return {
+          agents: {
+            entries: {
+              [botId]: { model: before === null && onlyPrimary ? null : { primary: before } },
+            },
+          },
+        };
+      },
+      [],
+      ctx,
+    );
+    await this.load();
+    check();
+    const signIn = this.ctx.get().signIn;
+    if (
+      signIn?.id === signInId &&
+      signIn?.forBot === botId &&
+      signIn.result?.modelChange?.before === before &&
+      signIn.result.modelChange.after === after
+    )
+      this.setSignIn(signIn.id, { result: { ...signIn.result, modelChange: null } });
   }
 
   /** Every bot bound to an account of `provider`: was it locked, and is it still? */
@@ -1843,6 +2253,7 @@ export class AccountsEngine {
           byKey: true,
           known: [],
           cancelUnknown: false,
+          unsure: false,
         },
         key,
         true,
@@ -1863,7 +2274,11 @@ export class AccountsEngine {
     this.holdSecret(key);
     try {
       const answer = asRecord(
-        await this.ctx.request("models.authSetApiKey", { provider, apiKey: key, agentId: forBot }),
+        await this.ctx.request("models.authSetApiKey", {
+          provider,
+          apiKey: key,
+          ...(this.ctx.bots().length > 0 ? { agentId: forBot } : {}),
+        }),
       );
       const named = typeof answer?.profileId === "string" ? answer.profileId : null;
       // Saved only when the read after it shows the account, as for every sign-in.
@@ -1921,14 +2336,18 @@ export class AccountsEngine {
 
   /**
    * One merge patch of the gateway's config (`config.patch`, admin), then the
-   * gateway applying it: `config.get` reports the new revision as applied.
+   * gateway applying it: `config.get` reports the new revision as applied. A patch derived from
+   * the snapshot is sent with that same snapshot's hash.
    */
   private async patch(
-    patch: RawRecord,
+    patch: RawRecord | ((before: RawRecord | null) => RawRecord),
     replacePaths: string[] = [],
     ctx: AccountsContext = this.ctx,
   ): Promise<void> {
-    await this.patchFrom(() => ({ patch, replacePaths }), ctx);
+    await this.patchFrom(
+      (before) => ({ patch: typeof patch === "function" ? patch(before) : patch, replacePaths }),
+      ctx,
+    );
   }
 
   /**
@@ -2243,7 +2662,18 @@ export class AccountsEngine {
       throw new Error("A bot is already being created.");
     if (previous?.status === "partial" && previous.botId)
       throw new Error(`${previous.name} exists already: finish it rather than create it again.`);
-    const ref: ModelRef = { provider: input.provider, model: input.model, account: input.account };
+    if (
+      previous?.status === "failed" &&
+      previous.uncertain &&
+      (previous.name !== name || this.planned?.name !== name)
+    )
+      throw new Error(`Check whether ${previous.name} was created before making another bot.`);
+    const retryPlan = previous?.status === "failed" && previous.uncertain ? this.planned : null;
+    let ref: ModelRef = retryPlan?.ref ?? {
+      provider: input.provider,
+      model: input.model,
+      account: input.account,
+    };
     if (input.account && accountProvider(input.account) !== input.provider)
       throw new Error("That account belongs to another provider.");
     // An explicit picture must be one the gateway can keep and Clawtrate can read back;
@@ -2252,17 +2682,15 @@ export class AccountsEngine {
       throw new Error("That picture can't be kept.");
     const avatar = input.avatar;
     // The bots there before: kept from the first Create of this name while its answer is in doubt.
-    const retrying =
-      previous?.status === "failed" && previous.uncertain && previous.name === name && this.planned
-        ? this.planned.name === name
-        : false;
+    const retrying = retryPlan !== null;
     // The state's bot list, which holds at most MAX_BOTS.
     if (!retrying) this.before.splice(0, this.before.length, ...ctx.bots().map((bot) => bot.id));
-    this.planned = {
+    this.planned = retryPlan ?? {
       name,
       botId: null,
       ref,
       effort: input.effort,
+      ...(input.verifyAccountModel ? { verifyAccountModel: true } : {}),
       intent: input.account ? { mode: "account", account: input.account } : { mode: "gateway" },
       picture: avatar !== null,
     };
@@ -2277,6 +2705,12 @@ export class AccountsEngine {
         slow: false,
         botId: null,
         error: null,
+        ...(input.verifyAccountModel && !retrying
+          ? {
+              accountCheck: "checking" as const,
+              ...(ref.account ? { accountChecked: ref.account } : {}),
+            }
+          : {}),
         missing: [],
         uncertain: false,
       },
@@ -2292,10 +2726,40 @@ export class AccountsEngine {
     const assertCreating = () => {
       if (this.creating !== mark) throw new WriteRetired();
     };
-    const failed = (error: unknown, uncertain: boolean): never => {
+    const failed = (
+      error: unknown,
+      uncertain: boolean,
+      accountCheck?: "unusable" | "unchecked",
+    ): never => {
       assertCreating();
-      return this.creationFailed(ctx, error, uncertain);
+      const unidentified =
+        accountCheck &&
+        mark.gatewayId !== null &&
+        this.ctx.gatewayNow() === null &&
+        this.ctx.target() === mark.target;
+      return this.creationFailed(unidentified ? this.ctx : ctx, error, uncertain, accountCheck);
     };
+    if (input.verifyAccountModel && !retrying) {
+      const check = await this.checkFirstBotAccount(ctx, ref);
+      assertCreating();
+      if (check.status === "unusable")
+        return failed(new Error("This account can’t run a model here."), false, "unusable");
+      if (check.status === "unchecked")
+        return failed(new Error("Clawtrate couldn’t check this account."), false, "unchecked");
+      if (check.status === "usable") {
+        ref = { ...ref, model: check.model.id };
+        const effort =
+          input.effort && check.model.levels.includes(input.effort)
+            ? input.effort
+            : check.model.defaultLevel;
+        this.planned = { ...this.planned, ref, effort, verifyAccountModel: false };
+      }
+      ctx.update((a) => {
+        if (!a.creation) return a;
+        const { accountCheck: _checked, ...creation } = a.creation;
+        return { ...a, creation };
+      });
+    }
     let botId: string | null = null;
     // After an answer that settled nothing, the bot may exist: look before asking again.
     if (retrying) botId = await this.findMade(ctx, name, mark);
@@ -2324,9 +2788,62 @@ export class AccountsEngine {
       ctx,
       name,
       botId,
-      ["identity", "preference", "fallbacks", "listed", "task"],
+      [
+        "identity",
+        "preference",
+        "fallbacks",
+        "listed",
+        "task",
+        ...(this.planned.verifyAccountModel ? ["account-model" as const] : []),
+      ],
       mark,
     );
+  }
+
+  /** Check the chosen account once, before making a bot or conversation. */
+  private async checkFirstBotAccount(ctx: AccountsContext, ref: ModelRef) {
+    if (!ref.account) return { status: "unchecked" } as const;
+    const began = ctx.readStamp();
+    const current = () => ctx.connected() && answeredBy(began, ctx.readStamp()) !== null;
+    const clock = () => (ctx.clock ? ctx.clock() : ctx.now());
+    const deadline = clock() + FIRST_BOT_ACCOUNT_CHECK_MS;
+    const agentId = ctx.bots().find((bot) => bot.isDefault)?.id ?? ctx.bots()[0]?.id;
+    const scope = agentId ? { agentId } : {};
+    let answer: unknown;
+    try {
+      answer = await ctx.request(
+        "models.probe",
+        { ...scope, provider: ref.provider, profileId: ref.account, timeoutMs: FIRST_BOT_PROBE_MS },
+        { timeoutMs: FIRST_BOT_ACCOUNT_CHECK_MS },
+      );
+    } catch (error) {
+      if (
+        current() &&
+        error instanceof GatewayProtocolRequestError &&
+        (error.code === "UNKNOWN_METHOD" ||
+          /^unknown method:?\s+models\.probe\b/i.test(error.message))
+      )
+        return { status: "missing-method" } as const;
+      return { status: "unchecked" } as const;
+    }
+    if (!current()) return { status: "unchecked" } as const;
+    const checked = readAccountProbe(answer, ref);
+    if (checked.status !== "usable") return checked;
+    const remaining = deadline - clock();
+    if (remaining < 1) return { status: "unchecked" } as const;
+    try {
+      const catalogue = await ctx.request(
+        "models.list",
+        { ...scope, provider: ref.provider },
+        { timeoutMs: Math.floor(remaining) },
+      );
+      const model = catalogModel(catalogue, ref.provider, checked.model);
+      return model && current()
+        ? ({ status: "usable", model } as const)
+        : ({ status: "unchecked" } as const);
+    } catch {
+      return { status: "unchecked" } as const;
+    }
   }
 
   /**
@@ -2415,7 +2932,17 @@ export class AccountsEngine {
     }
     if (steps.includes("fallbacks")) {
       try {
-        if (plan) await this.writeModel(botId, plan.ref, plan.effort, false, ctx, owns);
+        if (plan)
+          await this.writeModel(
+            botId,
+            plan.ref,
+            plan.effort,
+            false,
+            ctx,
+            owns,
+            true,
+            plan.clearEffort === true,
+          );
         else
           await this.patch(
             { agents: { entries: { [botId]: { model: { fallbacks: [] } } } } },
@@ -2467,7 +2994,51 @@ export class AccountsEngine {
         failed("task", "its first task was not made", error);
       }
     }
+    if (steps.includes("account-model")) {
+      try {
+        if (!plan || missing.includes("task"))
+          throw new Error("The first conversation is not ready.");
+        await this.confirmFirstBotModel(ctx, botId, plan.ref, plan.effort, owns);
+      } catch (error) {
+        if (error instanceof WriteRetired) throw cut(error, "account-model");
+        failed("account-model", "the gateway could not confirm a model for its account", error);
+      }
+    }
     return this.settleCreation(ctx, name, botId, missing, errors, mark);
+  }
+
+  /** Project the selected account into the new empty conversation for one catalogue read. */
+  private async confirmFirstBotModel(
+    ctx: AccountsContext,
+    botId: string,
+    ref: ModelRef,
+    effort: string | null,
+    owns: () => boolean,
+  ): Promise<void> {
+    const key = `agent:${botId}:main`;
+    try {
+      await ctx.request("sessions.patch", { key, model: formatModelRef(ref) });
+      const answer = await ctx.request("models.list", { sessionKey: key, provider: ref.provider });
+      const selected = modelForAccount(answer, ref);
+      if (!selected) throw new Error("Choose another account or check again.");
+      if (selected.id !== ref.model) {
+        const next = { ...ref, model: selected.id };
+        const nextEffort = selected.defaultLevel ?? null;
+        await this.writeModel(botId, next, nextEffort, false, ctx, owns, true, true);
+        if (owns() && this.planned?.botId === botId) {
+          this.planned.ref = next;
+          this.planned.effort = nextEffort;
+        }
+      } else if (effort && !selected.levels.includes(effort)) {
+        await this.writeModel(botId, ref, selected.defaultLevel, false, ctx, owns, true, true);
+        // Finish writes what the check corrected, not the effort it refused.
+        if (owns() && this.planned?.botId === botId)
+          this.planned.effort = selected.defaultLevel ?? null;
+      }
+    } finally {
+      // The conversation follows its bot's settings after this read.
+      await ctx.request("sessions.patch", { key, model: null });
+    }
   }
 
   /**
@@ -2541,6 +3112,7 @@ export class AccountsEngine {
       mark.resets === this.resets &&
       mark.gatewayId !== null &&
       this.ctx.gatewayNow() === null;
+    const account = this.planned?.ref.account;
     (unidentified ? this.ctx : ctx).update((a) => ({
       ...a,
       creation: {
@@ -2553,6 +3125,7 @@ export class AccountsEngine {
             ? this.scrub(`${name} was created, but ${errors.join(", and ")}.`)
             : null,
         missing,
+        ...(missing.includes("account-model") && account ? { accountChecked: account } : {}),
         uncertain: false,
       },
     }));
@@ -2606,28 +3179,48 @@ export class AccountsEngine {
    * (the record of its account, its model with the empty fallback list and
    * effort, the bot list showing it, the first task), never create it again.
    */
-  async finishBot(botId: string, binding?: WriteBinding): Promise<CreatedBot> {
+  async finishBot(botId: string, binding?: WriteBinding, account?: string): Promise<CreatedBot> {
     // Bound to the gateway it was asked of, or else the creation's: never finished on another.
     const creation =
       this.creationGateway === null
         ? undefined
         : { gatewayId: this.creationGateway, target: this.creationTarget };
-    return this.boundTo(binding ?? creation, (ctx, mark) => this.finish(ctx, botId, mark));
+    return this.boundTo(binding ?? creation, (ctx, mark) => this.finish(ctx, botId, mark, account));
   }
 
-  private async finish(ctx: AccountsContext, botId: string, mark: WriteMark): Promise<CreatedBot> {
+  private async finish(
+    ctx: AccountsContext,
+    botId: string,
+    mark: WriteMark,
+    account?: string,
+  ): Promise<CreatedBot> {
     this.requireAdmin("Creating a bot");
     const creation = ctx.get().creation;
     if (!creation || creation.status !== "partial" || creation.botId !== botId)
       throw new Error("That bot has nothing left to finish.");
     if (this.finishing === creation) throw new Error("That bot is already being finished.");
+    const steps = [...creation.missing];
+    if (creation.accountChecked && !steps.includes("task")) {
+      const shared = ctx.get().accounts.find((row) => row.id === account && row.keptBy === null);
+      const candidate = ctx.get().firstBotModels?.find((row) => row.provider === shared?.provider);
+      if (!account || account === creation.accountChecked || !candidate || !this.planned)
+        throw new Error("Choose another account to finish this bot.");
+      this.planned = {
+        ...this.planned,
+        ref: { ...candidate, account },
+        effort: null,
+        clearEffort: true,
+        intent: { mode: "account", account },
+      };
+      steps.push("preference", "fallbacks");
+    }
     this.finishing = creation;
     this.creating = mark;
     try {
       ctx.update((a) =>
         a.creation ? { ...a, creation: { ...a.creation, status: "creating", error: null } } : a,
       );
-      return await this.complete(ctx, creation.name, botId, creation.missing, mark);
+      return await this.complete(ctx, creation.name, botId, steps, mark);
     } finally {
       if (this.finishing === creation) this.finishing = null;
     }
@@ -2658,7 +3251,12 @@ export class AccountsEngine {
     this.ctx.update((a) => (a.creation ? { ...a, creation: null } : a));
   }
 
-  private creationFailed(ctx: AccountsContext, error: unknown, uncertain: boolean): never {
+  private creationFailed(
+    ctx: AccountsContext,
+    error: unknown,
+    uncertain: boolean,
+    accountCheck?: "unusable" | "unchecked",
+  ): never {
     if (this.slowTimer) clearTimeout(this.slowTimer);
     this.slowTimer = null;
     const name = ctx.get().creation?.name ?? "the bot";
@@ -2670,6 +3268,7 @@ export class AccountsEngine {
             status: "failed",
             slow: false,
             uncertain,
+            ...(accountCheck ? { accountCheck } : {}),
             error: uncertain
               ? `The gateway's answer did not say whether ${name} was made (${errorText(error)}). Create again looks for it first.`
               : errorText(error),
@@ -2683,7 +3282,7 @@ export class AccountsEngine {
   dismissCreation(): void {
     this.ctx.update((a) =>
       a.creation &&
-      (a.creation.status === "failed" ||
+      ((a.creation.status === "failed" && !a.creation.uncertain) ||
         a.creation.status === "created" ||
         // The person chose to open the bot as it is; its Account page still says what is missing.
         a.creation.status === "partial")
@@ -2705,9 +3304,12 @@ export class AccountsEngine {
     ctx: AccountsContext = this.ctx,
     owns: () => boolean = () => true,
     allow = true,
+    /** With no effort, remove one the bot has (a merge patch's null) instead of leaving it. */
+    clearEffort = false,
   ): Promise<void> {
     const entry: RawRecord = { model: { primary: formatModelRef(ref), fallbacks: [] } };
     if (effort) entry.thinkingDefault = effort;
+    else if (clearEffort) entry.thinkingDefault = null;
     const model = { agents: { entries: { [botId]: entry } } };
     const paths = [`agents.entries.${botId}.model.fallbacks`];
     const version = ctx.serverVersion?.() ?? null;
@@ -3243,12 +3845,34 @@ export class AccountsEngine {
   /** After a hello: a sign-in from the last connection has ended with it; read again. */
   onHello(): void {
     const signIn = this.ctx.get().signIn;
-    if (signIn && isActive(signIn)) {
+    if (signIn?.flow === "token" && !this.setupTokenEnabled()) {
+      this.modelBefore = null;
+      this.setupStarting = null;
+      this.signInCancel = null;
+      this.forgetSecrets();
+      this.ctx.update((accounts) => ({ ...accounts, signIn: null }));
+    } else if (signIn && isActive(signIn)) {
       this.setSignIn(signIn.id, { stage: "ended", step: null, cancelling: false, saving: false });
     }
+    // So is one that ended unsure (it stays failed) whose read the closed connection dropped.
     const ended = this.ctx.get().signIn;
-    if (ended?.stage === "ended" && ended.result === null) {
-      void this.afterSignIn(ended.id, ended.known);
+    if (
+      (ended?.stage === "ended" || (ended?.stage === "failed" && ended.unsure)) &&
+      (ended.result === null || ended.result.readFailed)
+    ) {
+      // The gateway's setup session isn't bound to a connection (#932): it is ended here, then
+      // what it may have saved is removed; never on another gateway answering at the address.
+      const cancelled =
+        ended.result === null &&
+        this.setupTokenEnabled() &&
+        ended.flow === "token" &&
+        this.onSetupGateway(ended.id)
+          ? this.ctx
+              .request("wizard.cancel", { sessionId: ended.id })
+              .then(() => undefined)
+              .catch(() => undefined)
+          : Promise.resolve();
+      void cancelled.then(() => this.afterSignIn(ended.id, ended.known));
     } else if (this.ctx.get().status !== "idle") {
       // Only once a screen has asked: the accounts are read for the screens that show them.
       void this.load();
@@ -3268,6 +3892,9 @@ export class AccountsEngine {
 
   /** Another gateway: nothing read from this one is kept. */
   reset(): void {
+    this.modelBefore = null;
+    this.setupStarting = null;
+    this.signInCancel = null;
     // A write under way belongs to the gateway it was asked of: retired, it sends nothing more.
     this.resets += 1;
     // An Unlock's line is about the gateway it was pressed for.
@@ -3506,7 +4133,7 @@ export function identityFile(name: string, picture: boolean): string {
       ? "Your name and picture were chosen in Clawtrate when you were made. Keep both. Don't make or save another picture unless the person asks for one."
       : "Your name was chosen in Clawtrate when you were made. Keep it unless the person asks for another.",
     "",
-    "When the person gives you a new name, write it on the `- Name:` line above and tell them it shows once they confirm it in Clawtrate.",
+    "When the person gives you a new name, write it on the `- Name:` line above. Clawtrate shows it as your name after your turn, when it can.",
     "",
   ].join("\n");
 }
