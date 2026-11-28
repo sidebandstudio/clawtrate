@@ -3,7 +3,15 @@
 // log, which CI makes public. The check only prints them when a read fails there, so how they are
 // kept, written and gathered is proven here.
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import {
   Agent,
   createServer,
@@ -20,6 +28,7 @@ import {
   closeWithin,
   describeFrontRequests,
   endUpstreams,
+  gatewayLog,
   passToGateway,
   pictureFailure,
   pictureReasons,
@@ -51,12 +60,13 @@ const asked = (query: Record<string, string>, more: Partial<FrontRequest>): Fron
 });
 
 /**
- * The front's clock (`Date.now`) from `start`, which only the test moves (`set`). Not fake timers:
- * `expect.poll` would move those.
+ * A clock from `start`, which only the test moves (`set`): the wall clock (`Date.now`), which the
+ * front reads, or `performance.now`, which deadlines read. Not fake timers: `expect.poll` would
+ * move those.
  */
-const clockAt = (start: number) => {
+const clockAt = (start: number, clock: { now: () => number } = Date) => {
   let now = start;
-  vi.spyOn(Date, "now").mockImplementation(() => now);
+  vi.spyOn(clock, "now").mockImplementation(() => now);
   return { set: (to: number) => void (now = to) };
 };
 
@@ -340,6 +350,8 @@ describe("F-557: the protected front keeps the gateway's side of what it passed 
   // The app keeps its connections open between requests, as the iPhone does, and asks for the
   // same of the gateway: the front passes that on.
   let phone = new Agent({ keepAlive: true });
+  /** Folders of the tests' own, removed after each. */
+  const folders: string[] = [];
   afterEach(async () => {
     vi.restoreAllMocks();
     phone.destroy();
@@ -348,6 +360,7 @@ describe("F-557: the protected front keeps the gateway's side of what it passed 
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+    for (const dir of folders.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
   const listen = async (server: Server) => {
     servers.push(server);
@@ -499,13 +512,27 @@ describe("F-557: the protected front keeps the gateway's side of what it passed 
     await new Promise<void>((resolve) => gateway.server.close(() => resolve()));
   });
 
-  it("F-557: described as it was when the step failed, an answer the gateway gave afterwards is told as later, and its log is cut there", async () => {
+  /** A folder of the test's own for a gateway log, removed after it. */
+  const logFolder = () => {
+    const dir = mkdtempSync(join(tmpdir(), "clawtrate-gateway-log-"));
+    folders.push(dir);
+    return dir;
+  };
+
+  it("F-557: described as it was when the step failed, an answer the gateway gave afterwards is told as later, and its log is the one there was then", async () => {
     const start = Date.UTC(2026, 10, 28, 12, 0, 0);
     const clock = clockAt(start);
+    const log = join(logFolder(), "gateway.log");
+    writeFileSync(
+      log,
+      "2026-11-28T12:00:30.000Z [sqlite/transaction] slow SQLite transaction step\n",
+    );
     const gateway = await holdingGateway();
     const server = createServer();
     servers.push(server);
-    const front = await serveFront(server, "127.0.0.1", gateway.port);
+    const front = await serveFront(server, "127.0.0.1", gateway.port, undefined, () =>
+      gatewayLog(log),
+    );
     const app = request({ host: "127.0.0.1", port: front.port, path: "/ticket", agent: phone });
     app.on("error", () => {});
     app.end();
@@ -513,21 +540,49 @@ describe("F-557: the protected front keeps the gateway's side of what it passed 
     // The step fails 60 s on, with the gateway's answer still to come.
     clock.set(start + 60_000);
     const failed = front.snapshot();
+    // Right after, in the same millisecond, the gateway writes a line; and later another.
+    appendFileSync(
+      log,
+      "2026-11-28T12:01:00.000Z [ws] in the same millisecond, after the snapshot\n",
+    );
+    appendFileSync(log, "2026-11-28T12:01:03.000Z [ws] after the step failed\n");
     // 5 s later, during the reads that explain the failure, the gateway answers.
     clock.set(start + 65_000);
     gateway.held[0]!.writeHead(200, { "content-type": "application/json" }).end("{}");
     await expect.poll(() => front.requests[0]!.ended).toBe("sent");
-    const log = [
-      "2026-11-28T12:00:30.000Z [sqlite/transaction] slow SQLite transaction step",
-      "2026-11-28T12:01:03.000Z [ws] after the step failed",
-    ].join("\n");
-    expect(front.describe(log, failed).split("\n")).toEqual([
+    expect(front.describe(failed).split("\n")).toEqual([
       "+0.0 s GET elsewhere -> no answer yet; the gateway hadn't answered after 60000 ms; it answered 200 after 65000 ms, after the step failed",
       "  The gateway's log then:",
       "    +30.0 s 12:00:30.000Z [sqlite/transaction]",
     ]);
     // Described as it is now, the same request was answered.
-    expect(front.describe(log).split("\n")).toEqual(["+0.0 s GET elsewhere -> 200 in 65000 ms"]);
+    expect(front.describe().split("\n")).toEqual(["+0.0 s GET elsewhere -> 200 in 65000 ms"]);
+    await front.close();
+  });
+
+  it("F-557: a gateway log that can't be read leaves the front's requests as they were, and says it couldn't be read", async () => {
+    // A folder where the log should be: it is there, and can't be read as a file.
+    const log = join(logFolder(), "gateway.log");
+    mkdirSync(log);
+    expect(gatewayLog(log)).toBeNull();
+    expect(gatewayLog(join(logFolder(), "none.log"))).toBe("");
+    const start = Date.UTC(2026, 10, 28, 12, 0, 0);
+    const clock = clockAt(start);
+    const gateway = await holdingGateway();
+    const server = createServer();
+    servers.push(server);
+    const front = await serveFront(server, "127.0.0.1", gateway.port, undefined, () =>
+      gatewayLog(log),
+    );
+    const app = request({ host: "127.0.0.1", port: front.port, path: "/ticket", agent: phone });
+    app.on("error", () => {});
+    app.end();
+    await expect.poll(() => gateway.held.length).toBe(1);
+    clock.set(start + 60_000);
+    expect(front.describe(front.snapshot()).split("\n")).toEqual([
+      "+0.0 s GET elsewhere -> no answer yet; the gateway hadn't answered after 60000 ms",
+      "  The gateway's log then: (it couldn't be read)",
+    ]);
     await front.close();
   });
 
@@ -711,9 +766,10 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
 
   it("F-557: a first try that fails past the guard's deadline, before its timer has run, starts no second try", async () => {
     const out = printed();
-    // A clock only the test moves, and a guard whose timer won't run during the test.
-    const start = Date.UTC(2026, 10, 28, 12, 0, 0);
-    const clock = clockAt(start);
+    // The clock deadlines read, which only the test moves, and a guard whose timer won't run
+    // during the test.
+    const start = 1_000;
+    const clock = clockAt(start, performance);
     const { runs, maestro, tell } = standIn({ first: "driver didn't start, when told" });
     const error = new Error(MAESTRO);
     const guard = pictureFailure(
@@ -730,6 +786,34 @@ describe("F-557: what explains a failure never takes Maestro's place", () => {
     expect(runs).toHaveLength(1);
     expect(await guard).toBe(error);
     expect(out.text()).toContain("F-557: the screen couldn't be read (it timed out).");
+  });
+
+  it("F-557: a wall clock moved forward doesn't make the guard's deadline pass: the second try still starts", async () => {
+    const out = printed();
+    // The clock deadlines read stands still, with a guard whose timer won't run during the test;
+    // the wall clock jumps an hour ahead.
+    clockAt(1_000, performance);
+    const wall = clockAt(Date.UTC(2026, 10, 28, 12, 0, 0));
+    const { runs, maestro, tell } = standIn({ first: "driver didn't start, when told" });
+    const error = new Error(MAESTRO);
+    const guard = pictureFailure(
+      error,
+      reads({ screen: (signal, deadline) => screenText(signal, deadline, maestro) }),
+      60_000,
+    );
+    await vi.waitFor(() => expect(runs).toHaveLength(1));
+    wall.set(Date.UTC(2026, 10, 28, 13, 0, 0));
+    tell();
+    // A second try starts before anything else runs.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(runs.map(({ args }) => args.at(-1))).toEqual([
+      "--no-reinstall-driver",
+      "--reinstall-driver",
+    ]);
+    // It fails too, within the read's time: the read threw, and didn't time out.
+    runs[1]!.end(new Error("hierarchy failed"));
+    expect(await guard).toBe(error);
+    expect(out.text()).toContain("F-557: the screen couldn't be read (it threw).");
   });
 
   it("F-557: the guard waits for a stopped screen read until its run has ended, though that takes longer than the read's time", async () => {

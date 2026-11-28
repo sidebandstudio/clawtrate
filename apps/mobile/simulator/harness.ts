@@ -365,7 +365,8 @@ function killedOnAbort<T>(done: Promise<T>, child: MaestroChild, signal: AbortSi
  * not start is no result of the app's: it is asked once more, with the runner
  * installed afresh. With `signal`, the read ends when it is aborted: the try
  * running then is killed (`killedOnAbort`) and waited for, and no try starts after it.
- * Nor does one start once `deadline` (a time as `Date.now()` gives it) has passed, though
+ * Nor does one start once `deadline` (a time as `performance.now()` gives it, which a change
+ * of the wall clock doesn't move, as it doesn't move a timer) has passed, though
  * the timer that aborts `signal` may not have run yet.
  */
 async function hierarchy(
@@ -390,7 +391,7 @@ async function hierarchy(
       return stdout;
     } catch (error) {
       // Stopped, or out of time: no second try, whatever the first one said.
-      if (signal?.aborted || (deadline !== undefined && Date.now() >= deadline)) throw error;
+      if (signal?.aborted || (deadline !== undefined && performance.now() >= deadline)) throw error;
       const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
       if (attempt === 1 && DRIVER_DID_NOT_START.test(`${stdout}${stderr}`)) continue;
       throw error;
@@ -435,7 +436,7 @@ export async function layout(): Promise<
  */
 async function fieldTexts(): Promise<Map<string, string>> {
   const limit = 2 * 60_000;
-  const stdout = await hierarchy(AbortSignal.timeout(limit), Date.now() + limit);
+  const stdout = await hierarchy(AbortSignal.timeout(limit), performance.now() + limit);
   const tree = JSON.parse(stdout.slice(stdout.indexOf("{"))) as Node;
   const found = new Map<string, string>();
   const walk = (node: Node) => {
@@ -1109,10 +1110,18 @@ export function workspaceFor(name: string): string {
   return join(openInstance(env.instance).stateDir, "workspaces", name);
 }
 
-/** The checks' gateway's log, as the dev tool keeps it in the instance's run folder; "" if none. */
-export function gatewayLog(): string {
-  const path = join(openInstance(env.instance).runDir, "gateway.log");
-  return existsSync(path) ? readFileSync(path, "utf8") : "";
+/**
+ * The checks' gateway's log, as the dev tool keeps it in the instance's run folder (or at `path`):
+ * "" when there is none, and null when it can't be read. It never throws: a failure's report
+ * goes on without it.
+ */
+export function gatewayLog(path?: string): string | null {
+  try {
+    const file = path ?? join(openInstance(env.instance).runDir, "gateway.log");
+    return existsSync(file) ? readFileSync(file, "utf8") : "";
+  } catch {
+    return null;
+  }
 }
 
 /** Keep this task's scripted reply open until the check has observed the live run. */
@@ -1536,7 +1545,8 @@ export function gatewayLines(log: string, from: number, to: number, opened: numb
 export type FrontMoment = {
   opened: number;
   now: number;
-  gatewayLog: string;
+  /** The gateway's log, or null when it couldn't be read (`gatewayLog`). */
+  gatewayLog: string | null;
   afterwards?: readonly FrontRequest[];
 };
 
@@ -1586,7 +1596,9 @@ export function describeFrontRequests(
       const to = from + (gateway.ms ?? moment.now - from);
       return [
         `${line}; ${side}${after}`,
-        ...gatewayLines(moment.gatewayLog, from, to, moment.opened),
+        ...(moment.gatewayLog === null
+          ? ["  The gateway's log then: (it couldn't be read)"]
+          : gatewayLines(moment.gatewayLog, from, to, moment.opened)),
       ].join("\n");
     })
     .join("\n");
@@ -1611,8 +1623,8 @@ export function pictureReasons(log: string): string[] {
 
 /**
  * A read for a failure's message, given `ms`: what it gave, or that it threw or ran past `ms`.
- * The read is also given its `deadline`, `ms` from now: the timer that aborts its signal can
- * run late, so the read can check the time itself. A read that fails past its deadline ran past
+ * The read is also given its `deadline`, `ms` from now by `performance.now()`, the clock timers
+ * keep: the timer that aborts its signal can run late, so the read can check the time itself. A read that fails past its deadline ran past
  * `ms`. Once `ms` has passed, the read's `signal` is aborted. A `stoppable` read (the screen's, whose
  * run is killed and waited for, `killedOnAbort`) is then waited for until it has ended, so it
  * isn't running when this returns; one that didn't end says why (`NotStopped`), and is never
@@ -1624,7 +1636,7 @@ async function within<T>(
   stoppable = false,
 ): Promise<{ ok: true; value: T } | { ok: false; why: "threw" | "timed out" | NotStopped["why"] }> {
   const stop = new AbortController();
-  const deadline = Date.now() + ms;
+  const deadline = performance.now() + ms;
   const reading = Promise.resolve().then(() => read(stop.signal, deadline));
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((resolve) => {
@@ -1649,7 +1661,7 @@ async function within<T>(
     return { ok: false, why: "timed out" };
   } catch {
     // Failed once its time had passed, before the timer ran: out of time, as one that ran past it.
-    return { ok: false, why: Date.now() >= deadline ? "timed out" : "threw" };
+    return { ok: false, why: performance.now() >= deadline ? "timed out" : "threw" };
   } finally {
     clearTimeout(timer);
   }
@@ -1740,6 +1752,7 @@ function ownAddress(): string {
 export async function protectedFront(
   gatewayPort: number,
   answer: FrontAnswer = () => null,
+  readGatewayLog: () => string | null = gatewayLog,
 ): Promise<Omit<Front, "port"> & { url: string }> {
   const address = ownAddress();
   const dir = mkdtempSync(join(tmpdir(), "clawtrate-front-"));
@@ -1790,6 +1803,7 @@ export async function protectedFront(
     address,
     gatewayPort,
     answer,
+    readGatewayLog,
   );
   return {
     ...front,
@@ -1810,31 +1824,35 @@ export type Front = {
   requests: FrontRequest[];
   /** The device token the gateway last issued over this address, or null. */
   issued: () => string | null;
-  /** The requests as they are now, copied: what comes after is kept apart from them. */
+  /**
+   * The requests as they are now, copied, and the gateway's log as it is now, read at once: what
+   * comes after is kept apart from them.
+   */
   snapshot: () => FrontSnapshot;
   /**
-   * The requests, described (`describeFrontRequests`) with lines from `gatewayLog`: as they are
-   * now, or as they were at `asOf`, with what the gateway did since told apart.
+   * The requests, described (`describeFrontRequests`) with lines from the gateway's log: as they
+   * were at `asOf`, with what the gateway did since told apart, or as they are now.
    */
-  describe: (gatewayLog: string, asOf?: FrontSnapshot) => string;
+  describe: (asOf?: FrontSnapshot) => string;
   /** Closes the front, and ends each request to the gateway still running. */
   close: () => Promise<void>;
 };
 
-/** The front's requests as they were `at` (as `Date.now()` gave it). */
-export type FrontSnapshot = { at: number; requests: FrontRequest[] };
+/** The front's requests, and the gateway's log (or null), as they were `at` (`Date.now()`). */
+export type FrontSnapshot = { at: number; requests: FrontRequest[]; gatewayLog: string | null };
 
 /**
  * The protected front's serving, on `server` at `address` (`protectedFront` gives it TLS): it
  * takes connections from `address` alone, relays a WebSocket to the gateway on `gatewayPort`, and
  * records each other request and passes it to the gateway (`passToGateway`), unless `answer`
- * gives one of its own.
+ * gives one of its own. `readGatewayLog` reads the gateway's log for a snapshot.
  */
 export async function serveFront(
   server: HttpServer,
   address: string,
   gatewayPort: number,
   answer: FrontAnswer = () => null,
+  readGatewayLog: () => string | null = () => "",
 ): Promise<Front> {
   const requests: FrontRequest[] = [];
   const sockets = new Set<Socket>();
@@ -1904,20 +1922,23 @@ export async function serveFront(
     server.listen(0, address, () => resolve());
   });
   const port = (server.address() as { port: number }).port;
+  const snapshot = (): FrontSnapshot => ({
+    at: Date.now(),
+    requests: structuredClone(requests),
+    gatewayLog: readGatewayLog(),
+  });
   return {
     port,
     requests,
     issued: () => issued.at(-1) ?? null,
-    snapshot: () => ({ at: Date.now(), requests: structuredClone(requests) }),
-    describe: (gatewayLog, asOf) =>
-      asOf
-        ? describeFrontRequests(asOf.requests, {
-            opened,
-            now: asOf.at,
-            gatewayLog,
-            afterwards: requests,
-          })
-        : describeFrontRequests(requests, { opened, now: Date.now(), gatewayLog }),
+    snapshot,
+    describe: (asOf = snapshot()) =>
+      describeFrontRequests(asOf.requests, {
+        opened,
+        now: asOf.at,
+        gatewayLog: asOf.gatewayLog,
+        afterwards: requests,
+      }),
     close: async () => {
       for (const each of relays) each.terminate();
       for (const socket of sockets) socket.destroy();
