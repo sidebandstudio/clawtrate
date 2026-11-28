@@ -20,10 +20,9 @@ import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
 import type { ChatFileRead } from "./chat-files.ts";
 import { MAX_BOT_NAME_CHARS } from "./bot-names.ts";
 import {
-  MAX_FALLBACKS,
   modelIdProblem,
   parseModelRef,
-  type DefaultsValues,
+  type ChosenDefaults,
   type DefaultsBackupEdit,
   type ModelList,
   type ModelRefresh,
@@ -420,7 +419,7 @@ export type BridgeCommand =
   /** Settings › Models: the defaults every bot uses (gateway-settings.md section 4.1). */
   | {
       type: "setModelDefaults";
-      values: DefaultsValues;
+      values: ChosenDefaults;
       restart: boolean;
       stamp: GatewayStamp;
       edit?: DefaultsBackupEdit;
@@ -972,23 +971,16 @@ function modelRef(value: unknown): string {
 }
 
 /** The settings of one Models change: only those named, each a value or `null` to take it out. */
-function defaultsValuesOf(value: unknown): DefaultsValues {
+/** The default model and thinking. Backups change one at a time (`edit`), never as a list. */
+function defaultsValuesOf(value: unknown): ChosenDefaults {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new Error("invalid defaults");
   const record = value as Record<string, unknown>;
-  const out: DefaultsValues = {};
+  const out: ChosenDefaults = {};
   for (const key of Object.keys(record)) {
-    if (key !== "primary" && key !== "fallbacks" && key !== "thinking")
-      throw new Error("invalid defaults");
+    if (key !== "primary" && key !== "thinking") throw new Error("invalid defaults");
   }
   if ("primary" in record) out.primary = record.primary === null ? null : modelRef(record.primary);
-  if ("fallbacks" in record) {
-    const list = record.fallbacks;
-    if (list === null) out.fallbacks = null;
-    else if (Array.isArray(list) && list.length <= MAX_FALLBACKS)
-      out.fallbacks = list.map(modelRef);
-    else throw new Error("invalid defaults");
-  }
   if ("thinking" in record)
     out.thinking = record.thinking === null ? null : id(record.thinking, "thinking level");
   return out;

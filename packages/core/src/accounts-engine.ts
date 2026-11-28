@@ -70,6 +70,7 @@ import {
   MAX_FALLBACKS,
   type DefaultsChange,
   type DefaultsBackupEdit,
+  type ChosenDefaults,
   type ModelDefaults,
   type DefaultsValues,
   MAX_SIGNIN_METHODS,
@@ -270,6 +271,25 @@ export const MAX_CREATE_AVATAR_CHARS = MAX_PICTURE_CHARS;
 /** The most steps one sign-in is followed through before Clawtrate stops it. */
 export const MAX_SIGNIN_STEPS = 64;
 const MAX_SIGNIN_CANCEL_ID_CHARS = 512;
+
+/**
+ * Whether the backup list is written in the config itself: no `$include` on the way to it, and a
+ * list, or nothing, where it stands. Otherwise an edit would replace what the config points to.
+ */
+function backupsWrittenHere(written: unknown): boolean {
+  let node: unknown = written;
+  for (const key of ["agents", "defaults", "model"]) {
+    const record = asRecord(node);
+    if (!record) return node === undefined || node === null;
+    if (Object.hasOwn(record, "$include")) return false;
+    node = record[key];
+  }
+  if (node === undefined || node === null || typeof node === "string") return true;
+  const model = asRecord(node);
+  if (!model || Object.hasOwn(model, "$include")) return false;
+  const list = model.fallbacks;
+  return list === undefined || list === null || Array.isArray(list);
+}
 
 /** Said when confirming a held Models change sent nothing: it can be tried again as it is. */
 export const DEFAULTS_NOT_SENT = "Nothing reached OpenClaw, so nothing changed. Try again.";
@@ -3906,13 +3926,15 @@ export class AccountsEngine {
 
   /** Change one default or apply a backup edit to the list from the hash-bearing read. */
   async setDefaults(
-    values: DefaultsValues,
+    values: ChosenDefaults,
     restart: boolean,
     beforeSend?: (sent: boolean) => void,
     edit?: DefaultsBackupEdit,
     changeId?: string,
   ): Promise<void> {
     this.requireAdmin("Changing the default model");
+    // Backups change one at a time: a whole list could drop one another device added.
+    if ("fallbacks" in values) throw new Error("Backup models change one at a time.");
     const held = changeId === undefined ? null : this.currentDefaultsChange(changeId, "held");
     if (changeId !== undefined && !held)
       throw new Error("This change is no longer waiting to save.");
@@ -3955,7 +3977,6 @@ export class AccountsEngine {
     values: DefaultsValues,
     edit?: DefaultsBackupEdit,
     defaultPrimary = this.ctx.get().defaults?.primary ?? null,
-    currentFallbacks = this.ctx.get().defaults?.fallbacks ?? [],
   ): void {
     const state = this.ctx.get();
     const listed = (ref: string, forBackup = false) => {
@@ -3991,39 +4012,12 @@ export class AccountsEngine {
       return state.accounts.some((a) => a.id === account && a.keptBy);
     };
     if (!edit && Object.keys(values).length === 0) throw new Error("Nothing to change.");
-    // A backup already in the list may stay as it is: only what this edit adds is checked, each
-    // entry counted, so a second copy of one already there is an addition.
-    const left = [...currentFallbacks];
-    const added = (values.fallbacks ?? []).filter((ref) => {
-      const at = left.indexOf(ref);
-      if (at < 0) return true;
-      left.splice(at, 1);
-      return false;
-    });
-    const key = (ref: string) => {
-      const parsed = resolveDefaultsModel(ref, state.models);
-      return parsed ? `${parsed.provider}/${parsed.model}` : ref;
-    };
-    if ([values.primary ?? null, ...added].some((ref) => ref && keptByOne(ref)))
+    if (values.primary && keptByOne(values.primary))
       throw new Error("That account is one bot's own, so the other bots can't use it.");
     if (values.primary !== undefined && (values.primary === null || !listed(values.primary)))
       throw new Error("Choose a model available to every bot.");
     if (edit?.operation === "add" && !listed(edit.model, true))
       throw new Error("Choose a backup model available to every bot.");
-    if (values.fallbacks !== undefined && values.fallbacks !== null) {
-      if (values.fallbacks.length > MAX_FALLBACKS)
-        throw new Error(`At most ${MAX_FALLBACKS} backup models.`);
-      // The same model twice, by provider and model, as one add compares it.
-      if (
-        added.some((ref) => values.fallbacks!.filter((other) => key(other) === key(ref)).length > 1)
-      )
-        throw new Error("A backup model is listed twice.");
-      if (!added.every((ref) => listed(ref, true)))
-        throw new Error("Choose backup models available to every bot.");
-      const primary = values.primary ?? defaultPrimary;
-      if (primary && added.some((ref) => key(ref) === key(primary)))
-        throw new Error("Choose a backup different from the default model.");
-    }
     if (values.thinking !== undefined && values.thinking !== null) {
       const primary = resolveDefaultsModel(values.primary ?? defaultPrimary, state.models);
       const model = state.models.find(
@@ -4046,7 +4040,6 @@ export class AccountsEngine {
     const gatewayId = ctx.gatewayNow();
     const resets = this.resets;
     const target = ctx.target();
-    const shownFallbacks = ctx.get().defaults?.fallbacks ?? null;
     const retired = () => {
       const here = ctx.gatewayNow();
       return (
@@ -4072,28 +4065,21 @@ export class AccountsEngine {
     const found = readModelDefaults(read.config);
     const authored = Object.hasOwn(read, "parsed") ? readModelDefaults(read.parsed) : found;
     const undoing = previous?.status === "saved" || previous?.putBack === true;
-    if (!undoing)
-      this.checkDefaults(edit ? {} : requested, edit, found.primary, found.fallbacks ?? []);
+    if (!undoing) this.checkDefaults(edit ? {} : requested, edit, found.primary);
     const editingBackups = edit !== undefined || "fallbacks" in requested;
     const list = found.fallbacks ?? [];
     if (editingBackups && (found.backupsUnread || list.length > MAX_FALLBACKS)) {
       this.showDefaults(found, readSeq);
       throw new Error("Lists with more than 16 backup models can't be edited here.");
     }
-    // Whole-list callers can replace only the list the host had read when they asked.
-    if (
-      !previous &&
-      !edit &&
-      editingBackups &&
-      !sameDefaults({ fallbacks: shownFallbacks }, { fallbacks: found.fallbacks })
-    ) {
-      this.showDefaults(found, readSeq);
-      throw new Error("Changed on another device. Choose the change again to save.");
-    }
     // Every backup this change keeps is sent back as the config writes it: a substitution another
     // device wrote in one entry stays theirs. Entries match the resolved list one for one.
     const written = authored.fallbacks ?? [];
-    if (editingBackups && written.length !== list.length)
+    if (
+      editingBackups &&
+      (written.length !== list.length ||
+        (Object.hasOwn(read, "parsed") && !backupsWrittenHere(read.parsed)))
+    )
       throw new Error(
         "OpenClaw supplies the backup list indirectly. The backup list can't be edited here.",
       );
@@ -4126,6 +4112,11 @@ export class AccountsEngine {
         key(found.primary) === key(edit.model)
       )
         throw new Error("Choose a backup different from the default model.");
+      // Rows are named by what they resolve to: two alike can't be told apart, so neither goes.
+      if (edit.operation === "remove" && list.filter((ref) => ref === edit.model).length > 1)
+        throw new Error(
+          "This model is in the list more than once, so Clawtrate can't tell which to remove.",
+        );
       const index = list.indexOf(edit.model);
       const fallbacks =
         edit.operation === "remove" && index >= 0
@@ -4176,8 +4167,7 @@ export class AccountsEngine {
     const restart = !unchanged && (found.reloadOff || (await this.restartBound(ctx, fields)));
     assertReady();
     // The accounts may have changed during the lookup.
-    if (!undoing)
-      this.checkDefaults(edit ? {} : requested, edit, found.primary, found.fallbacks ?? []);
+    if (!undoing) this.checkDefaults(edit ? {} : requested, edit, found.primary);
     const change: DefaultsChange = {
       id: ctx.randomId(),
       status: "saving",

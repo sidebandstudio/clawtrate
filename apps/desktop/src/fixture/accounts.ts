@@ -2053,7 +2053,7 @@ export function accountCommand(
       if (command.changeId && (held?.id !== command.changeId || held.status !== "held"))
         return Promise.reject(new Error("This change is no longer waiting to save."));
       const list = current.defaults?.fallbacks ?? [];
-      const values = command.edit
+      const values: DefaultsValues = command.edit
         ? {
             fallbacks:
               command.edit.operation === "add"

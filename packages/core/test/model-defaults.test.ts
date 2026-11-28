@@ -142,18 +142,26 @@ describe("F-569: Settings › Models: the defaults every bot uses", () => {
     ]);
   });
 
-  it("rejects replacement of a whole backup list that changed after the host saw it", async () => {
+  it("a whole backup list is refused, so a page holding an older list can't drop a backup", async () => {
     const { client, fake, stamp, accounts } = await models();
     (fake.config.agents as { defaults: Record<string, unknown> }).defaults.model = {
       primary: "acme/dev-1",
       fallbacks: ["globex/dev-1"],
     };
     fake.revision += 1;
-    await expect(client.setModelDefaults({ fallbacks: [] }, false, stamp)).rejects.toThrow(
-      "Changed on another device. Choose the change again to save.",
-    );
+    await client.refreshAccounts();
+    // Another device adds one; a page still holding the list without it sends a whole list.
+    (
+      fake.config.agents as { defaults: { model: { fallbacks: string[] } } }
+    ).defaults.model.fallbacks = ["globex/dev-1", "acme/dev-2"];
+    fake.revision += 1;
+    await client.refreshAccounts();
+    await expect(
+      client.setModelDefaults({ fallbacks: ["globex/dev-1"] } as never, false, stamp),
+    ).rejects.toThrow("Backup models change one at a time.");
     expect(fake.gateway.calls("config.patch")).toHaveLength(0);
-    expect(accounts().defaults?.fallbacks).toEqual(["globex/dev-1"]);
+    expect(fallbacksOf(fake)).toEqual(["globex/dev-1", "acme/dev-2"]);
+    expect(accounts().defaults?.fallbacks).toEqual(["globex/dev-1", "acme/dev-2"]);
   });
 
   it("turns a string default into an object without dropping its primary", async () => {
@@ -187,7 +195,7 @@ describe("F-569: Settings › Models: the defaults every bot uses", () => {
 
   it("shows a long list whole and sends no patch to shorten it or put back an earlier list", async () => {
     const { client, fake, stamp, accounts } = await models();
-    await client.setModelDefaults({ fallbacks: ["acme/dev-2"] }, false, stamp);
+    await client.setModelDefaults({}, false, stamp, { operation: "add", model: "acme/dev-2" });
     const fallbacks = ["acme/dev-2", ...Array.from({ length: 16 }, (_, i) => `acme/other-${i}`)];
     (fake.config.agents as { defaults: Record<string, unknown> }).defaults.model = {
       primary: "acme/dev-1",
@@ -582,6 +590,58 @@ describe("F-569: Settings › Models: the defaults every bot uses", () => {
     expect(fake.gateway.calls("config.patch")).toHaveLength(0);
   });
 
+  it("a backup can't be added where OpenClaw supplies the list indirectly, even an empty one", async () => {
+    for (const written of [
+      {
+        agents: {
+          defaults: { model: { primary: "acme/dev-1", fallbacks: { $include: "b.json5" } } },
+        },
+      },
+      { agents: { defaults: { $include: "defaults.json5" } } },
+      { $include: "openclaw.json5" },
+    ]) {
+      const fake = withLookup(new AccountsGateway());
+      const get = fake.gateway.handlers["config.get"]!;
+      fake.gateway.handlers["config.get"] = (params) => ({
+        ...(get(params) as object),
+        parsed: written,
+      });
+      const { client, accounts } = await accountsClient({ gateway: fake });
+      const stamp = gatewayStamp(client.state.connection);
+      expect(accounts().defaults?.fallbacks ?? []).toEqual([]);
+      await expect(
+        client.setModelDefaults({}, false, stamp, { operation: "add", model: "acme/dev-2" }),
+      ).rejects.toThrow(
+        "OpenClaw supplies the backup list indirectly. The backup list can't be edited here.",
+      );
+      expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+    }
+  });
+
+  it("a backup listed twice under one name can't be removed: Clawtrate can't tell which", async () => {
+    const fake = withLookup(new AccountsGateway());
+    fake.config.agents = {
+      ...(fake.config.agents as object),
+      defaults: {
+        model: { primary: "acme/dev-1", fallbacks: ["${BACKUP}", "acme/dev-2", "globex/dev-1"] },
+      },
+    };
+    substitutes(fake, { BACKUP: "acme/dev-2" });
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    const stamp = gatewayStamp(client.state.connection);
+    expect(accounts().defaults?.fallbacks).toEqual(["acme/dev-2", "acme/dev-2", "globex/dev-1"]);
+    await expect(
+      client.setModelDefaults({}, false, stamp, { operation: "remove", model: "acme/dev-2" }),
+    ).rejects.toThrow(
+      "This model is in the list more than once, so Clawtrate can't tell which to remove.",
+    );
+    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+    expect(fallbacksOf(fake)).toEqual(["${BACKUP}", "acme/dev-2", "globex/dev-1"]);
+    // Another backup still goes.
+    await client.setModelDefaults({}, false, stamp, { operation: "remove", model: "globex/dev-1" });
+    expect(sentModel(fake)).toEqual({ fallbacks: ["${BACKUP}", "acme/dev-2"] });
+  });
+
   it("a held change whose Save and restart sent nothing stays held, and the same change saves", async () => {
     const fake = withLookup(new AccountsGateway());
     fake.config.gateway = { reload: { mode: "off" } };
@@ -617,26 +677,7 @@ describe("F-569: Settings › Models: the defaults every bot uses", () => {
     expect(primaryOf(fake)).toBe("acme/dev-2");
   });
 
-  it("a whole list refuses a second copy of a backup already there", async () => {
-    const fake = withLookup(new AccountsGateway());
-    fake.config.agents = {
-      ...(fake.config.agents as object),
-      defaults: { model: { primary: "acme/dev-1", fallbacks: ["acme/dev-2@acme:work"] } },
-    };
-    const { client } = await accountsClient({ gateway: fake });
-    const stamp = gatewayStamp(client.state.connection);
-    await expect(
-      client.setModelDefaults(
-        { fallbacks: ["acme/dev-2@acme:work", "acme/dev-2@acme:work"] },
-        false,
-        stamp,
-      ),
-    ).rejects.toThrow("A backup model is listed twice.");
-    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
-    expect(fallbacksOf(fake)).toEqual(["acme/dev-2@acme:work"]);
-  });
-
-  it("a whole list may keep a backup whose own account expired, but adds none", async () => {
+  it("a backup whose own account expired stays when another is removed, and none is added", async () => {
     const fake = withLookup(new AccountsGateway());
     fake.config.agents = {
       ...(fake.config.agents as object),
@@ -647,36 +688,16 @@ describe("F-569: Settings › Models: the defaults every bot uses", () => {
     acmeExpiredForOtto(fake);
     const { client } = await accountsClient({ gateway: fake });
     const stamp = gatewayStamp(client.state.connection);
-    await client.setModelDefaults({ fallbacks: ["acme/dev-2@acme:work"] }, false, stamp);
+    await client.setModelDefaults({}, false, stamp, { operation: "remove", model: "globex/dev-1" });
     expect(fallbacksOf(fake)).toEqual(["acme/dev-2@acme:work"]);
     const sent = fake.gateway.calls("config.patch").length;
     await expect(
-      client.setModelDefaults(
-        { fallbacks: ["acme/dev-2@acme:work", "acme/dev-1@acme:home"] },
-        false,
-        stamp,
-      ),
-    ).rejects.toThrow("Choose backup models available to every bot.");
+      client.setModelDefaults({}, false, stamp, {
+        operation: "add",
+        model: "acme/dev-3@acme:home",
+      }),
+    ).rejects.toThrow("Choose a backup model available to every bot.");
     expect(fake.gateway.calls("config.patch")).toHaveLength(sent);
-  });
-
-  it("a whole list adds neither the same model twice nor the default model", async () => {
-    const { client, fake, stamp } = await models();
-    await expect(
-      client.setModelDefaults({ fallbacks: ["acme/dev-2", "acme/dev-2@acme:work"] }, false, stamp),
-    ).rejects.toThrow("A backup model is listed twice.");
-    await expect(
-      client.setModelDefaults({ fallbacks: ["acme/dev-1@acme:work"] }, false, stamp),
-    ).rejects.toThrow("Choose a backup different from the default model.");
-    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
-    // A second copy of a backup already in the list is an addition too.
-    await client.setModelDefaults({ fallbacks: ["acme/dev-2"] }, false, stamp);
-    const sent = fake.gateway.calls("config.patch").length;
-    await expect(
-      client.setModelDefaults({ fallbacks: ["acme/dev-2", "acme/dev-2"] }, false, stamp),
-    ).rejects.toThrow("A backup model is listed twice.");
-    expect(fake.gateway.calls("config.patch")).toHaveLength(sent);
-    expect(fallbacksOf(fake)).toEqual(["acme/dev-2"]);
   });
 
   it("requires a usable shared account in every bot's auth view", async () => {
@@ -703,8 +724,11 @@ describe("F-569: Settings › Models: the defaults every bot uses", () => {
       client.setModelDefaults({ primary: "acme/dev-2@acme:home" }, false, stamp),
     ).rejects.toThrow("Choose a model available to every bot.");
     await expect(
-      client.setModelDefaults({ fallbacks: ["acme/dev-2@acme:home"] }, false, stamp),
-    ).rejects.toThrow("Choose backup models available to every bot.");
+      client.setModelDefaults({}, false, stamp, {
+        operation: "add",
+        model: "acme/dev-2@acme:home",
+      }),
+    ).rejects.toThrow("Choose a backup model available to every bot.");
     expect(fake.gateway.calls("config.patch")).toHaveLength(0);
   });
 
@@ -714,7 +738,7 @@ describe("F-569: Settings › Models: the defaults every bot uses", () => {
       primary: "acme/dev-1",
     };
     fake.revision += 1;
-    await client.setModelDefaults({ fallbacks: ["acme/dev-2"] }, false, stamp);
+    await client.setModelDefaults({}, false, stamp, { operation: "add", model: "acme/dev-2" });
     await client.putBackModelDefaults(stamp, accounts().defaultsChange?.id);
     const sent = fake.gateway.calls("config.patch").at(-1) as {
       raw: string;
@@ -1074,13 +1098,15 @@ describe("F-569: Settings › Models: the defaults every bot uses", () => {
       ),
     }));
     const before = fake.gateway.calls("config.patch").length;
-    for (const values of [
-      { primary: "acme/dev-2@acme:home" },
-      { fallbacks: ["acme/dev-2@acme:home"] },
-    ])
-      await expect(client.setModelDefaults(values, false, stamp)).rejects.toThrow(
-        "That account is one bot's own, so the other bots can't use it.",
-      );
+    await expect(
+      client.setModelDefaults({ primary: "acme/dev-2@acme:home" }, false, stamp),
+    ).rejects.toThrow("That account is one bot's own, so the other bots can't use it.");
+    await expect(
+      client.setModelDefaults({}, false, stamp, {
+        operation: "add",
+        model: "acme/dev-2@acme:home",
+      }),
+    ).rejects.toThrow("Choose a backup model available to every bot.");
     expect(fake.gateway.calls("config.patch").length).toBe(before);
   });
 
@@ -1097,18 +1123,18 @@ describe("F-569: Settings › Models: the defaults every bot uses", () => {
     expect(fake.gateway.calls("config.patch")).toHaveLength(0);
   });
 
-  it("the bridge takes only the three settings, as model references or levels", () => {
+  it("the bridge takes the default model and thinking, never a backup list", () => {
     const stamp = { gatewayId: "gateway-a", target: 1 };
     expect(
       parseBridgeCommand({
         type: "setModelDefaults",
-        values: { primary: "acme/dev-2@acme:work", fallbacks: [], thinking: "low" },
+        values: { primary: "acme/dev-2@acme:work", thinking: "low" },
         restart: true,
         stamp,
       }),
     ).toEqual({
       type: "setModelDefaults",
-      values: { primary: "acme/dev-2@acme:work", fallbacks: [], thinking: "low" },
+      values: { primary: "acme/dev-2@acme:work", thinking: "low" },
       restart: true,
       stamp,
     });
@@ -1117,6 +1143,9 @@ describe("F-569: Settings › Models: the defaults every bot uses", () => {
       { workspace: "/x" },
       { primary: "no-slash" },
       { fallbacks: "acme/dev-2" },
+      { fallbacks: [] },
+      { fallbacks: null },
+      { primary: "acme/dev-2", fallbacks: ["acme/dev-3"] },
     ])
       expect(() =>
         parseBridgeCommand({ type: "setModelDefaults", values, restart: false, stamp }),
@@ -1144,7 +1173,7 @@ describe("F-569: Settings › Models: the defaults every bot uses", () => {
     expect(run.accounts().defaultsChange).toEqual(held);
   });
 
-  it("a whole backup list may keep a backup no account serves, but not add one", async () => {
+  it("a backup no account serves stays when another is removed, but can't be added", async () => {
     const fake = withLookup(new AccountsGateway());
     fake.config.agents = {
       ...(fake.config.agents as object),
@@ -1155,18 +1184,15 @@ describe("F-569: Settings › Models: the defaults every bot uses", () => {
     const stamp = gatewayStamp(client.state.connection);
     expect(accounts().defaultModelAccounts?.some((id) => id.startsWith("acme:"))).toBe(false);
     // Removing another backup keeps the one already there.
-    await client.setModelDefaults({ fallbacks: ["acme/dev-2"] }, false, stamp);
+    await client.setModelDefaults({}, false, stamp, { operation: "remove", model: "globex/dev-1" });
     expect(fallbacksOf(fake)).toEqual(["acme/dev-2"]);
-    await client.setModelDefaults({ fallbacks: null }, false, stamp);
-    expect(fallbacksOf(fake)).toBeUndefined();
+    await client.setModelDefaults({}, false, stamp, { operation: "remove", model: "acme/dev-2" });
+    expect(fallbacksOf(fake)).toEqual([]);
     const sent = fake.gateway.calls("config.patch").length;
-    // Adding it back, as one add or in a whole list, needs an account every bot can use.
+    // Adding it back needs an account every bot can use.
     await expect(
       client.setModelDefaults({}, false, stamp, { operation: "add", model: "acme/dev-2" }),
     ).rejects.toThrow("Choose a backup model available to every bot.");
-    await expect(
-      client.setModelDefaults({ fallbacks: ["acme/dev-2"] }, false, stamp),
-    ).rejects.toThrow("Choose backup models available to every bot.");
     expect(fake.gateway.calls("config.patch")).toHaveLength(sent);
   });
 

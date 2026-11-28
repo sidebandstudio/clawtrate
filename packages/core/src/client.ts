@@ -54,8 +54,8 @@ import { BotNames, CLAIM_DELAY_MS, NAME_RECORD_KEY } from "./bot-names.ts";
 import {
   SETUP_AUTH_START,
   SETUP_TOKEN_SIGN_IN_ENABLED,
+  type ChosenDefaults,
   type DefaultsBackupEdit,
-  type DefaultsValues,
   type ModelList,
   type ModelRefresh,
   type OrderClear,
@@ -7618,7 +7618,7 @@ export class ClawtrateClient {
 
   /** Settings › Models (gateway-settings.md section 4.1): only to the gateway the screen showed. */
   async setModelDefaults(
-    values: DefaultsValues,
+    values: ChosenDefaults,
     restart: boolean,
     stamp: GatewayStamp,
     edit?: DefaultsBackupEdit,

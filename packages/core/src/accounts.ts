@@ -618,6 +618,9 @@ export type DefaultsValues = {
   thinking?: string | null;
 };
 
+/** What a Models save chooses: the default model and thinking; backups change by `edit` alone. */
+export type ChosenDefaults = Omit<DefaultsValues, "fallbacks">;
+
 /** A single edit of the backup list, applied to the list from a fresh gateway read. */
 export type DefaultsBackupEdit = { operation: "add" | "remove"; model: string };
 
