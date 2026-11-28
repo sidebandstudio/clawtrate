@@ -42,6 +42,17 @@ const text = (p, sel) => p.evaluate((s) => document.querySelector(s)?.textConten
 const has = (p, sel) => p.evaluate((s) => !!document.querySelector(s), sel);
 const count = (p, sel) => p.evaluate((s) => document.querySelectorAll(s).length, sel);
 const label = (p, sel) => p.evaluate((s) => document.querySelector(s)?.getAttribute("aria-label") || "", sel);
+// Whether an element's colour is the danger token's in the page's theme now.
+const inDanger = (p, sel) =>
+  p.evaluate((s) => {
+    const e = document.querySelector(s);
+    const probe = document.createElement("span");
+    probe.style.color = "var(--danger)";
+    e.parentElement.append(probe);
+    const danger = getComputedStyle(probe).color;
+    probe.remove();
+    return getComputedStyle(e).color === danger;
+  }, sel);
 const live = (p) => p.clock.runFor(80).then(() => text(p, "#r-announce"));
 
 process.on("uncaughtException", (e) => {
@@ -431,7 +442,15 @@ p = await open("view=run&routine=watch&run=0");
 check("a skipped run's foot says Skipped, not in the danger tone", (await text(p, '[data-testid="run-outcome"]')) === "Skipped" && !(await has(p, '[data-testid="run-outcome"][data-tone]')));
 await p.close();
 p = await open("view=run&routine=digest&run=3");
-check("a failed run's foot says why, in the danger tone", (await text(p, '[data-testid="run-outcome"]')) === "Failed: The model didn't answer within 120 seconds." && (await has(p, '[data-testid="run-outcome"][data-tone="danger"]')));
+check("a failed run's foot says why, in the danger tone", (await text(p, '[data-testid="run-outcome"]')) === "Failed: The model didn't answer within 120 seconds." && (await inDanger(p, '[data-testid="run-outcome"]')));
+await p.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+check("a failed run's foot is in the danger tone in the dark theme too", await inDanger(p, '[data-testid="run-outcome"]'));
+await p.close();
+p = await open("view=run&routine=digest&run=2");
+check("a run whose result wasn't delivered says so in its foot, in the danger tone", (await text(p, '[data-testid="run-outcome"]')) === "Ran, but its result wasn't delivered: No channel is set up to deliver to." && (await inDanger(p, '[data-testid="run-outcome"]')));
+await p.close();
+p = await open("access=read&view=run&routine=digest&run=0");
+check("read-only, the foot's sentence and the outcome are apart", (await text(p, '[data-testid="run-foot"]')).includes("edit the routine. Succeeded · 2.6 s · 200 tokens"));
 await p.close();
 p = await open("view=run&routine=reminder&run=0&state=ran-once");
 check("a reminder's run is in the main conversation: no transcript of its own, its summary and a way there", (await text(p, ".b-note")).startsWith("This run happened in Marlow's main conversation.") && (await text(p, '[data-testid="returned"]')) === "Posted the reminder in Marlow's main conversation." && (await has(p, '.b-note [data-r="open-bot"]')) && !(await has(p, '[data-testid="scheduled-message"]')));

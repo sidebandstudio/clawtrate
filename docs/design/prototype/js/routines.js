@@ -871,7 +871,7 @@
       }
       const o = outcome(x);
       body += `<div class="r-run-foot" data-testid="run-foot">` +
-        (rs === "running" ? `${glyph("working")} Running…` : `This run has finished. A run can't be answered; to change what it does, edit the routine.` +
+        (rs === "running" ? `${glyph("working")} Running…` : `This run has finished. A run can't be answered; to change what it does, edit the routine. ` +
           (isAdmin() && !S.deleted ? `<div class="b-actions">${button("Edit routine", `data-size="sm" data-r="edit" data-id="${r.id}"`)}</div>` : "") +
           // Every finished run says how it ended; only a failed one in the danger tone.
           `<span data-testid="run-outcome"${o.mark === "failed" ? ' data-tone="danger"' : ""}>${esc(o.text)}</span>` +
