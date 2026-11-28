@@ -3,7 +3,13 @@
 // dialog. What was entered is kept until the app quits, through a sign-in
 // and a request for access; Create clears it.
 
-import type { AccountsState, Bot, ConnectionState, HostInfo } from "@clawtrate/core";
+import type {
+  AccountsState,
+  Bot,
+  ConnectionState,
+  GatewayAccount,
+  HostInfo,
+} from "@clawtrate/core";
 import { firstChoice } from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
@@ -57,12 +63,16 @@ const freshDraft = (): Draft => ({
 type Kept = { draft: Draft; step: "look" | "account" | "connect" };
 const KEPT = "new-bot";
 const FIRST_KEPT = "first-bot";
+/** A sign-in that ended unsure or not confirmed: its provider and the accounts there before it. */
+type UnsureSignIn = { id: string; provider: string; known: readonly string[] };
+
 type FirstDraft = {
   target: number;
   url: string | null;
   gatewayId: string | null;
   name: string;
   account: string | null;
+  unsure?: readonly UnsureSignIn[];
 };
 
 function firstDraftFor(connection: ConnectionState): FirstDraft | null {
@@ -110,6 +120,13 @@ export function NewBot({
   const [signedIn, setSignedIn] = useState<string | null>(
     () => (first ? firstDraftFor(connection)?.account : null) ?? null,
   );
+  // The sign-ins that ended unsure or not confirmed: an account one may have saved is the
+  // person's to name, never chosen for them, through Back, a reopened sheet or a choice gone.
+  const [unsure, setUnsure] = useState<readonly UnsureSignIn[]>(
+    () => (first ? firstDraftFor(connection)?.unsure : null) ?? [],
+  );
+  const leftUnsure = (account: GatewayAccount) =>
+    unsure.some((each) => each.provider === account.provider && !each.known.includes(account.id));
   const [firstRequestFailed, setFirstRequestFailed] = useState(false);
   // This opening of the dialog: whether it still stands, the gateway it was opened on, the draft
   // as it is now, and whether a Create is being prepared or sent.
@@ -159,8 +176,15 @@ export function NewBot({
   const granted = useGranted(connection);
   const admin = connection.canAdmin;
   const [now] = useState(() => Date.now());
-  const keepFirstDraft = (name: string, account: string | null) => {
-    remember(FIRST_KEPT, { target, url: gateway, gatewayId: openedOn, name, account });
+  const keepFirstDraft = (name: string, account: string | null, kept = unsure) => {
+    remember(FIRST_KEPT, {
+      target,
+      url: gateway,
+      gatewayId: openedOn,
+      name,
+      account,
+      ...(kept.length > 0 ? { unsure: kept } : {}),
+    });
   };
   const chooseFirstAccount = (account: string) => {
     setSignedIn(account);
@@ -217,11 +241,15 @@ export function NewBot({
       ? accounts.accounts.filter((account) => firstBotModel(accounts, account.id))
       : [];
   // With several usable accounts and none chosen or confirmed, the person chooses: Create never
-  // sends its real request through an account picked for them unseen. One goes straight on.
-  const firstChoice =
+  // sends its real request through an account picked for them unseen. One goes straight on,
+  // unless an unsure sign-in may have saved it.
+  const onlyChoice =
     first && ready && (signedIn !== null || candidates.length <= 1)
       ? firstBotModel(accounts, signedIn)
       : null;
+  const firstChoice =
+    onlyChoice && signedIn === null && leftUnsure(onlyChoice.account) ? null : onlyChoice;
+  const nameIt = signedIn === null && (candidates.length > 1 || candidates.some(leftUnsure));
   const keptAccount = accounts.accounts.find(
     (account) =>
       account.keptBy !== null &&
@@ -244,6 +272,12 @@ export function NewBot({
     ((accounts.signIn.stage === "failed" && accounts.signIn.unsure) ||
       accounts.signIn.stage === "unconfirmed" ||
       accounts.signIn.stage === "unverified");
+  if (first && signInUnsure && !unsure.some((each) => each.id === accounts.signIn!.id)) {
+    const { id, provider, known } = accounts.signIn!;
+    const next = [...unsure, { id, provider, known }];
+    setUnsure(next);
+    keepFirstDraft(draft.name, signedIn, next);
+  }
   if (first && firstConnect === null && ready && canSubmitHere && admin) {
     // A saved choice that can no longer run a model gives way to the accounts that still can,
     // offered as for a choice never made, before any sign-in is asked for.
@@ -257,7 +291,7 @@ export function NewBot({
     setFirstConnect(
       !gone &&
         ((signInUnsure && signedIn === null) ||
-          (firstChoice === null && candidates.length <= 1 && !keptAccount)),
+          (firstChoice === null && candidates.length <= 1 && !keptAccount && !nameIt)),
     );
   }
   const returning = firstConnect === true && connectReadAt !== connection.connectedAt;
@@ -305,7 +339,8 @@ export function NewBot({
         : fresh.length > 0;
     if (moveOn) {
       if (confirmed) chooseFirstAccount(confirmed);
-      else if (signedIn === null && fresh.length === 1) chooseFirstAccount(fresh[0]!.id);
+      else if (signedIn === null && fresh.length === 1 && !leftUnsure(fresh[0]!))
+        chooseFirstAccount(fresh[0]!.id);
       if (confirmed || signedIn === null) setFoundForThem(true);
       // The settled sign-in is used up here, so Connect another account starts afresh instead of
       // restoring it and choosing the same account again.
@@ -649,7 +684,7 @@ export function NewBot({
           </Note>
         ) : !ready ? (
           <p role="status">Checking which models your gateway can use…</p>
-        ) : signedIn === null && candidates.length > 1 ? (
+        ) : nameIt ? (
           <label className="b-field">
             Account
             <select

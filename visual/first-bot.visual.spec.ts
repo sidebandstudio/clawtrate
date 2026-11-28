@@ -566,6 +566,90 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         }
       });
 
+    for (const [stage, title] of [
+      ["unsure", "Couldn't confirm the connection"],
+      ["unconfirmed", "Saved, not confirmed"],
+      ["unverified", "Signed in, not confirmed"],
+    ] as const)
+      test(`F-504 #932: after Back, an account a sign-in left ${stage} is still the person's to name`, async ({
+        page,
+      }) => {
+        await openFixture(page, `${FIRST}&signin=${stage}`);
+        const dialog = await signIn(page);
+        await expect(dialog.getByText(title)).toBeVisible();
+        await listedAfterSignIn(page);
+        await settle(page);
+        await dialog.getByRole("button", { name: "Back to sign-in methods" }).click();
+        await settle(page);
+        // Setup goes on, but asks which account: the one the sign-in may have saved isn't chosen.
+        const account = dialog.getByRole("combobox", { name: "Account" });
+        await expect(account).toHaveValue("");
+        await expect(dialog.getByRole("button", { name: "Create bot" })).toHaveCount(0);
+        // Closing and opening setup again keeps it so.
+        await dialog.getByRole("button", { name: "Close" }).click();
+        await page.getByRole("button", { name: "Get started" }).click();
+        await settle(page);
+        await expect(account).toHaveValue("");
+        await expect(dialog.getByRole("button", { name: "Create bot" })).toHaveCount(0);
+        expect(await createdWith(page)).toEqual([]);
+        await account.selectOption("openai:second");
+        await dialog.getByRole("button", { name: "Create bot" }).click();
+        await expect.poll(() => createdWith(page)).toEqual(["openai:second"]);
+      });
+
+    test("F-504 #932: a chosen account gone leaves the one a sign-in left unsure to the person", async ({
+      page,
+    }) => {
+      await openFixture(page, FIRST);
+      await providers(page);
+      await outsideAccounts(page, false, ["Workshop", "Studio"]);
+      await outsideAccounts(page, true, ["Workshop", "Studio"]);
+      const dialog = page.getByTestId("new-bot");
+      const account = dialog.getByRole("combobox", { name: "Account" });
+      await account.selectOption({ label: "OpenAI · Studio" });
+      // Another account's sign-in ends unsure; the read after it no longer lists the one chosen.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            signIn: {
+              id: "made-up-unsure",
+              method: "openai/openai-device-code",
+              provider: "openai",
+              label: "OpenAI",
+              flow: "code",
+              forBot: "main",
+              keptOnly: false,
+              stage: "failed",
+              step: null,
+              error: "The gateway sent a step Clawtrate can't read.",
+              cancelling: false,
+              saving: false,
+              startedAt: 0,
+              result: null,
+              byKey: false,
+              known: state.accounts.accounts.map((each) => each.id),
+              cancelUnknown: false,
+              unsure: true,
+            },
+          },
+        }));
+      });
+      await settle(page);
+      await listedAfterSignIn(page);
+      await settle(page);
+      // Setup opened again: the choice is gone, and the account left is not chosen for them.
+      await dialog.getByRole("button", { name: "Close" }).click();
+      await page.getByRole("button", { name: "Get started" }).click();
+      await settle(page);
+      await expect(dialog.getByRole("button", { name: "Create bot" })).toHaveCount(0);
+      expect(await createdWith(page)).toEqual([]);
+    });
+
     test("F-504: an interrupted sign-in offers Try again after 45 seconds", async ({ page }) => {
       await page.clock.install({ time: NOW });
       await openFixture(page, FIRST);
