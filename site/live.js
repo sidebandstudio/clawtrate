@@ -243,7 +243,10 @@
     // play, so the button is off.
     const replay = name.querySelector("[data-replay]");
     replay.disabled = still.matches;
-    replay.addEventListener("click", () => !still.matches && intro(false));
+    // A replay waits for the name's font too: measured before it, the letters would land
+    // out of place once it arrived.
+    const again = () => !still.matches && intro(false);
+    replay.addEventListener("click", () => fonts.then(again, again));
     // Motion turned off mid-entrance: it stops, and the name is whole.
     still.addEventListener("change", () => {
       replay.disabled = still.matches;

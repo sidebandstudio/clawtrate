@@ -58,6 +58,7 @@
     }
 
     let burst = 0;
+    let pops = [];
     const dressed = draw && art.dataset.wear;
     function celebrate() {
       clearTimeout(timer);
@@ -80,7 +81,7 @@
         const wear = draw.swap(art);
         claw.setAttribute("aria-label", draw.label(art, true));
         if (!still.matches)
-          wear.forEach((el) =>
+          pops = [...wear].map((el) =>
             el.animate(
               [
                 { opacity: 0, translate: "0 -7px", scale: "0.3" },
@@ -92,6 +93,12 @@
           );
       }
       celebrate();
+    });
+    // Motion turned off mid-swap: the accessory is simply on.
+    still.addEventListener("change", () => {
+      if (!still.matches) return;
+      pops.forEach((pop) => pop.finish());
+      pops = [];
     });
     if (claw.hasAttribute("data-wake")) {
       // It waits out of sight only if it is out of sight now: one already on screen

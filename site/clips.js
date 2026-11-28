@@ -18,6 +18,7 @@
   const watch = "IntersectionObserver" in window;
   // Whether the clips are being watched yet (see the end).
   let watching = false;
+  let observer = null;
   const clips = [];
 
   function clip({ fig, url, video, holder, button, big, names, onState }) {
@@ -29,6 +30,8 @@
       broken: false,
       shown: !watch,
       seen: !watch,
+      inView: false,
+      dwell: 0,
       playing: false,
       pending: false,
       time: 0,
@@ -155,6 +158,9 @@
       // A press counts as shown and seen until the clips are watched, so it works early
       // and without IntersectionObserver too.
       if (c.choice === "play") c.shown = c.seen = c.seen || !watching;
+      // A clip the visitor starts before the clips are watched is watched from now, so it
+      // still stops and lets go of its file when it leaves the screen.
+      if (!watching && observer) observer.observe(fig);
       sync();
     }
     button.hidden = false;
@@ -235,6 +241,17 @@
     });
   });
 
+  // On screen enough to play: a moment in view with the page showing. Time while the page is
+  // hidden does not count, so the wait starts over when it shows again.
+  const arm = (c) => {
+    clearTimeout(c.dwell);
+    if (c.inView && !c.seen && !document.hidden)
+      c.dwell = setTimeout(() => {
+        c.seen = true;
+        c.sync();
+      }, 220);
+  };
+
   // Shown is any of the clip in the window; on screen enough to play is a third of the clip
   // in view for a moment.
   if (watch) {
@@ -244,22 +261,18 @@
         entries.forEach((entry) => {
           const c = find(entry.target);
           c.shown = entry.isIntersecting;
-          const seen = c.shown && entry.intersectionRatio >= 0.33;
-          clearTimeout(c.dwell);
+          c.inView = c.shown && entry.intersectionRatio >= 0.33;
           // A clip passed over by a quick scroll, such as a jump to a section, is not
           // watched: it starts only once it has stayed in view a moment.
-          if (seen && !c.seen)
-            c.dwell = setTimeout(() => {
-              c.seen = true;
-              c.sync();
-            }, 220);
-          else if (!seen) {
+          arm(c);
+          if (!c.inView) {
             c.seen = false;
             c.sync();
           }
         }),
       { threshold: [0, 0.33, 0.66] },
     );
+    observer = seen;
     // Watching starts once the page is parsed and its later scripts have run, when the
     // browser has moved to a linked section; the buttons work before that.
     const begin = () => {
@@ -269,7 +282,12 @@
     if (document.readyState === "complete") begin();
     else document.addEventListener("DOMContentLoaded", begin, { once: true });
   }
-  document.addEventListener("visibilitychange", () => clips.forEach((c) => c.sync()));
+  document.addEventListener("visibilitychange", () =>
+    clips.forEach((c) => {
+      arm(c);
+      c.sync();
+    }),
+  );
   still.addEventListener("change", () =>
     clips.forEach((c) => {
       // The setting wins over a play the visitor chose before it; a pause stays theirs.
