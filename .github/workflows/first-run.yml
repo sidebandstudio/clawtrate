@@ -1,0 +1,101 @@
+name: Signed packaged first run
+
+on:
+  pull_request:
+    paths:
+      - "apps/desktop/packaging/**"
+      - "apps/desktop/src/setup/**"
+      - "apps/desktop/src/main/**"
+      - "packages/ui/src/setup/**"
+      - "packages/ui/src/**/FirstBot*"
+      - "packages/ui/src/Shell.tsx"
+      - "packages/ui/src/bots/NewBot.tsx"
+      - "e2e-packaged/first-run/**"
+      - "test/first-run.test.ts"
+      - ".github/workflows/first-run.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: first-run-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  first-run:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Get the published app
+        id: release
+        shell: bash
+        env:
+          VERSION: 0.1.1-beta.20261128.18
+          SHA256: 8a476d9e8e07ddb8c3f9a9de5e8d586863318b3c11ccbc6462d4dbec2957348d
+        run: |
+          dir="$RUNNER_TEMP/first-run-release"
+          evidence="$RUNNER_TEMP/first-run/release-verification.txt"
+          mkdir -p "$dir" "$(dirname "$evidence")"
+          curl -fsSL -o "$dir/Clawtrate.zip" \
+            "https://github.com/sidebandstudio/clawtrate/releases/download/v$VERSION/Clawtrate-$VERSION-mac-arm64.zip"
+          printf '%s  %s\n' "$SHA256" "$dir/Clawtrate.zip" | shasum -a 256 -c -
+          printf 'Release: %s (arm64)\nVerified ZIP SHA-256: %s\n' "$VERSION" "$SHA256" > "$evidence"
+          ditto -x -k "$dir/Clawtrate.zip" "$dir"
+          test ! -e /Applications/Clawtrate.app
+          ditto "$dir/Clawtrate.app" /Applications/Clawtrate.app
+          codesign --verify --deep --strict /Applications/Clawtrate.app
+          printf 'codesign --verify --deep --strict passed before launch\n' >> "$evidence"
+          spctl --assess --type execute --verbose=4 /Applications/Clawtrate.app 2>&1 | tee -a "$evidence"
+          grep -Fx 'source=Notarized Developer ID' "$evidence"
+          test -x /Applications/Clawtrate.app/Contents/Helpers/ClawtrateLocalGateway
+          printf 'Bundled local gateway helper present\n' >> "$evidence"
+          echo "APP=/Applications/Clawtrate.app" >> "$GITHUB_ENV"
+      - name: Make a disposable keychain the default
+        run: |
+          path="$RUNNER_TEMP/first-run.keychain-db"
+          password="$(openssl rand -hex 24)"
+          security create-keychain -p "$password" "$path"
+          security set-keychain-settings -lut 3600 "$path"
+          security unlock-keychain -p "$password" "$path"
+          # The runner keychain paths are unquoted, one per line.
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$path" $(security list-keychains -d user | tr -d '"')
+          security default-keychain -d user -s "$path"
+      - name: Build the connection label reader
+        run: swiftc e2e-packaged/first-run/connection-label.swift -o "$RUNNER_TEMP/first-run-connection-label"
+      - name: Move Apple developer tools aside
+        run: bash e2e-packaged/first-run/without-developer-tools.sh
+      - name: Drive the packaged app
+        env:
+          FIRST_RUN_ACCOUNT_TIMING: "before"
+        run: node e2e-packaged/first-run/check.ts "$APP" "$RUNNER_TEMP/first-run"
+      - name: Verify the bundle after the walk
+        if: always() && steps.release.outcome == 'success'
+        run: |
+          codesign --verify --deep --strict "$APP"
+          printf 'codesign --verify --deep --strict passed after the walk\n' >> "$RUNNER_TEMP/first-run/release-verification.txt"
+      - name: Upload the result and screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: packaged-first-run-1
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/first-run/result.json
+            ${{ runner.temp }}/first-run/*.png
+            ${{ runner.temp }}/first-run/settings-read.log
+            ${{ runner.temp }}/first-run/release-verification.txt
+          retention-days: 7
+      - name: Restore Apple developer tools
+        if: always()
+        run: bash e2e-packaged/first-run/without-developer-tools.sh restore
