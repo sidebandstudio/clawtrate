@@ -16,6 +16,8 @@ export default tseslint.config(
       "docs/research/**",
       // The design prototype: static browser pages, kept exactly as they render.
       "docs/design/prototype/**",
+      // The website's copy of the avatar spec, generated like the prototype's (pnpm brand:creatures).
+      "site/creatures.js",
       // Git-ignored local working folder; never part of the repository.
       ".orchestrator/**",
       // The iOS app's native project and build output: `expo prebuild` and `pnpm mobile:build` write them.
