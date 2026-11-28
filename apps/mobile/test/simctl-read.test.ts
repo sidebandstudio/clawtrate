@@ -125,6 +125,7 @@ describe("appLog", () => {
     const runs: string[][] = [];
     const log = appLog(
       45,
+      undefined,
       (args) => {
         runs.push(args);
         // Each `log show` takes time of its own, and so does each pause after one.
@@ -145,5 +146,78 @@ describe("appLog", () => {
     ]);
     expect(runs[1]).toEqual(runs[0]);
     expect(runs[2]).toEqual(runs[0]);
+  });
+
+  /**
+   * `appLog(45, limit)` against a stand-in that gives these results in turn, where each run takes
+   * `takes` ms and each pause its own length, with the limit each run was given.
+   */
+  function limitedLog(limit: number, takes: number, ...results: SimctlResult[]) {
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    let clock = Date.UTC(2026, 10, 28, 12, 0, 0, 250);
+    const runs: Array<{ args: string[]; timeoutMs: number | undefined }> = [];
+    const pauses: number[] = [];
+    const read = () =>
+      appLog(
+        45,
+        limit,
+        (args, timeoutMs) => {
+          runs.push({ args, timeoutMs });
+          clock += takes;
+          const result = results[runs.length - 1];
+          if (!result) throw new Error(`simctl ran ${runs.length} times`);
+          return result;
+        },
+        (ms) => {
+          pauses.push(ms);
+          clock += ms;
+        },
+        () => clock,
+      );
+    return { runs, pauses, read };
+  }
+
+  it("with a time limit, gives each attempt what is left of it, from the same start", () => {
+    const simctl = limitedLog(
+      60_000,
+      20_000,
+      failure(TIMED_OUT),
+      failure(TIMED_OUT),
+      answer("the app's lines\n"),
+    );
+    expect(simctl.read()).toBe("the app's lines\n");
+    // 20 seconds a run and a second a pause: 60 seconds, then 60 - 21, then 60 - 42.
+    expect(simctl.runs.map((run) => run.timeoutMs)).toEqual([60_000, 39_000, 18_000]);
+    expect(simctl.runs.map(({ args }) => args[args.indexOf("--start") + 1])).toEqual([
+      "2026-11-28 11:59:15+0000",
+      "2026-11-28 11:59:15+0000",
+      "2026-11-28 11:59:15+0000",
+    ]);
+    expect(simctl.pauses).toEqual([1_000, 1_000]);
+  });
+
+  it("with a time limit, starts no attempt once it is spent, and fails", () => {
+    const simctl = limitedLog(
+      60_000,
+      30_000,
+      failure(TIMED_OUT),
+      failure(TIMED_OUT),
+      answer("never read"),
+    );
+    expect(simctl.read).toThrow(/^simctl spawn booted log show .*: ran out of its 60000 ms$/);
+    expect(simctl.runs.map((run) => run.timeoutMs)).toEqual([60_000, 29_000]);
+  });
+
+  it("fails at once when its time limit stopped the run, with no second attempt", () => {
+    // How spawnSync ends a run it stopped: no status, and only what was written before.
+    const simctl = limitedLog(
+      60_000,
+      60_000,
+      { status: null, stdout: "the app's first lines\n", stderr: "" },
+      answer("never read"),
+    );
+    expect(simctl.read).toThrow(/^simctl spawn booted log show .*: $/);
+    expect(simctl.runs).toHaveLength(1);
+    expect(simctl.pauses).toEqual([]);
   });
 });
