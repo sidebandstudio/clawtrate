@@ -104,18 +104,37 @@ export function testLock(file: string, platform: NodeJS.Platform): Promise<LockS
     }
   }
   if (platform !== "linux" || !existsSync(FLOCK)) return Promise.resolve("unknown");
-  if (!existsSync(file)) return Promise.resolve("free");
-  return new Promise((done) =>
-    execFile(
-      FLOCK,
-      ["-n", "-x", file, "/bin/true"],
-      { env: { PATH: "/usr/bin:/bin" }, timeout: LOOKUP_MS },
-      (error) => {
-        if (!error) return done("free");
-        done(error.code === 1 && !error.killed ? "held" : "unknown");
-      },
-    ),
-  );
+  // The file opened here, without making it, and `flock` given that descriptor: a try that
+  // finds no file makes none, and one whose file was removed meanwhile starts over.
+  let fd: number;
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    return Promise.resolve(missing(error) ? "free" : "unknown");
+  }
+  return new Promise<LockState | "moved">((done) => {
+    let child: ChildProcess;
+    try {
+      child = spawn(FLOCK, ["-n", "-x", "3"], {
+        env: { PATH: "/usr/bin:/bin" },
+        stdio: ["ignore", "ignore", "ignore", fd],
+        timeout: LOOKUP_MS,
+      });
+    } catch {
+      done("unknown");
+      return;
+    }
+    child.once("error", () => done("unknown"));
+    // The lock `flock` took is on this descriptor's open file, shared with it: still held
+    // here until it is closed below.
+    child.once("exit", (code) =>
+      done(
+        code === 0 ? (heldAtPath(fd, file) ? "free" : "moved") : code === 1 ? "held" : "unknown",
+      ),
+    );
+  })
+    .finally(() => closeSync(fd))
+    .then((state) => (state === "moved" ? testLock(file, platform) : state));
 }
 
 /**

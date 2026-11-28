@@ -1202,6 +1202,8 @@ export class Installer {
   private readonly at: ReturnType<typeof layout>;
   /** Set when a program's group couldn't be confirmed ended: its attempt's files are then left. */
   private lingering = false;
+  /** While a look reads (`recovery`): its commands take no lock, so a look makes no file. */
+  private reading = false;
   /** The attempt this run made or took up: its programs are known to this app's runner. */
   private ownAttempt: string | null = null;
   /** While this run holds the attempt's lock whole: how deep (`withLock`). */
@@ -1251,7 +1253,9 @@ export class Installer {
   private async exec(request: InstallRequest, port: number | null): Promise<InstallResult> {
     const allowed = commands(this.options.place, this.options.pins, port);
     // Off this computer's own disk the lock can't be trusted: commands run without a keeper.
-    const lock = this.holding > 0 || !(await this.onLocalDisk()) ? undefined : this.lockFile;
+    // A look's own checks (`recovery`) take no lock either: a look makes nothing.
+    const lock =
+      this.holding > 0 || this.reading || !(await this.onLocalDisk()) ? undefined : this.lockFile;
     return this.options
       .run(
         request,
@@ -2078,7 +2082,16 @@ export class Installer {
     const writes =
       (await presence(this.removalPaths.root)) !== "absent" ||
       (!(await this.attemptThere()) && (await presence(this.lockFile)) !== "absent");
-    if (!writes) return (await this.attemptHeld()) ? null : this.recoveryHeld();
+    if (!writes) {
+      if (await this.attemptHeld()) return null;
+      // Its check of the service manager runs without the lock, which would make the file.
+      this.reading = true;
+      try {
+        return await this.recoveryHeld();
+      } finally {
+        this.reading = false;
+      }
+    }
     const found = await this.withLock(() => this.recoveryHeld());
     return found === "held" ? null : found;
   }

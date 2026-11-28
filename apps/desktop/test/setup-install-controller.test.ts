@@ -615,11 +615,15 @@ describe("F-502 F-505: the steps, then the look of the gateway just set up", () 
     let left = false;
     let release: (value: boolean) => void = () => {};
     let holdNext = false;
+    // Resolved when the older look reaches its running check, whatever its file checks took.
+    let entered: () => void = () => {};
+    const reached = new Promise<void>((done) => (entered = done));
     const fake = harness({
       outcome: { ok: false, failure },
       running: (() => {
         if (!holdNext) return left;
         holdNext = false;
+        entered();
         return new Promise<boolean>((done) => (release = done));
       }) as unknown as () => boolean,
     });
@@ -627,7 +631,7 @@ describe("F-502 F-505: the steps, then the look of the gateway just set up", () 
     // An older look waits on its running check.
     holdNext = true;
     const older = fake.setup.look();
-    await new Promise((done) => setTimeout(done, 20));
+    await reached;
     // A newer look, then an install that ends with its program still running: its card is kept.
     await notFound(fake);
     left = true;

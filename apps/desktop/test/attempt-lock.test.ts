@@ -65,6 +65,7 @@ describe.skipIf(!lockable)("the attempt's lock (#1043)", () => {
     const file = join(dir, "attempt.lock");
     const runner = new InstallRunner();
     const states: string[] = [];
+    let seen: Promise<unknown> = Promise.resolve();
     const result = await runner.run(
       {
         program: "/bin/sh",
@@ -76,7 +77,7 @@ describe.skipIf(!lockable)("the attempt's lock (#1043)", () => {
         onLine: () => {
           // macOS: held from before the command starts. Linux: once its keeper's flock has it,
           // a moment later, while the command still runs.
-          void (async () => {
+          seen = (async () => {
             for (let waited = 0; waited < 1_500; waited += 25) {
               const state = await testLock(file, platform);
               if (state === "held" || platform === "darwin") return states.push(state);
@@ -90,10 +91,11 @@ describe.skipIf(!lockable)("the attempt's lock (#1043)", () => {
       file,
     );
     expect(result).toMatchObject({ exitCode: 0, lingering: false });
-    await pause(50);
-    expect(states).toEqual(["held"]);
-    // Without the wait for its keeper, the lock can still be held here.
+    // At the result itself: without the waits for the keeper (and, on Linux, the app's own
+    // flock), the lock can still be held here.
     expect(await testLock(file, platform)).toBe("free");
+    await seen;
+    expect(states).toEqual(["held"]);
   }, 20_000);
 
   /** A keeper whose start fails late: a child that only ever says `error`, as on EAGAIN. */

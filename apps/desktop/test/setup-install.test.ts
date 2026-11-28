@@ -1834,6 +1834,45 @@ describe("F-501 F-502 F-503: the review's closing cases", () => {
   });
 });
 
+/** An earlier app process that quit just after onboarding, its commands holding no lock. */
+async function onboardedWithoutLock(stand: StandIn): Promise<string> {
+  const stop = new AbortController();
+  await runAll(
+    installer(stand, {
+      signal: stop.signal,
+      run: async (request, check) => {
+        const result = await runner.run(request, check);
+        if (request.args.includes("onboard")) stop.abort();
+        return result;
+      },
+    }),
+  );
+  return json(stand.place.recordFile).id as string;
+}
+
+// Where the lock can't be tried: outside the block below, which is skipped without `flock`.
+describe("F-502: the attempt's lock, where it can't be tried (#1043)", () => {
+  it.skipIf(existsSync("/usr/bin/flock"))(
+    "F-502: where the lock can't be tried at all (Linux without flock), an earlier attempt holds 16 minutes, then is offered as on main (skipped where flock is installed)",
+    async () => {
+      const stand = await make();
+      // The checkpoint made by commands that held no lock, as there is no flock to take one.
+      const id = await onboardedWithoutLock(stand);
+      // This computer's lock taken the Linux way, with no `flock` here to take it.
+      const blind = { lockPlatform: "linux" as const };
+      expect(await installer(stand, blind).running()).toBe(true);
+      const then = new Date(Date.now() - LEGACY_QUIET_MS - 60_000);
+      for (const path of [stand.place.recordFile, stand.place.programDir, stand.place.stateDir])
+        utimesSync(path, then, then);
+      // Without the rule: held for ever, and Remove can't take a lock it can't try.
+      expect(await installer(stand, blind).running()).toBe(false);
+      expect(await installer(stand, blind).recovery()).toMatchObject({ id, action: "replace" });
+      // A fresh setup elsewhere is unaffected.
+      expect(await installer(await make(), blind).running()).toBe(false);
+    },
+  );
+});
+
 // macOS, or Linux with util-linux `flock`, which the lock needs there.
 describe.skipIf(
   process.platform !== "darwin" && !(process.platform === "linux" && existsSync("/usr/bin/flock")),
@@ -2048,25 +2087,6 @@ describe.skipIf(
     });
   });
 
-  it.skipIf(existsSync("/usr/bin/flock"))(
-    "F-502: where the lock can't be tried at all (Linux without flock), an earlier attempt holds 16 minutes, then is offered as on main (skipped where flock is installed)",
-    async () => {
-      const stand = await make();
-      const id = await quitAfterOnboarding(stand);
-      // This computer's lock taken the Linux way, with no `flock` here to take it.
-      const blind = { lockPlatform: "linux" as const };
-      expect(await installer(stand, blind).running()).toBe(true);
-      const then = new Date(Date.now() - LEGACY_QUIET_MS - 60_000);
-      for (const path of [stand.place.recordFile, stand.place.programDir, stand.place.stateDir])
-        utimesSync(path, then, then);
-      // Without the rule: held for ever, and Remove can't take a lock it can't try.
-      expect(await installer(stand, blind).running()).toBe(false);
-      expect(await installer(stand, blind).recovery()).toMatchObject({ id, action: "replace" });
-      // A fresh setup elsewhere is unaffected.
-      expect(await installer(await make(), blind).running()).toBe(false);
-    },
-  );
-
   it("F-502: off this computer's own disk, a setup with no earlier attempt runs as before, its commands without a keeper", async () => {
     const stand = await make();
     const shared = { onLocalDisk: async () => false };
@@ -2207,6 +2227,24 @@ describe.skipIf(
     writeFileSync(lockOf(stand), "", { mode: 0o600 });
     expect(await installer(stand).recovery()).toBeNull();
     expect(readdirSync(stand.appData)).toEqual([]);
+  });
+
+  it("F-502: a look at a quiet onboarded checkpoint with no service makes no lock file, though it asks the service manager (r4729176109)", async () => {
+    const stand = await make();
+    const id = await onboardedWithoutLock(stand);
+    expect(existsSync(lockOf(stand))).toBe(false);
+    const asked: string[] = [];
+    // The look, with a runner that takes the lock it is given, as the app's does.
+    const look = installer(stand, {
+      run: (request, check, lock) => {
+        asked.push(request.program);
+        return runner.run(request, check, lock);
+      },
+    });
+    expect(await look.recovery()).toMatchObject({ id, action: "replace" });
+    expect(asked).toContain(stand.place.serviceManager);
+    // Without the fix: the service manager's check made the file.
+    expect(existsSync(lockOf(stand))).toBe(false);
   });
 
   it("F-505: a removal moves nothing while a program of the attempt holds the lock: no folder is staged or sent to the Trash", async () => {

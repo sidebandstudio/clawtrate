@@ -210,10 +210,10 @@ export class InstallRunner {
         // already closed
       }
     };
-    /** Everything of the app's that holds the lock, at the end. */
-    const giveUp = () => {
+    /** Everything of the app's that holds the lock, at the end; resolves once it has let go. */
+    const giveUp = async (): Promise<void> => {
       handOver();
-      void pre?.release();
+      await pre?.release();
     };
     return new Promise((resolve) => {
       let child: ChildProcess;
@@ -227,14 +227,13 @@ export class InstallRunner {
           stdio: ["ignore", "pipe", "pipe"],
         });
       } catch {
-        giveUp();
-        resolve(notStarted);
+        void giveUp().then(() => resolve(notStarted));
         return;
       }
       const pgid = child.pid;
       if (pgid === undefined) {
-        giveUp();
-        child.once("error", () => resolve(notStarted));
+        const released = giveUp();
+        child.once("error", () => void released.then(() => resolve(notStarted)));
         return;
       }
       let keeper: ChildProcess | null = null;
@@ -272,7 +271,8 @@ export class InstallRunner {
         // The group has ended: its keeper lets go of the lock within a moment.
         if (gone) {
           await Promise.race([keeperGone, pause(KEEPER_EXIT_MS)]);
-          giveUp();
+          // The step reports its end only once the app's own hold has let go too.
+          await giveUp();
         }
         return gone;
       })();
@@ -282,7 +282,7 @@ export class InstallRunner {
         this.ends.delete(pgid);
         // A group that outlived its step keeps the app's copy of the lock, if it still has
         // one, until a later check finds the group gone.
-        if (!gone) this.unended.set(pgid, giveUp);
+        if (!gone) this.unended.set(pgid, () => void giveUp());
       });
       const kept: string[] = [];
       let size = 0;
