@@ -15,6 +15,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import type * as Fs from "node:fs";
@@ -75,6 +76,7 @@ vi.mock("node:fs", async (importOriginal) => {
   return {
     ...real,
     existsSync: vi.fn(real.existsSync),
+    readdirSync: vi.fn(real.readdirSync),
     readFileSync: vi.fn(real.readFileSync),
     rmSync: vi.fn(real.rmSync),
     writeFileSync: vi.fn(real.writeFileSync),
@@ -158,6 +160,7 @@ const AT = "2026-11-25T00:00:00.000Z";
 afterEach(() => {
   vi.restoreAllMocks();
   vi.mocked(existsSync).mockImplementation(realFs.existsSync);
+  vi.mocked(readdirSync).mockReset();
   vi.mocked(readFileSync).mockImplementation(realFs.readFileSync);
   vi.mocked(rmSync).mockImplementation(realFs.rmSync);
   vi.mocked(writeFileSync).mockImplementation(realFs.writeFileSync);
@@ -356,6 +359,18 @@ async function cleanUp(
   if (failures.length > 1)
     throw new AggregateError(failures, "the first failure, then each cleanup that failed after it");
   if (failures.length === 1) throw failures[0];
+}
+
+function cleanNestedRun(dir: string, app: ChildProcess | undefined, failed?: { error: unknown }) {
+  return cleanUp(
+    failed,
+    () => app && reap(app),
+    () => {
+      if (app?.pid !== undefined && exitOf(app) === "not reported")
+        throw new Error("the nested runner's folder stays: its app may still be running");
+      removeOwned(dir);
+    },
+  );
 }
 
 /**
@@ -716,6 +731,72 @@ describe("the taskbar overlay report", () => {
     }
   });
 
+  it("finds teardown reports in every folder it can list, beside an unlistable one in the same project or in another project, and never through a link out of the run's output", async () => {
+    const dir = ownedTemp("clawtrate-overlay-discovery-");
+    const outside = ownedTemp("clawtrate-overlay-outside-");
+    try {
+      const unreadableProject = join(dir, "unreadable-project");
+      const project = join(dir, "project");
+      const unreadable = join(project, "unreadable-test");
+      // Nested, as a test's output folder sits under its project's.
+      const report = join(project, "readable-test", "retry1");
+      for (const folder of [unreadableProject, unreadable, report])
+        mkdirSync(folder, { recursive: true });
+      writeFileSync(join(report, OVERLAY_REPORT), "{}");
+      // A report outside the run's output, and a link to it from inside: nothing is written there.
+      writeFileSync(join(outside, OVERLAY_REPORT), "{}");
+      symlinkSync(outside, join(project, "linked-out"), "junction");
+      // As the filesystem refuses a folder this process may not list: listing it fails, and so
+      // does a recursive listing of a folder above it, which has to list it too.
+      const refused = [unreadableProject, unreadable];
+      const list = realFs.readdirSync as (path: Fs.PathLike, options?: unknown) => unknown;
+      vi.mocked(readdirSync).mockImplementation(((
+        path: Fs.PathLike,
+        options?: { recursive?: boolean },
+      ) => {
+        const at = String(path);
+        if (
+          refused.some((each) => each === at || (options?.recursive && each.startsWith(at + sep)))
+        )
+          throw Object.assign(new Error(`EACCES: permission denied, scandir '${at}'`), {
+            code: "EACCES",
+            path: at,
+          });
+        return list(path, options);
+      }) as typeof readdirSync);
+      const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+      const exit = { beforeClose: "not reported", afterClose: "not asked" } as const;
+      const last = vi.fn(async () => ({ code: 0, signal: null }));
+      // Nothing it can list holds a report: no exit is asked for.
+      await recordTeardownExit([unreadableProject], exit, last);
+      expect(last).not.toHaveBeenCalled();
+      // One project's output, with an unlistable folder beside the one that holds the report.
+      await recordTeardownExit([project], exit, last);
+      expect(last).toHaveBeenCalledOnce();
+      expect(JSON.parse(readFileSync(join(report, TEARDOWN_EXIT), "utf8"))).toEqual({
+        ...exit,
+        lastReported: { code: 0, signal: null },
+      });
+      expect(existsSync(join(outside, TEARDOWN_EXIT)), "nothing written through the link").toBe(
+        false,
+      );
+      // Two projects, the first unlistable: the second's report is still found, the exit asked once more.
+      rmSync(join(report, TEARDOWN_EXIT));
+      await recordTeardownExit([unreadableProject, project], exit, last);
+      expect(last).toHaveBeenCalledTimes(2);
+      expect(existsSync(join(report, TEARDOWN_EXIT))).toBe(true);
+      const warning = "how the app quit could not be recorded beside the overlay report (EACCES)";
+      expect(printed.mock.calls).toEqual([[warning], [warning], [warning], [warning]]);
+      expect(JSON.stringify(printed.mock.calls)).not.toContain(basename(dir));
+    } finally {
+      try {
+        removeOwned(dir);
+      } finally {
+        removeOwned(outside);
+      }
+    }
+  });
+
   it("writes the teardown's exit beside the next report when one can't take it, asking for the last exit once", async () => {
     const dir = ownedTemp("clawtrate-overlay-sidecars-");
     try {
@@ -933,12 +1014,39 @@ test("attaches a report by its body alone", async () => {
     } catch (error) {
       failed = { error };
     }
-    await cleanUp(
-      failed,
-      () => app && reap(app),
-      () => removeOwned(dir),
-    );
+    await cleanNestedRun(dir, app, failed);
   }, 120_000);
+
+  it("keeps the nested runner's folder when reaping its app fails, with the first failure intact", async () => {
+    const dir = ownedTemp("clawtrate-nested-reap-");
+    const app = watched(
+      spawn(process.execPath, ["-e", "process.stdin.resume()"], { stdio: "pipe" }),
+    );
+    const original = new Error("stand-in: the nested test failed");
+    const refused = new Error("stand-in: could not kill the child");
+    const kill = vi.spyOn(app, "kill").mockImplementation(() => {
+      throw refused;
+    });
+    try {
+      const failure = await cleanNestedRun(dir, app, { error: original }).catch(
+        (error: unknown) => error,
+      );
+      expect(exitOf(app)).toBe("not reported");
+      expect(existsSync(dir), "folder kept while the app may still run").toBe(true);
+      expect(failure).toBeInstanceOf(AggregateError);
+      const { errors } = failure as AggregateError;
+      expect(errors[0]).toBe(original);
+      expect(errors[1]).toHaveProperty("cause", refused);
+      expect(errors[2]).toHaveProperty(
+        "message",
+        "the nested runner's folder stays: its app may still be running",
+      );
+    } finally {
+      kill.mockRestore();
+      await reap(app);
+      if (existsSync(dir)) removeOwned(dir);
+    }
+  });
 
   it("hands the nested runner none of this process's CLAWTRATE_PACKAGED_ variables, whatever their case", () => {
     // Synthetic values under keys Windows takes for the same variables, which keep their spelling.
@@ -1435,12 +1543,14 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
         const teardown = await setup();
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         const running = teardown();
+        const settled = vi.fn();
+        void running.then(settled, settled);
         await exitAsked();
         expect(vi.getTimerCount(), "the record waits, bounded by a timer").toBe(1);
-        await vi.advanceTimersByTimeAsync(949);
-        expect(vi.getTimerCount(), "still waiting after 949 ms").toBe(1);
-        await vi.advanceTimersByTimeAsync(5_000 - 1 - 949);
-        expect(vi.getTimerCount(), "done waiting before 5 s").toBe(0);
+        await vi.advanceTimersByTimeAsync(999);
+        expect(settled, "teardown still pending at 999 ms").not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(settled, "teardown settles at 1000 ms").toHaveBeenCalledOnce();
         await expect(running).rejects.toThrow("asking the app to close failed");
         expect(exitAsks()).toBe(1);
         expect(JSON.parse(readFileSync(sidecar, "utf8")).lastReported).toBe("not reported");
@@ -1793,17 +1903,15 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
 
   it.each(["win32", "linux"] as const)(
     "stops a teardown polling a stale process list as the run closes, so nothing of it polls once things are put back (on %s)",
-    async (host) => {
-      let polls = 0;
-      let polled = () => {};
-      const polling = new Promise<void>((resolve) => (polled = resolve));
-      // The app's own row, kept after it quit: the teardown would poll it for ten seconds.
-      let stale: WindowsProcess | undefined;
-      const run = onHost(host, () =>
-        windowsRun(
+    (host) =>
+      onHost(host, async () => {
+        let polled = () => {};
+        const polling = new Promise<void>((resolve) => (polled = resolve));
+        // The app's own row, kept after it quit: the teardown would poll it for ten seconds.
+        let stale: WindowsProcess | undefined;
+        const app = await windowsRun(
           {
             listing: () => {
-              polls += 1;
               if (stale) polled();
               return stale ? [stale] : [];
             },
@@ -1815,16 +1923,17 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
             void teardown();
             await polling;
           },
-        ),
-      );
-      const app = await run;
-      expect(app && exitOf(app), "ended by its handle").not.toBe("not reported");
-      const after = polls;
-      // Two polls' time: a teardown still polling would have asked again.
-      await new Promise((resolve) => realSetTimeout(resolve, 450));
-      expect(polls, "no poll once the run was over").toBe(after);
-      expect(vi.mocked(execFileSync), "no command, on any platform").not.toHaveBeenCalled();
-    },
+        );
+        expect(app && exitOf(app), "ended by its handle").not.toBe("not reported");
+        const processList = vi.mocked(windowsProcesses);
+        const after = processList.mock.calls.length;
+        // Two polls' time: a teardown still polling would have asked again.
+        await new Promise((resolve) => realSetTimeout(resolve, 450));
+        expect(processList.mock.calls.length, "no process list call once the run was over").toBe(
+          after,
+        );
+        expect(vi.mocked(execFileSync), "no command, on any platform").not.toHaveBeenCalled();
+      }),
   );
 
   /** A run whose app outlived it, and what the test knows of that run. */

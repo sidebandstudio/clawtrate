@@ -172,9 +172,9 @@ export function overlayEvidence(exitFile: string) {
  * Writes `exit` beside every overlay report under the run's output folders,
  * apart from the exit the report read when it was kept: the runner may see the
  * app end only after the test's worker is gone. `lastReported` is asked once,
- * and only when there is a report to write it beside. Never throws; a write
- * that fails is printed, so it neither fails a clean run nor hides another
- * failure, and the next report still gets its record.
+ * and only when there is a report to write it beside. Never throws; a listing
+ * or write failure is printed without hiding another failure or stopping the
+ * next folder or report.
  */
 export async function recordTeardownExit(
   outputDirs: string[],
@@ -186,11 +186,21 @@ export async function recordTeardownExit(
       `how the app quit could not be recorded beside the overlay report${codeOf(problem)}`,
     );
   try {
-    const folders = outputDirs
-      .filter((dir) => existsSync(dir))
-      .flatMap((dir) => readdirSync(dir, { recursive: true, withFileTypes: true }))
-      .filter((entry) => entry.isFile() && entry.name === OVERLAY_REPORT)
-      .map((entry) => entry.parentPath);
+    // Folder by folder, not one recursive listing that one unlistable folder ends. Only real
+    // folders are entered: a link or junction can lead out of the run's output.
+    const folders: string[] = [];
+    const unlisted = [...outputDirs];
+    for (let dir = unlisted.shift(); dir !== undefined; dir = unlisted.shift()) {
+      try {
+        if (!existsSync(dir)) continue;
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          if (entry.isDirectory()) unlisted.push(join(dir, entry.name));
+          else if (entry.isFile() && entry.name === OVERLAY_REPORT) folders.push(dir);
+        }
+      } catch (problem) {
+        warn(problem);
+      }
+    }
     if (folders.length === 0) return;
     const record: TeardownExit = { ...exit, lastReported: await lastReported() };
     for (const folder of folders) {
