@@ -651,6 +651,13 @@ export function pasteboard(): string {
   return simctlRead(["pbpaste", env.device]);
 }
 
+/** Put text on the device's pasteboard. simctl reads it from stdin. */
+export function setPasteboard(text: string) {
+  const args = ["pbcopy", env.device];
+  const limit = simctlLimit(args);
+  simctlOutput(args, xcrunSimctl(args, limit, text), limit);
+}
+
 /** The system's text size, as Settings, Accessibility, Larger Text sets it. */
 export function textSize(size: "large" | "accessibility-extra-extra-extra-large") {
   simctl("ui", env.device, "content_size", size);

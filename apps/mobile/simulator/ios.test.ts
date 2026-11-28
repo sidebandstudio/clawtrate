@@ -82,6 +82,7 @@ import {
   operator,
   relay,
   pasteboard,
+  setPasteboard,
   protectedFront,
   protocolFiveGateway,
   Proxy,
@@ -965,6 +966,10 @@ describe("the iOS app", () => {
       see(lit("https://example.com/report")),
     ]);
     await shoot("transcript-link-address");
+    // The pasteboard may already hold the address from an earlier step. A placeholder,
+    // read back first, makes a Copy that did nothing fail the check.
+    setPasteboard("Clawtrate link check: before Copy");
+    expect(pasteboard()).toBe("Clawtrate link check: before Copy");
     await steps("hidden-link-copy", [
       tap(lit(LINK_WORDS.copy)),
       waitGone(lit(LINK_WORDS.outside), 10_000),
