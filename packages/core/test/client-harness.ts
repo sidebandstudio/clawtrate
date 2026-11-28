@@ -46,11 +46,16 @@ export function grantingGateway(): FakeGateway {
   gateway.handlers["chat.send"] = () => ({ runId: `run-${(run += 1)}`, status: "started" });
   gateway.handlers["chat.abort"] = () => ({ ok: true, aborted: true, runIds: [] });
   gateway.handlers["question.list"] = () => ({ questions: [] });
-  // Every gateway says who it is (`operator.read` on both versions): files wait for it.
-  gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway" });
   for (const method of ["exec.approval.list", "plugin.approval.list", "openclaw.approval.list"]) {
     gateway.handlers[method] = () => [];
   }
+  return gateway;
+}
+
+/** A granting gateway that says who it is, as every real one does: a file send waits for that. */
+export function identifiedGateway(deviceId = "gateway"): FakeGateway {
+  const gateway = grantingGateway();
+  gateway.handlers["gateway.identity.get"] = () => ({ deviceId });
   return gateway;
 }
 
