@@ -226,7 +226,12 @@
   }
 
   if (name) {
-    const fonts = document.fonts ? document.fonts.ready : Promise.resolve();
+    // The name's own font, not every font on the page: some browsers hold fonts.ready
+    // until the whole page has loaded.
+    const css = getComputedStyle(word);
+    const fonts = document.fonts
+      ? document.fonts.load(`${css.fontWeight} ${css.fontSize} ${css.fontFamily}`)
+      : Promise.resolve();
     Promise.race([
       fonts.then(
         () => false,

@@ -16,6 +16,8 @@
 (function () {
   const still = window.matchMedia("(prefers-reduced-motion: reduce)");
   const watch = "IntersectionObserver" in window;
+  // Whether the clips are being watched yet (see the end).
+  let watching = false;
   const clips = [];
 
   function clip({ fig, url, video, holder, button, big, names, onState }) {
@@ -150,8 +152,9 @@
       if (c.broken) return;
       c.refused = false;
       c.choice = c.playing || (c.pending && want()) ? "pause" : "play";
-      // A press counts as shown and seen, so it works without IntersectionObserver too.
-      if (c.choice === "play") c.shown = c.seen = c.seen || !watch;
+      // A press counts as shown and seen until the clips are watched, so it works early
+      // and without IntersectionObserver too.
+      if (c.choice === "play") c.shown = c.seen = c.seen || !watching;
       sync();
     }
     button.hidden = false;
@@ -257,7 +260,14 @@
         }),
       { threshold: [0, 0.33, 0.66] },
     );
-    clips.forEach((c) => seen.observe(c.fig));
+    // Watching starts once the page is parsed and its later scripts have run, when the
+    // browser has moved to a linked section; the buttons work before that.
+    const begin = () => {
+      watching = true;
+      clips.forEach((c) => seen.observe(c.fig));
+    };
+    if (document.readyState === "complete") begin();
+    else document.addEventListener("DOMContentLoaded", begin, { once: true });
   }
   document.addEventListener("visibilitychange", () => clips.forEach((c) => c.sync()));
   still.addEventListener("change", () =>
