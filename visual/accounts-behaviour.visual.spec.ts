@@ -2173,6 +2173,8 @@ test("F-474 #932: the fixture's Check again answers only the sign-in it was pres
     .getByRole("button", { name: /^xAI\b/ })
     .click();
   await expect(page.getByRole("heading", { name: "Signed in, not confirmed" })).toBeVisible();
+  // The clock stands still from here: the answer comes only when the test lets time pass.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
   await page.getByRole("button", { name: "Check again" }).click();
   // Before its answer, another sign-in takes its place.
   const stage = () =>

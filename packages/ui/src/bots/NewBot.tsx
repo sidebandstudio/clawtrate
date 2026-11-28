@@ -272,11 +272,21 @@ export function NewBot({
     ((accounts.signIn.stage === "failed" && accounts.signIn.unsure) ||
       accounts.signIn.stage === "unconfirmed" ||
       accounts.signIn.stage === "unverified");
-  if (first && signInUnsure && !unsure.some((each) => each.id === accounts.signIn!.id)) {
-    const { id, provider, known } = accounts.signIn!;
-    const next = [...unsure, { id, provider, known }];
-    setUnsure(next);
-    keepFirstDraft(draft.name, signedIn, next);
+  // Built once for this render: a choice cleared below is saved with it, in the same write.
+  const unsureNow =
+    first && signInUnsure && !unsure.some((each) => each.id === accounts.signIn!.id)
+      ? [
+          ...unsure,
+          {
+            id: accounts.signIn!.id,
+            provider: accounts.signIn!.provider,
+            known: accounts.signIn!.known,
+          },
+        ]
+      : unsure;
+  if (unsureNow !== unsure) {
+    setUnsure(unsureNow);
+    keepFirstDraft(draft.name, signedIn, unsureNow);
   }
   if (first && firstConnect === null && ready && canSubmitHere && admin) {
     // A saved choice that can no longer run a model gives way to the accounts that still can,
@@ -284,7 +294,7 @@ export function NewBot({
     const gone = signedIn !== null && firstChoice === null && candidates.length > 0;
     if (gone) {
       setSignedIn(null);
-      keepFirstDraft(draft.name, null);
+      keepFirstDraft(draft.name, null, unsureNow);
     }
     setConnectReadAt(connection.connectedAt);
     setKnownAtConnect(candidates.map((account) => account.id));
@@ -638,7 +648,9 @@ export function NewBot({
     const checkFailed =
       creation?.status === "failed" &&
       (creation.accountCheck === "unusable" || creation.accountCheck === "unchecked");
+    // One Account list: while the person has an account to name, that list is the one shown.
     const choices =
+      !nameIt &&
       (legacyCheck || checkFailed) &&
       candidates.some((account) => account.id !== signedIn) &&
       ready &&

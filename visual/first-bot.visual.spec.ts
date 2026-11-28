@@ -1,4 +1,4 @@
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
 import { contextFor, expect, hold, NOW, openFixture, release, settle, SIZES } from "./fixture.ts";
 
@@ -235,6 +235,16 @@ async function listedAfterSignIn(page: Page) {
       },
     }));
   });
+}
+
+/** Setup waits for the person to name the account a sign-in may have saved, then uses it. */
+async function expectNamedByThem(page: Page, dialog: Locator) {
+  const account = dialog.getByRole("combobox", { name: "Account" });
+  await expect(account).toHaveValue("");
+  await expect(account.locator("option[value='openai:second']")).toHaveCount(1);
+  await account.selectOption("openai:second");
+  await dialog.getByRole("button", { name: "Create bot" }).click();
+  await expect.poll(() => createdWith(page)).toEqual(["openai:second"]);
 }
 
 const createdWith = (page: Page) =>
@@ -648,6 +658,132 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await settle(page);
       await expect(dialog.getByRole("button", { name: "Create bot" })).toHaveCount(0);
       expect(await createdWith(page)).toEqual([]);
+      await expectNamedByThem(page, dialog);
+    });
+
+    test("F-504 #932: an unsure ending recorded as the chosen account goes keeps its record after closing", async ({
+      page,
+    }) => {
+      await openFixture(page, FIRST);
+      await providers(page);
+      await outsideAccounts(page, false, ["Workshop", "Studio"]);
+      await outsideAccounts(page, true, ["Workshop", "Studio"]);
+      const dialog = page.getByTestId("new-bot");
+      await dialog
+        .getByRole("combobox", { name: "Account" })
+        .selectOption({ label: "OpenAI · Studio" });
+      await dialog.getByRole("button", { name: "Close" }).click();
+      // While setup is closed a sign-in ends unsure, and the read after it lists only the account
+      // it may have saved: the opening that follows records the ending and clears the choice.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => {
+          const studio = state.accounts.accounts.find((each) => each.label === "Studio")!;
+          return {
+            ...state,
+            accounts: {
+              ...state.accounts,
+              accounts: [{ ...studio, id: "openai:second", label: null }],
+              signIn: {
+                id: "made-up-unsure",
+                method: "openai/openai-device-code",
+                provider: "openai",
+                label: "OpenAI",
+                flow: "code",
+                forBot: "main",
+                keptOnly: false,
+                stage: "failed",
+                step: null,
+                error: "The gateway sent a step Clawtrate can't read.",
+                cancelling: false,
+                saving: false,
+                startedAt: 0,
+                result: null,
+                byKey: false,
+                known: state.accounts.accounts.map((each) => each.id),
+                cancelUnknown: false,
+                unsure: true,
+              },
+            },
+          };
+        });
+      });
+      await page.getByRole("button", { name: "Get started" }).click();
+      await settle(page);
+      await dialog.getByRole("button", { name: "Close" }).click();
+      // The sign-in is let go; only what setup saved remembers how it ended.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: { ...state.accounts, signIn: null },
+        }));
+      });
+      await page.getByRole("button", { name: "Get started" }).click();
+      await settle(page);
+      await expect(dialog.getByRole("button", { name: "Create bot" })).toHaveCount(0);
+      expect(await createdWith(page)).toEqual([]);
+      await expectNamedByThem(page, dialog);
+    });
+
+    test("F-504 #932: after a failed check, the account a sign-in left unsure is offered in one list", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected&create=account-unusable`);
+      const dialog = await signIn(page);
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await expect(dialog.getByText("This account can’t run a model here.")).toBeVisible();
+      // A sign-in ends unsure; the read after it lists only the account it may have saved.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => {
+          const chosen = state.accounts.accounts.find((each) => each.id === "openai:second")!;
+          return {
+            ...state,
+            accounts: {
+              ...state.accounts,
+              accounts: [{ ...chosen, id: "openai:fresh", label: "Fresh" }],
+              signIn: {
+                id: "made-up-unsure",
+                method: "openai/openai-device-code",
+                provider: "openai",
+                label: "OpenAI",
+                flow: "code",
+                forBot: "main",
+                keptOnly: false,
+                stage: "failed",
+                step: null,
+                error: "The gateway sent a step Clawtrate can't read.",
+                cancelling: false,
+                saving: false,
+                startedAt: 0,
+                result: null,
+                byKey: false,
+                known: state.accounts.accounts.map((each) => each.id),
+                cancelUnknown: false,
+                unsure: true,
+              },
+            },
+          };
+        });
+      });
+      await settle(page);
+      await dialog.getByRole("button", { name: "Close" }).click();
+      await page.getByRole("button", { name: "Get started" }).click();
+      await settle(page);
+      const account = dialog.getByRole("combobox", { name: "Account" });
+      await expect(account).toHaveCount(1);
+      await expect(account).toHaveValue("");
+      await account.selectOption({ label: "OpenAI · Fresh" });
+      await expect(dialog.getByText("Uses OpenAI.")).toBeVisible();
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await expect.poll(() => createdWith(page)).toEqual(["openai:second", "openai:fresh"]);
     });
 
     test("F-504: an interrupted sign-in offers Try again after 45 seconds", async ({ page }) => {
