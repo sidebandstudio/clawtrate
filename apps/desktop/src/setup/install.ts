@@ -1463,8 +1463,8 @@ export class Installer {
   /**
    * Whether the attempt's lock says a program of it may still run, in this app process or an
    * earlier one: tried without keeping it. Where the lock can't tell (an older build's attempt,
-   * whose programs hold none, or app data that isn't on this computer's own disk, where a lock
-   * can't be trusted), an unfinished attempt with files of its own is held until nothing of it
+   * whose programs hold none, app data that isn't on this computer's own disk, where a lock
+   * can't be trusted, or a lock that can't be tried at all), an unfinished attempt with files of its own is held until nothing of it
    * has changed for `LEGACY_QUIET_MS`, then treated as `main` treats it. Nothing is held when
    * there is no attempt, or while this run holds the lock itself.
    */
@@ -1482,7 +1482,10 @@ export class Installer {
       kept.stage !== "installed" &&
       (await presence(place.programDir)) !== "absent";
     if (!(await this.onLocalDisk())) return (await unfinished()) && (await this.changedLately());
-    if ((await testLock(this.lockFile, this.lockPlatform)) !== "free") return true;
+    const state = await testLock(this.lockFile, this.lockPlatform);
+    if (state === "held") return true;
+    // A lock that can't be tried (Linux without `flock`) tells nothing either.
+    if (state === "unknown") return (await unfinished()) && (await this.changedLately());
     return kept?.lock !== 1 && (await unfinished()) && (await this.changedLately());
   }
 
@@ -1520,17 +1523,26 @@ export class Installer {
       }
     }
     if (await this.attemptHeld()) return "held";
-    // Off this computer's own disk nothing is taken: past the check above, the moves go on.
-    const lock: HeldLock | string = (await this.onLocalDisk())
-      ? await takeLock(this.lockFile, this.lockPlatform)
-      : { release: async () => {} };
-    if (typeof lock === "string") return "held";
+    // Nothing is taken off this computer's own disk (past the check above, the moves go on),
+    // nor where no attempt is there at all: a look with nothing to move makes no lock file.
+    const { place } = this.options;
+    const nothing =
+      (await presence(place.recordFile)) === "absent" &&
+      (await presence(place.programDir)) === "absent" &&
+      (await presence(this.removalPaths.root)) === "absent";
+    const lock: HeldLock | string =
+      !nothing && (await this.onLocalDisk())
+        ? await takeLock(this.lockFile, this.lockPlatform)
+        : { release: async () => {} };
+    if (lock === "held") return "held";
     this.holding = 1;
     try {
       return await moves();
     } finally {
       this.holding = 0;
-      await lock.release();
+      // A lock that couldn't be taken at all ("unknown") holds nothing: past the check above,
+      // the moves went on as on `main`.
+      if (typeof lock !== "string") await lock.release();
     }
   }
 
@@ -1755,7 +1767,17 @@ export class Installer {
     return this.withLock(() => this.restoreRemovalHeld(removal));
   }
 
-  private async restoreRemovalHeld(removal: Removal): Promise<boolean> {
+  private async restoreRemovalHeld(read: Removal): Promise<boolean> {
+    // Read again under the lock: a removal finished and staged anew since the caller's read is
+    // another one's, and nothing of it is put back.
+    const removal = await this.removal();
+    if (
+      !removal ||
+      removal.id !== read.id ||
+      removal.receipt.text !== read.receipt.text ||
+      !same(removal.receipt.stat, read.receipt.stat)
+    )
+      return false;
     if (removal.bundleGone || !(await this.serviceAbsent())) return false;
     const staged = removal.moves.filter((move) => move.staged);
     if (
