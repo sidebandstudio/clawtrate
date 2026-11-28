@@ -1716,6 +1716,26 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     expect(gw.kept().claims).toEqual([]);
   });
 
+  it("F-552: a rename is confirmed only from the bot list its own read back returned: with that reply set aside, it isn't, and its claim stays", async () => {
+    const gw = gateway();
+    const me = device(gw);
+    const refresh = me.ctx.refreshBots;
+    // The read back's reply is set aside; the bots kept here already show the new name.
+    me.ctx.refreshBots = async () => (gw.state.updates.length > 0 ? null : refresh());
+    me.engine.sent(KEY, "run-1", "call yourself Juniper");
+    await me.engine.afterRun("pip", KEY, "run-1");
+    expect(gw.state.updates).toEqual(["Juniper"]);
+    expect(me.line()).toMatchObject({
+      status: "failed",
+      error:
+        "Rename was sent, but Clawtrate couldn't read the bot list again, so it isn't confirmed.",
+    });
+    const kept = gw.kept();
+    expect(kept.changes.map((each) => each.done)).toEqual([undefined]);
+    expect(kept.claims).toHaveLength(1);
+    expect(kept.counts).toEqual([]);
+  });
+
   it("F-552: Undo sends nothing when the final read shows another bot with the name it puts back", async () => {
     const gw = gateway();
     const me = device(gw);

@@ -629,6 +629,8 @@ const NOTHING_SENT = "The connection changed, so nothing was sent.";
 const NO_LONGER = "That change can no longer be undone.";
 const UNCONFIRMED = "Clawtrate couldn't read the bot list again, so Undo isn't confirmed.";
 const STILL = "Undo was sent, but the gateway still lists this name.";
+const RENAME_UNCONFIRMED =
+  "Rename was sent, but Clawtrate couldn't read the bot list again, so it isn't confirmed.";
 const UNRECORDED =
   "Clawtrate couldn't save this rename to the gateway's record yet, so its Undo and count may be missing.";
 
@@ -1075,11 +1077,13 @@ export class BotNames {
       }
       if (!sent) throw new Error(NOTHING_SENT);
       await this.keepPictureOutOfFile(botId, op);
-      // Read back and confirmed only on the connection the rename was sent on (`op`): after a
-      // reconnect its claim stays, for the record to settle by the name the gateway lists.
-      if (this.current(op)) await this.ctx.refreshBots().catch(() => {});
+      // Read back and confirmed only on the connection the rename was sent on (`op`), from the
+      // list that read returned: after a reconnect, or with no list, its claim stays, for the
+      // record to settle by the name the gateway lists.
+      const reread = this.current(op) ? await this.ctx.refreshBots().catch(() => null) : null;
       if (epoch !== this.epoch || !this.current(op)) throw new Error(CONNECTION_CHANGED_AFTER_SEND);
-      if (this.ctx.bots().find((each) => each.id === botId)?.name !== name)
+      if (!reread) throw new Error(RENAME_UNCONFIRMED);
+      if (reread.find((each) => each.id === botId)?.name !== name)
         throw new Error(`Rename was sent, but the gateway's bot list doesn't show ${name} yet.`);
       // Confirmed by the bot list: marked done and counted, and the claim let go.
       // Settling the record does this for a claim whose rename the bot list shows; counted once.
