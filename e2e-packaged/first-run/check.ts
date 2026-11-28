@@ -34,11 +34,13 @@ import {
 } from "./public-result.ts";
 import {
   composerLabel,
+  conversationView,
   gatewayRows,
   gatewayVersionOf,
   grantedScopes,
   pictureDecision,
-  repliesShown,
+  repliesIn,
+  replyAfterSend,
   REQUIRED_SCOPES,
 } from "./screens.ts";
 import { observeMac } from "./system-observation.ts";
@@ -126,7 +128,11 @@ type PressPurpose = "person" | "inspection" | "fixture";
 const trace: RawResult["trace"] = [];
 const pictures: RawPicture[] = [];
 const pressCounts: Record<PressPurpose, number> = { person: 0, inspection: 0, fixture: 0 };
-const accessibility = { rereads: 0, recovered: 0 };
+const accessibility: { rereads: number; recovered: number; lostRead: string | null } = {
+  rereads: 0,
+  recovered: 0,
+  lostRead: null,
+};
 const start = performance.now();
 const journey: RawResult["journey"] = {
   installFinishedAt: null,
@@ -194,11 +200,12 @@ function osascript(mode: string, target: string) {
   return run(
     "/usr/bin/osascript",
     [join(import.meta.dirname, "window.applescript"), String(child!.pid), mode, target],
-    { timeout: 12_000 },
+    // A conversation is read child by child, which takes longer than a whole-window read.
+    { timeout: mode === "conversation" ? 30_000 : 12_000 },
   ).then(({ stdout }) => stdout.trimEnd());
 }
 
-const READS = new Set(["read", "transcript"]);
+const READS = new Set(["read", "conversation"]);
 
 async function ax(mode: string, target = ""): Promise<string> {
   if (launchError) throw new Stop("app-did-not-start", launchError.message);
@@ -220,6 +227,7 @@ async function ax(mode: string, target = ""): Promise<string> {
       return text;
     } catch (again) {
       if (!appAlive()) throw new Stop("app-stopped", "Clawtrate quit during a read.");
+      accessibility.lostRead = mode === "read" ? "window-read" : "conversation-read";
       throw new Stop("lost-view-of-app", `Two reads of the window failed. ${show(again)}`);
     }
   }
@@ -610,10 +618,9 @@ async function observeAccountSheet(savedAt: number): Promise<NonNullable<typeof 
   }
 }
 
-/** How many of the scripted model's replies the open conversation shows, by the latest read. */
-async function transcriptReplies(): Promise<number | null> {
-  return repliesShown((await ax("transcript")).split("\n"), latest, SCRIPTED_REPLY);
-}
+/** The open conversation's Conversation region: its composer and its Transcript's turns. */
+const readConversation = async () =>
+  conversationView(await ax("conversation"), SCRIPTED_REPLY, FIRST_MESSAGE);
 
 try {
   await step(0, async () => {
@@ -738,15 +745,16 @@ try {
       throw new Stop("probe-no-scripted-response", "Create bot made no scripted request.");
     }
 
-    // A new conversation has no Transcript region until its first message; its empty state
-    // counts as no replies only while the composer is still the one Create opened.
-    let repliesBefore: number | null = null;
-    for (let tries = 0; tries < 20 && repliesBefore === null; tries += 1) {
-      await readWindow();
-      if (composerLabel(latest) === conversation) repliesBefore = await transcriptReplies();
-      if (repliesBefore === null) await sleep(500);
+    // A new conversation has no Transcript region until its first message; its empty first
+    // state counts as no replies. Either is read only inside the Conversation region whose
+    // composer is the one Create opened.
+    let before: Awaited<ReturnType<typeof readConversation>> | null = null;
+    for (let tries = 0; tries < 20 && before === null; tries += 1) {
+      const view = await readConversation();
+      if (view.composer === conversation && repliesIn(view) !== null) before = view;
+      else await sleep(500);
     }
-    if (repliesBefore === null) {
+    if (before === null) {
       throw new Stop(
         "transcript-not-found",
         "The new conversation shows neither a transcript nor its empty first state.",
@@ -757,13 +765,13 @@ try {
     record({ kind: "type", text: FIRST_MESSAGE });
     await ax("type", FIRST_MESSAGE);
     await press("Return", "person", "enter");
-    // A reply counts only in the transcript of the conversation Create opened, and only once
-    // the scripted provider has answered the message.
+    // A reply counts only as a new reply turn after the sent message's turn, in the Transcript
+    // of the conversation Create opened, and only once the scripted provider has answered.
+    const sentFrom = before;
     await waitFor(
       "scripted-reply",
       async () =>
-        composerLabel(latest) === conversation &&
-        ((await transcriptReplies()) ?? 0) > repliesBefore &&
+        replyAfterSend(sentFrom, await readConversation(), conversation!) &&
         (await successfulScriptedRequests(provider!)) > requestsBeforeSend,
       120,
     );

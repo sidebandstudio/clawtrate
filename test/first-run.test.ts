@@ -13,12 +13,14 @@ import {
 } from "../e2e-packaged/first-run/public-result.ts";
 import {
   composerLabel,
+  conversationView,
   gatewayRows,
   gatewayVersionOf,
   grantedScopes,
   pictureDecision,
   privateText,
-  repliesShown,
+  repliesIn,
+  replyAfterSend,
   REQUIRED_SCOPES,
   screenOf,
 } from "../e2e-packaged/first-run/screens.ts";
@@ -212,7 +214,7 @@ function rawResult(): RawResult {
       savedBeforeConnected: true,
     },
     pressCounts: { person: 4, inspection: 2, fixture: 0 },
-    accessibility: { rereads: 1, recovered: 1 },
+    accessibility: { rereads: 1, recovered: 1, lostRead: "conversation-read" },
     trace: [
       {
         kind: "press",
@@ -328,6 +330,21 @@ describe("Packaged first run public result", () => {
     expect(assertPublic(publicResult(raw)).pictures).toEqual([
       { file: "06-first-bot-replies.png", screen: "unlisted", withheld: "unlisted" },
     ]);
+  });
+
+  it("names the read that lost the view of the app by a fixed id only", () => {
+    const raw = rawResult();
+    expect(assertPublic(publicResult(raw)).accessibility).toEqual({
+      rereads: 1,
+      recovered: 1,
+      lostRead: "conversation-read",
+    });
+    raw.accessibility.lostRead = "window-read";
+    expect(publicResult(raw).accessibility.lostRead).toBe("window-read");
+    for (const value of [TOKEN, seeded("read"), null]) {
+      raw.accessibility.lostRead = value;
+      expect(assertPublic(publicResult(raw)).accessibility.lostRead).toBeNull();
+    }
   });
 
   it("passes a full walk and records the version against the build's pin", () => {
@@ -542,40 +559,113 @@ describe("Packaged first run Gateway page", () => {
     expect(composerLabel([{ role: "AXStaticText", text: "Message Juniper" }])).toBeNull();
   });
 
-  it("counts replies in the transcript, and none in the empty first conversation", () => {
-    const reply = "This is the scripted development model.";
-    const empty = [
-      { role: "AXHeading", text: "Send a message to start" },
-      { role: "AXTextArea", text: "Message Juniper" },
-    ];
-    // A new conversation has no Transcript region: its empty first state is no replies.
-    expect(repliesShown(["AXTranscript\tmissing"], empty, reply)).toBe(0);
-    // Neither a transcript nor that empty state: nothing is known.
-    expect(
-      repliesShown(
-        ["AXTranscript\tmissing"],
-        [{ role: "AXHeading", text: "Nothing here yet" }],
-        reply,
-      ),
-    ).toBeNull();
-    expect(
-      repliesShown(
-        ["AXTranscript\tmissing"],
-        [{ role: "AXStaticText", text: `Juniper said: ${reply}` }],
-        reply,
-      ),
-    ).toBeNull();
-    // Once the Transcript is there it alone counts, whatever else the window shows.
-    const transcript = [
-      "AXHeading\tNew task",
-      "AXStaticText\tHello from the packaged first-run check.",
-      `AXStaticText\t${reply}`,
-      "AXTranscript\tfound",
-    ];
-    expect(repliesShown(transcript, empty, reply)).toBe(1);
-    expect(repliesShown(transcript.slice(0, 2).concat("AXTranscript\tfound"), empty, reply)).toBe(
-      0,
+  // The `conversation` read's shape, as the hosted probe of #1158 saw the first conversation:
+  // depth, role, subrole, DOM classes and, for text, heading and composer, the words.
+  const REPLY = "This is the scripted development model.";
+  const row = (depth: number, role: string, subrole = "", classes = "", words = "") =>
+    [depth, role, subrole, classes, words].join("\t");
+  const region = (body: string[], composer = "Message Juniper") =>
+    [
+      row(0, "AXGroup", "AXLandmarkRegion", "conversation"),
+      row(1, "AXGroup", "AXSectionHeader", "conversation-header"),
+      row(2, "AXButton", "", "title-pill"),
+      row(1, "AXGroup", "", "transcript-wrap"),
+      ...body,
+      row(1, "AXGroup", "AXSectionFooter", "composer"),
+      row(2, "AXGroup", "", "composer-box"),
+      row(3, "AXButton", "", "icon-button"),
+      row(3, "AXTextArea", "", "composer-input", composer),
+    ].join("\n");
+  const empty = region([
+    row(2, "AXGroup", "", "transcript"),
+    row(3, "AXHeading", "", "", "Send a message to start"),
+    row(4, "AXStaticText", "", "", "Send a message to start"),
+  ]);
+  const turn = (...texts: string[]) => [
+    row(3, "AXGroup", "", "turn"),
+    row(4, "AXGroup", "", "msg-unit"),
+    row(5, "AXGroup", "", "bubble"),
+    ...texts.flatMap((text) => [row(6, "AXGroup"), row(7, "AXStaticText", "", "", text)]),
+  ];
+  const transcript = (...turns: string[][]) =>
+    region([
+      row(2, "AXGroup", "AXLandmarkRegion", "transcript"),
+      row(3, "AXHeading", "", "task-line", "Main"),
+      row(4, "AXStaticText", "", "", "Main"),
+      row(3, "AXGroup", "", "stamp"),
+      row(4, "AXStaticText", "", "", "Today 7:25 PM"),
+      ...turns.flat(),
+      row(3, "AXGroup", "AXApplicationStatus", "visually-hidden"),
+    ]);
+  const view = (raw: string) => conversationView(raw, REPLY, FIRST_MESSAGE);
+  // The reply quotes the message back, as the scripted model does.
+  const replyTurn = turn(`${REPLY} It has no reply written for:`, FIRST_MESSAGE, "Send #help");
+
+  it("reads the empty first conversation as no replies, inside its Conversation region", () => {
+    expect(view(empty)).toEqual({ composer: "Message Juniper", turns: null, emptyFirst: true });
+    expect(repliesIn(view(empty))).toBe(0);
+    // Another empty state, or none, is not a count.
+    expect(repliesIn(view(empty.replace("Send a message to start", "Nothing here yet")))).toBe(
+      null,
     );
+    expect(view("")).toEqual({ composer: null, turns: null, emptyFirst: false });
+    // A composer outside the region's footer doesn't name the conversation.
+    expect(
+      view(
+        [
+          row(0, "AXGroup", "AXLandmarkRegion", "conversation"),
+          row(1, "AXTextArea", "", "", "Message Juniper"),
+        ].join("\n"),
+      ).composer,
+    ).toBeNull();
+  });
+
+  it("classifies each turn of the Transcript region", () => {
+    const after = view(transcript(turn(FIRST_MESSAGE), replyTurn));
+    expect(after).toEqual({
+      composer: "Message Juniper",
+      turns: ["message", "reply"],
+      emptyFirst: false,
+    });
+    expect(repliesIn(after)).toBe(1);
+    // A text of the reply outside a turn, or a Transcript that isn't the landmark, is no reply.
+    const outside = transcript(turn(FIRST_MESSAGE)).replace(
+      "Today 7:25 PM",
+      `${REPLY} It has no reply written for:`,
+    );
+    expect(repliesIn(view(outside))).toBe(0);
+    const notLandmark = transcript(turn(FIRST_MESSAGE), replyTurn).replace(
+      "AXLandmarkRegion\ttranscript",
+      "\ttranscript",
+    );
+    expect(view(notLandmark).turns).toBeNull();
+  });
+
+  it("requires a new reply turn after the sent message, in the same conversation", () => {
+    const before = view(empty);
+    const after = view(transcript(turn(FIRST_MESSAGE), replyTurn));
+    expect(replyAfterSend(before, after, "Message Juniper")).toBe(true);
+    // The message alone, before the reply arrives.
+    expect(replyAfterSend(before, view(transcript(turn(FIRST_MESSAGE))), "Message Juniper")).toBe(
+      false,
+    );
+    // Another conversation's composer, before or after.
+    expect(replyAfterSend(before, after, "Message Other")).toBe(false);
+    const elsewhere = view(
+      transcript(turn(FIRST_MESSAGE), replyTurn).replace("Message Juniper", "Message Other"),
+    );
+    expect(replyAfterSend(before, elsewhere, "Message Juniper")).toBe(false);
+    // A reply that was already there, followed by the message: no new reply after the send.
+    const earlier = view(transcript(replyTurn));
+    expect(
+      replyAfterSend(earlier, view(transcript(replyTurn, turn(FIRST_MESSAGE))), "Message Juniper"),
+    ).toBe(false);
+    // More replies, but none after the last sent message.
+    expect(
+      replyAfterSend(before, view(transcript(replyTurn, turn(FIRST_MESSAGE))), "Message Juniper"),
+    ).toBe(false);
+    // A before that wasn't read is never a pass.
+    expect(replyAfterSend(view(""), after, "Message Juniper")).toBe(false);
   });
 });
 

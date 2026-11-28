@@ -7,6 +7,9 @@ import { isSettingsReadLine, settingsReadCounts, settingsReadLog } from "./setti
 import { PICTURE_SCREENS, REQUIRED_SCOPES, WITHHELD } from "./screens.ts";
 import { FORBIDDEN_KINDS, STEPS, verdict, type StepStatus } from "./verdict.ts";
 
+/** The read whose second try failed, when the check lost its view of the app. */
+export const LOST_READS = ["window-read", "conversation-read"] as const;
+
 /** The message the check types. The public trace names it only as "first-message". */
 export const FIRST_MESSAGE = "Hello from the packaged first-run check.";
 
@@ -177,7 +180,7 @@ export type RawResult = {
   accountProbe: { checkingScreenObserved: boolean; scriptedResponses: number } | null;
   accountTiming: Record<string, number | boolean | null>;
   pressCounts: Record<string, number>;
-  accessibility: { rereads: number; recovered: number };
+  accessibility: { rereads: number; recovered: number; lostRead?: string | null };
   trace: {
     kind: string;
     text: string;
@@ -347,6 +350,7 @@ export function publicResult(raw: RawResult) {
     accessibility: {
       rereads: number(raw.accessibility.rereads) ?? 0,
       recovered: number(raw.accessibility.recovered) ?? 0,
+      lostRead: LOST_READS.find((id) => id === raw.accessibility.lostRead) ?? null,
     },
     trace: raw.trace.flatMap((entry) => {
       const base = { seconds: number(entry.seconds) ?? 0, step: pick(entry.step, STEPS, STEPS[0]) };
@@ -418,6 +422,7 @@ const ANYWHERE = new Set<string>([
   ...PICTURE_SCREENS,
   ...WITHHELD,
   ...PERMISSION_OWNERS,
+  ...LOST_READS,
   "passed",
   "failed",
   "not-reached",

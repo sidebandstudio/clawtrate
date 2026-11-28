@@ -55,20 +55,102 @@ export function screenOf(elements: readonly Element[]): PictureScreen | null {
   return null;
 }
 
-/**
- * How many scripted replies the open conversation shows: those in its Transcript region, or
- * none while it is still the bot's empty first conversation, which the app shows without a
- * Transcript region. Null when the window shows neither.
- */
-export function repliesShown(
-  transcript: readonly string[],
-  window: readonly Element[],
-  reply: string,
-): number | null {
-  if (transcript.includes("AXTranscript\tfound")) {
-    return transcript.filter((line) => line.includes(reply)).length;
+/** The open conversation as its Conversation region reads, child by child. */
+export type ConversationView = {
+  /** The label of the composer in this region's footer, which names the conversation. */
+  composer: string | null;
+  /** Its Transcript region's turns in order, or null while it has none. */
+  turns: ("reply" | "message" | "other")[] | null;
+  /** No Transcript yet, and the empty state of a bot's first conversation instead. */
+  emptyFirst: boolean;
+};
+
+type Node = { role: string; subrole: string; classes: string[]; words: string; kids: Node[] };
+
+function nodes(raw: string): Node[] {
+  const roots: Node[] = [];
+  const open: Node[] = [];
+  for (const line of raw.split("\n")) {
+    const [depthText = "", role = "", subrole = "", classes = "", ...rest] = line.split("\t");
+    if (!/^\d+$/.test(depthText) || !role) continue;
+    const depth = Number(depthText);
+    const node = {
+      role,
+      subrole,
+      classes: classes.split(" ").filter(Boolean),
+      words: rest.join("\t").trim(),
+      kids: [],
+    };
+    open.length = Math.min(open.length, depth);
+    if (depth === 0) roots.push(node);
+    else if (open.length === depth) open[depth - 1]!.kids.push(node);
+    else continue;
+    open[depth] = node;
   }
-  return has(window, /^Send a message to start$/, ["AXHeading", "AXStaticText"]) ? 0 : null;
+  return roots;
+}
+
+const below = (node: Node): Node[] => node.kids.flatMap((kid) => [kid, ...below(kid)]);
+
+/**
+ * Reads the `conversation` dump: the composer in the region's footer, and each `turn` of its
+ * Transcript region (an AXLandmarkRegion with the class `transcript`) as the scripted reply if a
+ * text in it holds the reply, the sent message if a text in it is exactly that, or other.
+ */
+export function conversationView(raw: string, reply: string, message: string): ConversationView {
+  const region = nodes(raw).find(
+    (node) => node.subrole === "AXLandmarkRegion" && node.classes.includes("conversation"),
+  );
+  const all = region ? below(region) : [];
+  const footer = all.find((node) => node.subrole === "AXSectionFooter");
+  const composer =
+    (footer ? below(footer) : []).find(
+      (node) => node.role === "AXTextArea" && /^Message /.test(node.words),
+    )?.words ?? null;
+  const transcript = all.find(
+    (node) => node.subrole === "AXLandmarkRegion" && node.classes.includes("transcript"),
+  );
+  const texts = (node: Node) =>
+    below(node)
+      .filter(({ role }) => role === "AXStaticText")
+      .map(({ words }) => words);
+  const turns = transcript
+    ? transcript.kids
+        .filter((kid) => kid.classes.includes("turn"))
+        .map((turn) =>
+          texts(turn).some((text) => text.includes(reply))
+            ? "reply"
+            : texts(turn).includes(message)
+              ? "message"
+              : "other",
+        )
+    : null;
+  const emptyFirst =
+    !transcript &&
+    all.some(({ role, words }) => role === "AXHeading" && words === "Send a message to start");
+  return { composer, turns, emptyFirst };
+}
+
+/** Scripted replies the conversation shows: none in its empty first state, null if unread. */
+export const repliesIn = (view: ConversationView) =>
+  view.turns ? view.turns.filter((turn) => turn === "reply").length : view.emptyFirst ? 0 : null;
+
+/**
+ * A new scripted reply after the send, in the same conversation: the composer is unchanged,
+ * there is one reply more than before the send, and the last turn of the sent message has a
+ * reply turn after it.
+ */
+export function replyAfterSend(
+  before: ConversationView,
+  after: ConversationView,
+  conversation: string,
+): boolean {
+  const was = repliesIn(before);
+  const now = repliesIn(after);
+  if (was === null || now === null || !after.turns) return false;
+  if (before.composer !== conversation || after.composer !== conversation) return false;
+  const sent = after.turns.lastIndexOf("message");
+  return now > was && sent >= 0 && after.turns.indexOf("reply", sent + 1) > sent;
 }
 
 const HOME = /\/(?:Users|home)\/|~\//;

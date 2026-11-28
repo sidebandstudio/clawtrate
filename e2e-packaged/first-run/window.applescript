@@ -59,6 +59,51 @@ on systemDialogs(appPid)
   return dialogRows
 end systemDialogs
 
+-- One attribute as text, or "" when it is missing or can't be read.
+on attr(el, attrName)
+  tell application "System Events"
+    try
+      set found to value of attribute attrName of el
+      if found is missing value then return ""
+      if class of found is list then
+        set saved to AppleScript's text item delimiters
+        set AppleScript's text item delimiters to " "
+        set joined to found as text
+        set AppleScript's text item delimiters to saved
+        return joined
+      end if
+      return found as text
+    on error
+      return ""
+    end try
+  end tell
+end attr
+
+-- A subtree, one node per line: depth, role, subrole, DOM classes and, for text, heading and
+-- composer, the words. A message's action toolbar and the inside of controls are skipped.
+on nodesOf(el, depth)
+  set roleName to my attr(el, "AXRole")
+  if roleName is "AXToolbar" then return ""
+  set nodeWords to ""
+  if roleName is "AXStaticText" then set nodeWords to my attr(el, "AXValue")
+  if roleName is "AXHeading" then set nodeWords to my attr(el, "AXTitle")
+  if roleName is "AXTextArea" then set nodeWords to my attr(el, "AXDescription")
+  set row to (depth as text) & tab & roleName & tab & my attr(el, "AXSubrole") & tab & my attr(el, "AXDOMClassList") & tab & my flat(nodeWords) & linefeed
+  if depth < 40 and roleName is in {"AXGroup", "AXHeading", "AXList"} then
+    tell application "System Events"
+      try
+        set kids to UI elements of el
+      on error
+        set kids to {}
+      end try
+    end tell
+    repeat with kid in kids
+      set row to row & my nodesOf(contents of kid, depth + 1)
+    end repeat
+  end if
+  return row
+end nodesOf
+
 on run argv
   set pid to item 1 of argv as integer
   set mode to item 2 of argv
@@ -90,33 +135,16 @@ on run argv
       return (leftEdge as text) & "," & topEdge & "," & windowWidth & "," & windowHeight
     end if
     set itemsInWindow to {appWindow} & (entire contents of appWindow)
-    -- Only the open conversation's messages: the text inside the region named Transcript.
-    if mode is "transcript" then
+    -- Only the open conversation: the region named Conversation, walked child by child, since
+    -- reading a web region's whole contents at once fails (-1700) once it holds messages.
+    if mode is "conversation" then
       repeat with itemInList in itemsInWindow
         set uiItem to contents of itemInList
-        set regionName to ""
-        try
-          set regionName to value of attribute "AXDescription" of uiItem as text
-        end try
-        if regionName is not "Transcript" then
-          try
-            set regionName to value of attribute "AXTitle" of uiItem as text
-          end try
-        end if
-        if regionName is "Transcript" then
-          repeat with innerItem in entire contents of uiItem
-            set innerElement to contents of innerItem
-            try
-              set innerRole to value of attribute "AXRole" of innerElement
-              if innerRole is in {"AXStaticText", "AXHeading"} then
-                set output to output & innerRole & tab & my flat(my labelOf(innerElement, innerRole)) & linefeed
-              end if
-            end try
-          end repeat
-          return output & "AXTranscript" & tab & "found"
+        if my attr(uiItem, "AXSubrole") is "AXLandmarkRegion" and my attr(uiItem, "AXDescription") is "Conversation" then
+          return my nodesOf(uiItem, 0)
         end if
       end repeat
-      return "AXTranscript" & tab & "missing"
+      return ""
     end if
     repeat with itemInList in itemsInWindow
       set uiItem to contents of itemInList
