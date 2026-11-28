@@ -151,6 +151,53 @@ export const waitFor = (selector: Selector | string, ms = 60_000): Step => ({
 export const waitGone = (selector: Selector | string, ms = 60_000): Step => ({
   extendedWaitUntil: { notVisible: selector, timeout: ms },
 });
+/** The label of each tap a `tapUntilGone` makes, in order, as Maestro's output names it. */
+const tapLabels = new WeakMap<Step[], string[]>();
+
+/**
+ * Tap `target` until `gone` has gone, as a person taps again when a tap doesn't take: the tap,
+ * then a wait of up to `ms` for it to go, at most `tries` times, and only while it is still
+ * there. The last wait is the check's: still there then, the steps fail. Each tap is labelled
+ * "<label> (<n> of <tries>)", so `tapsTaken` can tell from Maestro's output which tap took.
+ */
+export function tapUntilGone(
+  target: Selector,
+  gone: Selector | string,
+  label: string,
+  { tries = 3, ms = 10_000 }: { tries?: number; ms?: number } = {},
+): Step[] {
+  const labels = Array.from({ length: tries }, (_, at) => `${label} (${at + 1} of ${tries})`);
+  const tapAt = (each: number): Step => ({ tapOn: { ...target, label: labels[each - 1] } });
+  const wait = (last: boolean): Step => ({
+    extendedWaitUntil: { notVisible: gone, timeout: ms, ...(last ? {} : { optional: true }) },
+  });
+  const commands: Step[] = [tapAt(1), wait(tries === 1)];
+  for (let each = 2; each <= tries; each += 1)
+    commands.push({
+      runFlow: { when: { visible: gone }, commands: [tapAt(each), wait(each === tries)] },
+    });
+  tapLabels.set(commands, labels);
+  return commands;
+}
+
+/** A line for the run's report, which CI shows as a notice or a warning even when it passes. */
+export type ReportLine = { message: string; type: "notice" | "warning" };
+
+/**
+ * Which of a `tapUntilGone`'s taps closed `what`, for the run's report, read from Maestro's
+ * output of steps that passed with them. Maestro names each tap that ran as "<label>...
+ * COMPLETED", and steps that passed ended on the last tap that ran. When the output doesn't tell,
+ * because it names no tap, or names one without the tap before it, a warning says so.
+ */
+export function tapsTaken(close: Step[], output: string, what: string): ReportLine {
+  const labels = tapLabels.get(close) ?? [];
+  const ran = labels.map((label) => output.includes(`${label}... COMPLETED`));
+  const taps = ran.includes(false) ? ran.indexOf(false) : ran.length;
+  if (taps === 0 || ran.slice(taps).includes(true))
+    return { message: `Maestro's output didn't say which tap closed ${what}`, type: "warning" };
+  const of = taps === 1 ? "" : ` of ${labels.length}`;
+  return { message: `${what} closed on tap ${taps}${of}`, type: "notice" };
+}
 /**
  * Swipe until the element is wholly on screen. Maestro looks before each swipe
  * and stops once `ms` has passed, so a long scroll needs time for every swipe
@@ -770,17 +817,28 @@ export function helloWatcher(): (chunk: Buffer) => boolean {
 }
 
 /**
+ * The most connects Reconnect may abandon before the one that settles. #678's run on a slow hosted
+ * runner abandoned two, and three leaves room for a slower one. More is a retry storm.
+ */
+const MAX_ABANDONED = 3;
+
+/**
  * Whether the WebSockets opened since Reconnect was tapped are one connection that stayed up (#611).
- * One that got hello and is still open passes. So do two, when the first closed without hello and
- * the second got it and is still open: on a slow hosted runner the app can give up on a first
- * connect that hasn't answered and open another. One that got hello and then closed has dropped,
- * and two that each got hello are a drop and a reconnect: both fail, as does anything else.
+ * It passes up to three connections that closed without hello, then one that got hello and is
+ * still open. A connect that never got hello was abandoned, not dropped: on a slow hosted runner
+ * the app can give up on several connects the gateway hasn't answered and open another each time
+ * (#611, #1032). Neither of the check's waits bounds how many: Maestro's 180 s wait for the
+ * connected dot only limits how long they can go on, and the list is read after a separate wait of
+ * up to 120 s for the status strip to go. So the cap does, and a fourth abandoned connect fails.
+ * One that got hello and then closed has dropped, and two that each got hello are a drop and a
+ * reconnect: both fail, as do a last connection without hello or no longer open, one without
+ * hello that is still open, and none.
  */
 export function reconnectedOnce(since: readonly ProxiedConnection[]): boolean {
-  const [first, second] = since;
-  if (since.length === 1) return first!.hello && !first!.closed;
-  if (since.length === 2) return !first!.hello && first!.closed && second!.hello && !second!.closed;
-  return false;
+  const last = since.at(-1);
+  if (!last?.hello || last.closed) return false;
+  const abandoned = since.slice(0, -1);
+  return abandoned.length <= MAX_ABANDONED && abandoned.every((each) => !each.hello && each.closed);
 }
 
 /** One line per connection, with times in ms from `from`. */
