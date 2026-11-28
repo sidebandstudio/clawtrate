@@ -219,7 +219,7 @@ export function createRuns(api, options = {}) {
     if (run && run.kind === "check-in" && run.checkInNotes === undefined && options.notesOf) {
       run.checkInNotes =
         typeof event?.prompt === "string" ? options.notesOf(event.prompt) : undefined;
-      if (run.checkInNotes !== undefined) options.sawCheckInNotes?.(run);
+      if (run.checkInNotes !== undefined) options.sawCheckInNotes?.(run, event.prompt);
     }
   });
   api.on("before_message_write", (event, ctx) => {

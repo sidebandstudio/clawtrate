@@ -2,7 +2,7 @@
 // records what the plugin registers. The read tools' are test/runs.test.ts.
 
 import { describe, expect, it } from "vitest";
-import { DEFINITION_MAX_BYTES, createHooks, rosterIds } from "../lib/hooks.js";
+import { DEFINITIONS_MAX, DEFINITION_MAX_BYTES, createHooks, rosterIds } from "../lib/hooks.js";
 import { SAID } from "../lib/holds.js";
 import { memoryStore } from "./harness.ts";
 
@@ -267,7 +267,70 @@ describe("a routine that ends itself", () => {
     expect(await h.ended.lookup("j2:ru")).toBeUndefined();
   });
 
-  it.each(["reported", "its own update"])(
+  it("two runs sharing a notes write's call id each settle their own, and a result that matches no pending write writes nothing", async () => {
+    const h = host({ version: "2026.11.10" });
+    const ok = (v: Json) => ({ content: [{ type: "text", text: JSON.stringify(v) }] });
+    const runOf = (runId: string, jobId: string) => ({
+      ...typed,
+      runId,
+      sessionKey: `agent:pip:cron:${jobId}:run:${runId}`,
+      trigger: "cron",
+      jobId,
+    });
+    const notesCall = (runId: string, action: string, id: string, extra: Json = {}) => ({
+      ...call("automations", { action, ...extra }, id),
+      runId,
+    });
+    const set = (runId: string) =>
+      notesCall(runId, "scratch_set", "s1", { content: `- ${runId}`, expectedRevision: 0 });
+    for (const [runId, jobId] of [
+      ["rr", "j9"],
+      ["rs", "j8"],
+    ] as const) {
+      const ctx = { ...toolCtx, sessionKey: runOf(runId, jobId).sessionKey };
+      await h.fire("before_prompt_build", {}, runOf(runId, jobId));
+      const get = notesCall(runId, "scratch_get", `g-${runId}`);
+      await h.fire("before_tool_call", get, ctx);
+      await h.fire(
+        "after_tool_call",
+        { ...get, result: ok({ scratch: null, currentRevision: 0 }) },
+        ctx,
+      );
+      expect(await h.fire("before_tool_call", set(runId), ctx)).toBeUndefined();
+    }
+    const journal = (jobId: string) =>
+      [...h.notes.rows.keys()].filter((k) => k.startsWith(`journal:routine:${jobId}:`));
+    // A result of another tool in the same run, with the same call id: not the notes write's.
+    await h.fire(
+      "after_tool_call",
+      {
+        ...call("read", { path: "x" }, "s1"),
+        runId: "rs",
+        result: ok({ ok: true, currentRevision: 9 }),
+      },
+      toolCtx,
+    );
+    // The first run's write fails; the second's succeeds.
+    await h.fire("after_tool_call", { ...set("rr"), result: ok({ ok: false }) }, toolCtx);
+    await h.fire(
+      "after_tool_call",
+      { ...set("rs"), result: ok({ ok: true, currentRevision: 1 }) },
+      toolCtx,
+    );
+    expect(journal("j9")).toHaveLength(0);
+    expect(journal("j8")).toHaveLength(1);
+    expect(await h.notes.lookup("owner:routine:j8")).toMatchObject({ agentId: "pip", revision: 1 });
+    expect(await h.notes.lookup("owner:routine:j9")).toBeUndefined();
+    // A third run's result with the same call id: no write of its was admitted.
+    await h.fire(
+      "after_tool_call",
+      { ...set("rt"), result: ok({ ok: true, currentRevision: 2 }) },
+      toolCtx,
+    );
+    expect([...h.notes.rows.keys()].filter((k) => k.startsWith("journal:"))).toHaveLength(1);
+  });
+
+  it.each(["a reported edit", "a reported edit after its record was let go", "its own update"])(
     "a routine changed by %s after its removal was admitted isn't journaled as complete",
     async (change) => {
       const h = host();
@@ -291,7 +354,11 @@ describe("a routine that ends itself", () => {
       expect(await h.fire("before_tool_call", remove, {})).toBeUndefined();
       // Edited between admission and removal: by a person, as the gateway
       // reports it, or by an update call the plugin let through.
-      if (change === "reported")
+      if (change === "a reported edit after its record was let go")
+        // Other routines' reports push this one's record, and its full copy, out.
+        for (let i = 0; i < DEFINITIONS_MAX; i++)
+          await h.fire("cron_changed", { action: "added", jobId: `o${i}`, job: { id: `o${i}` } });
+      if (change.startsWith("a reported edit"))
         await h.fire("cron_changed", {
           action: "updated",
           jobId: "j1",
@@ -617,6 +684,40 @@ describe("fix round 2", () => {
       block: true,
       blockReason: SAID.notesTheirs,
     });
+  });
+
+  it("round 4: accepted check-in notes that hold the heading themselves are journaled once a check-in shows them saved", async () => {
+    const h = host();
+    const checkIn = (runId: string) => ({ ...typed, runId, trigger: "heartbeat" });
+    const heading = "\n\nHeartbeat monitor scratch:\n";
+    const next = `- water plants${heading}- a list of its own`;
+    const write = (runId: string, scratch: string, id: string) => ({
+      ...call("heartbeat_respond", { status: "ok", scratch }, id),
+      runId,
+    });
+    await h.fire("before_prompt_build", { prompt: "Follow the notes." }, checkIn("h1"));
+    expect(await h.fire("before_tool_call", write("h1", next, "n1"), toolCtx)).toBeUndefined();
+    await h.fire(
+      "after_tool_call",
+      { ...write("h1", next, "n1"), result: ok({ ok: true }) },
+      toolCtx,
+    );
+    await h.fire(
+      "before_prompt_build",
+      { prompt: `Follow the notes.${heading}${next}` },
+      checkIn("h2"),
+    );
+    // Its notes as the prompt's last heading shows them aren't the whole text it
+    // wrote: a replacement is refused, and nothing is overwritten (#1020). The
+    // call also waits for the check-in's settling.
+    expect(
+      await h.fire("before_tool_call", write("h2", "- feed cat", "n2"), toolCtx),
+    ).toMatchObject({
+      block: true,
+    });
+    const journal = [...h.notes.rows.keys()].filter((k) => k.startsWith("journal:check-in:pip:"));
+    expect(journal).toHaveLength(1);
+    expect(await h.notes.lookup("owner:check-in:pip")).toMatchObject({ agentId: "pip" });
   });
 
   it("D8: a routine's notes on 2026.11.10 need its run's scratch_get, and the revision it read", async () => {

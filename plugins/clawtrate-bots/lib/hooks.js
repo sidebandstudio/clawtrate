@@ -49,13 +49,13 @@ export const notesHash = (text) =>
  * them last, after "Heartbeat monitor scratch:" (dist/heartbeat-runner-run-PCcyazhe.mjs,
  * `appendHeartbeatScratch`), and leaves them out when there are none.
  */
+const CHECK_IN_MARKER = "\n\nHeartbeat monitor scratch:\n";
 export function checkInNotesOf(prompt) {
-  const marker = "\n\nHeartbeat monitor scratch:\n";
-  const at = String(prompt).lastIndexOf(marker);
+  const at = String(prompt).lastIndexOf(CHECK_IN_MARKER);
   return at === -1
     ? ""
     : String(prompt)
-        .slice(at + marker.length)
+        .slice(at + CHECK_IN_MARKER.length)
         .trim();
 }
 /** Removals let through and waiting for their result, at most this many. */
@@ -129,8 +129,14 @@ export function rosterIds(cfg) {
   return ["main"];
 }
 
-/** A removal waiting for its result, by its run and call: two runs can reuse a call id. */
+/** A removal or notes write waiting for its result, by its run and call: two runs can reuse a call id. */
 const endingKey = (run, callId) => `${run?.runId ?? ""}\0${callId}`;
+
+/** The tool and scheduler action of a call, so a result is matched to the call it answers. */
+const callOf = (event) => ({
+  tool: String(event?.toolName ?? "").toLowerCase(),
+  action: String(event?.params?.action ?? "").toLowerCase(),
+});
 
 /** Whether a scheduler call's result says it failed. */
 const failedResult = (event) =>
@@ -216,12 +222,19 @@ export function createHooks(api, options = {}) {
    * a save that lost a revision race or failed leaves the journal and the owner
    * record as they were. Until then the proposal is pending.
    */
-  function sawCheckInNotes(run) {
+  function sawCheckInNotes(run, prompt) {
     const scope = `check-in:${String(run?.agentId ?? "").toLowerCase()}`;
     const wrote = proposed.get(scope);
     if (!wrote) return;
     proposed.delete(scope);
-    if (notesHash(run.checkInNotes) !== notesHash(wrote.next)) return;
+    // Notes that hold the heading themselves end the prompt with the heading
+    // and the whole proposal, whichever heading checkInNotesOf found.
+    const shown =
+      notesHash(run.checkInNotes) === notesHash(wrote.next) ||
+      String(prompt ?? "")
+        .trimEnd()
+        .endsWith(CHECK_IN_MARKER + String(wrote.next ?? "").trim());
+    if (!shown) return;
     const done = settleNotes(wrote)
       .catch(() => {})
       .finally(() => {
@@ -265,9 +278,13 @@ export function createHooks(api, options = {}) {
     const name = String(event?.toolName ?? "");
     const callId = String(event?.toolCallId ?? "");
     const failed = failedResult(event);
-    const wrote = noting.get(callId);
+    const notingKey = endingKey(run, callId);
+    const admitted = noting.get(notingKey);
+    // A result from another tool than the notes write admitted leaves that write pending.
+    const { tool, action: called } = callOf(event);
+    const wrote = admitted?.tool === tool && admitted.action === called ? admitted : null;
     if (wrote) {
-      noting.delete(callId);
+      noting.delete(notingKey);
       if (failed) {
         // not written
       } else if (wrote.scope.startsWith("check-in:")) {
@@ -366,19 +383,22 @@ export function createHooks(api, options = {}) {
       return;
     }
     // Ordinary runs also move the timestamp. Only an update can use the
-    // timestamp alone as evidence of a change to an unreported field.
-    const invalidatesFull =
-      known?.full &&
+    // timestamp alone as evidence of a change to an unreported field. With no
+    // earlier report to compare (never seen, or let go), any report but the
+    // add's may be a change: a pending removal isn't complete after it.
+    const changed =
       event.action !== "added" &&
-      ((edited && (!known.reported || previousAt !== updatedAtMs)) ||
-        (known.reported && canonical(previousFields) !== canonical(fields)));
+      (!known?.reported ||
+        (edited && previousAt !== updatedAtMs) ||
+        canonical(previousFields) !== canonical(fields));
+    const invalidatesFull = Boolean(known?.full) && changed;
     know(id, {
       reported,
       enabled: reported.enabled === true,
       editedAt,
       ...(invalidatesFull ? { full: undefined } : {}),
     });
-    if (invalidatesFull) changedWhileEnding(id);
+    if (changed) changedWhileEnding(id);
   });
 
   // A routine that ended itself, as journaled: what step 3's line and Undo read.
@@ -473,8 +493,9 @@ export function createHooks(api, options = {}) {
         notes: holdOf(event, caller) === "notes" ? await notesContext(event, run, caller) : null,
       });
       if (decision.notesWrite) {
-        noting.set(String(event?.toolCallId ?? ""), {
+        noting.set(endingKey(run, String(event?.toolCallId ?? "")), {
           ...decision.notesWrite,
+          ...callOf(event),
           agentId: caller,
           runId: run?.runId ?? null,
         });
