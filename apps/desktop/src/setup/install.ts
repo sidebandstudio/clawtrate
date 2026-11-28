@@ -1311,7 +1311,9 @@ export class Installer {
       },
       null,
     );
-    if (result.failed || result.timedOut || result.tooLarge) return "unreadable";
+    // A probe whose group outlived it isn't taken at its word: never "absent".
+    if (result.failed || result.timedOut || result.tooLarge || result.lingering)
+      return "unreadable";
     if (place.platform === "darwin") {
       if (result.exitCode === 0) return "there";
       if (result.exitCode === LAUNCHD_NO_SUCH_SERVICE) return "absent";
@@ -2078,6 +2080,26 @@ export class Installer {
     action?: InstallAction,
     expectedId?: string,
   ): Promise<InstallOutcome> {
+    const outcome = await this.steps(progress, action, expectedId);
+    // Whichever step it was (the service's install, onboarding, its settings, the service's
+    // start): while a command of this attempt that outlived itself may still run, a failure keeps
+    // the files and says so, so no Continue or Remove is offered beside it. Once its group has
+    // ended (the runner says none is left), the failure says what happened to the files.
+    if (
+      !outcome.ok &&
+      this.lingering &&
+      this.programsLeft() &&
+      outcome.failure.cleanup !== "running"
+    )
+      return { ok: false, failure: { ...outcome.failure, cleanup: "running", retry: false } };
+    return outcome;
+  }
+
+  private async steps(
+    progress: (install: SetupInstall) => void,
+    action?: InstallAction,
+    expectedId?: string,
+  ): Promise<InstallOutcome> {
     const { place, pins } = this.options;
     await assertMayInstall(place, pins, {
       personsApp: this.options.personsApp,
@@ -2390,10 +2412,16 @@ export class Installer {
         },
         port,
       );
+      // A status read whose group outlived it: no later read may finish setup while it runs.
+      if (status.lingering) return kept("not-answering", { cleanup: "running" }, 3);
       if (ok(status) && now() <= until && readAnswering(status.stdout, port, pins.version)) break;
       if (now() >= until || this.closing) return kept("not-answering", {}, 3);
       await sleep(Math.min(STATUS_EVERY_MS, Math.max(0, until - now())));
     }
+    // Never "installed" while a command of this attempt that outlived itself may still run,
+    // whichever step it was: the files are kept, and the card says a program is still running.
+    if (this.lingering && this.programsLeft())
+      return kept("not-answering", { cleanup: "running" }, 3);
     try {
       await this.writeStage(id, "installed", port);
     } catch {
