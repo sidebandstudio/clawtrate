@@ -23,7 +23,7 @@ let host: { child: ChildProcess; url: string; data: string } | null = null;
 let page: Page;
 let admin: OperatorSession;
 let before: string | null = null;
-let initialModel: unknown;
+let initialModel: { value: unknown } | null = null;
 
 async function approve(): Promise<void> {
   await expect
@@ -81,7 +81,9 @@ test.beforeAll(async ({ accountsInstance, browser }) => {
     [...ACCOUNT_CLIENTS.admin.scopes],
     [...ACCOUNT_CLIENTS.admin.caps],
   );
-  initialModel = (await admin.request<ConfigRead>("config.get", {})).config.agents?.defaults?.model;
+  initialModel = {
+    value: (await admin.request<ConfigRead>("config.get", {})).config.agents?.defaults?.model,
+  };
   before = await primary();
   const data = mkdtempSync(join(tmpdir(), "clawtrate-models-"));
   const started = startHost(INSTANCE, STATIC, data);
@@ -105,8 +107,8 @@ test.beforeAll(async ({ accountsInstance, browser }) => {
 test.afterAll(async () => {
   // The instance is shared with the other accounts specs: its default model goes back.
   try {
-    if (admin) {
-      const original = initialModel as { fallbacks?: string[]; primary?: string } | null;
+    if (admin && initialModel) {
+      const original = initialModel.value as { fallbacks?: string[]; primary?: string } | null;
       const model =
         original && typeof original === "object"
           ? {
@@ -114,7 +116,7 @@ test.afterAll(async () => {
               primary: original.primary ?? null,
               fallbacks: original.fallbacks ?? null,
             }
-          : (initialModel ?? null);
+          : (initialModel.value ?? null);
       const read = await admin.request<ConfigRead>("config.get", {});
       await admin.request("config.patch", {
         raw: JSON.stringify({ agents: { defaults: { model } } }),

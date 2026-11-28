@@ -94,6 +94,20 @@ describe("F-613: Settings › Models: the defaults every bot uses", () => {
     ]);
   });
 
+  it("rejects replacement of a whole backup list that changed after the host saw it", async () => {
+    const { client, fake, stamp, accounts } = await models();
+    (fake.config.agents as { defaults: Record<string, unknown> }).defaults.model = {
+      primary: "acme/dev-1",
+      fallbacks: ["globex/dev-1"],
+    };
+    fake.revision += 1;
+    await expect(client.setModelDefaults({ fallbacks: [] }, false, stamp)).rejects.toThrow(
+      "Changed on another device. Choose the change again to save.",
+    );
+    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+    expect(accounts().defaults?.fallbacks).toEqual(["globex/dev-1"]);
+  });
+
   it("turns a string default into an object without dropping its primary", async () => {
     const { client, fake, stamp, accounts } = await models();
     (fake.config.agents as { defaults: Record<string, unknown> }).defaults.model = "acme/dev-1";
@@ -578,6 +592,7 @@ describe("F-613: Settings › Models: the defaults every bot uses", () => {
       client.putBackModelDefaults(stamp, accounts().defaultsChange?.id),
     ).rejects.toThrow();
     expect(primaryOf(fake)).toBe("acme/dev-1@acme:home");
+    expect(accounts().defaults?.primary).toBe("acme/dev-1@acme:home");
     expect(accounts().defaultsChange).toMatchObject({
       status: "failed",
       error: "Changed on another device. Choose the change again to save.",

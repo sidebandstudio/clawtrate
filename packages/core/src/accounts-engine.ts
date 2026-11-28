@@ -2930,6 +2930,7 @@ export class AccountsEngine {
     const gatewayId = ctx.gatewayNow();
     const resets = this.resets;
     const target = ctx.target();
+    const shownFallbacks = ctx.get().defaults?.fallbacks ?? null;
     const retired = () => {
       const here = ctx.gatewayNow();
       return (
@@ -2959,6 +2960,16 @@ export class AccountsEngine {
     if (editingBackups && (found.backupsUnread || list.length > MAX_FALLBACKS)) {
       ctx.update((a) => ({ ...a, defaults: found, defaultModel: found.primary }));
       throw new Error("Lists with more than 16 backup models can't be edited here.");
+    }
+    // Whole-list callers can replace only the list the host had read when they asked.
+    if (
+      !previous &&
+      !edit &&
+      editingBackups &&
+      !sameDefaults({ fallbacks: shownFallbacks }, { fallbacks: found.fallbacks })
+    ) {
+      ctx.update((a) => ({ ...a, defaults: found, defaultModel: found.primary }));
+      throw new Error("Changed on another device. Choose the change again to save.");
     }
     let after = requested;
     if (edit) {
