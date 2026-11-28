@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Clawtrate — Your OpenClaw bots, in one app</title>
+    <title>Clawtrate. Your OpenClaw agents, orchestrated.</title>
     <meta
       name="description"
       content="Clawtrate is a free, open-source desktop app for OpenClaw. Your bots work without stopping to ask, with every step in plain words. Bring your own model provider. Beta for Mac."
@@ -14,7 +14,7 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Clawtrate" />
     <meta property="og:url" content="https://clawtrate.dev/" />
-    <meta property="og:title" content="Your OpenClaw bots, in one app" />
+    <meta property="og:title" content="Clawtrate. Your OpenClaw agents, orchestrated." />
     <meta
       property="og:description"
       content="Clawtrate is a free, open-source desktop app for OpenClaw. Your bots work without stopping to ask, with every step in plain words. Bring your own model provider. Beta for Mac."
@@ -45,6 +45,9 @@
           document.documentElement.dataset.theme = "light";
       } catch (e) {}
       document.documentElement.classList.add("js");
+      // The name assembles once on load, unless motion is reduced.
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+        document.documentElement.classList.add("intro");
     </script>
   </head>
   <body>
@@ -64,8 +67,8 @@
           <span>Clawtrate</span>
         </a>
         <nav aria-label="Sections">
-          <a href="#start">Get started</a>
           <a href="#tour">The app</a>
+          <a href="#start">Get started</a>
           <a href="#beta">In the beta</a>
           <a href="https://github.com/sidebandstudio/clawtrate">GitHub</a>
         </nav>
@@ -87,28 +90,34 @@
     </header>
 
     <main id="main">
-      <!-- The first screen: what it is, the download, the command, and the app doing its job. -->
+      <!-- The first screen: the name, made of the slogan's two halves (OpenClaw + orchestrate), the
+           download, and the launch film playing by itself. -->
       <section class="hero" aria-labelledby="hero-title">
-        <div class="hero-copy">
-          <h1 id="hero-title" class="rise">Your OpenClaw bots, in one app.</h1>
-          <p class="lede rise">
-            A free, open-source desktop app for OpenClaw. Your bots work without stopping to ask,
-            with every step in plain words. Bring your own model provider.
-          </p>
-          <div class="get rise">
-            <a class="btn btn-primary" href="download/mac/" data-claw-cue="hero-claw">
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M8 2.75v7.5M4.75 7 8 10.25 11.25 7M3 13.25h10" />
-              </svg>
-              Download for Mac
-            </a>
-            <p class="get-setup">Clawtrate sets up OpenClaw if you don't have it.</p>
-            <p class="get-note">
-              Beta for Apple silicon and Intel, signed and notarized by Apple.
-              <a href="https://github.com/sidebandstudio/clawtrate/releases">All releases</a>
-            </p>
-          </div>
-          <div class="cmd rise">
+        <h1 id="hero-title" class="hero-title" data-name>
+          <span class="name"
+            ><img class="name-logo" src="logo.webp" width="160" height="160" alt="" /><span
+              class="name-word"
+              >Clawtrate</span
+            ></span
+          >
+          <span class="slogan"
+            >Your Open<span class="frag frag-claw">Claw</span> agents, orches<span
+              class="frag frag-trate"
+              >trate</span
+            >d.</span
+          >
+        </h1>
+        <p class="lede rise">
+          A free, open-source desktop app for OpenClaw. Bring your own model provider.
+        </p>
+        <div class="get rise">
+          <a class="btn btn-primary" href="download/mac/" data-claw-cue="hero-claw">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M8 2.75v7.5M4.75 7 8 10.25 11.25 7M3 13.25h10" />
+            </svg>
+            Download for Mac
+          </a>
+          <div class="cmd">
             <p class="cmd-label" id="cmd-hero-label">Or install from Terminal</p>
             <div class="cmd-switch" data-cmd>
               <div class="cmd-tabs" data-cmd-tabs>
@@ -134,10 +143,17 @@
             </div>
           </div>
         </div>
+        <p class="get-setup rise">Clawtrate sets up OpenClaw if you don't have it.</p>
+        <p class="get-note rise">
+          Beta for Apple silicon and Intel, signed and notarized by Apple.
+          <a href="https://github.com/sidebandstudio/clawtrate/releases">All releases</a>
+        </p>
 
-        <!-- The launch film: one message, 23 actions, and a look around the app. Nothing loads until it is played. -->
+        <!-- The launch film plays by itself, muted, on a loop, with a pause button. Under reduced
+             motion it waits on its poster for a press. -->
         <figure class="film rise" data-film data-state="idle">
-          <!-- A Clawling on the window's ledge. It leans in while the film plays and cheers when it ends. -->
+          <!-- A Clawling on the window's ledge. It watches the pointer, leans in while the film
+               plays, and cheers each time the film comes round. -->
           <button
             id="hero-claw"
             class="claw claw-perch"
@@ -660,26 +676,43 @@
             <video
               class="film-video"
               controls
+              muted
+              loop
               preload="none"
               playsinline
               poster="media/clawtrate-launch-poster.jpg"
               width="1920"
               height="1080"
-              aria-label="After one message, Otto runs 23 actions listed in plain words with no approval step, followed by the whole app, the sidebar, a message between bots, a call to T3 Code, provider accounts, routines and usage."
+              aria-label="Silent 30-second video. After one message, Otto runs 23 actions listed as plain-words cards, followed by the bots and tasks sidebar, a message between two bots, a call to T3 Code, connecting a provider account, routines, and usage."
             >
               <source src="media/clawtrate-launch.mp4" type="video/mp4" />
             </video>
             <button
               class="film-play"
               type="button"
-              aria-label="Play the Clawtrate walkthrough video"
+              aria-label="Play the walkthrough video"
               data-film-play
               hidden
             >
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5.5v13l10.5-6.5z" /></svg>
             </button>
+            <button
+              class="loop-toggle"
+              type="button"
+              data-film-toggle
+              data-pause="Pause the walkthrough video"
+              data-play="Play the walkthrough video"
+              aria-label="Pause the walkthrough video"
+              hidden
+            >
+              <svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M5.5 3.5v9M10.5 3.5v9" />
+              </svg>
+              <svg class="i-play" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M5 3.2v9.6L12.8 8z" />
+              </svg>
+            </button>
           </div>
-          <figcaption>30 seconds, silent. All titles appear on screen.</figcaption>
         </figure>
       </section>
 
@@ -750,318 +783,640 @@
         </ul>
       </section>
 
-      <!-- Getting started: setting OpenClaw up from Clawtrate leads, with the app's own setup
-           screens from its fixture mode; the other two situations follow, quieter. -->
-      <section id="start" class="start" aria-labelledby="start-title">
-        <div class="start-head">
-          <h2 id="start-title" class="rise">
-            From download to a working bot, nothing preinstalled
-          </h2>
-          <p class="rise">Clawtrate sets up OpenClaw with nothing to type.</p>
+      <!-- The app at work: looping clips of the real app from its fixture mode, each with a label
+           and a title. Posters load as they come near; a clip plays only while it is on screen. -->
+      <section id="tour" class="tour" aria-labelledby="tour-title">
+        <h2 id="tour-title" class="rise">See it at work</h2>
+        <div
+          class="tiles"
+          data-tiles
+          data-pause="Pause clip for {title}"
+          data-play="Play clip for {title}"
+        >
+          <figure class="tile tile-wide rise" data-loop="work">
+            <div class="tile-media">
+              <img
+                src="media/loops/work.webp"
+                width="1280"
+                height="800"
+                loading="lazy"
+                decoding="async"
+                alt="A Clawtrate conversation in dark mode. After one message, plain-words action cards appear one after another under the bot's reply."
+              />
+              <button class="loop-toggle" type="button" hidden>
+                <svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M5.5 3.5v9M10.5 3.5v9" />
+                </svg>
+                <svg class="i-play" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M5 3.2v9.6L12.8 8z" />
+                </svg>
+              </button>
+            </div>
+            <figcaption>
+              <span class="pill">Actions</span>
+              <span class="tile-title">Bots don't stop to ask</span>
+            </figcaption>
+          </figure>
+          <figure class="tile rise" data-loop="provider">
+            <div class="tile-media">
+              <img
+                src="media/loops/provider.webp"
+                width="800"
+                height="1000"
+                loading="lazy"
+                decoding="async"
+                alt="The Connect an account sheet in Clawtrate's dark theme showing provider logo tiles and an API key option, as a provider account becomes connected."
+              />
+              <button class="loop-toggle" type="button" hidden>
+                <svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M5.5 3.5v9M10.5 3.5v9" />
+                </svg>
+                <svg class="i-play" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M5 3.2v9.6L12.8 8z" />
+                </svg>
+              </button>
+            </div>
+            <figcaption>
+              <span class="pill">Providers</span>
+              <span class="tile-title">Bring your own provider</span>
+            </figcaption>
+          </figure>
+          <figure class="tile rise" data-loop="messaged">
+            <div class="tile-media">
+              <img
+                src="media/loops/messaged.webp"
+                width="800"
+                height="1000"
+                loading="lazy"
+                decoding="async"
+                alt="A Messaged card in Clawtrate's dark theme. Otto asks another bot, Marlow, for a two-line entry for the house log, and Marlow's reply arrives."
+              />
+              <button class="loop-toggle" type="button" hidden>
+                <svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M5.5 3.5v9M10.5 3.5v9" />
+                </svg>
+                <svg class="i-play" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M5 3.2v9.6L12.8 8z" />
+                </svg>
+              </button>
+            </div>
+            <!-- A Claw peeks over this tile's top edge. It watches the pointer and comes up when a
+                 tile is hovered. -->
+            <div class="peek" aria-hidden="true" data-peek>
+              <svg
+                class="claw-art peek-art"
+                viewBox="0 0 40 40"
+                data-state="idle"
+                data-gaze="-0.82 0.25"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <g data-s="idle">
+                  <g
+                    data-part="creature"
+                    style="transform-box: view-box; transform-origin: 20px 35px"
+                  >
+                    <g
+                      data-part="arm"
+                      style="transform-box: view-box; transform-origin: 10.1px 27.5px"
+                    >
+                      <path
+                        stroke="#cf7ee8"
+                        stroke-width="2.5"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        d="M10.1 27.5L5.54 23.13"
+                      />
+                      <circle
+                        data-part="claw"
+                        fill="none"
+                        stroke="#cf7ee8"
+                        stroke-width="2.89"
+                        pathLength="100"
+                        stroke-dasharray="78 22"
+                        transform="rotate(-92.4 5.54 23.13)"
+                        cx="5.54"
+                        cy="23.13"
+                        r="2.72"
+                      />
+                    </g>
+                    <g
+                      data-part="arm"
+                      style="transform-box: view-box; transform-origin: 29.9px 27.5px"
+                    >
+                      <path
+                        stroke="#cf7ee8"
+                        stroke-width="2.5"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        d="M29.9 27.5L36.38 21.29"
+                      />
+                      <circle
+                        data-part="claw"
+                        fill="none"
+                        stroke="#cf7ee8"
+                        stroke-width="4.59"
+                        pathLength="100"
+                        stroke-dasharray="78 22"
+                        transform="rotate(-8.4 36.38 21.29)"
+                        cx="36.38"
+                        cy="21.29"
+                        r="4.32"
+                      />
+                    </g>
+                    <path
+                      data-part="stalk"
+                      fill="none"
+                      stroke="#cf7ee8"
+                      stroke-width="2.4"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M16.6 21.5Q15.8 15.55 15 9.6"
+                    />
+                    <path
+                      data-part="stalk"
+                      fill="none"
+                      stroke="#cf7ee8"
+                      stroke-width="2.4"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M23.4 21.5Q24.2 15.55 25 9.6"
+                    />
+                    <g data-part="body" fill="#cf7ee8">
+                      <path
+                        d="M8.5 30.5C8.5 22 13.5 17.5 20 17.5S31.5 22 31.5 30.5C31.5 32.7 30.2 34 28 34H12C9.8 34 8.5 32.7 8.5 30.5Z"
+                      />
+                    </g>
+                    <path
+                      data-part="mouth"
+                      fill="none"
+                      stroke="#16181b"
+                      stroke-width="1.3"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M18.2 27.4Q20 29.1 21.8 27.4"
+                    />
+                    <g data-part="eye" transform="translate(15 9.6)">
+                      <circle fill="#cf7ee8" cx="0" cy="0" r="4.35" />
+                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
+                      <circle data-part="pupil" fill="#16181b" cx="-0.82" cy="0.25" r="1.67" />
+                      <g fill="#cf7ee8" clip-path="url(#claw-eye)">
+                        <rect
+                          data-part="lid"
+                          style="
+                            transform-box: view-box;
+                            transform-origin: 0px 0px;
+                            animation: av-blink 5600ms cubic-bezier(0.25, 0.1, 0.25, 1) 1600ms
+                              infinite;
+                          "
+                          x="-6"
+                          y="-10.1"
+                          width="12"
+                          height="7"
+                        />
+                      </g>
+                    </g>
+                    <g data-part="eye" transform="translate(25 9.6)">
+                      <circle fill="#cf7ee8" cx="0" cy="0" r="4.35" />
+                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
+                      <circle data-part="pupil" fill="#16181b" cx="-0.82" cy="0.25" r="1.67" />
+                      <g fill="#cf7ee8" clip-path="url(#claw-eye)">
+                        <rect
+                          data-part="lid"
+                          style="
+                            transform-box: view-box;
+                            transform-origin: 0px 0px;
+                            animation: av-blink 5600ms cubic-bezier(0.25, 0.1, 0.25, 1) 1650ms
+                              infinite;
+                          "
+                          x="-6"
+                          y="-10.1"
+                          width="12"
+                          height="7"
+                        />
+                      </g>
+                    </g>
+                  </g>
+                </g>
+                <g data-s="waiting">
+                  <g
+                    data-part="creature"
+                    style="
+                      transform-box: view-box;
+                      transform-origin: 20px 35px;
+                      animation: av-lean 2600ms cubic-bezier(0.45, 0, 0.55, 1) 0ms infinite;
+                    "
+                  >
+                    <g
+                      data-part="arm"
+                      style="transform-box: view-box; transform-origin: 10.1px 27.5px"
+                    >
+                      <path
+                        stroke="#cf7ee8"
+                        stroke-width="2.5"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        d="M10.1 27.5L5.54 23.13"
+                      />
+                      <circle
+                        data-part="claw"
+                        fill="none"
+                        stroke="#cf7ee8"
+                        stroke-width="2.89"
+                        pathLength="100"
+                        stroke-dasharray="78 22"
+                        transform="rotate(-92.4 5.54 23.13)"
+                        cx="5.54"
+                        cy="23.13"
+                        r="2.72"
+                      />
+                    </g>
+                    <g
+                      class="av-still"
+                      data-part="arm"
+                      style="
+                        transform-box: view-box;
+                        transform-origin: 29.9px 27.5px;
+                        animation: av-wave 900ms cubic-bezier(0.45, 0, 0.55, 1) 0ms infinite;
+                        --av-still: -54deg;
+                      "
+                    >
+                      <path
+                        stroke="#cf7ee8"
+                        stroke-width="2.5"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        d="M29.9 27.5L36.38 21.29"
+                      />
+                      <circle
+                        data-part="claw"
+                        fill="none"
+                        stroke="#cf7ee8"
+                        stroke-width="4.59"
+                        pathLength="100"
+                        stroke-dasharray="78 22"
+                        transform="rotate(-8.4 36.38 21.29)"
+                        cx="36.38"
+                        cy="21.29"
+                        r="4.32"
+                      />
+                    </g>
+                    <path
+                      data-part="stalk"
+                      fill="none"
+                      stroke="#cf7ee8"
+                      stroke-width="2.4"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M16.6 21.5Q15.8 14.95 15 8.4"
+                    />
+                    <path
+                      data-part="stalk"
+                      fill="none"
+                      stroke="#cf7ee8"
+                      stroke-width="2.4"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M23.4 21.5Q24.2 14.95 25 8.4"
+                    />
+                    <g data-part="body" fill="#cf7ee8">
+                      <path
+                        d="M8.5 30.5C8.5 22 13.5 17.5 20 17.5S31.5 22 31.5 30.5C31.5 32.7 30.2 34 28 34H12C9.8 34 8.5 32.7 8.5 30.5Z"
+                      />
+                    </g>
+                    <path
+                      data-part="mouth"
+                      fill="#16181b"
+                      d="M17.8 27.2H22.2Q22.2 30.2 20 30.2Q17.8 30.2 17.8 27.2Z"
+                    />
+                    <g data-part="eye" transform="translate(15 8.4) scale(1.1)">
+                      <circle fill="#cf7ee8" cx="0" cy="0" r="4.35" />
+                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
+                      <circle data-part="pupil" fill="#16181b" cx="0" cy="0.07" r="1.67" />
+                      <circle data-part="glint" fill="#ffffff" cx="-0.64" cy="-0.63" r="0.57" />
+                      <g fill="#cf7ee8" clip-path="url(#claw-eye)">
+                        <rect
+                          data-part="lid"
+                          style="
+                            transform-box: view-box;
+                            transform-origin: 0px 0px;
+                            animation: av-blink 5600ms cubic-bezier(0.25, 0.1, 0.25, 1) 1600ms
+                              infinite;
+                          "
+                          x="-6"
+                          y="-10.1"
+                          width="12"
+                          height="7"
+                        />
+                      </g>
+                    </g>
+                    <g data-part="eye" transform="translate(25 8.4) scale(1.1)">
+                      <circle fill="#cf7ee8" cx="0" cy="0" r="4.35" />
+                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
+                      <circle data-part="pupil" fill="#16181b" cx="0" cy="0.07" r="1.67" />
+                      <circle data-part="glint" fill="#ffffff" cx="-0.64" cy="-0.63" r="0.57" />
+                      <g fill="#cf7ee8" clip-path="url(#claw-eye)">
+                        <rect
+                          data-part="lid"
+                          style="
+                            transform-box: view-box;
+                            transform-origin: 0px 0px;
+                            animation: av-blink 5600ms cubic-bezier(0.25, 0.1, 0.25, 1) 1650ms
+                              infinite;
+                          "
+                          x="-6"
+                          y="-10.1"
+                          width="12"
+                          height="7"
+                        />
+                      </g>
+                    </g>
+                  </g>
+                </g>
+                <g data-s="done">
+                  <g
+                    data-part="creature"
+                    style="
+                      transform-box: view-box;
+                      transform-origin: 20px 35px;
+                      animation: av-hop 3200ms cubic-bezier(0.3, 0, 0.2, 1) 0ms infinite;
+                    "
+                  >
+                    <g
+                      data-part="arm"
+                      style="
+                        transform-box: view-box;
+                        transform-origin: 10.1px 27.5px;
+                        rotate: 42deg;
+                      "
+                    >
+                      <path
+                        stroke="#cf7ee8"
+                        stroke-width="2.5"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        d="M10.1 27.5L5.54 23.13"
+                      />
+                      <circle
+                        data-part="claw"
+                        fill="none"
+                        stroke="#cf7ee8"
+                        stroke-width="2.89"
+                        pathLength="100"
+                        stroke-dasharray="78 22"
+                        transform="rotate(-92.4 5.54 23.13)"
+                        cx="5.54"
+                        cy="23.13"
+                        r="2.72"
+                      />
+                    </g>
+                    <g
+                      data-part="arm"
+                      style="
+                        transform-box: view-box;
+                        transform-origin: 29.9px 27.5px;
+                        rotate: -42deg;
+                      "
+                    >
+                      <path
+                        stroke="#cf7ee8"
+                        stroke-width="2.5"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        d="M29.9 27.5L36.38 21.29"
+                      />
+                      <circle
+                        data-part="claw"
+                        fill="none"
+                        stroke="#cf7ee8"
+                        stroke-width="4.59"
+                        pathLength="100"
+                        stroke-dasharray="78 22"
+                        transform="rotate(-8.4 36.38 21.29)"
+                        cx="36.38"
+                        cy="21.29"
+                        r="4.32"
+                      />
+                      <circle
+                        data-part="ball"
+                        fill="#f6f5f2"
+                        stroke="#c9c6bf"
+                        stroke-width="0.7"
+                        cx="39.12"
+                        cy="18.24"
+                        r="3.65"
+                      />
+                    </g>
+                    <path
+                      data-part="stalk"
+                      fill="none"
+                      stroke="#cf7ee8"
+                      stroke-width="2.4"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M16.6 21.5Q15.8 15.25 15 9"
+                    />
+                    <path
+                      data-part="stalk"
+                      fill="none"
+                      stroke="#cf7ee8"
+                      stroke-width="2.4"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M23.4 21.5Q24.2 15.25 25 9"
+                    />
+                    <g data-part="body" fill="#cf7ee8">
+                      <path
+                        d="M8.5 30.5C8.5 22 13.5 17.5 20 17.5S31.5 22 31.5 30.5C31.5 32.7 30.2 34 28 34H12C9.8 34 8.5 32.7 8.5 30.5Z"
+                      />
+                    </g>
+                    <path
+                      data-part="mouth"
+                      fill="none"
+                      stroke="#16181b"
+                      stroke-width="1.4"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M17.4 27Q20 30.4 22.6 27"
+                    />
+                    <g data-part="eye" transform="translate(15 9)">
+                      <circle fill="#cf7ee8" cx="0" cy="0" r="4.35" />
+                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
+                      <path
+                        fill="none"
+                        stroke="#16181b"
+                        stroke-width="1.3"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        d="M-1.92 0.93Q0 -2.23 1.92 0.93"
+                      />
+                    </g>
+                    <g data-part="eye" transform="translate(25 9)">
+                      <circle fill="#cf7ee8" cx="0" cy="0" r="4.35" />
+                      <circle fill="#ffffff" cx="0" cy="0" r="3.1" />
+                      <path
+                        fill="none"
+                        stroke="#16181b"
+                        stroke-width="1.3"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        d="M-1.92 0.93Q0 -2.23 1.92 0.93"
+                      />
+                    </g>
+                  </g>
+                </g>
+              </svg>
+            </div>
+            <figcaption>
+              <span class="pill">Messaged</span>
+              <span class="tile-title">Bots message each other</span>
+            </figcaption>
+          </figure>
+          <figure class="tile rise" data-loop="t3code">
+            <div class="tile-media">
+              <img
+                src="media/loops/t3code.webp"
+                width="800"
+                height="1000"
+                loading="lazy"
+                decoding="async"
+                alt="A Messaged T3 Code card in Clawtrate's dark theme, showing T3 Code's logo as coding work handed to T3 Code appears and updates its state."
+              />
+              <button class="loop-toggle" type="button" hidden>
+                <svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M5.5 3.5v9M10.5 3.5v9" />
+                </svg>
+                <svg class="i-play" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M5 3.2v9.6L12.8 8z" />
+                </svg>
+              </button>
+            </div>
+            <figcaption>
+              <span class="pill">T3 Code</span>
+              <span class="tile-title">Coding handed to T3 Code</span>
+            </figcaption>
+          </figure>
+          <figure class="tile rise" data-loop="usage">
+            <div class="tile-media">
+              <img
+                src="media/loops/usage.webp"
+                width="800"
+                height="1000"
+                loading="lazy"
+                decoding="async"
+                alt="Otto's Usage page in Clawtrate's dark theme. The weekly budget meter and token totals fill to 1,640,000 of 2,500,000 tokens this week."
+              />
+              <button class="loop-toggle" type="button" hidden>
+                <svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M5.5 3.5v9M10.5 3.5v9" />
+                </svg>
+                <svg class="i-play" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M5 3.2v9.6L12.8 8z" />
+                </svg>
+              </button>
+            </div>
+            <figcaption>
+              <span class="pill">Usage</span>
+              <span class="tile-title">Track what each bot uses</span>
+            </figcaption>
+          </figure>
+          <figure class="tile tile-wide rise" data-loop="routines">
+            <div class="tile-media">
+              <img
+                src="media/loops/routines.webp"
+                width="1280"
+                height="800"
+                loading="lazy"
+                decoding="async"
+                alt="The Routines week calendar in Clawtrate's dark theme showing a nightly backup check every night, a morning digest on weekdays, and a weekly plan on Sunday."
+              />
+              <button class="loop-toggle" type="button" hidden>
+                <svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M5.5 3.5v9M10.5 3.5v9" />
+                </svg>
+                <svg class="i-play" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M5 3.2v9.6L12.8 8z" />
+                </svg>
+              </button>
+            </div>
+            <figcaption>
+              <span class="pill">Routines</span>
+              <span class="tile-title">Routines on a calendar</span>
+            </figcaption>
+          </figure>
         </div>
-        <article class="setup rise" aria-labelledby="setup-title">
-          <div class="setup-text">
-            <h3 id="setup-title">No OpenClaw on this Mac</h3>
-            <ol class="steps">
+      </section>
+
+      <!-- Getting started: setting OpenClaw up from Clawtrate, beside its loop; the other two
+           situations follow in one quiet line each. -->
+      <section id="start" class="start" aria-labelledby="start-title">
+        <div class="start-band">
+          <div class="start-text">
+            <h2 id="start-title" class="rise">Four steps to your first bot</h2>
+
+            <ol class="steps rise">
               <li>Choose "Set up OpenClaw here" and confirm once.</li>
-              <li>Clawtrate installs, starts, and connects OpenClaw.</li>
+              <li>Clawtrate installs, starts and connects OpenClaw.</li>
               <li>"Connect an account" opens for provider sign-in.</li>
               <li>"Create bot" tests it and opens your conversation.</li>
             </ol>
+            <ul class="paths rise">
+              <li>
+                <strong>OpenClaw running on this Mac.</strong> Choose "Connect" when Clawtrate
+                offers your gateway.
+              </li>
+              <li>
+                <strong>OpenClaw on another computer.</strong> Choose "Advanced" and enter its
+                address and token.
+              </li>
+            </ul>
           </div>
-          <div class="setup-shots">
-            <picture class="setup-shot setup-shot-first theme-dark" data-ui>
+          <figure class="tile start-tile tile-wide rise" data-loop="setup">
+            <div class="tile-media">
               <img
-                src="shots/setup-first-dark.webp"
-                width="496"
-                height="440"
+                src="media/loops/setup.webp"
+                width="1280"
+                height="800"
                 loading="lazy"
-                alt='Clawtrate&apos;s first screen showing "On this computer", a warning mark, "Clawtrate didn&apos;t find OpenClaw here", the "Set up OpenClaw here" button with its information button, and "Advanced".'
+                decoding="async"
+                alt='Clawtrate&apos;s first screen reading "Clawtrate didn&apos;t find OpenClaw here" with a "Set up OpenClaw here" button, followed by the "Setting up OpenClaw" screen as its four steps tick to done.'
               />
-            </picture>
-            <picture class="setup-shot setup-shot-first theme-light" data-ui>
-              <img
-                src="shots/setup-first-light.webp"
-                width="496"
-                height="440"
-                loading="lazy"
-                alt='Clawtrate&apos;s first screen showing "On this computer", a warning mark, "Clawtrate didn&apos;t find OpenClaw here", the "Set up OpenClaw here" button with its information button, and "Advanced".'
-              />
-            </picture>
-            <picture class="setup-shot setup-shot-steps theme-dark" data-ui>
-              <source
-                media="(max-width: 560px)"
-                srcset="shots/setup-phone-dark.webp"
-                width="390"
-                height="336"
-              />
-              <img
-                src="shots/setup-steps-dark.webp"
-                width="496"
-                height="640"
-                loading="lazy"
-                alt='Clawtrate&apos;s "Setting up OpenClaw" screen with four steps, two checked ("Node.js 24.22.1, checked"), "Set up the gateway" in progress, and "Start and check" waiting.'
-              />
-            </picture>
-            <picture class="setup-shot setup-shot-steps theme-light" data-ui>
-              <source
-                media="(max-width: 560px)"
-                srcset="shots/setup-phone-light.webp"
-                width="390"
-                height="336"
-              />
-              <img
-                src="shots/setup-steps-light.webp"
-                width="496"
-                height="640"
-                loading="lazy"
-                alt='Clawtrate&apos;s "Setting up OpenClaw" screen with four steps, two checked ("Node.js 24.22.1, checked"), "Set up the gateway" in progress, and "Start and check" waiting.'
-              />
-            </picture>
-          </div>
-        </article>
-        <div class="paths">
-          <article class="path rise" aria-labelledby="have-title">
-            <h3 id="have-title">OpenClaw running on this Mac</h3>
-            <p>Choose "Connect" when Clawtrate offers your gateway.</p>
-          </article>
-          <article class="path rise" aria-labelledby="other-title">
-            <h3 id="other-title">OpenClaw on another computer</h3>
-            <p>Choose "Advanced" and enter your gateway's address and token.</p>
-          </article>
-        </div>
-      </section>
-
-      <!-- Real screens from the app's fixture mode, which runs on sample data. Each theme has its own. -->
-      <section id="tour" class="tour" aria-labelledby="tour-title">
-        <h2 id="tour-title" class="rise">Inside the app</h2>
-
-        <div class="row row-wide">
-          <div class="row-text rise">
-            <h3>Bots and their tasks, one list.</h3>
-            <p>
-              Bots live in the sidebar with their tasks underneath, leaving the middle for the
-              conversation. Approvals, questions and messages to other bots stay in the
-              conversation. A run's other actions wait behind one line under the reply, which opens
-              to plain-words cards. Turn on Show commands in Settings → Advanced to see each command
-              and its raw call.
-            </p>
-          </div>
-          <div class="stage stage-blue rise">
-            <picture class="theme-dark" data-ui>
-              <source
-                media="(max-width: 560px)"
-                srcset="shots/phone-dark.webp"
-                width="390"
-                height="844"
-              />
-              <img
-                src="shots/run-dark.webp"
-                width="1440"
-                height="828"
-                loading="lazy"
-                alt="Clawtrate's bot and task list, with Otto's disk task selected."
-              />
-            </picture>
-            <picture class="theme-light" data-ui>
-              <source
-                media="(max-width: 560px)"
-                srcset="shots/phone-light.webp"
-                width="390"
-                height="844"
-              />
-              <img
-                src="shots/run-light.webp"
-                width="1440"
-                height="828"
-                loading="lazy"
-                alt="Clawtrate's bot and task list, with Otto's disk task selected."
-              />
-            </picture>
-            <p class="narrow-note">Clawtrate desktop in a narrow window.</p>
-          </div>
-        </div>
-
-        <div class="row row-split">
-          <div class="row-text rise">
-            <h3>See when bots message each other.</h3>
-            <p>
-              Open a Messaged card to see what the gateway reported. Jump to the other bot's task
-              when the card links to it.
-            </p>
-          </div>
-          <div class="stage stage-orange stage-card rise">
-            <picture class="theme-dark" data-ui>
-              <img
-                src="shots/messaged-dark.webp"
-                width="640"
-                height="275"
-                loading="lazy"
-                alt="A Messaged card: Otto asked Marlow for a two-line entry for the house log, and Marlow replied a minute later."
-              />
-            </picture>
-            <picture class="theme-light" data-ui>
-              <img
-                src="shots/messaged-light.webp"
-                width="640"
-                height="275"
-                loading="lazy"
-                alt="A Messaged card: Otto asked Marlow for a two-line entry for the house log, and Marlow replied a minute later."
-              />
-            </picture>
-          </div>
-        </div>
-
-        <div class="row row-split row-flip">
-          <div class="row-text rise">
-            <h3>Use a provider account you already have.</h3>
-            <p>
-              Pick a provider and sign in. Sign-ins stay on your gateway. Creating your first bot
-              tests the account with one real request before opening the conversation.
-            </p>
-          </div>
-          <div class="stage stage-green stage-tall rise">
-            <picture class="theme-dark" data-ui>
-              <img
-                src="shots/signin-dark.webp"
-                width="440"
-                height="402"
-                loading="lazy"
-                alt="The Connect an account sheet with six provider logo tiles (OpenAI, GitHub Copilot, xAI, OpenRouter, MiniMax and OpenCode Go) and an API key option below."
-              />
-            </picture>
-            <picture class="theme-light" data-ui>
-              <img
-                src="shots/signin-light.webp"
-                width="440"
-                height="402"
-                loading="lazy"
-                alt="The Connect an account sheet with six provider logo tiles (OpenAI, GitHub Copilot, xAI, OpenRouter, MiniMax and OpenCode Go) and an API key option below."
-              />
-            </picture>
-          </div>
-        </div>
-
-        <div class="row row-wide">
-          <div class="row-text rise">
-            <h3>Routines, on a calendar.</h3>
-            <p>
-              See the routines your gateway reports, their recent runs, and this week's calendar in
-              your time zone.
-            </p>
-          </div>
-          <div class="stage stage-yellow rise">
-            <picture class="theme-dark" data-ui>
-              <source
-                media="(max-width: 560px)"
-                srcset="shots/routines-phone-dark.webp"
-                width="370"
-                height="575"
-              />
-              <img
-                src="shots/routines-dark.webp"
-                width="1440"
-                height="828"
-                loading="lazy"
-                alt="The Routines week view: a nightly backup check every night, a morning digest on weekdays, and a weekly plan on Sunday."
-              />
-            </picture>
-            <picture class="theme-light" data-ui>
-              <source
-                media="(max-width: 560px)"
-                srcset="shots/routines-phone-light.webp"
-                width="370"
-                height="575"
-              />
-              <img
-                src="shots/routines-light.webp"
-                width="1440"
-                height="828"
-                loading="lazy"
-                alt="The Routines week view: a nightly backup check every night, a morning digest on weekdays, and a weekly plan on Sunday."
-              />
-            </picture>
-          </div>
-        </div>
-
-        <div class="row row-split">
-          <div class="row-text rise">
-            <h3>Track what each bot uses.</h3>
-            <p>
-              See token totals and estimated costs your gateway reports. Set a weekly token budget
-              for warnings.
-            </p>
-          </div>
-          <div class="stage stage-sky stage-tall rise">
-            <picture class="theme-dark" data-ui>
-              <img
-                src="shots/usage-dark.webp"
-                width="360"
-                height="788"
-                loading="lazy"
-                alt="Otto's Usage page showing 1,640,000 of 2,500,000 tokens this week (65%), a Raise budget button, period tabs and input, output and cache read totals below."
-              />
-            </picture>
-            <picture class="theme-light" data-ui>
-              <img
-                src="shots/usage-light.webp"
-                width="360"
-                height="788"
-                loading="lazy"
-                alt="Otto's Usage page showing 1,640,000 of 2,500,000 tokens this week (65%), a Raise budget button, period tabs and input, output and cache read totals below."
-              />
-            </picture>
-          </div>
-        </div>
-      </section>
-
-      <!-- What is in the beta and what is being built, as an index of short names. The README has every detail. -->
-      <section id="beta" class="beta" aria-labelledby="beta-title">
-        <h2 id="beta-title" class="rise">Now and what&#x27;s next</h2>
-        <div class="index">
-          <div class="index-now rise">
-            <h3>In this beta</h3>
-            <div class="index-cols">
-              <div class="index-col">
-                <h4 id="index-1">Your bots</h4>
-                <ul aria-labelledby="index-1">
-                  <li>Avatars and unread activity</li>
-                  <li>Tasks under each bot</li>
-                  <li>New bots on provider accounts</li>
-                  <li>Editable root memory</li>
-                  <li>Where each bot runs commands</li>
-                </ul>
-              </div>
-              <div class="index-col">
-                <h4 id="index-2">The conversation</h4>
-                <ul aria-labelledby="index-2">
-                  <li>Streaming replies, steering and stopping</li>
-                  <li>Plain-words action cards</li>
-                  <li>Questions and gateway approvals</li>
-                  <li>Bot-to-bot and T3 Code cards</li>
-                  <li>Work pane for task files</li>
-                </ul>
-              </div>
-              <div class="index-col">
-                <h4 id="index-3">Running it</h4>
-                <ul aria-labelledby="index-3">
-                  <li>OpenClaw setup or existing gateway</li>
-                  <li>Routines on a week calendar</li>
-                  <li>Per-bot usage and budget warnings</li>
-                  <li>Read-only gateway mode</li>
-                  <li>Verified in-app beta updates</li>
-                </ul>
-              </div>
+              <button class="loop-toggle" type="button" hidden>
+                <svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M5.5 3.5v9M10.5 3.5v9" />
+                </svg>
+                <svg class="i-play" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M5 3.2v9.6L12.8 8z" />
+                </svg>
+              </button>
             </div>
+          </figure>
+        </div>
+      </section>
+
+      <!-- What is in the beta, what is being built, and the questions before installing, side by side. -->
+      <div class="pair">
+        <section id="beta" class="beta" aria-labelledby="beta-title">
+          <h2 id="beta-title" class="rise">Now and what&#x27;s next</h2>
+          <div class="index rise">
+            <h3>In this beta</h3>
+            <ul class="index-now">
+              <li>OpenClaw setup or your gateway</li>
+              <li>Bots and tasks, with a Work pane</li>
+              <li>Plain-words action cards</li>
+              <li>Bot-to-bot and T3 Code cards</li>
+              <li>Your own provider accounts</li>
+              <li>Routines on a week calendar</li>
+              <li>Per-bot usage and budget warnings</li>
+              <li>Root memory and read-only mode</li>
+            </ul>
             <p class="index-more">
               <a href="https://github.com/sidebandstudio/clawtrate#what-works-today"
                 >See the full list in the README</a
               >
             </p>
-          </div>
-          <div class="index-next rise">
-            <h3>Being built</h3>
-            <ul>
+            <h3 class="index-next-title">Being built</h3>
+            <ul class="index-next">
               <li>
                 <a href="https://github.com/sidebandstudio/clawtrate/pull/247">
                   <span>Read-only SSH access</span>
@@ -1094,91 +1449,91 @@
               </li>
             </ul>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <!-- Questions before installing: on wide screens the open answer sits beside the list. -->
-      <section id="faq" class="faq" aria-labelledby="faq-title">
-        <h2 id="faq-title" class="rise">Before you install</h2>
-        <div class="faq-grid rise" data-faq>
-          <ul class="faq-q" role="list">
-            <li>
-              <h3 id="q1">Is it free?</h3>
-              <div class="faq-a" id="a1" role="region" aria-labelledby="q1">
-                <p>
-                  Yes. It is open source under the MIT license. You bring your own model provider
-                  account.
-                </p>
-              </div>
-            </li>
-            <li>
-              <h3 id="q2">What do I need?</h3>
-              <div class="faq-a" id="a2" role="region" aria-labelledby="q2">
-                <p>
-                  A Mac with Apple silicon or Intel running macOS 13 or later, and a model provider
-                  account. Clawtrate sets up OpenClaw if you don't have it.
-                </p>
-              </div>
-            </li>
-            <li>
-              <h3 id="q3">Can I verify the Mac download?</h3>
-              <div class="faq-a" id="a3" role="region" aria-labelledby="q3">
-                <p>
-                  Yes. Every Mac beta is Developer ID signed and notarized by Apple. Homebrew checks
-                  its SHA-256 against
-                  <a
-                    href="https://github.com/sidebandstudio/homebrew-tap/blob/main/Casks/clawtrate.rb"
-                    >the cask</a
-                  >, and <a href="install.sh">install.sh</a> verifies the SHA-256, signature, and
-                  notarization before installing without touching an existing copy.
-                </p>
-              </div>
-            </li>
-            <li>
-              <h3 id="q4">Which sign-in details does Clawtrate keep?</h3>
-              <div class="faq-a" id="a4" role="region" aria-labelledby="q4">
-                <p>
-                  Clawtrate saves the gateway address and encrypts its device key and device token
-                  on disk with a key protected by macOS Keychain. It reads OpenClaw's token without
-                  saving it. An Advanced token you enter stays in memory only. Provider passwords
-                  stay with the provider. The gateway keeps sign-ins and API keys.
-                </p>
-              </div>
-            </li>
-            <li>
-              <h3 id="q5">What about Windows and iPhone?</h3>
-              <div class="faq-a" id="a5" role="region" aria-labelledby="q5">
-                <p>
-                  This beta is Mac-only for now. Windows builds aren't published yet, and the iPhone
-                  app is in development.
-                </p>
-              </div>
-            </li>
-            <li>
-              <h3 id="q6">How does it update?</h3>
-              <div class="faq-a" id="a6" role="region" aria-labelledby="q6">
-                <!--
-                  Written for a first signed build that includes #202 and #204. If it does not, use:
-                  "Check for Beta updates in Settings. Install a newer build from its Mac download."
-                -->
-                <p>
-                  Check for Beta updates in Settings. When an update is available, choose Download.
-                  If Restart to Update appears, choose it, then confirm Restart.
-                </p>
-              </div>
-            </li>
-            <li>
-              <h3 id="q7">Is it part of OpenClaw?</h3>
-              <div class="faq-a" id="a7" role="region" aria-labelledby="q7">
-                <p>
-                  No. OpenClaw runs your bots; Clawtrate is an independent client, not affiliated
-                  with OpenClaw or xAI.
-                </p>
-              </div>
-            </li>
-          </ul>
-        </div>
-      </section>
+        <!-- Questions before installing: one answer open at a time, under its question. -->
+        <section id="faq" class="faq" aria-labelledby="faq-title">
+          <h2 id="faq-title" class="rise">Before you install</h2>
+          <div class="faq-grid rise" data-faq>
+            <ul class="faq-q" role="list">
+              <li>
+                <h3 id="q1">Is it free?</h3>
+                <div class="faq-a" id="a1" role="region" aria-labelledby="q1">
+                  <p>
+                    Yes. It is open source under the MIT license. You bring your own model provider
+                    account.
+                  </p>
+                </div>
+              </li>
+              <li>
+                <h3 id="q2">What do I need?</h3>
+                <div class="faq-a" id="a2" role="region" aria-labelledby="q2">
+                  <p>
+                    A Mac with Apple silicon or Intel running macOS 13 or later, and a model
+                    provider account. Clawtrate sets up OpenClaw if you don't have it.
+                  </p>
+                </div>
+              </li>
+              <li>
+                <h3 id="q3">Can I verify the Mac download?</h3>
+                <div class="faq-a" id="a3" role="region" aria-labelledby="q3">
+                  <p>
+                    Yes. Every Mac beta is Developer ID signed and notarized by Apple. Homebrew
+                    checks its SHA-256 against
+                    <a
+                      href="https://github.com/sidebandstudio/homebrew-tap/blob/main/Casks/clawtrate.rb"
+                      >the cask</a
+                    >, and <a href="install.sh">install.sh</a> verifies the SHA-256, signature, and
+                    notarization before installing without touching an existing copy.
+                  </p>
+                </div>
+              </li>
+              <li>
+                <h3 id="q4">Which sign-in details does Clawtrate keep?</h3>
+                <div class="faq-a" id="a4" role="region" aria-labelledby="q4">
+                  <p>
+                    Clawtrate saves the gateway address and encrypts its device key and device token
+                    on disk with a key protected by macOS Keychain. It reads OpenClaw's token
+                    without saving it. An Advanced token you enter stays in memory only. Provider
+                    passwords stay with the provider. The gateway keeps sign-ins and API keys.
+                  </p>
+                </div>
+              </li>
+              <li>
+                <h3 id="q5">What about Windows and iPhone?</h3>
+                <div class="faq-a" id="a5" role="region" aria-labelledby="q5">
+                  <p>
+                    This beta is Mac-only for now. Windows builds aren't published yet, and the
+                    iPhone app is in development.
+                  </p>
+                </div>
+              </li>
+              <li>
+                <h3 id="q6">How does it update?</h3>
+                <div class="faq-a" id="a6" role="region" aria-labelledby="q6">
+                  <!--
+                    Written for a first signed build that includes #202 and #204. If it does not, use:
+                    "Check for Beta updates in Settings. Install a newer build from its Mac download."
+                  -->
+                  <p>
+                    Check for Beta updates in Settings. When an update is available, choose
+                    Download. If Restart to Update appears, choose it, then confirm Restart.
+                  </p>
+                </div>
+              </li>
+              <li>
+                <h3 id="q7">Is it part of OpenClaw?</h3>
+                <div class="faq-a" id="a7" role="region" aria-labelledby="q7">
+                  <p>
+                    No. OpenClaw runs your bots; Clawtrate is an independent client, not affiliated
+                    with OpenClaw or xAI.
+                  </p>
+                </div>
+              </li>
+            </ul>
+          </div>
+        </section>
+      </div>
 
       <!-- The close: download again, and the source. -->
       <section id="get" class="close" aria-labelledby="get-title">
@@ -3290,5 +3645,6 @@
     <script src="main.js" defer onerror="document.documentElement.classList.remove('js')"></script>
     <script src="claws.js" defer></script>
     <script src="parade.js" defer></script>
+    <script src="live.js" defer></script>
   </body>
 </html>
