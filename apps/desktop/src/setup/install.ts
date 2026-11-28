@@ -1280,7 +1280,9 @@ export class Installer {
       },
       null,
     );
-    if (result.failed || result.timedOut || result.tooLarge) return "unreadable";
+    // A probe whose group outlived it isn't taken at its word: never "absent".
+    if (result.failed || result.timedOut || result.tooLarge || result.lingering)
+      return "unreadable";
     if (place.platform === "darwin") {
       if (result.exitCode === 0) return "there";
       if (result.exitCode === LAUNCHD_NO_SUCH_SERVICE) return "absent";
@@ -1932,6 +1934,20 @@ export class Installer {
    * says so with `cleanup`.
    */
   async run(
+    progress: (install: SetupInstall) => void,
+    action?: InstallAction,
+    expectedId?: string,
+  ): Promise<InstallOutcome> {
+    const outcome = await this.steps(progress, action, expectedId);
+    // Whichever step it was (the service's install, onboarding, its settings, the service's
+    // start): once a command of this attempt outlived itself, a failure keeps the files and
+    // says a program is still running, so no Continue or Remove is offered beside it.
+    if (!outcome.ok && this.lingering && outcome.failure.cleanup !== "running")
+      return { ok: false, failure: { ...outcome.failure, cleanup: "running", retry: false } };
+    return outcome;
+  }
+
+  private async steps(
     progress: (install: SetupInstall) => void,
     action?: InstallAction,
     expectedId?: string,

@@ -539,6 +539,35 @@ describe("F-502 F-505: the steps, then the look of the gateway just set up", () 
     expect(fake.setup.current).toMatchObject({ phase: "found", look: { outcome: "not-found" } });
   });
 
+  it("F-502: a service install whose program outlives it keeps its failed step and message and offers no recovery", async () => {
+    // What the installer returns for a lingering `gateway install` (r4728469569).
+    const failure = {
+      kind: "service" as const,
+      step: 2,
+      exitCode: 1,
+      classification: null,
+      retry: false,
+      cleanup: "running" as const,
+    };
+    let left = false;
+    const fake = harness({
+      outcome: { ok: false, failure },
+      running: () => left,
+      recovery: { id: "attempt", action: "continue" },
+    });
+    await fake.setup.lookAtStart();
+    expect(fake.setup.current).toMatchObject({ install: { recovery: "continue" } });
+    // Continue's service install outlives itself.
+    left = true;
+    await fake.setup.install("continue");
+    expect(fake.setup.current).toMatchObject({ phase: "install-failed", install: { failure } });
+    expect(fake.setup.current.install?.recovery).toBeUndefined();
+    // Try again looks: the same card, still with no Continue or Remove.
+    await fake.setup.look();
+    expect(fake.setup.current).toMatchObject({ phase: "install-failed", install: { failure } });
+    expect(fake.setup.current.install?.recovery).toBeUndefined();
+  });
+
   it("F-502: a step that ends still running keeps its failed step and message and offers no Continue, even from a Continue card", async () => {
     let left = false;
     const failure = {

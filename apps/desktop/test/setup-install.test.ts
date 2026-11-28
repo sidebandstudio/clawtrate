@@ -1946,6 +1946,91 @@ describe("F-502 F-503: the CodeRabbit round's cases", () => {
     expect(existsSync(stand.place.programDir)).toBe(true);
   });
 
+  it.each([
+    [
+      "the service's install",
+      (args: readonly string[]) => args.slice(2, 4).join(" ") === "gateway install",
+      "service",
+    ],
+    ["onboarding", (args: readonly string[]) => args.includes("onboard"), "onboard"],
+    [
+      "the discovery settings",
+      (args: readonly string[]) => args.includes("--batch-json"),
+      "onboard",
+    ],
+  ] as const)(
+    "F-502: a step whose program outlives it after onboarding (%s) keeps the files and says it is still running, so no recovery is offered",
+    async (_, matches, kind) => {
+      const stand = await make();
+      let reached = false;
+      const { outcome } = await runAll(
+        installer(stand, {
+          run: async (request, check) => {
+            const result = await runner.run(request, check);
+            if (!matches(request.args)) return result;
+            reached = true;
+            return { ...result, lingering: true };
+          },
+        }),
+      );
+      expect(reached).toBe(true);
+      // Without the rule: cleanup "kept", and the card offers Continue or Remove beside it.
+      expect(outcome).toMatchObject({
+        ok: false,
+        failure: { kind, step: 2, retry: false, cleanup: "running" },
+      });
+      expect(existsSync(stand.place.stateDir)).toBe(true);
+      expect(existsSync(stand.place.programDir)).toBe(true);
+    },
+  );
+
+  it("F-502: on Continue, a service start whose program outlives it says it is still running", async () => {
+    const stand = await make();
+    const interrupted = installer(stand, {
+      run: async (request, check) => {
+        const result = await runner.run(request, check);
+        if (request.args.slice(2, 4).join(" ") !== "gateway install") return result;
+        unlinkSync(join(stand.home, "stand-in-loaded"));
+        return { ...result, exitCode: 1 };
+      },
+    });
+    await runAll(interrupted);
+    const pending = await installer(stand).recovery();
+    expect(pending?.action).toBe("continue");
+    let reached = false;
+    const resumed = installer(stand, {
+      run: async (request, check) => {
+        const result = await runner.run(request, check);
+        if (request.args[0] !== "bootstrap" && request.args[1] !== "start") return result;
+        reached = true;
+        return { ...result, lingering: true };
+      },
+    });
+    expect(await resumed.run(() => {}, "continue", pending?.id)).toMatchObject({
+      ok: false,
+      failure: { kind: "service", retry: false, cleanup: "running" },
+    });
+    expect(reached).toBe(true);
+  });
+
+  it("F-502: a service manager's answer whose program outlived it is never taken as no service", async () => {
+    const stand = await make();
+    const { outcome } = await runAll(
+      installer(stand, {
+        run: async (request, check) => {
+          const result = await runner.run(request, check);
+          return request.args[0] === "print" || request.args.includes("--property=LoadState")
+            ? { ...result, lingering: true }
+            : result;
+        },
+      }),
+    );
+    // Without the rule: the probe's "no such service" is believed and the install goes on.
+    expect(outcome).toMatchObject({ ok: false, failure: { step: -1, cleanup: "running" } });
+    expect(existsSync(stand.place.programDir)).toBe(false);
+    expect(stand.calls()).toEqual([]);
+  });
+
   it("F-502: a status read whose process group outlives it ends setup at once, still running, even when a later read would pass", async () => {
     const stand = await make();
     let statusReads = 0;
