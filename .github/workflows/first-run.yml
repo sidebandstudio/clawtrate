@@ -62,6 +62,7 @@ on:
       - "tools/dev-gateway/src/scripted-accounts.ts"
       - "tools/dev-gateway/src/scripts.ts"
       - "packages/ui/src/Settings.tsx"
+      - "packages/ui/src/Conversation.tsx"
       - "packages/core/src/client.ts"
       - "pnpm-lock.yaml"
   workflow_dispatch:

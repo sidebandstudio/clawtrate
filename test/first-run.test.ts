@@ -659,6 +659,7 @@ describe("Packaged first run artifact", () => {
     expect(workflow.on.push.paths).toEqual([
       ...pr,
       "packages/ui/src/Settings.tsx",
+      "packages/ui/src/Conversation.tsx",
       "packages/core/src/client.ts",
       "pnpm-lock.yaml",
     ]);
