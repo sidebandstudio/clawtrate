@@ -1145,7 +1145,12 @@ export function ShelfRow({
     act(() => bridge.send({ type, key: taskKey, messageId: message.id }));
   if (message.status === "not-sent") {
     return (
-      <div className="shelf-row" data-kind="not-sent" data-testid="shelf-row">
+      <div
+        className="shelf-row"
+        data-kind="not-sent"
+        data-testid="shelf-row"
+        {...(message.notSentReason ? { "data-reason": message.notSentReason } : {})}
+      >
         <span className="glyph" data-state="stopped" aria-hidden="true" />
         <span className="shelf-text">
           <b>Not sent</b> {message.error && <span>{message.error}</span>}{" "}

@@ -81,6 +81,8 @@ async function openTask() {
   });
   gateway.handlers["chat.send"] = () => ({ runId: "run-1", status: "started" });
   gateway.handlers["question.list"] = () => ({ questions: [] });
+  // Files wait for the gateway to say who it is.
+  gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway" });
   for (const method of ["exec.approval.list", "plugin.approval.list", "openclaw.approval.list"]) {
     gateway.handlers[method] = () => [];
   }

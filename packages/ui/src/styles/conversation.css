@@ -633,6 +633,12 @@ div.status-line:hover {
   font-weight: var(--weight-medium);
 }
 
+/* A message held for its files says why in full: the reason wraps instead of being cut. */
+.shelf-row[data-reason] .shelf-text {
+  white-space: normal;
+  line-height: 1.45;
+}
+
 .shelf-text span {
   color: var(--text-muted);
 }
