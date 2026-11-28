@@ -276,9 +276,8 @@ export function createHooks(api, options = {}) {
       if (id && job) {
         const result = resultJson(event.result);
         const added = result?.job ?? result;
-        const lastReport = definitions.get(id)?.reported;
-        // An update can be reported before the add's tool result reaches this hook.
-        if (!(lastReport?.updatedAtMs > added?.updatedAtMs))
+        // An edit can be reported before the add's tool result reaches this hook.
+        if (!(definitions.get(id)?.editedAt > added?.updatedAtMs))
           know(id, { full: asJson({ ...job, id }) });
       }
     }
@@ -319,17 +318,29 @@ export function createHooks(api, options = {}) {
     const { state: _state, ...job } = event.job;
     const reported = asJson(job);
     const known = definitions.get(id);
-    const previous = known?.reported;
-    if (previous?.updatedAtMs > reported.updatedAtMs) return;
-    // The report omits delivery and other fields. A new update timestamp can
-    // therefore invalidate the full copy even when every visible field matches.
+    const { updatedAtMs, ...fields } = reported;
+    const { updatedAtMs: previousAt, ...previousFields } = known?.reported ?? {};
+    const edited = event.action === "updated";
+    const editedAt =
+      edited && typeof updatedAtMs === "number"
+        ? Math.max(known?.editedAt ?? 0, updatedAtMs)
+        : known?.editedAt;
+    if (previousAt > updatedAtMs) {
+      // A late edit can still have changed fields missing from a newer report.
+      if (edited) know(id, { editedAt, full: undefined });
+      return;
+    }
+    // Ordinary runs also move the timestamp. Only an update can use the
+    // timestamp alone as evidence of a change to an unreported field.
     const invalidatesFull =
       known?.full &&
       event.action !== "added" &&
-      (previous ? canonical(previous) !== canonical(reported) : event.action === "updated");
+      ((edited && (!known.reported || previousAt !== updatedAtMs)) ||
+        (known.reported && canonical(previousFields) !== canonical(fields)));
     know(id, {
       reported,
       enabled: reported.enabled === true,
+      editedAt,
       ...(invalidatesFull ? { full: undefined } : {}),
     });
   });

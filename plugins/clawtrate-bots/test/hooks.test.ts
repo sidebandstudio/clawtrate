@@ -253,8 +253,8 @@ describe("a routine that ends itself", () => {
     });
   });
 
-  it.each(["matching", "changed", "delivery-only", "updated-before-add-result"])(
-    "journals the current routine after a %s gateway report",
+  it.each(["matching", "changed", "delivery-only", "early edit", "run completion"])(
+    "journals the current routine when the gateway reports %s",
     async (update) => {
       const h = host();
       await h.fire("before_prompt_build", {}, typed);
@@ -273,9 +273,14 @@ describe("a routine that ends itself", () => {
         name: update === "changed" ? "Edited check" : initial.name,
         updatedAtMs: update === "matching" ? 10 : 20,
       };
+      const finished = update === "run completion";
       const reportUpdate = () =>
-        h.fire("cron_changed", { action: "updated", jobId: "j1", job: updated });
-      const early = update === "updated-before-add-result";
+        h.fire("cron_changed", {
+          action: finished ? "finished" : "updated",
+          jobId: "j1",
+          job: updated,
+        });
+      const early = update === "early edit";
       if (early) await reportUpdate();
       await h.fire(
         "after_tool_call",
@@ -287,10 +292,10 @@ describe("a routine that ends itself", () => {
       expect(await h.fire("before_tool_call", remove, {})).toBeUndefined();
       await h.fire("after_tool_call", removed(), {});
       const kept = (await h.ended.lookup("j1:rr")) as Json;
-      expect(kept).toMatchObject({ complete: update === "matching" });
+      const complete = update === "matching" || finished;
+      expect(kept).toMatchObject({ complete });
       expect(kept.definition).toMatchObject({ id: "j1", name: updated.name, enabled: false });
-      if (update === "matching")
-        expect(kept.definition).toMatchObject({ delivery: { mode: "none" } });
+      if (complete) expect(kept.definition).toMatchObject({ delivery: { mode: "none" } });
       else expect(kept.definition).not.toHaveProperty("delivery");
     },
   );
