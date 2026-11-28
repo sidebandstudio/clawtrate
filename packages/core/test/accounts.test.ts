@@ -1297,6 +1297,69 @@ describe("a bot left half-made", () => {
     },
   );
 
+  /** The task catalogue as it reads with an account projected into the new conversation. */
+  const taskCatalogue = (
+    fake: Awaited<ReturnType<typeof accountsClient>>["fake"],
+    models: (account: string) => Array<Record<string, unknown>> | null,
+  ) => {
+    const list = fake.gateway.handlers["models.list"]!;
+    fake.gateway.handlers["sessions.patch"] = () => ({ ok: true });
+    fake.gateway.handlers["models.list"] = (params) => {
+      if (!(params as { sessionKey?: string }).sessionKey) return list(params);
+      const patched = fake.gateway.calls("sessions.patch").at(-1) as { model: string };
+      const account = patched.model.slice(patched.model.indexOf("@") + 1);
+      const rows = models(account);
+      return rows
+        ? { accountSelection: { kind: "shared", authProfileId: account }, models: rows }
+        : { accountSelection: { kind: "automatic" }, models: [] };
+    };
+  };
+
+  it("F-504: Finish writes the effort the account check corrected, not the one it refused", async () => {
+    const { client, fake } = await accountsClient();
+    taskCatalogue(fake, () => [
+      {
+        id: "dev-1",
+        provider: "acme",
+        available: true,
+        thinkingLevels: ["low"],
+        thinkingDefault: "low",
+      },
+    ]);
+    // The first settings write is refused; the check's own correction lands.
+    fake.failPatch = "the gateway refused the patch";
+    const made = await client.createBot({ ...input, effort: "high", verifyAccountModel: true });
+    expect(made.missing).toEqual(["fallbacks"]);
+    expect(await client.finishBot("viral")).toEqual({ botId: "viral", missing: [] });
+    const entries = (fake.config.agents as { entries: Record<string, Record<string, unknown>> })
+      .entries;
+    expect(entries.viral).toMatchObject({
+      model: { primary: "acme/dev-1@acme:work", fallbacks: [] },
+      thinkingDefault: "low",
+    });
+    client.stop();
+  });
+
+  it("F-504: Finish on another account removes the effort set for the account it replaced", async () => {
+    const { client, fake } = await accountsClient();
+    // The first account's model can't be confirmed; the second's can, and it has no effort levels.
+    taskCatalogue(fake, (account) =>
+      account === "acme:home" ? [{ id: "dev-1", provider: "acme", available: true }] : null,
+    );
+    const made = await client.createBot({ ...input, effort: "high", verifyAccountModel: true });
+    expect(made.missing).toEqual(["account-model"]);
+    const entries = () =>
+      (fake.config.agents as { entries: Record<string, Record<string, unknown>> }).entries;
+    expect(entries().viral?.thinkingDefault).toBe("high");
+    expect(await client.finishBot("viral", undefined, "acme:home")).toEqual({
+      botId: "viral",
+      missing: [],
+    });
+    expect(entries().viral?.model).toEqual({ primary: "acme/dev-1@acme:home", fallbacks: [] });
+    expect(entries().viral).not.toHaveProperty("thinkingDefault");
+    client.stop();
+  });
+
   it("a bot list that can't be read after the write is no proof it was created: partial until a read shows it", async () => {
     const { client, fake, accounts } = await accountsClient();
     const list = fake.gateway.handlers["agents.list"]!;

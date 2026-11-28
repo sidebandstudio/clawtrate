@@ -260,6 +260,8 @@ export class AccountsEngine {
     botId: string | null;
     ref: ModelRef;
     effort: string | null;
+    /** Finish moved the bot to another account: an effort set for the old one is removed. */
+    clearEffort?: boolean;
     verifyAccountModel?: boolean;
     intent: BindingIntent;
     /** A picture was chosen in New bot, and the gateway keeps it with the bot. */
@@ -2585,7 +2587,17 @@ export class AccountsEngine {
     }
     if (steps.includes("fallbacks")) {
       try {
-        if (plan) await this.writeModel(botId, plan.ref, plan.effort, false, ctx, owns);
+        if (plan)
+          await this.writeModel(
+            botId,
+            plan.ref,
+            plan.effort,
+            false,
+            ctx,
+            owns,
+            true,
+            plan.clearEffort === true,
+          );
         else
           await this.patch(
             { agents: { entries: { [botId]: { model: { fallbacks: [] } } } } },
@@ -2667,13 +2679,16 @@ export class AccountsEngine {
       if (selected.id !== ref.model) {
         const next = { ...ref, model: selected.id };
         const nextEffort = selected.defaultLevel ?? null;
-        await this.writeModel(botId, next, nextEffort, false, ctx, owns);
+        await this.writeModel(botId, next, nextEffort, false, ctx, owns, true, true);
         if (owns() && this.planned?.botId === botId) {
           this.planned.ref = next;
           this.planned.effort = nextEffort;
         }
       } else if (effort && !selected.levels.includes(effort)) {
-        await this.writeModel(botId, ref, selected.defaultLevel, false, ctx, owns);
+        await this.writeModel(botId, ref, selected.defaultLevel, false, ctx, owns, true, true);
+        // Finish writes what the check corrected, not the effort it refused.
+        if (owns() && this.planned?.botId === botId)
+          this.planned.effort = selected.defaultLevel ?? null;
       }
     } finally {
       // The conversation follows its bot's settings after this read.
@@ -2849,6 +2864,7 @@ export class AccountsEngine {
         ...this.planned,
         ref: { ...candidate, account },
         effort: null,
+        clearEffort: true,
         intent: { mode: "account", account },
       };
       steps.push("preference", "fallbacks");
@@ -2943,9 +2959,12 @@ export class AccountsEngine {
     ctx: AccountsContext = this.ctx,
     owns: () => boolean = () => true,
     allow = true,
+    /** With no effort, remove one the bot has (a merge patch's null) instead of leaving it. */
+    clearEffort = false,
   ): Promise<void> {
     const entry: RawRecord = { model: { primary: formatModelRef(ref), fallbacks: [] } };
     if (effort) entry.thinkingDefault = effort;
+    else if (clearEffort) entry.thinkingDefault = null;
     const model = { agents: { entries: { [botId]: entry } } };
     const paths = [`agents.entries.${botId}.model.fallbacks`];
     const version = ctx.serverVersion?.() ?? null;
