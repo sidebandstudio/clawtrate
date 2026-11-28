@@ -19,6 +19,15 @@ const io = vi.hoisted(() => {
       },
     ],
   });
+  const devices = () => {
+    const own = { udid: device, name, state: "Booted" };
+    const other = { ...own, udid: "2091D612-BBED-47BC-B81C-241416358691" };
+    return JSON.stringify({
+      devices: {
+        runtime: [own, { ...other, name: simulator.duplicate ? name : "Another device" }],
+      },
+    });
+  };
   return {
     device,
     name,
@@ -26,15 +35,7 @@ const io = vi.hoisted(() => {
     execFileSync: vi.fn((_command: string, args: string[]) => {
       if (args[0] === "-o") return "Thu Nov 19 08:20:00 2026";
       if (args[1] === "list" && args[2] === "runtimes") return runtimes;
-      if (args[1] === "list" && args[2] === "devices") {
-        const own = { udid: device, name, state: "Booted" };
-        const other = { ...own, udid: "2091D612-BBED-47BC-B81C-241416358691" };
-        return JSON.stringify({
-          devices: {
-            runtime: [own, { ...other, name: simulator.duplicate ? name : "Another device" }],
-          },
-        });
-      }
+      if (args[1] === "list" && args[2] === "devices") return devices();
       if (args[1] === "create") {
         if (simulator.interruptCreate) throw new Error("Interrupted while creating the device");
         return device;
@@ -42,7 +43,11 @@ const io = vi.hoisted(() => {
       return "";
     }),
     spawn: vi.fn(),
-    spawnSync: vi.fn(() => ({ status: 0, stderr: "" })),
+    spawnSync: vi.fn((_command: string, args: string[]) => ({
+      status: 0,
+      stdout: args[1] === "list" && args[2] === "devices" ? devices() : "",
+      stderr: "",
+    })),
     writeFileSync: vi.fn((_path: string, _data: string) => {}),
     rmSync: vi.fn(),
   };
@@ -132,12 +137,10 @@ describe("the Simulator check stopped early", () => {
     });
     expect(await main()).toBe(130);
     expect(io.spawn).not.toHaveBeenCalled();
-    const boot = io.execFileSync.mock.calls.findIndex(([, args]) => args[1] === "boot");
-    expect(boot).toBeGreaterThanOrEqual(0);
-    expect(io.spawnSync.mock.invocationCallOrder[0]).toBeGreaterThan(
-      io.execFileSync.mock.invocationCallOrder[boot]!,
-    );
     expect(calls()).toEqual([
+      ["xcrun", ["simctl", "boot", io.device]],
+      ["xcrun", ["simctl", "bootstatus", io.device, "-b"]],
+      ["xcrun", ["simctl", "list", "devices", "-j"]],
       gatewayCommand("start"),
       ["xcrun", ["simctl", "shutdown", io.device]],
       ["xcrun", ["simctl", "delete", io.device]],

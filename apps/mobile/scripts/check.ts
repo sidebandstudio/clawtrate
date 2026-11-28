@@ -21,6 +21,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readDevConnection } from "../../desktop/src/host/runtime.ts";
+import { bootDevice } from "./boot.ts";
 import { APP_PATH, BUILD_DIR, BUNDLE_ID } from "./build.ts";
 import {
   deviceName,
@@ -233,11 +234,14 @@ export async function main(): Promise<number> {
     record.device = simctl(env, "create", name, choice.type, choice.runtime).trim();
     writeRecord(RECORD, record);
     console.log(`Device: ${name} (${choice.label}), ${record.device}`);
-    simctl(env, "boot", record.device);
-    execFileSync("xcrun", ["simctl", "bootstatus", record.device, "-b"], {
-      env,
-      stdio: "inherit",
-    });
+    bootDevice(record.device, (args, timeout) =>
+      spawnSync("xcrun", ["simctl", ...args], {
+        env,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout,
+      }),
+    );
     simctl(env, "ui", record.device, "appearance", "light");
     simctl(env, "install", record.device, APP_PATH);
     if (stopping) return 130;
