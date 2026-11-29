@@ -67,7 +67,7 @@ const PLUGIN_COPY_SETTLE_MS = 3_000;
 export type World = {
   stamp: string;
   counter: number;
-  /** The routines the checks added themselves, by id. */
+  /** The routines the checks made, by id: added by the admin, or by a bot's own add. Only these are removed. */
   jobs: Set<string>;
   /** The routines the instance had before the checks started, by id; null if they couldn't be read. */
   before: Set<string> | null;
@@ -75,16 +75,46 @@ export type World = {
 
 /** The checks' own state, with the routines the instance already had: those are never theirs. */
 export async function startWorld(ctx: BotsContext): Promise<World> {
-  const had = await routines(ctx).catch(() => null);
+  // A list without its jobs isn't an empty one: then what the instance had is unknown.
+  const listed = await ctx.clients.admin
+    .request("cron.list", { includeDisabled: true })
+    .catch(() => null);
+  const had = rec(listed).jobs;
   return {
     stamp: Date.now().toString(36),
     counter: 0,
     jobs: new Set(),
-    before: had ? new Set(had.map((job) => String(job.id))) : null,
+    before: Array.isArray(had) ? new Set(had.map((job) => String(rec(job).id))) : null,
   };
 }
 
-/** A routine a bot made in this run, under the name `#keep-routine` gives it. */
+/**
+ * The routines a turn's own scheduler adds made: both versions answer an add with
+ * the gateway's `cron.add` response as JSON text, the routine or `{ job }`.
+ */
+export function addedIds(t: Turn): string[] {
+  const ids: string[] = [];
+  for (const c of t.calls) {
+    if ((c.name !== "automations" && c.name !== "cron") || !c.ok) continue;
+    try {
+      const v = rec(JSON.parse(c.text));
+      const id = typeof v.id === "string" ? v.id : rec(v.job).id;
+      if (typeof id === "string") ids.push(id);
+    } catch {
+      // not an add's answer
+    }
+  }
+  return ids;
+}
+
+/** A `#keep-routine` turn, with the routine it made kept as the checks' own. */
+async function keepTurn(ctx: BotsContext, world: World, key: string, message: string) {
+  const t = await turn(ctx, key, message);
+  for (const id of addedIds(t)) world.jobs.add(id);
+  return t;
+}
+
+/** A routine new in this run under the name `#keep-routine` gives it, for a check to count. */
 const madeHere = (world: World, job: JsonRecord) =>
   job.name === KEPT_ROUTINE.name && world.before !== null && !world.before.has(String(job.id));
 
@@ -274,13 +304,12 @@ const kept = async (ctx: BotsContext, world: World) =>
   (await routines(ctx)).filter((j) => madeHere(world, j));
 
 /**
- * Removes the routines this run of the checks made, and no other: those it added
- * by id, and those a bot made in this run under the check's name. A routine the
- * instance already had is never one of them, whatever its name.
+ * Removes the routines this run of the checks made, by the ids it kept, and no
+ * other: never one the instance had or someone else added, whatever its name.
  */
 export async function clearRoutines(ctx: BotsContext, world: World): Promise<void> {
   for (const job of await routines(ctx)) {
-    if (world.jobs.has(String(job.id)) || madeHere(world, job))
+    if (world.jobs.has(String(job.id)))
       await ctx.clients.admin.request("cron.remove", { id: job.id }).catch(() => {});
   }
 }
@@ -610,7 +639,12 @@ export const BOTS_CHECKS: BotsCheck[] = [
     name: "held: a new routine from a typed run is stored turned off",
     covers: ["#keep-routine"],
     async run(ctx, world) {
-      const t = await turn(ctx, await task(ctx, world, "pip", "routine"), "#keep-routine");
+      const t = await keepTurn(
+        ctx,
+        world,
+        await task(ctx, world, "pip", "routine"),
+        "#keep-routine",
+      );
       const jobs = await kept(ctx, world);
       expect(
         jobs.length === 1 && jobs[0]!.enabled === false,
@@ -664,7 +698,7 @@ export const BOTS_CHECKS: BotsCheck[] = [
       // The scheduler lists a bot only the routines its own session made: it sets one up
       // first (stored turned off), and asks again in the same conversation.
       const key = await task(ctx, world, "pip", "routine-change");
-      await turn(ctx, key, "#keep-routine");
+      await keepTurn(ctx, world, key, "#keep-routine");
       try {
         expect((await kept(ctx, world)).length === 1, "no routine to change");
         const moved = await turn(ctx, key, "#move-routine");
@@ -919,7 +953,7 @@ export const BOTS_CHECKS: BotsCheck[] = [
     covers: ["#run-routine", "#run-routine-id"],
     async run(ctx, world) {
       const key = await task(ctx, world, "pip", "run");
-      await turn(ctx, key, "#keep-routine");
+      await keepTurn(ctx, world, key, "#keep-routine");
       try {
         const jobs = await kept(ctx, world);
         expect(jobs.length === 1 && jobs[0]!.enabled === false, `routines: ${show(jobs)}`);
@@ -981,6 +1015,8 @@ export const BOTS_CHECKS: BotsCheck[] = [
         expect(out.status === 0, `openclaw agent failed: ${out.stderr.slice(0, 300)}`);
         const on = (await kept(ctx, world))[0];
         expect(on && on.enabled !== false, `the owner's routine: ${show(await kept(ctx, world))}`);
+        // Made through the command line, which shows no tool results: the routine just checked.
+        world.jobs.add(String(on.id));
         await admin.request("cron.update", { id: on!.id, patch: { enabled: false } });
         // A copy that still reads on would let the run through, and a retry can't
         // undo a run: wait for the plugin to take the change first.
@@ -994,7 +1030,7 @@ export const BOTS_CHECKS: BotsCheck[] = [
         await clearRoutines(ctx, world);
         // Off, in the plugin's own copy (stored turned off); an operator turns it on.
         const typedKey = await task(ctx, world, "pip", "stored-off");
-        await turn(ctx, typedKey, "#keep-routine");
+        await keepTurn(ctx, world, typedKey, "#keep-routine");
         const off = (await kept(ctx, world))[0];
         expect(
           off && off.enabled === false,
