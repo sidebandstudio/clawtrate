@@ -27,7 +27,7 @@ import {
 } from "../presentation/avatar.ts";
 
 /** Whether iOS's Reduce Motion is on. A creature starts still until iOS has answered. */
-function useReduceMotion(animate: boolean): boolean {
+export function useReduceMotion(animate: boolean): boolean {
   const [reduce, setReduce] = useState(true);
   useEffect(() => {
     if (!animate) return;

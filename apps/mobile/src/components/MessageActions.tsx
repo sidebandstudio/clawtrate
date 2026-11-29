@@ -24,7 +24,6 @@ import {
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
-  ActionSheetIOS,
   AppState,
   Pressable,
   View,
@@ -60,6 +59,7 @@ import {
 } from "../presentation/message-actions.ts";
 import { useRuntime } from "../runtime.ts";
 import { copyAndSay, SelectText } from "../screens/SelectText.tsx";
+import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { CloseIcon } from "./icons.tsx";
@@ -120,12 +120,9 @@ export function useMessageActions({
   // whether a sheet is open.
   const latest = useRef({ taskKey, connection, opened, writes });
   const mounted = useRef(false);
-  const showing = useRef(false);
-  const dismiss = () => {
-    if (!showing.current) return;
-    showing.current = false;
-    ActionSheetIOS.dismissActionSheet();
-  };
+  // The owner of this chat's sheets: putting them away never closes the task list's.
+  const owner = useRef({});
+  const dismiss = () => dismissSheet(owner.current);
   useEffect(() => {
     latest.current = { taskKey, connection, opened, writes };
   });
@@ -160,8 +157,8 @@ export function useMessageActions({
   };
   const sheet = (title: string, choices: SheetChoice[]) => {
     const at = { taskKey, stamp: opened };
-    showing.current = true;
-    ActionSheetIOS.showActionSheetWithOptions(
+    showSheet(
+      owner.current,
       {
         ...(title ? { title } : {}),
         options: [...choices.map((choice) => choice.label), W.cancel],
@@ -169,7 +166,6 @@ export function useMessageActions({
         userInterfaceStyle: scheme,
       },
       (index) => {
-        showing.current = false;
         const choice = choices[index];
         if (choice && still(at, choice.writes)) choice.act();
       },

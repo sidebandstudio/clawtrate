@@ -120,6 +120,7 @@ import {
   shoot,
   stampPattern,
   steps,
+  still,
   stillWords,
   switcherSnapshot,
   tap,
@@ -3178,6 +3179,7 @@ describe("the iOS app", () => {
     const holdAnswer = (name: string, choice: string) =>
       steps(name, [
         scrollTo({ text: lit(answer) }, "UP", TRANSCRIPT_SCROLL_MS),
+        still,
         { longPressOn: { text: lit(answer) } },
         waitFor("Select Text", 10_000),
         tap(choice),
@@ -3311,6 +3313,157 @@ describe("the iOS app", () => {
     } finally {
       await front?.close();
       await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    }
+  });
+
+  it("F-022 F-056 F-277 F-278: on iPhone, paired with write, touching and holding a task offers Rename, Mark as unread, Archive and Delete; a rename shows in the list and on the gateway, Mark as unread marks it there, Archive moves it into the bot's Archived group and Restore brings it back, and Delete asks first in the desktop's words and removes it", async () => {
+    const { key, title } = await gatewayTask("marlow", "Task actions check");
+    const renamed = `${title} renamed`;
+    type Session = { sessionId?: string; label?: string; unread?: boolean; archived?: boolean };
+    // The gateway's row for the task, or null only when it answers that it has none: a read that
+    // fails fails the check, and is never taken for a task gone or restored.
+    const described = async (): Promise<Session | null> => {
+      const answer = await gatewayCall<{ session?: Session | null }>("sessions.describe", { key });
+      if (answer.session === null) return null;
+      if (!answer.session) throw new Error(`sessions.describe answered no row for ${key}`);
+      return answer.session;
+    };
+    const sessionId = (await described())?.sessionId;
+    if (!sessionId) throw new Error(`The gateway gave no session for ${key}`);
+    // The same session, there and not archived.
+    const listedAgain = async () => {
+      const found = await described();
+      return found?.sessionId === sessionId && found.archived !== true;
+    };
+    let deleted = false;
+    let failed = false;
+    const row = { id: `task-${lit(key)}` };
+    // Touch and hold the task's row: the system's sheet with what applies.
+    const holdTask = (name: string, choice: string) =>
+      steps(name, [{ longPressOn: row }, waitFor("Mark as (un)?read", 10_000), tap(choice)]);
+    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
+    try {
+      // Paired with write at a protected address of its own, as F-002 pairs.
+      front = await protectedFront(Number(new URL(env.gateway).port));
+      launch({ fresh: true, devGateway: front.url });
+      await steps("task-actions-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the app's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      await steps("task-actions-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "bot-marlow" }, 60_000),
+        tap({ id: "bot-marlow" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        waitFor(row, 60_000),
+      ]);
+      await steps("task-actions-menu", [
+        { longPressOn: row },
+        waitFor("Mark as unread", 10_000),
+        see("Rename"),
+        see("Archive"),
+        see(lit("Delete…")),
+        see("Cancel"),
+      ]);
+      await shoot("task-actions-menu");
+      await steps("task-actions-menu-close", [tap("Cancel"), waitGone("Mark as unread", 10_000)]);
+
+      // Rename: the title in a field; saved, the list and the gateway have the new name.
+      await holdTask("task-actions-rename", "Rename");
+      await steps("task-actions-renaming", [
+        waitFor({ id: "rename-field" }, 10_000),
+        see({ id: "rename-save" }),
+        see({ id: "rename-cancel" }),
+        typeInto("rename-field", renamed),
+      ]);
+      await shoot("task-actions-rename");
+      await steps("task-actions-renamed", [
+        tap({ id: "rename-save" }),
+        waitGone({ id: "rename-field" }, 10_000),
+        waitFor({ id: `task-title-${lit(key)}`, text: lit(renamed) }, 30_000),
+      ]);
+      await until(
+        "the new name on the gateway",
+        async () => (await described())?.label === renamed,
+      );
+
+      // Mark as unread: the gateway has it unread, and the sheet then offers Mark as read.
+      await holdTask("task-actions-unread", "Mark as unread");
+      await until(
+        "the task unread on the gateway",
+        async () => (await described())?.unread === true,
+      );
+      await steps("task-actions-read-offered", [
+        { longPressOn: row },
+        waitFor("Mark as read", 10_000),
+        tap("Cancel"),
+        waitGone("Mark as read", 10_000),
+      ]);
+
+      // Archive: the task leaves the list for the bot's Archived group; Restore brings it back.
+      await holdTask("task-actions-archive", "Archive");
+      await steps("task-actions-archived", [
+        waitGone(row, 30_000),
+        scrollTo({ id: "archived-toggle" }, "DOWN"),
+        still,
+        tap({ id: "archived-toggle" }),
+        waitFor({ id: `archived-task-${lit(key)}` }, 30_000),
+      ]);
+      await until(
+        "the task archived on the gateway",
+        async () => (await described())?.archived === true,
+      );
+      await shoot("task-actions-archived");
+      await steps("task-actions-restore", [
+        tap({ id: `archived-task-${lit(key)}` }),
+        waitFor("Restore", 10_000),
+        tap("Restore"),
+        waitGone({ id: `archived-task-${lit(key)}` }, 30_000),
+        scrollTo(row, "UP"),
+      ]);
+      await until("the same task restored on the gateway", listedAgain);
+
+      // Delete: asked first, in the desktop's words; Cancel keeps it, Delete removes it.
+      await holdTask("task-actions-delete", lit("Delete…"));
+      await steps("task-actions-delete-asked", [
+        waitFor(lit(`Delete “${renamed}”?`), 10_000),
+        see(".*It can't be undone.*"),
+      ]);
+      await shoot("task-actions-delete");
+      await steps("task-actions-delete-cancel", [tap("Cancel"), see(row)]);
+      // Cancel kept it: the same session, still there.
+      expect(await listedAgain()).toBe(true);
+      await holdTask("task-actions-delete-again", lit("Delete…"));
+      await steps("task-actions-deleted", [
+        waitFor(lit(`Delete “${renamed}”?`), 10_000),
+        tap("Delete"),
+        waitGone(row, 30_000),
+      ]);
+      await until(
+        "the gateway's answer that the task is gone",
+        async () => (await described()) === null,
+      );
+      deleted = true;
+    } catch (error) {
+      failed = true;
+      throw error;
+    } finally {
+      await front?.close();
+      // A task the check didn't delete is removed, and a removal that fails shows: it fails a
+      // check that passed, and is logged after the error of one that didn't.
+      if (!deleted)
+        await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(
+          (cleanup: unknown) => {
+            if (!failed) throw cleanup;
+            console.error(`Couldn't remove the check's task ${key}:`, cleanup);
+          },
+        );
     }
   });
 

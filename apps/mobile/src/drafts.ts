@@ -52,6 +52,11 @@ export type Drafts = {
    * number of files sent with them.
    */
   hold(key: string, text: string, bot?: string, files?: number): Held;
+  /**
+   * A deleted task's draft (`draftKey`) and the words held from it go: none is sent or brought back
+   * on a later launch.
+   */
+  drop(key: string): void;
   /** Forget every draft and held word: the gateway is forgotten. */
   forget(): void;
   /** Called after each change to what `get`, `returned` and `lostFiles` give. */
@@ -370,6 +375,13 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         },
         tracked: () => each.recorded && held.includes(each),
       };
+    },
+    drop: (key) => {
+      assign(key, "");
+      lost.delete(key);
+      held = held.filter((each) => each.key !== key);
+      write();
+      notify();
     },
     forget: () => {
       forgotten = true;

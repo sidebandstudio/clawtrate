@@ -9,15 +9,8 @@
 // picker that didn't open, says so in one line. A pick that Forget overtook keeps nothing.
 
 import type { SendLimits } from "@clawtrate/core";
-import { useState, useSyncExternalStore } from "react";
-import {
-  ActionSheetIOS,
-  Image,
-  Pressable,
-  ScrollView,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Image, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import type { Picked } from "../host/pickers.ts";
 import {
   ATTACH_WORDS as W,
@@ -30,6 +23,7 @@ import {
   type ChipRow,
 } from "../presentation/attachments.ts";
 import { useRuntime } from "../runtime.ts";
+import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { CloseIcon, FileIcon, PlusIcon } from "./icons.tsx";
 import { Txt } from "./ui.tsx";
@@ -48,6 +42,13 @@ export function useAttach(
   // The line a pick left, for the draft it was made for.
   const [said, setSaid] = useState<{ draft: string; line: string } | null>(null);
   const view = attachedView(chips, { ...message, taskKey: message.taskKey ?? "" }, limits);
+  // The owner of "+"'s sheet, one of the app's (`system-sheet.ts`): leaving the chat puts it away,
+  // and no other screen's sheet closes it.
+  const owner = useRef({});
+  useEffect(() => {
+    const mine = owner.current;
+    return () => dismissSheet(mine);
+  }, []);
 
   const choose = async (
     index: number,
@@ -86,7 +87,8 @@ export function useAttach(
       const to = draft;
       const room = view.room;
       const since = { generation: attached.generation(), most: view.most };
-      ActionSheetIOS.showActionSheetWithOptions(
+      showSheet(
+        owner.current,
         { options: [...MENU], cancelButtonIndex: MENU.indexOf(W.cancel) },
         (index) => void choose(index, to, room, since),
       );
