@@ -126,6 +126,7 @@ import { cleanLine } from "./gateway-names.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 import type { ReadAgainOptions } from "./read-again.ts";
 import { sameStamp, type GatewayStamp, type ReadStamp } from "./types.ts";
+import { MAX_BOTS } from "./state-bounds.ts";
 
 /** What the engine needs from the client. */
 /** Why the accounts read shows no answer: its connection ended before it finished. */
@@ -386,17 +387,18 @@ export class AccountsEngine {
   /** Ends the wait of a finished sign-in's reads for a status that isn't ready yet (#1008). */
   private signInWait: AbortController | null = null;
   /**
-   * This engine's saves of an account still out (a key, a removal): no status read is asked
-   * again until each has answered (#1008). OpenClaw refreshes its accounts after a save one
-   * refresh at a time, behind every refreshing status read, so a read asked meanwhile holds
-   * the save's answer back.
+   * Settles once every save of an account this engine sent so far (a key, a removal) has
+   * answered: no status read is asked again before (#1008). OpenClaw refreshes its accounts after
+   * a save one refresh at a time, behind every refreshing status read, so a read asked meanwhile
+   * holds the save's answer back. One promise, each save chained onto it.
    */
-  private readonly saves = new Set<Promise<unknown>>();
+  private saves: Promise<unknown> = Promise.resolve();
   /** The last status read asked again: the next one goes out after it (#1008). */
   private reasks: Promise<unknown> = Promise.resolve();
   /**
    * Each bot's newest status read, answered or not, which an older one waiting to ask again
-   * joins: one entry a bot, replaced by the next read, and cleared with the connection.
+   * joins: one entry a bot, replaced by the next read, at most `MAX_BOTS`, and cleared with the
+   * connection.
    */
   private readonly newestStatus = new Map<string, { seq: number; out: Promise<unknown> }>();
   /** A viewer can cancel its start request before it has seen the gateway wizard's ID. */
@@ -1178,7 +1180,16 @@ export class AccountsEngine {
       },
     });
     const newest = this.newestStatus.get(botId);
-    if (!newest || newest.seq < seq) this.newestStatus.set(botId, { seq, out });
+    if (!newest || newest.seq < seq) {
+      // The newest entry last, and the oldest let go past `MAX_BOTS`: an older read that finds no
+      // entry only asks again itself.
+      this.newestStatus.delete(botId);
+      this.newestStatus.set(botId, { seq, out });
+      for (const oldest of this.newestStatus.keys()) {
+        if (this.newestStatus.size <= MAX_BOTS) break;
+        this.newestStatus.delete(oldest);
+      }
+    }
     return out;
   }
 
@@ -1196,16 +1207,17 @@ export class AccountsEngine {
     return turn;
   };
 
-  /** Settles once no save of this engine's is out, however each ended. */
+  /** Settles once no save of this engine's is out, however each ended, one sent meanwhile too. */
   private async savesAnswered(): Promise<void> {
-    while (this.saves.size > 0) await Promise.allSettled([...this.saves]);
+    for (let seen: Promise<unknown> | null = null; seen !== this.saves; ) {
+      seen = this.saves;
+      await seen;
+    }
   }
 
   /** `sent`, a save of an account, counted as out until it has answered (see `saves`). */
   private saving<T>(sent: Promise<T>): Promise<T> {
-    this.saves.add(sent);
-    const answered = () => this.saves.delete(sent);
-    sent.then(answered, answered);
+    this.saves = Promise.allSettled([this.saves, sent]);
     return sent;
   }
 

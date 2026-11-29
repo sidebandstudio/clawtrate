@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import { ClawtrateClient, CONNECTION_CHANGED } from "../src/client.ts";
 import { AccountsEngine, type AccountsContext } from "../src/accounts-engine.ts";
+import { readAgain } from "../src/read-again.ts";
 import {
   accountWord,
   clearShown,
@@ -1643,6 +1644,9 @@ describe("F-592: a newer read published just after the press's read after", () =
         }
         throw new Error(`unexpected ${method}`);
       },
+      // The client's rule for a read asked again (#1008), with a short first wait.
+      readAgain: <T>(read: () => Promise<T>, current: () => boolean, options = {}) =>
+        readAgain(read, current, { ...options, firstMs: 1 }),
       get: () => state,
       update: (change: (a: AccountsState) => AccountsState) => {
         state = change(state);
@@ -1745,6 +1749,9 @@ describe("F-592: a press settled only by a read of its own gateway", () => {
         if (method === "models.authOrderSet") throw new Error("gateway request timeout");
         throw new Error(`unexpected ${method}`);
       },
+      // The client's rule for a read asked again (#1008), with a short first wait.
+      readAgain: <T>(read: () => Promise<T>, current: () => boolean, options = {}) =>
+        readAgain(read, current, { ...options, firstMs: 1 }),
       get: () => state,
       update: (change: (a: AccountsState) => AccountsState) => {
         state = change(state);
@@ -2083,6 +2090,9 @@ describe("F-592: the answer's wait", () => {
         }
         throw new Error(`unexpected ${method}`);
       },
+      // The client's rule for a read asked again (#1008), with a short first wait.
+      readAgain: <T>(read: () => Promise<T>, current: () => boolean, options = {}) =>
+        readAgain(read, current, { ...options, firstMs: 1 }),
       get: () => state,
       update: (change: (a: AccountsState) => AccountsState) => {
         state = change(state);
