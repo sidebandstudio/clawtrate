@@ -290,6 +290,7 @@ import {
   revertStop,
   runHasAnswer,
   runsFromHistory,
+  sequenceEvidence,
   settleMissingQuestions,
   settleQuestionsOfEndedRuns,
   settleVanishedRuns,
@@ -4159,6 +4160,9 @@ export class ClawtrateClient {
         sizeBytes: decodedBytes(attachment.content),
       })),
       ...(replyToId ? { replyToId } : {}),
+      // Written in the session the task's history last came from: only its history settles it by
+      // sequence number; its own key settles it in any session of the task.
+      ...(transcript.sessionId !== undefined ? { sessionId: transcript.sessionId } : {}),
     };
     this.noteFirstSend(key, message);
     if (attachments.length > 0) {
@@ -4545,19 +4549,26 @@ export class ClawtrateClient {
             ),
         ),
       };
-      const patched = updateMessage(cleared, messageId, {
+      const changed = updateMessage(cleared, messageId, {
         mode,
         status,
         error: null,
         runId: mode === "steer" ? active!.id : null,
       });
-      // Sent again, it no longer waits for a reason.
+      // The person's new attempt is written in the session the task's history last came from, as
+      // a new message is (`sendMessage`): from now on only that session's history settles it by
+      // sequence number, while its own key settles it in any. A sequence number the session it was
+      // bound to gave it names no row of another session: it goes with that binding, whether or
+      // not this attempt is ever answered. Sent again, it no longer waits for a reason.
       const next = {
-        ...patched,
-        outbox: patched.outbox.map((each) => {
-          if (each.id !== messageId || !each.notSentReason) return each;
-          const { notSentReason: _, ...rest } = each;
-          return rest;
+        ...changed,
+        outbox: changed.outbox.map((each) => {
+          if (each.id !== messageId) return each;
+          const { notSentReason: _, ...fresh } = each;
+          if (activity.sessionId !== undefined) fresh.sessionId = activity.sessionId;
+          else delete fresh.sessionId;
+          if (fresh.sessionId !== each.sessionId) fresh.messageSeq = null;
+          return fresh;
         }),
       };
       const updated = next.outbox.find((each) => each.id === messageId)!;
@@ -12493,7 +12504,7 @@ export class ClawtrateClient {
         );
         if (stale()) return;
       }
-      const { asked, held, history } = await this.readAgain(
+      const { asked, askedOutbox, held, history } = await this.readAgain(
         async () => {
           // The row as listed as this attempt is asked: its history holds whatever made the row.
           const held = Object.values(this.state.tasksByBot)
@@ -12501,11 +12512,18 @@ export class ClawtrateClient {
             .find((task) => task.key === key);
           // The row's session as this attempt is asked: a reply that doesn't name its own is that one's.
           const asked = sessionOfRow(this.rows.get(capId(key, MAX_ID_CHARS)));
+          // The outbox as this attempt is asked: its answer confirms by sequence number only a
+          // number a message held by then, in the session it was bound to then (`sequenceEvidence`,
+          // ids and numbers only). One a send's answer gives later is confirmed by the read that
+          // answer asks for (`deliver`), which runs once this one ends (`loadTranscript`).
+          const askedOutbox = sequenceEvidence(
+            (this.state.transcripts[key] ?? emptyActivity).outbox,
+          );
           const raw = await this.request("chat.history", {
             sessionKey: key,
             limit: HISTORY_LIMIT,
           });
-          return { asked, held, history: asRecord(raw) };
+          return { asked, askedOutbox, held, history: asRecord(raw) };
         },
         () => !stale(),
       );
@@ -12527,6 +12545,9 @@ export class ClawtrateClient {
             activity,
           ),
         );
+        // That update is told to the store's listeners at once, and one may close the task and
+        // open it again: this read then belongs to the task before, and its answer goes nowhere.
+        if (stale()) return;
       }
       const { messages, inFlight } = throughRunAliases(
         history?.messages,
@@ -12589,9 +12610,17 @@ export class ClawtrateClient {
           ((run.state === "stopping" && !findRun(current, run.id)?.bound) ||
             (run.state === "stopped" && !run.outcomeKnown)),
       );
+      // The session this history came from, as named. One past the id cap can't be kept as named,
+      // and its digest is no proof of the same session: such a read settles a bound message by
+      // its own key alone, never by sequence number.
+      const named =
+        typeof history?.sessionId === "string" && history.sessionId ? history.sessionId : null;
+      const sessionId = named !== null && jsonTextLength(named) <= MAX_ID_CHARS ? named : null;
       const reconciled = reconcileOutbox(
         parkAfterStop(current, { ...current, runs }, this.now()),
         messages,
+        sessionId,
+        askedOutbox,
       );
       // History may contain the send before the gateway finishes preparing it. Save its files
       // while it can still end without a run, even if this read came before that failure.
@@ -12667,6 +12696,11 @@ export class ClawtrateClient {
         caughtUp: resync ? { reason: resync, at: this.now() } : current.caughtUp,
         loadedAt: this.now(),
       };
+      // A message written from now on is bound to this session; after a read that names none,
+      // to none, as no session is known; after one that names a session past the id cap, to "",
+      // which no read names: its own key settles it, a sequence number never does.
+      if (named === null) delete rebuilt.sessionId;
+      else rebuilt.sessionId = sessionId ?? "";
       if (held) rebuilt.listedAs = { updatedAt: held.updatedAt, preview: held.preview };
       else delete rebuilt.listedAs;
       this.retainTaskRaw(key, rebuilt);
