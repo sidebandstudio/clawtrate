@@ -90,7 +90,7 @@ const near = (actual: number[], expected: number[]) =>
     `${actual} is near ${expected}`,
   ).toBe(true);
 
-type Bitmaps = { asked: number; made: number; closed: number };
+type Bitmaps = { asked: number; made: number; closed: number; running: number; most: number };
 /**
  * Every decode the page asks for, each bitmap it makes and closes, from before the app starts; `holdDecodes` keeps the
  * next decodes waiting until `openDecodes`, so a chip can go while its preview is being made.
@@ -103,17 +103,22 @@ async function watchBitmaps(page: Page): Promise<void> {
       holdDecodes: () => void;
       openDecodes: () => void;
     };
-    w.bitmaps = { asked: 0, made: 0, closed: 0 };
+    w.bitmaps = { asked: 0, made: 0, closed: 0, running: 0, most: 0 };
     w.held = null;
     const make = window.createImageBitmap.bind(window) as (
       ...args: unknown[]
     ) => Promise<ImageBitmap>;
     window.createImageBitmap = (async (...args: unknown[]) => {
       w.bitmaps.asked++;
-      if (w.held) await w.held;
-      const bitmap = await make(...args);
-      w.bitmaps.made++;
-      return bitmap;
+      w.bitmaps.most = Math.max(w.bitmaps.most, ++w.bitmaps.running);
+      try {
+        if (w.held) await w.held;
+        const bitmap = await make(...args);
+        w.bitmaps.made++;
+        return bitmap;
+      } finally {
+        w.bitmaps.running--;
+      }
     }) as typeof createImageBitmap;
     const close = ImageBitmap.prototype.close;
     ImageBitmap.prototype.close = function (this: ImageBitmap) {
@@ -273,7 +278,7 @@ test.describe("an attached picture's thumbnail", () => {
     }
     await expect(chip(page, "large.png").locator("span")).toHaveText("5.0 MB");
     await expect(tiles(page)).toHaveCount(0);
-    expect(await bitmaps(page)).toEqual({ asked: 0, made: 0, closed: 0 });
+    expect(await bitmaps(page)).toMatchObject({ asked: 0, made: 0, closed: 0 });
   });
 
   test("F-074: a picture that fails to decode is today's chip, with no error", async ({ page }) => {
@@ -315,6 +320,29 @@ test.describe("an attached picture's thumbnail", () => {
     await expect(refused).toHaveAttribute("data-tone", "danger");
     await expect(refused).not.toHaveAttribute("data-preview");
     await expect(refused.locator("span")).toHaveText("No room for this file.");
+  });
+
+  test("F-074: pictures added together are drawn one at a time, in order; one removed while it waits is never decoded", async ({
+    page,
+  }) => {
+    await watchBitmaps(page);
+    await open(page);
+    await holdDecodes(page);
+    const pictures = ["first", "second", "third"].map((name) => ({
+      ...SKETCH,
+      name: `${name}.png`,
+    }));
+    await attach(page, pictures);
+    await expect(tiles(page).getByTestId("chip-drawing")).toHaveCount(3);
+    // Only the first is being decoded; the others wait their turn.
+    expect((await bitmaps(page)).asked).toBe(1);
+    await chip(page, "second.png").getByRole("button", { name: "Remove second.png" }).click();
+    await openDecodes(page);
+    await expect(tiles(page).getByTestId("chip-preview")).toHaveCount(2);
+    await expect(tiles(page)).toHaveText([/first\.png/, /third\.png/]);
+    await allClosed(page, 4);
+    // Two pictures, two bitmaps each, never more than one decode running.
+    expect(await bitmaps(page)).toMatchObject({ asked: 4, most: 1 });
   });
 
   test("F-074: removing a picture's tile lets its thumbnail go, drawn or still being made", async ({

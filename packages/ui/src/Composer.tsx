@@ -629,6 +629,15 @@ export function Composer({
     else void sendAs(view.mode);
   };
 
+  // Pictures are drawn one at a time, in the order added: a decode at full size can be large.
+  // Each waits for the one before; one whose tile is gone by its turn (removed, sent, or the
+  // conversation left) is skipped.
+  const drawing = useRef(Promise.resolve());
+  const listed = useRef(files);
+  useEffect(() => {
+    listed.current = files;
+  }, [files]);
+  useEffect(() => () => void (listed.current = []), []);
   const addFiles = useCallback((list: FileList | File[]) => {
     const added = [...list].map((file): Attached => ({
       key: `${file.name}:${file.size}:${Math.random().toString(36).slice(2)}`,
@@ -644,13 +653,17 @@ export function Composer({
     setFiles((current) => [...current, ...added]);
     // A picture's thumbnail joins its tile when it is drawn; a tile removed or sent by then, or a
     // composer gone with its conversation, takes nothing. One that can't be drawn is a chip.
-    for (const { key, file, drawing } of added) {
-      if (!file || !drawing) continue;
+    for (const { key, file, drawing: waits } of added) {
+      if (!file || !waits) continue;
       const drawn = (preview: string | null) =>
         setFiles((current) =>
           current.map((each) => (each.key === key ? { ...each, preview, drawing: false } : each)),
         );
-      void previewOf(file).then(drawn, () => drawn(null));
+      drawing.current = drawing.current.then(() =>
+        listed.current.some((each) => each.key === key)
+          ? previewOf(file).then(drawn, () => drawn(null))
+          : undefined,
+      );
     }
   }, []);
 
