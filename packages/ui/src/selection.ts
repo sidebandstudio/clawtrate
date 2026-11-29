@@ -4,6 +4,7 @@ import {
   mapSessionRow,
   type Bot,
   type ClawtrateState,
+  type OutgoingMessage,
   type Task,
 } from "@clawtrate/core";
 import { useCallback, useMemo, useState } from "react";
@@ -25,6 +26,23 @@ export function linkTarget(
 ): Task | null {
   if (given) return given;
   return listed?.some((task) => task.key === key) ? null : mapSessionRow({ key, agentId: botId });
+}
+
+/**
+ * Whether a task that left the list keeps its place on screen (#157): a message of its is on its
+ * way or held for a question, so the gateway may still refuse it, or waits after the gateway
+ * refused it because the task is gone or archived.
+ */
+export function waitsOnScreen(outbox: OutgoingMessage[] | undefined): boolean {
+  return (outbox ?? []).some(
+    (message) =>
+      message.status === "sending" ||
+      message.status === "awaiting-access" ||
+      message.status === "checking" ||
+      message.status === "held" ||
+      (message.status === "not-sent" &&
+        (message.notSentReason === "task-gone" || message.notSentReason === "task-archived")),
+  );
 }
 
 /** Rows shown under an unfolded bot before "Show all". */
@@ -305,6 +323,18 @@ export function useSelection(
     state.tasksByBot[linked.task.botId]?.some((t) => t.key === linked.task.key)
   )
     setLinked(null);
+  // The task on screen when it leaves the list stays on screen while a message of its waits there
+  // (#157), so a message the gateway refused because the task was deleted or archived elsewhere is
+  // seen, with the choice to start a new task with it, rather than left out of sight.
+  const [lastShown, setLastShown] = useState<{ task: Task; gatewayId: string | null } | null>(null);
+  const leftList =
+    lastShown?.gatewayId === gatewayId &&
+    lastShown.task.botId === bot?.id &&
+    (remembered === undefined || remembered === lastShown.task.key) &&
+    !tasks.some((t) => t.key === lastShown.task.key) &&
+    waitsOnScreen(transcripts[lastShown.task.key]?.outbox)
+      ? lastShown.task
+      : null;
   const task =
     tasks.find((t) => t.key === remembered) ??
     (linked?.gatewayId === gatewayId &&
@@ -312,8 +342,11 @@ export function useSelection(
     linked.task.botId === bot?.id
       ? linked.task
       : null) ??
+    leftList ??
     tasks[0] ??
     null;
+  if (task?.key !== lastShown?.task.key || (task && lastShown?.gatewayId !== gatewayId))
+    setLastShown(task ? { task, gatewayId } : null);
 
   // Leaving a task marks it read as of its latest activity, so its dot only
   // returns for activity that happens after this viewer saw it.

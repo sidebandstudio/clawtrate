@@ -309,13 +309,22 @@ function TranscriptView({
     () => ({
       taskKey: task.key,
       transcript,
+      botId: bot.id,
       botName: bot.name,
       canWrite: liveOptions.interactive,
       connected: liveOptions.connected,
       openThread: (messageId: string, from: HTMLElement | null) => setThread({ messageId, from }),
       announce: onAnnounce,
     }),
-    [task.key, transcript, bot.name, liveOptions.interactive, liveOptions.connected, onAnnounce],
+    [
+      task.key,
+      transcript,
+      bot.id,
+      bot.name,
+      liveOptions.interactive,
+      liveOptions.connected,
+      onAnnounce,
+    ],
   );
   // Without commands shown, the status line says the kind of work; with thinking shown, what the
   // bot thinks shows under it (7.11).
@@ -1367,6 +1376,7 @@ export function Conversation({
           bot={bot}
           gateway={connection.gatewayUrl}
           taskKey={task.key}
+          sessionId={task.sessionId}
           transcript={transcript}
           connected={online}
           limits={connection.sendLimits}

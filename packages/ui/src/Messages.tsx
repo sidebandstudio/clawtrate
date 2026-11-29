@@ -51,6 +51,7 @@ const LONG_PRESS_SLOP = 10;
 type MessageEnv = {
   taskKey: string;
   transcript: Transcript;
+  botId: string;
   botName: string;
   /** The connection may write: reacting and replying are offered. */
   canWrite: boolean;
@@ -922,6 +923,7 @@ export function ThreadView({ messageId, onClose }: { messageId: string; onClose:
               key={message.id}
               message={message}
               taskKey={env.taskKey}
+              botId={env.botId}
               stopping={stopping}
               asking={asking}
               act={act}
