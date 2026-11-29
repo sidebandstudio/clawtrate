@@ -31,6 +31,9 @@ const SUPERSEDED = {
   message: "prepared model runtime publication was superseded for /made-up/agents/main/agent",
 };
 
+/** The same refusal with the gateway's own wait: marked retryable, after 8 s. */
+const HINTED = { ...SUPERSEDED, retryable: true, retryAfterMs: 8_000 };
+
 type Answer = "ready" | typeof NOT_READY | GatewayError | Promise<void>;
 /** How a confirmation's status read of `agentId` is answered: `n` reads of it came before. */
 type Script = (agentId: string, n: number) => Answer;
@@ -148,7 +151,7 @@ describe("#1008: the reads that confirm a sign-in ask again while the status isn
 
   it("a gateway's hint that would pass the bound is cut to it", async () => {
     const { client, accounts, seen, reads, start } = await confirming(
-      onMain(() => new GatewayError({ ...SUPERSEDED, retryable: true, retryAfterMs: 8_000 })),
+      onMain(() => new GatewayError(HINTED)),
       // The waits are the gateway's: 8 s each, so the second would end past the 15 s.
       { readAgainMs: 8_000, later: true },
     );
@@ -339,7 +342,7 @@ async function engineConfirming(
   await real.done;
   const status = real.fake.gateway.handlers["models.authStatus"]!;
   const config = real.fake.gateway.handlers["config.get"]!;
-  let state = structuredClone(real.client.state.accounts);
+  let state = JSON.parse(JSON.stringify(real.client.state.accounts)) as AccountsState;
   const bots = real.client.state.accounts.bindings.map((b) => ({
     id: b.botId,
     name: b.botId,
