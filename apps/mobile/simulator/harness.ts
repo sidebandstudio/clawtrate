@@ -1311,9 +1311,10 @@ export function infoPlist(key: string): string {
 
 /**
  * The newest app-switcher snapshot iOS saved in the app's container, as pixels,
- * once one newer than `after` exists. iOS writes it as the app leaves the front.
+ * once one newer than `after` exists, waited for `ms` at most. iOS writes it as
+ * the app leaves the front.
  */
-export async function switcherSnapshot(after: number) {
+export async function switcherSnapshot(after: number, ms = 60_000) {
   const container = simctlRead(["get_app_container", env.device, env.bundle, "data"]).trim();
   const root = join(container, "Library/SplashBoard/Snapshots");
   const newest = () => {
@@ -1334,10 +1335,14 @@ export async function switcherSnapshot(after: number) {
     walk(root);
     return found.sort((a, b) => b.time - a.time)[0];
   };
-  const snapshot = await until("the switcher's snapshot", async () => {
-    const latest = newest();
-    return latest && latest.time > after ? latest : null;
-  });
+  const snapshot = await until(
+    "the switcher's snapshot",
+    async () => {
+      const latest = newest();
+      return latest && latest.time > after ? latest : null;
+    },
+    ms,
+  );
   const png = join(OUTPUT, "switcher.png");
   const converted = spawnSync("sips", ["-s", "format", "png", snapshot.path, "--out", png], {
     encoding: "utf8",
