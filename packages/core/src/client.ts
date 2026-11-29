@@ -4483,7 +4483,8 @@ export class ClawtrateClient {
 
   /**
    * Send a failed, unconfirmed or unknown message again, with the same idempotency key,
-   * so the gateway delivers it at most once. It already counts against the
+   * so the gateway delivers it at most once; under a new one only once the gateway says the
+   * first never ran (`goOnUnderNewId`). It already counts against the
    * outbox bounds, so a retry is never refused for room.
    */
   retryMessage(key: string, messageId: string): void {
