@@ -3212,8 +3212,7 @@ export class ClawtrateClient {
     for (const stop of this.stopWaiters) stop();
     this.close();
     this.target += 1;
-    // `close` ended the restart's timer: a restart left without it would never read as late.
-    this.setConnection({ target: this.target, restart: null });
+    this.setConnection({ target: this.target });
   }
 
   /** Open a transcript. Calls are counted; the last matching close releases it. */
@@ -11089,7 +11088,10 @@ export class ClawtrateClient {
     this.streams.clear();
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
     this.refreshTimer = null;
+    // Disconnect, a stop or a changed route: nothing is left to end a restart, nor to time it.
+    // An ordinary lost socket doesn't come here, and keeps its deadline.
     clearTimeout(this.restartTimer);
+    if (this.state.connection.restart !== null) this.setConnection({ restart: null });
     for (const timer of this.historyTimers.values()) clearTimeout(timer);
     this.historyTimers.clear();
     for (const timer of this.turnTimers.values()) clearTimeout(timer);
