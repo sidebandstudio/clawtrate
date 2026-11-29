@@ -1,3 +1,7 @@
+import {
+  installCommandLog,
+  keeperWaitWarnings,
+} from "../e2e-packaged/first-run/install-command-log.ts";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -819,5 +823,42 @@ describe("Published release digest", () => {
       releaseDigest({ ...release(notes), draft: true }, "1.2.3-beta.4", asset),
     ).toThrow();
     expect(() => releaseDigest(release(notes), "1.2.3-beta.5", asset)).toThrow();
+  });
+});
+
+describe("public install command timing diagnostics", () => {
+  it("exports only fixed command IDs and integer costs before the install marker", () => {
+    const commands = installCommandLog(
+      [
+        "[install] command service-check took 12 ms (lock: 0 ms before, 0 ms after)",
+        "[install] command status took 537 ms (lock: 3 ms before, 1 ms after)",
+        "[install] command private-id took 12 ms (lock: 0 ms before, 0 ms after)",
+        "[install] command onboard took 12 ms (lock: 0 ms before, 0 ms after) private suffix",
+        "[install] set up and answering",
+        "[install] command status took 1 ms (lock: 0 ms before, 0 ms after)",
+      ].join("\n"),
+    );
+    expect(assertPublic({ commands })).toEqual({
+      commands: [
+        { id: "service-check", durationMs: 12, beforeMs: 0, afterMs: 0 },
+        { id: "status", durationMs: 537, beforeMs: 3, afterMs: 1 },
+      ],
+    });
+  });
+});
+
+describe("public keeper wait diagnostics", () => {
+  it("counts exact warnings anywhere in app output and retains only the preceding known command", () => {
+    const warnings = keeperWaitWarnings(
+      [
+        "[install] a keeper had not let go after 500 waits",
+        "[install] command status took 30 ms (lock: 1 ms before, 0 ms after)",
+        "[install] set up and answering",
+        "[install] command private-id took 15 ms (lock: 1 ms before, 0 ms after)",
+        "[install] a keeper had not let go after 500 waits",
+        "[install] a keeper had not let go after 500 waits private suffix",
+      ].join("\n"),
+    );
+    expect(assertPublic({ warnings })).toEqual({ warnings: [null, "status"] });
   });
 });

@@ -15,14 +15,17 @@ import {
 import type { Server } from "node:http";
 import { userInfo } from "node:os";
 import { join, relative, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { INSTALL_OPENCLAW_VERSION } from "../../packages/core/src/setup.ts";
 import { appEnv } from "../desktop-driver.ts";
+import { installCommandLog, keeperWaitWarnings } from "./install-command-log.ts";
 import { SCRIPTED_REPLY, scriptedProvider, successfulScriptedRequests } from "./provider.ts";
 import {
   assertPublic,
   FIRST_MESSAGE,
+  headingId,
   publicResult,
   type FixtureNote,
   type Outcome,
@@ -99,6 +102,7 @@ for (const kind of ["uncaughtException", "unhandledRejection"] as const) {
     console.log("first-run: the check stopped on an unexpected error");
     try {
       withholdResult(out, raw);
+      installCardWatch?.kill("SIGTERM");
       child?.kill("SIGKILL");
     } finally {
       process.exit(1);
@@ -134,6 +138,24 @@ const accessibility: { rereads: number; recovered: number; lostRead: string | nu
   lostRead: null,
 };
 const start = performance.now();
+const wallStart = Date.now();
+const installOnly = process.env.FIRST_RUN_INSTALL_ONLY === "1";
+let installLogOffset = 0;
+const installComparison = {
+  confirmAtMs: null as number | null,
+  downloadingAt: null as number | null,
+  onboardingAt: null as number | null,
+  startAndCheckAtMs: null as number | null,
+  windowReads: [] as number[],
+  frameReads: [] as number[],
+  stillRunning: false,
+};
+const seenScreens = new Set<string>();
+const stillRunningCard =
+  /^Still running$|A program (?:this step|an earlier setup) started is still running/i;
+let installCardWatch: ChildProcess | undefined;
+let installCardWatchError = false;
+let leftovers: ReturnType<typeof observeLeftovers> | undefined;
 const journey: RawResult["journey"] = {
   installFinishedAt: null,
   workspaceAt: null,
@@ -266,8 +288,14 @@ async function sample(atStep = false) {
 }
 
 async function readWindow() {
-  const [snapshot, systemWindows] = await Promise.all([ax("read"), sample()]);
-  latest = parse(snapshot);
+  const [snapshot, systemWindows] = await Promise.all([
+    ax("read").then((text) => ({ text, at: Math.round(now()) })),
+    sample(),
+  ]);
+  latest = parse(snapshot.text);
+  if (installOnly && journey.workspaceAt === null) {
+    noteInstallScreen(snapshot.at);
+  }
   const at = seconds(now());
   if (hasText(/this changed since you looked/i)) journey.changedSinceLookAt ??= at;
   if (
@@ -303,10 +331,91 @@ async function readWindow() {
   if (!appAlive()) throw new Stop("app-stopped", "Clawtrate quit before the check finished.");
 }
 
+/** The fixed screen ids and read timestamps are safe for the public comparison. */
+function noteInstallScreen(at: number) {
+  if (latest.some(({ role }) => role === "AXWebArea")) installComparison.windowReads.push(at);
+  const action = latest.find(({ text }) =>
+    /^(?:Download and check OpenClaw|Install Node\.js and OpenClaw|Set up the gateway|Start and check)/.test(
+      text,
+    ),
+  );
+  if (action?.text === "Start and check") installComparison.startAndCheckAtMs ??= at;
+  for (const { role, text } of latest) {
+    const id = headingId(text);
+    if (id !== "unlisted" || (role === "AXHeading" && text)) seenScreens.add(id);
+    if (/^Connecting$/.test(text)) seenScreens.add("connecting-to-openclaw");
+    if (/^Loading your bots$/.test(text)) seenScreens.add("loading-bots");
+    if (stillRunningCard.test(text)) installComparison.stillRunning = true;
+  }
+}
+
+async function startInstallCardWatch() {
+  const bounds = await windowBounds();
+  if (!bounds) throw new Stop("lost-view-of-app", "No install window for the sampler.");
+  const watcher = spawn(
+    join(temp!, "watch-install-card"),
+    [bounds, raw, join(raw, "03-still-running-observed.png")],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  installCardWatch = watcher;
+  watcher.on("error", () => {
+    installCardWatchError = true;
+  });
+  watcher.on("exit", (code) => {
+    if (code) installCardWatchError = true;
+  });
+  createInterface({ input: watcher.stdout }).on("line", (line) => {
+    const match = /^(\d+) (held|clear)$/.exec(line);
+    if (!match) return;
+    installComparison.frameReads.push(Number(match[1]) - wallStart);
+    if (match[2] === "held") installComparison.stillRunning = true;
+  });
+  const deadline = performance.now() + 10_000;
+  while (
+    installComparison.frameReads.length === 0 &&
+    !installCardWatchError &&
+    performance.now() < deadline
+  ) {
+    await sleep(100);
+  }
+  if (installComparison.frameReads.length === 0)
+    throw new Stop("install-sampler-failed", "The sampler did not capture a frame.");
+}
+
+async function observeLeftovers() {
+  await sleep(5000);
+  try {
+    const sampledAt = seconds(now());
+    const names = readdirSync(appData!);
+    const installFiles = names.filter((name) =>
+      /^(?:openclaw-install[.-].*(?:lock|keeper)|clawtrate-keeper)(?:[.-].*)?$/.test(name),
+    );
+    const { stdout } = await run("/bin/ps", ["-axww", "-o", "command="], { timeout: 5000 });
+    const keepers = stdout
+      .split("\n")
+      .filter((line) =>
+        /^\s*(?:\/bin\/)?sh -c .* clawtrate-keeper \d+(?: \d+)?\s*$/.test(line),
+      ).length;
+    return {
+      sampledAt,
+      lockFilePresent: names.includes("openclaw-install.lock"),
+      lockOrKeeperFileCount: installFiles.length,
+      keepers,
+    };
+  } catch (error) {
+    privately("post-install listing", error);
+    return null;
+  }
+}
+
 async function waitFor(wait: Wait, ready: () => boolean | Promise<boolean>, seconds = 30) {
   const until = performance.now() + seconds * 1000;
   do {
     await readWindow();
+    if (installOnly && installComparison.stillRunning)
+      throw new Stop("still-running", "Setup showed a still-running card.", { waitingFor: wait });
+    if (installOnly && installCardWatchError)
+      throw new Stop("install-sampler-failed", "The sampler stopped.", { waitingFor: wait });
     if (await ready()) return;
     if (hasText(/^Clawtrate couldn't tell what is on this computer$/)) {
       throw new Stop("setup-could-not-tell", "Setup couldn't tell what is on this computer.", {
@@ -330,7 +439,7 @@ async function waitFor(wait: Wait, ready: () => boolean | Promise<boolean>, seco
         lastHeading: heading(),
       });
     }
-    await sleep(600);
+    await sleep(installOnly && journey.workspaceAt === null ? 100 : 600);
   } while (performance.now() < until);
   throw new Stop("screen-did-not-appear", `${wait} did not appear.`, {
     waitingFor: wait,
@@ -407,6 +516,30 @@ function fail(error: unknown) {
     Object.assign(active, error.detail);
   } else {
     active.outcome = "unexpected-error";
+  }
+}
+
+async function inspectScopes(picture: string) {
+  await press("Settings", "inspection");
+  await waitFor("gateway-settings", () => hasButton("Gateway") || hasText(/^Granted scopes$/));
+  if (!hasText(/^Granted scopes$/)) await press("Gateway", "inspection");
+  scopes.inspected = true;
+  const readRows = () => {
+    const rows = gatewayRows(latest);
+    scopes.seen = grantedScopes(rows);
+    gatewayVersion.reported = gatewayVersionOf(rows);
+    return REQUIRED_SCOPES.every((scope) => scopes.seen.includes(scope));
+  };
+  try {
+    await waitFor("granted-scopes", () => readRows() && gatewayVersion.reported !== null);
+  } catch (error) {
+    if (!(error instanceof Stop) || error.outcome !== "screen-did-not-appear") throw error;
+    if (!readRows()) throw new Stop("scopes-missing", "Not all six scopes are granted.");
+    throw new Stop("version-not-shown", "The Gateway row shows no OpenClaw version.");
+  }
+  await capture(picture);
+  if (gatewayVersion.expected !== null && gatewayVersion.reported !== gatewayVersion.expected) {
+    throw new Stop("version-mismatch", "The gateway runs another OpenClaw version.");
   }
 }
 
@@ -668,16 +801,31 @@ try {
         hasButton("Cancel"),
     );
     await capture("03-mac-install-confirmation.png");
+    if (installOnly) await startInstallCardWatch();
     installLogWatch = setInterval(() => {
       try {
-        if (!/^\[install\] set up and answering$/m.test(readFileSync(appOutput, "utf8"))) return;
+        const output = readFileSync(appOutput, "utf8");
+        if (installOnly) {
+          if (/^\[install\] downloading$/m.test(output))
+            installComparison.downloadingAt ??= seconds(now());
+          if (/^\[install\] onboarding$/m.test(output))
+            installComparison.onboardingAt ??= seconds(now());
+        }
+        if (!/^\[install\] set up and answering$/m.test(output)) return;
         journey.installFinishedAt = seconds(now());
+        if (installOnly) leftovers = observeLeftovers();
         clearInterval(installLogWatch);
       } catch (error) {
         privately("install log", error);
         clearInterval(installLogWatch);
       }
     }, 100);
+    if (installOnly) {
+      const target = Number(process.env.FIRST_RUN_INSTALL_TARGET_MS);
+      if (Number.isSafeInteger(target)) await sleep(Math.max(0, target - Date.now()));
+      installLogOffset = readFileSync(appOutput, "utf8").length;
+      installComparison.confirmAtMs = Date.now();
+    }
     await press(confirmation()!.text);
     await waitFor("install-progress", () => hasText(/^Setting up OpenClaw/i), 45);
     await capture("03-install-progress.png");
@@ -690,122 +838,115 @@ try {
     // in Gateway settings, and reported as a fact of their own.
     await waitFor("account-picker", accountPicker, 90);
     connectedAt = performance.now();
+    if (installOnly) {
+      installCardWatch?.kill("SIGTERM");
+      if (accountPicker()) {
+        await press("Close", "inspection");
+        await waitFor("gateway-settings", () => hasButton("Settings"));
+      }
+      await inspectScopes("04-granted-scopes.png");
+    }
     return "picker-opened-automatically";
   });
-  await step(4, async () => {
-    if (!appData) throw new Stop("no-app-data", "The app has no data folder for this run.");
-    await waitFor("untouched-account-picker", accountPicker);
-    await capture("05-account-picker.png");
-    await configureAccount();
-    await readWindow();
-    await capture("05-after-scripted-account.png");
-    return "scripted-account-saved";
-  });
-  await step(5, async () => {
-    accountSheet = await observeAccountSheet(start + moments.saved!);
-    await capture("06-account-sheet-after-observation.png");
-    if (accountSheet.outcome === "gateway-unavailable") {
-      throw new Stop("sheet-gateway-unavailable", "The gateway wasn't available for two minutes.");
-    }
-    if (accountSheet.outcome === "still-open") {
-      throw new Stop("sheet-still-open", "Connect an account stayed open for two minutes.");
-    }
-    if (accountSheet.outcome === "closed-without-press") {
-      throw new Stop("sheet-closed-without-first-bot", "The picker closed by itself.");
-    }
-    // The hand-off is the first-bot form. A conversation that was already open doesn't count.
-    await waitFor("first-bot-form", firstBotForm, 60);
-    await capture("06-first-bot-setup.png");
-    const composerBefore = composerLabel(latest);
-    const create = firstBotAction()!.text;
-    const requestsBeforeCreate = await successfulScriptedRequests(provider!);
-    await press(create);
-    const checking = () => hasText(/^Checking this account/i);
-    const newConversation = () => {
-      const label = composerLabel(latest);
-      return !hasText(/^Make your first bot$/) && label !== null && label !== composerBefore;
-    };
-    await waitFor("account-check-or-conversation", () => checking() || newConversation(), 60);
-    const checkingScreenObserved = checking();
-    if (checkingScreenObserved) await capture("06-checking-account.png");
-    await waitFor("new-conversation", newConversation, 60);
-    const conversation = composerLabel(latest);
-    accountProbe = {
-      checkingScreenObserved,
-      scriptedResponses: (await successfulScriptedRequests(provider!)) - requestsBeforeCreate,
-    };
-    const creates = trace.filter(
-      ({ kind, text, performed }) => kind === "press" && performed && text === create,
-    ).length;
-    if (creates !== 1) {
-      throw new Stop("create-pressed-more-than-once", "Create was pressed more than once.", {
-        count: creates,
-      });
-    }
-    if (accountProbe.scriptedResponses < 1) {
-      throw new Stop("probe-no-scripted-response", "Create bot made no scripted request.");
-    }
+  if (!installOnly) {
+    await step(4, async () => {
+      if (!appData) throw new Stop("no-app-data", "The app has no data folder for this run.");
+      await waitFor("untouched-account-picker", accountPicker);
+      await capture("05-account-picker.png");
+      await configureAccount();
+      await readWindow();
+      await capture("05-after-scripted-account.png");
+      return "scripted-account-saved";
+    });
+    await step(5, async () => {
+      accountSheet = await observeAccountSheet(start + moments.saved!);
+      await capture("06-account-sheet-after-observation.png");
+      if (accountSheet.outcome === "gateway-unavailable") {
+        throw new Stop(
+          "sheet-gateway-unavailable",
+          "The gateway wasn't available for two minutes.",
+        );
+      }
+      if (accountSheet.outcome === "still-open") {
+        throw new Stop("sheet-still-open", "Connect an account stayed open for two minutes.");
+      }
+      if (accountSheet.outcome === "closed-without-press") {
+        throw new Stop("sheet-closed-without-first-bot", "The picker closed by itself.");
+      }
+      // The hand-off is the first-bot form. A conversation that was already open doesn't count.
+      await waitFor("first-bot-form", firstBotForm, 60);
+      await capture("06-first-bot-setup.png");
+      const composerBefore = composerLabel(latest);
+      const create = firstBotAction()!.text;
+      const requestsBeforeCreate = await successfulScriptedRequests(provider!);
+      await press(create);
+      const checking = () => hasText(/^Checking this account/i);
+      const newConversation = () => {
+        const label = composerLabel(latest);
+        return !hasText(/^Make your first bot$/) && label !== null && label !== composerBefore;
+      };
+      await waitFor("account-check-or-conversation", () => checking() || newConversation(), 60);
+      const checkingScreenObserved = checking();
+      if (checkingScreenObserved) await capture("06-checking-account.png");
+      await waitFor("new-conversation", newConversation, 60);
+      const conversation = composerLabel(latest);
+      accountProbe = {
+        checkingScreenObserved,
+        scriptedResponses: (await successfulScriptedRequests(provider!)) - requestsBeforeCreate,
+      };
+      const creates = trace.filter(
+        ({ kind, text, performed }) => kind === "press" && performed && text === create,
+      ).length;
+      if (creates !== 1) {
+        throw new Stop("create-pressed-more-than-once", "Create was pressed more than once.", {
+          count: creates,
+        });
+      }
+      if (accountProbe.scriptedResponses < 1) {
+        throw new Stop("probe-no-scripted-response", "Create bot made no scripted request.");
+      }
 
-    // A new conversation has no Transcript region until its first message; its empty first
-    // state counts as no replies. Either is read only inside the Conversation region whose
-    // composer is the one Create opened.
-    let before: Awaited<ReturnType<typeof readConversation>> | null = null;
-    for (let tries = 0; tries < 20 && before === null; tries += 1) {
-      const view = await readConversation();
-      if (view.composer === conversation && repliesIn(view) !== null) before = view;
-      else await sleep(500);
-    }
-    if (before === null) {
-      throw new Stop(
-        "transcript-not-found",
-        "The new conversation shows neither a transcript nor its empty first state.",
+      // A new conversation has no Transcript region until its first message; its empty first
+      // state counts as no replies. Either is read only inside the Conversation region whose
+      // composer is the one Create opened.
+      let before: Awaited<ReturnType<typeof readConversation>> | null = null;
+      for (let tries = 0; tries < 20 && before === null; tries += 1) {
+        const view = await readConversation();
+        if (view.composer === conversation && repliesIn(view) !== null) before = view;
+        else await sleep(500);
+      }
+      if (before === null) {
+        throw new Stop(
+          "transcript-not-found",
+          "The new conversation shows neither a transcript nor its empty first state.",
+        );
+      }
+      if ((await ax("compose")) !== "ok") throw new Stop("action-failed", "No composer focus.");
+      const requestsBeforeSend = await successfulScriptedRequests(provider!);
+      record({ kind: "type", text: FIRST_MESSAGE });
+      await ax("type", FIRST_MESSAGE);
+      await press("Return", "person", "enter");
+      // A reply counts only as a new reply turn after the sent message's turn, in the Transcript
+      // of the conversation Create opened, and only once the scripted provider has answered.
+      const sentFrom = before;
+      await waitFor(
+        "scripted-reply",
+        async () =>
+          replyAfterSend(sentFrom, await readConversation(), conversation!, {
+            answeredBeforeSend: requestsBeforeSend,
+            answeredNow: await successfulScriptedRequests(provider!),
+          }),
+        120,
       );
-    }
-    if ((await ax("compose")) !== "ok") throw new Stop("action-failed", "No composer focus.");
-    const requestsBeforeSend = await successfulScriptedRequests(provider!);
-    record({ kind: "type", text: FIRST_MESSAGE });
-    await ax("type", FIRST_MESSAGE);
-    await press("Return", "person", "enter");
-    // A reply counts only as a new reply turn after the sent message's turn, in the Transcript
-    // of the conversation Create opened, and only once the scripted provider has answered.
-    const sentFrom = before;
-    await waitFor(
-      "scripted-reply",
-      async () =>
-        replyAfterSend(sentFrom, await readConversation(), conversation!, {
-          answeredBeforeSend: requestsBeforeSend,
-          answeredNow: await successfulScriptedRequests(provider!),
-        }),
-      120,
-    );
-    journey.replyAt = seconds(now());
-    await capture("06-reply-before-scopes.png");
+      journey.replyAt = seconds(now());
+      await capture("06-reply-before-scopes.png");
 
-    await press("Settings", "inspection");
-    await waitFor("gateway-settings", () => hasButton("Gateway") || hasText(/^Granted scopes$/));
-    if (!hasText(/^Granted scopes$/)) await press("Gateway", "inspection");
-    scopes.inspected = true;
-    const readRows = () => {
-      const rows = gatewayRows(latest);
-      scopes.seen = grantedScopes(rows);
-      gatewayVersion.reported = gatewayVersionOf(rows);
-      return REQUIRED_SCOPES.every((scope) => scopes.seen.includes(scope));
-    };
-    try {
-      await waitFor("granted-scopes", () => readRows() && gatewayVersion.reported !== null);
-    } catch (error) {
-      if (!(error instanceof Stop) || error.outcome !== "screen-did-not-appear") throw error;
-      if (!readRows()) throw new Stop("scopes-missing", "Not all six scopes are granted.");
-      throw new Stop("version-not-shown", "The Gateway row shows no OpenClaw version.");
-    }
-    await capture("06-granted-scopes.png");
-    if (gatewayVersion.expected !== null && gatewayVersion.reported !== gatewayVersion.expected) {
-      throw new Stop("version-mismatch", "The gateway runs another OpenClaw version.");
-    }
-    await press("Close settings", "inspection");
-    await waitFor("conversation-after-inspection", () => composerLabel(latest) === conversation);
-    return "replied";
-  });
+      await inspectScopes("06-granted-scopes.png");
+      await press("Close settings", "inspection");
+      await waitFor("conversation-after-inspection", () => composerLabel(latest) === conversation);
+      return "replied";
+    });
+  }
 } catch {
   // The first failing step keeps its outcome and all later steps stay not reached.
 }
@@ -813,6 +954,7 @@ try {
 let verdict: string;
 try {
   clearInterval(installLogWatch);
+  installCardWatch?.kill("SIGTERM");
   let afterConnectionSeconds: number | null = null;
   if (connectedAt !== undefined && !systemPromptVisible && active.status !== "failed") {
     // System prompts can appear late: watch for a minute after connecting, with the app alive.
@@ -833,7 +975,10 @@ try {
   const homeInfo = lstatSync(home, { throwIfNoEntry: false });
   const observed = await system.finish();
   // An app that quits during the diagnostics doesn't leave a green result.
-  if (!appAlive() && stepResults.every(({ status }) => status === "passed")) {
+  if (
+    !appAlive() &&
+    stepResults.slice(0, installOnly ? 4 : 6).every(({ status }) => status === "passed")
+  ) {
     fail(new Stop("app-stopped", "Clawtrate quit during the diagnostics."));
   }
   const helper = existsSync(join(app, "Contents/Helpers/ClawtrateLocalGateway"))
@@ -886,7 +1031,39 @@ try {
   // The full messages stay on the runner, beside the app's own output.
   writeFileSync(join(raw, "steps.json"), JSON.stringify(stepResults, null, 2) + "\n");
   try {
-    const checked = assertPublic(publicResult(result));
+    const sanitized = publicResult(result);
+    const attemptOutput = (result.appOutput ?? "").slice(installLogOffset);
+    const commands = installCommandLog(attemptOutput);
+    const profileAppearedBeforeOnboarding =
+      /^\[install\] the profile or its service appeared before onboarding$/m.test(attemptOutput);
+
+    const scoped =
+      sanitized.scopes.status === "verified" && sanitized.gatewayVersion.matches === true;
+    const checked = assertPublic(
+      installOnly
+        ? {
+            ...sanitized,
+            verdict:
+              scoped &&
+              journey.installFinishedAt !== null &&
+              stepResults.slice(0, 4).every(({ status }) => status === "passed")
+                ? "passed"
+                : "failed",
+            comparison: {
+              ...installComparison,
+              downloadStartMs:
+                installComparison.downloadingAt === null
+                  ? null
+                  : wallStart + Math.round(installComparison.downloadingAt * 1000),
+              commands,
+              keeperWaitWarnings: keeperWaitWarnings(result.appOutput ?? ""),
+              profileAppearedBeforeOnboarding,
+              screens: [...seenScreens],
+              leftovers: (await leftovers) ?? null,
+            },
+          }
+        : sanitized,
+    );
     verdict = checked.verdict;
     writeFileSync(join(out, "result.json"), JSON.stringify(checked, null, 2) + "\n");
     writeFileSync(
