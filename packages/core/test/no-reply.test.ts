@@ -508,6 +508,25 @@ describe("F-616: what stands between a run's message and its line (#1244, review
     task.client.stop();
   });
 
+  it("a run with no steer whose rows end where a turn the gateway started itself begins: no line", async () => {
+    const task = await steered(
+      "silent",
+      (first) => [
+        ...silentRows(first, null),
+        {
+          ...userRow("g1", "event-g1", "A routine woke the task."),
+          provenance: { kind: "internal_system", sourceTool: "cron" },
+        },
+      ],
+      { steer: false },
+    );
+    const transcript = task.transcript();
+    expect(transcript.items.at(-1)?.role).toBe("system");
+    expect(steersInto(task.run(), transcript)).toEqual([]);
+    expect(unansweredMessage(task.run(), transcript)).toBeNull();
+    task.client.stop();
+  });
+
   it("a message keyed to a run of its own ends the earlier run's rows, even where history marks it steered", () => {
     const items = mapHistory([
       userRow("u1", "run-1", "One."),
