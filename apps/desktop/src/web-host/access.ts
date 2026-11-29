@@ -143,6 +143,15 @@ export function createAttemptLimit(max = MAX_AUTH_ATTEMPTS, windowMs = AUTH_WIND
   };
 }
 
+/** Whether a `Host` header names this origin. A browser leaves a default port out of `Host`. */
+export function hostNames(host: string | undefined, origin: string): boolean {
+  const url = new URL(origin);
+  return (
+    host === url.host ||
+    host === `${url.hostname}:${url.port || (url.protocol === "https:" ? 443 : 80)}`
+  );
+}
+
 function loopback(host: string): boolean {
   return (isIPv4(host) && host.startsWith("127.")) || host === "::1";
 }

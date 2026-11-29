@@ -25,6 +25,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import type { HostRuntime } from "../host/runtime.ts";
 import {
   createAttemptLimit,
+  hostNames,
   MAX_AUTH_BODY_BYTES,
   type PrivateAccess,
   safeEqual,
@@ -345,31 +346,21 @@ export function startWebHost(options: WebHostOptions) {
   const publicOrigin = privateAccess?.publicOrigin ?? null;
   const attempts = createAttemptLimit();
   const secure = publicOrigin ? "; Secure" : "";
-  const boundPort = () => (server.address() as AddressInfo).port;
-  // Browsers scope a cookie by host name, not port, so two hosts on one loopback address would
-  // replace each other's; the private host's name carries its port.
-  const cookieName = () => (privateAccess ? `${ACCESS_COOKIE}_${boundPort()}` : ACCESS_COOKIE);
+  // Set once listening: a closed listener has no address, and a sign-in may still be answered then.
+  let cookieName = ACCESS_COOKIE;
+  let ownOrigins: string[] = [];
   /**
    * A private host answers only to its own names: a page that rebinds its own name to this
    * address sends that name as `Host`, and the origin checks would take it as same-origin.
    * `localhost` is resolved by the browser itself, so no page can rebind it.
    */
-  const hostAllowed = (req: IncomingMessage): boolean => {
-    if (!privateAccess) return true;
-    const port = boundPort();
-    const own = options.host.includes(":") ? `[${options.host}]` : options.host;
-    const given = req.headers.host;
-    return (
-      given === `${own}:${port}` ||
-      given === `localhost:${port}` ||
-      (publicOrigin !== null && given === new URL(publicOrigin).host)
-    );
-  };
+  const hostAllowed = (req: IncomingMessage): boolean =>
+    !privateAccess || ownOrigins.some((origin) => hostNames(req.headers.host, origin));
 
   /** Until when the request's cookie admits it, in milliseconds, or null when it admits nothing. */
   const admittedUntil = (req: IncomingMessage): number | null => {
     if (accessToken === null) return Infinity;
-    const fromCookie = readCookie(req, cookieName());
+    const fromCookie = readCookie(req, cookieName);
     if (!fromCookie) return null;
     if (typeof accessToken !== "string") return verifySession(accessToken.secret, fromCookie);
     return safeEqual(fromCookie, accessToken) ? Infinity : null;
@@ -430,7 +421,7 @@ export function startWebHost(options: WebHostOptions) {
     res.writeHead(303, {
       ...SECURITY_HEADERS,
       "cache-control": "no-store",
-      "set-cookie": `${cookieName()}=${signSession(secret)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MAX_AGE_S}${secure}`,
+      "set-cookie": `${cookieName}=${signSession(secret)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MAX_AGE_S}${secure}`,
       location: "/",
     });
     res.end();
@@ -449,7 +440,7 @@ export function startWebHost(options: WebHostOptions) {
     res.writeHead(204, {
       ...SECURITY_HEADERS,
       "cache-control": "no-store",
-      "set-cookie": `${cookieName()}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`,
+      "set-cookie": `${cookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`,
     });
     res.end();
   };
@@ -640,7 +631,10 @@ export function startWebHost(options: WebHostOptions) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_BRIDGE_FRAME_BYTES });
   const gate = createSnapshotGate();
 
-  const refuseUpgrade = (socket: Duplex, status: "400 Bad Request" | "401 Unauthorized") => {
+  const refuseUpgrade = (
+    socket: Duplex,
+    status: "400 Bad Request" | "401 Unauthorized" | "421 Misdirected Request",
+  ) => {
     socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
   };
 
@@ -648,13 +642,19 @@ export function startWebHost(options: WebHostOptions) {
     socket.on("error", () => socket.destroy());
     // Everything about an unauthenticated upgrade is untrusted input: any
     // parsing failure is answered and the socket closed, never thrown.
+    if (!hostAllowed(req)) {
+      refuseUpgrade(socket, "421 Misdirected Request");
+      return;
+    }
     // The cookie is read once: a session that expires during the upgrade admits nothing, and
     // only the startup token's link admits without a cookie, never expiring.
     let until: number | null = null;
     try {
       const url = new URL(req.url ?? "/", "http://placeholder");
-      if (url.pathname === "/bridge" && hostAllowed(req) && sameOrigin(req, publicOrigin))
-        until = admittedUntil(req) ?? (tokenInUrl(url) ? Infinity : null);
+      // A private host takes a page without a session only to close it with 4401, so the page
+      // reloads to sign in: a browser reports a refused upgrade as 1006 and would retry for ever.
+      if (url.pathname === "/bridge" && sameOrigin(req, publicOrigin))
+        until = admittedUntil(req) ?? (tokenInUrl(url) ? Infinity : privateAccess ? 0 : null);
     } catch {
       refuseUpgrade(socket, "400 Bad Request");
       return;
@@ -667,13 +667,13 @@ export function startWebHost(options: WebHostOptions) {
   });
 
   sockets.on("connection", (ws: WebSocket, until: number) => {
-    if (sockets.clients.size > MAX_WEB_VIEWERS) {
-      ws.close(1013, "too many viewers");
-      return;
-    }
-    // A session that expired since it was checked gets nothing of the host's state.
+    // A session that ended, or expired since it was checked, gets nothing of the host's state.
     if (Date.now() >= until) {
       ws.close(ACCESS_REFUSED_CLOSE_CODE, "session expired");
+      return;
+    }
+    if (sockets.clients.size > MAX_WEB_VIEWERS) {
+      ws.close(1013, "too many viewers");
       return;
     }
     // Each tab is its own viewer: its open transcripts are released when it goes away.
@@ -782,6 +782,17 @@ export function startWebHost(options: WebHostOptions) {
     ws.on("close", end);
   });
 
+  server.once("listening", () => {
+    const port = (server.address() as AddressInfo).port;
+    const own = options.host.includes(":") ? `[${options.host}]` : options.host;
+    ownOrigins = [`http://${own}:${port}`, `http://localhost:${port}`];
+    if (publicOrigin) ownOrigins.push(publicOrigin);
+    // Browsers scope a cookie by host name, not port, so two hosts on one loopback address would
+    // replace each other's. The name carries the port the browser sees: a public origin's stays
+    // the same when the port behind it changes.
+    const seen = publicOrigin ? new URL(publicOrigin).port || "443" : port;
+    if (privateAccess) cookieName = `${ACCESS_COOKIE}_${seen}`;
+  });
   server.listen(options.port, options.host);
   return {
     server,

@@ -20,6 +20,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import type { HostRuntime } from "../src/host/runtime.ts";
 import {
   ACCESS_SECRET_FILE,
+  hostNames,
   listenChoice,
   loadAccessSecret,
   MAX_AUTH_ATTEMPTS,
@@ -28,6 +29,12 @@ import {
   signSession,
 } from "../src/web-host/access.ts";
 import { ACCESS_COOKIE, startWebHost } from "../src/web-host/server.ts";
+
+// The renderer's bridge is typed against the DOM, which this Node test project leaves out.
+const RENDERER_BRIDGE: string = "../src/renderer/bridge-web.ts";
+const { createWebBridge } = (await import(RENDERER_BRIDGE)) as {
+  createWebBridge: () => Promise<unknown>;
+};
 
 const PUBLIC = "https://clawtrate.example";
 const hosts: ReturnType<typeof startWebHost>[] = [];
@@ -110,20 +117,22 @@ function page(base: string, cookie?: string) {
   return fetch(`${base}/`, { headers: cookie ? { cookie } : {} });
 }
 
+/** "open" once the host's hello arrives, else the close code or the refused upgrade's status. */
 function openBridge(base: string, headers: Record<string, string>): Promise<"open" | number> {
   return new Promise((resolve) => {
     const socket = new WebSocket(`${base.replace("http", "ws")}/bridge`, { headers });
-    socket.once("open", () => {
+    socket.once("message", () => {
       resolve("open");
       socket.close();
     });
+    socket.once("close", (code) => resolve(code));
     socket.once("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
     socket.once("error", () => {});
   });
 }
 
 describe("private web host", () => {
-  it("keeps one secret, owner-only, and a signed-in bookmark works after the host restarts", async () => {
+  it("F-617: keeps one secret, owner-only, and a signed-in bookmark works after the host restarts", async () => {
     const dataDir = tempDir("clawtrate-private-");
     const first = await start(dataDir);
     expect(statSync(join(dataDir, ACCESS_SECRET_FILE)).mode & 0o777).toBe(0o600);
@@ -242,7 +251,9 @@ describe("private web host", () => {
     const after = await start(dataDir, { rotate: true, port: before.port });
     expect(after.secret).not.toBe(before.secret);
     expect((await page(after.base, cookie)).status).toBe(401);
-    expect(await openBridge(after.base, { cookie, origin: after.base })).toBe(401);
+    expect(await openBridge(after.base, { cookie, origin: after.base })).toBe(
+      ACCESS_REFUSED_CLOSE_CODE,
+    );
     expect((await signIn(after.base, before.secret)).status).toBe(401);
     expect((await signIn(after.base, after.secret)).status).toBe(303);
   });
@@ -257,7 +268,7 @@ describe("private web host", () => {
     await new Promise((resolve) => socket.once("open", resolve));
     const code = await new Promise<number>((resolve) => socket.once("close", resolve));
     expect(code).toBe(ACCESS_REFUSED_CLOSE_CODE);
-    expect(await openBridge(base, { cookie, origin: base })).toBe(401);
+    expect(await openBridge(base, { cookie, origin: base })).toBe(ACCESS_REFUSED_CLOSE_CODE);
   });
 
   it("a session that expires while its bridge is admitted gets a closing socket, never an open-ended one", async () => {
@@ -287,7 +298,7 @@ describe("private web host", () => {
     }
   });
 
-  it("behind an HTTPS public origin, sets Secure cookies and takes uploads and the bridge from it", async () => {
+  it("F-617: behind an HTTPS public origin, sets Secure cookies and takes uploads and the bridge from it", async () => {
     const { base, secret } = await start(tempDir("clawtrate-private-"), { publicOrigin: PUBLIC });
     const ok = await signIn(base, secret, PUBLIC);
     expect(ok.status).toBe(303);
@@ -328,11 +339,16 @@ describe("private web host", () => {
       );
       expect(refused.status).toBe(421);
     }
+    const signedIn = await signIn(base, secret);
+    expect(signedIn.status).toBe(303);
     expect(
-      await openBridge(base, { host: rebound, origin: `http://${rebound}`, cookie: "x=y" }),
-    ).toBe(401);
+      await openBridge(base, {
+        host: rebound,
+        origin: `http://${rebound}`,
+        cookie: pair(signedIn.cookie),
+      }),
+    ).toBe(421);
     const local = `localhost:${port}`;
-    expect((await signIn(base, secret)).status).toBe(303);
     expect(
       (await post(`${base}/auth`, { ...form, host: local, origin: `http://${local}` }, "secret=x"))
         .status,
@@ -386,6 +402,79 @@ describe("private web host", () => {
     await sessionEnded;
     await new Promise((resolve) => setTimeout(resolve, 700));
     expect(opened).toBe(1);
+  });
+
+  it("F-617: an open tab goes back to sign-in when the host restarts with a new secret", async () => {
+    const dataDir = tempDir("clawtrate-private-");
+    const before = await start(dataDir);
+    const cookie = pair((await signIn(before.base, before.secret)).cookie);
+    const reload = vi.fn();
+    // The browser's socket sends the page's cookie and origin on its own.
+    class BrowserSocket extends WebSocket {
+      constructor(url: string) {
+        super(url, { headers: { cookie, origin: before.base } });
+      }
+    }
+    vi.stubGlobal("location", { protocol: "http:", host: `127.0.0.1:${before.port}`, reload });
+    vi.stubGlobal("WebSocket", BrowserSocket);
+    try {
+      await createWebBridge();
+      await hosts.pop()!.close();
+      await start(dataDir, { rotate: true, port: before.port });
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce(), { timeout: 5000 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps a public origin's sign-in when the port behind it changes", async () => {
+    const dataDir = tempDir("clawtrate-private-");
+    const before = await start(dataDir, { publicOrigin: PUBLIC });
+    const ok = await signIn(before.base, before.secret, PUBLIC);
+    expect(ok.cookie).toMatch(new RegExp(`^${ACCESS_COOKIE}_443=`));
+    // Started beside the first, so its port differs.
+    const after = await start(dataDir, { publicOrigin: PUBLIC });
+    const proxied = await fetch(`${after.base}/`, {
+      headers: { cookie: pair(ok.cookie), host: "clawtrate.example" },
+    });
+    expect(proxied.status).toBe(200);
+  });
+
+  it("answers its own name without the default port, as a browser sends it", () => {
+    expect(hostNames("localhost", "http://localhost:80")).toBe(true);
+    expect(hostNames("localhost:80", "http://localhost:80")).toBe(true);
+    expect(hostNames("[::1]", "http://[::1]:80")).toBe(true);
+    expect(hostNames("clawtrate.example", PUBLIC)).toBe(true);
+    expect(hostNames("clawtrate.example:443", PUBLIC)).toBe(true);
+    expect(hostNames("localhost", "http://localhost:5310")).toBe(false);
+    expect(hostNames("clawtrate.example:80", PUBLIC)).toBe(false);
+    expect(hostNames(undefined, "http://localhost:80")).toBe(false);
+  });
+
+  it("finishes a sign-in that is under way while the host shuts down", async () => {
+    const { base, secret } = await start(tempDir("clawtrate-private-"));
+    const body = `secret=${secret}`;
+    const answered = new Promise<number>((resolve, reject) => {
+      const req = request(
+        `${base}/auth`,
+        {
+          method: "POST",
+          headers: { ...form, origin: base, "content-length": String(body.length) },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on("error", reject);
+      req.write(body.slice(0, 10));
+      // The host stops listening while the form is still arriving.
+      setTimeout(() => {
+        void hosts.pop()!.close();
+        req.end(body.slice(10));
+      }, 100);
+    });
+    expect(await answered).toBe(303);
   });
 });
 
