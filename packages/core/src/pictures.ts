@@ -45,7 +45,12 @@ export type ChatPictureRead =
       bytes: number;
       transfer: FileTransferStart;
     }
-  | { status: "failed"; message: string };
+  /**
+   * `answered` is the HTTP status the gateway answered the read with, when that answer is why it
+   * failed. Only `fetchInboundPicture` sets it, from the response it read; `message` is words for
+   * a person, and nothing reads a status from them.
+   */
+  | { status: "failed"; message: string; answered?: number };
 
 export type ChatPictureContext = {
   request: (method: string, params: unknown) => Promise<unknown>;
@@ -408,6 +413,13 @@ export type InboundPictureRead =
 
 const CANNOT_LOAD = { status: "cannot-load" } as const;
 const retry = (message: string) => ({ status: "failed", message }) as const;
+/** A read the gateway answered with `status`, to try again; `answered` keeps the status. */
+const answeredWith = (status: number) =>
+  ({
+    status: "failed",
+    message: `The gateway answered ${status} for this picture.`,
+    answered: status,
+  }) as const;
 const NOT_A_PICTURE = { status: "not-a-picture" } as const;
 
 /**
@@ -454,7 +466,7 @@ export async function fetchInboundPicture(
       await meta.body?.cancel().catch(() => {});
       // A busy or failing gateway may answer next time; a refusal or a missing route won't.
       return meta.status >= 500 || meta.status === 408 || meta.status === 429
-        ? retry(`The gateway answered ${meta.status} for this picture.`)
+        ? answeredWith(meta.status)
         : CANNOT_LOAD;
     }
     const type = (meta.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
@@ -490,7 +502,7 @@ export async function fetchInboundPicture(
     const response = await get({ source, sessionKey: key, mediaTicket: ticket }, null);
     if (response.status !== 200) {
       await response.body?.cancel().catch(() => {});
-      return retry(`The gateway answered ${response.status} for this picture.`);
+      return answeredWith(response.status);
     }
     const body = await readPictureBody(response);
     if (body === "empty") return retry("The gateway sent no picture.");
