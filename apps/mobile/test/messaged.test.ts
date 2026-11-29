@@ -1,0 +1,920 @@
+// Messages between bots on iPhone (#58): the sender's Messaged card and the recipient's "Message
+// from" card. Their words and states, apart from how they are drawn (presentation/messaged.ts,
+// core's engine building the runs), where "Open in <bot>" goes and what Back does then
+// (src/navigation.ts); then the real chat over the real core client and bridge session, against
+// the in-memory gateway core's own tests use, as in action-cards.test.ts. React Native's
+// components are host elements that keep their props; the system's sheet is a list of the sheets
+// asked for, and the clipboard a list of what was put on it. Every name and text is invented.
+
+import {
+  AttachmentStore,
+  createBridgeSession,
+  type Bot,
+  type BridgeCommand,
+  type ClawtrateClient,
+  type ClawtrateState,
+  type InterSessionMessage,
+  type LinkedRun,
+  type Run,
+  type Step,
+  type Task,
+  type TaskActivity,
+} from "@clawtrate/core";
+import { createElement, useSyncExternalStore, type ReactElement } from "react";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  agentEvent,
+  grantingGateway,
+  openTask,
+} from "../../../packages/core/test/client-harness.ts";
+import { memoryStorage, sleep, until } from "../../../packages/core/test/fake-gateway.ts";
+import { applyAgentEvent, emptyActivity, RawTable } from "../../../packages/core/src/runs.ts";
+import { callRaw, NOT_LISTED_LINE } from "../../../packages/ui/src/cards/model.ts";
+import { createAttached } from "../src/attached.ts";
+import { historyStamps } from "../src/bot-files.ts";
+import type { OpenTarget } from "../src/components/MessagedCard.tsx";
+import type * as StripModule from "../src/components/Strip.tsx";
+import type * as GatewayReadModule from "../src/gateway-read.ts";
+import { createDrafts } from "../src/drafts.ts";
+import { REDACTED } from "../src/host/secrets.ts";
+import { backFrom, opened as openedFrom, panesFor, type Route } from "../src/navigation.ts";
+import { rawShown } from "../src/presentation/action-details.ts";
+import {
+  createSameView,
+  isMessagedStep,
+  messagedCards,
+  messagedView,
+  rawToCopy,
+  receivedView,
+  type MessagedEnv,
+} from "../src/presentation/messaged.ts";
+import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { Chat } from "../src/screens/Chat.tsx";
+import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { DARK, LIGHT } from "../src/theme/tokens.ts";
+import { chatRows } from "../src/transcript.ts";
+
+type Sheet = {
+  options: { title?: string; options: string[]; cancelButtonIndex?: number };
+  choose: (index: number) => void;
+};
+const native = vi.hoisted(() => ({
+  window: { width: 390, height: 844, fontScale: 1, scale: 3 },
+  announced: [] as string[],
+  sheets: [] as Sheet[],
+  copied: [] as string[],
+}));
+
+vi.mock("react-native", async () => {
+  const { createElement, forwardRef } = await import("react");
+  return {
+    View: "View",
+    Text: "Text",
+    ScrollView: "ScrollView",
+    Pressable: "Pressable",
+    Modal: "Modal",
+    TextInput: forwardRef<unknown, object>((props, ref) =>
+      createElement("TextInput", { ...props, ref }),
+    ),
+    KeyboardAvoidingView: "KeyboardAvoidingView",
+    Linking: { openURL: async () => {} },
+    useWindowDimensions: () => native.window,
+    ActionSheetIOS: {
+      showActionSheetWithOptions: (options: Sheet["options"], choose: Sheet["choose"]) =>
+        native.sheets.push({ options, choose }),
+      dismissActionSheet: () => {},
+    },
+    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    AccessibilityInfo: {
+      announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
+      sendAccessibilityEvent: () => {},
+      setAccessibilityFocus: () => {},
+      addEventListener: () => ({ remove: () => {} }),
+      isReduceMotionEnabled: async () => false,
+    },
+    findNodeHandle: () => null,
+    Animated: {
+      View: "AnimatedView",
+      Value: class {
+        value: number;
+        constructor(value: number) {
+          this.value = value;
+        }
+      },
+      timing: () => ({ start: () => {}, stop: () => {} }),
+    },
+  };
+});
+vi.mock("expo-clipboard", () => ({
+  setStringAsync: async (text: string) => {
+    native.copied.push(text);
+    return true;
+  },
+}));
+vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
+vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
+vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
+vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
+vi.mock("../src/components/Strip.tsx", async (load) => ({
+  ...(await load<typeof StripModule>()),
+  StatusStrip: "StatusStrip",
+}));
+// The gateway's read mark has tests of its own (access.test.ts).
+vi.mock("../src/gateway-read.ts", async (load) => ({
+  ...(await load<typeof GatewayReadModule>()),
+  useGatewayRead: () => {},
+}));
+vi.mock("../src/host/index.ts", () => ({
+  createIosHost: () => {
+    throw new Error("the unit tests start no iOS host");
+  },
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** A credential the gateway echoes back: never shown, spoken nor copied. */
+const SECRET = "device-token-5d1e8a3c";
+const redact = (text: string) => text.replaceAll(SECRET, REDACTED);
+const AT = 1_800_000_000_000;
+const bot = (id: string, name: string): Bot => ({
+  id,
+  name,
+  emoji: null,
+  avatarUrl: null,
+  theme: null,
+  model: null,
+  isDefault: false,
+});
+const OTTO = bot("otto", "Otto");
+const MARLOW = bot("marlow", "Marlow");
+const PIP = bot("pip", "Pip");
+const BOTS = [OTTO, MARLOW, PIP];
+const MARLOW_KEY = "agent:marlow:main";
+const PIP_KEY = "agent:pip:main";
+const task = (botId: string, key: string, title: string): Task => ({
+  key,
+  botId,
+  sessionId: null,
+  title,
+  preview: null,
+  updatedAt: null,
+  status: "idle",
+  unread: false,
+});
+const MESSAGE = `Could you look over the plan?\nMy token is ${SECRET}`;
+const REPLY = `Looks sound. Keep ${SECRET} out of it.`;
+
+// The engine's runs, built from tool events shaped as the gateway sends them -----------------
+
+const SENDER = "agent:otto:plans";
+let raw: RawTable;
+let seq = 0;
+function event(
+  activity: TaskActivity,
+  stream: string,
+  data: Record<string, unknown>,
+  runId = "run-s",
+) {
+  seq += 1;
+  return applyAgentEvent(
+    activity,
+    { runId, seq, stream, ts: AT + seq, sessionKey: SENDER, data },
+    { sessionKey: SENDER, now: AT, raw },
+  ).activity;
+}
+/** One message sent with `sessions_send`, and its result's details, if it returned. */
+function sent(details: Record<string, unknown> | null, args: object = {}) {
+  let activity = event(emptyActivity, "lifecycle", { phase: "start" });
+  activity = event(activity, "tool", {
+    phase: "start",
+    name: "sessions_send",
+    toolCallId: "c1",
+    args: { sessionKey: MARLOW_KEY, message: MESSAGE, ...args },
+  });
+  if (details)
+    activity = event(activity, "tool", {
+      phase: "result",
+      name: "sessions_send",
+      toolCallId: "c1",
+      isError: details.status === "error",
+      result: { content: [{ type: "text", text: JSON.stringify(details) }], details },
+    });
+  return activity;
+}
+const linked = (state: LinkedRun["state"], hasAnswer = false): Record<string, LinkedRun> => ({
+  "run-r": {
+    id: "run-r",
+    sessionKey: MARLOW_KEY,
+    state,
+    outcomeKnown: true,
+    hasAnswer,
+    startedAt: AT,
+    endedAt: null,
+  },
+});
+const select = (
+  activity: TaskActivity,
+  linkedRuns: Record<string, LinkedRun> = {},
+  previous?: ReturnType<typeof messagedCards>,
+) =>
+  messagedCards(
+    { runs: activity.runs, approvals: activity.approvals, linkedRuns, interSession: [] },
+    previous,
+  );
+const ENV: MessagedEnv = {
+  bots: BOTS,
+  bot: OTTO,
+  transcripts: {},
+  lost: false,
+  listed: () => true,
+  approvals: [],
+  questions: [],
+  redact,
+};
+/** The sender's card for the one message, as its view says it. */
+function viewOf(activity: TaskActivity, linkedRuns = {}, env: Partial<MessagedEnv> = {}) {
+  const card = select(activity, linkedRuns).botMessages[0]!;
+  const run = activity.runs[0]!;
+  return messagedView(card, run.steps[0], run, { ...ENV, ...env });
+}
+
+beforeEach(() => {
+  raw = new RawTable();
+  native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
+  native.announced = [];
+  native.sheets = [];
+  native.copied = [];
+  scroll.scrollTo.mockClear();
+  scroll.scrollToEnd.mockClear();
+  vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("a message between bots, as its card says it on iPhone (#58)", () => {
+  it("F-119 F-439: a sessions_send whose payload came with the task is its card; one whose payload didn't stays its action's line", () => {
+    const step = sent({ status: "ok", reply: "Yes." }).runs[0]!.steps[0]!;
+    expect(step.raw).not.toBeNull();
+    expect(isMessagedStep(step)).toBe(true);
+    expect(isMessagedStep({ ...step, raw: null })).toBe(false);
+    expect(isMessagedStep({ ...step, toolName: "read" } as Step)).toBe(false);
+  });
+
+  it("F-122: folded, the card says Messaged, the recipient, the message's first line and the state, starting at Call started; its name is the line in full; every word scrubbed", () => {
+    const started = viewOf(sent(null));
+    expect(started).toMatchObject({
+      verb: "Messaged",
+      who: { id: "marlow", name: "Marlow" },
+      first: "Could you look over the plan?",
+      state: { word: "Call started", mark: "sending" },
+      spoken: "Messaged Marlow: Could you look over the plan? Call started.",
+    });
+    const replied = viewOf(
+      sent({ status: "ok", runId: "run-r", sessionKey: MARLOW_KEY, reply: REPLY }),
+    );
+    expect(replied.state).toEqual({ mark: "check", word: "Replied", tone: "accent" });
+    expect(replied.spoken).toBe("Messaged Marlow: Could you look over the plan? Replied.");
+    expect(JSON.stringify(replied)).not.toContain(SECRET);
+    expect(replied.message).toBe(`Could you look over the plan?\nMy token is ${REDACTED}`);
+  });
+
+  it("F-122 F-434 F-469: the state is the one section 10's table gives for what the recipient's run did", () => {
+    const accepted = sent({ status: "accepted", runId: "run-r", sessionKey: MARLOW_KEY });
+    const word = (runs: Record<string, LinkedRun>) => viewOf(accepted, runs).state?.word;
+    expect(word({})).toBe("Sent");
+    expect(word(linked("running"))).toBe("Working");
+    expect(word(linked("waiting"))).toBe("Recipient waiting");
+    expect(word(linked("completed", true))).toBe("Finished");
+    expect(word(linked("stopped"))).toBe("Recipient stopped");
+    expect(word(linked("failed"))).toBe("Recipient failed");
+    const waited = sent({ status: "ok", runId: "run-r", sessionKey: MARLOW_KEY });
+    expect(viewOf(waited, linked("completed")).state?.word).toBe("No reply yet");
+    expect(viewOf(sent({ status: "forbidden", error: "Not allowed" })).state?.word).toBe(
+      "Blocked by policy",
+    );
+  });
+
+  it("F-435: a state never moves back, and a card that didn't change is the same object, so it alone isn't drawn again", () => {
+    const accepted = sent({ status: "accepted", runId: "run-r", sessionKey: MARLOW_KEY });
+    const working = select(accepted, linked("running"));
+    expect(working.botMessages[0]!.state).toBe("working");
+    // The recipient's run is no longer seen: from the facts alone the card would read Sent.
+    expect(select(accepted, {}).botMessages[0]!.state).toBe("sent");
+    const kept = select(accepted, {}, working);
+    expect(kept.botMessages[0]!.state).toBe("working");
+    expect(kept.botMessages[0]).toBe(working.botMessages[0]);
+    // A terminal state never changes.
+    const stopped = select(accepted, linked("stopped"), working);
+    expect(select(accepted, linked("running"), stopped).botMessages[0]!.state).toBe(
+      "recipient-stopped",
+    );
+  });
+
+  it("F-123 F-438: open, what was sent with when it was asked for, then the reply with its time, or the recipient's live status where this phone holds its task", () => {
+    const replied = viewOf(
+      sent({ status: "ok", runId: "run-r", sessionKey: MARLOW_KEY, reply: REPLY }),
+    );
+    expect(replied.sent).toMatchObject({ who: { name: "Otto" }, verb: "sent" });
+    expect(replied.sent.text).toBe(`Could you look over the plan?\nMy token is ${REDACTED}`);
+    expect(replied.sent.at).not.toBe("");
+    expect(replied.back).toMatchObject({
+      kind: "reply",
+      who: { name: "Marlow" },
+      text: `Looks sound. Keep ${REDACTED} out of it.`,
+    });
+    // Before the call returned nothing says it went: the bot only asked to send it.
+    expect(viewOf(sent(null)).sent.verb).toBe("asked to send");
+    const accepted = sent({ status: "accepted", runId: "run-r", sessionKey: MARLOW_KEY });
+    const live = {
+      [MARLOW_KEY]: {
+        runs: [
+          {
+            id: "run-r",
+            steps: [{ status: "running", title: "Reading the house log" }],
+          } as unknown as Run,
+        ],
+      },
+    };
+    expect(viewOf(accepted, linked("running"), { transcripts: live }).back).toMatchObject({
+      kind: "live",
+      who: { name: "Marlow" },
+      phrase: "Reading the house log",
+    });
+    expect(viewOf(accepted, linked("running")).back).toMatchObject({ phrase: "Working" });
+    // While the connection is lost, live work is what was last seen.
+    const lost = viewOf(accepted, linked("running"), { transcripts: live, lost: true });
+    expect(lost.state?.word).toBe("Last seen working");
+    expect(lost.back).toMatchObject({ phrase: "Last seen reading the house log" });
+    // A recipient's failure, in the desktop's words, and its reason scrubbed.
+    const failed = viewOf(sent({ status: "error", error: `Bad ${SECRET}` }));
+    expect(failed.back).toMatchObject({
+      kind: "note",
+      text: "The call failed.",
+      error: `Bad ${REDACTED}`,
+    });
+  });
+
+  it("F-124: Open in goes to the task the send's result named, for a task this phone lists; else the card says what the desktop's says; a recipient named only in the arguments has none", () => {
+    const named = sent({ status: "ok", runId: "run-r", sessionKey: MARLOW_KEY, reply: "Yes." });
+    expect(viewOf(named).open).toEqual({
+      label: "Open in Marlow",
+      spoken: "Open this message in Marlow's task",
+      botId: "marlow",
+      key: MARLOW_KEY,
+      runId: "run-r",
+    });
+    expect(viewOf(named, {}, { listed: () => false }).open).toEqual({ line: NOT_LISTED_LINE });
+    expect(NOT_LISTED_LINE).toBe(
+      "This task is not in the task list here, so it can't be opened from this card.",
+    );
+    expect(viewOf(sent(null)).open).toBeNull();
+  });
+
+  it("F-125 F-437 F-469: a message that started a run here is its Message from card with that run's state; one that started none is a line", () => {
+    const message: InterSessionMessage = {
+      itemId: "i1:0",
+      text: `Please check the route\nand ${SECRET}`,
+      sourceSessionKey: "agent:otto:plans",
+      sourceTool: "sessions_send",
+      senderLabel: null,
+      senderAgentId: null,
+      timestamp: AT,
+    };
+    const run = (state: Run["state"]) =>
+      ({ id: "run-x", state, outcomeKnown: true, error: null }) as unknown as Run;
+    const env = { ...ENV, bot: MARLOW };
+    const working = receivedView(message, run("running"), env);
+    expect(working).toMatchObject({
+      verb: "Message from",
+      who: { id: "otto", name: "Otto" },
+      first: "Please check the route",
+      state: { word: "Working" },
+      spoken: "Message from Otto: Please check the route Working.",
+      back: null,
+      open: { label: "Open in Otto", botId: "otto", key: "agent:otto:plans", runId: null },
+    });
+    expect(JSON.stringify(working)).not.toContain(SECRET);
+    expect(receivedView(message, run("completed"), env).back).toMatchObject({
+      name: "Marlow",
+      text: "This run has finished.",
+    });
+    expect(receivedView(message, run("stopped"), env).state?.word).toBe("Stopped");
+    // Waiting on a question of that run: the note says it is below.
+    const question = { id: "q1", runId: "run-x", status: "pending" } as never;
+    expect(receivedView(message, run("waiting"), { ...env, questions: [question] })).toMatchObject({
+      state: { word: "Waiting for you" },
+      back: { text: "Marlow asked you a question below." },
+    });
+    const line = receivedView(message, undefined, env);
+    expect(line).toMatchObject({ verb: "Message from", state: null, first: "", open: null });
+    expect(line.spoken).toBe("Message from Otto");
+  });
+
+  it("F-440: Copy raw copies Raw as it shows, under its labels, scrubbed: the call, its arguments, its result and its ids", () => {
+    const activity = sent({ status: "ok", runId: "run-r", sessionKey: MARLOW_KEY, reply: REPLY });
+    const step = activity.runs[0]!.steps[0]!;
+    const view = viewOf(activity);
+    if (view.raw.kind !== "call") throw new Error("a call's Raw");
+    const content = callRaw(
+      { state: "available", raw: JSON.parse(redact(JSON.stringify(step.raw))), load: () => {} },
+      view.raw,
+      view.raw.ids,
+      view.raw.error,
+      view.raw.running,
+      view.raw.truncated,
+    );
+    const text = rawToCopy(rawShown(content, redact))!;
+    expect(text).toContain("Tool: sessions_send");
+    expect(text).toContain("Arguments\n{");
+    expect(text).toContain("Could you look over the plan?");
+    expect(text).toContain("Recipient session: agent:marlow:main");
+    expect(text).toContain("Tool call: c1");
+    expect(text).not.toContain(SECRET);
+    expect(rawToCopy({ state: "loading", text: "Loading" })).toBeNull();
+  });
+
+  it("a view that says the same as the last is the same object; one that says something else isn't", () => {
+    const same = createSameView();
+    const activity = sent({ status: "ok", reply: "Yes." });
+    const first = viewOf(activity);
+    const again = viewOf(activity);
+    expect(again).not.toBe(first);
+    expect(same("row", first)).toBe(first);
+    expect(same("row", again)).toBe(first);
+    const other = viewOf(sent({ status: "ok", reply: "No." }));
+    expect(same("row", other)).toBe(other);
+  });
+
+  it("F-124 F-437: Open in pushes that task over this chat, which Back goes to with the card still open; from the card that came from there it is Back, and one chat is kept", () => {
+    const sender: Route = { name: "task", botId: "otto", key: "agent:otto:plans" };
+    const marlow = { botId: "marlow", key: MARLOW_KEY };
+    const there = openedFrom(sender, null, marlow);
+    expect(there).toEqual({
+      route: { name: "task", botId: "marlow", key: MARLOW_KEY, from: "message" },
+      under: sender,
+    });
+    expect(backFrom(there.route, there.under)).toEqual(sender);
+    // "Open in Otto" on the card Marlow's task opened at goes back, as Back does.
+    expect(openedFrom(there.route, there.under, { botId: "otto", key: sender.key })).toEqual({
+      route: sender,
+      under: null,
+    });
+    // On to Pip: Marlow's chat is kept under it, and Otto's lets go.
+    const on = openedFrom(there.route, there.under, { botId: "pip", key: PIP_KEY });
+    expect(on.under).toEqual({ name: "task", botId: "marlow", key: MARLOW_KEY });
+    expect(backFrom(on.route, on.under)).toEqual(on.under);
+    // A chat Search opened keeps going back to Search.
+    const found: Route = { ...sender, from: "search" };
+    expect(backFrom(...(Object.values(openedFrom(found, null, marlow)) as [Route, Route]))).toEqual(
+      found,
+    );
+    // With nothing kept, Back goes to the bot's tasks; on iPhone Duo they are beside it.
+    expect(backFrom(there.route, null)).toEqual({ name: "bot", botId: "marlow" });
+    expect(panesFor(there.route, true)).toEqual({ list: "bot", chat: "task" });
+  });
+});
+
+// The chat, drawn --------------------------------------------------------------------------
+
+const meta = (id: string, seq: number, more: object = {}) => ({
+  __openclaw: { id, seq, runId: "run-0", ...more },
+});
+const toolCall = (id: string, name: string, args: object) => ({
+  type: "toolCall",
+  id,
+  name,
+  arguments: args,
+});
+const result = (id: string, name: string, seq: number, text: string, more: object = {}) => ({
+  role: "toolResult",
+  toolCallId: id,
+  toolName: name,
+  content: [{ type: "text", text }],
+  isError: false,
+  timestamp: AT + seq * 1000,
+  ...meta(`r${seq}`, seq),
+  ...more,
+});
+/** Otto reads the plan, asks Marlow and waits for the reply, and hands Pip a part without waiting. */
+const SENT = [
+  {
+    role: "user",
+    content: "Get the plan checked",
+    timestamp: AT,
+    __openclaw: { id: "u1", seq: 1 },
+  },
+  {
+    role: "assistant",
+    content: [
+      toolCall("c1", "read", { path: "plan.md" }),
+      toolCall("c2", "sessions_send", { agentId: "marlow", message: MESSAGE, timeoutSeconds: 180 }),
+      toolCall("c3", "sessions_send", {
+        agentId: "pip",
+        message: "Draw the route.",
+        timeoutSeconds: 0,
+      }),
+    ],
+    timestamp: AT + 2000,
+    ...meta("a1", 2),
+  },
+  result("c1", "read", 3, "the plan"),
+  result(
+    "c2",
+    "sessions_send",
+    4,
+    JSON.stringify({ status: "ok", runId: "run-r", sessionKey: MARLOW_KEY, reply: REPLY }),
+    { details: { sessionKey: MARLOW_KEY } },
+  ),
+  result(
+    "c3",
+    "sessions_send",
+    5,
+    JSON.stringify({ status: "accepted", runId: "run-p", sessionKey: PIP_KEY }),
+    { details: { sessionKey: PIP_KEY } },
+  ),
+  {
+    role: "assistant",
+    content: [{ type: "text", text: "Marlow replied." }],
+    timestamp: AT + 6000,
+    ...meta("a2", 6),
+  },
+];
+/** In Marlow's task: Otto's message, which started a run, and one from Pip that started none. */
+const RECEIVED = [
+  {
+    role: "user",
+    content: [{ type: "text", text: "Please check the route" }],
+    provenance: {
+      kind: "inter_session",
+      sourceSessionKey: "agent:otto:plans",
+      sourceTool: "sessions_send",
+    },
+    senderLabel: "Otto",
+    timestamp: AT,
+    __openclaw: { id: "i1", seq: 1, idempotencyKey: "run-x:user" },
+  },
+  {
+    role: "assistant",
+    content: [{ type: "text", text: "The route is fine." }],
+    stopReason: "stop",
+    timestamp: AT + 1000,
+    __openclaw: { id: "a1", seq: 2, runId: "run-x" },
+  },
+  {
+    role: "assistant",
+    content: [{ type: "text", text: "Here is the map." }],
+    provenance: { kind: "inter_session", sourceSessionKey: PIP_KEY, sourceTool: "sessions_send" },
+    senderLabel: "Pip",
+    timestamp: AT + 2000,
+    __openclaw: { id: "p1", seq: 3 },
+  },
+];
+
+let tasks = 0;
+async function chatOn(history: unknown[], botId = "otto") {
+  const key = `agent:${botId}:task-${(tasks += 1)}`;
+  const gateway = grantingGateway();
+  gateway.handlers["chat.history"] = () => ({ messages: history, hasMore: false });
+  const open = await openTask({ gateway, key });
+  return { ...open, gateway, task: task(botId, key, "Plans") };
+}
+
+const scroll = { scrollTo: vi.fn(), scrollToEnd: vi.fn() };
+const createNodeMock = (element: ReactElement) => (element.type === "ScrollView" ? scroll : null);
+
+type Screen = {
+  listed?: Task[];
+  dark?: boolean;
+  covered?: boolean;
+  arrive?: { runId: string } | null;
+};
+type Drawn = {
+  renderer: ReactTestRenderer;
+  opens: OpenTarget[];
+  reads: number;
+  update: (screen: Screen) => Promise<void>;
+};
+
+/** The chat of a task, drawn from the client's state as it changes, with Otto, Marlow and Pip. */
+async function draw(
+  client: ClawtrateClient,
+  shown: Task,
+  me: Bot,
+  screen: Screen = {},
+): Promise<Drawn> {
+  const session = createBridgeSession(client);
+  const runtime = {
+    send: (command: BridgeCommand) => session.apply(command),
+    redact,
+    readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
+    drafts: createDrafts(memoryStorage(), client.store),
+    attached: createAttached(new AttachmentStore({ newId: () => "file" }), {
+      read: async () => "",
+      remove: () => {},
+    }),
+  } as unknown as Runtime;
+  const drawn: Drawn = { renderer: null!, opens: [], reads: 0, update: async () => {} };
+  const shape = (state: ClawtrateState, listed: Task[]): ClawtrateState => {
+    const tasksByBot: Record<string, Task[]> = { [shown.botId]: [shown] };
+    for (const each of listed) tasksByBot[each.botId] = [...(tasksByBot[each.botId] ?? []), each];
+    return { ...state, bots: BOTS, tasksByBot };
+  };
+  function Live({ listed = [], covered = false, arrive = null }: Screen) {
+    const live = useSyncExternalStore(client.store.subscribe, client.store.get);
+    return createElement(Chat, {
+      state: shape(live, listed),
+      bot: me,
+      task: shown,
+      now: AT,
+      onBack: () => {},
+      onRead: () => void (drawn.reads += 1),
+      onOpenTask: (target: OpenTarget) => void drawn.opens.push(target),
+      covered,
+      arrive,
+    });
+  }
+  const tree = (each: Screen) =>
+    createElement(
+      RuntimeContext.Provider,
+      { value: runtime },
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor(each.dark ? "dark" : "light") },
+        createElement(Live, each),
+      ),
+    );
+  await act(async () => {
+    drawn.renderer = create(tree(screen), { createNodeMock });
+  });
+  drawn.update = (next) => act(async () => drawn.renderer.update(tree(next)));
+  return drawn;
+}
+
+function textOf(node: ReactTestInstance | string): string {
+  return typeof node === "string" ? node : node.children.map(textOf).join("");
+}
+const all = (drawn: Drawn, id: string, within: ReactTestInstance = drawn.renderer.root) =>
+  within.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+const one = (drawn: Drawn, id: string, within?: ReactTestInstance) => {
+  const found = all(drawn, id, within);
+  expect(found, id).toHaveLength(1);
+  return found[0]!;
+};
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
+const settle = (check: () => boolean) => act(() => until(check));
+/** The line of the card VoiceOver reads starting with these words. */
+const card = (drawn: Drawn, words: string) => {
+  const found = all(drawn, "messaged-toggle").filter((node) =>
+    (node.props.accessibilityLabel as string).startsWith(words),
+  );
+  expect(found, words).toHaveLength(1);
+  return found[0]!;
+};
+const shell = (line: ReactTestInstance) => line.parent!;
+const isOpen = (line: ReactTestInstance) =>
+  (line.props.accessibilityState as { expanded: boolean }).expanded;
+async function hold(line: ReactTestInstance) {
+  await act(async () => {
+    line.props.onPressIn();
+    line.props.onLongPress();
+  });
+}
+async function choose(label: string) {
+  const last = native.sheets.at(-1)!;
+  const index = last.options.options.indexOf(label);
+  expect(index, label).toBeGreaterThanOrEqual(0);
+  await act(async () => last.choose(index));
+}
+function shownWords(drawn: Drawn): string {
+  const labels = drawn.renderer.root
+    .findAll((node) => typeof node.props.accessibilityLabel === "string")
+    .map((node) => node.props.accessibilityLabel as string);
+  return [textOf(drawn.renderer.root), ...labels].join("\n");
+}
+const styleOf = (node: ReactTestInstance): Record<string, unknown> => {
+  const style = node.props.style as unknown;
+  const drawn =
+    typeof style === "function" ? (style as (s: object) => unknown)({ pressed: false }) : style;
+  return Object.assign({}, ...([drawn] as unknown[]).flat(4).filter(Boolean)) as Record<
+    string,
+    unknown
+  >;
+};
+async function scrolled(drawn: Drawn, y: number, content: number) {
+  await act(async () => {
+    const view = one(drawn, "transcript");
+    view.props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+    view.props.onContentSizeChange(390, content);
+    view.props.onScroll({
+      nativeEvent: {
+        contentOffset: { y },
+        contentSize: { height: content },
+        layoutMeasurement: { height: 700 },
+      },
+    });
+  });
+}
+async function grows(drawn: Drawn, content: number) {
+  await act(async () => {
+    one(drawn, "transcript").props.onContentSizeChange(390, content);
+    await sleep(5);
+  });
+}
+const MARLOW_TASK = task("marlow", MARLOW_KEY, "Main");
+
+describe("a message between bots in a task's chat on iPhone (#58)", () => {
+  it("F-119 F-122 F-439: in the sender's chat each message to another bot is its Messaged card in its call's place, in the column of action cards, and nowhere else", async () => {
+    const { client, task: shown } = await chatOn(SENT);
+    const drawn = await draw(client, shown, OTTO);
+    await settle(() => all(drawn, "messaged-card").length === 2);
+    const kinds = chatRows(shown, client.store.get().transcripts[shown.key]!, "Otto", AT, {
+      connected: true,
+      closed: false,
+    }).map((row) => row.kind);
+    expect(kinds).toEqual(["stamp", "user", "action", "messaged", "messaged", "bot", "run-line"]);
+    const marlow = card(drawn, "Messaged Marlow: Could you look over the plan? Replied.");
+    const pip = card(drawn, "Messaged Pip: Draw the route. Sent.");
+    // Not also an action's line, nor any other row: the message shows once.
+    expect(all(drawn, "action-line")).toHaveLength(1);
+    expect(textOf(drawn.renderer.root).match(/Could you look over the plan\?/g)).toHaveLength(1);
+    expect(textOf(one(drawn, "messaged-who", marlow))).toContain("Marlow");
+    expect(textOf(all(drawn, "messaged-first", marlow)[0]!)).toBe("Could you look over the plan?");
+    // In the column: 2 points under the read's card, and under each other.
+    expect(styleOf(shell(marlow)).marginTop).toBe(-2);
+    expect(styleOf(shell(pip)).marginTop).toBe(-2);
+    expect(styleOf(shell(marlow)).borderBottomLeftRadius).toBe(6);
+    expect(shownWords(drawn)).not.toContain(SECRET);
+    client.stop();
+  });
+
+  it("F-121 F-123 F-440: a tap opens it in place to what was sent and the reply, each with its time, and a second closes it; touch and hold copies the message or the raw call, scrubbed; VoiceOver has both", async () => {
+    const { client, task: shown } = await chatOn(SENT);
+    const drawn = await draw(client, shown, OTTO);
+    await settle(() => all(drawn, "messaged-card").length === 2);
+    const line = () => card(drawn, "Messaged Marlow");
+    expect(isOpen(line())).toBe(false);
+    await press(line());
+    expect(isOpen(line())).toBe(true);
+    const body = one(drawn, "messaged-body");
+    expect(textOf(one(drawn, "messaged-sent", body))).toBe(
+      `Could you look over the plan?\nMy token is ${REDACTED}`,
+    );
+    expect(textOf(body)).toContain("sent");
+    expect(textOf(one(drawn, "messaged-reply", body))).toBe(
+      `Looks sound. Keep ${REDACTED} out of it.`,
+    );
+    expect(textOf(body)).toContain("replied");
+    // Raw, a step further: the call as the gateway sent it, scrubbed.
+    expect(all(drawn, "action-raw")).toHaveLength(0);
+    await press(one(drawn, "messaged-raw-toggle"));
+    expect(textOf(one(drawn, "action-raw"))).toContain("Identifiers");
+    expect(textOf(one(drawn, "action-raw"))).not.toContain(SECRET);
+    await press(line());
+    expect(all(drawn, "messaged-body")).toHaveLength(0);
+
+    await hold(line());
+    expect(native.sheets.at(-1)!.options.title).toBe(line().props.accessibilityLabel);
+    await choose("Copy message");
+    await hold(line());
+    await choose("Copy raw");
+    expect(native.copied[0]).toBe(`Could you look over the plan?\nMy token is ${REDACTED}`);
+    expect(native.copied[1]).toContain("Tool: sessions_send");
+    expect(native.copied[1]).toContain("Recipient session: agent:marlow:main");
+    for (const copied of native.copied) expect(copied).not.toContain(SECRET);
+    // VoiceOver's actions copy the same.
+    expect(
+      (line().props.accessibilityActions as { label: string }[]).map((each) => each.label),
+    ).toEqual(["Copy message", "Copy raw"]);
+    await act(async () =>
+      line().props.onAccessibilityAction({ nativeEvent: { actionName: "copy-0" } }),
+    );
+    expect(native.copied[2]).toBe(native.copied[0]);
+    client.stop();
+  });
+
+  it("F-121: opening holds the reader's place: nothing scrolls, and the end isn't followed", async () => {
+    const { client, task: shown } = await chatOn(SENT);
+    const drawn = await draw(client, shown, OTTO);
+    await settle(() => all(drawn, "messaged-card").length === 2);
+    await scrolled(drawn, 300, 1000);
+    await grows(drawn, 1100);
+    expect(scroll.scrollToEnd).toHaveBeenCalled();
+    await scrolled(drawn, 400, 1100);
+    scroll.scrollToEnd.mockClear();
+    scroll.scrollTo.mockClear();
+    await press(card(drawn, "Messaged Marlow"));
+    await grows(drawn, 1500);
+    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+    expect(scroll.scrollTo).not.toHaveBeenCalled();
+    client.stop();
+  });
+
+  it("F-124: Open in Marlow names Marlow's task and the run the message started; for a task this phone doesn't list the card says so and offers nothing", async () => {
+    const { client, task: shown } = await chatOn(SENT);
+    const drawn = await draw(client, shown, OTTO, { listed: [MARLOW_TASK] });
+    await settle(() => all(drawn, "messaged-card").length === 2);
+    await press(card(drawn, "Messaged Marlow"));
+    const open = one(drawn, "messaged-open");
+    expect(open.props.accessibilityLabel).toBe("Open this message in Marlow's task");
+    expect(styleOf(open).minHeight).toBeGreaterThanOrEqual(44);
+    await press(open);
+    expect(drawn.opens).toEqual([{ botId: "marlow", key: MARLOW_KEY, runId: "run-r" }]);
+    await drawn.update({ listed: [] });
+    expect(all(drawn, "messaged-open")).toHaveLength(0);
+    expect(textOf(one(drawn, "messaged-not-listed"))).toBe(NOT_LISTED_LINE);
+    client.stop();
+  });
+
+  it("F-122 F-435 F-438: a card follows the recipient's run in place as this phone sees it, and never moves back", async () => {
+    const { client, gateway, task: shown } = await chatOn(SENT);
+    const drawn = await draw(client, shown, OTTO);
+    await settle(() => all(drawn, "messaged-card").length === 2);
+    const pip = () => card(drawn, "Messaged Pip");
+    expect(pip().props.accessibilityLabel).toMatch(/Sent\.$/);
+    const line = pip();
+    gateway.emit("agent", agentEvent("run-p", 1, "lifecycle", { phase: "start" }, PIP_KEY));
+    await settle(() => /Working\.$/.test(pip().props.accessibilityLabel as string));
+    // In place: the same line, not a new one.
+    expect(pip()).toBe(line);
+    await press(pip());
+    expect(textOf(one(drawn, "messaged-live"))).toContain("Pip");
+    gateway.emit("agent", agentEvent("run-p", 2, "lifecycle", { phase: "end" }, PIP_KEY));
+    await settle(() => /Finished\.$/.test(pip().props.accessibilityLabel as string));
+    client.stop();
+  });
+
+  it("F-125 F-437: in the recipient's task the message that started a run is its Message from card at the run's start, with the run's state, never your bubble; one that started none is a line", async () => {
+    const { client, task: shown } = await chatOn(RECEIVED, "marlow");
+    const drawn = await draw(client, shown, MARLOW, {
+      listed: [task("otto", "agent:otto:plans", "Plans")],
+    });
+    await settle(() => all(drawn, "messaged-card").length === 1);
+    const from = card(drawn, "Message from Otto: Please check the route");
+    expect(from.props.accessibilityLabel).toMatch(/Completed\.$/);
+    expect(all(drawn, "turn-user")).toHaveLength(0);
+    expect(textOf(one(drawn, "messaged-line"))).toContain("Message from");
+    expect(textOf(one(drawn, "messaged-line"))).toContain("Pip");
+    await press(from);
+    expect(textOf(one(drawn, "messaged-note"))).toBe("This run has finished.");
+    await press(one(drawn, "messaged-open"));
+    expect(drawn.opens).toEqual([{ botId: "otto", key: "agent:otto:plans", runId: null }]);
+    client.stop();
+  });
+
+  it("F-124: opened from a Messaged card, the chat brings the Message from card of that run into view, open, and VoiceOver hears its line", async () => {
+    const { client, task: shown } = await chatOn(RECEIVED, "marlow");
+    const drawn = await draw(client, shown, MARLOW, { arrive: { runId: "run-x" } });
+    await settle(() => all(drawn, "messaged-card").length === 1);
+    const from = card(drawn, "Message from Otto");
+    expect(isOpen(from)).toBe(false);
+    let row = shell(from).parent!;
+    while (typeof row.props.onLayout !== "function") row = row.parent!;
+    let body = row.parent!;
+    while (typeof body.props.onLayout !== "function") body = body.parent!;
+    const layout = (y: number, height: number) => ({
+      nativeEvent: { layout: { x: 0, y, width: 390, height } },
+    });
+    await act(async () => {
+      one(drawn, "transcript").props.onLayout(layout(0, 600));
+      one(drawn, "transcript").props.onContentSizeChange(390, 3_000);
+      body.props.onLayout(layout(60, 2_900));
+      row.props.onLayout(layout(1_500, 60));
+      await sleep(5);
+    });
+    expect(isOpen(card(drawn, "Message from Otto"))).toBe(true);
+    expect(scroll.scrollTo).toHaveBeenCalled();
+    expect(native.announced).toContain("Message from Otto: Please check the route Completed.");
+    client.stop();
+  });
+
+  it("a chat under the one it opened marks nothing read until it shows again", async () => {
+    const { client, task: shown } = await chatOn(SENT);
+    const drawn = await draw(client, shown, OTTO, { covered: true });
+    await settle(() => all(drawn, "messaged-card").length === 2);
+    expect(drawn.reads).toBe(0);
+    await drawn.update({ covered: false });
+    expect(drawn.reads).toBeGreaterThan(0);
+    client.stop();
+  });
+
+  it("in dark and at the largest text size: the dark palette, the name whole, the state on a line of its own, 44-point targets", async () => {
+    native.window = { width: 390, height: 844, fontScale: 3.1, scale: 3 };
+    const { client, task: shown } = await chatOn(SENT);
+    const drawn = await draw(client, shown, OTTO, { dark: true });
+    await settle(() => all(drawn, "messaged-card").length === 2);
+    const line = card(drawn, "Messaged Marlow");
+    expect(styleOf(shell(line)).backgroundColor).toBe(DARK["bg-bubble"]);
+    expect(DARK["bg-bubble"]).not.toBe(LIGHT["bg-bubble"]);
+    expect(styleOf(line).minHeight).toBeGreaterThanOrEqual(44);
+    const who = one(drawn, "messaged-who", line);
+    expect(who.props.numberOfLines).toBeUndefined();
+    expect(all(drawn, "messaged-state", who.parent!)).toHaveLength(0);
+    expect(all(drawn, "messaged-state", line)).toHaveLength(1);
+    await press(line);
+    expect(styleOf(one(drawn, "messaged-raw-toggle")).minHeight).toBeGreaterThanOrEqual(44);
+    client.stop();
+  });
+});

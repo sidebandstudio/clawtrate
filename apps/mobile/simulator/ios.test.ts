@@ -4032,6 +4032,77 @@ describe("the iOS app", () => {
       await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
     }
   });
+
+  it("F-119 F-121 F-122 F-123 F-124 F-125 F-440: on iPhone, a bot's message to another bot is its Messaged card with the recipient, the message's first line and Replied; touch and hold copies the message, a tap opens it to the message and the reply, and Open in goes to the recipient's Message from card, from where Back returns to the card still open", async () => {
+    const { key } = await gatewayTask("pip", "Messaged check");
+    // Pip messages Marlow, who replies in the same call (the scripted model's `#message`).
+    const card = {
+      id: "messaged-toggle",
+      text: "Messaged Marlow: #reply Could you look over the plan\\? Replied\\.",
+    };
+    try {
+      await gatewayCall("chat.send", {
+        sessionKey: key,
+        message: "#message",
+        idempotencyKey: `ios-messaged-${Date.now().toString(36)}`,
+      });
+      await until(
+        "the check's run to end",
+        async () => {
+          const row = (await sessions()).find((each) => each.key === key);
+          return row && !row.hasActiveRun && row.status !== "running" ? row : null;
+        },
+        // As long as a `#message` run may take: `SAME_CALL_RUN_MS` in tools/dev-gateway's scenarios.
+        300_000,
+      );
+      await steps("messaged-card", [
+        tap({ id: "bot-pip" }),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        scrollTo(card, "DOWN", TRANSCRIPT_SCROLL_MS),
+        still,
+        notSee({ id: "messaged-body" }),
+      ]);
+      await shoot("messaged-closed");
+      // F-440: a placeholder, read back first, makes a Copy that did nothing fail the check.
+      setPasteboard("Clawtrate messaged check: before Copy message");
+      expect(pasteboard()).toBe("Clawtrate messaged check: before Copy message");
+      await steps("messaged-hold", [
+        { longPressOn: card },
+        waitFor("Copy message", 10_000),
+        see("Copy raw"),
+        tap("Copy message"),
+        waitGone("Copy message", 10_000),
+      ]);
+      expect(pasteboard()).toBe("#reply Could you look over the plan?");
+      await steps("messaged-open", [
+        tap(card),
+        waitFor({ id: "messaged-reply" }, 10_000),
+        see({ id: "messaged-sent" }),
+        scrollTo({ id: "messaged-open" }, "DOWN"),
+      ]);
+      await shoot("messaged-open");
+      await steps("messaged-recipient", [
+        tap({ id: "messaged-open" }),
+        // Marlow's task, at the Message from Pip card of the run this message started, open.
+        waitFor({ id: "messaged-toggle", text: "Message from Pip: .*" }, 60_000),
+        still,
+        see({ id: "messaged-sent" }),
+      ]);
+      await shoot("messaged-recipient");
+      await steps("messaged-back", [
+        tap({ id: "back" }),
+        waitFor(card, 20_000),
+        see({ id: "messaged-reply" }),
+        tap({ id: "back" }),
+        waitFor({ id: "bot-tasks-pip" }, 20_000),
+        tap({ id: "back" }),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+    } finally {
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    }
+  });
 });
 
 /** A gateway frame, as far as the echoing relay reads and changes it. */

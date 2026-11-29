@@ -9,8 +9,9 @@
 // the chat shows it until the gateway's list has it, and from then on it is
 // that task's route. Search is pushed over Home (docs/design/search.md, section 11): while it
 // is in the stack, Home's place shows it, and a task opened from it goes Back to it, past its
-// bot's tasks; on iPhone Duo unfolded it stays beside that task's chat. Pure, so the unit tests
-// cover it.
+// bot's tasks; on iPhone Duo unfolded it stays beside that task's chat. "Open in <bot>" on a
+// Messaged card pushes that task's chat over the one it was chosen in, which stays under it, and
+// Back goes to it (`opened`, `backFrom`). Pure, so the unit tests cover it.
 
 import type { ClawtrateState, ConnectionError, Task } from "@clawtrate/core";
 import { COMPOSER_WORDS } from "./presentation/composer.ts";
@@ -19,8 +20,11 @@ import { screenFor } from "../../../packages/ui/src/screen.ts";
 export type Route =
   | { name: "home" }
   | { name: "bot"; botId: string }
-  /** `from: "search"` when Search opened it: Back goes to Search. */
-  | { name: "task"; botId: string; key: string; from?: "search" }
+  /**
+   * `from: "search"` when Search opened it: Back goes to Search. `from: "message"` when a card's
+   * "Open in <bot>" opened it over another chat: Back goes to that chat (`backFrom`).
+   */
+  | { name: "task"; botId: string; key: string; from?: "search" | "message" }
   /** A new task under a bot: `key` once its first message created it. */
   | { name: "new"; botId: string; key: string | null };
 
@@ -36,6 +40,32 @@ export function back(route: Route): Route {
     default:
       return HOME;
   }
+}
+
+/**
+ * "Open in <bot>" from the chat on `now`: the task's route, opened from a message, and the chat to
+ * keep under it, which Back goes to, as it would have gone back itself. One chat is kept: a task
+ * opened from the one on top keeps that one, and the one under it goes. From the chat that the one
+ * on top was opened from, it is Back.
+ */
+export function opened(
+  now: Route,
+  under: Route | null,
+  target: { botId: string; key: string },
+): { route: Route; under: Route | null } {
+  if (now.name !== "task" || now.key === target.key) return { route: now, under };
+  if (now.from === "message" && under?.name === "task" && under.key === target.key)
+    return { route: under, under: null };
+  const { name, botId, key } = now;
+  return {
+    route: { name: "task", botId: target.botId, key: target.key, from: "message" },
+    under: now.from === "search" ? { name, botId, key, from: "search" } : { name, botId, key },
+  };
+}
+
+/** Where Back goes from `route`, with the chat a message opened it over, if one is kept. */
+export function backFrom(route: Route, under: Route | null): Route {
+  return route.name === "task" && route.from === "message" && under ? under : back(route);
 }
 
 /** A route whose bot or task the gateway no longer lists falls back to what still exists. */

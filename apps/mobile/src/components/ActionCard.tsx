@@ -830,7 +830,8 @@ function ReadablePanel({ view }: { view: ShownReadable }) {
   );
 }
 
-function RawPanel({ raw }: { raw: ShownRaw }) {
+/** Raw, what the gateway sent, as `rawShown` lays it out: also a Messaged card's (`MessagedCard`). */
+export function RawPanel({ raw }: { raw: ShownRaw }) {
   if (raw.state === "loading")
     return (
       <Txt testID="action-raw" accessibilityState={{ busy: true }} color="text-muted">

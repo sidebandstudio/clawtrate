@@ -27,6 +27,7 @@ import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as ActionCardModule from "../src/components/ActionCard.tsx";
 import type * as MarkdownModule from "../src/components/Markdown.tsx";
+import type * as MessagedCardModule from "../src/components/MessagedCard.tsx";
 import type * as MessageActionsModule from "../src/components/MessageActions.tsx";
 import type * as StatusLineModule from "../src/components/StatusLine.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
@@ -45,7 +46,10 @@ type Sheet = {
 const native = vi.hoisted(() => ({
   sheets: [] as Sheet[],
   copied: [] as string[],
-  /** What was drawn, in order: a message, its markdown, your words, an action's card, the status line. */
+  /**
+   * What was drawn, in order: a message, its markdown, your words, an action's card, a message
+   * between bots, the status line.
+   */
   drew: [] as string[],
   /** The addresses handed to the system to open. */
   opened: [] as string[],
@@ -154,6 +158,18 @@ vi.mock("../src/components/ActionCard.tsx", async (load) => {
     ActionCard: (props: Parameters<typeof real.ActionCard>[0]) => {
       native.drew.push(`card ${props.row.id}`);
       return createElement(real.ActionCard, props);
+    },
+  };
+});
+
+vi.mock("../src/components/MessagedCard.tsx", async (load) => {
+  const { createElement } = await import("react");
+  const real = await load<typeof MessagedCardModule>();
+  return {
+    ...real,
+    MessagedCard: (props: Parameters<typeof real.MessagedCard>[0]) => {
+      native.drew.push(`messaged ${props.viewKey}`);
+      return createElement(real.MessagedCard, props);
     },
   };
 });
@@ -320,7 +336,7 @@ async function opened(history: unknown[] = HISTORY, first: Screen = {}) {
     return emit("assistant", { text: written, delta: more });
   };
   await emit("lifecycle", { phase: "start" });
-  return { client, renderer, secrets, emit, stream, redraw };
+  return { client, gateway, renderer, secrets, emit, stream, redraw };
 }
 
 function textOf(node: ReactTestInstance | string): string {
@@ -447,6 +463,68 @@ describe("#55: a long chat while a reply streams", () => {
     // The streaming reply is drawn again, with what it wrote; nothing else is.
     expect(native.drew).toEqual(["message live", "markdown Looking at the backups."]);
     expect(all(renderer, "turn-bot").map(textOf)).toContain("Looking at the backups.");
+    client.stop();
+  });
+
+  it("F-439: draws again only the Messaged card whose recipient's run changed, and none while the reply streams", async () => {
+    const send = (id: string, agentId: string, runId: string, seq: number) => [
+      assistant(`s${seq}`, seq, [
+        {
+          type: "toolCall",
+          id,
+          name: "sessions_send",
+          arguments: { agentId, message: `Have a look, ${agentId}.`, timeoutSeconds: 0 },
+        },
+      ]),
+      {
+        role: "toolResult",
+        toolCallId: id,
+        toolName: "sessions_send",
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              status: "accepted",
+              runId,
+              sessionKey: `agent:${agentId}:main`,
+            }),
+          },
+        ],
+        details: { sessionKey: `agent:${agentId}:main` },
+        isError: false,
+        timestamp: AT + (seq + 1) * 1000,
+        __openclaw: { id: `t${seq}`, seq: seq + 1, runId: "run-0" },
+      },
+    ];
+    const history = [
+      ...HISTORY,
+      ...send("m1", "marlow", "run-m", 6),
+      ...send("m2", "pip", "run-p", 8),
+    ];
+    const { client, gateway, renderer, stream } = await opened(history);
+    await until(() => all(renderer, "messaged-card").length === 2);
+    await stream("Looking");
+    await until(() => all(renderer, "turn-bot").some((node) => textOf(node) === "Looking"));
+    native.drew = [];
+    await stream(" again.");
+    expect(native.drew).toEqual(["message live", "markdown Looking again."]);
+    native.drew = [];
+    // Pip's run starts: its card alone is drawn again, Working.
+    await act(async () => {
+      gateway.emit(
+        "agent",
+        agentEvent("run-p", 1, "lifecycle", { phase: "start" }, "agent:pip:main"),
+      );
+      await sleep(20);
+    });
+    expect(native.drew).toEqual(["messaged call:m2"]);
+    expect(
+      all(renderer, "messaged-toggle").map((node) => node.props.accessibilityLabel as string),
+      // The gateway listed no bots here: each is named by its id, as on the desktop.
+    ).toEqual([
+      "Messaged marlow: Have a look, marlow. Sent.",
+      "Messaged pip: Have a look, pip. Working.",
+    ]);
     client.stop();
   });
 

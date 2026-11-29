@@ -7,7 +7,9 @@
 // design says; it is not drawn here. A run that is going on shows its streaming
 // text and says what it does in the status line's words, in the past tense
 // while the connection is lost or closed, and the history that lands when it
-// ends replaces both. History's row of its reply, read before then, gives up
+// ends replaces both. A bot's message to another bot is its Messaged card in its call's place,
+// and a message from another bot is its "Message from" card, or line where it started no run here
+// (presentation/messaged.ts). History's row of its reply, read before then, gives up
 // the reply's text where its place ties it to the run (`replyRow`), as on the
 // desktop: the reply is drawn once, as the live text. An ended run's reply stays
 // the live text until history holds a row at its place (`replyAwaited`), so it
@@ -32,6 +34,7 @@ import {
   replyRow,
   type ActionCall,
   type FeedEntry,
+  type InterSessionMessage,
   type ReadingContext,
   type ChatFile,
   type ReplyReference,
@@ -47,6 +50,7 @@ import { redactCall } from "./presentation/action-details.ts";
 import { ENDING_WORDS, endPlaces, endingRows, type EndingRow } from "./presentation/endings.ts";
 import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-words.ts";
 import { createKept } from "./presentation/kept.ts";
+import { isMessagedStep } from "./presentation/messaged.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
 import { replyCutOff, statusLineFor, type AvatarState } from "../../../packages/ui/src/live.ts";
 import { STATE_WORDS } from "./presentation/summary.ts";
@@ -79,6 +83,13 @@ export type ChatRow =
       /** Its call, or a fold's calls in order: what it opens to. */
       calls: readonly ActionCall[];
     }
+  /** A bot's message to another bot: its Messaged card, by the call's id (F-119, F-439). */
+  | { kind: "messaged"; id: string; callId: string }
+  /**
+   * A message from another bot: the "Message from" card of the run it started, by that run's id,
+   * or a line when it started none (F-125).
+   */
+  | { kind: "received"; id: string; itemId: string; runId: string | null }
   | {
       kind: "event";
       id: string;
@@ -173,7 +184,10 @@ function entriesOf(
       });
     } else {
       const found = index.get(block.callId);
-      entries.push({ type: "action", call: callFromBlock(block, found?.step, found?.run) });
+      // A message to another bot is its card in the column: it never folds (7.4, section 10).
+      if (isMessagedStep(found?.step))
+        entries.push({ type: "card", id: block.callId, ref: { text: "" } });
+      else entries.push({ type: "action", call: callFromBlock(block, found?.step, found?.run) });
     }
   });
   return entries;
@@ -310,8 +324,15 @@ function rowsOf(
   ctx: ReadingContext,
   link: Link,
   given: number,
+  incoming: Incoming | undefined,
 ): ChatRow[] {
   const rows: ChatRow[] = [];
+  // Another bot's message is drawn as it came, never as yours or the bot's own words.
+  if (incoming) {
+    rows.push({ kind: "received", id: item.id, itemId: item.id, runId: incoming.runId });
+    rows.push(...noteRow(item));
+    return rows;
+  }
   if (item.role === "system") {
     const texts = item.blocks.map((block) => (block.kind === "text" ? block.text : ""));
     const text = (item.gatewayEvent ? (texts[0] ?? "") : texts.join(" ")).trim();
@@ -362,6 +383,8 @@ function rowsOf(
         spoken: line.spoken,
         calls: [call],
       });
+    } else if (group.type === "card") {
+      turn.push({ kind: "messaged", id: group.key, callId: group.key });
     } else if (group.type === "fold") {
       const calls = group.members.map((member) => seen(member.call, link));
       const line = foldLineOf(calls, ctx);
@@ -372,6 +395,9 @@ function rowsOf(
   rows.push(...noteRow(item, given));
   return rows;
 }
+
+/** A message from another session, and the run it started here, if one did. */
+type Incoming = { message: InterSessionMessage; runId: string | null };
 
 /**
  * Each item's rows, kept while the item and what else they're read from are the same: the reply
@@ -405,6 +431,16 @@ export function chatRows(
     rows.push({ kind: "note", id: "earlier", text: CONVERSATION_WORDS.earlier });
   const ctx = readingContextOf(transcript);
   const index = stepIndex(transcript.runs);
+  // Messages from other sessions by their item, each with the run it started here (`anchorItemId`).
+  const started = new Map(
+    transcript.runs.flatMap((run) => (run.anchorItemId ? [[run.anchorItemId, run.id]] : [])),
+  );
+  const incoming = new Map(
+    transcript.interSession.map((message) => [
+      message.itemId,
+      { message, runId: started.get(message.itemId) ?? null },
+    ]),
+  );
   const active = activeRun(transcript);
   // History's block of the reply the live row draws, known by where it stands, never by its
   // words: left out, so the reply stays the live row the person was reading.
@@ -432,15 +468,18 @@ export function chatRows(
         found?.run.origin,
       ];
     });
+    const from = incoming.get(item.id);
     const read = [
       given,
+      from?.message,
+      from?.runId,
       link.connected,
       transcript.mcpTools,
       transcript.builtinTools,
       transcript.workspaceRoot,
       ...steps,
     ];
-    rows.push(...itemRows(item, null, read, () => rowsOf(item, index, ctx, link, given)));
+    rows.push(...itemRows(item, null, read, () => rowsOf(item, index, ctx, link, given, from)));
     if (places.incomplete.has(item.id))
       rows.push({ kind: "note", id: `incomplete:${item.id}`, text: ENDING_WORDS.incomplete });
   }
