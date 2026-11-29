@@ -45,6 +45,7 @@ import {
   MAX_TEXTLESS_SENDS,
   MAX_FIRST_MESSAGE_TITLES,
   MAX_FOLLOW_UPS,
+  MAX_MOVES,
   MAX_OUTCOME_LOOKUPS,
   MAX_PICTURE_READS,
   MAX_READ_BACK_PICTURES,
@@ -287,6 +288,8 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   creationWaiters: { max: MAX_CREATIONS, each: ID, row: "bookkeeping" },
   "creationWaiters.*": { max: MAX_ACCESS_WAITERS, each: 0, row: null },
   checkingSlots: { max: MAX_CREATIONS, each: ID, row: "bookkeeping" },
+  // Moves of a message to a new task under way, by the message's id, each with its promise.
+  moves: { max: MAX_MOVES, each: ID, row: "bookkeeping" },
   accessWaiters: { max: MAX_ACCESS_WAITERS, each: ID + SHORT, row: "bookkeeping" },
   // The scopes a device-access request keeps: those of the admin tier the connection held.
   heldBase: { max: ADMIN_SCOPES.length, each: SHORT, row: "bookkeeping" },

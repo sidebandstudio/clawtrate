@@ -183,6 +183,10 @@ export type BridgeCommand =
   /** What the composer's "/" or "@" menu lists for a task: read now, kept nowhere (F-071, F-070). */
   | { type: "readComposerMenu"; key: string; trigger: "/" | "@" }
   | { type: "retryMessage"; key: string; messageId: string }
+  /** A steer whose turn ended, sent as a new message by the person's choice (#157). */
+  | { type: "sendAsFollowUp"; key: string; messageId: string }
+  /** A message whose task is gone, started over or archived, moved to a new task (#157). */
+  | { type: "startTaskFromMessage"; key: string; messageId: string }
   | { type: "deleteMessage"; key: string; messageId: string }
   | { type: "cancelQueued"; key: string; messageId: string }
   | { type: "sendQueuedNow"; key: string; messageId: string }
@@ -687,7 +691,7 @@ type BridgeResultRest<C extends BridgeCommand> = C extends { type: "sendMessage"
     ? { messageId: string }
     : C extends { type: "takeBackMessage" }
       ? { text: string; attachments: AttachmentInfo[] }
-      : C extends { type: "createTask" }
+      : C extends { type: "createTask" | "startTaskFromMessage" }
         ? { key: string }
         : C extends { type: "readStepRaw" }
           ? StepRead | null
@@ -1841,6 +1845,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : {}),
       };
     case "retryMessage":
+    case "sendAsFollowUp":
+    case "startTaskFromMessage":
     case "deleteMessage":
     case "cancelQueued":
     case "sendQueuedNow":
@@ -2703,6 +2709,14 @@ class ViewerSession implements BridgeSession {
       }
       case "retryMessage":
         return client.retryMessage(this.mine(command.key), command.messageId);
+      case "sendAsFollowUp":
+        return client.retryMessage(this.mine(command.key), command.messageId, { followUp: true });
+      case "startTaskFromMessage":
+        // The move belongs to the message on the host: a viewer that goes away doesn't take it,
+        // and nothing opens the new task on its screen.
+        return client
+          .startTaskFromMessage(this.mine(command.key), command.messageId, { owner })
+          .then((key) => ({ key }));
       case "deleteMessage":
         return client.deleteMessage(this.mine(command.key), command.messageId);
       case "cancelQueued":

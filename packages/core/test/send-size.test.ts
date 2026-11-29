@@ -6,7 +6,7 @@ import { AttachmentStore, MAX_PENDING_ATTACHMENT_BYTES } from "../src/attachment
 import { createBridgeSession } from "../src/bridge.ts";
 import { SendTooLargeError } from "../src/client.ts";
 import { utf8Length } from "../src/encoding.ts";
-import { sendFrameBytes, sendRefusal } from "../src/send-size.ts";
+import { SESSION_CHECK_MOST_BYTES, sendFrameBytes, sendRefusal } from "../src/send-size.ts";
 type ConnectParams = { scopes: string[] };
 import { identifiedGateway, KEY, openTask } from "./client-harness.ts";
 import { helloOk, until } from "./fake-gateway.ts";
@@ -40,19 +40,23 @@ describe("one size for a message (F-074, F-285)", () => {
     await until(() => frames.some((frame) => frame.includes('"chat.send"')));
     const frame = frames.find((each) => each.includes('"chat.send"'))!;
     const frameId = (JSON.parse(frame) as { id: string }).id;
-    const computed = sendFrameBytes({
+    const draft = {
       sessionKey: KEY,
       text,
       idempotencyKey: id,
-      queueMode: "followup",
+      queueMode: "followup" as const,
       replyToId: "row-9",
       files: [
         { fileName: 'notes "v2".txt', mimeType: "text/plain", bytes: 1000 },
         { fileName: "shot.png", mimeType: "image/png", bytes: 2048 },
       ],
-    });
+    };
+    // This task's reads name no session, so the frame names none (#157).
+    const computed = sendFrameBytes({ ...draft, sessionId: null });
     // Exact, but for the frame id, which is counted at 64 characters before it exists.
     expect(computed - utf8Length(frame)).toBe(64 - frameId.length);
+    // A draft doesn't know the session its message will name: it counts the most that adds.
+    expect(sendFrameBytes(draft)).toBe(computed + SESSION_CHECK_MOST_BYTES);
     client.stop();
   });
 

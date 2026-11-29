@@ -607,14 +607,15 @@ describe("queueing and stopping (F-097, F-419, F-420, F-421)", () => {
     client.stop();
   });
 
-  it("cancels queued messages when the task is archived (F-420)", async () => {
+  it("keeps queued messages Not sent, never run, when the task is archived (F-420, #157)", async () => {
     const { client, gateway, transcript } = await openTask();
     startRun(gateway);
     await until(() => transcript().runs.length === 1);
     client.sendMessage(KEY, "later", { mode: "queue" });
     gateway.emit("sessions.changed", { sessionKey: KEY, session: { archived: true } });
-    await until(() => transcript().outbox[0]?.status === "cancelled");
-    expect(transcript().runs[1]!.state).toBe("cancelled");
+    await until(() => transcript().outbox[0]?.status === "not-sent");
+    expect(transcript().outbox[0]).toMatchObject({ text: "later", notSentReason: "task-archived" });
+    expect(transcript().runs.some((run) => run.state === "queued")).toBe(false);
     gateway.emit("chat", { runId: "run-x", sessionKey: KEY, seq: 2, state: "final" });
     await sleep(30);
     expect(gateway.calls("chat.send")).toEqual([]);
