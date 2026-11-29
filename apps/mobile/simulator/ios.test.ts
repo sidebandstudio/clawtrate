@@ -275,10 +275,9 @@ const INTERACTIVE = [...INTERACTIVE_SCOPES];
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /**
  * How long a scroll in a chat's transcript may take (#570). What it looks for can be several
- * screens away, past a message cut at its bound, and on a hosted runner each look, swipe and settle
- * takes about 16 s (#1050), so `scrollTo`'s 30 s fits one swipe: F-063 ran out near the top of that
- * message, with the note it scrolled to still below. 180 s fits ten, as for the largest text size.
- * A scroll stops once its target is in view, so a passing check takes no longer.
+ * screens away, and on a hosted runner each look, swipe and settle takes about 16 s (#1050), so
+ * `scrollTo`'s 30 s fits one swipe. 180 s fits ten, as for the largest text size. A scroll stops
+ * once its target is in view, so a passing check takes no longer.
  */
 const TRANSCRIPT_SCROLL_MS = 180_000;
 /**
@@ -1085,13 +1084,12 @@ describe("the iOS app", () => {
     ]);
 
     // The check's own task: a pause of ten minutes since its first message, then
-    // a wide table, a long message, links, and the token in the bot's words.
+    // a wide table, links, and the token in the bot's words.
     const wait = firstNoteAt + 10 * 60_000 + 30_000 - Date.now();
     if (wait > 0) await pause(wait);
     for (const message of [
       LATER_NOTE,
       WIDE_TABLE,
-      LONG_MESSAGE,
       HIDDEN_LINK,
       LOCAL_LINE,
       LOOKALIKE_HOST_LINE,
@@ -1109,6 +1107,33 @@ describe("the iOS app", () => {
     const browserText = `${lit(browserUrl)}${beside("this iPhone")}`;
     const laterAt = await storedAt(reading.key, LATER_NOTE);
     expect(laterAt - firstNoteAt).toBeGreaterThan(10 * 60_000);
+    // A message longer than the phone keeps whole was cut, by the engine to its bound or by the
+    // gateway, and says so at its end. It is many screens tall, so it is in a task of its own.
+    const long = await gatewayTask(MAIN_BOT, "Long message check");
+    try {
+      await inject(long.key, LONG_MESSAGE);
+      await steps("read-long", [
+        tap({ id: `bot-${MAIN_BOT}` }),
+        waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
+        waitFor({ id: `task-${lit(long.key)}` }, 60_000),
+        tap({ id: `task-${lit(long.key)}` }),
+        waitFor({ id: "turn-bot" }, 60_000),
+        tap({ id: "jump-to-latest" }),
+        waitFor(
+          {
+            id: "shortened-note",
+            text: `(${lit(CONVERSATION_WORDS.shortened)}|${lit(CONVERSATION_WORDS.truncated)})`,
+          },
+          20_000,
+        ),
+        tap({ id: "back" }),
+        waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
+        tap({ id: "back" }),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+    } finally {
+      await gatewayCall("sessions.delete", { key: long.key, deleteTranscript: true });
+    }
     await steps("read-own", [
       tap({ id: `bot-${MAIN_BOT}` }),
       waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
@@ -1148,15 +1173,6 @@ describe("the iOS app", () => {
     ]);
     await shoot("transcript-table");
     await steps("read-own-rest", [
-      // The long message was cut, by the engine to its bound or by the gateway, and says so.
-      scrollTo(
-        {
-          id: "shortened-note",
-          text: `(${lit(CONVERSATION_WORDS.shortened)}|${lit(CONVERSATION_WORDS.truncated)})`,
-        },
-        "DOWN",
-        TRANSCRIPT_SCROLL_MS,
-      ),
       // A link whose text is not its address names the host beside it, as part of the link.
       scrollTo({ text: hiddenText }, "DOWN", TRANSCRIPT_SCROLL_MS),
     ]);
