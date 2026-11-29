@@ -3,10 +3,10 @@
 // with the environment `pnpm mobile:check` gives the checks, which holds `SIMCTL_CHILD_TZ`. Here
 // `xcrun` is a stand-in that writes down each run and the zone it got; no Simulator runs.
 
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { CHECKS_ENV, SIMULATOR_ENV } from "../scripts/pin.ts";
 import { activate, backInFront, launch } from "../simulator/harness.ts";
 
@@ -15,7 +15,7 @@ const BUNDLE = "dev.clawtrate.mobile";
 const GATEWAY = "ws://127.0.0.1:47001";
 const INSTANCE = "ios-454545454545";
 
-const dir = mkdtempSync(join(tmpdir(), "launch-pin-"));
+const dir = tempDir("launch-pin-");
 const log = join(dir, "runs");
 const reports = join(dir, "reports");
 
@@ -56,10 +56,7 @@ describe.skipIf(process.platform === "win32")("each launch of the app", () => {
       vi.stubEnv(name, value);
   });
 
-  afterAll(() => {
-    vi.unstubAllEnvs();
-    rmSync(dir, { recursive: true, force: true });
-  });
+  afterAll(() => vi.unstubAllEnvs());
 
   it("passes the checks' time zone to the app: the first launch, activate() and the launch once more", async () => {
     launch({ devGateway: GATEWAY });
