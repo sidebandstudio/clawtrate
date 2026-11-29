@@ -10,6 +10,7 @@ import {
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
+  type OutgoingMessage,
   type Task,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
@@ -36,7 +37,9 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
+import { Outgoing } from "../src/components/Outgoing.tsx";
 import { COMPOSER_WORDS, fieldMaxHeight } from "../src/presentation/composer.ts";
+import { OUTBOX_WORDS, outgoingRow } from "../src/presentation/outbox.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { NewTask } from "../src/screens/NewTask.tsx";
@@ -627,6 +630,38 @@ describe("sending (F-075, F-106, F-287)", () => {
   });
 });
 
+describe("a message in the outbox, to VoiceOver", () => {
+  it("reads its caption with it when the caption says more than its state, as an unconfirmed one's does", async () => {
+    const unconfirmed: OutgoingMessage = {
+      id: "m-1",
+      text: "Check the disk",
+      mode: "new",
+      status: "unconfirmed",
+      runId: null,
+      messageSeq: null,
+      leftAt: null,
+      createdAt: 1,
+      error: null,
+      attachments: [],
+    };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(
+        createElement(
+          ThemeContext.Provider,
+          { value: themeFor("light") },
+          createElement(Outgoing, { row: outgoingRow(unconfirmed, true), onAction: () => {} }),
+        ),
+      );
+    });
+    const bubble = renderer.root.find((node) => node.props.testID === "outgoing-accepted");
+    expect(bubble.props.accessibilityLabel).toBe(
+      `Check the disk, Sent. ${OUTBOX_WORDS.unconfirmed}`,
+    );
+    renderer.unmount();
+  });
+});
+
 describe("drafts (F-073)", () => {
   /** The state with the gateway named as `gatewayId`, or not yet named. */
   const named =
@@ -674,18 +709,28 @@ describe("drafts (F-073)", () => {
     read.resolve();
     await act(() => drafts.ready);
     expect(field(drawn).props.value).toBe("Half a thought");
-    // Words typed in another task before the read stay as typed.
-    const early = createDrafts({
-      ...storage,
-      get: async (key) => {
-        await read.promise;
-        return storage.get(key);
+    // Words typed in another task before the read stay as typed: the store's read, held until
+    // after the edit, has that task's draft, and it does not replace them.
+    const earlyRead = deferred<void>();
+    const early = createDrafts(
+      {
+        ...storage,
+        get: async (key) => {
+          await earlyRead.promise;
+          return storage.get(key);
+        },
       },
-    });
+      client.store,
+    );
     const otherDrawn = await draw(client, { task: OTHER }, early);
     await type(otherDrawn, "Typed at once");
+    expect(JSON.parse(storage.data.get(DRAFTS_KEY)!).drafts).toMatchObject({
+      [draftKey(client.state.connection, OTHER.key)]: "About the backups",
+    });
+    earlyRead.resolve();
     await act(() => early.ready);
     expect(field(otherDrawn).props.value).toBe("Typed at once");
+    expect(early.get(draftKey(client.state.connection, OTHER.key))).toBe("Typed at once");
     otherDrawn.renderer.unmount();
     // Sent, it leaves the field at once, and the store once the gateway has the message.
     await press(one(drawn, "send"));
@@ -1151,6 +1196,22 @@ describe("a new task (F-282)", () => {
     expect(texts(drawn, "new-task-refused")).toEqual([
       `${COMPOSER_WORDS.notStarted}Not now, for ${REDACTED}`,
     ]);
+    // It stays while its creation is there, and goes with it.
+    await act(() => sleep(20));
+    expect(all(drawn, "new-task-refused")).toHaveLength(1);
+    await press(buttons(drawn, "Dismiss")[0]!);
+    await settle(() => client.state.creations.length === 0);
+    expect(all(drawn, "new-task-refused")).toHaveLength(0);
+    client.stop();
+  });
+
+  it("takes a tap on a creation's button at once while the keyboard is up, as the chat does", async () => {
+    const { client } = await openTask();
+    const drawn = await draw(client, { newTask: true });
+    expect(one(drawn, "new-task").props).toMatchObject({
+      keyboardDismissMode: "on-drag",
+      keyboardShouldPersistTaps: "handled",
+    });
     client.stop();
   });
 
