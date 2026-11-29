@@ -3193,7 +3193,7 @@ describe("#1175: a new attempt goes only to the gateway its message was written 
   });
 });
 
-describe("#1314: a task's first message the gateway failed while the task was still being set up", () => {
+describe("F-480: #1314: a task's first message the gateway failed while the task was still being set up", () => {
   // OpenClaw 2026.11.11 and 2026.11.12, a task one bot started under another: the gateway fails the
   // task's first message (the asking bot's brief) when one of its own writes to the new task lands
   // while that message is dispatched. Live, one `chat` error with its words; history keeps only

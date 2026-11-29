@@ -959,7 +959,7 @@ describe("F-587: a start's words a bot can shape, and a task made but not run (#
   });
 });
 
-describe("#1314: a partner's task whose first message failed while it was still being set up", () => {
+describe("F-587: #1314: a partner's task whose first message failed while it was still being set up", () => {
   // OpenClaw 2026.11.11 and 2026.11.12: the gateway fails the task's first message when one of its
   // own writes to the new task lands while that message is dispatched. Its row then says
   // `status: "failed"`, `lastRunId` the task's first run and `lastRunError` the gateway's words.

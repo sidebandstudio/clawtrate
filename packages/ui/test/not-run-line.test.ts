@@ -851,7 +851,7 @@ describe("#686: a not-run line sits only under the message its run is known to h
   });
 });
 
-describe("#1314: a task's first message the gateway failed while the task was still being set up", () => {
+describe("F-480: #1314: a task's first message the gateway failed while the task was still being set up", () => {
   // OpenClaw 2026.11.11 and 2026.11.12, a task one bot started under another: the gateway's words,
   // live and in the task's row, and what its history keeps of the brief's run.
   const SAID =
