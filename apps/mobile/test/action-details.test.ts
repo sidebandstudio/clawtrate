@@ -467,6 +467,44 @@ describe("Raw on iPhone", () => {
     });
   });
 
+  it("says an error the gateway cut was cut, and a result from history with no engine step, as the desktop's Raw does", () => {
+    const cutError = rawShown(
+      { state: "loaded", tool: "read", error: "No such file", truncated: true, ids: [] },
+      redact,
+    );
+    expect(
+      cutError.state === "loaded" &&
+        cutError.parts.find((part) => part.type === "block" && part.danger),
+    ).toMatchObject({ label: "Error", truncated: true });
+    // No engine step: only the history row, its text as the gateway returned it.
+    const fromHistory = (more: Partial<ActionCall>) => {
+      const shown = rawShown(
+        rawContentOf(scrubbed({ fromHistory: true, ...more }), {
+          sessionKey: "agent:otto:disk",
+          stepOf: () => undefined,
+          rawState: () => {
+            throw new Error("A call with no step has no read.");
+          },
+        }).content,
+        redact,
+      );
+      return shown.state === "loaded"
+        ? shown.parts.find(
+            (part) => part.type === "block" && /^(Result|Error) text/.test(part.label),
+          )
+        : undefined;
+    };
+    expect(fromHistory({ cut: true })).toMatchObject({
+      text: "first line\nsecond line",
+      truncated: true,
+    });
+    expect(fromHistory({ cut: true, isError: true })).toMatchObject({
+      danger: true,
+      truncated: true,
+    });
+    expect(fromHistory({})).toMatchObject({ truncated: false });
+  });
+
   it("shows a cut read only for the result it was read for, as a whole read, on the desktop too", () => {
     const raw: StepRaw = { source: "history", runId: "run-1", call: {}, result: { text: "old" } };
     const step = (correction: number) =>

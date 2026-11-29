@@ -36,6 +36,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts } from "../src/drafts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { truncatedWords } from "../../../packages/ui/src/cards/raw-format.ts";
+import { MAX_READS } from "../../../packages/ui/src/cards/raw-reads.ts";
 import { readableShown, redactCall } from "../src/presentation/action-details.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
@@ -276,8 +277,13 @@ const createNodeMock = (element: ReactElement) =>
       : null;
 
 type Screen = { task?: Task; dark?: boolean; state?: (state: ClawtrateState) => ClawtrateState };
-/** A command whose answer waits until the test lets it go, or fails it. */
-type Held = { command: BridgeCommand; release: () => Promise<void>; fail: () => Promise<void> };
+/** A command whose answer waits until the test lets it go, fails it, or answers it itself. */
+type Held = {
+  command: BridgeCommand;
+  release: () => Promise<void>;
+  fail: () => Promise<void>;
+  answer: (value: unknown) => Promise<void>;
+};
 type Drawn = {
   renderer: ReactTestRenderer;
   commands: BridgeCommand[];
@@ -310,6 +316,7 @@ async function draw(
           command,
           release: () => act(async () => resolve(await session.apply(command))),
           fail: () => act(async () => reject(new Error("The gateway didn't answer."))),
+          answer: (value) => act(async () => resolve(value)),
         });
       });
     },
@@ -648,6 +655,41 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     client.stop();
   });
 
+  it('F-429: a fold whose call ids hold any character, "|" included, splits into parts that open as it was', async () => {
+    const user = {
+      role: "user",
+      content: "What do the logs say?",
+      timestamp: AT,
+      __openclaw: { id: "u1", seq: 1 },
+    };
+    const ids = ["log|1", "log|2", "log|3"];
+    const reads = ids.map((id, i) => toolCall(id, "read", { path: `logs/${"abc"[i]}.log` }));
+    const results = ids.map((id, i) => result(id, "read", 3 + i, `line ${i + 1}`));
+    // Three reads in a row, one fold; then the gateway's history has words after the first.
+    let rows: unknown[] = [user, assistant("a1", 2, reads), ...results];
+    const { client, gateway, task } = await opened({ rows: () => rows });
+    const drawn = await draw(client, { task });
+    const fold = card(drawn, "Read 3 files");
+    await press(fold);
+    expect(isOpen(fold)).toBe(true);
+    rows = [
+      user,
+      assistant("a1", 2, [
+        reads[0],
+        { type: "text", text: "Then the other two." },
+        ...reads.slice(1),
+      ]),
+      ...results,
+    ];
+    gateway.emit("session.message", { sessionKey: task.key });
+    await settle(
+      () => all(drawn, "action-fold").length === 1 && all(drawn, "action-card").length === 1,
+    );
+    // The part after the split names the fold it was in, and opens as that fold was left.
+    expect(isOpen(card(drawn, "Read 2 files"))).toBe(true);
+    client.stop();
+  });
+
   it("F-431: touch and hold offers Copy result, which copies exactly the result the readable view shows, scrubbed; a fold offers Copy list; a scroll under the finger opens nothing", async () => {
     const { client, transcript, task } = await opened();
     const drawn = await draw(client, { task });
@@ -843,6 +885,54 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     client.stop();
   });
 
+  it('F-093: a "not yet" answered while the step ran gives way once it has ended, and Raw asks for its result once', async () => {
+    const { client, task } = await opened();
+    // The command's step as it was while it ran, its whole payload not here.
+    const running = (live: ClawtrateState) => {
+      const transcript = live.transcripts[task.key]!;
+      return {
+        ...live,
+        transcripts: {
+          ...live.transcripts,
+          [task.key]: {
+            ...transcript,
+            runs: transcript.runs.map((run) => ({
+              ...run,
+              steps: run.steps.map((step) =>
+                step.id === "tool:c4"
+                  ? { ...step, status: "running" as const, endedAt: null, raw: null }
+                  : step,
+              ),
+            })),
+          },
+        },
+      };
+    };
+    const drawn = await draw(
+      client,
+      { task, state: running },
+      (command) => command.type === "readStepRaw",
+    );
+    const reads = () => drawn.commands.filter((command) => command.type === "readStepRaw");
+    const sizes = card(drawn, "Ran du");
+    await press(sizes);
+    await press(one(drawn, "action-tab-raw", shell(sizes)));
+    const raw = () => textOf(one(drawn, "action-raw", shell(sizes)));
+    const NOT_YET = { status: "not-available-yet", reason: "Not in the gateway's history yet." };
+    await drawn.held[0]!.answer(NOT_YET);
+    expect(raw()).toBe("Not in the gateway's history yet.");
+    // The step ends: what was said while it ran isn't kept for its result, and Raw asks again.
+    await drawn.update({ task });
+    expect(reads()).toHaveLength(2);
+    expect(raw()).toBe("Loading what the gateway sent…");
+    // A "not yet" for the ended step is its answer: shown, and not asked for again by itself.
+    await drawn.held[1]!.answer(NOT_YET);
+    await act(async () => sleep(20));
+    expect(raw()).toBe("Not in the gateway's history yet.");
+    expect(reads()).toHaveLength(2);
+    client.stop();
+  });
+
   it("F-093 F-429: a Raw read is this step's result on this gateway: an answer that comes once the chat is elsewhere or the result changed isn't shown, and Raw asks again", async () => {
     const { client, task } = await opened();
     const drawn = await draw(client, { task }, (command) => command.type === "readStepRaw");
@@ -987,7 +1077,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     client.stop();
   });
 
-  it("F-293: a card that grows above the reader's place, as late Raw or streaming output does, keeps that place; one below it moves nothing", async () => {
+  it("F-293: a card that grows above the reader's place, as late Raw or streaming output does, keeps that place, and so does one that closes there, whichever row reports first; one below it moves nothing", async () => {
     const { client, task } = await opened();
     const drawn = await draw(client, { task });
     const wrapperOf = (line: ReactTestInstance) => {
@@ -1005,10 +1095,11 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     const at = (row: ReactTestInstance) => rows.indexOf(row);
     const place = at(wrapperOf(card(drawn, "Ran du")));
     expect(at(first)).toBeLessThan(place);
-    // Each row 96 points tall, 100 apart, under a body 60 points down.
-    const layOut = (grown: number, from: number) =>
+    // Each row 96 points tall, 100 apart, under a body 60 points down; `up`, the last row first.
+    const layOut = (grown: number, from: number, up = false) =>
       act(async () => {
-        rows.forEach((row, i) => {
+        (up ? [...rows].reverse() : rows).forEach((row) => {
+          const i = rows.indexOf(row);
           if (i < from) return;
           const height = i === from ? 96 + grown : 96;
           row.props.onLayout({
@@ -1036,6 +1127,16 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     scroll.scrollTo.mockClear();
     await layOut(200, place + 1);
     expect(scroll.scrollTo).not.toHaveBeenCalled();
+    // The first card opens to 1,096 points, then closes: the rows under it report where they moved
+    // before it does, and the reader still goes back to where they were.
+    await layOut(1000, at(first));
+    await act(async () => sleep(5));
+    scroll.scrollTo.mockClear();
+    await layOut(0, at(first), true);
+    expect(scroll.scrollTo).toHaveBeenLastCalledWith({
+      y: 60 + place * 100 + 10,
+      animated: false,
+    });
     client.stop();
   });
 
@@ -1071,9 +1172,11 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     client.stop();
   });
 
-  it("F-093: with more Raw panels open than reads are kept, each asks once and the chat settles; one whose answer gave way offers Try again, which asks once", async () => {
-    const OPEN = 25;
-    const name = (i: number) => `notes/n${String(i).padStart(2, "0")}.md`;
+  it("F-093: with more Raw panels open than reads are kept, and than were ever tracked together, each asks once and the chat settles; every one whose answer gave way offers Try again, which asks once", async () => {
+    // Twice the reads kept and one more: no shared record of who asked can hold them all.
+    const OPEN = 2 * MAX_READS + 1;
+    const label = (i: number) => `n${String(i).padStart(2, "0")}.md`;
+    const name = (i: number) => `notes/${label(i)}`;
     // Each a read whose payload is too long to travel with the snapshot, between the bot's words.
     const rows = [
       HISTORY[0],
@@ -1089,27 +1192,28 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     const drawn = await draw(client, { task });
     const reads = () => drawn.commands.filter((command) => command.type === "readStepRaw");
     const raw = (i: number) =>
-      textOf(
-        one(drawn, "action-raw", shell(card(drawn, `Read n${String(i).padStart(2, "0")}.md`))),
-      );
+      textOf(one(drawn, "action-raw", shell(card(drawn, `Read ${label(i)}`))));
+    const gaveWay = (i: number) => raw(i).includes("Couldn't load what the gateway sent.");
     for (let i = 1; i <= OPEN; i += 1) {
-      const line = card(drawn, `Read n${String(i).padStart(2, "0")}.md`);
+      const line = card(drawn, `Read ${label(i)}`);
       await press(line);
       await press(one(drawn, "action-tab-raw", shell(line)));
       await settle(() => !raw(i).startsWith("Loading"));
     }
-    await act(async () => sleep(20));
-    // One read each; the first's answer gave way to the 25th, and it doesn't ask again by itself.
+    // One read each. The newest MAX_READS answers are kept; every older panel offers Try again,
+    // and none asks again by itself, however long the chat is left.
+    const evicted = OPEN - MAX_READS;
+    await settle(() => Array.from({ length: evicted }, (_, i) => gaveWay(i + 1)).every(Boolean));
+    await act(async () => sleep(50));
     expect(reads()).toHaveLength(OPEN);
-    expect(raw(1)).toContain("Couldn't load what the gateway sent.");
-    for (let i = 2; i <= OPEN; i += 1) expect(raw(i)).toContain(name(i));
-    // Try again asks once, and its answer pushes out the oldest other one, which asks nothing.
-    await press(one(drawn, "action-raw-retry", shell(card(drawn, "Read n01.md"))));
-    await act(async () => sleep(20));
+    for (let i = 1; i <= evicted; i += 1) expect(gaveWay(i), label(i)).toBe(true);
+    for (let i = evicted + 1; i <= OPEN; i += 1) expect(raw(i)).toContain(name(i));
+    // Try again asks once, and its answer pushes out the oldest kept one, which asks nothing.
+    await press(one(drawn, "action-raw-retry", shell(card(drawn, `Read ${label(1)}`))));
+    await settle(() => raw(1).includes(name(1)));
     expect(reads()).toHaveLength(OPEN + 1);
-    expect(raw(1)).toContain(name(1));
-    expect(raw(2)).toContain("Couldn't load what the gateway sent.");
+    expect(gaveWay(evicted + 1)).toBe(true);
     client.stop();
-    // 25 cards opened one by one: a second alone, several on a loaded machine.
-  }, 30_000);
+    // 49 cards opened one by one: some seconds alone, many more on a loaded machine.
+  }, 120_000);
 });
