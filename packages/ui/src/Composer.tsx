@@ -239,8 +239,10 @@ export function Composer({
     name: string;
     skillId: string;
     insert: string;
-    phase: "ready" | "busy" | "done";
+    phase: "ready" | "done";
   } | null>(null);
+  // The chip command whose skill Undo is taking off, kept apart from the line Dismiss clears.
+  const [detaching, setDetaching] = useState<string | null>(null);
   /** The menu the words before the caret open: its trigger, what follows it, and where it starts. */
   const [picker, setPicker] = useState<{ trigger: "/" | "@"; query: string; start: number } | null>(
     null,
@@ -318,9 +320,7 @@ export function Composer({
     (file.preview !== null || file.drawing !== null) && refusalOf(file) === null;
   const uploading = files.some(pending);
   // A chip waits while its skill is on its way onto the task, or off it again (Undo).
-  const attaching = tokens.some(
-    (token) => token.attach || (attached?.phase === "busy" && token.insert === attached.insert),
-  );
+  const attaching = tokens.some((token) => token.attach || token.insert === detaching);
   const hasContent = text.trim().length > 0 || files.length > 0 || tokens.length > 0;
   const canSend = hasContent && !refused && !uploading && !attaching;
   const refusalReason = refused ? (whole ?? "Remove the files that are too large to send.") : null;
@@ -611,16 +611,14 @@ export function Composer({
     );
   };
   const detach = () => {
-    if (!attached || attached.phase !== "ready" || !connected) return;
+    if (!attached || attached.phase !== "ready" || detaching !== null || !connected) return;
     const { skillId, insert } = attached;
-    const settle = (phase: "ready" | "busy" | "done") =>
-      setAttached((current) => (current?.skillId === skillId ? { ...current, phase } : current));
-    settle("busy");
+    setDetaching(insert);
     void bridge.invoke({ type: "detachLibrarySkill", key: taskKey, skillId }).then(
       ({ detached }) => {
+        setDetaching(null);
         // Whether the task still has it isn't known, so a chip not yet sent can't be trusted.
         if (!detached) {
-          settle("ready");
           setTokens((current) => current.filter((token) => token.insert !== insert));
           setMenuRows(null);
           onNotice({
@@ -629,13 +627,15 @@ export function Composer({
           });
           return;
         }
-        settle("done");
+        setAttached((current) =>
+          current?.skillId === skillId ? { ...current, phase: "done" } : current,
+        );
         // A chip still waiting to send it would run nothing now.
         setTokens((current) => current.filter((token) => token.insert !== insert));
         setMenuRows(null);
       },
       (error: unknown) => {
-        settle("ready");
+        setDetaching(null);
         onNotice({
           title: `Couldn't detach ${attached.name}.`,
           reason: error instanceof Error ? error.message : String(error),
@@ -887,8 +887,10 @@ export function Composer({
           className="button"
           data-size="sm"
           onClick={detach}
-          aria-disabled={!connected || attached.phase !== "ready" || undefined}
-          aria-busy={attached.phase === "busy" || undefined}
+          aria-disabled={
+            !connected || attached.phase !== "ready" || detaching !== null || undefined
+          }
+          aria-busy={detaching === attached.insert || undefined}
           aria-label={`Undo: attached ${attached.name} to this task`}
         >
           Undo

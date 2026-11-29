@@ -2786,20 +2786,10 @@ class ViewerSession implements BridgeSession {
         return client.setShowGatewayBot(command.on);
       case "readComposerMenu":
         return client.readComposerMenu(this.mine(command.key), command.trigger);
-      // Asked for this opening of the task: closing it withdraws one still waiting for access.
-      case "attachLibrarySkill": {
-        const key = this.mine(command.key);
-        return client.attachLibrarySkill(
-          key,
-          command.skillId,
-          command.revision,
-          this.open.get(key) ?? owner,
-        );
-      }
-      case "detachLibrarySkill": {
-        const key = this.mine(command.key);
-        return client.detachLibrarySkill(key, command.skillId, this.open.get(key) ?? owner);
-      }
+      case "attachLibrarySkill":
+        return client.attachLibrarySkill(this.mine(command.key), command.skillId, command.revision);
+      case "detachLibrarySkill":
+        return client.detachLibrarySkill(this.mine(command.key), command.skillId);
       case "setReaction":
         return client.setReaction(
           this.mine(command.key),

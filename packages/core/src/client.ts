@@ -7274,13 +7274,8 @@ export class ClawtrateClient {
     key: string,
     skillId: string,
     revision: string,
-    owner: object | null = null,
   ): Promise<{ command: string | null }> {
-    const answer = await this.activateLibrarySkill(
-      key,
-      { action: "attach", skillId, revision },
-      owner,
-    );
+    const answer = await this.activateLibrarySkill(key, { action: "attach", skillId, revision });
     if (answer === LOST) return { command: null };
     const command = attachedCommand(answer, skillId, revision);
     if (!command) throw new Error("The gateway's answer doesn't list the skill on this task.");
@@ -7291,12 +7286,8 @@ export class ClawtrateClient {
    * Take a library skill off a task again (`skills.library.activate` `detach`, F-071): false when
    * the answer was lost and whether it was detached isn't known.
    */
-  async detachLibrarySkill(
-    key: string,
-    skillId: string,
-    owner: object | null = null,
-  ): Promise<{ detached: boolean }> {
-    const answer = await this.activateLibrarySkill(key, { action: "detach", skillId }, owner);
+  async detachLibrarySkill(key: string, skillId: string): Promise<{ detached: boolean }> {
+    const answer = await this.activateLibrarySkill(key, { action: "detach", skillId });
     if (answer === LOST) return { detached: false };
     if (!detached(answer, skillId))
       throw new Error("The gateway's answer still lists the skill on this task.");
@@ -7306,16 +7297,11 @@ export class ClawtrateClient {
   private async activateLibrarySkill(
     key: string,
     params: { action: "attach" | "detach"; skillId: string; revision?: string },
-    owner: object | null,
   ): Promise<unknown> {
-    if (this.options.readOnly) throw new Error("This host only reads; it does not attach skills.");
-    // A scope upgrade reconnects to the same address and keeps the opening of the task.
-    const url = this.settings?.url;
-    const incarnation = this.incarnations.get(key);
-    await this.ensureScope(WRITE_SCOPE, owner);
-    if (this.settings?.url !== url || this.incarnations.get(key) !== incarnation)
-      throw new Error(CONNECTION_CHANGED);
-    this.checkNotWithdrawn(owner);
+    // Only a write grant already held: an offer or Undo left from before a reconnect that lost it
+    // never asks the gateway for more access.
+    if (this.options.readOnly || !this.holds(WRITE_SCOPE))
+      throw new Error("Attaching or detaching a skill needs write access.");
     try {
       return await this.request("skills.library.activate", { sessionKey: key, ...params });
     } catch (error) {
