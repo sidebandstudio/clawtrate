@@ -184,6 +184,30 @@ export function plainPreview(text: string | null): string | null {
   return previewWithoutMarker(plain, atLimit) || null;
 }
 
+/**
+ * The gateway failed a task's first message because the task was still being set up: a write of
+ * its own to the new task landed while that message was dispatched, and the check it makes then
+ * fails (OpenClaw 2026.11.11 and 2026.11.12, `sessions.create`'s first turn of a task a bot
+ * started under another bot; #1314). Known by the error's class name or its stable phrase, from the
+ * run's error or the row's `lastRunError`.
+ */
+export function stillSettingUp(error: unknown): boolean {
+  return (
+    typeof error === "string" &&
+    /\bSessionMutationAuthorizationChangedError\b|\bsession changed before sessions\.create\b/i.test(
+      error,
+    )
+  );
+}
+
+/** The run the row says failed because its task was still being set up (`stillSettingUp`). */
+function settingUpOf(row: RawRecord, status: TaskStatus): { stillSettingUp?: string } {
+  const run = str(row.lastRunId);
+  return status === "failed" && run && stillSettingUp(row.lastRunError)
+    ? { stillSettingUp: run }
+    : {};
+}
+
 function taskStatus(row: RawRecord): TaskStatus {
   const status = str(row.status);
   if (status === "running") return "running";
@@ -327,6 +351,7 @@ export function mapSessionRow(row: RawRecord, names: TaskTitleNames = {}): Task 
     preview: plainPreview(str(row.lastMessagePreview)),
     updatedAt: num(row.updatedAt) ?? num(row.lastActivityAt) ?? num(row.createdAt),
     status: taskStatus(row),
+    ...settingUpOf(row, taskStatus(row)),
     unread: row.unread === true,
     ...((typeof row.isMain === "boolean" ? row.isMain : /^agent:[^:]+:main$/.test(key))
       ? { isMain: true }

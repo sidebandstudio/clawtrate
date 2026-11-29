@@ -486,6 +486,12 @@ export function notRunWords(
         reason: "Codex couldn't finish checking Computer Use, so your message didn't run.",
         ways: [],
       };
+    case "still-setting-up":
+      return {
+        title,
+        reason: "The gateway was still setting up this task, so this message didn't run. Try again.",
+        ways: [],
+      };
     case "other":
       return {
         title,

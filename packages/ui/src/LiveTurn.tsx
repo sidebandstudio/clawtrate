@@ -356,8 +356,12 @@ export function RunEnding({
     ending.kind === "not-run" || ending.kind === "not-started"
       ? notRunWords(ending, bot.name, earlier)
       : null;
+  // A message the gateway couldn't run while the task was still being set up is a race of its own
+  // (#1314): a second one is no sign that sending again won't help, and says the same.
   const repeated =
-    ending.kind === "not-run" && repeatedNotRun(run, transcript.runs, transcript.items);
+    ending.kind === "not-run" &&
+    ending.cause?.kind !== "still-setting-up" &&
+    repeatedNotRun(run, transcript.runs, transcript.items);
   const cause = ending.kind === "not-run" ? ending.cause : null;
   const details = cause?.words;
   const computerUse = cause?.kind === "computer-use-timeout";

@@ -286,6 +286,11 @@ export type Task = {
    * it was started from (`spawnedBy`) and that task's bot. Absent for every other task.
    */
   startedBy?: TaskStarter;
+  /**
+   * The run (`lastRunId`) of a message the gateway couldn't run because the task was still being
+   * set up (`stillSettingUp`, #1314), while the row says that run is its latest and failed.
+   */
+  stillSettingUp?: string;
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };

@@ -7,7 +7,7 @@
 
 import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import { cleanLine } from "./gateway-names.ts";
-import { asRecord } from "./mapping.ts";
+import { asRecord, stillSettingUp } from "./mapping.ts";
 import type { OutgoingAttachment } from "./client.ts";
 import type { OutgoingMessage, Run } from "./runs.ts";
 import { attachmentsCut, MAX_ID_CHARS, wordsCut } from "./state-bounds.ts";
@@ -31,6 +31,11 @@ export type NotRunKind =
   | "no-account"
   /** The Codex harness timed out listing its Computer Use plugins before the turn. */
   | "computer-use-timeout"
+  /**
+   * The gateway was still setting the task up when its message was dispatched (`stillSettingUp`,
+   * #1314): the model and account have nothing to do with it. Its words are not shown.
+   */
+  | "still-setting-up"
   /** Anything else: the gateway's own words. */
   | "other"
   /** The gateway said the message failed and kept no reason. */
@@ -74,6 +79,7 @@ export function notRunCause(said: string | null | undefined): NotRunCause | null
 }
 
 function kindOf(text: string): NotRunKind {
+  if (stillSettingUp(text)) return "still-setting-up";
   // The Codex harness's named preflight and the exact RPC deadline on both versions.
   // The cancellation code alone also covers other methods and deliberate aborts.
   if (
@@ -115,6 +121,27 @@ function kindOf(text: string): NotRunKind {
     return "model-unknown";
   if (/\bNo API key found for provider "/i.test(text)) return "no-account";
   return "other";
+}
+
+/**
+ * A run history rebuilt that the gateway failed before it started, and whose task's row (or the
+ * history's `sessionInfo`) names as its latest run, failed because the task was still being set up
+ * (#1314): history keeps only "Your request couldn't be completed." for it, the row the gateway's
+ * own words. The run takes the row's words, so it is said as that kind after a reload too. Only the
+ * run the row names, and only while nothing says it started.
+ */
+export function settingUpByRow(runs: Run[], row: Record<string, unknown> | null | undefined): Run[] {
+  const runId = typeof row?.lastRunId === "string" ? row.lastRunId : null;
+  const error = typeof row?.lastRunError === "string" ? row.lastRunError.trim() : "";
+  if (!runId || !stillSettingUp(error)) return runs;
+  let changed = false;
+  const settled = runs.map((run) => {
+    if (run.id !== runId || run.state !== "failed" || !run.error || run.error.quiet) return run;
+    if (stillSettingUp(run.error.message) || startSeen(run)) return run;
+    changed = true;
+    return { ...run, error: { ...run.error, message: cleanLine(error, MAX_NOT_RUN_WORDS) } };
+  });
+  return changed ? settled : runs;
 }
 
 /**
