@@ -46,6 +46,8 @@ import {
   gatewayStamp,
   NOT_OPEN_IN_VIEW,
   DISCOVERY_NOT_READY,
+  deliverChatLink,
+  type ChatLinkDelivery,
 } from "@clawtrate/core";
 import {
   CARD_SCENES,
@@ -798,6 +800,11 @@ export function createFixtureBridge(
   computerRefusals(): number;
   /** What the host's own save wrote, in the scenes that have one (`bot-files`). */
   savedFiles: SavedFile[];
+  /**
+   * A Clawtrate link from the system, as the desktop's main process hands it over (F-248):
+   * validated by the core, numbered, and held until the page listens. Never the raw link.
+   */
+  deliverLink(raw: string): void;
 } {
   const now = Date.now();
   const setupName = isSetupState(options.setup ?? null) ? options.setup! : null;
@@ -995,6 +1002,10 @@ export function createFixtureBridge(
     return true;
   };
   const reopenRefusals = new Set<(key: string, error: string) => void>();
+  // Links, as the preload passes them on: one waits for a listener, and a later one replaces it.
+  const linkListeners = new Set<(link: ChatLinkDelivery) => void>();
+  let linkCount = 0;
+  let waitingLink: ChatLinkDelivery | null = null;
   const reads: string[] = [];
   // How this scene's gateway answers a decision: it applies it, refuses it, or never answers.
   const decisions: DecisionMode = isCardScene(name) ? cardScene(name, now).decisions : "apply";
@@ -1732,6 +1743,18 @@ export function createFixtureBridge(
     onReopenRefused(listener) {
       reopenRefusals.add(listener);
       return () => reopenRefusals.delete(listener);
+    },
+    onChatLink(listener) {
+      linkListeners.add(listener);
+      const held = waitingLink;
+      waitingLink = null;
+      if (held) queueMicrotask(() => listener(held));
+      return () => linkListeners.delete(listener);
+    },
+    deliverLink(raw) {
+      const link = deliverChatLink((linkCount += 1), raw);
+      if (linkListeners.size === 0) waitingLink = link;
+      for (const listener of linkListeners) listener(link);
     },
     refuseReopen(key, error) {
       if (!releaseHold(key, PAGE_VIEW) && key in state.transcripts) {

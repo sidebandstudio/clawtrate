@@ -746,8 +746,9 @@ async function main(): Promise<void> {
     if (window && !window.isDestroyed()) window.webContents.send("clawtrate:state", state);
   });
 
-  // The app registers no scheme itself. Only the app's page in the current window takes a
-  // waiting link: any other caller gets nothing and leaves the link for it.
+  // The app registers no scheme itself: macOS reads it from Info.plist and the Windows installer
+  // writes it (packaging/config.ts, installer.nsh). Only the app's page in the current window
+  // takes a waiting link: any other caller gets nothing and leaves the link for it.
   ipcMain.handle("clawtrate:link:take", (event) => (fromAppPage(event) ? links.take() : null));
 
   started = true;

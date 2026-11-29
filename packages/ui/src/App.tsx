@@ -11,6 +11,7 @@ import { Shell } from "./Shell.tsx";
 import { ThisComputerStage } from "./this-computer.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton } from "./TitleBar.tsx";
+import { useChatLinks } from "./ChatLinks.tsx";
 
 /**
  * Touch sizes when the primary pointer is coarse, and reduced motion when the
@@ -146,6 +147,9 @@ export function App({
   }, []);
   // A newer OpenClaw's line, in a bot's settings or near the Model menu, links here (#590).
   const openOpenClawUpdates = useCallback(() => openSettings("updates", true), [openSettings]);
+  // Clawtrate links (F-248): a chat opens in the shell, once Settings no longer covers it (the
+  // shell's `inert`); the card for a link that can't open shows over either screen.
+  const links = useChatLinks(state, info, screen === "shell");
   return (
     <ThisComputerStage.Provider value={setStaged}>
       <div className="app" data-connection={lost ? "lost" : undefined}>
@@ -197,6 +201,8 @@ export function App({
               onOpenSettings={openSettings}
               inert={settingsOpen}
               routinesLinkRef={routinesLink}
+              chatLink={links.opening}
+              onChatLinkOpened={links.opened}
             />
           </OpenOpenClawUpdates.Provider>
         ) : (
@@ -211,6 +217,7 @@ export function App({
             onStage={setStaged}
           />
         )}
+        {links.card}
       </div>
     </ThisComputerStage.Provider>
   );

@@ -35,6 +35,8 @@ import {
   type SendMode,
 } from "./live.ts";
 import { Menu, type MenuEntry } from "./Menu.tsx";
+import { LINK_ADDED, replaceWords } from "./chat-links.ts";
+import { Dialog } from "./bots/Dialog.tsx";
 
 /** The gateway's limits, checked as files are added (conversation.md, section 15). */
 const MIB = 1024 * 1024;
@@ -177,6 +179,9 @@ export type Notice = { id: string; title: string; reason: string | null; retry?:
 /** What needs the person, for the shelf's row and ⌘J. */
 export type NeedsYou = { kind: "approval" | "question"; text: string } | null;
 
+/** A Clawtrate link's text for the draft (F-248): the host's number for the link, and the text. */
+export type LinkText = { id: number; text: string };
+
 export function Composer({
   bot,
   gateway,
@@ -192,6 +197,8 @@ export function Composer({
   onAnnounce,
   focusRef,
   limits,
+  linkText = null,
+  onLinkApplied,
 }: {
   bot: Bot;
   /** The gateway's address: drafts are kept per gateway and per task. */
@@ -209,6 +216,10 @@ export function Composer({
   focusRef: React.RefObject<HTMLTextAreaElement | null>;
   /** What the gateway said one message may carry; Clawtrate's own ceilings until it has. */
   limits: SendLimits | null;
+  /** A Clawtrate link's text for this draft (docs/design/links.md, section 2). */
+  linkText?: LinkText | null;
+  /** The link is settled: its text is in the draft, or the person kept the draft. */
+  onLinkApplied?: ((id: number) => void) | undefined;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
   const bridge = useBridge();
@@ -265,6 +276,134 @@ export function Composer({
   const fileInput = useRef<HTMLInputElement>(null);
   const modeRef = useRef<HTMLButtonElement>(null);
   const sendRef = useRef<HTMLButtonElement>(null);
+
+  // A Clawtrate link's text (links.md, section 2). Into an empty draft it goes at once, unsent,
+  // with the caret at its end. A draft holding anything, words (spaces too), files or a chosen
+  // skill or command, stays exactly as it is while the person is asked, and after Keep draft or
+  // Escape. Replace draft puts the link's text in place of its words; its files and skill stay.
+  // The line, a live region, is there only while it has this to say, and says it a frame after
+  // it appears, so that it is heard.
+  const [linkLine, setLinkLine] = useState<{ id: number; text: string; spoken: boolean } | null>(
+    null,
+  );
+  if (linkLine && text !== linkLine.text) setLinkLine(null);
+  /** The latest link put in or let go here: it is not asked about or put in again. */
+  const [settledLink, setSettledLink] = useState<number | null>(null);
+  const settling = useRef<number | null>(null);
+  const lineFrame = useRef(0);
+  const populated = text !== "" || files.length > 0 || tokens.length > 0;
+  /** The link waiting on the person's choice; gone with the link (another chat, a refusal). */
+  const linkChoice = linkText && settledLink !== linkText.id && populated ? linkText : null;
+  /** When the latest link's text went in: a send needs an activation begun after it. */
+  const linkedAt = useRef<number | null>(null);
+  const putIn = useCallback(
+    (link: LinkText) => {
+      settling.current = link.id;
+      setSettledLink(link.id);
+      // Now, on the clock input events are stamped with.
+      linkedAt.current = new Event("link").timeStamp;
+      setLinkLine({ id: link.id, text: link.text, spoken: false });
+      setText(link.text);
+      setPicker(null);
+      setMenuState(null);
+      caretAt.current = link.text.length;
+      focusRef.current?.focus();
+      cancelAnimationFrame(lineFrame.current);
+      lineFrame.current = requestAnimationFrame(() =>
+        setLinkLine((line) => (line?.id === link.id ? { ...line, spoken: true } : line)),
+      );
+      onLinkApplied?.(link.id);
+    },
+    [setText, focusRef, onLinkApplied],
+  );
+  /** Keep draft, or Escape: the draft as it was, and the link let go. */
+  const keepDraft = (link: LinkText) => {
+    settling.current = link.id;
+    setSettledLink(link.id);
+    onLinkApplied?.(link.id);
+  };
+  /** Once the choice has closed and given focus back: the draft, with the caret at its end. */
+  const focusDraft = () => {
+    const field = focusRef.current;
+    field?.focus();
+    field?.setSelectionRange(field.value.length, field.value.length);
+  };
+  useLayoutEffect(() => {
+    if (!linkText || populated || settling.current === linkText.id) return;
+    putIn(linkText);
+  }, [linkText, populated, putIn]);
+  useEffect(() => () => cancelAnimationFrame(lineFrame.current), []);
+  /**
+   * When each pointer now down, or just let go, was pressed, and when each key now down went
+   * down. A send's own activation is judged by them (`fresh`): a press on Send held from before
+   * the latest link's text, a key repeating or one pressed before it never sends the text,
+   * whatever else the person does meanwhile.
+   */
+  const pressedAt = useRef(new Map<number, number>());
+  const keyDownAt = useRef(new Map<string, number>());
+  /** The key acting in this task, with when it went down, until the click it may bring has passed. */
+  const keyNow = useRef<{ since: number | null; repeat: boolean } | null>(null);
+  useEffect(() => {
+    const pressed = pressedAt.current;
+    const keys = keyDownAt.current;
+    let keyTask = 0;
+    const acting = (since: number | null, repeat: boolean) => {
+      keyNow.current = { since, repeat };
+      clearTimeout(keyTask);
+      keyTask = window.setTimeout(() => (keyNow.current = null));
+    };
+    const pointerDown = (event: PointerEvent) => pressed.set(event.pointerId, event.timeStamp);
+    const pointerUp = (event: PointerEvent) => {
+      const at = pressed.get(event.pointerId);
+      // Kept until the click this release brings, dispatched in the same task, has passed.
+      window.setTimeout(() => {
+        if (pressed.get(event.pointerId) === at) pressed.delete(event.pointerId);
+      });
+    };
+    const keyDown = (event: globalThis.KeyboardEvent) => {
+      if (!event.repeat) keys.set(event.code, event.timeStamp);
+      acting(keys.get(event.code) ?? null, event.repeat);
+    };
+    const keyUp = (event: globalThis.KeyboardEvent) => {
+      acting(keys.get(event.code) ?? null, false);
+      keys.delete(event.code);
+    };
+    window.addEventListener("pointerdown", pointerDown, true);
+    window.addEventListener("pointerup", pointerUp, true);
+    window.addEventListener("pointercancel", pointerUp, true);
+    window.addEventListener("keydown", keyDown, true);
+    window.addEventListener("keyup", keyUp, true);
+    return () => {
+      clearTimeout(keyTask);
+      window.removeEventListener("pointerdown", pointerDown, true);
+      window.removeEventListener("pointerup", pointerUp, true);
+      window.removeEventListener("pointercancel", pointerUp, true);
+      window.removeEventListener("keydown", keyDown, true);
+      window.removeEventListener("keyup", keyUp, true);
+    };
+  }, []);
+  /** Whether an activation that began at `since` began after the latest link's text went in. */
+  const fresh = useCallback((since: number | null) => {
+    const linked = linkedAt.current;
+    return linked === null || (since !== null && since >= linked);
+  }, []);
+  /** A key that sends, from the field or the window: its own press, not a repeat. */
+  const freshKey = useCallback(
+    (event: globalThis.KeyboardEvent) => !event.repeat && fresh(event.timeStamp),
+    [fresh],
+  );
+  /**
+   * A click on Send: the press of the pointer that made it, or the key that gave it (Enter or
+   * Space on the button); one neither led to, a screen reader's, is its own.
+   */
+  const freshClick = (event: MouseEvent) => {
+    if (event.detail > 0) {
+      const pointer = (event as PointerEvent).pointerId;
+      return fresh(typeof pointer === "number" ? (pressedAt.current.get(pointer) ?? null) : null);
+    }
+    const key = keyNow.current;
+    return key ? !key.repeat && fresh(key.since) : true;
+  };
 
   const runId = transcript?.runs.find((run) => run.state !== "queued" && isLive(run))?.id ?? null;
   const view: ComposerView = composerFor(transcript, {
@@ -432,9 +571,11 @@ export function Composer({
 
   // Window-wide keys: ⌘. stops, ⌘↵ sends from anywhere except inside a card
   // that answers it, ⌘I focuses the field, ⌘L adds the selected text.
+  // While a link's choice is open, none of them acts on the draft behind it.
+  const choosing = linkChoice !== null;
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (!command(event) || event.defaultPrevented) return;
+      if (!command(event) || event.defaultPrevented || choosing) return;
       if (!reachable(focusRef.current)) return;
       const target = event.target as Element | null;
       if (event.key === "." && !event.shiftKey) {
@@ -445,7 +586,7 @@ export function Composer({
       } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
         if (target === focusRef.current) return;
         event.preventDefault();
-        void sendAs(view.mode);
+        if (freshKey(event)) void sendAs(view.mode);
       } else if (event.key.toLowerCase() === "i" && !event.shiftKey) {
         event.preventDefault();
         focusRef.current?.focus();
@@ -459,7 +600,7 @@ export function Composer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, stop, sendAs, focusRef, setText, text]);
+  }, [view, stop, sendAs, focusRef, setText, text, choosing, freshKey]);
 
   // The "/" and "@" menus (F-071, F-070): what the words before the caret open, read once per opening.
   const shownRows =
@@ -615,6 +756,7 @@ export function Composer({
     if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.shiftKey && !command(event)) return; // a new line
     event.preventDefault();
+    if (!freshKey(event.nativeEvent)) return;
     if (event.shiftKey && command(event)) void sendAs("new-task");
     else if (event.altKey) void sendAs("queue");
     else void sendAs(view.mode);
@@ -853,6 +995,46 @@ export function Composer({
         <div className="composer-shelf" aria-label="Waiting to send">
           {rows}
         </div>
+        {linkLine && (
+          <p className="link-line" role="status" aria-live="polite" data-testid="link-line">
+            {linkLine.spoken && LINK_ADDED}
+          </p>
+        )}
+        {linkChoice && (
+          <Dialog
+            kind="confirm"
+            labelledBy="link-replace-title"
+            describedBy="link-replace-text"
+            onClose={() => keepDraft(linkChoice)}
+            onFocusReturned={focusDraft}
+            role="alertdialog"
+            testId="link-replace"
+          >
+            <div className="b-confirm">
+              <h2 id="link-replace-title">Replace your draft?</h2>
+              <p id="link-replace-text">{replaceWords(bot.name, files.length, tokens.length)}</p>
+              <div className="b-actions">
+                <button
+                  type="button"
+                  className="button"
+                  data-variant="quiet"
+                  onClick={() => keepDraft(linkChoice)}
+                  data-b-focus=""
+                >
+                  Keep draft
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  data-variant="primary"
+                  onClick={() => putIn(linkChoice)}
+                >
+                  Replace draft
+                </button>
+              </div>
+            </div>
+          </Dialog>
+        )}
         <div className="composer-box" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
           {pickerOpen && (
             <div className="composer-menu" data-testid="composer-menu">
@@ -1044,12 +1226,14 @@ export function Composer({
               title={refusalReason ?? sendName(view.mode)}
               disabled={!canSend}
               data-testid="send"
-              onClick={() => {
+              onClick={(event) => {
                 // The release that ends a long press is not a send.
                 if (longPressed.current) {
                   longPressed.current = false;
                   return;
                 }
+                // Nor is one whose press, or key, began before a link's text went in.
+                if (!freshClick(event.nativeEvent)) return;
                 void sendAs(view.mode);
               }}
               onPointerDown={(event) => {

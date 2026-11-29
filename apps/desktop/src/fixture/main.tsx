@@ -22,6 +22,8 @@
 //   &usage=…, &budget=…, &plimit=…, &uview=usage     usage and budgets (usage.ts)
 //   &search=on, &src=…, &routinepage=3 …            search (search.ts)
 //   &delshared=1, &delresult=partial …              Delete bot… (bot-delete.ts)
+//   &link=<encoded clawtrate:// link>               a link the app opens with (F-248); later ones
+//                                                   through clawtrateFixture.deliverLink
 
 import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
 import { StrictMode } from "react";
@@ -127,6 +129,9 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   showGatewayBot: params.get("gatewaybot") === "on",
 });
 if (params.has("hold")) bridge.hold();
+// A Clawtrate link the app was opened with (F-248), as the system would hand it over.
+const link = params.get("link");
+if (link !== null) bridge.deliverLink(link);
 // "Show sessions from other tools" on, for checks of what it lists (F-563, F-193).
 if (params.get("others") === "show")
   bridge.setState((state) => ({ ...state, showOtherToolSessions: true }));

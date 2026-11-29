@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { AfterPackContext, Configuration } from "electron-builder";
+import { CHAT_LINK_SCHEME } from "@clawtrate/core";
 import {
   CARRIED_BUILD_DIR,
   CARRIED_LIST_NAME,
@@ -150,6 +151,9 @@ export function builderConfig(env: Env, electronVersion: string): Configuration 
       ...(signMac ? {} : { identity: null }),
       hardenedRuntime: true,
       notarize: signMac && notarizeWith(env) !== null,
+      // Clawtrate's links (F-248), in Info.plist: macOS hands each to the app as `open-url`. The
+      // Windows installer registers the scheme itself (installer.nsh).
+      protocols: [{ name: "Clawtrate link", schemes: [CHAT_LINK_SCHEME] }],
     },
     dmg: { writeUpdateInfo: false },
     win: {

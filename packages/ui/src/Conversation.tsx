@@ -41,7 +41,7 @@ import {
   OpenTaskContext,
   TrailingCards,
 } from "./cards/index.ts";
-import { Composer, reachable, type NeedsYou, type Notice } from "./Composer.tsx";
+import { Composer, reachable, type LinkText, type NeedsYou, type Notice } from "./Composer.tsx";
 import {
   currentRun,
   outgoingBubbles,
@@ -939,6 +939,8 @@ export function Conversation({
   updatingWords = null,
   onFirstBot,
   firstConversation = false,
+  linkText = null,
+  onLinkApplied,
 }: {
   task: Task | null;
   bot: Bot | undefined;
@@ -979,6 +981,9 @@ export function Conversation({
   onShowComputer?: () => void;
   /** While OpenClaw updates on the gateway, what the strip says: said instead of "Reconnecting". */
   updatingWords?: string | null;
+  /** A Clawtrate link's text for this chat's composer (F-248), until it is in. */
+  linkText?: LinkText | null;
+  onLinkApplied?: ((id: number) => void) | undefined;
 }) {
   const itemCount = transcript?.items.length ?? 0;
   const send = useCommand();
@@ -1397,6 +1402,8 @@ export function Conversation({
           }}
           onAnnounce={onAnnounce}
           focusRef={fieldRef}
+          linkText={linkText}
+          onLinkApplied={onLinkApplied}
         />
       )}
       {task && bot && !interactive && (

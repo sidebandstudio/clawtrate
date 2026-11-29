@@ -926,7 +926,7 @@ export type ClawtrateBridge = {
   /**
    * Each Clawtrate link the host receives from the system, as validated values or
    * as invalid, never the raw link (docs/design/links.md). Absent where the host
-   * receives none: the web preview and the fixture mode.
+   * receives none: the web preview. The fixture mode has the ones a check hands it.
    */
   onChatLink?(listener: (link: ChatLinkDelivery) => void): () => void;
 };

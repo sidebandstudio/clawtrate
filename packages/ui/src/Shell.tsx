@@ -56,6 +56,7 @@ import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
 import { PlacementSavesProvider } from "./machines/RunsOn.tsx";
 import type { SettingsSection } from "./Settings.tsx";
 import { DeviceRequestPrompt, DevicesAsking } from "./DeviceApproval.tsx";
+import type { OpeningLink } from "./ChatLinks.tsx";
 
 /**
  * Command for Try again on an open task: carries the failure text this view is retrying so the
@@ -99,6 +100,8 @@ export function Shell({
   onOpenSettings,
   inert = false,
   routinesLinkRef,
+  chatLink = null,
+  onChatLinkOpened,
 }: {
   state: ClawtrateState;
   info: HostInfo;
@@ -114,6 +117,9 @@ export function Shell({
   inert?: boolean;
   /** Set to what opens a bot's routines, for Settings, which is outside the shell. */
   routinesLinkRef?: RefObject<((botId: string) => void) | null>;
+  /** A Clawtrate link that opens a bot's chat (F-248), until its text is in the composer. */
+  chatLink?: OpeningLink | null;
+  onChatLinkOpened?: (id: number) => void;
 }) {
   const send = useCommand();
   const interactive = canWrite(state.connection, info);
@@ -659,6 +665,51 @@ export function Shell({
     // view and taskKey did not change.
   }, [view, taskKey, routinesOpen]);
 
+  // A Clawtrate link (F-248) opens its bot's chat as choosing the bot in the rail does, once none
+  // of the shell's dialogs covers the conversation; as a drawer Work closes, as for a search
+  // result. Only the chat then shown for that bot, in view, takes the link's text.
+  const linkId = chatLink?.id ?? null;
+  const linkBot = chatLink?.botId ?? null;
+  const linkCovered = inert || shellDialogOpen;
+  const { selectBot } = selection;
+  const linkOpened = useRef<number | null>(null);
+  useEffect(() => {
+    if (linkId === null) linkOpened.current = null;
+    if (linkId === null || linkBot === null || linkCovered || linkOpened.current === linkId) return;
+    // On the next frame, as the shell's other moves are: what changes before it starts again.
+    const frame = requestAnimationFrame(() => {
+      linkOpened.current = linkId;
+      if (drawerOpen) {
+        keepFocus.current = true;
+        setPanel(false);
+      }
+      selectBot(linkBot);
+      // Only a change of view moves focus there; the composer takes it as the text goes in.
+      if (!conversationVisible || view !== "detail") openDetail({ composer: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [
+    linkId,
+    linkBot,
+    linkCovered,
+    drawerOpen,
+    setPanel,
+    selectBot,
+    openDetail,
+    conversationVisible,
+    view,
+  ]);
+  const linkText =
+    chatLink &&
+    !linkCovered &&
+    !drawerOpen &&
+    conversationVisible &&
+    (!onePane || view === "detail") &&
+    bot?.id === chatLink.botId &&
+    task
+      ? { id: chatLink.id, text: chatLink.text }
+      : null;
+
   // One connection state drives the strip, the footer and the composer.
   const transcript = taskKey ? state.transcripts[taskKey] : undefined;
 
@@ -1046,6 +1097,8 @@ export function Shell({
                     firstConversation?.botId === bot?.id &&
                     firstConversation?.target === firstTarget
                   }
+                  linkText={linkText}
+                  onLinkApplied={onChatLinkOpened}
                 />
               </WorkLinksContext.Provider>
             </OpenTaskContext.Provider>
