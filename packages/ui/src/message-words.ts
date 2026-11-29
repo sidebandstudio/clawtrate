@@ -3,7 +3,13 @@
 // above a reply, and what a reaction's result says. The desktop's `Messages.tsx` and the iPhone's
 // message actions read the same words from here.
 
-import type { MessageReaction, ReplyReference, Transcript, TranscriptItem } from "@clawtrate/core";
+import {
+  textBlockCut,
+  type MessageReaction,
+  type ReplyReference,
+  type Transcript,
+  type TranscriptItem,
+} from "@clawtrate/core";
 
 /** The reactions offered by the react button: one emoji each, as the gateway takes them. */
 export const REACTIONS: Array<{ emoji: string; name: string }> = [
@@ -19,7 +25,40 @@ export const REACTIONS: Array<{ emoji: string; name: string }> = [
  * One message the person can act on: a bubble and the gateway's id of the row it shows. A bot's
  * turn of several rows is several of them, so each action names the bubble it was chosen on.
  */
-export type MessageRef = { messageId: string; role: "user" | "assistant"; text: string };
+export type MessageRef = {
+  messageId: string;
+  role: "user" | "assistant";
+  text: string;
+  /** The message is drawn only in part (#1257): Copy and the thread read it whole first. */
+  cut?: CutRef | undefined;
+};
+
+/** A message drawn in part: the history item it is in, and its bubble's row, if it has one. */
+export type CutRef = {
+  itemId: string;
+  messageId?: string | undefined;
+  /** The gateway sent only the start of the shown text (`clipped`), its note at its end. */
+  clipped?: boolean | undefined;
+};
+
+/**
+ * The cut mark of the text block at `index` of a history item (`textBlockCut`), for its bubble
+ * and its actions; undefined when it is whole.
+ */
+export function cutOf(item: TranscriptItem, index: number): CutRef | undefined {
+  if (!textBlockCut(item, index)) return undefined;
+  const block = item.blocks[index];
+  const messageId = block?.kind === "text" ? block.messageId : undefined;
+  const clipped = block?.kind === "text" && block.clipped === true;
+  return { itemId: item.id, ...(messageId ? { messageId } : {}), ...(clipped ? { clipped } : {}) };
+}
+
+/** A person's message drawn only in part: any of its text blocks cut. */
+export function userCut(item: TranscriptItem): CutRef | undefined {
+  const cuts = item.blocks.map((_, index) => cutOf(item, index)).filter((each) => each);
+  if (cuts.length === 0) return undefined;
+  return { itemId: item.id, ...(cuts.some((each) => each!.clipped) ? { clipped: true } : {}) };
+}
 
 /** The text a message shows, for Copy text. */
 export function itemText(item: TranscriptItem): string {
@@ -36,11 +75,11 @@ export function itemText(item: TranscriptItem): string {
 export function messageOf(transcript: Transcript, messageId: string): MessageRef | null {
   for (const item of transcript.items) {
     if (item.role === "user" && item.messageId === messageId)
-      return { messageId, role: "user", text: itemText(item) };
+      return { messageId, role: "user", text: itemText(item), cut: userCut(item) };
     if (item.role !== "assistant") continue;
-    for (const block of item.blocks)
+    for (const [index, block] of item.blocks.entries())
       if (block.kind === "text" && block.messageId === messageId)
-        return { messageId, role: "assistant", text: block.text };
+        return { messageId, role: "assistant", text: block.text, cut: cutOf(item, index) };
   }
   return null;
 }

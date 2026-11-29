@@ -637,6 +637,24 @@ export function sentSources(messages: unknown): Map<string, string> {
   return sources;
 }
 
+/**
+ * What the gateway puts after a text it cut to `maxChars` (OpenClaw 2026.10.6 and 2026.11.10,
+ * `truncateChatHistoryText`), on a row it flags `truncated`.
+ */
+export const GATEWAY_CUT_NOTE = "\n...(truncated)...";
+
+/**
+ * Mark the text blocks of a row the gateway cut that are the cut ones (#1257): those that end
+ * with its note, or every one when it left the row out as too large (`reason: "oversized"`).
+ */
+function markClipped(blocks: TranscriptBlock[], info: RawRecord | null): void {
+  if (info?.truncated !== true) return;
+  const placeholder = info.reason === "oversized";
+  for (const block of blocks)
+    if (block.kind === "text" && (placeholder || block.text.endsWith(GATEWAY_CUT_NOTE)))
+      block.clipped = true;
+}
+
 function assistantBlocks(content: unknown): TranscriptBlock[] {
   if (typeof content === "string") return content.trim() ? [{ kind: "text", text: content }] : [];
   const blocks: TranscriptBlock[] = [];
@@ -949,11 +967,13 @@ export function mapHistory(
           first &&
           idempotencyKey?.endsWith(":user") === true &&
           num(message.timestamp)! - startedAt! <= BRIEF_WINDOW_MS;
+        const userBlocks: TranscriptBlock[] = text.trim() ? [{ kind: "text", text }] : [];
+        markClipped(userBlocks, info);
         const user: TranscriptItem = {
           id,
           role: "user",
           timestamp,
-          blocks: text.trim() ? [{ kind: "text", text }] : [],
+          blocks: userBlocks,
           model: null,
           ...(attachments.length > 0 ? { attachments } : {}),
           ...(cutByGateway ? { truncated: true } : {}),
@@ -969,6 +989,7 @@ export function mapHistory(
       }
       case "assistant": {
         const blocks = assistantBlocks(message.content);
+        markClipped(blocks, info);
         for (const block of blocks) {
           if (block.kind === "tool-call" && block.callId) pendingCalls.set(block.callId, block);
         }
