@@ -1117,7 +1117,9 @@ describe("the iOS app", () => {
         waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
         waitFor({ id: `task-${lit(long.key)}` }, 60_000),
         tap({ id: `task-${lit(long.key)}` }),
-        waitFor({ id: "turn-bot" }, 60_000),
+        // Not the message's own bubble: Maestro leaves out of the screen what shows less than a
+        // tenth of itself, and the message is about 17 screens tall. The button comes with it.
+        waitFor({ id: "jump-to-latest" }, 60_000),
         tap({ id: "jump-to-latest" }),
         waitFor(
           {
