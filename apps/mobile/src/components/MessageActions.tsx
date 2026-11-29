@@ -11,7 +11,7 @@
 // keep their own presses.
 
 import type { Transcript } from "@clawtrate/core";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
   ActionSheetIOS,
@@ -173,18 +173,8 @@ export function HeldMessage({
   const [pending, setPending] = useState<PendingReaction[]>([]);
   const [refused, setRefused] = useState<string | null>(null);
   const counter = useRef(0);
-  // How far the conversation had scrolled when the finger went down.
+  // How many times the conversation had scrolled when the finger went down.
   const heldAt = useRef<number | null>(null);
-  const current = env?.transcript.reactions;
-  // The reactions drawn last: an answer that comes before they change is drawn over them.
-  const drawn = useRef(current);
-  useEffect(() => {
-    drawn.current = current;
-    setPending((all) => {
-      const kept = all.filter((each) => !each.answered || each.after === current);
-      return kept.length === all.length ? all : kept;
-    });
-  }, [current]);
   if (!env || !messageId) {
     return (
       <View testID={testID} style={style}>
@@ -192,7 +182,7 @@ export function HeldMessage({
       </View>
     );
   }
-  const shown = shownReactions(current?.[messageId], pending, current);
+  const shown = shownReactions(env.transcript.reactions?.[messageId], pending);
   const reacts = env.writes && reactsIn(env.transcript);
   const actions = messageActions({ writes: env.writes, reacts: reactsIn(env.transcript) });
   const text = () => redact(messageOf(env.transcript, messageId)?.text ?? "");
@@ -201,18 +191,15 @@ export function HeldMessage({
     const remove = shown.some((reaction) => reaction.emoji === emoji && reaction.mine);
     const id = (counter.current += 1);
     setRefused(null);
-    setPending((all) => [...all, { id, emoji, remove, answered: false }]);
+    setPending((all) => [...all, { id, emoji, remove }]);
+    const settled = () => setPending((all) => all.filter((each) => each.id !== id));
     send({ type: "setReaction", key: env.taskKey, messageId, emoji, remove }).then(
       () => {
-        setPending((all) =>
-          all.map((each) =>
-            each.id === id ? { ...each, answered: true, after: drawn.current } : each,
-          ),
-        );
+        settled();
         say(reactionSaid(emoji, remove));
       },
       (error: unknown) => {
-        setPending((all) => all.filter((each) => each.id !== id));
+        settled();
         const words = redact(reactionRefused(error));
         setRefused(words);
         say(words);

@@ -91,31 +91,23 @@ export function messageTime(transcript: Transcript, messageId: string): string {
 }
 
 /**
- * A reaction the person chose, until the gateway's own count shows it: on its way, or answered
- * while the screen still showed `after`, the reactions it showed then.
+ * A reaction the person chose, on its way to the gateway. Core keeps the gateway's answer before
+ * the choice settles, so from then on the gateway's own count shows it.
  */
-export type PendingReaction = {
-  id: number;
-  emoji: string;
-  remove: boolean;
-  answered: boolean;
-  after?: Transcript["reactions"];
-};
+export type PendingReaction = { id: number; emoji: string; remove: boolean };
 
 /**
- * A message's reactions as they show: the gateway's, with each reaction the person chose on top,
- * until its answer has been drawn. One that already shows as chosen changes nothing, so the
- * gateway's own count is never counted twice; one the gateway refused is taken away, and the
- * badge goes back.
+ * A message's reactions as they show: the gateway's, with each reaction the person chose and the
+ * gateway has not yet answered on top. One that already shows as chosen changes nothing, so the
+ * gateway's own count is never counted twice; one the gateway refused is no longer pending, and
+ * the badge goes back.
  */
 export function shownReactions(
   listed: readonly MessageReaction[] | undefined,
   pending: readonly PendingReaction[],
-  current: Transcript["reactions"],
 ): MessageReaction[] {
   let shown = [...(listed ?? [])];
   for (const each of pending) {
-    if (each.answered && each.after !== current) continue;
     const at = shown.findIndex((reaction) => reaction.emoji === each.emoji);
     const was = shown[at];
     if (each.remove) {
