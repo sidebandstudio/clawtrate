@@ -1290,6 +1290,103 @@ describe("a bot left half-made", () => {
     client.stop();
   });
 
+  it("F-504: a Create whose account check is cut off by a Disconnect can be pressed again after Reconnect", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    // The check is under way when the connection is closed, as the Mac going to sleep does.
+    const answer = deferred<unknown>();
+    fake.gateway.handlers["models.probe"] = () => answer.promise;
+    const sent = client.createBot(
+      { ...input, verifyAccountModel: true },
+      gatewayStamp(client.state.connection),
+    );
+    await until(() => fake.gateway.calls("models.probe").length === 1);
+    await client.suspend();
+    await expect(sent).rejects.toThrow("Clawtrate couldn’t check this account.");
+    // Nothing was written, and the Create is released: the sheet says the check didn't finish.
+    expect(accounts().creation).toMatchObject({
+      status: "failed",
+      accountCheck: "unchecked",
+      accountChecked: "acme:work",
+      uncertain: false,
+    });
+    expect(fake.gateway.calls("agents.create")).toHaveLength(0);
+    await client.retryNow();
+    await until(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.gatewayId !== null,
+    );
+    fake.gateway.handlers["models.probe"] = () => ({
+      provider: "acme",
+      status: "ok",
+      results: [{ profileId: "acme:work", status: "ok", label: "Profile Work · acme/dev-1" }],
+    });
+    await expect(
+      client.createBot(
+        { ...input, verifyAccountModel: true },
+        gatewayStamp(client.state.connection),
+      ),
+    ).resolves.toEqual({ botId: "viral", missing: [] });
+    expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("F-504: without the probe, a catalogue check that didn't complete lets Finish try the same account again", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    let answering = false;
+    taskCatalogue(fake, () => {
+      if (!answering)
+        throw new GatewayError({ code: "UNAVAILABLE", message: "models.list timed out" });
+      return [{ id: "dev-1", provider: "acme", available: true }];
+    });
+    const made = await client.createBot({ ...input, verifyAccountModel: true });
+    expect(made).toEqual({ botId: "viral", missing: ["account-model"] });
+    expect(accounts().creation).toMatchObject({ status: "partial", botId: "viral" });
+    expect(accounts().creation?.accountChecked).toBeUndefined();
+    // The gateway recovers; Finish with the only account checks it again, on the same bot.
+    answering = true;
+    expect(await client.finishBot("viral", undefined, "acme:work")).toEqual({
+      botId: "viral",
+      missing: [],
+    });
+    expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+    expect(fake.gateway.calls("sessions.create")).toHaveLength(1);
+    client.stop();
+  });
+
+  it.each(["pending", "refresh-failed", "no-rows"])(
+    "F-504: without the probe, a catalogue answer that isn't complete is no refusal (%s)",
+    async (why) => {
+      const { client, fake, accounts } = await accountsClient();
+      const list = fake.gateway.handlers["models.list"]!;
+      let complete = false;
+      fake.gateway.handlers["sessions.patch"] = () => ({ ok: true });
+      fake.gateway.handlers["models.list"] = (params) => {
+        if (!(params as { sessionKey?: string }).sessionKey) return list(params);
+        const selection = { kind: "shared", authProfileId: "acme:work" };
+        if (complete)
+          return {
+            accountSelection: selection,
+            models: [{ id: "dev-1", provider: "acme", available: true }],
+          };
+        // The account is projected, but the catalogue hasn't found its model yet.
+        return {
+          accountSelection: selection,
+          models: why === "no-rows" ? [] : [{ id: "other-1", provider: "globex", available: true }],
+          ...(why === "pending" ? { pendingProviders: ["acme"] } : {}),
+          ...(why === "refresh-failed" ? { refreshFailed: true } : {}),
+        };
+      };
+      const made = await client.createBot({ ...input, verifyAccountModel: true });
+      expect(made.missing).toEqual(["account-model"]);
+      expect(accounts().creation?.accountChecked).toBeUndefined();
+      complete = true;
+      expect(await client.finishBot("viral")).toEqual({ botId: "viral", missing: [] });
+      expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+      client.stop();
+    },
+  );
+
   it.each([true, false])(
     "F-504: without the probe, setup checks the task catalogue and won't repeat an unusable account (%s)",
     async (projected) => {
@@ -1334,6 +1431,36 @@ describe("a bot left half-made", () => {
       client.stop();
     },
   );
+
+  it("F-504: without the probe, a refusal stands when the clean-up after it fails too", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    const list = fake.gateway.handlers["models.list"]!;
+    fake.gateway.handlers["sessions.patch"] = (params) => {
+      // The conversation's model is projected; putting it back after the read is refused.
+      if ((params as { model: string | null }).model === null)
+        throw new GatewayError({ code: "UNAVAILABLE", message: "sessions.patch timed out" });
+      return { ok: true };
+    };
+    fake.gateway.handlers["models.list"] = (params) => {
+      if (!(params as { sessionKey?: string }).sessionKey) return list(params);
+      return {
+        accountSelection: { kind: "automatic" },
+        models: [
+          { id: "dev-1", provider: "acme", available: false },
+          { id: "dev-2", provider: "acme", available: true },
+        ],
+      };
+    };
+    const made = await client.createBot({ ...input, verifyAccountModel: true });
+    expect(made.missing).toEqual(["account-model"]);
+    // The catalogue's no is kept: Finish needs another account, not the one it refused.
+    expect(accounts().creation).toMatchObject({ status: "partial", accountChecked: "acme:work" });
+    await expect(client.finishBot("viral")).rejects.toThrow(
+      "Choose another account to finish this bot.",
+    );
+    expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+    client.stop();
+  });
 
   /** The task catalogue as it reads with an account projected into the new conversation. */
   const taskCatalogue = (
@@ -1554,6 +1681,30 @@ describe("a bot left half-made", () => {
     fake.seedWorkspace("viral");
     expect(await client.createBot({ ...input })).toEqual({ botId: "viral", missing: [] });
     expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("F-504: first setup's uncertain Create names the account its retry sends, through the retry too", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    fake.gateway.handlers["models.probe"] = () => ({
+      provider: "acme",
+      status: "ok",
+      results: [{ profileId: "acme:work", status: "ok", label: "Profile Work · acme/dev-1" }],
+    });
+    fake.gateway.handlers["agents.create"] = () => {
+      throw new GatewayError({ code: "UNAVAILABLE", message: "gateway restarting" });
+    };
+    await expect(client.createBot({ ...input, verifyAccountModel: true })).rejects.toThrow();
+    expect(accounts().creation).toMatchObject({ uncertain: true, accountChecked: "acme:work" });
+    // A retry that names another account still sends the first attempt's plan, and says so.
+    await expect(
+      client.createBot({ ...input, account: "acme:home", verifyAccountModel: true }),
+    ).rejects.toThrow();
+    expect(accounts().creation).toMatchObject({ uncertain: true, accountChecked: "acme:work" });
+    expect(fake.gateway.calls("agents.create")).toEqual([
+      expect.objectContaining({ model: "acme/dev-1@acme:work" }),
+      expect.objectContaining({ model: "acme/dev-1@acme:work" }),
+    ]);
     client.stop();
   });
 
@@ -1936,6 +2087,13 @@ describe("how an account was made", () => {
 });
 
 describe("sign-ins, through the gateway's own methods", () => {
+  it("F-504: a sign-in carries the id the screen that started it sent, so that screen knows it", async () => {
+    const { client, accounts } = await accountsClient({ setupTokenSignIn: false });
+    await client.startSignIn(CHOICES.browser, null, "clawtrate-made-up-screen-2");
+    expect(accounts().signIn?.request).toBe("clawtrate-made-up-screen-2");
+    client.stop();
+  });
+
   it("keeps a reused viewer ID from attaching a failed sign-in's readback to its replacement", async () => {
     const fake = new AccountsGateway();
     fake.nextEnding = { outcome: "refuse" };
@@ -2732,6 +2890,16 @@ describe("a typed API key leaves no trace", () => {
     await client.refreshAccounts();
     return { client, storage, logs, fake };
   }
+
+  it("F-504: a key's sign-in carries the id the screen sent, and one without an id carries none", async () => {
+    const { client } = await keyClient();
+    await client.saveApiKey("acme", KEY, null, undefined, "clawtrate-made-up-screen-1");
+    expect(client.state.accounts.signIn?.request).toBe("clawtrate-made-up-screen-1");
+    await client.dismissSignIn();
+    await client.saveApiKey("acme", KEY, null);
+    expect(client.state.accounts.signIn).not.toHaveProperty("request");
+    client.stop();
+  });
 
   it("through the provider's key sign-in: saved, sent once, and absent afterwards", async () => {
     const { client, storage, logs, fake } = await keyClient();

@@ -91,6 +91,98 @@ describe("scenario selection", () => {
     expect(rounds.slice(1, 6).every((round) => round.length === 1)).toBe(true);
   });
 
+  it("reads and edits the same full path, and asks for a path if one is missing", () => {
+    const path = "notes and plans/AGENTS.md";
+    const prompt = `#edit-path ${path}`;
+    const [read, edit] = scenarioRounds(selectScenarios(prompt));
+    expect(resolveRound(read!, { ...ctx(), prompt }, "x")).toMatchObject([
+      { kind: "tool", name: "read", arguments: { path } },
+    ]);
+    expect(
+      resolveRound(edit!, { ...ctx(), prompt, results: [{ name: "read", text: "# Notes" }] }, "x"),
+    ).toMatchObject([{ kind: "tool", name: "edit", arguments: { path } }]);
+    const [none] = scenarioRounds(selectScenarios("#edit-path"));
+    expect(resolveRound(none!, { ...ctx(), prompt: "#edit-path" }, "x")).toMatchObject([
+      { kind: "text", text: "I need a file path." },
+    ]);
+  });
+
+  it("reads and edits each path when #edit-path names two", () => {
+    const prompt = "#edit-path notes/one.md #edit-path notes/two.md";
+    const rounds = scenarioRounds(selectScenarios(prompt));
+    const read = [{ name: "read", text: "# Notes" }];
+    expect(
+      rounds
+        .slice(0, 4)
+        .map((round) => resolveRound(round, { ...ctx(), prompt, results: read }, "x")[0]),
+    ).toMatchObject([
+      { kind: "tool", name: "read", arguments: { path: "notes/one.md" } },
+      { kind: "tool", name: "edit", arguments: { path: "notes/one.md" } },
+      { kind: "tool", name: "read", arguments: { path: "notes/two.md" } },
+      { kind: "tool", name: "edit", arguments: { path: "notes/two.md" } },
+    ]);
+  });
+
+  it.each([
+    ["#run-routine-id first #run-routine-id second", { jobId: "first" }, { jobId: "second" }],
+    ["#end-routine j1 #end-routine j2", { jobId: "j1" }, { jobId: "j2" }],
+    ["#end-routine-mixed j1 #end-routine-mixed j2", { job_id: "j1" }, { job_id: "j2" }],
+    [
+      "#notes-set first notes #notes-set second notes",
+      { action: "scratch_set", content: "first notes" },
+      { action: "scratch_set", content: "second notes" },
+    ],
+  ])("reads each occurrence's own argument: %s", (prompt, first, second) => {
+    // A notes write follows a read of the notes, here empty at revision 0.
+    const read = [{ name: "automations", text: '{"ok":true,"currentRevision":0}' }];
+    const routineCtx = {
+      ...ctx(),
+      prompt,
+      sessionKey: "agent:pip:cron:j0:run:r1",
+      results: prompt.startsWith("#notes-set") ? read : [],
+    };
+    const calls = scenarioRounds(selectScenarios(prompt))
+      .flatMap((round) => resolveRound(round, routineCtx, "x"))
+      .filter((step) => step.kind === "tool" && step.name === "automations")
+      .map((step) => (step as { arguments: Record<string, unknown> }).arguments)
+      .filter((args) => args.action !== "scratch_get");
+    expect(calls).toMatchObject([first, second]);
+  });
+
+  it("writes notes only over a read that gave a revision", () => {
+    const prompt = "#notes-set my list";
+    const [, write] = scenarioRounds(selectScenarios(prompt));
+    const at = (text: string) =>
+      resolveRound(write!, { ...ctx(), prompt, results: [{ name: "automations", text }] }, "x");
+    expect(at('{"ok":true,"currentRevision":0}')).toMatchObject([
+      {
+        kind: "tool",
+        name: "automations",
+        arguments: { action: "scratch_set", expectedRevision: 0 },
+      },
+    ]);
+    expect(at('{"status":"error","error":"scratch unavailable"}')).toMatchObject([
+      { kind: "text", text: "I couldn't read my notes, so I left them." },
+    ]);
+  });
+
+  it("ends the path #edit-path names before the next directive on its line", () => {
+    const readOf = (prompt: string) =>
+      resolveRound(scenarioRounds(selectScenarios(prompt))[0]!, { ...ctx(), prompt }, "x");
+    const prompt = "#edit-path notes and plans/AGENTS.md #search";
+    expect(selectScenarios(prompt).map((s) => s.scenario.name)).toEqual(["edit-path", "search"]);
+    expect(readOf(prompt)).toMatchObject([
+      { kind: "tool", name: "read", arguments: { path: "notes and plans/AGENTS.md" } },
+    ]);
+    // A "#" that isn't a directive stays part of the path.
+    expect(readOf("#edit-path plans #draft/AGENTS.md")).toMatchObject([
+      { kind: "tool", name: "read", arguments: { path: "plans #draft/AGENTS.md" } },
+    ]);
+    expect(readOf("#edit-path #search")).toMatchObject([
+      { kind: "text", text: "I need a file path." },
+    ]);
+  });
+
   it("gives tool calls ids that differ between rounds and sessions", () => {
     const [round] = scenarioRounds(selectScenarios("#steps"));
     const id = (seed: string) =>
