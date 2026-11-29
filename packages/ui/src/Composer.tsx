@@ -1,6 +1,8 @@
 import {
   fileRefusal,
+  isShownPictureType,
   isStopNow,
+  MAX_PICTURE_BYTES,
   sendRefusal,
   type SendShape,
   type AttachmentInfo,
@@ -105,7 +107,51 @@ type Attached = {
   info: AttachmentInfo | null;
   /** Why the host did not take it. The gateway's limits are checked as the chip is drawn. */
   error: string | null;
+  /** A picture's small preview (`previewOf`), drawn on its chip in place of the file icon. */
+  preview: string | null;
 };
+
+/** A preview's side in pixels: its 22 CSS pixels, sharp on a screen of up to three to one. */
+const PREVIEW_PX = 64;
+
+/**
+ * A small preview of a picture the conversation draws once sent (`isShownPictureType`, up to its
+ * `MAX_PICTURE_BYTES`), made on this device from the file itself: nothing is read or sent to make
+ * it. The browser decodes the file off the main thread (`createImageBitmap`); its middle square,
+ * scaled to `PREVIEW_PX`, is drawn once, and only that small picture is kept, as a `data:` address
+ * the page's policy allows. Each bitmap is closed as soon as it is drawn. Null for any other file;
+ * a picture that can't be decoded rejects. Either way its chip keeps the file icon.
+ */
+async function previewOf(file: File, mimeType: string): Promise<string | null> {
+  if (!isShownPictureType(mimeType) || file.size > MAX_PICTURE_BYTES) return null;
+  if (typeof createImageBitmap !== "function") return null;
+  const whole = await createImageBitmap(file);
+  let square: ImageBitmap;
+  try {
+    const side = Math.min(whole.width, whole.height);
+    square = await createImageBitmap(
+      whole,
+      Math.floor((whole.width - side) / 2),
+      Math.floor((whole.height - side) / 2),
+      side,
+      side,
+      { resizeWidth: PREVIEW_PX, resizeHeight: PREVIEW_PX, resizeQuality: "medium" },
+    );
+  } finally {
+    whole.close();
+  }
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = PREVIEW_PX;
+    canvas.height = PREVIEW_PX;
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    context.drawImage(square, 0, 0);
+    return canvas.toDataURL("image/png");
+  } finally {
+    square.close();
+  }
+}
 
 /** A file the gateway would refuse, said before anything is sent (the engine's `fileRefusal`). */
 export function refusalFor(
@@ -629,8 +675,21 @@ export function Composer({
       file,
       info: null,
       error: null,
+      preview: null,
     }));
     setFiles((current) => [...current, ...added]);
+    // A picture's preview joins its chip when it is drawn; a chip removed or sent by then, or a
+    // composer gone with its conversation, takes nothing. One that can't be drawn keeps the icon.
+    for (const { key, file, mimeType } of added)
+      if (file)
+        void previewOf(file, mimeType).then(
+          (preview) =>
+            preview &&
+            setFiles((current) =>
+              current.map((each) => (each.key === key ? { ...each, preview } : each)),
+            ),
+          () => {},
+        );
   }, []);
 
   // The host takes a file once the gateway's limits admit it: at once when it is chosen, or
@@ -718,6 +777,7 @@ export function Composer({
               file: null,
               info,
               error: null,
+              preview: null,
             })),
           ]);
         }}
@@ -932,9 +992,19 @@ export function Composer({
                     key={file.key}
                     className="chip"
                     data-tone={refusalOf(file) ? "danger" : undefined}
+                    data-preview={file.preview ? "" : undefined}
                     aria-busy={pending(file) || undefined}
                   >
-                    <FileIcon />
+                    {file.preview ? (
+                      <img
+                        className="chip-preview"
+                        src={file.preview}
+                        alt=""
+                        data-testid="chip-preview"
+                      />
+                    ) : (
+                      <FileIcon />
+                    )}
                     <b>{file.name}</b>
                     <span>{refusalOf(file) ?? size(file.bytes)}</span>
                     <button

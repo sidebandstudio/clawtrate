@@ -692,6 +692,21 @@ div.status-line:hover {
   font-size: var(--text-sm);
 }
 
+/* A picture's preview in place of the file icon: 4px + 22px is the 10px + 16px the icon takes,
+   so a preview that can't be drawn falls back to the icon with nothing moving. */
+.chip[data-preview] {
+  padding-left: 4px;
+}
+
+.chip-preview {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--bg-hover);
+  object-fit: cover;
+}
+
 .chip b {
   overflow: hidden;
   font-weight: var(--weight-medium);
