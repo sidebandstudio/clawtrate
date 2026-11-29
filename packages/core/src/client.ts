@@ -8118,9 +8118,10 @@ export class ClawtrateClient {
     key: string,
     botId: string | null,
     stamp?: GatewayStamp,
+    signInId?: string,
   ): Promise<{ profileId: string | null }> {
     if (stamp !== undefined) await this.requireSameGateway(stamp);
-    return this.accounts.saveKey(provider, key, botId);
+    return this.accounts.saveKey(provider, key, botId, signInId);
   }
 
   setAccountLabel(profileId: string, label: string): Promise<void> {
