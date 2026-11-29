@@ -273,6 +273,8 @@ function withSteerUnanswered(state: ClawtrateState, now: number): ClawtrateState
         endedAt: at(20),
         steps: [readStep(at(30), { status: "done", endedAt: at(29) })],
         steers: ["msg-steer"],
+        // The read after its end held every row of it.
+        endReadWhole: true,
       }),
     ],
     approvals: [],
