@@ -1066,8 +1066,15 @@ export function mapHistory(
         if (cutByGateway && holder) holder.truncated = true;
         return;
       }
-      default:
+      default: {
+        // A row the gateway writes of a run itself (its `custom` record of the run's failure) is
+        // the run's too: the person's rows before it joined that run (#1244).
+        const runId = str(info.runId);
+        if (runId !== null && runId === precedingRun) {
+          for (const user of pendingUsers) user.steered = true;
+        }
         return;
+      }
     }
   });
   return items;

@@ -23,6 +23,7 @@ import {
   isActive,
   runningRunId,
   questionPending,
+  steersInto,
   type OutgoingMessage,
   type Run,
   type Transcript,
@@ -529,6 +530,28 @@ export function userMessageAfter(
     return users[users.indexOf(anchor) + 1] ?? null;
   }
   return items.slice(at + 1).find((item) => item.role === "user")?.id ?? null;
+}
+
+/**
+ * Where a finished run that history holds draws its ending and its line: before the person's
+ * next message after every message sent into it, its steers included (#1244), or last (null).
+ */
+export function endingPlace(run: Run, transcript: Pick<Transcript, "items">): string | null {
+  const last = steersInto(run, transcript).at(-1)?.id ?? run.anchorItemId;
+  return last === null ? null : userMessageAfter(transcript.items, last);
+}
+
+/**
+ * Steers the gateway accepted into `run` that history does not hold yet, drawn as bubbles: the
+ * run's ending is drawn under them, in the foot, until history holds them (#1244).
+ */
+export function steersOutside(run: Run, transcript: Transcript): OutgoingMessage[] {
+  return outgoingBubbles(transcript).filter(
+    (message) =>
+      message.mode === "steer" &&
+      message.status === "sent" &&
+      (message.runId === run.id || transcript.steerAliases[message.id] === run.id),
+  );
 }
 
 /**

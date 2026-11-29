@@ -11,10 +11,13 @@ import type {
 } from "@clawtrate/core";
 import {
   browserUse,
+  isSteerRow,
   isTerminal,
   lastSaidItem,
   LIVE_UPDATES_NOT_STARTED,
+  noReplyWords,
   replyAwaited,
+  unansweredMessage,
   updateNoticeLine,
   updateNoticeScope,
 } from "@clawtrate/core";
@@ -45,8 +48,10 @@ import {
 import { Composer, reachable, type NeedsYou, type Notice } from "./Composer.tsx";
 import {
   currentRun,
+  endingPlace,
   outgoingBubbles,
   statusLineFor,
+  steersOutside,
   userMessageAfter,
   type StatusLineView,
 } from "./live.ts";
@@ -81,11 +86,14 @@ import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx
 function Turn({
   taskKey,
   item,
+  steered = item.steered === true,
   incomplete = false,
   starter = null,
 }: {
   taskKey: string;
   item: TranscriptItem;
+  /** The gateway took this message of the person's into a run (`isSteerRow`). */
+  steered?: boolean;
   incomplete?: boolean;
   /** Who started the task, for the brief it wrote (F-565). */
   starter?: Starter | null;
@@ -125,7 +133,7 @@ function Turn({
           />
         </MessageUnit>
       )}
-      {item.steered && (
+      {steered && role === "user" && (
         <div className="msg-caption">
           <span>Steer</span>
         </div>
@@ -487,6 +495,7 @@ function TranscriptView({
           <Turn
             taskKey={task.key}
             item={item}
+            steered={isSteerRow(item, transcript)}
             incomplete={live.incomplete.has(item.id)}
             starter={starter}
           />
@@ -625,6 +634,15 @@ function itemIdentity(itemId: string | undefined): string {
   return itemId?.replace(/:\d+$/, "") ?? "";
 }
 
+/** Under the person's message a run took and never answered: one quiet line (#1244). */
+function NoReplyLine({ bot }: { bot: Bot }) {
+  return (
+    <div className="event-line" data-testid="no-reply">
+      {noReplyWords(bot.name)}
+    </div>
+  );
+}
+
 /** What the engine holds beyond history, laid out for the transcript. */
 type LiveParts = {
   bot: Bot;
@@ -718,10 +736,17 @@ function buildLive(bot: Bot, task: Task, transcript: Transcript, options: LiveOp
       run.state !== "cancelled" &&
       (run === active || heldByEngine(run, transcript) || run.anchorItemId === null),
   );
+  // A finished run with a steer history doesn't hold yet draws its ending in the foot, under it.
+  const afterSteers: Run[] = [];
   for (const run of transcript.runs) {
     if (footRuns.includes(run) || run.anchorItemId === null) continue;
-    // A finished run that history holds: its ending sits under its turn.
-    const at = nextUser(run.anchorItemId);
+    if (steersOutside(run, transcript).length > 0) {
+      afterSteers.push(run);
+      continue;
+    }
+    // A finished run that history holds: its ending sits under its turn, after every message
+    // sent into it (#1244).
+    const at = endingPlace(run, transcript);
     const list = endingsBefore.get(at) ?? [];
     list.push(
       <RunEnding
@@ -731,6 +756,9 @@ function buildLive(bot: Bot, task: Task, transcript: Transcript, options: LiveOp
         transcript={transcript}
         taskKey={task.key}
       />,
+      ...(unansweredMessage(run, transcript) !== null
+        ? [<NoReplyLine key={`no-reply-${run.id}`} bot={bot} />]
+        : []),
       <RunLine
         key={`line-${run.id}`}
         run={run}
@@ -775,6 +803,29 @@ function buildLive(bot: Bot, task: Task, transcript: Transcript, options: LiveOp
       />,
     );
   };
+
+  for (const run of afterSteers) {
+    for (const message of steersOutside(run, transcript)) bubble(message.id);
+    signature.push(`${run.id}:${run.state}`);
+    const anchor = run.anchorItemId!;
+    foot.push(
+      <RunEnding
+        key={`end-${run.id}`}
+        run={run}
+        bot={bot}
+        transcript={transcript}
+        taskKey={task.key}
+      />,
+      <RunLine
+        key={`line-${run.id}`}
+        run={run}
+        notes={
+          shown.has(anchor) && isTerminal(run.state) ? notesAfter(anchor, nextUser(anchor)) : []
+        }
+        botName={bot.name}
+      />,
+    );
+  }
 
   const engineRuns: Run[] = [];
   for (const run of footRuns) {

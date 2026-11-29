@@ -32,6 +32,7 @@ import {
   MAX_SETTLED_QUESTION_COUNT,
   MAX_QUEUE_ALIAS_COUNT,
   MAX_STEER_ALIAS_COUNT,
+  MAX_STEERS_PER_RUN,
   MAX_STEPS_PER_TASK,
   MAX_STOPPED_NAMED,
 } from "./state-bounds.ts";
@@ -628,6 +629,14 @@ export type Run = {
    * order, newest last, at most `MAX_PREAMBLES_PER_RUN`. Absent until one arrives.
    */
   preambles?: Preamble[];
+  /**
+   * The person's messages the gateway took into this run as steers, by their own ids, newest
+   * last, at most `MAX_STEERS_PER_RUN`: each one's bare `chat` final came while it was an alias of
+   * this run (`steer: "joined"` on its outgoing message). History marks such a message
+   * (`TranscriptItem.steered`) only when a row of the run follows it; this record outlives the
+   * outbox for a steer no row followed (#1244). Absent until one joins.
+   */
+  steers?: string[];
   /**
    * The id of the request frame of the `chat.send` that started this run, as this client
    * set it: what "Copy request ID" copies and Raw shows (F-301). Absent for a run this
@@ -1998,6 +2007,17 @@ export function settleRunFromSendAnswer(
   });
 }
 
+/** The run a steer is an alias of keeps the steer's id, once the gateway took the steer in. */
+function tookSteer(activity: TaskActivity, steerId: string): TaskActivity {
+  const target = activity.steerAliases[steerId];
+  if (target === undefined) return activity;
+  return updateRun(activity, target, (run) =>
+    run.steers?.includes(steerId)
+      ? run
+      : { ...run, steers: [...(run.steers ?? []), steerId].slice(-MAX_STEERS_PER_RUN) },
+  );
+}
+
 /** The run an event's id stands for: through the task's queue aliases, or itself. */
 function canonicalRunId(activity: TaskActivity, runId: string): string {
   return activity.queueAliases[runId] ?? runId;
@@ -2457,7 +2477,7 @@ export function applyChatEvent(
   // The bare final is the gateway's word that the steer joined the run (its id is the message's).
   if (!own)
     return payload.state === "final"
-      ? updateMessage(activity, runId, { steer: "joined" })
+      ? tookSteer(updateMessage(activity, runId, { steer: "joined" }), runId)
       : activity;
   activity = own;
   const existing = findRun(activity, runId);

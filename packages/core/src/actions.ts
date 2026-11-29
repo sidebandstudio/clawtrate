@@ -437,6 +437,22 @@ const TABLE: Record<string, ActionKind> = {
 };
 
 /**
+ * A call of this tool hands something back to the person, or will: a message to them or to
+ * another bot (whose result comes back), a task or helper it starts, a question, a picture or
+ * other media, a message in a chat. Every other call is work toward an answer, not one (#1244).
+ */
+export function handsBack(name: string): boolean {
+  const kind = TABLE[name];
+  return (
+    kind === "message" ||
+    kind === "helper" ||
+    kind === "question" ||
+    kind === "media" ||
+    kind === "channel"
+  );
+}
+
+/**
  * A tool-server call's server and tool: as its result names them
  * (`details.mcpServer`, `details.mcpTool`), else as the gateway's name map
  * gives them for its effective name. `mapped` says which.
