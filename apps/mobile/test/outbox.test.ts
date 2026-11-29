@@ -790,7 +790,7 @@ describe("drafts (F-073)", () => {
     expect(held.tracked()).toBe(false);
     // Dropped or forgotten meanwhile: nothing comes back.
     const dropped = drafts.hold(slot, "Start a report", "otto");
-    drafts.drop(slot);
+    void drafts.drop(slot);
     expect(dropped.tracked()).toBe(true);
     const forgotten = drafts.hold(slot, "Start a report", "otto");
     void drafts.forget();

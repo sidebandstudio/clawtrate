@@ -1965,6 +1965,8 @@ export type ActionLine = {
   spoken: string;
   /** The tooltip: the whole line. */
   title: string;
+  /** A failure's reason as the gateway gave it, when the detail is that reason shortened. */
+  uncut?: string;
 };
 
 /** The duration of a call, when the gateway reported both ends. */
@@ -2110,6 +2112,7 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
   }
   let [verb, object] = pair;
   let detail = w.detail;
+  let uncut: string | null = null;
   let mono = Boolean(w.mono);
   // A blocked command keeps its command line as the detail (8.4).
   if (o.outcome === "blocked" && info.kind === "command") detail = str(call.args.command);
@@ -2126,7 +2129,10 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
     mono = false;
   } else if (o.outcome === "failed") {
     // A failure's detail is what went wrong, never a count from a result it did not give.
-    const reason = (reasonOf(call) || textReason(call.text)).slice(0, 120);
+    // A line holds 120 characters of it; a longer reason ends with an ellipsis, and is kept whole.
+    const whole = reasonOf(call) || textReason(call.text);
+    const reason = whole.length > 120 ? `${whole.slice(0, 119).trimEnd()}…` : whole;
+    if (reason !== whole) uncut = whole;
     detail = reason || (info.kind === "command" ? detail : "");
     mono = info.kind === "command" && !reason;
   }
@@ -2151,7 +2157,10 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
     if (info.kind === "command" && call.name !== "code_execution" && object)
       object = OBJECTS.aCommand;
     // A reason read from the gateway's text names no command either.
-    if (info.kind === "command" && call.name !== "code_execution") detail = quietOutput(detail);
+    if (info.kind === "command" && call.name !== "code_execution") {
+      detail = quietOutput(detail);
+      if (uncut !== null) uncut = quietOutput(uncut);
+    }
     if (mono) detail = "";
     mono = false;
     exit = "";
@@ -2183,6 +2192,7 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
     short: shortOf(o.outcome),
     spoken: `${words}${detail ? `, ${detail}` : ""}${exit ? `, ${exit}` : ""}, ${spokenState(call, mark, o)}`,
     title: `${words}${detail ? ` · ${detail}` : ""}${exit ? ` · ${exit}` : ""}`,
+    ...(uncut !== null ? { uncut } : {}),
   };
 }
 

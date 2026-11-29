@@ -62,6 +62,8 @@ export type RemoteBridgeOptions = {
   open: () => WebSocketLike;
   /** Hand a file to the host on its own path. */
   attach: (file: { name: string; type: string; data: ArrayBuffer }) => Promise<AttachmentInfo>;
+  /** The host ended this viewer's access after admitting it, as when a session expires: only a new sign-in brings it back. */
+  accessEnded?: () => void;
   now?: () => number;
 };
 
@@ -153,7 +155,10 @@ export function createRemoteBridge(options: RemoteBridgeOptions): Promise<Clawtr
         for (const waiter of pending.values()) waiter.reject(new HostReplyLost());
         pending.clear();
         if (event.code === ACCESS_REFUSED_CLOSE_CODE) {
-          rejectBridge(new Error("This preview needs the access link printed by the host."));
+          // Before its first hello too: the page may have loaded just before its session ended.
+          if (options.accessEnded) options.accessEnded();
+          else if (info === null)
+            rejectBridge(new Error("This preview needs the access link printed by the host."));
           return;
         }
         if (state) {

@@ -289,7 +289,8 @@ export function endingRow(transcript: Transcript, bot: string): EndingRow | null
 /**
  * The chat's rows with the outbox's messages in place: each message before the reply of the run
  * it started, a steer after the reply it joined, then how a stopped run ended, then what the
- * running line says, and last the messages that wait.
+ * running line says, and last the messages that wait. A reply is drawn live while its run goes
+ * on and after it ends until history holds it (`chatRows`): its messages keep their places.
  */
 export function withOutgoing(
   rows: readonly ChatRow[],
@@ -301,17 +302,29 @@ export function withOutgoing(
 ): ShownRow[] {
   const active = activeRun(transcript);
   const bubbles = outgoingBubbles(transcript);
-  const steers = bubbles.filter((m) => m.mode === "steer" && active && m.runId === active.id);
+  // Where each run's reply is drawn live, by the run.
+  const live = new Map<string | null, number>();
+  rows.forEach((each, at) => {
+    if (each.id.startsWith("live:")) live.set(each.id.slice("live:".length), at);
+  });
+  const steers = bubbles.filter(
+    (m) => m.mode === "steer" && ((active && m.runId === active.id) || live.has(m.runId)),
+  );
   const row = (message: OutgoingMessage) => outgoingRow(message, connected, writes, answersHere);
   const running = rows.findIndex((each) => each.kind === "running");
   const end = running < 0 ? rows.length : running;
-  const live = rows.findIndex((each) => each.id.startsWith("live:"));
-  const reply = live < 0 ? end : live;
+  const reply = (active ? live.get(active.id) : undefined) ?? end;
+  // Each message before the reply of the run it started, else before the running run's reply.
+  const before = new Map<number, OutgoingRow[]>();
+  for (const message of bubbles) {
+    if (steers.includes(message)) continue;
+    const at = live.get(message.runId) ?? reply;
+    before.set(at, [...(before.get(at) ?? []), row(message)]);
+  }
   const ending = endingRow(transcript, bot);
   return [
-    ...rows.slice(0, reply),
-    ...bubbles.filter((message) => !steers.includes(message)).map(row),
-    ...rows.slice(reply, end),
+    ...rows.slice(0, end).flatMap((each, at) => [...(before.get(at) ?? []), each]),
+    ...(before.get(end) ?? []),
     ...steers.map(row),
     ...(ending ? [ending] : []),
     ...rows.slice(end),

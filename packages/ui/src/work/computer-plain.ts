@@ -2,7 +2,15 @@
 // gateway-desktop line says (issue #1243): rows with nothing to report are absent there, and the
 // desktop line speaks only when something is wrong. A gateway with the plugin keeps every row.
 
-import { computerWords as words, type ComputerState, type MachineFacts } from "@clawtrate/core";
+import {
+  callFromStep,
+  computerWords as words,
+  lineOf,
+  type ComputerState,
+  type MachineFacts,
+  type Run,
+  type Step,
+} from "@clawtrate/core";
 
 /**
  * The gateway has no computer plugin: watching can't be offered, so it isn't. Only this
@@ -12,6 +20,16 @@ import { computerWords as words, type ComputerState, type MachineFacts } from "@
  */
 export function withoutPlugin(computer: Pick<ComputerState, "plugin"> | undefined): boolean {
   return computer?.plugin === false;
+}
+
+/**
+ * A failed browser call's reason, for "couldn't use the browser": the whole reason the step's card
+ * line shortened, when it did. The "i" takes its first sentence (`reasonDetail`); a reason known only
+ * as the short line ends with its ellipsis.
+ */
+export function browserReason(step: Step, run: Run): string {
+  const line = lineOf(callFromStep(step, run));
+  return line.uncut ?? line.detail;
 }
 
 /** Which of the machine's fixed rows are shown. */

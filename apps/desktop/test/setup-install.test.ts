@@ -43,6 +43,7 @@ import {
   commands,
   computerPlace,
   download,
+  FIRST_START_MS,
   InstallRefusedError,
   Installer,
   installSupported,
@@ -59,6 +60,7 @@ import {
   rmdirIfSame,
   runsCheckedInstall,
   serviceArgv,
+  SETTING_TRIES,
   STATUS_WAIT_MS,
   stagingDir,
   unlinkIfSame,
@@ -1005,7 +1007,7 @@ describe("F-502 F-503: each failure, named, with what the attempt left", () => {
     });
     expect((await runAll(slow)).outcome).toMatchObject({ ok: true });
     expect(clock).toBe(90_000);
-    expect(budgets[0]).toBe(30_000);
+    expect(budgets[0]).toBe(FIRST_START_MS);
   });
 
   it("F-502: a gateway that doesn't answer within the wait is named at the last step", async () => {
@@ -1027,6 +1029,161 @@ describe("F-502 F-503: each failure, named, with what the attempt left", () => {
     });
     // At 0, 2 and 4 s. The deadline stops any further query.
     expect(stand.calls().filter((line) => line.endsWith("gateway status --json"))).toHaveLength(3);
+  });
+});
+
+describe("#1306: OpenClaw's first starts after a fresh install, and a setting write tried once more", () => {
+  /** What the runner resolves when a command's limit fires and its group has ended. */
+  const LIMIT_FIRED: InstallResult = {
+    exitCode: null,
+    stdout: "",
+    timedOut: true,
+    tooLarge: false,
+    stopped: false,
+    failed: false,
+    lingering: false,
+  };
+  const discovery = (request: InstallRequest) =>
+    request.args.length === QUIET_DISCOVERY_ARGS.length &&
+    request.args.every((arg, at) => arg === QUIET_DISCOVERY_ARGS[at]);
+  const onboarding = (request: InstallRequest) => request.args.includes("onboard");
+  const serviceInstall = (request: InstallRequest) =>
+    request.args.slice(2, 4).join(" ") === "gateway install";
+
+  /**
+   * The install's runner, on which the `n`th command of one kind takes `takes(n)` ms: past the
+   * limit it is asked with, the limit fires as the runner's own does; within it, the stand-in
+   * runs. `asked` collects each of those commands' limits, one per run.
+   */
+  function slowAt(
+    kind: (request: InstallRequest) => boolean,
+    takes: (call: number) => number | InstallResult,
+    asked: number[],
+  ): InstallOptions["run"] {
+    return async (request, check) => {
+      if (!kind(request)) return runner.run(request, check);
+      check(request);
+      asked.push(request.timeoutMs);
+      const time = takes(asked.length);
+      if (typeof time !== "number") return time;
+      return time > request.timeoutMs ? { ...LIMIT_FIRED } : runner.run(request, check);
+    };
+  }
+
+  it("a discovery setting that takes 25 s, past its old 20 s limit, finishes setup in one run", async () => {
+    const stand = await make();
+    const asked: number[] = [];
+    const { outcome } = await runAll(
+      installer(stand, { run: slowAt(discovery, () => 25_000, asked) }),
+    );
+    // Without the longer limit: both tries end at 20 s and the gateway's step fails.
+    expect(outcome).toMatchObject({ ok: true });
+    expect(asked).toEqual([FIRST_START_MS]);
+  });
+
+  it("a discovery setting that never returns fails at the gateway's step after two of its limits, with the files kept, each limit in the log, and Continue offered", async () => {
+    const stand = await make();
+    const asked: number[] = [];
+    const lines: string[] = [];
+    const { outcome } = await runAll(
+      installer(stand, {
+        log: (line) => lines.push(line),
+        run: slowAt(discovery, () => Infinity, asked),
+      }),
+    );
+    expect(outcome).toEqual({
+      ok: false,
+      failure: {
+        kind: "onboard",
+        step: 2,
+        exitCode: null,
+        classification: null,
+        retry: false,
+        cleanup: "kept",
+      },
+    });
+    // The stated bound: two tries, each ended at its limit, and nothing after them.
+    expect(asked).toEqual([FIRST_START_MS, FIRST_START_MS]);
+    expect(asked.reduce((sum, each) => sum + each, 0)).toBe(SETTING_TRIES * FIRST_START_MS);
+    expect(stand.calls().some((line) => line.includes("gateway install"))).toBe(false);
+    // Without the log line: nothing says a limit fired.
+    expect(
+      lines.filter(
+        (line) => line === `[install] command discovery reached its limit of ${FIRST_START_MS} ms`,
+      ),
+    ).toHaveLength(2);
+    // What was installed is kept, and trying again goes on from there.
+    for (const path of [stand.place.programDir, stand.place.stateDir, stand.place.recordFile])
+      expect(existsSync(path), path).toBe(true);
+    const found = await installer(stand).recovery();
+    expect(found).toMatchObject({ action: "replace", id: expect.any(String) });
+    const resumed = await installer(stand).run(() => {}, "continue", (found as { id: string }).id);
+    expect(resumed).toMatchObject({ ok: true });
+  });
+
+  it("a discovery setting whose first try reaches its limit and whose second finishes: setup finishes, and it ran exactly twice", async () => {
+    const stand = await make();
+    const asked: number[] = [];
+    const { outcome } = await runAll(
+      installer(stand, { run: slowAt(discovery, (call) => (call === 1 ? Infinity : 0), asked) }),
+    );
+    // Without the second try: the gateway's step fails after the first.
+    expect(outcome).toMatchObject({ ok: true });
+    expect(asked).toHaveLength(2);
+  });
+
+  it.each([
+    ["onboarding, whose limit fires", onboarding, { ...LIMIT_FIRED }],
+    ["the service's install, whose limit fires", serviceInstall, { ...LIMIT_FIRED }],
+    [
+      "a discovery setting that exits 1",
+      discovery,
+      { ...LIMIT_FIRED, timedOut: false, exitCode: 1 },
+    ],
+    [
+      "a discovery setting whose limit fires and whose group outlives it",
+      discovery,
+      { ...LIMIT_FIRED, lingering: true },
+    ],
+  ])("%s is never run twice", async (_, kind, result) => {
+    const stand = await make();
+    const asked: number[] = [];
+    const { outcome } = await runAll(installer(stand, { run: slowAt(kind, () => result, asked) }));
+    expect(outcome.ok).toBe(false);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("a gateway whose status reads take 60 s each, past their old 30 s limit, and which first answers two minutes in still finishes setup", async () => {
+    const stand = await make();
+    let clock = 0;
+    const budgets: number[] = [];
+    const slow = installer(stand, {
+      statusWaitMs: STATUS_WAIT_MS,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+      run: async (request, check) => {
+        if (request.args.slice(2, 4).join(" ") !== "gateway status")
+          return runner.run(request, check);
+        check(request);
+        budgets.push(request.timeoutMs);
+        const started = clock;
+        if (60_000 > request.timeoutMs) {
+          clock += request.timeoutMs;
+          return { ...LIMIT_FIRED };
+        }
+        clock += 60_000;
+        if (started < 120_000)
+          return { ...LIMIT_FIRED, timedOut: false, exitCode: 0, stdout: "{}" };
+        return runner.run(request, check);
+      },
+    });
+    // Without the longer read limit every read ends at 30 s; without the longer wait the third
+    // read, which answers, ends past 150 s.
+    expect((await runAll(slow)).outcome).toMatchObject({ ok: true });
+    expect(budgets).toEqual([FIRST_START_MS, FIRST_START_MS, FIRST_START_MS]);
+    expect(clock).toBe(184_000);
   });
 });
 
