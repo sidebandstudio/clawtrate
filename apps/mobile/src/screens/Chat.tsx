@@ -18,6 +18,13 @@
 // which, with Try again: above what was loaded, or in the status strip after a drop
 // (`failureInChat`), one place at a time. Pressed, it says "Retrying…" there until
 // the task settles. The note coming or going keeps the reader at the same message.
+// A bot's questions are cards among the rows (presentation/questions.ts); opening a
+// task that waits for an answer brings its card into view once, unless the reader
+// moved first, and a question that comes while the chat is open moves nothing. A
+// card's own field that has the focus is kept above the keyboard.
+// Touching and holding a message offers its actions, its reactions show under it, and
+// a reply names what it answers (`MessageActions`). The message being replied to lives
+// while the chat is open on that task and gateway; sending, Clear or leaving drops it.
 
 import {
   LIVE_UPDATES_NOT_STARTED,
@@ -57,8 +64,18 @@ import { Composer } from "../components/Composer.tsx";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { GatewayEvent } from "../components/GatewayEvent.tsx";
 import { Markdown } from "../components/Markdown.tsx";
+import {
+  HeldMessage,
+  OutboxQuote,
+  ReplyBar,
+  ReplyQuote,
+  SentText,
+  useMessageActions,
+  type MessageEnv,
+} from "../components/MessageActions.tsx";
 import { SentFiles } from "../components/SentFiles.tsx";
 import { Access } from "../components/Access.tsx";
+import { AskedLine, QuestionCard, type FieldRow } from "../components/QuestionCard.tsx";
 import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Button, Dot, Txt } from "../components/ui.tsx";
@@ -72,6 +89,12 @@ import { failureInChat, refreshNoteShown, refreshNoteWords } from "../presentati
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { chatRows, runningWords } from "../transcript.ts";
 import { withOutgoing, type OutgoingRow, type ShownRow } from "../presentation/outbox.ts";
+import {
+  answersHere,
+  cardToShow,
+  withQuestions,
+  type ChatShownRow,
+} from "../presentation/questions.ts";
 
 /** A row's words with any credential this host holds scrubbed out. */
 function redactRow(row: ShownRow, redact: (text: string) => string): ShownRow {
@@ -101,9 +124,9 @@ const NEAR_END = 96;
 
 /** The title's key among the rows whose places are kept. */
 const TASK_LINE = "task-line";
-const rowKey = (row: ShownRow) => `${row.kind}:${row.id}`;
+const rowKey = (row: ChatShownRow) => `${row.kind}:${row.id}`;
 /** Your messages, in history or still in the outbox. */
-const mine = (row: ShownRow) => row.kind === "user" || row.kind === "outgoing";
+const mine = (row: ChatShownRow) => row.kind === "user" || row.kind === "outgoing";
 
 /**
  * An event the reader opened, whether they were following the end when they
@@ -148,6 +171,7 @@ function RowView({
   taskKey = "",
   onScreen = false,
   files,
+  actions,
   onEventDisclosureChange,
 }: {
   row: ShownRow;
@@ -156,6 +180,8 @@ function RowView({
   onScreen?: boolean;
   /** For a bot's files: where the history they come from was read, and whether this connection loads them. */
   files?: { drawnOn: ShownStamp; canLoad: boolean } | undefined;
+  /** What its message is held in (`useMessageActions`). */
+  actions?: MessageEnv | null;
   onEventDisclosureChange?: (key: string, open: boolean, toggleY: number | null) => void;
 }) {
   const { c } = useTheme();
@@ -174,7 +200,10 @@ function RowView({
     case "user": {
       const bubble =
         row.text === "" ? null : (
-          <View
+          <HeldMessage
+            env={actions}
+            messageId={row.messageId}
+            side="user"
             testID="turn-user"
             style={{
               alignSelf: "flex-end",
@@ -185,14 +214,20 @@ function RowView({
               paddingHorizontal: 14,
             }}
           >
-            <Txt size={TOUCH.bodyText} color="bubble-user-text" selectable>
-              {row.text}
-            </Txt>
-          </View>
+            <SentText text={row.text} color="bubble-user-text" />
+          </HeldMessage>
         );
-      if (row.files.length === 0) return bubble;
+      const quote = row.replyTo && <ReplyQuote reference={row.replyTo} />;
+      if (row.files.length === 0)
+        return (
+          <>
+            {quote}
+            {bubble}
+          </>
+        );
       return (
         <View style={{ gap: 6 }}>
+          {quote}
           {bubble}
           <SentFiles
             taskKey={taskKey}
@@ -204,7 +239,12 @@ function RowView({
       );
     }
     case "outgoing":
-      return <MessageOut row={row} taskKey={taskKey} onScreen={onScreen} />;
+      return (
+        <>
+          <OutboxQuote env={actions} messageId={row.id} />
+          <MessageOut row={row} taskKey={taskKey} onScreen={onScreen} />
+        </>
+      );
     case "ending":
       return (
         <Txt
@@ -218,7 +258,10 @@ function RowView({
       );
     case "bot":
       return (
-        <View
+        <HeldMessage
+          env={actions}
+          messageId={row.messageId}
+          side="bot"
           testID="turn-bot"
           style={{
             alignSelf: "flex-start",
@@ -230,7 +273,7 @@ function RowView({
           }}
         >
           <Markdown text={row.text} />
-        </View>
+        </HeldMessage>
       );
     case "files":
       return files ? (
@@ -289,7 +332,7 @@ function RowView({
             tone={row.tone === "live" ? "connected" : row.tone === "lost" ? "connecting" : "off"}
             testID={`running-dot-${row.tone}`}
           />
-          <Txt testID="running-text" size={S["text-sm"]} color="text-muted">
+          <Txt testID="running-text" size={S["text-sm"]} color={row.warn ? "warn" : "text-muted"}>
             {row.text}
           </Txt>
         </View>
@@ -429,6 +472,7 @@ export function Chat({
   const online = state.connection.status === "connected";
   const link = { connected: online, closed: state.connection.status === "disconnected" };
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
+  const writes = canWrite(state.connection);
   // A task opens at its start, its title in view; the reader follows the end
   // once they reach it, as section 18 has it.
   const following = useRef(false);
@@ -465,9 +509,18 @@ export function Chat({
     if (ready) onRead(task);
   }, [ready, task, onRead]);
   useGatewayRead(state.connection, task, ready, send);
-  // The gateway this chat was opened on: Send and Resend go only to it (`sendWait`).
+  // The gateway this chat was opened on: Send, Resend and a question card's press go only to it
+  // (`sendWait`).
   const opened = useOpenedOn(state.connection);
   const wait = sendWait(opened, state);
+  const actions = useMessageActions({
+    taskKey: task.key,
+    transcript,
+    botName: bot.name,
+    writes,
+    connection: state.connection,
+    opened,
+  });
 
   // The strip's phase: after a drop it says what failed, and the chat doesn't repeat it.
   const phase = useSyncPhase(state, task.key);
@@ -485,17 +538,29 @@ export function Chat({
   );
 
   const items = transcript?.items.length ?? 0;
-  const rows = transcript
-    ? withOutgoing(
-        chatRows(task, transcript, bot.name, now, link),
+  const here = answersHere(transcript, state.connection);
+  const rows: ChatShownRow[] = transcript
+    ? withQuestions(
+        withOutgoing(
+          chatRows(task, transcript, bot.name, now, link),
+          transcript,
+          online,
+          bot.name,
+          canWrite(state.connection) && wait === null,
+          here,
+        ).map((row) => redactRow(row, redact)),
         transcript,
-        online,
-        bot.name,
-        canWrite(state.connection) && wait === null,
-      ).map((row) => redactRow(row, redact))
+        state.connection,
+      )
     : [];
+  // The question opening brings into view: only when the task waited for an answer as it opened.
+  const bringCard = useRef(
+    (task.status === "waiting" && task.waitingFor === "question") ||
+      (transcript !== undefined && cardToShow(transcript) !== null),
+  );
+  const shownCard = transcript ? cardToShow(transcript) : null;
   const hasConversation =
-    items > 0 || rows.some((row) => row.kind === "bot" || row.kind === "outgoing");
+    items > 0 || rows.some((row) => ["bot", "outgoing", "question", "asked"].includes(row.kind));
   const running = rows.find((row) => row.kind === "running");
   const note = refreshNoteShown(state, phase, failed) ? refreshNoteWords(failed) : null;
   // The note is above every row: when it comes, goes or changes, the rows move at the same width,
@@ -545,6 +610,43 @@ export function Chat({
     boxes.current.set(key, { y, height });
     returnToPlace();
     look();
+    bringIntoView();
+  };
+  /** Once laid out, the card goes under the header band, as far as the content allows; then never again. */
+  const bringIntoView = () => {
+    const key = shownCard === null ? null : `question:${shownCard}`;
+    if (!bringCard.current || key === null || !boxes.current.has(key) || extent.current.view === 0)
+      return;
+    bringCard.current = false;
+    requestAnimationFrame(() => {
+      const box = boxes.current.get(key);
+      if (!box) return;
+      const { view, content } = extent.current;
+      const top = bodyTop.current + box.y;
+      const y = Math.max(0, Math.min(content - view, top - PROTECTED_BAND - S["space-2"]));
+      scroller.current?.scrollTo({ y, animated: false });
+      scrollY.current = y;
+    });
+  };
+  // A card's own-answer field with the focus: once the keyboard takes room, it stays above it.
+  const field = useRef<FieldRow | null>(null);
+  const revealField = () => {
+    const row = field.current;
+    const view = scroller.current;
+    if (!row || !view) return;
+    view.measureInWindow((_vx, viewY, _vw, viewHeight) =>
+      row.measureInWindow((_x, y, _w, height) => {
+        const below = y + height + S["space-2"] - (viewY + viewHeight);
+        if (below <= 0) return;
+        const to = scrollY.current + below;
+        scroller.current?.scrollTo({ y: to, animated: true });
+        scrollY.current = to;
+      }),
+    );
+  };
+  const fieldFocused = (row: FieldRow | null) => {
+    field.current = row;
+    revealField();
   };
   /** Mark the messages with files that are on screen now; a message once seen stays so. */
   const look = () => {
@@ -695,22 +797,42 @@ export function Chat({
         )}
         {rows.map((row, index) => {
           const previous = rows[index - 1];
-          // 16 points when the sender changes, 4 within one sender.
+          // 16 points when the sender changes or a card comes or ends, 4 within one sender.
           const changes =
-            previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row);
+            (previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row)) ||
+            row.kind === "question" ||
+            row.kind === "asked" ||
+            previous?.kind === "question" ||
+            previous?.kind === "asked";
           return (
             <View
               key={rowKey(row)}
               style={{ marginTop: changes ? 12 : 0 }}
               onLayout={(event) => measure(rowKey(row), event)}
             >
-              <RowView
-                row={row}
-                taskKey={task.key}
-                onScreen={onScreen.has(rowKey(row))}
-                files={files}
-                onEventDisclosureChange={eventDisclosureChanged}
-              />
+              {row.kind === "question" ? (
+                <QuestionCard
+                  card={row.card}
+                  botName={bot.name}
+                  taskKey={task.key}
+                  connection={state.connection}
+                  opened={opened}
+                  wait={wait}
+                  run={transcript?.runs.find((run) => run.id === row.card.runId)}
+                  onFieldFocus={fieldFocused}
+                />
+              ) : row.kind === "asked" ? (
+                <AskedLine row={row} connection={state.connection} />
+              ) : (
+                <RowView
+                  row={row}
+                  taskKey={task.key}
+                  onScreen={onScreen.has(rowKey(row))}
+                  files={files}
+                  actions={actions.env}
+                  onEventDisclosureChange={eventDisclosureChanged}
+                />
+              )}
             </View>
           );
         })}
@@ -745,6 +867,7 @@ export function Chat({
           }}
           scrollEventThrottle={64}
           onScroll={({ nativeEvent }) => {
+            actions.scrolled();
             const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
             // Before the view has its height, nothing says where the reader is.
             if (layoutMeasurement.height === 0) return;
@@ -764,6 +887,7 @@ export function Chat({
           }}
           onScrollBeginDrag={() => {
             openedEvent.current = null;
+            bringCard.current = false;
             returning.current = nextReturning(returning.current, { kind: "reader-scrolled" });
           }}
           onLayout={({ nativeEvent }) => {
@@ -786,6 +910,8 @@ export function Chat({
             returnToPlace();
             settle();
             look();
+            bringIntoView();
+            revealField();
           }}
           onContentSizeChange={(contentWidth, height) => {
             setContentHeight(height);
@@ -852,7 +978,10 @@ export function Chat({
         />
       </View>
       <KeyboardAvoidingView behavior="padding">
-        {canWrite(state.connection) ? (
+        {actions.replying && (
+          <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
+        )}
+        {writes ? (
           <Composer
             bot={bot}
             taskKey={task.key}
@@ -862,8 +991,13 @@ export function Chat({
             opened={opened}
             wait={wait}
             draft={task.key}
+            answersHere={here}
             autoFocus={autoFocus}
-            onSent={toEnd}
+            replyToId={actions.replying?.messageId ?? null}
+            onSent={(replied) => {
+              toEnd();
+              if (replied) actions.clearReply(replied);
+            }}
           />
         ) : (
           <Access
@@ -874,6 +1008,7 @@ export function Chat({
           />
         )}
       </KeyboardAvoidingView>
+      {actions.sheet}
     </SafeAreaView>
   );
 }

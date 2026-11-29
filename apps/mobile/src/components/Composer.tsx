@@ -11,10 +11,12 @@
 // message, once core keeps a record of its creation, says what became of it in the new task's
 // chat (`NewTask`). Send goes only to the gateway the screen was opened on, once its list came
 // from it (`sendWait`); pressed before then, it says it waits, and sends the words and files it
-// was pressed for once it may, or nothing if they have changed. In a task, "+" adds files
-// (`Attach.tsx`) once the gateway has named itself; they go with the words, and Send stays
-// disabled, saying why, while one can't go. "@" and "/", dictation and the send menu are not
-// here yet.
+// was pressed for once it may, or nothing if they have changed. A reply carries the id of the
+// message it answers, as the desktop's does, and choosing Reply puts the focus in the field; a
+// waiting Send keeps the reply it was pressed with too, and "Stop now" written as a reply is sent
+// as one, as in the desktop's thread. In a task, "+" adds files (`Attach.tsx`) once the gateway
+// has named itself; they go with the words, and Send stays disabled, saying why, while one
+// can't go. "@" and "/", dictation and the send menu are not here yet.
 
 import {
   isStopNow,
@@ -108,7 +110,9 @@ export function Composer({
   opened,
   wait,
   draft,
+  answersHere = false,
   autoFocus = false,
+  replyToId = null,
   onSent,
   onCreated,
 }: {
@@ -125,9 +129,13 @@ export function Composer({
   wait: SendWait | null;
   /** The task its draft is kept for, or `new:<bot>`. */
   draft: string;
+  /** The chat draws a question this phone can answer: a held message says to answer it there. */
+  answersHere?: boolean;
   autoFocus?: boolean;
-  /** A message went into the task's outbox. */
-  onSent?: () => void;
+  /** The message the next one sent replies to (`MessageActions`); the field takes the focus. */
+  replyToId?: string | null;
+  /** A message went into the task's outbox, replying to this message or to none. */
+  onSent?: (replyToId: string | null) => void;
   /** The first message created this task. */
   onCreated?: (key: string) => void;
 }) {
@@ -148,16 +156,18 @@ export function Composer({
   const sending = useRef(false);
   // A Send pressed while it waits (`wait`): where, and the words and files it was pressed for.
   // Once the wait ends the tap is released, while rendering, and sent from an effect (`sentFor`).
-  type Asked = { key: string; text: string; files: readonly Chip[] };
-  const [asked, setAsked] = useState<Asked | null>(null);
-  const [released, setReleased] = useState<Asked | null>(null);
+  // The reply it was pressed with goes with them.
+  type Pressed = { key: string; text: string; replyTo: string | null; files: readonly Chip[] };
+  const [asked, setAsked] = useState<Pressed | null>(null);
+  const [released, setReleased] = useState<Pressed | null>(null);
   if (asked !== null && wait === null) {
     setAsked(null);
     setReleased(asked);
     setNotice(null);
   }
-  const sentFor = useRef<Asked | null>(null);
-  const view = composerView(transcript, bot.name, connected);
+  const sentFor = useRef<Pressed | null>(null);
+  const replyTo = taskKey ? replyToId : null;
+  const view = composerView(transcript, bot.name, connected, answersHere);
   // The task's history, as shown, was read from the gateway its messages go to.
   const historyRead =
     transcript?.status === "ready" &&
@@ -166,7 +176,7 @@ export function Composer({
   // The files chosen for this draft, against the gateway's limits; a new task takes none.
   const attach = useAttach(
     draftKey,
-    { taskKey, text, steer: view.mode === "steer" },
+    { taskKey, text, steer: view.mode === "steer", replyToId: replyTo },
     connection.sendLimits,
   );
   const hasContent = text.trim() !== "" || attach.count > 0;
@@ -183,7 +193,10 @@ export function Composer({
   const told = useRef<Map<string, string> | null>(null);
   told.current ??= new Map(
     autoFocus
-      ? (transcript?.outbox ?? []).map((m) => [m.id, spokenState(m, connected, null, false)!])
+      ? (transcript?.outbox ?? []).map((m) => [
+          m.id,
+          spokenState(m, connected, null, false, answersHere)!,
+        ])
       : [],
   );
   useEffect(() => {
@@ -193,12 +206,20 @@ export function Composer({
         connected,
         said,
         historyRead,
+        answersHere,
       );
       if (now !== null && now !== said) say(now);
       if (now === null || now === OUTBOX_WORDS.sent) told.current!.delete(id);
       else told.current!.set(id, now);
     }
   });
+
+  // Reply was chosen: the field takes the focus, VoiceOver's too.
+  useEffect(() => {
+    if (!replyToId) return;
+    field.current?.focus();
+    if (field.current) AccessibilityInfo.sendAccessibilityEvent(field.current, "focus");
+  }, [replyToId]);
 
   const stop = (run: Run) => {
     if (taskKey) void send({ type: "stopRun", key: taskKey, runId: run.id }).catch(() => {});
@@ -208,12 +229,13 @@ export function Composer({
   const submit = () => {
     if (!hasContent || sending.current || attach.view.sendReason !== null) return;
     if (wait !== null) {
-      setAsked({ key: draftKey, text, files: attach.chips });
+      setAsked({ key: draftKey, text, replyTo, files: attach.chips });
       return;
     }
     setNotice(null);
-    // "Stop now" typed during a run is Stop, as the button is: it is not sent as words.
-    if (taskKey && attach.count === 0 && currentRun(transcript) && isStopNow(text)) {
+    // "Stop now" typed during a run is Stop, as the button is: it is not sent as words. Written
+    // as a reply, or with files, it is a message.
+    if (taskKey && !replyTo && attach.count === 0 && currentRun(transcript) && isStopNow(text)) {
       if (!view.stoppable) {
         setNotice({ title: W.stopNow, reason: W.stopNowWhy });
         return;
@@ -222,11 +244,14 @@ export function Composer({
       stop(view.stoppable);
       return;
     }
-    void deliver(text);
+    void deliver(text, replyTo);
   };
 
-  /** Hand the words to core: nothing else on screen changes until core answers. */
-  const deliver = async (words: string) => {
+  /**
+   * Hand the words to core, as the reply they were pressed as or none: nothing else on screen
+   * changes until core answers.
+   */
+  const deliver = async (words: string, replyTo: string | null) => {
     sending.current = true;
     const where = draftKey;
     // Kept until the gateway accepts what they become, so iOS ending the app loses none; the
@@ -248,18 +273,19 @@ export function Composer({
             text: words,
             mode: "auto",
             attachmentIds,
+            ...(replyTo ? { replyToId: replyTo } : {}),
           });
         });
         held.sent(taskKey, messageId);
         const said =
           view.mode === "hold"
-            ? `${O.held}. ${O.answerElsewhere}`
+            ? `${O.held}. ${answersHere ? O.answerAbove : O.answerElsewhere}`
             : view.stopping
               ? O.queued
               : first;
         say(said);
         told.current!.set(messageId, said);
-        onSent?.();
+        onSent?.(replyTo);
       } else {
         say(first);
         const { key } = await send({ type: "createTask", botId: bot.id, text: words, label: null });
@@ -286,16 +312,27 @@ export function Composer({
   };
 
   // A Send pressed while it waited: once Send goes, the words it was pressed for go, where they
-  // were pressed; changed meanwhile, or another gateway's, nothing goes and Send is pressed again.
-  // A waiting "Stop now" is not sent as words, nor taken as Stop: it is pressed again.
+  // were pressed, as the reply they were pressed as; words, reply or gateway changed meanwhile,
+  // nothing goes and Send is pressed again. A waiting "Stop now" is not sent as words, nor taken
+  // as Stop: it is pressed again. Written as a reply, it goes as one.
   useEffect(() => {
     if (released === null || sentFor.current === released) return;
     sentFor.current = released;
     const stopNow =
-      taskKey !== null && attach.count === 0 && !!currentRun(transcript) && isStopNow(text);
-    const same =
-      released.key === draftKey && released.text === text && released.files === attach.chips;
-    if (same && !sending.current && !stopNow) void deliver(text);
+      !released.replyTo &&
+      taskKey !== null &&
+      attach.count === 0 &&
+      !!currentRun(transcript) &&
+      isStopNow(text);
+    if (
+      released.key === draftKey &&
+      released.text === text &&
+      released.replyTo === replyTo &&
+      released.files === attach.chips &&
+      !sending.current &&
+      !stopNow
+    )
+      void deliver(text, replyTo);
   });
 
   return (

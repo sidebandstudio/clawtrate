@@ -417,3 +417,41 @@ export function carriesCredential(url: string, redact: (text: string) => string)
   const forms = [url, decodeRuns(url, decodeURI), decodeRuns(url, decodeURIComponent)];
   return forms.some((form) => redact(form) !== form || form.includes(REDACTED));
 }
+
+/**
+ * A message's text as its bubble may show it, for Copy, Select Text and a reply's line: its
+ * Markdown as written, every credential this device holds scrubbed out, and each link, picture or
+ * link definition whose address carries one (`carriesCredential`) cut to what the bubble shows of
+ * it: a link's own text, a picture's description, nothing of a definition.
+ */
+export function shownSource(text: string, redact: (text: string) => string): string {
+  const source = redact(text);
+  const tree = fromMarkdown(source, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  const cuts: Array<{ start: number; end: number; kept: string }> = [];
+  const walk = (node: Nodes) => {
+    const at = node.position;
+    if (
+      (node.type === "link" || node.type === "image" || node.type === "definition") &&
+      at?.start.offset !== undefined &&
+      at.end.offset !== undefined &&
+      carriesCredential(node.url, redact)
+    ) {
+      const first = node.type === "link" ? node.children[0]?.position : undefined;
+      const last = node.type === "link" ? node.children.at(-1)?.position : undefined;
+      const kept =
+        node.type === "image"
+          ? (node.alt ?? "")
+          : first?.start.offset !== undefined && last?.end.offset !== undefined
+            ? source.slice(first.start.offset, last.end.offset)
+            : "";
+      cuts.push({ start: at.start.offset, end: at.end.offset, kept });
+      return;
+    }
+    if ("children" in node) for (const child of node.children as Nodes[]) walk(child);
+  };
+  walk(tree);
+  let shown = source;
+  for (const cut of cuts.reverse())
+    shown = shown.slice(0, cut.start) + cut.kept + shown.slice(cut.end);
+  return shown;
+}

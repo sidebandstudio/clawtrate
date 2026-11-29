@@ -77,8 +77,8 @@ export type AttachedView = {
 
 /**
  * The chosen files against the gateway's current limits (Clawtrate's own until it has said its
- * own), and the message they go in as core would send it: the words as typed, trimmed, and the
- * mode it goes in.
+ * own), and the message they go in as core would send it: the words as typed, trimmed, the mode
+ * it goes in, and the message it replies to.
  */
 export function attachedView(
   chips: ReadonlyArray<{
@@ -89,7 +89,7 @@ export function attachedView(
     uri: string;
     error: string | null;
   }>,
-  message: { taskKey: string; text: string; steer: boolean },
+  message: { taskKey: string; text: string; steer: boolean; replyToId?: string | null },
   given: SendLimits | null,
 ): AttachedView {
   const limits = given ?? DEFAULT_LIMITS;
@@ -116,6 +116,7 @@ export function attachedView(
             text: message.text.trim(),
             idempotencyKey: "x".repeat(36),
             queueMode: message.steer ? "steer" : "followup",
+            replyToId: message.replyToId ?? null,
             files: chips.map((chip) => ({
               fileName: chip.name,
               mimeType: chip.mimeType,

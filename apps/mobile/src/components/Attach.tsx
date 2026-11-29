@@ -40,7 +40,7 @@ const PREVIEW = 32;
 /** A draft's chosen files against the gateway's limits, and "+" for more. */
 export function useAttach(
   draft: string,
-  message: { taskKey: string | null; text: string; steer: boolean },
+  message: { taskKey: string | null; text: string; steer: boolean; replyToId: string | null },
   limits: SendLimits | null,
 ) {
   const { attached, pickers, redact } = useRuntime();

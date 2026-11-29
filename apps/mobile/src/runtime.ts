@@ -20,6 +20,7 @@ import { createAttached, type Attached } from "./attached.ts";
 import { historyStamps } from "./bot-files.ts";
 import { PHONE_CLIENT } from "./client-options.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
+import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
 import { createIosHost } from "./host/index.ts";
 import type { DevGatewayHint } from "./host/dev-gateway.ts";
 import type { Pickers } from "./host/pickers.ts";
@@ -47,6 +48,8 @@ export type Runtime = {
   pickers: Pickers;
   /** Files chosen for each draft and not sent yet, kept while the app runs (`attached.ts`). */
   attached: Attached;
+  /** Question cards' answers so far, kept while the app runs (`question-drafts.ts`). */
+  questions: QuestionDrafts;
 };
 
 let runtime: Runtime | null = null;
@@ -87,6 +90,7 @@ export function startRuntime(): Runtime {
     drafts: createDrafts(host.storage, client.store),
     pickers,
     attached: createAttached(attachments, pickers),
+    questions: createQuestionDrafts(client.store),
   };
   void client.start({ resume: installedBefore ? true : "disconnected" }).catch((error: unknown) => {
     console.error(
