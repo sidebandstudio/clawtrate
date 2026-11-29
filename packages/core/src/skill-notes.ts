@@ -33,9 +33,9 @@ const isSkillNoteAction = (value: unknown): value is SkillNoteAction =>
 /** The most skills one note is folded with; a longer note shows as the message it is. */
 export const MAX_SKILL_NOTE_SKILLS = 8;
 /**
- * The longest note text folded, in JSON characters: what the state keeps of a text block
- * (`MAX_BLOCK_CHARS`). A longer note would be cut there and its words hidden, so it shows as the
- * message it is, whose whole text can be read.
+ * The longest note text folded, in JSON characters: within what the state keeps of a text block
+ * (`MAX_TEXT_BLOCK_CHARS`), so a folded note's words are never cut and hidden. A longer note shows
+ * as the message it is.
  */
 export const MAX_SKILL_NOTE_CHARS = 2_048;
 /** A bot's id, as the mark may name one: what the gateway's undo takes. */

@@ -18,7 +18,7 @@ import {
 } from "../src/index.ts";
 import { jsonTextLength } from "../src/bounds.ts";
 import { MAX_SKILL_NOTE_CHARS } from "../src/skill-notes.ts";
-import { enforceState, MAX_BLOCK_CHARS } from "../src/state-bounds.ts";
+import { enforceState, MAX_TEXT_BLOCK_CHARS } from "../src/state-bounds.ts";
 
 const NOTE_KEY = "skill-workshop-notice:skill-workshop-review:0357efcc-6ce0-4f3f-9f39-c9cd6905189a";
 const NOTE_TEXT =
@@ -558,19 +558,21 @@ describe("F-560: a folded note's words are never cut", () => {
   };
 
   it("folds a note only as long as the state keeps a text block whole", () => {
-    expect(MAX_SKILL_NOTE_CHARS).toBe(MAX_BLOCK_CHARS);
-    const longest = sized(MAX_BLOCK_CHARS);
-    expect(jsonTextLength(longest)).toBe(MAX_BLOCK_CHARS);
+    expect(MAX_SKILL_NOTE_CHARS).toBeLessThanOrEqual(MAX_TEXT_BLOCK_CHARS);
+    const longest = sized(MAX_SKILL_NOTE_CHARS);
+    expect(jsonTextLength(longest)).toBe(MAX_SKILL_NOTE_CHARS);
     const { item, kept: inState } = kept(longest);
     expect(item.skillNote).toBeDefined();
     expect(inState.cut).toBeUndefined();
     expect(inState.blocks[0]).toMatchObject({ kind: "text", text: longest });
   });
 
-  it("a note one character longer, which the state would cut, is the message it is", () => {
-    const { item, kept: inState } = kept(sized(MAX_BLOCK_CHARS + 1));
+  it("a note one character longer is the message it is, kept whole", () => {
+    const longer = sized(MAX_SKILL_NOTE_CHARS + 1);
+    const { item, kept: inState } = kept(longer);
     expect(item.skillNote).toBeUndefined();
-    expect(inState.cut).toBeDefined();
+    expect(inState.cut).toBeUndefined();
+    expect(inState.blocks[0]).toMatchObject({ kind: "text", text: longer });
   });
 });
 
