@@ -15,12 +15,7 @@ import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 
 /** Put text on the clipboard, and say whether it went there, as the desktop's copy does. */
 export async function copyAndSay(text: string): Promise<void> {
-  let copied = false;
-  try {
-    copied = await Clipboard.setStringAsync(text);
-  } catch {
-    copied = false;
-  }
+  const copied = await Clipboard.setStringAsync(text).catch(() => false);
   AccessibilityInfo.announceForAccessibilityWithOptions(copied ? W.copied : W.notCopied, {
     queue: true,
   });
