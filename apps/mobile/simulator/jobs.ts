@@ -38,6 +38,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-063 F-065:", // 26 (17 to 42), waits ten minutes after its first message for a stamp
     "F-020 F-323:", // 16 (9 to 20)
     "F-002:", // new, not timed yet
+    "F-022 F-056 F-277 F-278:", // new, not timed yet
   ],
   [
     "on iPhone at the largest text size", // 12 (7 to 15), with the job's pairing
@@ -73,6 +74,7 @@ export const OWN_START: readonly string[] = [
   "F-115:", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own
   "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
+  "F-022 F-056 F-277 F-278:", // pairs with write at a protected address of its own
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */

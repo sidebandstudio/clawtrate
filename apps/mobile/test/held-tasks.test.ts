@@ -31,6 +31,7 @@ import { REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { DARK } from "../src/theme/tokens.ts";
 
 type Sheet = {
   options: {
@@ -47,12 +48,14 @@ type Asked = {
   title: string;
   message: string;
   buttons: Array<{ text: string; style?: string; onPress?: () => void }>;
-  options?: { userInterfaceStyle?: string };
+  options?: { userInterfaceStyle?: string } | undefined;
 };
 const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
   announced: [] as string[],
   sheets: [] as Sheet[],
+  /** Times the app put an open sheet away. */
+  dismissed: 0,
   alerts: [] as Asked[],
   reduceMotion: false,
 }));
@@ -72,6 +75,7 @@ vi.mock("react-native", async () => {
     ActionSheetIOS: {
       showActionSheetWithOptions: (options: Sheet["options"], choose: Sheet["choose"]) =>
         native.sheets.push({ options, choose }),
+      dismissActionSheet: () => void (native.dismissed += 1),
     },
     Alert: {
       alert: (
@@ -115,6 +119,7 @@ beforeEach(() => {
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
   native.announced = [];
   native.sheets = [];
+  native.dismissed = 0;
   native.alerts = [];
 });
 /** Screens drawn in a test, taken down after it so no read of theirs lands later. */
@@ -136,7 +141,7 @@ type Row = Record<string, unknown> & { key: string };
 function tasksGateway(initial: Row[], id = { value: "gateway-a" }) {
   const gateway = grantingGateway();
   gateway.handlers["gateway.identity.get"] = () => ({ deviceId: id.value });
-  const rows = new Map(initial.map((row) => [row.key, { agentId: "otto", ...row }]));
+  const rows = new Map<string, Row>(initial.map((row) => [row.key, { agentId: "otto", ...row }]));
   let at = 1_000;
   const listed = () => [...rows.values()].filter((row) => row.archived !== true);
   const changed = (row: Row) => gateway.emit("sessions.changed", { ...row, sessionKey: row.key });
@@ -431,7 +436,7 @@ describe("touching and holding a task on iPhone", () => {
 });
 
 describe("Rename (F-056)", () => {
-  it("opens a sheet with the title in the field, focused and selected; Save shows the new name at once and the gateway gets it", async () => {
+  it("F-056: opens a sheet with the title in the field, focused and selected; Save shows the new name at once and the gateway gets it", async () => {
     const { client, gateway } = await phone();
     const reply = deferred<unknown>();
     const patch = gateway.handlers["sessions.patch"]!;
@@ -464,7 +469,7 @@ describe("Rename (F-056)", () => {
     client.stop();
   });
 
-  it("refused, the old name comes back with the gateway's words, scrubbed of a credential", async () => {
+  it("F-056: refused, the old name comes back with the gateway's words, scrubbed of a credential", async () => {
     const { client } = await phone();
     const drawn = await draw(client);
     await choose((await hold(drawn, DISK))!, "Rename");
@@ -507,7 +512,7 @@ describe("Rename (F-056)", () => {
     client.stop();
   });
 
-  it("a rename made elsewhere shows live", async () => {
+  it("F-056: a rename made elsewhere shows live", async () => {
     const { client, gateway, rows } = await phone();
     const drawn = await draw(client);
     const renamed = { ...rows.get(DISK)!, label: "Renamed on the desktop", updatedAt: 30 };
@@ -519,7 +524,7 @@ describe("Rename (F-056)", () => {
 });
 
 describe("Mark as unread and as read (F-022)", () => {
-  it("marking the open chat's task unread from the list is not undone by the chat's own read", async () => {
+  it("F-022: marking the open chat's task unread from the list is not undone by the chat's own read", async () => {
     const { client, gateway } = await phone([{ ...DISK_ROW, unread: true, markedUnreadAt: null }]);
     const drawn = await draw(client, { openKey: DISK });
     // The chat beside the list read its task on opening.
@@ -548,7 +553,7 @@ describe("Mark as unread and as read (F-022)", () => {
 });
 
 describe("Archive and Restore (F-277)", () => {
-  it("archives an idle task at once into the bot's Archived group, which opens on the phone, and Restore brings it back", async () => {
+  it("F-277: archives an idle task at once into the bot's Archived group, which opens on the phone, and Restore brings it back", async () => {
     const { client, gateway } = await phone();
     const drawn = await draw(client);
     await choose((await hold(drawn, DISK))!, "Archive");
@@ -589,13 +594,16 @@ describe("Archive and Restore (F-277)", () => {
     client.stop();
   });
 
-  it("a task with a run going asks Stop and archive or Cancel in the desktop's words; Cancel sends nothing, Stop and archive stops it, then archives", async () => {
+  it("F-277: a task with a run going asks Stop and archive or Cancel in the desktop's words; Cancel sends nothing, Stop and archive stops it, then archives", async () => {
     const { client, gateway } = await phone([{ ...DISK_ROW, hasActiveRun: true }, BACKUPS_ROW]);
     const drawn = await draw(client);
     const sheet = (await hold(drawn, DISK))!;
     expect(sheet.options.options[2]).toBe("Stop and archive…");
     expect(sheet.options.message).toBeUndefined();
+    const read = gateway.calls("sessions.describe").length;
     await choose(sheet, "Stop and archive…");
+    // Asked at once, as the desktop asks, before anything is asked of the gateway.
+    expect(gateway.calls("sessions.describe")).toHaveLength(read);
     expect(native.alerts).toEqual([
       {
         title: "Stop and archive “Disk space”?",
@@ -638,7 +646,7 @@ describe("Archive and Restore (F-277)", () => {
 });
 
 describe("Delete (F-278)", () => {
-  it("asks first in the desktop's words; Cancel sends nothing; Delete archives, deletes, and takes the task's draft and held words with it", async () => {
+  it("F-278: asks first in the desktop's words; Cancel sends nothing; Delete archives, deletes, and takes the task's draft and held words with it", async () => {
     const { client, gateway } = await phone();
     const drawn = await draw(client);
     const disk = draftKey({ gatewayId: "gateway-a", target: client.state.connection.target }, DISK);
@@ -647,9 +655,11 @@ describe("Delete (F-278)", () => {
       BACKUPS,
     );
     await drawn.drafts.ready;
-    drawn.drafts.set(disk, "Unsent words about the disk");
+    // Words on their way to the gateway, then a new draft typed after them.
     drawn.drafts.hold(disk, "Words on their way");
+    drawn.drafts.set(disk, "Unsent words about the disk");
     drawn.drafts.set(backups, "A draft for the backups");
+    expect(drawn.drafts.get(disk)).toBe("Unsent words about the disk");
     await choose((await hold(drawn, DISK))!, "Delete…");
     expect(native.alerts).toEqual([
       {
@@ -665,6 +675,7 @@ describe("Delete (F-278)", () => {
     ]);
     await answer("Cancel");
     expect(writes(gateway)).toEqual([]);
+    expect(drawn.drafts.get(disk)).toBe("Unsent words about the disk");
     await choose((await hold(drawn, DISK))!, "Delete…");
     await answer("Delete");
     await settle(() => all(drawn, `task-${DISK}`).length === 0 && native.announced.length > 0);
@@ -689,7 +700,7 @@ describe("Delete (F-278)", () => {
     client.stop();
   });
 
-  it("a working task's question says its run is stopped first, and it is", async () => {
+  it("F-278: a working task's question says its run is stopped first, and it is", async () => {
     const { client, gateway } = await phone([{ ...DISK_ROW, hasActiveRun: true }, BACKUPS_ROW]);
     const drawn = await draw(client);
     await choose((await hold(drawn, DISK))!, "Delete…");
@@ -702,7 +713,7 @@ describe("Delete (F-278)", () => {
     client.stop();
   });
 
-  it("the open chat of a task deleted here goes back to the list, with a line saying so", async () => {
+  it("F-278: the open chat of a task deleted here goes back to the list, with a line saying so", async () => {
     const { client } = await phone();
     const drawn = await draw(client, { openKey: DISK });
     await choose((await hold(drawn, DISK))!, "Delete…");
@@ -742,25 +753,61 @@ describe("bound to the gateway and task it was opened for", () => {
     await settle(() => client.state.connection.gatewayId === "gateway-b");
   }
 
-  it("a sheet's choice made after another gateway answered sends that gateway nothing, and says so", async () => {
+  it("another gateway answering puts an open sheet away, and a choice made on it anyway sends that gateway nothing", async () => {
     const id = { value: "gateway-a" };
     const { client, gateway } = await phone(undefined, { id });
     const drawn = await draw(client);
     const sheet = (await hold(drawn, DISK))!;
+    expect(native.dismissed).toBe(0);
     await anotherAnswers(client, gateway, id);
+    expect(native.dismissed).toBe(1);
     const before = gateway.requests.length;
     await choose(sheet, "Archive");
     expect(writes(gateway)).toEqual([]);
     expect(gateway.requests.slice(before).map((each) => each.method)).not.toContain(
       "sessions.describe",
     );
-    expect(notice(drawn)).toBe(
-      "The connection changed since this screen was read, so nothing was sent. Look again, then try again.",
-    );
+    // The list stays the one opened on the first gateway: no hold offers anything there.
+    expect(await hold(drawn, DISK)).toBeUndefined();
+    expect(row(drawn, DISK).props.accessibilityActions).toBeUndefined();
     client.stop();
   });
 
-  it("a question answered after another gateway answered sends it nothing", async () => {
+  it("a choice made once the list has gone sends nothing, and leaving puts the sheet away", async () => {
+    const { client, gateway } = await phone();
+    const drawn = await draw(client);
+    const sheet = (await hold(drawn, DISK))!;
+    await act(async () => drawn.renderer.unmount());
+    expect(native.dismissed).toBe(1);
+    await choose(sheet, "Archive");
+    expect(writes(gateway)).toEqual([]);
+    client.stop();
+  });
+
+  it("a hold while the gateway is saying who it is again opens nothing until it has, on the same gateway", async () => {
+    const id = { value: "gateway-a" };
+    const { client, gateway } = await phone(undefined, { id });
+    const drawn = await draw(client);
+    const named = deferred<unknown>();
+    gateway.handlers["gateway.identity.get"] = () => named.promise;
+    gateway.dropAll();
+    await settle(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.gatewayId === null,
+    );
+    expect(await hold(drawn, DISK)).toBeUndefined();
+    named.resolve({ deviceId: "gateway-a" });
+    await settle(
+      () =>
+        client.state.discovery.tasksRead?.gatewayId === "gateway-a" &&
+        client.state.connection.gatewayId === "gateway-a",
+    );
+    expect((await hold(drawn, DISK))?.options.title).toBe("Disk space");
+    client.stop();
+  });
+
+  it("a question answered after another gateway answered sends it nothing, and says so", async () => {
     const id = { value: "gateway-a" };
     const { client, gateway } = await phone(undefined, { id });
     const drawn = await draw(client);
@@ -769,6 +816,40 @@ describe("bound to the gateway and task it was opened for", () => {
     await answer("Delete");
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(writes(gateway)).toEqual([]);
+    expect(notice(drawn)).toBe(
+      "The connection changed since this screen was read, so nothing was sent. Look again, then try again.",
+    );
+    client.stop();
+  });
+
+  it("Save in a rename sheet while the gateway is saying who it is again keeps the words, as Send does, and sends once it has", async () => {
+    const { client, gateway } = await phone();
+    const drawn = await draw(client);
+    await choose((await hold(drawn, DISK))!, "Rename");
+    await act(async () => one(drawn, "rename-field").props.onChangeText("Disk check"));
+    const named = deferred<unknown>();
+    gateway.handlers["gateway.identity.get"] = () => named.promise;
+    gateway.dropAll();
+    await settle(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.gatewayId === null,
+    );
+    await press(one(drawn, "rename-save"));
+    expect(textOf(one(drawn, "rename-error"))).toBe(
+      "Waiting for the gateway to say who it is. Your words stay here.",
+    );
+    expect(one(drawn, "rename-field").props.value).toBe("Disk check");
+    expect(writes(gateway)).toEqual([]);
+    named.resolve({ deviceId: "gateway-a" });
+    await settle(
+      () =>
+        client.state.discovery.tasksRead?.gatewayId === "gateway-a" &&
+        client.state.connection.gatewayId === "gateway-a",
+    );
+    await press(one(drawn, "rename-save"));
+    await settle(() => gateway.calls("sessions.patch").length === 1);
+    expect(gateway.calls("sessions.patch")).toEqual([{ key: DISK, label: "Disk check" }]);
     client.stop();
   });
 
@@ -798,6 +879,69 @@ describe("bound to the gateway and task it was opened for", () => {
     await anotherAnswers(client, gateway, id);
     await choose(sheet, "Restore");
     expect(writes(gateway)).toEqual([]);
+    client.stop();
+  });
+});
+
+describe("at the largest text size, in dark, and with Reduce Motion", () => {
+  it("rows keep their whole titles and their actions, the rename sheet's controls wrap and keep 44-point targets, and the archived rows wrap", async () => {
+    native.window = { width: 390, height: 844, fontScale: 3.12, scale: 3 };
+    const { client } = await phone([
+      { ...DISK_ROW, label: "A long title that takes more than one line at this size" },
+      { ...BACKUPS_ROW, archived: true, archivedAt: 5 },
+    ]);
+    const drawn = await draw(client);
+    expect(one(drawn, `task-title-${DISK}`).props.numberOfLines).toBeUndefined();
+    expect(row(drawn, DISK).props.accessibilityActions).toHaveLength(4);
+    await choose((await hold(drawn, DISK))!, "Rename");
+    expect(one(drawn, "rename-header").props.style).toMatchObject({
+      flexDirection: "row",
+      flexWrap: "wrap",
+    });
+    for (const id of ["rename-save", "rename-cancel"])
+      expect(Object.assign({}, ...one(drawn, id).props.style({ pressed: false })).minHeight).toBe(
+        44,
+      );
+    await press(one(drawn, "rename-cancel"));
+    await press(one(drawn, "archived-toggle"));
+    await settle(() => all(drawn, `archived-task-${BACKUPS}`).length === 1);
+    expect(one(drawn, `archived-task-${BACKUPS}`).props.style({ pressed: false })).toMatchObject({
+      minHeight: 44,
+      flexWrap: "wrap",
+    });
+    client.stop();
+  });
+
+  it("in dark, the rename sheet and the field take the dark palette and keyboard", async () => {
+    const { client } = await phone();
+    const drawn = await draw(client, { dark: true });
+    await choose((await hold(drawn, DISK))!, "Rename");
+    const field = one(drawn, "rename-field");
+    expect(field.props.keyboardAppearance).toBe("dark");
+    expect(field.props.style).toMatchObject({
+      backgroundColor: DARK["bg-raised"],
+      color: DARK.text,
+    });
+    expect(
+      drawn.renderer.root.findByType("Modal" as never).findByType("SafeAreaView" as never).props
+        .style,
+    ).toMatchObject({ backgroundColor: DARK.bg });
+    client.stop();
+  });
+
+  it("with Reduce Motion, the rename sheet appears without sliding; without it, it slides", async () => {
+    const { client } = await phone();
+    native.reduceMotion = true;
+    const still = await draw(client);
+    await choose((await hold(still, DISK))!, "Rename");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(still.renderer.root.findByType("Modal" as never).props.animationType).toBe("none");
+    native.reduceMotion = false;
+    const moving = await draw(client);
+    await choose((await hold(moving, DISK))!, "Rename");
+    await settle(
+      () => moving.renderer.root.findByType("Modal" as never).props.animationType === "slide",
+    );
     client.stop();
   });
 });

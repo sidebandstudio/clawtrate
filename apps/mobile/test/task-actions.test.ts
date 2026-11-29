@@ -209,12 +209,15 @@ describe("a deleted task's draft", () => {
     const storage = memoryStorage();
     const drafts = createDrafts(storage);
     await drafts.ready;
+    // Words handed to core and not yet taken by the gateway, then a draft typed after them.
+    drafts.hold("gateway-a|agent:otto:disk", "Sent before the delete");
     drafts.set("gateway-a|agent:otto:disk", "Check the disk");
     drafts.set("gateway-a|agent:otto:other", "Another draft");
     drafts.set("gateway-b|agent:otto:disk", "The same task on another gateway");
-    // Words handed to core and not yet taken by the gateway.
-    drafts.hold("gateway-a|agent:otto:disk", "Sent before the delete");
-    await Promise.resolve();
+    expect(drafts.get("gateway-a|agent:otto:disk")).toBe("Check the disk");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const before = JSON.parse(storage.data.get(DRAFTS_KEY)!) as { held: Array<[string, string]> };
+    expect(before.held).toEqual([["gateway-a|agent:otto:disk", "Sent before the delete"]]);
     drafts.drop("gateway-a|agent:otto:disk");
     expect(drafts.get("gateway-a|agent:otto:disk")).toBe("");
     expect(drafts.get("gateway-a|agent:otto:other")).toBe("Another draft");

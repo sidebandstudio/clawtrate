@@ -10,6 +10,7 @@
     "test/access.test.ts",
     "test/gateway-event.test.ts",
     "test/settings.test.ts",
-    "test/composer.test.ts"
+    "test/composer.test.ts",
+    "test/held-tasks.test.ts"
   ]
 }
