@@ -13,6 +13,7 @@ import {
   RawTable,
   registerRunAlias,
   runsFromHistory,
+  settingUpByRow,
   throughRunAliases,
   type Bot,
   type ClawtrateBridge,
@@ -847,5 +848,120 @@ describe("#686: a not-run line sits only under the message its run is known to h
       "Otto couldn't finish an earlier turn",
     );
     expect(failedTurnTitle("Otto", false)).toBe("Otto couldn't finish this turn");
+  });
+});
+
+describe("#1314: a task's first message the gateway failed while the task was still being set up", () => {
+  // OpenClaw 2026.11.11 and 2026.11.12, a task one bot started under another: the gateway's words,
+  // live and in the task's row, and what its history keeps of the brief's run.
+  const SAID =
+    "SessionMutationAuthorizationChangedError: session changed before sessions.create; retry the request";
+  const REASON =
+    "The gateway was still setting up this task, so this message didn't run. Try again.";
+  const T0 = 1_795_000_000_000;
+  const BRIEF = "Read over the Saturday route and say what you would change. Reply in plain text.";
+  const briefRow = (runId: string, seq: number) => ({
+    role: "user",
+    content: BRIEF,
+    timestamp: T0 + seq,
+    provenance: {
+      kind: "inter_session",
+      sourceSessionKey: "agent:pip:route",
+      sourceTool: "sessions_spawn",
+    },
+    __openclaw: { id: `u-${seq}`, seq, senderId: "agent:pip", idempotencyKey: `${runId}:user` },
+  });
+  const failedRow = (runId: string, seq: number, said?: string) => ({
+    role: "custom",
+    customType: "run-failed-before-reply",
+    display: true,
+    timestamp: T0 + seq,
+    content: said
+      ? `Your request couldn't be completed: ${said}`
+      : "Your request couldn't be completed.",
+    __openclaw: { id: `c-${seq}`, seq, runId },
+  });
+  function transcriptOf(rows: unknown[], row?: Record<string, unknown>): Transcript {
+    const ctx = { raw: new RawTable(), sessionKey: KEY, now: T0 + 10_000 };
+    const runs = runsFromHistory(rows, null, ctx);
+    return {
+      ...emptyActivity,
+      sessionKey: KEY,
+      status: "ready",
+      items: mapHistory(rows),
+      runs: row ? settingUpByRow(runs, row) : runs,
+      error: null,
+      hasMore: false,
+    } as Transcript;
+  }
+  const card = (transcript: Transcript, runId: string) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: {
+          getState: () => ({
+            ...initialState,
+            connection: { ...initialState.connection, status: "connected", gatewayId: "gw" },
+          }),
+        } as unknown as ClawtrateBridge,
+        children: createElement(RunEndingCard, {
+          run: transcript.runs.find((each) => each.id === runId)!,
+          bot: { id: "otto", name: "Otto" } as Bot,
+          transcript,
+          taskKey: KEY,
+        }),
+      }),
+    );
+
+  it("says the task was still being set up, with no way to change the model", () => {
+    expect(words(failed(SAID))).toBe(`The gateway couldn't run this message | ${REASON}`);
+    expect(words(failed("session changed before sessions.create; retry the request"))).toBe(
+      `The gateway couldn't run this message | ${REASON}`,
+    );
+    // Any other reason says what it says today.
+    expect(words(failed("model unavailable"))).toBe(
+      "The gateway couldn't run this message | Try again, or choose another model for this bot. | Change model",
+    );
+  });
+
+  it("after a reload, from the task's row: the reason and Try again, no Change model, none of the gateway's words", () => {
+    const transcript = transcriptOf([briefRow("run-a", 1), failedRow("run-a", 2)], {
+      lastRunId: "run-a",
+      lastRunError: SAID,
+      status: "failed",
+    });
+    const html = card(transcript, "run-a");
+    expect(html).toContain("The gateway couldn&#x27;t run this message");
+    expect(html).toContain(REASON.replace("didn't", "didn&#x27;t"));
+    expect(html).toContain(">Try again</button>");
+    expect(html).not.toContain("Change model");
+    expect(html).not.toContain("choose another model");
+    expect(html).not.toContain("SessionMutationAuthorizationChangedError");
+    expect(html).not.toContain("session changed before");
+  });
+
+  it("a second such failure says the same, and never that sending again is unlikely to help", () => {
+    const rows = (said: string) => [
+      briefRow("run-a", 1),
+      failedRow("run-a", 2, said),
+      {
+        ...briefRow("run-b", 3),
+        provenance: undefined,
+        __openclaw: { id: "u-3", seq: 3, idempotencyKey: "run-b:user" },
+      },
+      failedRow("run-b", 4, said),
+    ];
+    const twice = card(transcriptOf(rows(SAID)), "run-b");
+    expect(twice).toContain(REASON.replace("didn't", "didn&#x27;t"));
+    expect(twice).toContain(">Try again</button>");
+    expect(twice).not.toContain("previous attempt");
+    expect(twice).not.toContain("Change model");
+    expect(twice).not.toContain("hoose another model");
+    // Another reason, twice, says what it says today.
+    const other = card(transcriptOf(rows("Error: model unavailable")), "run-b");
+    expect(other).toContain(
+      "This happened on the previous attempt too. Sending again is unlikely to help.",
+    );
+    expect(other).toContain("Choose another model for this bot.");
+    expect(other).toContain("Change model");
   });
 });

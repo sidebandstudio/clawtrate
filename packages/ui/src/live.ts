@@ -489,7 +489,8 @@ export function notRunWords(
     case "still-setting-up":
       return {
         title,
-        reason: "The gateway was still setting up this task, so this message didn't run. Try again.",
+        reason:
+          "The gateway was still setting up this task, so this message didn't run. Try again.",
         ways: [],
       };
     case "other":

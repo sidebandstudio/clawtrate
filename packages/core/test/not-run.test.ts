@@ -3192,3 +3192,135 @@ describe("#1175: a new attempt goes only to the gateway its message was written 
     }
   });
 });
+
+describe("#1314: a task's first message the gateway failed while the task was still being set up", () => {
+  // OpenClaw 2026.11.11 and 2026.11.12, a task one bot started under another: the gateway fails the
+  // task's first message (the asking bot's brief) when one of its own writes to the new task lands
+  // while that message is dispatched. Live, one `chat` error with its words; history keeps only
+  // "Your request couldn't be completed."; the task's row and `chat.history`'s `sessionInfo` keep
+  // `status: "failed"`, `lastRunId` and `lastRunError`. Frames as a development gateway sent them.
+  const SAID =
+    "SessionMutationAuthorizationChangedError: session changed before sessions.create; retry the request";
+  const RUN_1 = "173d7f1a-5863-48e8-8816-96d6d02166a0";
+  const BRIEF = "Read over the Saturday route and say what you would change. Reply in plain text.";
+  const briefRow = {
+    role: "user",
+    content: BRIEF,
+    timestamp: T0,
+    idempotencyKey: `${RUN_1}:user`,
+    provenance: {
+      kind: "inter_session",
+      sourceSessionKey: "agent:pip:route",
+      sourceTool: "sessions_spawn",
+    },
+    __openclaw: { id: "u-brief", seq: 1, senderId: "agent:pip", idempotencyKey: `${RUN_1}:user` },
+  };
+  const storedRow = {
+    role: "custom",
+    customType: "run-failed-before-reply",
+    content: "Your request couldn't be completed.",
+    display: true,
+    timestamp: T0 + 300,
+    openclawRunError: { runId: RUN_1, summary: "Your request couldn't be completed." },
+    __openclaw: { id: "c-1", seq: 2, runId: RUN_1 },
+  };
+  const failedRow = (lastRunError: string, lastRunId = RUN_1) => ({
+    status: "failed",
+    hasActiveRun: false,
+    lastRunId,
+    lastRunError,
+  });
+
+  it("is known by the error's class or its phrase, and its words are not shown", () => {
+    expect(notRunCause(SAID)).toEqual({ kind: "still-setting-up", words: null });
+    expect(notRunCause("session changed before sessions.create; retry the request")).toEqual({
+      kind: "still-setting-up",
+      words: null,
+    });
+    expect(notRunCause("SessionMutationAuthorizationChangedError: anything")?.kind).toBe(
+      "still-setting-up",
+    );
+    // Any other reason is what it was.
+    expect(notRunCause("model unavailable")).toEqual({ kind: "other", words: "model unavailable" });
+    expect(notRunCause("session changed before deletion")?.kind).toBe("other");
+  });
+
+  it("live: the brief's run fails as one that never ran, of that kind, and Try again sends the brief", async () => {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 - 60_000 }]);
+    let failed = false;
+    gateway.handlers["chat.history"] = () => ({
+      messages: failed ? [briefRow, storedRow] : [briefRow],
+      hasMore: false,
+    });
+    const { client, transcript } = await openTask({ gateway });
+    await until(() => transcript().items.length === 1);
+    failed = true;
+    gateway.emit("chat", {
+      runId: RUN_1,
+      sessionKey: KEY,
+      seq: 1,
+      state: "error",
+      errorMessage: SAID,
+    });
+    changed(gateway, "chat.dispatch-error", { ...failedRow(SAID), updatedAt: T0 });
+    await until(() => transcript().runs.find((run) => run.id === RUN_1)?.state === "failed");
+    const run = transcript().runs.find((each) => each.id === RUN_1)!;
+    expect(neverRan(run)).toBe(true);
+    expect(notRunCause(run.error?.message)).toEqual({ kind: "still-setting-up", words: null });
+    // The read the client makes after the failure finds the gateway's row for it: the brief is
+    // then known as the message that run was for, and Try again sends its words.
+    await until(() => {
+      const now = transcript().runs.find((each) => each.id === RUN_1);
+      return now !== undefined && retryPlan(now, transcript()) !== null;
+    });
+    const anchored = transcript().runs.find((each) => each.id === RUN_1)!;
+    expect(notRunCause(anchored.error?.message)).toEqual({ kind: "still-setting-up", words: null });
+    expect(retryPlan(anchored, transcript())).toEqual({
+      kind: "text",
+      text: BRIEF,
+      replyToId: null,
+    });
+    await until(() => task(client)?.status === "failed");
+    client.stop();
+  });
+
+  for (const where of ["sessionInfo", "row"] as const) {
+    it(`after a reload, from the ${where === "row" ? "task's row" : "history's sessionInfo"}`, async () => {
+      const row = { key: KEY, agentId: "otto", updatedAt: T0, ...failedRow(SAID) };
+      const gateway = gatewayWith([row]);
+      gateway.handlers["chat.history"] = () => ({
+        messages: [briefRow, storedRow],
+        hasMore: false,
+        ...(where === "sessionInfo" ? { sessionInfo: { key: KEY, ...failedRow(SAID) } } : {}),
+      });
+      const { client, transcript } = await openTask({ gateway });
+      await until(() => transcript().runs.length === 1);
+      const rebuilt = transcript().runs[0]!;
+      expect(rebuilt).toMatchObject({ id: RUN_1, state: "failed", origin: "history" });
+      expect(neverRan(rebuilt)).toBe(true);
+      expect(notRunCause(rebuilt.error?.message)).toEqual({
+        kind: "still-setting-up",
+        words: null,
+      });
+      client.stop();
+    });
+  }
+
+  it("after a reload, another reason in the row, or a row naming another run, changes nothing", async () => {
+    for (const row of [failedRow("model unavailable"), failedRow(SAID, "a-later-run")]) {
+      const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0, ...row }]);
+      gateway.handlers["chat.history"] = () => ({
+        messages: [briefRow, storedRow],
+        hasMore: false,
+        sessionInfo: { key: KEY, ...row },
+      });
+      const { client, transcript } = await openTask({ gateway });
+      await until(() => transcript().runs.length === 1);
+      expect(notRunCause(transcript().runs[0]!.error?.message)).toEqual({
+        kind: "unsaid",
+        words: null,
+      });
+      client.stop();
+    }
+  });
+});

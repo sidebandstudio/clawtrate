@@ -130,7 +130,10 @@ function kindOf(text: string): NotRunKind {
  * own words. The run takes the row's words, so it is said as that kind after a reload too. Only the
  * run the row names, and only while nothing says it started.
  */
-export function settingUpByRow(runs: Run[], row: Record<string, unknown> | null | undefined): Run[] {
+export function settingUpByRow(
+  runs: Run[],
+  row: Record<string, unknown> | null | undefined,
+): Run[] {
   const runId = typeof row?.lastRunId === "string" ? row.lastRunId : null;
   const error = typeof row?.lastRunError === "string" ? row.lastRunError.trim() : "";
   if (!runId || !stillSettingUp(error)) return runs;
