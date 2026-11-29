@@ -285,6 +285,7 @@ const stateParts: Row[] = [
     [max(DEVICE_REQUESTS, "requests"), max(DEVICE_REQUESTS, "requests.item.choices")],
     size(S, "deviceRequests"),
   ],
+  ["Reads of tasks' last rows", [max(S, "quietTails")], size(S, "quietTails")],
 ];
 const state: Row[] = [
   ...stateParts,

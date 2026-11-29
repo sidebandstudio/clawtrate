@@ -20,6 +20,8 @@ import {
   pictureWithChoice,
   plainPreview,
   READ_AGAIN_TRIES,
+  DISCOVERY_NOT_READY,
+  LIVE_UPDATES_NOT_STARTED,
   type AvatarChoice,
 } from "@clawtrate/core";
 import {
@@ -42,10 +44,12 @@ import {
 import { ENSEMBLE } from "../src/presentation/ensemble.ts";
 import { noTasksBody, TASK_WORDS } from "../src/presentation/summary.ts";
 import { CONVERSATION_WORDS } from "../src/presentation/conversation-words.ts";
+import { DETAIL_TOGGLE_SLOP, STRIP_HEIGHT } from "../src/presentation/strip.ts";
 import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-files.ts";
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
+import { DETAIL_SHOWN_CHARS, detailText } from "../../../packages/ui/src/strip-detail.ts";
 import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
 import { WebSocket, WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
@@ -59,13 +63,13 @@ import {
   APP_LOG_TOTAL_MS,
   attemptsNotice,
   appLog,
+  appLogRecords,
   backInFront,
   backWhereItWas,
   closeWithin,
   containerHits,
   countAttempts,
   deadPort,
-  describeConnections,
   devGateway,
   devices,
   displays,
@@ -81,6 +85,7 @@ import {
   lit,
   measuredWindows,
   moves,
+  nameAndTime,
   near,
   notSee,
   openSystemSettings,
@@ -94,7 +99,7 @@ import {
   protocolFiveGateway,
   Proxy,
   quit,
-  reconnectedOnce,
+  reconnecting,
   reduceMotion,
   reinstall,
   retriedAtOnce,
@@ -124,6 +129,7 @@ import {
   waitGone,
   workspaceFor,
   type FrontRequest,
+  type RelayFrame,
   type ReportLine,
   type Step,
 } from "./harness.ts";
@@ -1268,7 +1274,8 @@ describe("the iOS app", () => {
     await proxy.cut();
     await steps("dropped", [
       waitFor(
-        { id: "status-strip-text", text: "(Reconnecting.*|Can't reach the gateway.*)" },
+        // VoiceOver hears the whole state: "Can't reach" names the gateway.
+        { id: "status-strip-text", text: "(Reconnecting.*|Can't reach .*)" },
         60_000,
       ),
       see({ id: "status-strip-action", text: "Retry now" }),
@@ -1317,12 +1324,18 @@ describe("the iOS app", () => {
     try {
       await steps("largest-home", [
         waitFor({ id: "home" }),
-        // At this size Otto's row may be below the fold.
-        scrollTo({ id: "bot-name-otto" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        // At this size Otto's row may be below the fold, and its time, the row's last line, under
+        // the preview's two: the name alone in view can leave it there (#1218).
+        scrollTo({ id: "bot-time-otto" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
       ]);
       // Wait for the rows to take the new size: Otto's time under its name.
-      await until("the rows at the largest size", async () => {
+      let reads = 0;
+      let seen = "";
+      const what = () => `the rows at the largest size: read ${reads} times, last ${seen}`;
+      await until(what, async () => {
         const at = await layout();
+        reads += 1;
+        seen = nameAndTime(at, "otto");
         const name = at.get("bot-name-otto")?.[0];
         const time = at.get("bot-time-otto")?.[0];
         return name && time && time.y1 >= name.y2 - 1 ? true : null;
@@ -1552,7 +1565,9 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("on iPhone, Settings shows the gateway, this device and the read scope it holds, and the fonts' licenses; a reinstall offers the old gateway as a choice; Disconnect keeps the pairing until Reconnect, and Use another gateway forgets the gateway but keeps the device", async () => {
+  it("on iPhone, Settings shows the gateway, this device and the read scope it holds, and the fonts' licenses; a reinstall offers the old gateway as a choice; Disconnect keeps the pairing until Reconnect, and Use another gateway forgets the gateway but keeps the device", async ({
+    annotate,
+  }) => {
     await steps("settings", [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }, 20_000),
@@ -1616,10 +1631,7 @@ describe("the iOS app", () => {
     const upgrades = () => proxy.requests.filter((request) => request.upgrade);
     const sockets = upgrades().length;
     const tapped = Date.now();
-    await steps("reconnect", [
-      tap({ id: "status-strip-action", text: "Reconnect" }),
-      waitFor({ id: "connection-dot-connected" }, 180_000),
-    ]);
+    const bound = 60_000;
     // Then it settles: the strip goes and the dot stays connected. The strip goes only once the
     // app has caught up and shown Synced for four seconds without a drop, but those states can
     // pass between two of Maestro's looks, so they aren't asserted on their own. Reconnect opened
@@ -1627,20 +1639,31 @@ describe("the iOS app", () => {
     // reconnected. On a slow hosted runner the app can give up on several connects the gateway
     // hasn't answered and open another each time (#611, #1032), so up to three such abandoned
     // connects before it are allowed: none of them dropped. #678's run had two. The 180 s wait
-    // above is Maestro's wait for the connected dot and only limits how long they can go on; the
-    // list is read after the wait of up to 120 s below for the strip to go. Neither bounds how many,
-    // so the rule caps them, and a fourth fails as a retry storm. Two that each got hello are a
-    // drop and a reconnect, and fail. The list is logged either way.
-    await steps("reconnect-settles", [
-      waitGone({ id: "status-strip" }, 120_000),
-      see({ id: "connection-dot-connected" }),
-    ]);
-    const since = upgrades().slice(sockets);
-    const opened = describeConnections(since, tapped);
-    console.log(`WebSockets since Reconnect was tapped:\n${opened}`);
-    expect(reconnectedOnce(since), `Reconnect did not settle on one connection:\n${opened}`).toBe(
-      true,
+    // is Maestro's wait for the connected dot and only limits how long they can go on; the list is
+    // read after the wait of up to 120 s for the strip to go. Neither bounds how many, so the rule
+    // caps them, and a fourth fails as a retry storm. Two that each got hello are a drop and a
+    // reconnect, and fail. The list is logged either way, and the run's report (a notice in the
+    // job's log) says how many there were and how many with hello closed, so a rising rate shows.
+    // A failure, of the steps too, says which side closed each one, as the proxy saw it, and adds
+    // the app's own lines about its connection since the tap, read in a minute at most (#1145).
+    const opened = await reconnecting(
+      async () => {
+        await steps("reconnect", [
+          tap({ id: "status-strip-action", text: "Reconnect" }),
+          waitFor({ id: "connection-dot-connected" }, 180_000),
+        ]);
+        await steps("reconnect-settles", [
+          waitGone({ id: "status-strip" }, 120_000),
+          see({ id: "connection-dot-connected" }),
+        ]);
+      },
+      () => upgrades().slice(sockets),
+      tapped,
+      () => appLogRecords(Math.ceil((Date.now() - tapped) / 1000), bound),
+      annotate,
+      bound,
     );
+    console.log(`WebSockets since Reconnect was tapped:\n${opened}`);
 
     // Deleted and installed again, the app does not walk back into the gateway:
     // it offers it, and the same device reconnects when asked.
@@ -1802,34 +1825,67 @@ describe("the iOS app", () => {
       await closeWithin(new Promise<void>((resolve) => server.close(() => resolve())));
     }
   });
-  it("on iPhone, a bot whose tasks the gateway failed to send claims no count on Home and says so in its list; sent an empty list, the list says it has none", async () => {
-    let mode: "fail" | "empty" = "fail";
+  it("on iPhone, a bot whose tasks the gateway failed to send claims no count on Home and says so in its list, the strip opens the gateway's message whole on screen at the largest text size, and nothing says offline; sent an empty list, the list says it has none; a task whose live updates couldn't start says so with Try again in its chat and after a drop in the strip, until a retry works", async () => {
+    let mode: "fail" | "empty" | "live" | "pass" = "fail";
     let failed = 0;
+    let notLive = 0;
     // The app reads a task list the gateway may answer if asked again (an `UNAVAILABLE` with no
     // reason) READ_AGAIN_TRIES more times, then once more on the gateway's next event, which
     // arms no other read: with every task list failing, the count ends there.
     const FAILED_READS = 1 + READ_AGAIN_TRIES + 1;
+    // A task's live subscription, refused the same way, is asked as many more times.
+    const SUBSCRIBES = 1 + READ_AGAIN_TRIES;
+    // The gateway's own words, with a control character in them and longer than the strip shows.
+    const GATEWAY_WORDS = `The task list is not available\u0007 right now. ${"The gateway is still starting its agent databases. ".repeat(14)}`;
+    const SHOWN = detailText(`Could not load tasks: ${GATEWAY_WORDS}`);
+    const refused = (id: string, message: string): RelayFrame => ({
+      type: "res",
+      id,
+      ok: false,
+      error: { code: "UNAVAILABLE", message },
+    });
+    // Two tasks of the check's own: one with nothing in it, which the relay keeps empty, and one
+    // with a message the gateway added.
+    const empty = await gatewayTask("otto", "Live updates empty");
+    const noted = await gatewayTask("otto", "Live updates noted");
+    const NOTE = "The backup drive is at 80 percent.";
+    const LATER = "The backup finished.";
+    await inject(noted.key, NOTE);
+    const emptyReads = new Set<string>();
     const proxy = await relay(env.gateway, {
-      // Every task list fails until the switch below, as a gateway that stays unavailable would.
       fromPhone: (frame) => {
-        if (mode !== "fail" || frame.method !== "sessions.subscribe" || !frame.id) return null;
-        failed += 1;
-        return {
-          type: "res",
-          id: frame.id,
-          ok: false,
-          error: { code: "UNAVAILABLE", message: "The task list is not available" },
-        };
+        if (!frame.id) return null;
+        // Every task list fails until the switch below, as a gateway that stays unavailable would.
+        if (mode === "fail" && frame.method === "sessions.subscribe") {
+          failed += 1;
+          return refused(frame.id, GATEWAY_WORDS);
+        }
+        // Later, every task's live updates fail to start, until the last switch.
+        if (mode === "live" && frame.method === "sessions.messages.subscribe") {
+          notLive += 1;
+          return refused(frame.id, "Live updates are not available");
+        }
+        const params = (frame as { params?: { sessionKey?: string } }).params;
+        if (frame.method === "chat.history" && params?.sessionKey === empty.key)
+          emptyReads.add(frame.id);
+        return null;
       },
-      // Afterwards, every task list the gateway sends is empty.
       fromGateway: (frame, method) => {
-        if (mode !== "empty" || !frame.ok || !frame.payload) return;
+        if (!frame.ok || !frame.payload) return;
+        // The empty task's history is empty, whatever the gateway keeps for a new task. A request
+        // id names one request on one connection: the set is cleared at each drop.
+        if (frame.id !== undefined && emptyReads.delete(frame.id))
+          Object.assign(frame.payload, { messages: [], hasMore: false });
+        // After the first switch, every task list the gateway sends is empty.
+        if (mode !== "empty") return;
         if (method === "sessions.subscribe")
           frame.payload.list = { ...(frame.payload.list as object), sessions: [], hasMore: false };
         if (method === "sessions.list")
           Object.assign(frame.payload, { sessions: [], hasMore: false });
       },
     });
+    /** Only the connection says offline: on a live connection, nothing on screen does. */
+    const nothingOffline = [notSee(".*Offline.*"), notSee(".*Reconnecting.*")];
     try {
       launch({ fresh: true, devGateway: proxy.url });
       await steps("tasks-fail-connect", [
@@ -1853,15 +1909,94 @@ describe("the iOS app", () => {
         see({ id: "bot-preview-otto", text: lit(TASKS_FAILED) }),
         notSee(".*, 0 tasks.*"),
       ]);
+      // The strip says what failed, and not that the gateway wasn't ready: its answer gave no
+      // reason. The connection is up, and only it may say otherwise.
+      // VoiceOver reads the strip's whole state, the phone showing its shorter words.
+      await steps("tasks-failed-strip", [
+        see({ id: "status-strip-text", text: lit("Couldn't load bots and tasks") }),
+        notSee(`.*${lit(DISCOVERY_NOT_READY)}.*`),
+        see({ id: "status-strip-action", text: "Retry now" }),
+        see({ id: "settings-button", text: lit("Settings. Gateway connected.") }),
+        see({ id: "connection-dot-connected" }),
+        ...nothingOffline,
+        notSee({ id: "status-strip-detail" }),
+      ]);
+      // The chevron's touch reaches 44 points: a tap just inside its top edge, above the 34-point
+      // strip, opens the message, and one just inside its bottom edge, below it, closes it.
+      const closedAt = await layout();
+      const pill = closedAt.get("status-strip")![0]!;
+      const chevron = closedAt.get("status-strip-detail-toggle")![0]!;
+      const x = Math.round((chevron.x1 + chevron.x2) / 2);
+      const above = Math.floor(chevron.y1 - DETAIL_TOGGLE_SLOP.top + 2);
+      const below = Math.ceil(chevron.y2 + DETAIL_TOGGLE_SLOP.bottom - 2);
+      expect(pill.y2 - pill.y1).toBeLessThanOrEqual(STRIP_HEIGHT + 1);
+      expect(above).toBeLessThan(pill.y1);
+      expect(below).toBeGreaterThan(pill.y2);
+      await steps("tasks-failed-strip-open-at-edge", [
+        ...tapUntilShown(
+          { point: `${x},${above}` },
+          { id: "status-strip-detail-text" },
+          "open the gateway's message at its touch's top",
+        ),
+        // Cleaned and bounded: the control character gone, the end cut with an ellipsis.
+        waitFor({ id: "status-strip-detail-text", text: `${lit(SHOWN.slice(0, 80))}.*…` }, 20_000),
+        see({ id: "status-strip-detail-toggle" }),
+      ]);
+      const panelAt = (await layout()).get("status-strip-detail")![0]!;
+      expect(below).toBeLessThan(panelAt.y1);
+      await steps("tasks-failed-strip-close-at-edge", [
+        ...tapUntilGone(
+          { point: `${x},${below}` },
+          { id: "status-strip-detail" },
+          "close the gateway's message at its touch's bottom",
+        ),
+        ...tapUntilShown(
+          { id: "status-strip-detail-toggle" },
+          { id: "status-strip-detail-text" },
+          "open the gateway's message again",
+        ),
+      ]);
+      const opened = await layout();
+      expect(opened.get("status-strip-detail-text")![0]!.text.length).toBeLessThanOrEqual(
+        DETAIL_SHOWN_CHARS,
+      );
+      expect(opened.get("status-strip")![0]!.text).not.toContain("task list");
+      await shoot("tasks-failed-strip-message");
+      // At the largest text size the open message stays whole on screen, scrolling within.
+      textSize("accessibility-extra-extra-extra-large");
+      try {
+        await until(
+          "the strip at the largest size",
+          async () => {
+            const strip = (await layout()).get("status-strip")?.[0];
+            return strip && strip.y2 - strip.y1 > 44 ? true : null;
+          },
+          60_000,
+        );
+        const largest = await layout();
+        const panel = largest.get("status-strip-detail")![0]!;
+        const home = largest.get("home")![0]!;
+        expect(panel.x1).toBeGreaterThanOrEqual(0);
+        expect(panel.y1).toBeGreaterThanOrEqual(0);
+        expect(panel.x2).toBeLessThanOrEqual(home.x2 + 1);
+        expect(panel.y2).toBeLessThanOrEqual(home.y2);
+        // The message is longer than that, so it scrolls in a panel at most 40% of the screen.
+        expect(panel.y2 - panel.y1).toBeLessThanOrEqual(home.y2 * 0.4 + 1);
+        await shoot("tasks-failed-strip-message-largest");
+      } finally {
+        textSize("large");
+      }
       await steps("tasks-failed-list", [
         tap({ id: "bot-otto" }),
         waitFor({ id: "bot-tasks-otto" }),
         see(lit(TASKS_FAILED)),
         notSee(lit(TASK_WORDS.loading)),
         notSee(lit(TASK_WORDS.none)),
+        ...nothingOffline,
       ]);
       // Connected again, the gateway sends the list, and it is empty.
       mode = "empty";
+      emptyReads.clear();
       proxy.drop();
       await steps("tasks-empty-list", [
         waitFor({ id: "bot-tasks-otto" }),
@@ -1871,8 +2006,109 @@ describe("the iOS app", () => {
       ]);
       // Nothing failed after the switch.
       expect(failed).toBe(FAILED_READS);
+
+      // Connected again, the lists load, but no task's live updates start.
+      mode = "live";
+      emptyReads.clear();
+      proxy.drop();
+      await steps("live-updates-list", [
+        waitFor({ id: `task-${lit(noted.key)}` }, 120_000),
+        waitFor({ id: `task-${lit(empty.key)}` }, 20_000),
+      ]);
+      // A task with nothing in it says it as the desktop's empty state does, after core's tries.
+      let before = notLive;
+      await steps("live-updates-empty", [
+        tap({ id: `task-${lit(empty.key)}` }),
+        waitFor(lit(CONVERSATION_WORDS.liveNotStarted), 90_000),
+        see(lit(LIVE_UPDATES_NOT_STARTED)),
+        see({ id: "chat-try-again", text: lit(CONVERSATION_WORDS.tryAgain) }),
+        notSee({ id: "status-strip" }),
+        ...nothingOffline,
+      ]);
+      expect(notLive - before).toBeGreaterThanOrEqual(SUBSCRIBES);
+      await shoot("live-updates-empty");
+      // A task with a message shows it, with the words and Try again above it.
+      before = notLive;
+      await steps("live-updates-note", [
+        tap({ id: "back" }),
+        waitFor({ id: `task-${lit(noted.key)}` }, 20_000),
+        tap({ id: `task-${lit(noted.key)}` }),
+        waitFor({ id: "refresh-note" }, 90_000),
+        see(lit(LIVE_UPDATES_NOT_STARTED)),
+        see({ id: "refresh-try-again", text: lit(CONVERSATION_WORDS.tryAgain) }),
+        see(lit(NOTE)),
+        notSee({ id: "status-strip" }),
+        ...nothingOffline,
+      ]);
+      expect(notLive - before).toBeGreaterThanOrEqual(SUBSCRIBES);
+      await shoot("live-updates-note");
+      // Try again while the live updates still fail: the note keeps its words and says it is
+      // retrying until core's tries end, then offers Try again once more.
+      before = notLive;
+      await steps("live-updates-note-retry", [
+        tap({ id: "refresh-try-again", text: lit(CONVERSATION_WORDS.tryAgain) }),
+        waitFor({ id: "refresh-try-again", text: lit(CONVERSATION_WORDS.retrying) }, 10_000),
+        see(lit(LIVE_UPDATES_NOT_STARTED)),
+        see(lit(NOTE)),
+        waitFor({ id: "refresh-try-again", text: lit(CONVERSATION_WORDS.tryAgain) }, 90_000),
+      ]);
+      expect(notLive - before).toBe(SUBSCRIBES);
+      // After a drop the strip says it, and the note leaves it to the strip.
+      before = notLive;
+      emptyReads.clear();
+      proxy.drop();
+      await steps("live-updates-strip", [
+        waitFor(
+          {
+            id: "status-strip-text",
+            text: `Couldn't sync this task · ${lit(LIVE_UPDATES_NOT_STARTED)}`,
+          },
+          120_000,
+        ),
+        see({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.tryAgain) }),
+        notSee({ id: "refresh-note" }),
+        see(lit(NOTE)),
+      ]);
+      // The reconnect's own read of the task tried its live updates again, and they failed.
+      await until("the reconnect's tries", async () => notLive - before >= SUBSCRIBES, 60_000);
+      await steps("live-updates-strip-after", [
+        see({ id: "status-strip-text", text: `Couldn't sync this task.*` }),
+        notSee({ id: "refresh-note" }),
+        ...nothingOffline,
+      ]);
+      await shoot("live-updates-strip");
+      // The strip's Try again says it is retrying; pressed again meanwhile, it asks nothing more.
+      before = notLive;
+      await steps("live-updates-strip-retrying", [
+        tap({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.tryAgain) }),
+        waitFor({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.retrying) }, 10_000),
+        see({ id: "status-strip-text", text: `Couldn't sync this task.*` }),
+        tap({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.retrying) }),
+        waitFor({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.tryAgain) }, 90_000),
+      ]);
+      expect(notLive - before).toBe(SUBSCRIBES);
+      // The gateway takes the subscription now: Try again starts the live updates, the words go,
+      // and what the gateway adds shows in the chat.
+      mode = "pass";
+      await steps("live-updates-retry", [
+        tap({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.tryAgain) }),
+        waitGone({ id: "status-strip" }, 60_000),
+        notSee({ id: "refresh-note" }),
+        notSee(`.*${lit(LIVE_UPDATES_NOT_STARTED)}.*`),
+      ]);
+      await inject(noted.key, LATER);
+      await steps("live-updates-live", [
+        waitFor(lit(LATER), 60_000),
+        notSee({ id: "refresh-note" }),
+        notSee({ id: "status-strip" }),
+      ]);
+      await shoot("live-updates-live");
     } finally {
       await proxy.close();
+      for (const task of [empty, noted])
+        await gatewayCall("sessions.delete", { key: task.key, deleteTranscript: true }).catch(
+          () => {},
+        );
     }
   });
   it("on iPhone, a long bot name, a long pinned name and a long task title are whole in each row's and tile's accessible name, and at the largest text size each takes more than one line", async () => {

@@ -4,6 +4,7 @@
 // proven here, with stand-ins for Maestro's wait and for `xcrun simctl`, and crash reports
 // written to a folder of the test's own. So is what F-063 does when the app comes back from
 // Safari as a new process (#1109): on #1084 and #1096 it was on Home, not in the chat it left.
+// With no crash report, both say why the device's own log says the process ended (#1213).
 
 import {
   chmodSync,
@@ -187,9 +188,65 @@ const CRASHED = `it crashed since the check began: ${CRASH_WORDS}`;
 const SHOWED = `notice: Home showed after the app was launched once more, and ${NO_CRASH}.`;
 /** What a relaunch says of the app's process: PID 4242 when it left, PID 5151 once it is back. */
 const NEW_PID = "Its process was PID 4242 when it left and is PID 5151 now.";
-const FOR_MEMORY = "No crash report, so iOS most likely ended it for memory.";
 /** What `simctlRead` says of a process list whose one attempt spent its minute in all. */
 const UNREAD = `simctl spawn ${DEVICE} launchctl list: ran out of its 60000 ms`;
+
+/** The read of the device's log since the app left, for the exit of PID 4242. */
+const EXIT_LOG = (() => {
+  const from = new Date(SINCE).toISOString();
+  const predicate =
+    '(process == "runningboardd" OR process == "SpringBoard") AND eventMessage CONTAINS "4242"';
+  const start = `${from.slice(0, 10)} ${from.slice(11, 19)}+0000`;
+  return [
+    "spawn",
+    DEVICE,
+    "log",
+    "show",
+    "--start",
+    start,
+    "--style",
+    "ndjson",
+    "--predicate",
+    predicate,
+  ];
+})();
+
+/** A time as the device's log prints it: here at UTC-5, to the microsecond. */
+const stamp = (ms: number) =>
+  new Date(ms - 5 * 3_600_000).toISOString().replace("T", " ").replace("Z", "000-0500");
+
+/**
+ * The device's log as `log show --style ndjson` prints it: these records, each a second after the
+ * app left unless `at` says when (`null` for no time of its own), and the count it ends with.
+ */
+const deviceLog = (...records: Array<string | { message: string; at: number | null }>) =>
+  answer(
+    [
+      ...records.map((each) => {
+        const { message, at } = typeof each === "string" ? { message: each, at: 1_000 } : each;
+        const timestamp = at === null ? undefined : stamp(SINCE + at);
+        return JSON.stringify({ timestamp, eventMessage: message });
+      }),
+      JSON.stringify({ count: records.length, finished: 1 }),
+    ].join("\n") + "\n",
+  );
+
+// Each exit record as the iOS 27 Simulator's log holds it, for the app as PID `pid`.
+/** runningboardd's exit status from launchd: its domain, code and wait status. */
+const launchd = (pid: number, domain: number, code: number, status = 9) =>
+  `[app<${BUNDLE}((null))>:${pid}] termination reported by launchd (${domain}, ${code}, ${status})`;
+/** FrontBoard's record in SpringBoard of the exit context. */
+const exited = (pid: number, context: string) =>
+  `[app<${BUNDLE}>:${pid}] Process exited: ${context}.`;
+/** RunningBoard's record in SpringBoard of the exit context. */
+const handlers = (pid: number, context: string) =>
+  `Firing exit handlers for ${pid} with context ${context}`;
+/** An exit context with RunningBoard's status: a domain and a code as it names them. */
+const status = (domain: string, code: string, rest = "") =>
+  `<RBSProcessExitContext| specific, status:<RBSProcessExitStatus| domain:${domain} code:${code}>${rest}>`;
+/** What the check says after "No crash report." when the log holds a status. */
+const logSays = (words: string) => `The device's log says it ended with ${words}.`;
+const NO_RECORD = "The device's log holds no exit record for PID 4242 since it left.";
 
 /** How the check failed, or null when it passed. */
 const failure = (done: Promise<void>) =>
@@ -513,17 +570,24 @@ describe("backInFront", () => {
     ]);
   });
 
-  it("fails as a relaunch, most likely for memory, when Home shows after one more launch, the process is new and no crash report is found", async () => {
+  it("fails as a relaunch, with why the device's log says its old process ended, when Home shows after one more launch, the process is new and no crash report is found", async () => {
     const home = maestro(false, true);
-    const device = simctl(processes(4242), answer(`${BUNDLE}: 5151\n`), processes(5151));
+    const device = simctl(
+      processes(4242),
+      answer(`${BUNDLE}: 5151\n`),
+      processes(5151),
+      deviceLog(launchd(4242, 20, 1001)),
+    );
     const { done, notices } = check(home, device, reports());
     expect(await failure(done)).toBe(
       [
         MISSED,
         `When Home didn't show, ${RUNNING}, and ${NO_CRASH}.`,
-        `After one more launch Home showed, but iOS had ended the app while it was away. ${NEW_PID} ${FOR_MEMORY}`,
+        `After one more launch Home showed, but iOS had ended the app while it was away. ${NEW_PID} No crash report. ${logSays("domain watchdog (20), code 1001")}`,
       ].join("\n"),
     );
+    expect(device.runs.at(-1)).toEqual(EXIT_LOG);
+    expect(device.limits.at(-1)).toBe(2 * 60_000);
     expect(notices.at(-1)).toBe(SHOWED);
   });
 
@@ -605,38 +669,176 @@ describe("backWhereItWas", () => {
     expect(device.runs).toEqual([["spawn", DEVICE, "launchctl", "list"]]);
   });
 
-  it("fails at once when the app is a new process with no crash report since it left, saying iOS most likely ended it for memory", async () => {
+  it("fails at once when the app is a new process with no crash report since it left, with why the device's log since then says its process ended", async () => {
     const home = maestro(true);
     const dir = reports(
       { name: "Clawtrate-before.ips", text: report(), at: SINCE - 60_000 },
       { name: "Preferences.ips", text: report({ bundle: "com.apple.Preferences" }) },
       { name: "Clawtrate-c.ips", text: "not a report\nnor this\n" },
     );
-    expect(await failure(back(LEFT_AS, home, simctl(processes(5151)), dir))).toBe(
-      `${ENDED} ${NEW_PID} No crash report (1 unreadable report), so iOS most likely ended it for memory.`,
+    const device = simctl(processes(5151), deviceLog(launchd(4242, 2, 9)));
+    expect(await failure(back(LEFT_AS, home, device, dir))).toBe(
+      `${ENDED} ${NEW_PID} No crash report (1 unreadable report). ${logSays("domain signal (2), code 9")}`,
+    );
+    expect(device.runs).toEqual([["spawn", DEVICE, "launchctl", "list"], EXIT_LOG]);
+    expect(home.names).toEqual([]);
+  });
+
+  it("fails at once as a relaunch when the app had no process when it left, and searches no log for an exit", async () => {
+    const home = maestro(true);
+    const device = simctl(processes(5151));
+    expect(await failure(back({ pid: null }, home, device, reports()))).toBe(
+      `${ENDED} Its process wasn't running when it left and is PID 5151 now. No crash report.`,
+    );
+    expect(device.runs).toHaveLength(1);
+    expect(home.names).toEqual([]);
+  });
+
+  it("fails at once as a relaunch when the app has no process once it is back, with why its process ended", async () => {
+    const home = maestro(true);
+    const device = simctl(processes(), deviceLog(launchd(4242, 2, 9)));
+    expect(await failure(back(LEFT_AS, home, device, reports()))).toBe(
+      `${ENDED} Its process was PID 4242 when it left and isn't running now. No crash report. ${logSays("domain signal (2), code 9")}`,
     );
     expect(home.names).toEqual([]);
   });
 
+  /** F-063's first return after iOS ended the app with no crash report, with this device log. */
+  const endedWith = (log: SimctlResult) =>
+    failure(back(LEFT_AS, maestro(true), simctl(processes(5151), log), reports()));
+  const NO_REPORT = `${ENDED} ${NEW_PID} No crash report.`;
+
   it.each([
     [
-      "had no process when it left",
-      { pid: null },
-      5151,
-      "wasn't running when it left and is PID 5151",
+      "runningboardd's exit status from launchd",
+      launchd(4242, 20, 1001),
+      "domain watchdog (20), code 1001",
     ],
     [
-      "has no process once it is back",
-      LEFT_AS,
-      undefined,
-      "was PID 4242 when it left and isn't running",
+      "a jetsam code from launchd",
+      launchd(4242, 1, 7),
+      "domain jetsam (1), code per-process-limit (7)",
     ],
-  ])("fails at once as a relaunch when the app %s", async (_, before, pid, said) => {
-    const home = maestro(true);
-    expect(await failure(back(before, home, simctl(processes(pid)), reports()))).toBe(
-      `${ENDED} Its process ${said} now. ${FOR_MEMORY}`,
+    [
+      "FrontBoard's exit context in SpringBoard",
+      exited(4242, status("jetsam(1)", "per-process-limit(7)")),
+      "domain jetsam (1), code per-process-limit (7)",
+    ],
+    [
+      "RunningBoard's exit context in SpringBoard",
+      handlers(4242, status("signal(2)", "SIGKILL(9)")),
+      "domain signal (2), code 9",
+    ],
+    [
+      "a code in hex",
+      exited(4242, status("runningboard(15)", "0xdead10cc")),
+      "domain runningboard (15), code 0xdead10cc",
+    ],
+    [
+      "a named code in hex",
+      handlers(4242, status("frontboard(10)", "force-quit(0xfbfbfbfb)")),
+      "domain frontboard (10), code 0xfbfbfbfb",
+    ],
+    ["a domain past RunningBoard's table", launchd(4242, 41, 3), "domain 41, code 3"],
+  ])("says the domain and code of %s", async (_, record, words) => {
+    expect(await endedWith(deviceLog(record))).toBe(`${NO_REPORT} ${logSays(words)}`);
+  });
+
+  it.each([
+    ["launchd's domain 0", launchd(4242, 0, 0, 0)],
+    ["a voluntary exit context", exited(4242, "<RBSProcessExitContext| voluntary>")],
+  ])("says the process exited by itself for %s", async (_, record) => {
+    expect(await endedWith(deviceLog(record))).toBe(
+      `${NO_REPORT} The device's log says it exited by itself.`,
     );
-    expect(home.names).toEqual([]);
+  });
+
+  it("says the reason is unknown when its exit record's status has another shape, and takes a later record of it that says more", async () => {
+    const odd = [
+      exited(4242, "<RBSProcessExitContext| unknown>"),
+      handlers(4242, status("(unknown(99))", "7")),
+      handlers(4242, status("jetsam(1)", "per process limit")),
+    ];
+    expect(await endedWith(deviceLog(...odd))).toBe(
+      `${NO_REPORT} The device's log has its exit record, but the reason in it is unknown.`,
+    );
+    expect(await endedWith(deviceLog(...odd, launchd(4242, 1, 7)))).toBe(
+      `${NO_REPORT} ${logSays("domain jetsam (1), code per-process-limit (7)")}`,
+    );
+  });
+
+  it("takes no exit record of another PID, though its PID holds the one that left", async () => {
+    const log = deviceLog(
+      launchd(42420, 1, 7),
+      exited(14242, status("jetsam(1)", "per-process-limit(7)")),
+      handlers(42421, status("watchdog(20)", "1001")),
+      // runningboardd's record of the app's process, not of its exit.
+      `[app<${BUNDLE}((null))>:4242] Memory Limits: active 0 inactive 0`,
+    );
+    expect(await endedWith(log)).toBe(`${NO_REPORT} ${NO_RECORD}`);
+  });
+
+  it("takes no exit record without a time, and takes one at the moment the app left", async () => {
+    const untimed = { message: launchd(4242, 20, 1001), at: null };
+    expect(await endedWith(deviceLog(untimed))).toBe(`${NO_REPORT} ${NO_RECORD}`);
+    const then = { message: launchd(4242, 2, 9), at: 0 };
+    expect(await endedWith(deviceLog(untimed, then))).toBe(
+      `${NO_REPORT} ${logSays("domain signal (2), code 9")}`,
+    );
+  });
+
+  it("takes no exit record from before the app left, though `--start` is to the whole second", async () => {
+    const before = { message: launchd(4242, 1, 7), at: -1 };
+    expect(await endedWith(deviceLog(before))).toBe(`${NO_REPORT} ${NO_RECORD}`);
+    expect(await endedWith(deviceLog(before, launchd(4242, 20, 1001)))).toBe(
+      `${NO_REPORT} ${logSays("domain watchdog (20), code 1001")}`,
+    );
+  });
+
+  it.each([
+    ["ran out of time", stopped(), "ran out of its 120000 ms"],
+    [
+      "was cut short",
+      {
+        status: 0,
+        stdout: `${JSON.stringify({ eventMessage: launchd(4242, 1, 7) })}\n{"count":`,
+        stderr: "",
+        error: Object.assign(new Error("spawnSync xcrun ENOBUFS"), { code: "ENOBUFS" }),
+      },
+      "the run failed with ENOBUFS",
+    ],
+    [
+      "was ended by a signal",
+      { status: null, signal: "SIGTERM" as const, stdout: "", stderr: "" },
+      "ended by SIGTERM",
+    ],
+  ])(
+    "says the device's log couldn't be read when its read %s, not that it holds no record",
+    async (_, log, why) => {
+      expect(await endedWith(log)).toBe(
+        `${NO_REPORT} The device's log couldn't be read for why it ended (simctl ${EXIT_LOG.join(" ")}: ${why}).`,
+      );
+    },
+  );
+
+  it("prints nothing of an exit record but its domain and code, by RunningBoard's names, and nothing of a line of another shape", async () => {
+    const TOKEN = "ctk_9f8e7d6c5b4a39281706";
+    const terminate = `, terminationContext:<RBSTerminateContext| domain:15 code:0xDEAD10CC explanation:"${HOME}/Library/held.sqlite ${TOKEN} at 0x16f2a3000" reportType:CrashLog>`;
+    const lines = [
+      // SpringBoard's own record of the exit, with an address: not a shape the check reads.
+      `Process exited: <FBApplicationProcess: 0x11fb7aa00; app<${BUNDLE}>:4242(v4EC9871)> -> ${status("watchdog(20)", "1001")}`,
+      exited(4242, status("runningboard(15)", "0xdead10cc", terminate)),
+    ];
+    const failed = await endedWith(deviceLog(...lines));
+    expect(failed).toBe(`${NO_REPORT} ${logSays("domain runningboard (15), code 0xdead10cc")}`);
+    // A name in a record is never printed: the check says its own name for each number.
+    const named = await endedWith(deviceLog(handlers(4242, status(`${TOKEN}(1)`, `${TOKEN}(9)`))));
+    expect(named).toBe(`${NO_REPORT} ${logSays("domain jetsam (1), code idle-exit (9)")}`);
+    for (const each of [failed, named]) {
+      expect(each).not.toMatch(
+        /\/|0x1|someone|ctk_|held|FBApplicationProcess|explanation|DEAD10CC/,
+      );
+    }
   });
 
   it.each([
