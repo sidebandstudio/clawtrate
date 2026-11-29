@@ -27,8 +27,25 @@ const SCENES: Scene[] = [
     name: "computer-noplugin",
     rows: "F-141",
     query: `${COMPUTER}&computer=noplugin`,
-    ready: (page) =>
-      expect(panel(page).getByText("Watching isn't set up on this gateway")).toBeVisible(),
+    // Without the plugin: no screen section, no empty machine rows, the recent actions.
+    ready: (page) => expect(panel(page).getByTestId("computer-actions")).toBeVisible(),
+  },
+  {
+    name: "computer-browserfailed",
+    rows: "F-141 F-154",
+    query: `${COMPUTER}&computer=nopluginfailed`,
+    ready: async (page) => {
+      await expect(panel(page).getByTestId("computer-actions")).toContainText("4 times");
+      // The gateway's reason, open behind its "i".
+      await panel(page).getByRole("button", { name: "About the gateway's reason" }).click();
+      await expect(panel(page).locator("#computer-browser-why")).toBeVisible();
+    },
+  },
+  {
+    name: "computer-nothing",
+    rows: "F-141",
+    query: `${COMPUTER}&computer=nopluginempty`,
+    ready: (page) => expect(panel(page).getByText("Nothing to show yet")).toBeVisible(),
   },
   {
     name: "computer-unconfigured",
@@ -239,6 +256,18 @@ const SCENES: Scene[] = [
     rows: "F-148 F-150",
     query: `${OTTO_COMPUTER}&computer=offline`,
     ready: (page) => expect(panel(page).getByRole("button", { name: "Check again" })).toBeVisible(),
+  },
+  {
+    name: "computer-preparefail",
+    rows: "F-150",
+    query: `${OTTO_COMPUTER}&computer=desktopfail`,
+    ready: async (page) => {
+      await panel(page).getByRole("button", { name: "Prepare it again" }).click();
+      await expect(panel(page).getByTestId("computer-prepare-failed")).toBeVisible();
+      // The prepare's own reason, open behind its "i".
+      await panel(page).getByRole("button", { name: "About the gateway's reason" }).click();
+      await expect(panel(page).locator("#computer-desktop-prepare-failed-why")).toBeVisible();
+    },
   },
   {
     name: "computer-nodeunknown",
