@@ -1,13 +1,17 @@
 // CI splits the iPhone Simulator checks across jobs by the lists in apps/mobile/simulator/jobs.ts
 // (#415). A check in no list still runs, in the last job; one in two lists would run twice, and an
 // entry that starts no check, or several, is a mistake.
+import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
+  FOLLOWS,
   JOBS,
   PAIRING,
   SUITE,
+  checkPattern,
   jobPattern,
   jobProblems,
   startsOnItsOwn,
@@ -55,7 +59,8 @@ describe("the iOS job lists", () => {
   it("are the ones CI's iOS workflow runs, one job each", () => {
     const ios = readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8");
     const job = ios.slice(ios.indexOf("\n  simulator:\n"), ios.indexOf("\n  report:\n"));
-    expect(job).toContain(`job: [${JOBS.map((_, i) => i + 1).join(", ")}]`);
+    // Every run that names no check has one job per list.
+    expect(job).toContain(`|| '[${JOBS.map((_, i) => i + 1).join(", ")}]'`);
     expect(job).toContain("fail-fast: false");
     expect(job).toContain("pattern=$(node apps/mobile/simulator/jobs.ts ${{ matrix.job }})");
     expect(job).toContain(
@@ -106,6 +111,99 @@ describe("the iOS job lists", () => {
       `"A:" starts where "B:" leaves the app: keep them in one job`,
     ]);
   });
+});
+
+describe("the pattern for one check, by the start of its title (#1198)", () => {
+  it("selects the one check the start names, after the suite, and refuses a start that names none or several", () => {
+    const titles = ["A: one", "A: two", "B: three", "x B: four"];
+    expect(selected(checkPattern("B:", titles, {}), titles)).toEqual(["B: three"]);
+    expect(selected(checkPattern("A: t", titles, {}), titles)).toEqual(["A: two"]);
+    expect(checkPattern("B:", titles, {})).toBe(`^${SUITE} > (?:B:)`);
+    expect(() => checkPattern("C:", titles, {})).toThrow(`"C:" starts no iOS check's title`);
+    expect(() => checkPattern("A:", titles, {})).toThrow(
+      `"A:" starts 2 iOS checks' titles: "A: one…", "A: two…"`,
+    );
+    expect(() => checkPattern("", titles, {})).toThrow(`"" starts 4 iOS checks' titles`);
+  });
+
+  it("matches a shell's or a regular expression's characters only as themselves", () => {
+    const titles = [
+      "a.b one",
+      "axb two",
+      "c (d)? three",
+      "c d four",
+      "e|f five",
+      "e six",
+      "f seven",
+      '$(touch g) `id`; h\'s \\w* [i] {2} ^j > k "l" eight',
+      "nine",
+    ];
+    expect(selected(checkPattern("a.b", titles, {}), titles)).toEqual(["a.b one"]);
+    expect(selected(checkPattern("c (d)?", titles, {}), titles)).toEqual(["c (d)? three"]);
+    expect(selected(checkPattern("e|f", titles, {}), titles)).toEqual(["e|f five"]);
+    expect(selected(checkPattern("$(touch g)", titles, {}), titles)).toEqual([titles[7]]);
+    expect(selected(checkPattern(titles[7]!, titles, {}), titles)).toEqual([titles[7]]);
+    expect(checkPattern("e|f", titles, {})).toBe(`^${SUITE} > (?:e\\|f)`);
+  });
+
+  it("runs a check that starts where another leaves the app after that one", () => {
+    const titles = ["A: welcome", "B: pairing", "C: other"];
+    const follows = { "B:": "A:" };
+    expect(selected(checkPattern("B: pa", titles, follows), titles)).toEqual([
+      "A: welcome",
+      "B: pairing",
+    ]);
+    expect(selected(checkPattern("A:", titles, follows), titles)).toEqual(["A: welcome"]);
+    expect(selected(checkPattern("C:", titles, follows), titles)).toEqual(["C: other"]);
+  });
+
+  it(
+    "picks each Simulator check by its title or its job list's entry, and the pairing check after the welcome",
+    async () => {
+      const titles = (await listChecks()).map((path) => path[1]!);
+      const welcome = titles.find((title) => title.startsWith(FOLLOWS[PAIRING]!))!;
+      for (const title of titles)
+        expect(selected(checkPattern(title, titles), titles)).toEqual(
+          title.startsWith(PAIRING) ? [welcome, title] : [title],
+        );
+      for (const entry of JOBS.flat())
+        expect(selected(checkPattern(entry, titles), titles)).toHaveLength(
+          entry === PAIRING ? 2 : 1,
+        );
+    },
+    LISTING,
+  );
+
+  it(
+    "is what `jobs.ts check` prints, and the command fails, saying why, for a start that names none or several",
+    async () => {
+      const titles = (await listChecks()).map((path) => path[1]!);
+      // Outside this Vitest worker, as the workflow runs it.
+      const env = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !key.startsWith("VITEST")),
+      );
+      const run = (start: string) =>
+        promisify(execFile)(
+          process.execPath,
+          [join(ROOT, "apps/mobile/simulator/jobs.ts"), "check", start],
+          { cwd: ROOT, env, encoding: "utf8" },
+        ).then(
+          ({ stdout }) => ({ code: 0, stdout, stderr: "" }),
+          (error: { code: number; stdout: string; stderr: string }) => error,
+        );
+      const [one, none, several] = await Promise.all([
+        run("F-519:"),
+        run("Gone:"),
+        run("on iPhone, the app switcher"),
+      ]);
+      expect(one).toMatchObject({ code: 0, stdout: `${checkPattern("F-519:", titles)}\n` });
+      expect(none).toMatchObject({ code: 1, stdout: "" });
+      expect(none.stderr).toContain(`"Gone:" starts no iOS check's title`);
+      expect(several).toMatchObject({ code: 1, stdout: "" });
+      expect(several.stderr).toContain(`"on iPhone, the app switcher" starts 2 iOS checks' titles`);
+    },
+    LISTING,
+  );
 });
 
 describe("the list of checks whose behaviour depends on the OpenClaw version", () => {
