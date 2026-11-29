@@ -45,6 +45,11 @@ export const MAX_LOCK_CHECKS = 32;
 /** Bots whose `models.authStatus` is read at once. */
 export const ACCOUNT_READ_CONCURRENCY = 4;
 /**
+ * Bots whose newest account status read is kept for an older read waiting to ask again to join
+ * (#1008): as many as the state lists (`MAX_BOTS`, which `owners.test.ts` holds it to).
+ */
+export const MAX_STATUS_JOINS = 32;
+/**
  * How long a read of a bot's account status waits, in all, while the gateway answers that the
  * status isn't ready yet (#1008): OpenClaw rebuilds its account catalogue after an account
  * changes, and 2026.11.10 and later refuse a refreshed read whose catalogue was replaced under it.

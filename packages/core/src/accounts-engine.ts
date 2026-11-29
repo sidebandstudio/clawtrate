@@ -37,6 +37,7 @@ import {
   providerNotListed,
   readBotView,
   readAccountProbe,
+  MAX_STATUS_JOINS,
   unavailableReason,
   unconfirmedOrder,
   readCatalog,
@@ -126,7 +127,6 @@ import { cleanLine } from "./gateway-names.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 import type { ReadAgainOptions } from "./read-again.ts";
 import { sameStamp, type GatewayStamp, type ReadStamp } from "./types.ts";
-import { MAX_BOTS } from "./state-bounds.ts";
 
 /** What the engine needs from the client. */
 /** Why the accounts read shows no answer: its connection ended before it finished. */
@@ -397,7 +397,7 @@ export class AccountsEngine {
   private reasks: Promise<unknown> = Promise.resolve();
   /**
    * Each bot's newest status read, answered or not, which an older one waiting to ask again
-   * joins: one entry a bot, replaced by the next read, at most `MAX_BOTS`, and cleared with the
+   * joins: one entry a bot, replaced by the next read, at most `MAX_STATUS_JOINS`, and cleared with the
    * connection.
    */
   private readonly newestStatus = new Map<string, { seq: number; out: Promise<unknown> }>();
@@ -1181,12 +1181,12 @@ export class AccountsEngine {
     });
     const newest = this.newestStatus.get(botId);
     if (!newest || newest.seq < seq) {
-      // The newest entry last, and the oldest let go past `MAX_BOTS`: an older read that finds no
+      // The newest entry last, and the oldest let go past `MAX_STATUS_JOINS`: an older read that finds no
       // entry only asks again itself.
       this.newestStatus.delete(botId);
       this.newestStatus.set(botId, { seq, out });
       for (const oldest of this.newestStatus.keys()) {
-        if (this.newestStatus.size <= MAX_BOTS) break;
+        if (this.newestStatus.size <= MAX_STATUS_JOINS) break;
         this.newestStatus.delete(oldest);
       }
     }
