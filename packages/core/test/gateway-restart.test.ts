@@ -99,6 +99,51 @@ describe("F-614: a restart the gateway announces", () => {
   });
 });
 
+describe("F-614: what ends a restart before its hello", () => {
+  it("F-614: a stop's notice after a restart notice ends the restart, and the backoff doubles", async () => {
+    const { client, gateway } = await connected();
+    gateway.emit("shutdown", RESTARTING);
+    await until(() => client.state.connection.restart === "restarting");
+    const waits = delays(client);
+    goAway(gateway, STOPPING);
+    await until(() => waits.length >= 6, 8_000);
+    expect(client.state.connection).toMatchObject({ status: "reconnecting", restart: null });
+    expect(Math.max(...waits)).toBeGreaterThan(300);
+    client.stop();
+  });
+
+  it("F-614: a gateway back from its restart that asks for pairing, or refuses this device, ends the restart", async () => {
+    const refusals = [
+      [
+        "pairing",
+        {
+          code: "NOT_PAIRED",
+          message: "pairing required",
+          details: { code: "PAIRING_REQUIRED", requestId: "req-1", deviceId: "device-1" },
+        },
+      ],
+      [
+        "error",
+        {
+          code: "UNAUTHORIZED",
+          message: "device token mismatch",
+          details: { code: "AUTH_DEVICE_TOKEN_MISMATCH" },
+        },
+      ],
+    ] as const;
+    for (const [status, error] of refusals) {
+      const { client, gateway } = await connected();
+      goAway(gateway, RESTARTING);
+      await until(() => client.state.connection.restart === "restarting");
+      gateway.connectReply = () => ({ ok: false, error });
+      gateway.refuseConnections = false;
+      await until(() => client.state.connection.status === status);
+      expect(client.state.connection.restart).toBeNull();
+      client.stop();
+    }
+  });
+});
+
 describe("F-614: a stop, or a drop the gateway didn't announce", () => {
   it("F-614: a stop's notice, and no notice at all, read as any lost connection: no restart, and the backoff doubles", async () => {
     for (const notice of [STOPPING, null]) {

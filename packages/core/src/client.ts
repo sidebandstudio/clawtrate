@@ -11195,9 +11195,12 @@ export class ClawtrateClient {
         url,
         setup ? "" : requestId,
       );
+      // The gateway is back and answering: it is no longer restarting.
+      clearTimeout(this.restartTimer);
       this.setConnection({
         status: "pairing",
         error: null,
+        restart: null,
         pairing: {
           requestId: setup ? "" : requestId,
           deviceId: !setup && typeof details.deviceId === "string" ? details.deviceId : deviceId,
@@ -11254,11 +11257,14 @@ export class ClawtrateClient {
     }
 
     const pause = setup || shouldPauseGatewayReconnect({ details: error.details });
+    // Nothing retries after a pause, so no restart is waited for.
+    if (pause) clearTimeout(this.restartTimer);
     this.setConnection({
       status: pause ? "error" : this.everConnected ? "reconnecting" : "connecting",
       pairing: null,
       error: { code, message, hint },
       ...(refused ? { paired: false } : {}),
+      ...(pause ? { restart: null } : {}),
     });
     // The gateway stopped accepting this device: work waiting for access will not get it on this connection.
     if (pause) {
@@ -12887,15 +12893,18 @@ export class ClawtrateClient {
         if (!this.isSetup(this.settings?.url)) this.openclawUpdates.onRunChanged(event.payload);
         return;
       case "shutdown":
-        // Only a restart names `restartExpectedMs`: a stop, a supervisor's included, doesn't.
-        if (typeof asRecord(event.payload)?.restartExpectedMs === "number") {
-          clearTimeout(this.restartTimer);
-          this.setConnection({ restart: "restarting" });
-          this.restartTimer = setTimeout(() => {
-            if (generation === this.generation && this.state.connection.restart === "restarting")
-              this.setConnection({ restart: "late" });
-          }, RESTART_WAIT_MS);
+        clearTimeout(this.restartTimer);
+        // Only a restart names `restartExpectedMs`: a stop, a supervisor's included, doesn't, and
+        // a stop that follows a restart notice ends it.
+        if (typeof asRecord(event.payload)?.restartExpectedMs !== "number") {
+          this.setConnection({ restart: null });
+          return;
         }
+        this.setConnection({ restart: "restarting" });
+        this.restartTimer = setTimeout(() => {
+          if (generation === this.generation && this.state.connection.restart === "restarting")
+            this.setConnection({ restart: "late" });
+        }, RESTART_WAIT_MS);
         return;
       case "sessions.changed":
         this.handleSessionsChanged(event.payload, generation);
