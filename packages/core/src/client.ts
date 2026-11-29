@@ -11475,7 +11475,8 @@ export class ClawtrateClient {
       : null;
     this.voiceAdvertised = listed === null ? null : listed.includes(VOICE_GET);
     this.setupAuthAdvertised = listed?.includes(SETUP_AUTH_START) ?? false;
-    this.computer.hello(listed ?? []);
+    // A hello without a method list says nothing about the plugin: unknown, never absent.
+    this.computer.hello(listed);
     if (!this.isSetup(this.settings?.url)) this.deviceApprovals.onHello();
     const reason =
       this.pendingResync ?? (wasConnected && !this.quietReconnect ? "reconnect" : null);
@@ -13326,7 +13327,11 @@ export class ClawtrateClient {
     // "Prepare it again" asks the gateway to prepare its own desktop; everything else only reads.
     const facts = await readMachine(request, botId, nodes, this.now(), probe);
     same();
-    return facts;
+    // The desktop's reason is the gateway's text: no credential this client holds reaches a screen.
+    const desktop = facts.desktop;
+    return desktop?.error
+      ? { ...facts, desktop: { ...desktop, error: this.scrub(desktop.error) } }
+      : facts;
   }
 
   // Managing tasks and the rail's arrangement (`task-actions.ts`, `sidebar.ts`) --------

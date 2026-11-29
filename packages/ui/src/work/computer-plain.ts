@@ -2,19 +2,16 @@
 // gateway-desktop line says (issue #1243): rows with nothing to report are absent there, and the
 // desktop line speaks only when something is wrong. A gateway with the plugin keeps every row.
 
-import {
-  computerWords as words,
-  type ComputerPane,
-  type ComputerState,
-  type MachineFacts,
-} from "@clawtrate/core";
+import { computerWords as words, type ComputerState, type MachineFacts } from "@clawtrate/core";
 
-/** The gateway has no computer plugin: watching can't be offered, so it isn't. */
-export function withoutPlugin(
-  computer: Pick<ComputerState, "plugin"> | undefined,
-  pane: Pick<ComputerPane, "availability"> | null,
-): boolean {
-  return computer?.plugin === false || pane?.availability === "absent";
+/**
+ * The gateway has no computer plugin: watching can't be offered, so it isn't. Only this
+ * connection's hello says so, by a method list without the plugin's; a pane's `absent` from before
+ * a reconnect, or a hello without a list, is not that answer, and the tab stays as for any gateway
+ * whose plugin isn't known yet.
+ */
+export function withoutPlugin(computer: Pick<ComputerState, "plugin"> | undefined): boolean {
+  return computer?.plugin === false;
 }
 
 /** Which of the machine's fixed rows are shown. */
@@ -61,12 +58,20 @@ export function desktopLine(
   return { kind: "unavailable", detail: words.reasonDetail(desktop.error) };
 }
 
-/** What a read's answer makes of what "Prepare it again" found. */
+/** What a prepare's own answer is: a failure kept, with its reason, or nothing to say. */
+export function prepareResult(desktop: MachineFacts["desktop"]): PrepareTried | null {
+  return desktop && !desktop.available ? { reason: desktop.error } : null;
+}
+
+/**
+ * What a later read makes of a kept failure: only a read begun after the prepare answered, and
+ * that says the desktop is available, ends it. Anything older, or still not available (after a
+ * failed prepare the gateway retires the desktop and gives no reason), leaves it.
+ */
 export function afterRead(
   tried: PrepareTried | null,
   desktop: MachineFacts["desktop"],
-  prepared: boolean,
+  newer: boolean,
 ): PrepareTried | null {
-  if (prepared) return desktop && !desktop.available ? { reason: desktop.error } : null;
-  return desktop?.available ? null : tried;
+  return newer && desktop?.available ? null : tried;
 }

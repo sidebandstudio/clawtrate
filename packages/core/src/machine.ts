@@ -140,13 +140,14 @@ export function recentActions(
 }
 
 /**
- * Identical failures in a row (newest first), as one row with how many there were: the newest
- * one's step and time. Anything else is its own row, with a count of 1.
+ * Failures that read the same, in a row (newest first), as one row with how many there were: the
+ * newest one's step and time, and the oldest one's step as the row's `key`, which stays as more
+ * arrive. Anything else is its own row, with a count of 1 and its own step as its key.
  */
 export function foldFailures(
   actions: readonly RecentAction[],
-): Array<RecentAction & { count: number }> {
-  const out: Array<RecentAction & { count: number }> = [];
+): Array<RecentAction & { count: number; key: string }> {
+  const out: Array<RecentAction & { count: number; key: string }> = [];
   for (const action of actions) {
     const last = out[out.length - 1];
     if (
@@ -158,9 +159,10 @@ export function foldFailures(
       last.trigger?.kind === action.trigger?.kind &&
       (last.trigger?.kind !== "bot" ||
         (action.trigger?.kind === "bot" && last.trigger.name === action.trigger.name))
-    )
+    ) {
       last.count += 1;
-    else out.push({ ...action, count: 1 });
+      last.key = action.stepId;
+    } else out.push({ ...action, count: 1, key: action.stepId });
   }
   return out;
 }
@@ -168,7 +170,8 @@ export function foldFailures(
 /**
  * The task's newest finished browser call, when it failed: its step and the reason the gateway
  * gave (`reason` reads it, as the step's card does). Null when the newest one succeeded, or the
- * task has none.
+ * task has none. Only a call whose result the gateway confirmed counts: one a stopped run closed
+ * without an answer (`unknown`) hides nothing before it.
  */
 export function browserFailure(
   transcript: Pick<Transcript, "runs"> | undefined,
@@ -177,7 +180,7 @@ export function browserFailure(
   let newest: { step: Step; run: Run; at: number } | null = null;
   for (const run of transcript?.runs ?? [])
     for (const step of run.steps) {
-      if (!isBrowser(step) || step.status === "running" || step.status === "waiting") continue;
+      if (!isBrowser(step) || (step.status !== "done" && step.status !== "failed")) continue;
       const at = step.endedAt ?? step.startedAt ?? 0;
       if (!newest || at >= newest.at) newest = { step, run, at };
     }
@@ -262,7 +265,8 @@ export type MachineFacts = {
   sharedWith: Record<string, string[]>;
   /**
    * The gateway's own desktop, when it has one configured: `computer.status` as asked, its answer
-   * kept, so a failed prepare carries the reason the prepare gave.
+   * kept, so a failed prepare carries the reason the prepare gave; a prepare refused or never
+   * answered is one that failed, with its error.
    */
   desktop: { available: boolean; error: string | null } | null;
   readAt: number;
@@ -306,6 +310,9 @@ export function nodeRecord(raw: unknown): NodeRecord | null {
  * `computer.status`, and that answer is the one kept: after a failed prepare the gateway
  * retires the desktop, and a read after it would no longer carry the reason.
  */
+const errorMessage = (error: unknown): unknown =>
+  error instanceof Error ? error.message : typeof error === "string" ? error : null;
+
 export async function readMachine(
   request: (method: string, params: unknown) => Promise<unknown>,
   botId: string,
@@ -368,7 +375,10 @@ export async function readMachine(
     desktop:
       d?.configured === true
         ? { available: d.available === true, error: text(d.error, 512) }
-        : null,
+        : // A prepare the gateway refused, or that never answered, is a prepare that failed.
+          desktop.status === "rejected" && probe
+          ? { available: false, error: text(errorMessage(desktop.reason), 512) }
+          : null,
     readAt: now,
   };
 }

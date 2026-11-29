@@ -29,7 +29,15 @@ import {
   type Step,
   type Transcript,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { KindIcon } from "../actions/icons.tsx";
 import { useBridge } from "../bridge.tsx";
 import { clockTime } from "../format.ts";
@@ -41,6 +49,7 @@ import { commandRowWords } from "./command-row.ts";
 import {
   afterRead,
   desktopLine,
+  prepareResult,
   machineRows,
   withoutPlugin,
   type PrepareTried,
@@ -296,7 +305,9 @@ export function ComputerTab(props: ComputerTabProps) {
     ) : null;
 
   // Without the computer plugin watching can't be offered: the tab shows what the gateway reports.
-  const noPlugin = withoutPlugin(computer, pane);
+  const noPlugin = withoutPlugin(computer);
+  // "Nothing to show yet" only when nothing at all is shown, the machine's facts included.
+  const [machineEmpty, setMachineEmpty] = useState(true);
   const actionCount = useMemo(
     () => (transcript ? recentActions(transcript, () => "").length : 0),
     // Steps change with every event; their count and the transcript are enough.
@@ -310,7 +321,11 @@ export function ComputerTab(props: ComputerTabProps) {
       {banner}
       {stuck}
       {noPlugin ? (
-        <NoPluginScreen name={name} transcript={transcript} nothing={actionCount === 0} />
+        <NoPluginScreen
+          name={name}
+          transcript={transcript}
+          nothing={actionCount === 0 && machineEmpty}
+        />
       ) : (
         <section className="work-section computer-section" aria-labelledby="computer-screen">
           <h3 id="computer-screen">Screen</h3>
@@ -363,6 +378,7 @@ export function ComputerTab(props: ComputerTabProps) {
         browser={
           pane?.availability === "ready" ? `The gateway's machine, in ${name}'s own browser` : null
         }
+        onEmpty={setMachineEmpty}
       />
       <RecentSections transcript={transcript} steps={steps} onShowInChat={props.onShowInChat} />
       {fullShown && pane && (
@@ -1021,6 +1037,7 @@ function MachineSection({
   connectedAt,
   onOpenMachines,
   browser,
+  onEmpty,
 }: {
   bridge: ClawtrateBridge;
   name: string;
@@ -1035,6 +1052,8 @@ function MachineSection({
   connectedAt: number | null;
   onOpenMachines?: (() => void) | undefined;
   browser: string | null;
+  /** Whether the section shows nothing: "Nothing to show yet" needs that. */
+  onEmpty?: ((empty: boolean) => void) | undefined;
 }) {
   const target = transcript ? approvalTarget(transcript) : null;
   const ran = transcript ? commandsRanOn(transcript) : null;
@@ -1056,16 +1075,27 @@ function MachineSection({
       }),
     [bridge, taskKey, namedKey],
   );
-  // What "Prepare it again" found, until the tab is next opened; and whether the read out is one.
+  // What "Prepare it again" found, until the tab is next opened, and whether one is out. Reads
+  // are numbered as they start: a kept failure is ended only by a read begun after the prepare
+  // answered.
   const [tried, setTried] = useState<PrepareTried | null>(null);
-  const probing = useRef(false);
+  const [preparing, setPreparing] = useState(false);
+  const preparingNow = useRef(false);
+  const started = useRef(0);
+  const triedAt = useRef(0);
+  const shownFor = useRef(0);
   // Leaving the tab (or the connection) ends it: opened again, the tab offers Prepare again.
   useEffect(() => {
     if (!online) return;
-    return () => setTried(null);
+    return () => {
+      shownFor.current += 1;
+      preparingNow.current = false;
+      setPreparing(false);
+      setTried(null);
+    };
   }, [online]);
-  const keep = useCallback((answer: MachineFacts) => {
-    setTried((before) => afterRead(before, answer.desktop, probing.current));
+  const keep = useCallback((answer: MachineFacts, seq: number) => {
+    setTried((before) => afterRead(before, answer.desktop, seq > triedAt.current));
     setFacts(answer);
     setReadStatus("current");
     // Only the nodes named now: a node no longer named leaves with its last record.
@@ -1081,30 +1111,57 @@ function MachineSection({
   // Only the newest read's answer or failure is kept, by either path (`machine-reads.ts`). A
   // failed read keeps what was shown, as the last read: never "not connected".
   const [reader] = useState(() =>
-    machineReader<MachineFacts>({
-      keep: (answer, manual) => {
-        keep(answer);
+    machineReader<{ answer: MachineFacts; seq: number }>({
+      keep: ({ answer, seq }, manual) => {
+        keep(answer, seq);
         if (manual) setChecked(answer.readAt);
       },
       fail: () => setReadStatus("failed"),
       checking: setChecking,
     }),
   );
-  // "Check again" and "Prepare it again": the same read, and when it was made.
-  const read = (manual: boolean, probe = false) => {
+  const readNumbered = () => {
+    const seq = ++started.current;
+    return ask(false).then((answer) => ({ answer, seq }));
+  };
+  // "Check again": the same read, and when it was made.
+  const read = (manual: boolean) => {
     if (!online) return;
-    probing.current = probe;
-    reader.read(() => ask(probe), manual);
+    reader.read(readNumbered, manual);
+  };
+  // "Prepare it again": its own request, one at a time, whose own answer is what it found,
+  // whatever else is read while it is out. A refused or failed request is a failed prepare.
+  const prepare = () => {
+    if (!online || preparingNow.current) return;
+    preparingNow.current = true;
+    setPreparing(true);
+    const shown = shownFor.current;
+    const seq = ++started.current;
+    const found = (result: PrepareTried | null, answer: MachineFacts | null) => {
+      if (shown !== shownFor.current) return;
+      triedAt.current = started.current;
+      setTried(result);
+      preparingNow.current = false;
+      setPreparing(false);
+      // Its facts are the newest when nothing was asked since; otherwise the newer read's are.
+      if (answer && seq === started.current)
+        reader.read(() => Promise.resolve({ answer, seq }), false);
+    };
+    ask(true).then(
+      (answer) => found(prepareResult(answer.desktop), answer),
+      (error: unknown) => found({ reason: error instanceof Error ? error.message : null }, null),
+    );
   };
   useEffect(() => {
     if (!online) return;
-    probing.current = false;
-    reader.read(() => ask(false), false);
+    reader.read(readNumbered, false);
     // The nodes, the task or the connection changed: what is still out is no longer asked for.
     return () => {
       reader.invalidate();
       setReadStatus("waiting");
     };
+    // `readNumbered` asks with `ask`, which is listed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ask, online, reader, connectedAt]);
   // Times are read against when the facts were read.
   const now = facts?.readAt ?? 0;
@@ -1125,17 +1182,19 @@ function MachineSection({
     browser,
   });
   const desktop = desktopLine(facts?.desktop ?? null, tried);
-  // Without the plugin, a machine with nothing to report is no section at all.
-  if (
+  // Without the plugin, a machine with nothing to report is no section at all; a read that failed
+  // is something to report.
+  const empty =
     noPlugin &&
     !rows.target &&
     !ran &&
     !rows.setting &&
     !rows.browser &&
     !nodeIds.length &&
-    !desktop
-  )
-    return null;
+    !desktop &&
+    !(failed && connected);
+  useLayoutEffect(() => onEmpty?.(empty), [empty, onEmpty]);
+  if (empty) return null;
   return (
     <section className="work-section computer-section" aria-labelledby="computer-machine">
       <h3 id="computer-machine">Machine</h3>
@@ -1260,9 +1319,10 @@ function MachineSection({
                 type="button"
                 className="button"
                 data-size="sm"
-                onClick={() => read(true, true)}
+                disabled={preparing}
+                onClick={prepare}
               >
-                {checking ? "Preparing…" : "Prepare it again"}
+                {preparing ? "Preparing…" : "Prepare it again"}
               </button>
             )}
           </Failure>
@@ -1414,7 +1474,7 @@ function RecentSections({
     // Steps change with every event; their count and the transcript are enough.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [transcript, steps]);
-  // Identical failures in a row are one row with how many there were.
+  // Failures that read the same, in a row, are one row with how many there were.
   const rows = useMemo(() => foldFailures(actions), [actions]);
   const shown = all ? rows : rows.slice(0, 8);
   return (
@@ -1433,7 +1493,7 @@ function RecentSections({
               const time = action.at ? clockTime(action.at) : "";
               const times = action.count > 1 ? words.timesLine(action.count) : null;
               return (
-                <li key={action.stepId}>
+                <li key={action.key}>
                   <button
                     type="button"
                     className="action-row"

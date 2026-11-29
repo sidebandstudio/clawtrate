@@ -52,19 +52,53 @@ export const prepareFailedLine = "Couldn't prepare the gateway's desktop.";
 /** A sentence that tells the reader to do something: run, open or change a thing. */
 const INSTRUCTION =
   /^(please\s+)?(run|rerun|re-run|execute|install|reinstall|restart|start|stop|use|try|retry|type|enter|open|check|build|rebuild|set|configure|enable|disable|update|upgrade|make sure|ensure|see)\b/i;
+/**
+ * A command anywhere in a sentence: quoted as code, a verb that asks for one ("You must run …"),
+ * a program people type, or an option such as `--fix`.
+ */
+const COMMAND = /`|\b(run|rerun|re-run|execute|reinstall|install)\b|(^|\s)--?[a-z][\w-]*/i;
+/** A program as it is typed, in lower case: "OpenClaw", the product's name, is not one. */
+const PROGRAM =
+  /\b(openclaw|clawtrate|npm|npx|pnpm|yarn|brew|sudo|apt|apt-get|pip|pip3|docker|systemctl|launchctl|playwright|chmod|chown|curl)\b/;
+/** A credential named with its value: `password=…`, `token: …`, `Bearer …`. */
+const CREDENTIAL =
+  /\b(password|passwd|passphrase|token|secret|api[-_ ]?key|bearer|authorization|credential)s?\b\s*[:=]|\bbearer\s+\S/i;
+/** Short forms whose full stop does not end a sentence. */
+const ABBREVIATION = /\b(e\.g|i\.e|etc|vs|approx|incl|no|mr|mrs|ms|dr|st)\.$/i;
+/** The longest reason an "i" holds; a longer sentence is cut with an ellipsis. */
+const REASON_MAX = 240;
+
+/** The text's first sentence: it ends at a full stop, question or exclamation mark (any script). */
+function firstSentence(text: string): string {
+  const end = /[.!?\u061f\u3002\uff01\uff1f\u0964](?=\s|$)/g;
+  for (let match = end.exec(text); match; match = end.exec(text)) {
+    const upTo = text.slice(0, match.index + 1);
+    if (match[0] === "." && ABBREVIATION.test(upTo)) continue;
+    return upTo;
+  }
+  return text;
+}
 
 /**
- * The gateway's reason, as it can sit behind an "i": its first sentence, without a leading code
- * such as `COMPUTER_HOST_BUSY:`. Null when there is none, or when that sentence tells the reader
- * to do something or names a command (a reason's later sentences, often a terminal command, are
- * never shown).
+ * The gateway's reason, as it can sit behind an "i": its whole first sentence, without a leading
+ * code such as `COMPUTER_HOST_BUSY:`. Null when there is none, when that sentence tells the reader
+ * to do something or has a command anywhere in it, or when it names a credential with its value
+ * (a reason's later sentences, often a terminal command, are never shown). The connection's own
+ * credentials are taken out before a reason reaches here (`ClawtrateClient.readMachine`).
  */
 export function reasonDetail(reason: string | null | undefined): string | null {
   const line = (reason ?? "").split("\n")[0]!.trim();
   const plain = line.replace(/^(?:Error:\s*)?[A-Z][A-Z0-9_]{2,}:\s*/, "").replace(/^Error:\s*/, "");
-  const first = (plain.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? plain).trim().slice(0, 160);
-  if (!first || INSTRUCTION.test(first) || first.includes("`")) return null;
-  return first;
+  const first = firstSentence(plain).trim();
+  if (
+    !first ||
+    INSTRUCTION.test(first) ||
+    COMMAND.test(first) ||
+    PROGRAM.test(first) ||
+    CREDENTIAL.test(first)
+  )
+    return null;
+  return first.length > REASON_MAX ? `${first.slice(0, REASON_MAX - 1).trimEnd()}…` : first;
 }
 export const unconfiguredTitle = (bot: string) =>
   `Watching isn't set up for ${bot} on this gateway.`;

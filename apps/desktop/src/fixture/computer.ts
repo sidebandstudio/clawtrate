@@ -12,6 +12,11 @@
 //             nopluginempty (no plugin; the task has no browser or command action)
 //             desktopfail (the gateway's desktop isn't available, and preparing it fails)
 //             desktopidle (the gateway's desktop is only idle: not prepared, no reason given)
+//             desktophold (as desktopfail, but the prepare answers only on releasePrepare(); reads
+//               meanwhile find it idle, and after desktopUp() they find it available)
+//             desktoprefused (the gateway's desktop isn't available, and the prepare is refused)
+//             nopluginemptydesktop (no plugin, no action; the gateway's desktop isn't available)
+//             nopluginemptyfail (no plugin, no action; the first machine read fails as a whole)
 //             (complexlater: complexquestion with laterquestion's later answered card)
 //             (resized: typed text makes the page half as wide, in a frame that can't be decoded)
 //   &firstwatch=1     the one-time note before the first watch
@@ -82,6 +87,10 @@ export const COMPUTER_STATES = [
   "nopluginempty",
   "desktopfail",
   "desktopidle",
+  "desktophold",
+  "desktoprefused",
+  "nopluginemptydesktop",
+  "nopluginemptyfail",
 ] as const;
 export type ComputerMode = (typeof COMPUTER_STATES)[number];
 
@@ -198,7 +207,13 @@ export function withComputerRuns(
   if (params.mode === null) return transcripts;
   const out = { ...transcripts };
   const research = out[COMPUTER_TASK];
-  if (research && params.mode !== "unused" && params.mode !== "nopluginempty") {
+  if (
+    research &&
+    params.mode !== "unused" &&
+    params.mode !== "nopluginempty" &&
+    params.mode !== "nopluginemptydesktop" &&
+    params.mode !== "nopluginemptyfail"
+  ) {
     const active = params.mode === "active";
     const run = newRun(
       "fixture-computer-1",
@@ -439,6 +454,10 @@ export function computerFixture(
   let shownTab = 0;
   let prepared = false;
   let machineReads = 0;
+  /** `desktophold`: the prepare still out, its answer waiting; and whether the desktop came up. */
+  let heldPrepare: (() => void) | null = null;
+  let preparing = false;
+  let desktopUp = false;
   /** `conflict-ends`: the other request on the tab ends a moment after the take is refused. */
   let conflictEnded = false;
   const sockets = new Set<FakeStream>();
@@ -779,7 +798,11 @@ export function computerFixture(
   }
 
   engine.hello(
-    mode === "noplugin" || mode === "nopluginfailed" || mode === "nopluginempty"
+    mode === "noplugin" ||
+      mode === "nopluginfailed" ||
+      mode === "nopluginempty" ||
+      mode === "nopluginemptydesktop" ||
+      mode === "nopluginemptyfail"
       ? []
       : ["clawtrate-computer.tabs"],
   );
@@ -799,55 +822,89 @@ export function computerFixture(
       // `machinefail`: the first read answers, every later one fails as a whole.
       machineReads += 1;
       if (mode === "machinefail" && machineReads > 1) throw new Error("The gateway didn't answer.");
-      if (mode === "machinefirstfail" && machineReads === 1)
+      if ((mode === "machinefirstfail" || mode === "nopluginemptyfail") && machineReads === 1)
         throw new Error("The gateway didn't answer.");
+      if (probe && mode === "desktoprefused")
+        throw new Error("The gateway refused to prepare its desktop.");
+      if (probe && mode === "desktophold") {
+        preparing = true;
+        const answer = facts(key, probe);
+        return new Promise<typeof answer>((resolve) => {
+          heldPrepare = () => resolve(answer);
+        });
+      }
       if (probe) prepared = true;
-      const otto = key.startsWith("agent:otto:");
-      return {
-        // As the gateway reads it: Otto's own node; Juniper sets nothing, so the gateway chooses.
-        setting: readCommandPlace(
-          otto
-            ? {
-                agents: {
-                  entries: { otto: { tools: { exec: { host: "node", node: "media-box" } } } },
-                },
-              }
-            : {},
-          otto ? "otto" : "clawtrate-main-bot",
-          [],
-        ),
-        nodes: otto
+      return facts(key, probe);
+    },
+    /** `desktophold`: the prepare that is out answers. */
+    releasePrepare: () => {
+      heldPrepare?.();
+      heldPrepare = null;
+    },
+    /** `desktophold`: later reads find the desktop available. */
+    desktopUp: () => {
+      desktopUp = true;
+    },
+  };
+
+  function facts(key: string, probe: boolean) {
+    const otto = key.startsWith("agent:otto:");
+    return {
+      // As the gateway reads it: Otto's own node; Juniper sets nothing, so the gateway chooses.
+      setting: readCommandPlace(
+        otto
           ? {
-              "media-box":
-                mode === "nodeunknown"
-                  ? ("unknown" as const)
-                  : {
-                      nodeId: "media-box",
-                      name: "media-box",
-                      connected: mode !== "offline",
-                      lastSeenAtMs:
-                        mode === "offline" ? Date.now() - 30 * MINUTE : Date.now() - 40_000,
-                      lastSeenReason: mode === "offline" ? "while going to sleep" : null,
-                      stats:
-                        mode === "offline"
-                          ? null
-                          : {
-                              cpuCount: 4,
-                              loadAverage: 0.6,
-                              memoryTotalBytes: 8 * 1024 ** 3,
-                              memoryFreeBytes: 3.1 * 1024 ** 3,
-                              diskTotalBytes: 2 * 1024 ** 4,
-                              diskAvailableBytes: 780 * 1024 ** 3,
-                              updatedAtMs: Date.now() - 2 * MINUTE,
-                            },
-                    },
+              agents: {
+                entries: { otto: { tools: { exec: { host: "node", node: "media-box" } } } },
+              },
             }
           : {},
-        sharedWith: otto ? { "media-box": ["Pip"] } : {},
-        desktop:
-          mode === "desktop"
-            ? { available: prepared, error: prepared ? null : "No display is attached." }
-            : mode === "desktopfail"
+        otto ? "otto" : "clawtrate-main-bot",
+        [],
+      ),
+      nodes: otto
+        ? {
+            "media-box":
+              mode === "nodeunknown"
+                ? ("unknown" as const)
+                : {
+                    nodeId: "media-box",
+                    name: "media-box",
+                    connected: mode !== "offline",
+                    lastSeenAtMs:
+                      mode === "offline" ? Date.now() - 30 * MINUTE : Date.now() - 40_000,
+                    lastSeenReason: mode === "offline" ? "while going to sleep" : null,
+                    stats:
+                      mode === "offline"
+                        ? null
+                        : {
+                            cpuCount: 4,
+                            loadAverage: 0.6,
+                            memoryTotalBytes: 8 * 1024 ** 3,
+                            memoryFreeBytes: 3.1 * 1024 ** 3,
+                            diskTotalBytes: 2 * 1024 ** 4,
+                            diskAvailableBytes: 780 * 1024 ** 3,
+                            updatedAtMs: Date.now() - 2 * MINUTE,
+                          },
+                  },
+          }
+        : {},
+      sharedWith: otto ? { "media-box": ["Pip"] } : {},
+      desktop:
+        mode === "desktop"
+          ? { available: prepared, error: prepared ? null : "No display is attached." }
+          : mode === "desktophold"
+            ? probe
+              ? {
+                  available: false,
+                  error: "DESKTOP_START_FAILED: The display didn't start in time.",
+                }
+              : desktopUp
+                ? { available: true, error: null }
+                : preparing
+                  ? { available: false, error: null }
+                  : { available: false, error: "No display is attached." }
+            : mode === "desktopfail" || mode === "desktoprefused" || mode === "nopluginemptydesktop"
               ? {
                   available: false,
                   // What the prepare itself answered: a code, a reason, and a command to run.
@@ -858,8 +915,7 @@ export function computerFixture(
               : mode === "desktopidle"
                 ? { available: false, error: null }
                 : null,
-        readAt: Date.now(),
-      };
-    },
-  };
+      readAt: Date.now(),
+    };
+  }
 }
