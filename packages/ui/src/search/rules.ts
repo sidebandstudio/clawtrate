@@ -440,13 +440,14 @@ export const isDrawn = (group: GroupFacts) =>
  * nothing found, what the message search left out when it found nothing (`firstReply`, before
  * "Search each bot for more"; beside matches they are Messages' own lines), a list that couldn't
  * be read where none of its rows matched, and offline. A group still searching isn't drawn until
- * it finds something. `notSearched` names the gateway's sources this search asks, or is null
- * where it asks none.
+ * it finds something. "No results" only where no group asked has failed: beside one that did,
+ * its own line says what is known. `notSearched` names the gateway's sources this search asks,
+ * or is null where it asks none.
  */
 export function searchStatus(at: {
   query: string;
   pending: boolean;
-  groups: readonly Pick<GroupFacts, "id" | "count">[];
+  groups: readonly Pick<GroupFacts, "id" | "count" | "tone">[];
   firstReply: MessageSearch | null;
   discoveryFailed: boolean;
   connected: boolean;
@@ -455,6 +456,7 @@ export function searchStatus(at: {
 }): string[] {
   if (!at.query) return [];
   const found = at.groups.reduce((sum, group) => sum + group.count, 0);
+  const failed = at.groups.some((group) => group.tone === "danger");
   const unshown = at.firstReply && at.firstReply.hits.length === 0 ? replyFlags(at.firstReply) : [];
   // A list that couldn't be read is still said where none of its rows matched, as a status line
   // in its own words: what was searched is the list loaded before. Beside a match it is the
@@ -471,7 +473,11 @@ export function searchStatus(at: {
       )
     : [];
   return [
-    at.pending ? SEARCH_WORDS.searching : found === 0 ? SEARCH_WORDS.nothing(at.query) : "",
+    at.pending
+      ? SEARCH_WORDS.searching
+      : found === 0 && !failed
+        ? SEARCH_WORDS.nothing(at.query)
+        : "",
     ...(at.pending ? [] : unshown),
     ...stale,
     at.connected || at.notSearched === null

@@ -274,6 +274,17 @@ describe("what the message search returned", () => {
     );
   });
 
+  it("#1317: while it has failed, no line says there are no results, on screen or to VoiceOver", () => {
+    const failed = view({ query: "zephyr", messages: { status: "failed", error: "busy" } });
+    expect(failed.groups.map((group) => group.id)).toEqual(["messages"]);
+    expect(failed.status).toEqual([]);
+    expect(failed.said).toBe("Messages couldn't be searched.");
+    // Asked again and answered with nothing, it says so.
+    expect(view({ query: "zephyr", messages: done({}) }).status).toEqual([
+      "No results for “zephyr”.",
+    ]);
+  });
+
   it("while it searches, says Searching… and draws no Messages group", () => {
     const shown = view({ messages: { status: "searching" } });
     expect(shown.groups.map((group) => group.id)).toEqual(["tasks"]);
@@ -334,7 +345,7 @@ describe("what VoiceOver hears once it settles", () => {
       "No results for “zephyr”. Some messages are still being indexed.",
     );
     expect(view({ query: "zephyr", messages: { status: "failed", error: "busy" } }).said).toBe(
-      "Messages couldn't be searched. No results for “zephyr”.",
+      "Messages couldn't be searched.",
     );
     expect(view({ messages: { status: "searching" } })).toMatchObject({ pending: true });
   });
