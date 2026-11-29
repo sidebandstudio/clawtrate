@@ -3521,6 +3521,7 @@ describe("the iOS app", () => {
     // F-093: Raw, what the gateway sent, with the call's ids.
     await steps("action-raw", [
       scrollTo({ id: "action-tab-raw" }, "UP"),
+      still,
       tap({ id: "action-tab-raw" }),
       waitFor({ id: "action-raw" }, 10_000),
       scrollTo({ text: "call_otto_read_1" }, "DOWN"),
@@ -3544,6 +3545,7 @@ describe("the iOS app", () => {
     expect(pasteboard()).toBe("Clawtrate action check: before Copy result");
     await steps("action-hold", [
       scrollTo({ text: read }, "UP", TRANSCRIPT_SCROLL_MS),
+      still,
       { longPressOn: { text: read } },
       waitFor("Copy result", 10_000),
     ]);
