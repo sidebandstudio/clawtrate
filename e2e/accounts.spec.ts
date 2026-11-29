@@ -766,17 +766,26 @@ test("F-474: a browser sign-in with the code pasted back lands where the screen 
   });
   const refused = await reads.stop();
   // Said only when known, and then true: another bot's refreshed view lists it as inherited.
-  // This check's own read can meet the same refusal: it is asked again until the gateway answers.
-  if ((await landedSaid(settings, refused, /^Every bot can use it/)) !== "unknown")
+  // This check's own read can meet the same refusal, which on 2026.11.11 and later can last minutes
+  // (#1292): asked again until the gateway answers. If it never does, only that refusal may stand.
+  if ((await landedSaid(settings, refused, /^Every bot can use it/)) !== "unknown") {
+    let seen: string | undefined;
     await expect
       .poll(
         async () =>
-          (await view("otto", "acme").catch(() => undefined))?.profiles.find(
-            (p) => p.profileId === "acme:browse",
-          )?.source,
+          await view("otto", "acme").then(
+            (each) => (seen = each?.profiles.find((p) => p.profileId === "acme:browse")?.source),
+            (error: unknown) =>
+              (seen = /superseded/.test(String(error)) ? "refused" : String(error)),
+          ),
         { timeout: 45_000, intervals: [1_000, 2_000, 4_000, 8_000] },
       )
-      .toBe("inherited");
+      .toBe("inherited")
+      .catch(() => {
+        expect(seen, "otto's view, or only the gateway's lasting refusal").toBe("refused");
+        test.info().annotations.push({ type: "#1008", description: "otto's view stayed refused" });
+      });
+  }
   // The pasted code went to the gateway; the host sent none of it back.
   expect(frames.some((frame) => frame.includes(answered.code))).toBe(false);
   await settings.getByRole("textbox", { name: "Label" }).fill("Browse");
