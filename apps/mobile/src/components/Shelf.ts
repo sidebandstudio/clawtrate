@@ -20,11 +20,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo, AppState } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { COMPOSER_WORDS, elsewhere, refusalWords, sendWait } from "../presentation/composer.ts";
-import { returnedDraft } from "../presentation/composer-menus.ts";
 import { useCurrent } from "../presentation/kept.ts";
 import { replyTarget, type ReplyTarget } from "../presentation/message-actions.ts";
 import { takesAway, type MessageCommand } from "../presentation/outbox.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
+import { returnedDraft } from "../drafts.ts";
 import { useRuntime } from "../runtime.ts";
 
 export const SHELF_WORDS = {
@@ -105,9 +105,8 @@ export function useShelf(chat: {
         ? replyTarget(now.transcript, replyToId, now.botName)
         : null;
     // Anything typed while it came back stays, after it.
-    const put = returnedDraft({ text: drafts.get(key), chip: drafts.chip(key) }, { words, chip });
-    drafts.set(key, put.text);
-    drafts.setChip(key, put.chip);
+    const put = returnedDraft({ text: drafts.get(key), chip: drafts.chip(key) }, [{ words, chip }]);
+    drafts.set(key, put.text, put.chip);
     await attached.restore(key, back.attachments);
     if (mounted.current) latest.current.onEdited(quote);
   };

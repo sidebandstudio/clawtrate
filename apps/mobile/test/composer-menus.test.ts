@@ -26,8 +26,8 @@ import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
-import { createDrafts, draftKey, type Drafts } from "../src/drafts.ts";
-import { menuMaxHeight, returnedDraft } from "../src/presentation/composer-menus.ts";
+import { createDrafts, draftKey, MAX_DRAFTS, returnedDraft, type Drafts } from "../src/drafts.ts";
+import { menuMaxHeight } from "../src/presentation/composer-menus.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { NewTask } from "../src/screens/NewTask.tsx";
@@ -54,6 +54,7 @@ vi.mock("react-native", async () => {
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       sendAccessibilityEvent: () => {},
     },
+    ActionSheetIOS: { showActionSheetWithOptions: () => {}, dismissActionSheet: () => {} },
   };
 });
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
@@ -168,6 +169,8 @@ type Screen = {
   newTask?: boolean;
   state?: (state: ClawtrateState) => ClawtrateState;
   refuse?: (command: BridgeCommand) => Error | null;
+  /** The host's redactor (`Secrets.redact`): none by default. */
+  redact?: (text: string) => string;
 };
 type Drawn = {
   renderer: ReactTestRenderer;
@@ -194,7 +197,7 @@ async function draw(
       const refused = refuse?.(command);
       return refused ? Promise.reject(refused) : session.apply(command);
     },
-    redact: (text: string) => text,
+    redact: screen.redact ?? ((text: string) => text),
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts,
     attached: createAttached(attachments, { read: async () => "", remove: () => {} }),
@@ -376,7 +379,8 @@ describe('the "/" menu on iPhone (F-071)', () => {
     await flush();
     expect(rows(drawn)).toEqual(SLASH_ROWS.slice(1));
     act(() => drawn.renderer.unmount());
-    // Another gateway named at the same address, in the same chat: the same.
+    // Another gateway named at the same address, in the same chat: the menu closes, and opens
+    // again with a read of its own once the chat's gateway is back.
     const later = deferred<unknown>();
     gateway.handlers["skills.library.list"] = () => later.promise;
     drawn = await draw(client, {}, drafts);
@@ -389,6 +393,9 @@ describe('the "/" menu on iPhone (F-071)', () => {
     });
     await flush();
     later.resolve(library([tide]));
+    await flush();
+    expect(open(drawn)).toBe(false);
+    await drawn.update({});
     await flush();
     expect(rows(drawn)).toEqual(SLASH_ROWS.slice(1));
     client.stop();
@@ -604,7 +611,7 @@ describe("a chip in the draft (F-073)", () => {
     client.stop();
   });
 
-  it("comes back with its words when the send is refused, a chip chosen meanwhile kept as its text", async () => {
+  it("comes back with its words when the send is refused, a chip chosen meanwhile after them as its text", async () => {
     const { client, gateway } = await openTask();
     lists(gateway);
     const drawn = await draw(client, {
@@ -634,12 +641,20 @@ describe("a chip in the draft (F-073)", () => {
       insert: "/weather",
     } as const;
     expect(
-      returnedDraft({ text: "later", chip: status }, { words: "for Boston", chip: weather }),
+      returnedDraft({ text: "later", chip: status }, [{ words: "for Boston", chip: weather }]),
     ).toEqual({ text: "for Boston\n/status later", chip: weather });
-    expect(returnedDraft({ text: "", chip: status }, { words: "hi", chip: null })).toEqual({
-      text: "hi",
-      chip: status,
+    // With no chip of its own, the one chosen meanwhile still goes after it, as text.
+    expect(returnedDraft({ text: "", chip: status }, [{ words: "hi", chip: null }])).toEqual({
+      text: "hi\n/status",
+      chip: null,
     });
+    // Several, oldest first: only the first keeps its chip.
+    expect(
+      returnedDraft({ text: "", chip: null }, [
+        { words: "", chip: weather },
+        { words: "now", chip: status },
+      ]),
+    ).toEqual({ text: "/status now", chip: weather });
     client.stop();
   });
 
@@ -684,6 +699,209 @@ describe("a chip in the draft (F-073)", () => {
     await act(() => until(() => gateway.calls("chat.abort").length === 1));
     expect(sentTexts(gateway)).toEqual(["Start"]);
     expect(chip(drawn)).toBe("Bot skill, /weather");
+    client.stop();
+  });
+  /** The gateway's status command as the "/" menu lists it. */
+  const STATUS = {
+    kind: "command",
+    name: "status",
+    description: "Show status.",
+    insert: "/status",
+  } as const;
+  /** Writes to the store, each as the drafts it kept: none when it deleted them. */
+  function recording() {
+    const storage = memoryStorage();
+    const writes: Array<Record<string, unknown>> = [];
+    const store: typeof storage = {
+      ...storage,
+      set: (key, value) => {
+        writes.push(JSON.parse(value) as Record<string, unknown>);
+        return storage.set(key, value);
+      },
+      delete: (key) => {
+        writes.push({});
+        return storage.delete(key);
+      },
+    };
+    return { store, writes };
+  }
+
+  it("refused, its send comes back first in the field with its own chip, a chip chosen meanwhile after it as its text, all in the store change that stops holding it", async () => {
+    const { client, gateway } = await openTask();
+    lists(gateway);
+    const { store, writes } = recording();
+    const drafts = createDrafts(store, client.store);
+    await drafts.ready;
+    const drawn = await draw(client, {}, drafts);
+    const key = draftKey(client.state.connection, KEY);
+    // The send is refused once, after a while.
+    const refusal = deferred<void>();
+    let refuse = true;
+    const apply = drawn.runtime.send;
+    drawn.runtime.send = (async (command: BridgeCommand) => {
+      if (command.type === "sendMessage" && refuse) {
+        refuse = false;
+        await refusal.promise;
+        throw new Error("Refused here.");
+      }
+      return apply(command);
+    }) as Runtime["send"];
+    await focus(drawn);
+    await typeAt(drawn, "/");
+    await flush();
+    await choose(drawn, SLASH_ROWS[1]!);
+    await typeAt(drawn, "for Boston");
+    await press(one(drawn, "send"));
+    // While it is on its way, /status is chosen and more is typed.
+    await typeAt(drawn, "/");
+    await flush();
+    await choose(drawn, SLASH_ROWS[2]!);
+    await typeAt(drawn, "later");
+    await flush();
+    writes.length = 0;
+    await act(async () => refusal.resolve());
+    await flush();
+    expect(writes[0]).toMatchObject({
+      drafts: { [key]: "for Boston\n/status later" },
+      chips: { [key]: { insert: "/weather" } },
+      held: [],
+    });
+    expect(chip(drawn)).toBe("Bot skill, /weather");
+    await press(one(drawn, "send"));
+    await act(() => until(() => sentTexts(gateway).length === 1));
+    expect(sentTexts(gateway)).toEqual(["/weather for Boston\n/status later"]);
+    client.stop();
+  });
+
+  it("held when iOS ended the app, its send comes back on the next launch with its own chip, a chip chosen meanwhile after it as its text", async () => {
+    const { client, gateway } = await openTask();
+    const storage = memoryStorage();
+    const key = draftKey(client.state.connection, KEY);
+    const before = createDrafts(storage);
+    await before.ready;
+    before.hold(key, "for Boston", undefined, 0, WEATHER);
+    before.set(key, "", STATUS);
+    await sleep(10);
+    const drafts = createDrafts(storage, client.store);
+    await drafts.ready;
+    const drawn = await draw(client, {}, drafts);
+    expect(chip(drawn)).toBe("Bot skill, /weather");
+    expect(field(drawn).props.value).toBe("for Boston\n/status");
+    await press(one(drawn, "send"));
+    await act(() => until(() => sentTexts(gateway).length === 1));
+    expect(sentTexts(gateway)).toEqual(["/weather for Boston\n/status"]);
+    client.stop();
+  });
+
+  it("is chosen in the store change that takes its trigger out of the words", async () => {
+    const { client, gateway } = await openTask();
+    lists(gateway);
+    const { store, writes } = recording();
+    const drafts = createDrafts(store, client.store);
+    await drafts.ready;
+    const drawn = await draw(client, {}, drafts);
+    const key = draftKey(client.state.connection, KEY);
+    await focus(drawn);
+    await typeAt(drawn, "/wea");
+    await flush();
+    writes.length = 0;
+    await choose(drawn, SLASH_ROWS[1]!);
+    expect(writes[0]).toMatchObject({ drafts: {}, chips: { [key]: { insert: "/weather" } } });
+    expect(writes[0]!.drafts).toEqual({});
+    client.stop();
+  });
+
+  it("gives way with its words, as one draft: past the most kept, the oldest goes whole", async () => {
+    const drafts = createDrafts(memoryStorage());
+    await drafts.ready;
+    drafts.set("g|old", "for Boston", WEATHER);
+    for (let each = 0; each < MAX_DRAFTS; each++) drafts.set(`g|words-${each}`, "newer");
+    expect([drafts.get("g|old"), drafts.chip("g|old")]).toEqual(["", null]);
+    drafts.set("g|old", "for Boston", WEATHER);
+    for (let each = 0; each < MAX_DRAFTS; each++) drafts.setChip(`g|chip-${each}`, STATUS);
+    expect([drafts.get("g|old"), drafts.chip("g|old")]).toEqual(["", null]);
+  });
+});
+
+describe("a credential this device holds", () => {
+  const redact = (text: string) => text.split("held-credential").join("•••");
+
+  it("is not shown or said in a row or the chip chosen from it: rows are scrubbed before they are matched, and one that would insert it is left out", async () => {
+    const { client, gateway } = await openTask();
+    lists(gateway);
+    gateway.handlers["skills.library.list"] = () =>
+      library([{ ...tide, slug: "tide-held-credential", description: "Reads held-credential." }]);
+    gateway.handlers["chat.metadata"] = () => ({
+      commands: [
+        { name: "status", textAliases: ["/status"], description: "Show status." },
+        { name: "weather", textAliases: ["/weather"], description: "Run weather." },
+        { name: "held", textAliases: ["/held-credential"], description: "Carries it." },
+      ],
+    });
+    const drawn = await draw(client, { redact });
+    await focus(drawn);
+    await typeAt(drawn, "/");
+    await flush();
+    expect(rows(drawn)).toEqual([
+      "tide-•••, Your skill, Reads •••.",
+      "/weather, Bot skill, Get the weather.",
+      "/status, Command, Show status.",
+    ]);
+    expect(textOf(one(drawn, "composer-menu"))).not.toContain("held");
+    // Typed, it matches nothing.
+    await typeAt(drawn, "/held");
+    expect(all(drawn, "composer-menu-empty")).toHaveLength(1);
+    await typeAt(drawn, "/");
+    await choose(drawn, "tide-•••, Your skill, Reads •••.");
+    expect(chip(drawn)).toBe("Your skill, tide-•••");
+    expect(native.announced).toContain("tide-••• added");
+    expect(drawn.drafts.chip(draftKey(client.state.connection, KEY))?.name).toBe("tide-•••");
+    client.stop();
+  });
+
+  it("is not shown or said in a chip kept from before it was known", async () => {
+    const { client } = await openTask();
+    const key = draftKey(client.state.connection, KEY);
+    const kept = { kind: "command", name: "held-credential", insert: "/held-credential" };
+    const drafts = createDrafts(
+      memoryStorage({ drafts: JSON.stringify({ drafts: {}, chips: { [key]: kept } }) }),
+      client.store,
+    );
+    await drafts.ready;
+    const drawn = await draw(client, { redact }, drafts);
+    const token = one(drawn, "token-chip");
+    expect(token.props.accessibilityLabel).toBe("Command, /•••");
+    expect(token.props.accessibilityActions).toEqual([{ name: "remove", label: "Remove /•••" }]);
+    expect(textOf(token)).not.toContain("held");
+    await act(async () =>
+      token.props.onAccessibilityAction({ nativeEvent: { actionName: "remove" } }),
+    );
+    expect(native.announced.at(-1)).toBe("••• removed");
+    client.stop();
+  });
+});
+
+describe("the menu closes", () => {
+  it('on "+", and while the connection is on another gateway than the one the chat was opened on', async () => {
+    const { client, gateway } = await openTask();
+    lists(gateway);
+    const drafts = createDrafts(memoryStorage(), client.store);
+    await drafts.ready;
+    const another = { ...client.state.connection, gatewayId: "another" };
+    drafts.set(draftKey(another, KEY), "@J");
+    const drawn = await draw(client, {}, drafts);
+    await focus(drawn);
+    await typeAt(drawn, "@J");
+    await flush();
+    expect(open(drawn)).toBe(true);
+    await press(one(drawn, "attach"));
+    expect(open(drawn)).toBe(false);
+    await typeAt(drawn, "@J");
+    await flush();
+    expect(open(drawn)).toBe(true);
+    await drawn.update({ state: (state) => ({ ...state, connection: another }) });
+    await flush();
+    expect(open(drawn)).toBe(false);
     client.stop();
   });
 });

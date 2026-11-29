@@ -2,12 +2,14 @@
 // `mentionRows` through `readComposerMenu`) and the desktop's rules say what opens a menu, which
 // rows match and what a choice leaves (`packages/ui/src/menu-rows.ts`). Here is only what the
 // phone adds: a row the desktop offers to attach to the task first is left out, since attaching
-// and its Undo are the desktop composer's own; the list's height; what VoiceOver hears; and how a
-// refused message's chip comes back. Pure, so the unit tests cover it.
+// and its Undo are the desktop composer's own; a credential this device holds, scrubbed from
+// what a row and the chip show and say, before rows are matched or counted; the list's height;
+// and what VoiceOver hears. Pure, so the unit tests cover it.
 
 import type { MenuRow } from "@clawtrate/core";
-import { matches, MAX_SHOWN, sentText, shown, TAG } from "../../../../packages/ui/src/menu-rows.ts";
+import { matches, MAX_SHOWN, shown, TAG } from "../../../../packages/ui/src/menu-rows.ts";
 import { TOUCH } from "../theme/tokens.ts";
+import { scrubText } from "./action-details.ts";
 
 export const MENU_PHONE_WORDS = {
   /** The desktop's words where a search finds nothing (`Find.tsx`). */
@@ -19,9 +21,36 @@ export const MENU_PHONE_WORDS = {
 export const countWords = (count: number) =>
   count === 0 ? MENU_PHONE_WORDS.noMatches : `${count} ${count === 1 ? "match" : "matches"}`;
 
-/** The rows a menu shows for what was typed after its trigger. */
-export function shownRows(rows: readonly MenuRow[], query: string): MenuRow[] {
-  return rows.filter((row) => !row.attach && matches(row, query)).slice(0, MAX_SHOWN);
+/**
+ * A row or chip as the phone shows it: what it shows and what it inserts scrubbed of any
+ * credential this device holds (`scrubText`), for the screen, VoiceOver and what is kept.
+ */
+export function scrubbedRow(row: MenuRow, redact: (text: string) => string): MenuRow {
+  const scrub = (text: string) => scrubText(text, redact);
+  return {
+    ...row,
+    name: scrub(row.name),
+    description: row.description === null ? null : scrub(row.description),
+    insert: scrub(row.insert),
+  };
+}
+
+/**
+ * The rows a menu shows for what was typed after its trigger, scrubbed before they are matched
+ * and counted; a row whose inserted text carries a credential is left out.
+ */
+export function shownRows(
+  rows: readonly MenuRow[],
+  query: string,
+  redact: (text: string) => string,
+): MenuRow[] {
+  return rows
+    .flatMap((row) => {
+      const clean = scrubbedRow(row, redact);
+      return clean.insert === row.insert && !row.attach ? [clean] : [];
+    })
+    .filter((row) => matches(row, query))
+    .slice(0, MAX_SHOWN);
 }
 
 /** What VoiceOver reads for a row: what it shows, its tag, and what it does. */
@@ -37,20 +66,4 @@ export const MENU_SHARE = 0.25;
 /** The list's tallest: a quarter of the window, never less than a row and a half. */
 export function menuMaxHeight(windowHeight: number): number {
   return Math.max(TOUCH.taskRow * 1.5, windowHeight * MENU_SHARE);
-}
-
-/**
- * The draft once a refused message comes back to it: its words ahead of anything typed since, as
- * the composer brings words back, and its chip. A chip chosen meanwhile stays with what was typed
- * after it, as its text: one message has one chip, and nothing is lost.
- */
-export function returnedDraft(
-  now: { text: string; chip: MenuRow | null },
-  back: { words: string; chip: MenuRow | null },
-): { text: string; chip: MenuRow | null } {
-  const later = back.chip && now.chip ? sentText([now.chip], now.text) : now.text;
-  return {
-    text: later.trim() ? `${back.words}\n${later}` : back.words,
-    chip: back.chip ?? now.chip,
-  };
 }

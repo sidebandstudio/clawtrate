@@ -21,15 +21,16 @@
 // only, since what "/" lists is a task's. A skill or command chosen becomes the draft's chip,
 // drawn above the field, which stays the system's own, so the caret, a keyboard's marked text and
 // dictation are its as ever; it is kept with the words (`drafts.ts`) and sent in front of them.
+// What the chip shows and says is scrubbed of any credential this device holds (`scrubbedRow`).
 // The menu closes on choosing, once the trigger is gone, on a tap outside the composer
-// (`outside`), on sending, and with the chat. During a run, with something to send, the mode
-// word ("Steer", "Queue" or "Hold") stands before Stop and opens the send menu in the system's
-// sheet (presentation/send-menu.ts), as a touch and hold on Send does, which with no run offers
-// Send and Start as new task; VoiceOver has the items as actions on both. A mode chosen lasts for
-// the rest of the run, then Steer again; Queue sends with core's queue mode. Start as new task
-// makes a task under the same bot with the message, and this one stays open with its draft
-// cleared. A choice acts only while the composer is still where the sheet opened. Dictation is
-// not here yet.
+// (`outside`), on "+", on sending, with the chat, and while the connection is on another gateway
+// than the one the chat was opened on. During a run, with something to send, the mode word
+// ("Steer", "Queue" or "Hold") stands before Stop and opens the send menu in the system's sheet
+// (presentation/send-menu.ts), as a touch and hold on Send does, which with no run offers Send
+// and Start as new task; VoiceOver has the items as actions on both. A mode chosen lasts for the
+// rest of the run, then Steer again; Queue sends with core's queue mode. Start as new task makes
+// a task under the same bot with the message, and this one stays open with its draft cleared. A
+// choice acts only while the composer is still where the sheet opened. Dictation is not here yet.
 
 import {
   isStopNow,
@@ -61,7 +62,7 @@ import {
   type AccessibilityActionInfo,
 } from "react-native";
 import { currentRun, sendName } from "../../../../packages/ui/src/live.ts";
-import { chosenText, MENU_WORDS, menuAt, sentText } from "../../../../packages/ui/src/menu-rows.ts";
+import { chosenText, MENU_WORDS, menuAt } from "../../../../packages/ui/src/menu-rows.ts";
 import {
   COMPOSER_WORDS as W,
   composerView,
@@ -71,7 +72,7 @@ import {
   type SendWait,
 } from "../presentation/composer.ts";
 import { ATTACH_WORDS } from "../presentation/attachments.ts";
-import { returnedDraft } from "../presentation/composer-menus.ts";
+import { scrubbedRow } from "../presentation/composer-menus.ts";
 import { OUTBOX_WORDS, spokenState } from "../presentation/outbox.ts";
 import {
   MODE_WORD_MAX,
@@ -85,7 +86,7 @@ import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { Forgotten, type Chip } from "../attached.ts";
-import { named } from "../drafts.ts";
+import { bodyOf, named, returnedDraft } from "../drafts.ts";
 import type { ReplyTarget } from "../presentation/message-actions.ts";
 import { AttachButton, AttachedFiles, useAttach } from "./Attach.tsx";
 import { ComposerMenu, TokenChip, useMenuRead, type Outside } from "./ComposerMenu.tsx";
@@ -151,9 +152,6 @@ type Menu = {
 const say = (words: string) =>
   AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
 
-/** The words a message sends: its chip's text in front (`sentText`), or the words as typed. */
-const bodyOf = (chip: MenuRow | null, words: string) => (chip ? sentText([chip], words) : words);
-
 export function Composer({
   bot,
   taskKey,
@@ -216,6 +214,8 @@ export function Composer({
   const lost = useSyncExternalStore(drafts.subscribe, () => drafts.lostFiles(draftKey));
   // The skill or command chosen from "/", kept with the words (`drafts.ts`).
   const chip = useSyncExternalStore(drafts.subscribe, () => drafts.chip(draftKey));
+  // As the screen and VoiceOver have it (`scrubbedRow`).
+  const chipShown = chip && scrubbedRow(chip, redact);
   const setText = (next: string) => drafts.set(draftKey, next);
   const [focused, setFocused] = useState(false);
   const [notice, setNotice] = useState<{ title: string; reason: string } | null>(null);
@@ -303,7 +303,8 @@ export function Composer({
 
   // The "/" and "@" menus (F-071, F-070): what the words before the caret open (`menuAt`), only
   // for a gateway that has named itself, so a list or a chip never lands under a name it may not
-  // keep. A tap outside or Send closes the menu until the next typing, as the desktop's Escape.
+  // keep, and only while it is the one the chat was opened on. A tap outside, "+" or Send closes
+  // the menu until the next typing, as the desktop's Escape.
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   const [closed, setClosed] = useState(false);
   const caret =
@@ -311,7 +312,7 @@ export function Composer({
       ? Math.min(selection.end, text.length)
       : null;
   const typed =
-    focused && !closed && caret !== null && named(draftKey)
+    focused && !closed && caret !== null && named(draftKey) && sameStamp(opened, connection)
       ? menuAt(text.slice(0, caret), chip !== null)
       : null;
   const at = typed && (typed.trigger === "@" || taskKey !== null) ? typed : null;
@@ -328,17 +329,17 @@ export function Composer({
     if (at === null || caret === null) return;
     const chosen = chosenText(text, at, caret, row);
     const next = chosen.caret ?? 0;
-    setText(chosen.text);
-    if (chosen.caret === null) drafts.setChip(draftKey, row);
+    // The words and the chip in one store change.
+    drafts.set(draftKey, chosen.text, chosen.caret === null ? row : undefined);
     setSelection({ start: next, end: next });
     caretAt.current = next;
     say(MENU_WORDS.added(row));
     field.current?.focus();
   };
   const removeChip = () => {
-    if (!chip) return;
+    if (!chipShown) return;
     drafts.setChip(draftKey, null);
-    say(MENU_WORDS.removed(chip));
+    say(MENU_WORDS.removed(chipShown));
     field.current?.focus();
   };
 
@@ -390,11 +391,14 @@ export function Composer({
     const body = bodyOf(token, words);
     // Kept until the gateway accepts what they become, so iOS ending the app loses none; the
     // field and the chip empty, and how many files went with them is kept, in the same change.
-    const held = drafts.hold(where, body, taskKey ? undefined : bot.id, attach.count, {
+    const held = drafts.hold(
+      where,
       words,
-      chip: token,
-      quote: replyTo ? chosen : null,
-    });
+      taskKey ? undefined : bot.id,
+      attach.count,
+      token,
+      replyTo ? chosen : null,
+    );
     const pressedOn = opened;
     const O = OUTBOX_WORDS;
     const first = !connected ? O.reconnect : O.sending;
@@ -434,14 +438,8 @@ export function Composer({
       // A creation core keeps says itself what became of it, with its ways on (`NewTask`); one
       // that Use another gateway overtook brings nothing back.
       if (!held.tracked() && !(error instanceof Forgotten)) {
-        held.release();
-        // The words come back ahead of anything typed since, and the chip with them.
-        const back = returnedDraft(
-          { text: drafts.get(where), chip: drafts.chip(where) },
-          { words, chip: token },
-        );
-        drafts.set(where, back.text);
-        drafts.setChip(where, back.chip);
+        // The words come back first in the field, with their chip, in the same store change.
+        held.back();
         setNotice({
           title: taskKey ? W.notSent : W.notStarted,
           reason: refusalWords(error, redact),
@@ -494,7 +492,7 @@ export function Composer({
     const words = text;
     const token = chip;
     const body = bodyOf(token, words);
-    const held = drafts.hold(where, body, bot.id);
+    const held = drafts.hold(where, words, bot.id, 0, token);
     try {
       const { key } = await send({ type: "createTask", botId: bot.id, text: body, label: null });
       // The new task runs on its own; this viewer stays on this one.
@@ -516,12 +514,10 @@ export function Composer({
       if (refused) void send({ type: "dismissCreation", creationId: refused.id }).catch(() => {});
       // Forgotten or dropped since, nothing comes back.
       if (!held.tracked()) {
-        const back = returnedDraft(
-          { text: drafts.get(where), chip: drafts.chip(where) },
+        const back = returnedDraft({ text: drafts.get(where), chip: drafts.chip(where) }, [
           { words, chip: token },
-        );
-        drafts.set(where, back.text);
-        drafts.setChip(where, back.chip);
+        ]);
+        drafts.set(where, back.text, back.chip);
         setNotice({ title: M.notStarted, reason: refusalWords(error, redact) });
       }
     } finally {
@@ -644,7 +640,7 @@ export function Composer({
         />
       )}
       <AttachedFiles view={attach.view} line={attach.line} onRemove={attach.remove} />
-      {chip && <TokenChip chip={chip} onRemove={removeChip} />}
+      {chipShown && <TokenChip chip={chipShown} onRemove={removeChip} />}
       <View
         testID="composer"
         style={{
@@ -661,7 +657,14 @@ export function Composer({
           gap: S["space-1"],
         }}
       >
-        {attaches && <AttachButton onPress={attach.open} />}
+        {attaches && (
+          <AttachButton
+            onPress={() => {
+              setClosed(true);
+              attach.open();
+            }}
+          />
+        )}
         <TextInput
           ref={field}
           testID="composer-field"
