@@ -119,6 +119,7 @@ describe("Resend on a message the gateway says was stopped before it ran (#1299)
       id: task.id,
       steer: "withdrawn",
       runId: null,
+      notSentReason: "stopped-before-it-ran",
       error: STOPPED_BEFORE_IT_REACHED,
     });
     expect(STOPPED_BEFORE_IT_REACHED).toBe(
@@ -144,6 +145,7 @@ describe("Resend on a message the gateway says was stopped before it ran (#1299)
       error: null,
       gatewayId: stamp,
     });
+    expect(task.transcript().outbox[0]!.notSentReason).toBeUndefined();
     expect(task.seen).not.toContain("failed");
     task.holds(again.idempotencyKey);
     task.gateway.emit("chat", { runId: again.idempotencyKey, sessionKey: KEY, state: "final" });

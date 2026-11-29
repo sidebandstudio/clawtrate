@@ -1013,6 +1013,7 @@ export function liveScene(
                 status: "not-sent",
                 steer: "withdrawn",
                 runId: null,
+                notSentReason: "stopped-before-it-ran",
                 error: STOPPED_BEFORE_IT_REACHED,
               }),
             ],

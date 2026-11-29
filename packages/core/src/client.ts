@@ -5953,6 +5953,7 @@ export class ClawtrateClient {
         status: "not-sent",
         steer: "withdrawn",
         runId: null,
+        notSentReason: "stopped-before-it-ran",
         error: STOPPED_BEFORE_IT_REACHED,
       }),
       runs: activity.runs.filter((run) => run.id !== messageId || run.origin !== "local"),
