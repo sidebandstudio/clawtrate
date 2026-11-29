@@ -84,6 +84,7 @@ import {
   inject,
   launch,
   layout,
+  lookWords,
   leaving,
   lit,
   measuredWindows,
@@ -116,6 +117,7 @@ import {
   shoot,
   stampPattern,
   steps,
+  stillWords,
   switcherSnapshot,
   tap,
   tapsTaken,
@@ -212,6 +214,33 @@ function runOnGateway(run: HeldRun, botId: string, key: string, message: string)
       "--json",
     ]);
   return startHeld(run, start, unhold);
+}
+
+/** `bot`'s working avatar on Home, if `shown` has one: an `avatar-working` in the bot's row. */
+function workingAvatar(shown: Awaited<ReturnType<typeof layout>>, bot: string) {
+  const row = shown.get(`bot-${bot}`)?.[0];
+  return (
+    row &&
+    shown
+      .get("avatar-working")
+      ?.find((b) => b.y1 >= row.y1 - 4 && b.y2 <= row.y2 + 4 && b.x1 >= row.x1)
+  );
+}
+
+/**
+ * Fails unless `bot`'s avatar moves in `region` (`moves`). A look that saw no motion says what it
+ * saw and whether the avatar was still working on screen afterwards (#500). Each look is noted.
+ */
+async function expectMoving(
+  bot: string,
+  region: { x1: number; y1: number; x2: number; y2: number },
+  pointsWide: number,
+  note: (line: string) => void,
+) {
+  const look = await moves(region, pointsWide);
+  note(lookWords(look));
+  if (look.answer === "still")
+    throw new Error(stillWords(look, workingAvatar(await layout(), bot) !== undefined));
 }
 
 /**
@@ -1245,11 +1274,12 @@ describe("the iOS app", () => {
     await steps("working", runs.first.held.working);
     // The working avatar moves: frames of its place on screen differ.
     const home = await layout();
-    const row = home.get("bot-marlow")![0]!;
-    const avatar = home
-      .get("avatar-working")!
-      .find((b) => b.y1 >= row.y1 - 4 && b.y2 <= row.y2 + 4 && b.x1 >= row.x1)!;
-    expect(await moves(avatar, home.get("home")![0]!.x2)).toBe(true);
+    await expectMoving(
+      "marlow",
+      workingAvatar(home, "marlow")!,
+      home.get("home")![0]!.x2,
+      (line) => void annotate(line),
+    );
     await steps("open-run", runs.first.held["open-run"]);
     await shoot("running");
 
@@ -2401,12 +2431,14 @@ describe("the iOS app", () => {
         return { shown, wide, region: { x1: left, y1: top, x2: left + side, y2: top + side } };
       };
       const moving = await working("avatar-moving");
-      expect(await moves(moving.region, moving.wide)).toBe(true);
+      await expectMoving("pip", moving.region, moving.wide, (line) => void annotate(line));
       reduceMotion(true);
       onTestFinished(() => reduceMotion(false));
       launch({ devGateway: avatarGateway.url });
       const still = await working("avatar-still");
-      expect(await moves(still.region, still.wide)).toBe(false);
+      const look = await moves(still.region, still.wide);
+      void annotate(lookWords(look));
+      expect(look.answer).toBe("still");
       expectPaint(still.shown, screen(still.wide), "pip", lantern, [[30.6, 10.2, AVATAR_BALL]]);
       run.release();
       await run.ended(annotate);

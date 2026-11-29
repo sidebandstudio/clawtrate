@@ -14,6 +14,7 @@
 // Arguments after the command go to Vitest (`pnpm mobile:check --bail=1`).
 // CLAWTRATE_IOS_DEVICE_TYPE and CLAWTRATE_IOS_RUNTIME choose another device;
 // on an iPhone Duo the checks written for it run too (docs/development/ios.md).
+// The checks and the device run in one time zone and locale, whatever the shell's (pin.ts).
 
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, readdirSync, rmSync } from "node:fs";
@@ -35,6 +36,14 @@ import {
   writeRecord,
   type CheckRecord,
 } from "./check-run.ts";
+import {
+  CHECKS_ENV,
+  checksSetting,
+  deviceSetting,
+  pinDiffers,
+  pinLocale,
+  SIMULATOR_ENV,
+} from "./pin.ts";
 import { findDeveloperDir } from "./xcode.ts";
 
 const REPO = join(import.meta.dirname, "../../..");
@@ -206,7 +215,7 @@ export async function main(): Promise<number> {
   if (!existsSync(APP_PATH))
     throw new Error(`There is no build at ${APP_PATH}. Run pnpm mobile:build first.`);
   const developerDir = findDeveloperDir();
-  const env: NodeJS.ProcessEnv = { ...process.env, DEVELOPER_DIR: developerDir };
+  const env: NodeJS.ProcessEnv = { ...process.env, DEVELOPER_DIR: developerDir, ...SIMULATOR_ENV };
   const { maestro, javaHome } = tools(env);
 
   const previous = readRecord(RECORD);
@@ -264,6 +273,14 @@ export async function main(): Promise<number> {
         killSignal: "SIGKILL",
       });
     bootDevice(record.device, ["ui", record.device, "appearance", "light"], within);
+    // Before the app is installed: the device's locale, then both sides' zone and locale compared.
+    pinLocale(record.device, within);
+    const checks = checksSetting({ ...env, ...CHECKS_ENV });
+    const differs = pinDiffers(checks, deviceSetting(record.device, within));
+    if (differs) throw new Error(differs);
+    console.log(
+      `Time zone and locale, on the checks and the Simulator: ${checks.zone}, ${checks.locale}`,
+    );
     // Timed apart from the appearance command, which `bootDevice` times, so CI shows each.
     installApp(record.device, APP_PATH, within);
     if (stopping) return 130;
@@ -288,6 +305,7 @@ export async function main(): Promise<number> {
         detached: true,
         env: {
           ...env,
+          ...CHECKS_ENV,
           ...driverEnv,
           JAVA_HOME: javaHome,
           CLAWTRATE_IOS_MAESTRO: maestro,

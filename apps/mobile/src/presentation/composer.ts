@@ -2,9 +2,17 @@
 // conversation.md, section 15): the desktop's composer as `composerFor` reads a run, with the
 // iPhone's placeholder, "Ask <Bot>", and a field that grows to a limit at every text size. The
 // phone draws no question or approval yet, so where the desktop says "Answer above" it says to
-// answer on the computer. Pure, so the unit tests cover it.
+// answer on the computer. Send, Resend and Send again go only to the gateway the screen was opened
+// on, once its list comes from it (`sendWait`). Pure, so the unit tests cover it.
 
-import { MAX_ERROR_JSON_CHARS, type Transcript } from "@clawtrate/core";
+import {
+  gatewayStamp,
+  MAX_ERROR_JSON_CHARS,
+  sameStamp,
+  type ClawtrateState,
+  type GatewayStamp,
+  type Transcript,
+} from "@clawtrate/core";
 import { composerFor, type ComposerView } from "../../../../packages/ui/src/live.ts";
 import { TOUCH } from "../theme/tokens.ts";
 
@@ -17,6 +25,11 @@ export const COMPOSER_WORDS = {
   notStarted: "Couldn't start this task.",
   stopNow: "Couldn't ask for Stop.",
   stopNowWhy: "The current turn isn't available to stop here.",
+  /** A Send pressed while it waits (`sendWait`): the words stay. */
+  waiting: "Waiting for the gateway. Your words stay here.",
+  naming: "Waiting for the gateway to say who it is. Your words stay here.",
+  elsewhere: "This chat is from another gateway. Go back and open the task again to send there.",
+  retry: "Retry",
   newTask: "New task",
   /** The title a new task has until the gateway's list names it. */
   newTaskTitle: "New task",
@@ -41,11 +54,34 @@ export function composerView(
 }
 
 /**
- * Why core refused, cut as core cuts an outbox message's reason (`MAX_ERROR_JSON_CHARS` of JSON
- * text, never inside a character), so a refusal says as much as a failed message does.
+ * Why Send waits, or null when it goes: only to the gateway the screen was opened on (`opened`),
+ * once the list it shows came from that gateway. "elsewhere": another gateway is named now;
+ * "naming": connected, and the gateway hasn't said who it is (Retry asks again); "waiting":
+ * anything else, such as the list still on its way.
  */
-export function refusalWords(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
+export type SendWait = "waiting" | "naming" | "elsewhere";
+
+export function sendWait(
+  opened: GatewayStamp,
+  state: Pick<ClawtrateState, "connection" | "discovery">,
+): SendWait | null {
+  const now = gatewayStamp(state.connection);
+  if (sameStamp(opened, now) && sameStamp(state.discovery.tasksRead, now)) return null;
+  if (
+    opened.target !== now.target ||
+    (opened.gatewayId !== null && now.gatewayId !== null && opened.gatewayId !== now.gatewayId)
+  )
+    return "elsewhere";
+  return state.connection.status === "connected" && now.gatewayId === null ? "naming" : "waiting";
+}
+
+/**
+ * Why core refused, with every credential this host holds scrubbed out first (`redact`), then cut
+ * as core cuts an outbox message's reason (`MAX_ERROR_JSON_CHARS` of JSON text, never inside a
+ * character), so a refusal says as much as a failed message does and no cut leaves part of one.
+ */
+export function refusalWords(error: unknown, redact: (text: string) => string): string {
+  const text = redact(error instanceof Error ? error.message : String(error));
   let length = 2;
   let end = 0;
   for (const character of text) {

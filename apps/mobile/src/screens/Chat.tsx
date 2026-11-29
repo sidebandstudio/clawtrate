@@ -74,7 +74,8 @@ import { Access } from "../components/Access.tsx";
 import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Button, Dot, Txt } from "../components/ui.tsx";
-import { useGatewayRead } from "../gateway-read.ts";
+import { useGatewayRead, useOpenedOn } from "../gateway-read.ts";
+import { sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { canLoadFiles } from "../presentation/bot-files.ts";
@@ -486,6 +487,9 @@ export function Chat({
     if (ready) onRead(task);
   }, [ready, task, onRead]);
   useGatewayRead(state.connection, task, ready, send);
+  // The gateway this chat was opened on: Send and Resend go only to it (`sendWait`).
+  const opened = useOpenedOn(state.connection);
+  const wait = sendWait(opened, state);
 
   // The strip's phase: after a drop it says what failed, and the chat doesn't repeat it.
   const phase = useSyncPhase(state, task.key);
@@ -509,7 +513,7 @@ export function Chat({
         transcript,
         online,
         bot.name,
-        canWrite(state.connection),
+        canWrite(state.connection) && wait === null,
       ).map((row) => redactRow(row, redact))
     : [];
   const hasConversation =
@@ -878,6 +882,8 @@ export function Chat({
             transcript={transcript}
             connected={online}
             connection={state.connection}
+            opened={opened}
+            wait={wait}
             draft={task.key}
             autoFocus={autoFocus}
             replyToId={actions.replying?.messageId ?? null}

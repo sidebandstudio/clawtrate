@@ -30,7 +30,9 @@ import {
 import { READ_SCOPES } from "../../../packages/core/src/scopes.ts";
 import { fullDate } from "../../../packages/ui/src/format.ts";
 import { messageOf } from "../../../packages/ui/src/message-words.ts";
+import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
+import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, draftKey, type Drafts } from "../src/drafts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
@@ -96,7 +98,10 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   StatusStrip: "StatusStrip",
 }));
 // The gateway's read mark has tests of its own (access.test.ts).
-vi.mock("../src/gateway-read.ts", () => ({ useGatewayRead: () => {} }));
+vi.mock("../src/gateway-read.ts", async (load) => ({
+  ...(await load<typeof GatewayReadModule>()),
+  useGatewayRead: () => {},
+}));
 vi.mock("../src/host/index.ts", () => ({
   createIosHost: () => {
     throw new Error("the unit tests start no iOS host");
@@ -224,7 +229,8 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
       return session.apply(command);
     },
     redact: (text: string) => text.replaceAll(SECRET, REDACTED),
-    readOn: () => null,
+    // Where each task history shown was read, as the app's runtime keeps it.
+    readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts,
   } as unknown as Runtime;
   function Live({ task, state: shape }: Screen) {
