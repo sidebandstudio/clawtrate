@@ -1,0 +1,699 @@
+import {
+  changesUnlisted,
+  commandsSince,
+  finishedChanges,
+  type Bot,
+  type ClawtrateState,
+  type GatewayStamp,
+  type Task,
+  type TaskFileList,
+  type Transcript,
+  type WorkspacePage,
+} from "@clawtrate/core";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+} from "react";
+import {
+  AccessibilityInfo,
+  Image,
+  Pressable,
+  ScrollView,
+  View,
+  type ViewStyle,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { stampTime } from "../../../../packages/ui/src/format.ts";
+import { folderOf, formatSize } from "../../../../packages/ui/src/work/files-format.ts";
+import { FileIcon, FolderIcon } from "../components/icons.tsx";
+import { useReduceMotion } from "../components/motion.ts";
+import { Markdown } from "../components/Markdown.tsx";
+import { BackButton } from "../components/Top.tsx";
+import { Button, Txt } from "../components/ui.tsx";
+import { createViewer } from "../host/share.ts";
+import { useRuntime, type Runtime } from "../runtime.ts";
+import {
+  changeMarks,
+  fileConnection,
+  previewBody,
+  previewVersion,
+  readPreview,
+  sortFiles,
+  workspaceMarks,
+  type FileSelection,
+  type Preview,
+  type Sort,
+} from "../task-files.ts";
+import { S, TOUCH, useTheme } from "../theme/index.ts";
+
+// Wait for a burst of file-tool results to settle, as the desktop Files tab does.
+const REFETCH_AFTER_MS = 600;
+
+type Scope = { connectedAt: number | null; current: () => number | null };
+type ReadState<T> = { value: T | null; loading: boolean; error: string | null };
+type Loader<T> = (current: () => boolean) => Promise<T | null>;
+
+function useFileRead<T>(scope: Scope, load: Loader<T>, version: string | number) {
+  const [state, setState] = useState<ReadState<T>>({ value: null, loading: false, error: null });
+  const { connectedAt, current } = scope;
+  const request = useRef<object | null>(null);
+  const failed = useRef<Loader<T> | null>(null);
+
+  useLayoutEffect(
+    () => () => {
+      request.current = null;
+    },
+    [connectedAt, current, load],
+  );
+
+  const fetch = useCallback(
+    (loader = load) => {
+      if (connectedAt === null || current() !== connectedAt) return;
+      const ticket = {};
+      request.current = ticket;
+      const live = () => request.current === ticket && current() === connectedAt;
+      setState((previous) => ({ ...previous, loading: true }));
+      void loader(live).then(
+        (value) => {
+          if (!live() || value === null) return;
+          failed.current = null;
+          setState({ value, loading: false, error: null });
+        },
+        (error: unknown) => {
+          if (!live()) return;
+          failed.current = loader;
+          setState((previous) => ({
+            ...previous,
+            loading: false,
+            error: error instanceof Error ? error.message : String(error),
+          }));
+        },
+      );
+    },
+    [connectedAt, current, load],
+  );
+
+  useEffect(() => {
+    let live = true;
+    void Promise.resolve().then(() => {
+      if (live) fetch();
+    });
+    return () => {
+      live = false;
+    };
+  }, [fetch]);
+
+  const seen = useRef(version);
+  useEffect(() => {
+    if (seen.current === version) return;
+    seen.current = version;
+    const timer = setTimeout(fetch, REFETCH_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [fetch, version]);
+
+  return {
+    ...state,
+    loading: connectedAt !== null && state.loading,
+    refresh: fetch,
+    retry: () => fetch(failed.current ?? load),
+  };
+}
+
+const markWords = {
+  writing: "Writing…",
+  "this-run": "Changed this run",
+  "last-run": "Changed last run",
+};
+const announce = (text: string) =>
+  AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
+const target = { minHeight: TOUCH.taskRow };
+
+function LevelTitle({ text }: { text: string }) {
+  const heading = useRef<ComponentRef<typeof View>>(null);
+  useEffect(() => {
+    if (heading.current) AccessibilityInfo.sendAccessibilityEvent(heading.current, "focus");
+  }, []);
+  return (
+    <View ref={heading} accessible accessibilityRole="header" accessibilityLabel={text}>
+      <Txt size={S["text-lg"]} weight="strong">
+        {text}
+      </Txt>
+    </View>
+  );
+}
+
+function FileRow({
+  name,
+  detail,
+  folder = false,
+  onPress,
+}: {
+  name: string;
+  detail: string;
+  folder?: boolean;
+  onPress: () => void;
+}) {
+  const { c } = useTheme();
+  const Icon = folder ? FolderIcon : FileIcon;
+  return (
+    <Pressable
+      testID={folder ? "task-folder-row" : "task-file-row"}
+      accessibilityRole="button"
+      accessibilityLabel={[name, detail].filter(Boolean).join(", ")}
+      onPress={() => onPress()}
+      style={({ pressed }) => ({
+        ...target,
+        flexDirection: "row",
+        gap: S["space-3"],
+        alignItems: "center",
+        padding: S["space-3"],
+        borderRadius: S["radius-md"],
+        backgroundColor: pressed ? c["bg-selected"] : c["bg-bubble"],
+      })}
+    >
+      <View accessibilityElementsHidden>
+        <Icon color={c["text-muted"]} />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Txt weight="medium">{name}</Txt>
+        {detail !== "" && <Txt color="text-muted">{detail}</Txt>}
+      </View>
+    </Pressable>
+  );
+}
+
+function Trouble({ text, retry, online }: { text: string; retry: () => void; online: boolean }) {
+  useEffect(() => {
+    announce(text);
+  }, [text]);
+  return (
+    <View testID="task-files-error" style={{ gap: S["space-2"], alignItems: "flex-start" }}>
+      <Txt>{text}</Txt>
+      <Button label="Try again" onPress={retry} disabled={!online} style={target} />
+    </View>
+  );
+}
+
+function ListingControls({
+  sort,
+  setSort,
+  checkedAt,
+  online,
+  busy,
+  refresh,
+  command,
+}: {
+  sort: Sort;
+  setSort: (sort: Sort) => void;
+  checkedAt: number | null;
+  online: boolean;
+  busy: boolean;
+  refresh: () => void;
+  command: boolean;
+}) {
+  return (
+    <>
+      <View style={styles.controls}>
+        <Button
+          label={sort === "name" ? "Name" : "Modified"}
+          spoken={
+            sort === "name"
+              ? "Sorted by name. Sort by modified time"
+              : "Sorted by modified time. Sort by name"
+          }
+          onPress={() => setSort(sort === "name" ? "modified" : "name")}
+          style={target}
+        />
+        {online && (
+          <Button label="Refresh" busy={busy} disabled={busy} onPress={refresh} style={target} />
+        )}
+      </View>
+      <Txt color="text-muted">
+        {busy
+          ? "Checking…"
+          : checkedAt !== null
+            ? `${online ? "Checked" : "Last checked"} ${stampTime(checkedAt)}`
+            : online
+              ? "Checking…"
+              : "Not connected to the gateway."}
+      </Txt>
+      {command && (
+        <Txt color="text-muted">Commands ran since then. Refresh to see what they changed.</Txt>
+      )}
+    </>
+  );
+}
+
+function Folder({
+  scope,
+  path,
+  bot,
+  transcript,
+  list,
+  version,
+  onOpen,
+  onFolder,
+}: {
+  scope: Scope;
+  path: string;
+  bot: Bot;
+  transcript: Transcript | undefined;
+  list: TaskFileList | null;
+  version: number;
+  onOpen: (file: FileSelection) => void;
+  onFolder: (path: string, name: string) => void;
+}) {
+  const { send, redact } = useRuntime();
+  const [sort, setSort] = useState<Sort>("name");
+  const load = useCallback(
+    () => send({ type: "listWorkspace", botId: bot.id, path, offset: 0 }),
+    [send, bot.id, path],
+  );
+  const folder = useFileRead<WorkspacePage>(scope, load, version);
+  const page = folder.value;
+  const online = scope.connectedAt !== null;
+  const marks = workspaceMarks(list, changeMarks(transcript));
+  return (
+    <>
+      {path !== "" && <Txt color="text-muted">{redact(path)}</Txt>}
+      <ListingControls
+        sort={sort}
+        setSort={setSort}
+        checkedAt={page?.checkedAt ?? null}
+        online={online}
+        busy={folder.loading}
+        refresh={() => folder.refresh()}
+        command={!!(page && transcript && commandsSince(transcript, page.checkedAt))}
+      />
+      {folder.error !== null && (
+        <Trouble
+          text={redact(`Couldn't load this folder. ${folder.error}`)}
+          retry={folder.retry}
+          online={online}
+        />
+      )}
+      {page?.missing && (
+        <Trouble text="This folder is missing." retry={() => folder.refresh()} online={online} />
+      )}
+      {page && !page.missing && page.entries.length === 0 && <Txt>This folder is empty.</Txt>}
+      {page &&
+        sortFiles(page.entries, sort).map((entry) => {
+          const directory = entry.kind === "directory";
+          const mark = marks.get(entry.path);
+          const detail = [
+            directory ? "Folder" : formatSize(entry.size),
+            entry.updatedAt === null ? "" : stampTime(entry.updatedAt),
+            mark ? markWords[mark] : "",
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          return (
+            <FileRow
+              key={entry.path}
+              name={redact(entry.name)}
+              detail={detail}
+              folder={directory}
+              onPress={() =>
+                directory
+                  ? onFolder(entry.path, entry.name)
+                  : onOpen({ ...entry, source: "workspace" })
+              }
+            />
+          );
+        })}
+      {page && page.nextOffset < page.totalEntries && (
+        <>
+          <Txt color="text-muted">
+            {page.entries.length} of {page.totalEntries} items
+          </Txt>
+          <Button
+            label="Show more"
+            onPress={() =>
+              folder.refresh(async () => {
+                const next = await send({
+                  type: "listWorkspace",
+                  botId: bot.id,
+                  path,
+                  offset: page.nextOffset,
+                });
+                return next.missing
+                  ? next
+                  : { ...next, entries: [...page.entries, ...next.entries] };
+              })
+            }
+            disabled={!online || folder.loading}
+            style={target}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+function Reader({
+  scope,
+  subscribe,
+  file,
+  bot,
+  taskKey,
+  list,
+  transcript,
+}: {
+  scope: Scope;
+  subscribe: Runtime["client"]["store"]["subscribe"];
+  file: FileSelection;
+  bot: Bot;
+  taskKey: string;
+  list: TaskFileList | null;
+  transcript: Transcript | undefined;
+}) {
+  const { redact, send, shareFile } = useRuntime();
+  const load = useCallback<Loader<Preview>>(
+    (current) => readPreview(send, file, taskKey, bot.id, current),
+    [send, file, taskKey, bot.id],
+  );
+  const read = useFileRead(scope, load, previewVersion(transcript, list, file));
+  const [failedImage, setFailedImage] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const activeShare = useRef<ReturnType<typeof createViewer> | null>(null);
+  const value = read.value;
+  const { connectedAt, current } = scope;
+  const online = connectedAt !== null;
+  useLayoutEffect(
+    () => () => {
+      activeShare.current?.leave();
+    },
+    [connectedAt, current],
+  );
+
+  const facts = value && "facts" in value ? value.facts : null;
+  const name = redact(facts?.name ?? file.name);
+  const size = facts?.size ?? file.size;
+  const modified = facts?.updatedAt ?? file.updatedAt;
+  const mimeType = facts?.mimeType ?? (value?.status === "content" ? value.mimeType : null);
+  const reduceMotion = useReduceMotion(
+    value?.status === "content" && value.mimeType === "image/gif",
+  );
+  const body = useMemo(
+    () => (value ? previewBody(value, file.name, bot.name, reduceMotion) : null),
+    [value, file.name, bot.name, reduceMotion],
+  );
+  const lastHash = useRef<string | null>(null);
+  useEffect(() => {
+    if (value?.status !== "content") return;
+    if (lastHash.current !== null && value.hash !== lastHash.current) announce(`${name} updated`);
+    lastHash.current = value.hash;
+  }, [name, value]);
+
+  const share = () => {
+    if (
+      value?.status !== "content" ||
+      connectedAt === null ||
+      current() !== connectedAt ||
+      activeShare.current
+    )
+      return;
+    const viewer = createViewer();
+    activeShare.current = viewer;
+    const stop = subscribe(() => {
+      if (current() !== connectedAt) viewer.leave();
+    });
+    setSharing(true);
+    setShareError(null);
+    void shareFile(name, value.data, viewer)
+      .then(
+        (outcome) => {
+          if (viewer.gone()) return;
+          if (outcome === "saved") announce(`Saved ${name}`);
+          if (outcome === "shared") announce(`Shared ${name}`);
+        },
+        (error: unknown) => {
+          if (!viewer.gone())
+            setShareError(redact(error instanceof Error ? error.message : String(error)));
+        },
+      )
+      .finally(() => {
+        stop();
+        if (activeShare.current === viewer) {
+          activeShare.current = null;
+          setSharing(false);
+        }
+      });
+  };
+
+  const imageFailed = value?.status === "content" && failedImage === value.hash;
+  const failed = read.error ?? (value?.status === "failed" ? value.message : null);
+  const retry = () => {
+    if (imageFailed) setFailedImage(null);
+    read.refresh();
+  };
+  return (
+    <>
+      <Txt color="text-muted">{redact(facts?.path ?? file.path)}</Txt>
+      {size !== null && <Txt color="text-muted">{formatSize(size)}</Txt>}
+      {modified !== null && <Txt color="text-muted">Modified {stampTime(modified)}</Txt>}
+      {mimeType && <Txt color="text-muted">{redact(mimeType)}</Txt>}
+      {value?.status === "content" && (
+        <View style={styles.controls}>
+          <Button
+            label="Share"
+            hint="Opens the share sheet"
+            onPress={share}
+            busy={sharing}
+            disabled={!online || sharing}
+            style={target}
+          />
+          <Button
+            label="Save to Files"
+            hint="Choose Save to Files in the share sheet"
+            onPress={share}
+            busy={sharing}
+            disabled={!online || sharing}
+            style={target}
+          />
+        </View>
+      )}
+      {shareError !== null && <Trouble text={shareError} retry={share} online={online} />}
+      {(failed !== null || imageFailed || value?.status === "missing") && (
+        <Trouble
+          text={redact(
+            `Couldn't open ${name}. ${failed ?? (imageFailed ? "This iPhone couldn't draw the picture." : "This file is missing.")}`,
+          )}
+          retry={retry}
+          online={online}
+        />
+      )}
+      {read.loading && <Txt color="text-muted">Opening…</Txt>}
+      {!value && !online && <Txt color="text-muted">Not connected to the gateway.</Txt>}
+      {body?.kind === "note" && value?.status !== "failed" && value?.status !== "missing" && (
+        <Txt>{redact(body.text)}</Txt>
+      )}
+      {body?.kind === "text" && (
+        <View testID="task-file-text">
+          {body.markdown ? (
+            <Markdown text={redact(body.text)} filePreview />
+          ) : (
+            <Txt selectable>{redact(body.text)}</Txt>
+          )}
+        </View>
+      )}
+      {body?.kind === "image" && value?.status === "content" && !imageFailed && (
+        <Image
+          accessible
+          accessibilityLabel={name}
+          accessibilityRole="image"
+          source={{ uri: body.uri }}
+          resizeMode="contain"
+          style={styles.picture}
+          onError={() => setFailedImage(value.hash)}
+        />
+      )}
+    </>
+  );
+}
+
+export function TaskInfo({
+  state,
+  opened,
+  task,
+  bot,
+  transcript,
+  onClose,
+}: {
+  state: ClawtrateState;
+  opened: GatewayStamp;
+  task: Task;
+  bot: Bot;
+  transcript: Transcript | undefined;
+  onClose: () => void;
+}) {
+  const { c } = useTheme();
+  const { send, client, redact } = useRuntime();
+  const current = useCallback(() => fileConnection(client.store.get(), opened), [client, opened]);
+  const scope = { connectedAt: fileConnection(state, opened), current };
+  const [sort, setSort] = useState<Sort>("modified");
+  const [folders, setFolders] = useState<{ path: string; name: string }[]>([]);
+  const [file, setFile] = useState<FileSelection | null>(null);
+  const version = transcript ? finishedChanges(transcript) : 0;
+  const load = useCallback(() => send({ type: "listTaskFiles", key: task.key }), [send, task.key]);
+  const listing = useFileRead<TaskFileList>(scope, load, version);
+  const list = listing.value;
+  const loadedAt = transcript?.loadedAt;
+  const seenHistory = useRef(loadedAt);
+  useEffect(() => {
+    if (seenHistory.current === loadedAt) return;
+    seenHistory.current = loadedAt;
+    if (transcript && (list ? changesUnlisted(transcript, list) : listing.error !== null)) {
+      const timer = setTimeout(listing.refresh, REFETCH_AFTER_MS);
+      return () => clearTimeout(timer);
+    }
+  }, [loadedAt, list, listing.error, listing.refresh, transcript]);
+
+  const online = scope.connectedAt !== null;
+  const workspace = `${bot.name}'s workspace`;
+  const folder = folders.at(-1);
+  const upFrom = folders.at(-2)?.name ?? "this task's files";
+  const title = file?.name ?? folder?.name ?? task.title;
+  const back = file
+    ? `Back to ${folder?.name ?? "this task's files"}`
+    : folder
+      ? `Back to ${upFrom}`
+      : "Back to chat";
+  const goBack = () => {
+    if (file) setFile(null);
+    else if (folder) setFolders((previous) => previous.slice(0, -1));
+    else onClose();
+  };
+  const openFolder = (path: string, name: string) =>
+    setFolders((previous) => [...previous, { path, name }]);
+  const marks = changeMarks(transcript);
+  const sorted = sortFiles(list?.files ?? [], sort);
+
+  return (
+    <SafeAreaView
+      testID="task-info"
+      accessibilityViewIsModal
+      style={[styles.overlay, { backgroundColor: c.bg }]}
+    >
+      <View style={styles.header}>
+        <BackButton label={redact(back)} onPress={goBack} />
+      </View>
+      <ScrollView
+        key={JSON.stringify([folder?.path, file?.source, file?.path])}
+        contentContainerStyle={styles.content}
+        testID={file ? "task-file-preview" : folder ? "task-folder" : "task-info-details"}
+      >
+        <LevelTitle text={redact(title)} />
+        {file ? (
+          <Reader
+            scope={scope}
+            subscribe={client.store.subscribe}
+            file={file}
+            bot={bot}
+            taskKey={task.key}
+            list={list}
+            transcript={transcript}
+          />
+        ) : folder ? (
+          <Folder
+            scope={scope}
+            path={folder.path}
+            bot={bot}
+            transcript={transcript}
+            list={list}
+            version={version}
+            onOpen={setFile}
+            onFolder={openFolder}
+          />
+        ) : (
+          <>
+            <Txt>{redact(bot.name)}</Txt>
+            {bot.model && <Txt color="text-muted">Model · {redact(bot.model)}</Txt>}
+            <Txt color="text-muted">
+              Last activity · {task.updatedAt === null ? "Unknown" : stampTime(task.updatedAt)}
+            </Txt>
+            <Txt accessibilityRole="header" size={S["text-lg"]} weight="strong">
+              Files
+            </Txt>
+            <ListingControls
+              sort={sort}
+              setSort={setSort}
+              online={online}
+              checkedAt={list?.checkedAt ?? null}
+              busy={listing.loading}
+              refresh={() => listing.refresh()}
+              command={!!(list && transcript && commandsSince(transcript, list.checkedAt))}
+            />
+            {listing.error !== null && (
+              <Trouble
+                text={redact(`Couldn't load this task's files. ${listing.error}`)}
+                retry={listing.retry}
+                online={online}
+              />
+            )}
+            {list && sorted.length === 0 && <Txt>No files yet</Txt>}
+            {(["modified", "read"] as const).map((kind) => {
+              const entries = sorted.filter((entry) => entry.kind === kind);
+              if (entries.length === 0) return null;
+              return (
+                <View key={kind} style={styles.group}>
+                  <Txt accessibilityRole="header" weight="medium">
+                    {kind === "modified" ? "Changed" : "Read"}
+                  </Txt>
+                  {entries.map((entry) => {
+                    const mark = marks.get(entry.path);
+                    const detail = [
+                      redact(folderOf(entry.workspacePath ?? entry.path)),
+                      formatSize(entry.size),
+                      entry.updatedAt === null ? "" : stampTime(entry.updatedAt),
+                      mark ? markWords[mark] : "",
+                      entry.missing ? "Missing" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+                    return (
+                      <FileRow
+                        key={entry.path}
+                        name={redact(entry.name)}
+                        detail={detail}
+                        onPress={() => setFile({ ...entry, source: "task" })}
+                      />
+                    );
+                  })}
+                </View>
+              );
+            })}
+            {list && list.omitted > 0 && (
+              <Txt color="text-muted">{list.omitted} more files couldn't fit in this list.</Txt>
+            )}
+            <FileRow
+              name={redact(workspace)}
+              detail="All files, by folder"
+              folder
+              onPress={() => openFolder("", workspace)}
+            />
+          </>
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = {
+  overlay: { position: "absolute", top: 0, bottom: 0, left: 0, right: 0 },
+  header: {
+    paddingHorizontal: S["space-4"],
+    paddingVertical: S["space-2"],
+    alignItems: "flex-start",
+  },
+  content: { paddingHorizontal: S["space-4"], paddingBottom: S["space-6"], gap: S["space-3"] },
+  controls: { flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] },
+  group: { gap: S["space-2"] },
+  picture: { width: "100%", height: 280 },
+} satisfies Record<string, ViewStyle>;

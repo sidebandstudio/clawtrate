@@ -9245,11 +9245,22 @@ export class ClawtrateClient {
       throw new Error("Not connected to the gateway.");
     if (this.fileReads >= MAX_FILE_READS)
       throw new Error("Other files are being read; try again in a moment.");
+    const protocol = this.protocol;
+    const epoch = this.epoch;
+    const target = this.target;
+    const current = () =>
+      protocol === this.protocol && epoch === this.epoch && target === this.target;
     this.fileReads += 1;
     const owner = options.owner ?? DIRECT_CALLER;
     try {
       const result = await read({
-        request: (method, params) => this.request(method, params),
+        // The reader may fall back to another RPC after awaiting the first.
+        request: async (method, params) => {
+          if (!current()) throw new Error(CONNECTION_CHANGED);
+          const answer = await this.request(method, params);
+          if (!current()) throw new Error(CONNECTION_CHANGED);
+          return answer;
+        },
         transfers: this.fileTransfers,
         owner,
         ...(options.maxChars !== undefined ? { maxChars: options.maxChars } : {}),

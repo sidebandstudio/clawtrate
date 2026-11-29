@@ -266,8 +266,15 @@ function eventInChat(raw: unknown) {
       useState.mockImplementation(useDisclosureState);
     }
   };
-  const [pane] = childrenOf(draw());
-  const [scroller] = childrenOf(pane!) as ReactElement<ScrollProps>[];
+  const pane = (node: NativeElement): NativeElement | undefined => {
+    const children = childrenOf(node);
+    if (children.some((child) => child.props.testID === "transcript")) return node;
+    for (const child of children) {
+      const found = pane(child);
+      if (found) return found;
+    }
+  };
+  const [scroller] = childrenOf(pane(draw())!) as ReactElement<ScrollProps>[];
   expect(scroller?.props.testID).toBe("transcript");
   const [, body] = childrenOf(scroller!);
   const row = childrenOf(body!).find(
@@ -282,7 +289,7 @@ function eventInChat(raw: unknown) {
     event: () => renderChild(component),
     /** Whether Chat's next draw shows Jump to latest. */
     jumpShown: () =>
-      childrenOf(childrenOf(draw())[0]!).some((overlay) => {
+      childrenOf(pane(draw())!).some((overlay) => {
         if (typeof overlay.type !== "function" || overlay.type.name !== "JumpToLatest")
           return false;
         const [button] = childrenOf(renderChild(overlay));
