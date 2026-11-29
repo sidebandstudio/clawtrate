@@ -144,10 +144,8 @@ describe("F-616: where the ending goes, and what it speaks for (#1244, review)",
 
   it("a steer that became a run of its own is not drawn above the earlier run's ending", () => {
     const own = newRun("steer-1", { state: "running", origin: "gateway", bound: true }, NOW);
-    const t: Transcript = {
-      ...transcript(finished("failed"), false, [{ ...steer, steer: undefined }]),
-      steerAliases: {},
-    };
+    // Its id names a run of its own, whatever alias a history read left beside it.
+    const t: Transcript = transcript(finished("failed"), false, [{ ...steer, steer: undefined }]);
     t.runs = [...t.runs, own];
     expect(steersOutside(t.runs[0]!, t)).toEqual([]);
     // Still the run's while it is its alias: the frame left and the gateway hasn't said yet.

@@ -545,6 +545,16 @@ describe("F-616: what stands between a run's message and its line (#1244, review
     // The newest steer it recorded is not where history can place it: no line.
     const short = withRows(transcript, rows(task.first, null, task.steers.slice(0, 8)));
     expect(unansweredMessage(task.run(), short)).toBeNull();
+    // The task opened again: no alias is left, and the record has lost the first steer; the
+    // row before the eight it kept is still the run's.
+    await reopen(task);
+    expect(task.transcript().steerAliases).toEqual({});
+    expect(steersInto(task.run(), task.transcript()).map((i) => i.idempotencyKey)).toEqual(
+      task.steers,
+    );
+    expect(unansweredMessage(task.run(), task.transcript())).toBe(
+      task.transcript().items.find((i) => i.idempotencyKey === task.steers[8])!.id,
+    );
     task.client.stop();
   });
 
