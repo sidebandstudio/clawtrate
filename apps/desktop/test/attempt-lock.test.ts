@@ -108,6 +108,43 @@ describe.skipIf(!lockable)("the attempt's lock (#1043)", () => {
     expect(states).toEqual(["held"]);
   }, 20_000);
 
+  it("F-502: a keeper the runner ends once its group has gone has let go only when nothing it started still holds the lock", async () => {
+    const dir = tempDir("attempt-lock-");
+    const file = join(dir, "attempt.lock");
+    // A keeper whose own child outlives it by 300 ms, the lock's descriptor still open: what a
+    // keeper's pause can be when the keeper is ended.
+    const loop = "(trap '' TERM; sleep 0.3) & while :; do sleep 0.05; done";
+    const lingers = ((lockFile: string, _pgid: number, fd: number | null) => {
+      const options = { env: { PATH: "/usr/bin:/bin" }, detached: true } as const;
+      const child =
+        platform === "darwin"
+          ? spawn("/bin/sh", ["-c", loop], {
+              ...options,
+              stdio: ["ignore", "ignore", "ignore", fd!],
+            })
+          : spawn(FLOCK, ["-s", lockFile, "/bin/sh", "-c", loop], { ...options, stdio: "ignore" });
+      child.unref();
+      return child;
+    }) as unknown as typeof startKeeper;
+    const runner = new InstallRunner({ startKeeper: lingers });
+    const result = await runner.run(
+      {
+        program: "/bin/sleep",
+        args: ["0.2"],
+        env: { PATH: "/usr/bin:/bin" },
+        cwd: dir,
+        timeoutMs: 10_000,
+        maxBytes: 1024,
+      },
+      () => {},
+      file,
+    );
+    expect(result).toMatchObject({ exitCode: 0, lingering: false, lock: { watched: true } });
+    await runner.keepersLetGo();
+    // Without the fix: the keeper's exit was taken for its letting go while its child held on.
+    expect(await testLock(file, platform)).toBe("free");
+  }, 20_000);
+
   /** A keeper whose start fails late: a child that only ever says `error`, as on EAGAIN. */
   const failsLate = (() => {
     const child = new EventEmitter();

@@ -2286,7 +2286,7 @@ describe.skipIf(
     expect(timed).toHaveLength(commands);
     for (const line of timed)
       expect(line).toMatch(
-        /^\[install\] command (user-manager|service-check|unit-state|service-start|service-manager|onboard|status|discovery|service-install|openclaw|unpack|installer|node-check) took \d+ ms \(lock: \d+ ms before, \d+ ms after\)$/,
+        /^\[install\] command (user-manager|service-check|unit-state|service-start|service-manager|onboard|status|discovery|service-install|unpack-node|unpack-openclaw|installer|node-check) took \d+ ms \(lock: \d+ ms before, \d+ ms after\)$/,
       );
     // No path, argument or user name reaches it.
     expect(timed.join("\n")).not.toContain(stand.root);

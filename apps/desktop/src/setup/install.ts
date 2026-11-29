@@ -1387,9 +1387,11 @@ export class Installer {
       if (request.args.includes("install")) return "service-install";
       return "openclaw";
     }
-    if (request.program === place.tar) return "unpack";
-    if (request.program === place.bash) return "installer";
-    return "node-check";
+    if (request.program === place.tar)
+      return request.args.includes(this.at.nodeTarball) ? "unpack-node" : "unpack-openclaw";
+    if (request.program === place.bash)
+      return request.args[0] === "-c" ? "node-check" : "installer";
+    return "other";
   }
 
   private env(extra: Record<string, string> = {}): Record<string, string> {

@@ -298,7 +298,16 @@ export class InstallRunner {
           });
           const started = keeper;
           keeperExit = new Promise<void>((done) => {
-            started.once("exit", () => done());
+            // Let go once none of its group is left: a keeper ended on purpose (below) can exit a
+            // moment before what it started (its pause, its ask), which shares its descriptor.
+            started.once("exit", () => {
+              const id = started.pid;
+              const until = Date.now() + KEEPER_LET_GO_MS;
+              void (async () => {
+                while (id !== undefined && groupAlive(id) && Date.now() < until) await pause(5);
+                done();
+              })();
+            });
             started.once("error", () => {
               noKeeper();
               done();
@@ -329,6 +338,17 @@ export class InstallRunner {
           const letGo = Date.now();
           await giveUp();
           afterMs = Date.now() - letGo;
+          // The runner has seen the group end: its keeper is ended now rather than at its next
+          // ask, which is all that ask would do. It is this app's child, not yet reaped, so its
+          // id is still its own group's (its loop, and on Linux the flock above it).
+          const own = keeper;
+          if (own?.pid !== undefined && own.exitCode === null && own.signalCode === null) {
+            try {
+              process.kill(-own.pid, "SIGTERM");
+            } catch {
+              // already gone
+            }
+          }
           // Kept until it has let go, for a lock check that comes meanwhile (`keepersLetGo`).
           const exit = keeperExit;
           if (exit) {
