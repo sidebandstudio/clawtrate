@@ -946,6 +946,7 @@ export const DEVICE_REQUESTS: Bound = object<DeviceRequestsState>()({
       blocked: ENUM,
       choices: list(PAIR_CODE_CHOICES, ENUM),
       spent: FLAG,
+      deciding: FLAG,
     }),
   ),
   omitted: NUMBER,
@@ -1363,6 +1364,7 @@ const signIn = object<SignInState>()({
   known: list(MAX_ACCOUNTS, ID),
   cancelUnknown: FLAG,
   unsure: FLAG,
+  request: ID,
 });
 const botCreation = object<BotCreationState>()({
   name: NAME,

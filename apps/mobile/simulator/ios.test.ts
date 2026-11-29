@@ -59,13 +59,13 @@ import {
   APP_LOG_TOTAL_MS,
   attemptsNotice,
   appLog,
+  appLogRecords,
   backInFront,
   backWhereItWas,
   closeWithin,
   containerHits,
   countAttempts,
   deadPort,
-  describeConnections,
   devGateway,
   devices,
   displays,
@@ -83,6 +83,7 @@ import {
   lit,
   measuredWindows,
   moves,
+  nameAndTime,
   near,
   notSee,
   openSystemSettings,
@@ -98,7 +99,7 @@ import {
   Proxy,
   quit,
   readPictureFar,
-  reconnectedOnce,
+  reconnecting,
   reduceMotion,
   reinstall,
   retriedAtOnce,
@@ -134,6 +135,7 @@ import {
 } from "./harness.ts";
 import { F017_RUN, f020Runs, startHeld, type HeldRun } from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
+import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
 import { coverWhileBlocked } from "./switcher-block.ts";
 
@@ -357,8 +359,16 @@ const MAIL_LINE = "Write [to the team](mailto:someone@example.com) for a copy.";
  */
 const beside = (words: string) => ` \\u2066?\\(${words}\\)\\u2069?`;
 let browserUrl = "";
-/** The listener's GETs by path, and whether each carried a credential. */
-const browserGets = new Map<string, { hasAuthorization: boolean; hasCookie: boolean }>();
+/**
+ * The listener's GETs by path, each with whether it carried a credential. A link tapped once more
+ * (link-tap.ts) can ask for its page twice, so each GET is kept.
+ */
+const browserGets = new Map<string, Array<{ hasAuthorization: boolean; hasCookie: boolean }>>();
+/** Each GET the listener had for `path`. */
+const getsFor = (path: string) => browserGets.get(path) ?? [];
+/** What each GET for a link carries: neither credential, however many taps opened it. */
+const withoutCredentials = (path: string) =>
+  getsFor(path).map(() => ({ hasAuthorization: false, hasCookie: false }));
 let browserRequests = 0;
 /** A link on the listener whose text differs from its address only in the path's case. */
 const lookalike = () => ({
@@ -368,16 +378,18 @@ const lookalike = () => ({
 const browser = createServer((req, res) => {
   browserRequests += 1;
   if (req.method === "GET" && (req.url === "/clawtrate-link-check" || req.url === "/notes")) {
-    browserGets.set(req.url, {
-      hasAuthorization: req.headers.authorization !== undefined,
-      hasCookie: req.headers.cookie !== undefined,
-    });
+    browserGets.set(req.url, [
+      ...getsFor(req.url),
+      {
+        hasAuthorization: req.headers.authorization !== undefined,
+        hasCookie: req.headers.cookie !== undefined,
+      },
+    ]);
   }
   res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
   res.end("Clawtrate link check");
 });
 const switcherProbe = new WebSocketServer({ server: browser });
-const SAFARI = "com.apple.mobilesafari";
 
 beforeAll(async () => {
   started = Date.now();
@@ -1151,17 +1163,20 @@ describe("the iOS app", () => {
     expect(running(SAFARI)).toBe(false);
     // The app's process as it leaves, to tell once it is back whether iOS ended it (#1109).
     const leftForNotes = leaving();
-    // A link whose text is another address opens at once in the system browser: the system
-    // starts Safari, which was not running before, and the listener gets its GET. The system
-    // says so; the driver is not asked about a screen while Safari starts.
-    await steps("open-hidden-link", [await transcriptLinkTap(new RegExp(`^${lookalikeText}$`))]);
-    await until("Safari to launch", async () => running(SAFARI), 90_000);
-    const hidden = await until(
-      "Safari's loopback GET for the link whose text is another address",
-      async () => browserGets.get("/notes"),
-      90_000,
+    // A link whose text is another address opens at once in the system browser: the listener
+    // gets its GET, and the system says Safari, which was not running before, now runs. When the
+    // GET is slow to come, the device is asked why (link-tap.ts), and the link is tapped once
+    // more only while the app still shows it.
+    await opensInSafari(
+      { steps: "open-hidden-link", what: "the link whose text is another address" },
+      linkOnSimulator(
+        new RegExp(`^${lookalikeText}$`),
+        () => getsFor("/notes").length > 0,
+        annotate,
+      ),
     );
-    expect(hidden).toEqual({ hasAuthorization: false, hasCookie: false });
+    expect(running(SAFARI)).toBe(true);
+    expect(getsFor("/notes")).toEqual(withoutCredentials("/notes"));
     activate();
     await backWhereItWas(
       "back-for-plain",
@@ -1170,13 +1185,15 @@ describe("the iOS app", () => {
     );
     // An address written as itself opens at once the same way.
     const leftForCheck = leaving();
-    await steps("open-link", [await transcriptLinkTap(new RegExp(`^${browserText}$`))]);
-    const request = await until(
-      "Safari's loopback GET",
-      async () => browserGets.get("/clawtrate-link-check"),
-      90_000,
+    await opensInSafari(
+      { steps: "open-link", what: "the link written as its address" },
+      linkOnSimulator(
+        new RegExp(`^${browserText}$`),
+        () => getsFor("/clawtrate-link-check").length > 0,
+        annotate,
+      ),
     );
-    expect(request).toEqual({ hasAuthorization: false, hasCookie: false });
+    expect(getsFor("/clawtrate-link-check")).toEqual(withoutCredentials("/clawtrate-link-check"));
     // Back from the browser, the app is where it was.
     activate();
     await backWhereItWas(
@@ -1193,6 +1210,9 @@ describe("the iOS app", () => {
         ]),
       leftForCheck,
     );
+    // A GET that came after the check moved on, from a tap that took late, carried nothing either.
+    expect(getsFor("/notes")).toEqual(withoutCredentials("/notes"));
+    expect(getsFor("/clawtrate-link-check")).toEqual(withoutCredentials("/clawtrate-link-check"));
     const log = timedAppLog(
       Math.ceil((Date.now() - started) / 1000) + 30,
       APP_LOG_TOTAL_MS,
@@ -1303,12 +1323,18 @@ describe("the iOS app", () => {
     try {
       await steps("largest-home", [
         waitFor({ id: "home" }),
-        // At this size Otto's row may be below the fold.
-        scrollTo({ id: "bot-name-otto" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        // At this size Otto's row may be below the fold, and its time, the row's last line, under
+        // the preview's two: the name alone in view can leave it there (#1218).
+        scrollTo({ id: "bot-time-otto" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
       ]);
       // Wait for the rows to take the new size: Otto's time under its name.
-      await until("the rows at the largest size", async () => {
+      let reads = 0;
+      let seen = "";
+      const what = () => `the rows at the largest size: read ${reads} times, last ${seen}`;
+      await until(what, async () => {
         const at = await layout();
+        reads += 1;
+        seen = nameAndTime(at, "otto");
         const name = at.get("bot-name-otto")?.[0];
         const time = at.get("bot-time-otto")?.[0];
         return name && time && time.y1 >= name.y2 - 1 ? true : null;
@@ -1538,7 +1564,9 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("on iPhone, Settings shows the gateway, this device and the read scope it holds, and the fonts' licenses; a reinstall offers the old gateway as a choice; Disconnect keeps the pairing until Reconnect, and Use another gateway forgets the gateway but keeps the device", async () => {
+  it("on iPhone, Settings shows the gateway, this device and the read scope it holds, and the fonts' licenses; a reinstall offers the old gateway as a choice; Disconnect keeps the pairing until Reconnect, and Use another gateway forgets the gateway but keeps the device", async ({
+    annotate,
+  }) => {
     await steps("settings", [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }, 20_000),
@@ -1602,10 +1630,7 @@ describe("the iOS app", () => {
     const upgrades = () => proxy.requests.filter((request) => request.upgrade);
     const sockets = upgrades().length;
     const tapped = Date.now();
-    await steps("reconnect", [
-      tap({ id: "status-strip-action", text: "Reconnect" }),
-      waitFor({ id: "connection-dot-connected" }, 180_000),
-    ]);
+    const bound = 60_000;
     // Then it settles: the strip goes and the dot stays connected. The strip goes only once the
     // app has caught up and shown Synced for four seconds without a drop, but those states can
     // pass between two of Maestro's looks, so they aren't asserted on their own. Reconnect opened
@@ -1613,20 +1638,31 @@ describe("the iOS app", () => {
     // reconnected. On a slow hosted runner the app can give up on several connects the gateway
     // hasn't answered and open another each time (#611, #1032), so up to three such abandoned
     // connects before it are allowed: none of them dropped. #678's run had two. The 180 s wait
-    // above is Maestro's wait for the connected dot and only limits how long they can go on; the
-    // list is read after the wait of up to 120 s below for the strip to go. Neither bounds how many,
-    // so the rule caps them, and a fourth fails as a retry storm. Two that each got hello are a
-    // drop and a reconnect, and fail. The list is logged either way.
-    await steps("reconnect-settles", [
-      waitGone({ id: "status-strip" }, 120_000),
-      see({ id: "connection-dot-connected" }),
-    ]);
-    const since = upgrades().slice(sockets);
-    const opened = describeConnections(since, tapped);
-    console.log(`WebSockets since Reconnect was tapped:\n${opened}`);
-    expect(reconnectedOnce(since), `Reconnect did not settle on one connection:\n${opened}`).toBe(
-      true,
+    // is Maestro's wait for the connected dot and only limits how long they can go on; the list is
+    // read after the wait of up to 120 s for the strip to go. Neither bounds how many, so the rule
+    // caps them, and a fourth fails as a retry storm. Two that each got hello are a drop and a
+    // reconnect, and fail. The list is logged either way, and the run's report (a notice in the
+    // job's log) says how many there were and how many with hello closed, so a rising rate shows.
+    // A failure, of the steps too, says which side closed each one, as the proxy saw it, and adds
+    // the app's own lines about its connection since the tap, read in a minute at most (#1145).
+    const opened = await reconnecting(
+      async () => {
+        await steps("reconnect", [
+          tap({ id: "status-strip-action", text: "Reconnect" }),
+          waitFor({ id: "connection-dot-connected" }, 180_000),
+        ]);
+        await steps("reconnect-settles", [
+          waitGone({ id: "status-strip" }, 120_000),
+          see({ id: "connection-dot-connected" }),
+        ]);
+      },
+      () => upgrades().slice(sockets),
+      tapped,
+      () => appLogRecords(Math.ceil((Date.now() - tapped) / 1000), bound),
+      annotate,
+      bound,
     );
+    console.log(`WebSockets since Reconnect was tapped:\n${opened}`);
 
     // Deleted and installed again, the app does not walk back into the gateway:
     // it offers it, and the same device reconnects when asked.
