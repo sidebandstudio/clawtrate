@@ -1,0 +1,193 @@
+// What a bot offers on Home on iPhone, apart from how it is drawn (F-014, F-027, F-244, F-399):
+// touch and hold gives the desktop's bot menu less what the phone doesn't do, swiping a row gives
+// Pin or Unpin and Hide, and VoiceOver gets the same as actions. Where the arrangement lives is the
+// desktop rail's rule (`useRoster` in packages/ui/src/roster.ts, which the phone can't import: it
+// keeps its arrangement in a browser's storage): the gateway's once it holds one, or once a
+// connection that writes would start it; else this phone's own, said "This device only". A change
+// is core's (`applySidebarChange`), the one the gateway's store makes, so a change on its way to the
+// gateway shows at once as the gateway will hold it, and goes again if the gateway refuses it.
+// components/BotActions.tsx draws it. Pure, so the unit tests cover it.
+
+import {
+  applySidebarChange,
+  parseSidebar,
+  sameStamp,
+  sidebarRev,
+  type GatewayStamp,
+  type SidebarChange,
+  type SidebarPrefs,
+  type SidebarState,
+} from "@clawtrate/core";
+import { TASK_MENU_WORDS } from "../../../../packages/ui/src/task-menu.ts";
+import { COMPOSER_WORDS } from "./composer.ts";
+import type { TaskSheet } from "./task-actions.ts";
+
+export type ArrangementPlace = {
+  /** The gateway's arrangement, shared by the person's devices; else this phone's own. */
+  synced: boolean;
+  /** Pin and Hide are offered. */
+  editable: boolean;
+};
+
+/**
+ * Where the arrangement lives. On the gateway, changed only where the connection writes, so a
+ * read-only connection with the gateway's arrangement offers neither. On this phone, once the
+ * gateway has answered whether it keeps one for this connection: before that, a change could land
+ * where nothing shows it. Either way only once the gateway has named itself, since a change acts
+ * only on the gateway it was offered on, and this phone keeps its own under that name.
+ */
+export function arrangementPlace(
+  sidebar: SidebarState | undefined,
+  writes: boolean,
+  gatewayId: string | null,
+): ArrangementPlace {
+  const synced = sidebar?.status === "ok" && (sidebar.prefs !== null || writes);
+  const answered = sidebar !== undefined && sidebar.status !== "unknown";
+  return { synced, editable: gatewayId !== null && (synced ? writes : answered) };
+}
+
+/** A change on its way to the gateway, from the gateway it was made on; `settled` once it took it. */
+export type PendingChange = { at: GatewayStamp; change: SidebarChange; settled?: SidebarState };
+
+/**
+ * The changes still to show over the gateway's arrangement: those made on the gateway shown now,
+ * and one the gateway took only until the arrangement shown is the one it took, or newer. The
+ * same list when nothing goes.
+ */
+export function stillPending(
+  pending: PendingChange[],
+  sidebar: SidebarState | undefined,
+  stamp: GatewayStamp,
+): PendingChange[] {
+  const kept = pending.filter(
+    (each) =>
+      sameStamp(each.at, stamp) &&
+      (each.settled === undefined ||
+        (each.settled !== sidebar &&
+          !(
+            sidebar?.status === "ok" && sidebarRev(sidebar.prefs) >= sidebarRev(each.settled.prefs)
+          ))),
+  );
+  return kept.length === pending.length ? pending : kept;
+}
+
+/**
+ * The arrangement Home shows: the gateway's where it lives there (this phone's own until the
+ * gateway holds one, as the first change starts from it), else this phone's own; then each change
+ * still on its way to the gateway shown now, as the gateway will apply it.
+ */
+export function shownArrangement(
+  place: ArrangementPlace,
+  sidebar: SidebarState | undefined,
+  local: SidebarPrefs | null,
+  pending: PendingChange[],
+  stamp: GatewayStamp,
+): SidebarPrefs | null {
+  const held = place.synced ? (sidebar?.prefs ?? local) : local;
+  let shown = held;
+  for (const each of pending) {
+    if (!sameStamp(each.at, stamp)) continue;
+    try {
+      shown = applySidebarChange(shown ?? parseSidebar({}), each.change);
+    } catch {
+      // Refused here, as the gateway's store will refuse it: nothing to show.
+    }
+  }
+  return shown;
+}
+
+/** What a bot offers: New task, Pin or Unpin, Hide or Unhide. */
+export type BotAction = "new" | "pin" | "unpin" | "hide" | "unhide";
+
+/**
+ * A bot's choices, in the desktop menu's order: New task where the connection writes; Pin or Unpin
+ * for a bot that isn't hidden, and Hide from sidebar or Unhide, where the arrangement can be
+ * changed. None, and nothing to hold, when there is nothing to offer.
+ */
+export function botActions(options: {
+  writes: boolean;
+  editable: boolean;
+  pinned: boolean;
+  hidden: boolean;
+}): BotAction[] {
+  const { writes, editable, pinned, hidden } = options;
+  return [
+    ...(writes ? (["new"] as const) : []),
+    ...(editable && !hidden ? [pinned ? ("unpin" as const) : ("pin" as const)] : []),
+    ...(editable ? [hidden ? ("unhide" as const) : ("hide" as const)] : []),
+  ];
+}
+
+/** A row's swipe: Pin or Unpin, and Hide. */
+export function swipeActions(actions: BotAction[]): BotAction[] {
+  return actions.filter((action) => action !== "new");
+}
+
+/** The phone's words, the desktop's where it has them; iOS says Unhide (F-027). */
+export const BOT_ACTION_WORDS = {
+  newTask: COMPOSER_WORDS.newTask,
+  pin: TASK_MENU_WORDS.pin,
+  unpin: TASK_MENU_WORDS.unpin,
+  hide: "Hide from sidebar",
+  unhide: "Unhide",
+  /** A swiped row has room for one word (F-399). */
+  swipeHide: "Hide",
+  cancel: TASK_MENU_WORDS.cancel,
+  hiddenBots: "Hidden bots",
+  /** Every bot is hidden: Home has only this (F-027). */
+  showHidden: "Show hidden bots",
+  /** The desktop's words where the gateway can't keep the arrangement (F-266). */
+  deviceOnly: "This device only",
+  hidden: (botName: string) => `${botName} is hidden. Hidden bots keep working.`,
+  /** What a refusal says the phone couldn't do, as the desktop's rail says it. */
+  failed: (action: Exclude<BotAction, "new">, botName: string) => `${action} ${botName}`,
+} as const;
+const W = BOT_ACTION_WORDS;
+
+/** A choice's words on the sheet. */
+export function botActionWords(action: BotAction): string {
+  switch (action) {
+    case "new":
+      return W.newTask;
+    case "pin":
+      return W.pin;
+    case "unpin":
+      return W.unpin;
+    case "hide":
+      return W.hide;
+    case "unhide":
+      return W.unhide;
+  }
+}
+
+/** A choice as VoiceOver's custom action names it: the sheet's words, and where it is kept. */
+export function spokenBotWords(action: BotAction, place: ArrangementPlace): string {
+  const words = botActionWords(action);
+  return action === "new" || place.synced ? words : `${words}, ${W.deviceOnly.toLowerCase()}`;
+}
+
+/**
+ * The system's sheet for a held bot: its name, the choices and Cancel. Where the arrangement is
+ * this phone's own, the line under the name says so.
+ */
+export function botSheet(name: string, actions: BotAction[], place: ArrangementPlace): TaskSheet {
+  const local = !place.synced && actions.some((action) => action !== "new");
+  return {
+    title: name,
+    ...(local ? { message: W.deviceOnly } : {}),
+    options: [...actions.map(botActionWords), W.cancel],
+    cancelButtonIndex: actions.length,
+  };
+}
+
+/** The change a choice makes. */
+export function changeFor(action: Exclude<BotAction, "new">, botId: string): SidebarChange {
+  return action === "pin" || action === "unpin"
+    ? { op: "pin", botId, pinned: action === "pin" }
+    : { op: "hide", botId, hidden: action === "hide" };
+}
+
+/** The Hidden bots toggle's words: Show hidden bots while every bot is hidden and it is closed. */
+export function hiddenToggleWords(everyBotHidden: boolean, open: boolean): string {
+  return everyBotHidden && !open ? W.showHidden : W.hiddenBots;
+}

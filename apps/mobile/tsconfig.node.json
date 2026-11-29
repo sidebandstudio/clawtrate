@@ -19,6 +19,7 @@
     "test/questions-with-actions.test.ts",
     "test/keyboard-appearance.test.ts",
     "test/action-cards.test.ts",
-    "test/long-chat.test.ts"
+    "test/long-chat.test.ts",
+    "test/held-bots.test.ts"
   ]
 }

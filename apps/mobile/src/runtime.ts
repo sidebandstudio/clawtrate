@@ -16,6 +16,7 @@ import {
 } from "@clawtrate/core";
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 import type { ShownStamp } from "../../../packages/ui/src/stamp.ts";
+import { createArrangements, type Arrangements } from "./arrangements.ts";
 import { createAttached, type Attached } from "./attached.ts";
 import { historyStamps } from "./bot-files.ts";
 import { PHONE_CLIENT } from "./client-options.ts";
@@ -50,6 +51,8 @@ export type Runtime = {
   attached: Attached;
   /** Question cards' answers so far, kept while the app runs (`question-drafts.ts`). */
   questions: QuestionDrafts;
+  /** This phone's own arrangement of Home, per gateway, where the gateway keeps none (`arrangements.ts`). */
+  arrangements: Arrangements;
 };
 
 let runtime: Runtime | null = null;
@@ -91,6 +94,7 @@ export function startRuntime(): Runtime {
     pickers,
     attached: createAttached(attachments, pickers),
     questions: createQuestionDrafts(client.store),
+    arrangements: createArrangements(READS_STORE),
   };
   void client.start({ resume: installedBefore ? true : "disconnected" }).catch((error: unknown) => {
     console.error(

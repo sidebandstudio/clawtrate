@@ -141,6 +141,10 @@ function Screens() {
           setKeptBot(keptAfterOpening(state, keptBot, botId));
           setRoute({ name: "bot", botId });
         }}
+        onNewTask={(botId) => {
+          setKeptBot(keptAfterOpening(state, keptBot, botId));
+          setRoute((now) => newTask(now, botId));
+        }}
         onSettings={() => setSettingsOpen(true)}
       />
     ) : null;

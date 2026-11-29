@@ -586,8 +586,8 @@ export function useTaskActions({
   };
 }
 
-/** The line under the list after an action: its words, Restore when it has one, and Dismiss. */
-function TaskNotice({
+/** The line under a list after an action: its words, Restore when it has one, and Dismiss. */
+export function TaskNotice({
   notice,
   onRestore,
   onDismiss,
