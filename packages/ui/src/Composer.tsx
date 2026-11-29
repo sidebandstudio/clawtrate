@@ -260,6 +260,13 @@ export function Composer({
     [],
   );
   const [menuRows, setMenuRows] = useState<MenuState | null>(null);
+  // A read that answers after this composer is gone (another task or gateway) asks nothing more.
+  useEffect(
+    () => () => {
+      pickerRef.current = null;
+    },
+    [],
+  );
   /** The latest menu read; an earlier one's answer is not shown. */
   const menuRead = useRef(0);
   const [active, setActive] = useState(0);
@@ -550,15 +557,16 @@ export function Composer({
     picker && !queryTooLong && menuRows?.trigger === picker.trigger && menuRows.rows
       ? menuRows.rows.filter((row) => matchesMenuQuery(row, picker.query)).slice(0, 50)
       : [];
-  const pickerOpen =
+  const menuLoading =
     picker !== null &&
-    !queryTooLong &&
     (menuRows === null ||
       menuRows.trigger !== picker.trigger ||
       menuRows.rows === null ||
-      menuRows.loading ||
-      menuRows.error !== null ||
-      shownRows.length > 0);
+      menuRows.loading);
+  const pickerOpen =
+    picker !== null &&
+    !queryTooLong &&
+    (menuLoading || (menuRows !== null && menuRows.error !== null) || shownRows.length > 0);
   const watchCaret = (value: string, caret: number) => {
     const before = value.slice(0, caret);
     const found = /(^|\s)([/@])([^\s/@]*)$/.exec(before);
@@ -623,6 +631,9 @@ export function Composer({
         setPicker(null);
         return;
       }
+      const choosing =
+        (event.key === "Enter" && !event.shiftKey && !event.altKey && !command(event)) ||
+        event.key === "Tab";
       if (shownRows.length > 0) {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
@@ -630,14 +641,16 @@ export function Composer({
           setActive((current) => (current + step + shownRows.length) % shownRows.length);
           return;
         }
-        if (
-          (event.key === "Enter" && !event.shiftKey && !event.altKey && !command(event)) ||
-          event.key === "Tab"
-        ) {
+        if (choosing) {
           event.preventDefault();
           choose(shownRows[Math.min(active, shownRows.length - 1)]!);
           return;
         }
+      } else if (choosing && menuLoading) {
+        // Reading again with nothing to show yet: Enter and Tab wait for the rows, and never send
+        // the typed query as words.
+        event.preventDefault();
+        return;
       }
     }
     // Up in an empty field brings back the person's latest message in this task, to edit and send

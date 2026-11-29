@@ -232,6 +232,91 @@ test.describe("the composer's menus", () => {
     ).toHaveText([/zebra-deploy/]);
   });
 
+  test("F-071: Enter and Tab while the menu reads again wait for its rows, and send nothing", async ({
+    page,
+  }) => {
+    await open(page);
+    await record(page);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: { invoke: (command: unknown) => Promise<unknown> };
+        answerTide?: () => void;
+      };
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      w.clawtrateFixture.invoke = (command) => {
+        const each = command as { type: string; trigger?: string; query?: string };
+        if (each.type !== "readComposerMenu" || each.query !== "tide") return invoke(command);
+        // The read for what replaced the first query is held.
+        return new Promise((done) => (w.answerTide = () => done(invoke(command))));
+      };
+    });
+    await field(page).click();
+    await page.keyboard.insertText("/ferry");
+    const list = page.getByRole("listbox", { name: "Skills and commands" });
+    await expect(list.getByRole("option")).toHaveText([/ferry-times/]);
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.insertText("/tide");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    await expect(field(page)).toHaveValue("/tide");
+    await expect(field(page)).toBeFocused();
+    await page.evaluate(() => (window as unknown as { answerTide: () => void }).answerTide());
+    await expect(list.getByRole("option")).toHaveText([/tide-table/]);
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("token-chip")).toHaveText(/tide-table/);
+    expect(await sends(page)).toEqual([]);
+  });
+
+  test("F-071: a menu read that answers after the composer is gone asks nothing more", async ({
+    page,
+  }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: { invoke: (command: unknown) => Promise<unknown> };
+        reads: unknown[];
+        answerFirst?: () => void;
+      };
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      w.reads = [];
+      w.clawtrateFixture.invoke = (command) => {
+        const each = command as { type: string };
+        if (each.type !== "readComposerMenu") return invoke(command);
+        w.reads.push(each);
+        if (w.reads.length > 1) return invoke(command);
+        // A full first page, which a narrower query would read again, held.
+        const full = Array.from({ length: 200 }, (_, n) => ({
+          kind: "skill",
+          name: `alpha-${n}`,
+          description: null,
+          insert: `/alpha-${n}`,
+        }));
+        return new Promise((done) => (w.answerFirst = () => done(full)));
+      };
+    });
+    await field(page).click();
+    await page.keyboard.type("/zebra");
+    // The view moves to another gateway: this composer goes, with focus still in its field.
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          clawtrateFixture: {
+            setState: (change: (state: { connection: object }) => object) => void;
+          };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, gatewayUrl: "wss://other.example" },
+      })),
+    );
+    await expect(field(page)).toHaveValue("");
+    await page.evaluate(() => (window as unknown as { answerFirst: () => void }).answerFirst());
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
+    expect(
+      await page.evaluate(() => (window as unknown as { reads: unknown[] }).reads),
+    ).toHaveLength(1);
+  });
+
   test("F-071: typing a skill's name finds it when more than 200 entries precede it", async ({
     page,
   }) => {
