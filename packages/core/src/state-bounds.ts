@@ -183,6 +183,7 @@ import {
   type CheckInSetting,
   type CheckInsState,
 } from "./check-ins.ts";
+import type { ComputerUseUndo } from "./not-run.ts";
 import { MAX_ACTION_FACTS_CHARS } from "./actions.ts";
 import { MAX_RECORD_CHANGES } from "./bot-names.ts";
 import type {
@@ -485,6 +486,10 @@ export const RUN: Bound = flagged<Run>()({
   unansweredInHistory: FLAG,
   answeredInHistory: FLAG,
   anchorKeyed: FLAG,
+  retryFiles: ENUM,
+  retryGatewayChanged: FLAG,
+  computerUseGatewayChanged: FLAG,
+  computerUseReadback: ENUM,
   preambles: list(MAX_PREAMBLES_PER_RUN, preamble),
   reasoningAnchor: ID,
   nextReasoning: NUMBER,
@@ -512,6 +517,8 @@ const attachmentInfo = object<OutgoingAttachmentInfo>()({
 });
 export const OUTGOING: Bound = object<OutgoingMessage>()({
   id: ID,
+  retryGatewayId: ID,
+  notSentReason: ENUM,
   text: text(MAX_MESSAGE_JSON_CHARS),
   mode: ENUM,
   status: ENUM,
@@ -1620,6 +1627,12 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   computer: COMPUTER,
   setup,
   checkIns: CHECK_INS,
+  computerUseUndo: object<ComputerUseUndo>()({
+    taskKey: ID,
+    runId: ID,
+    previous: FLAG,
+    expiresAt: NUMBER,
+  }),
   turnLimitMinutes: NUMBER,
   showChannelChats: FLAG,
   voiceChanges: NUMBER,
