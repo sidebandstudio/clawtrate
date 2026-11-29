@@ -71,6 +71,8 @@ import {
   displays,
   echoingGateway,
   env,
+  farPictureSteps,
+  farReadProblems,
   gatewayCall,
   holdStreamCompletion,
   infoPlist,
@@ -89,11 +91,13 @@ import {
   relay,
   pasteboard,
   pictureFailure,
+  pictureReasons,
   setPasteboard,
   protectedFront,
   protocolFiveGateway,
   Proxy,
   quit,
+  readPictureFar,
   reconnectedOnce,
   reduceMotion,
   reinstall,
@@ -117,6 +121,7 @@ import {
   textSize,
   timedAppLog,
   transcriptLinkTap,
+  triedPictureAgain,
   typeInto,
   until,
   viewerFailure,
@@ -2191,8 +2196,8 @@ describe("the iOS app", () => {
         const text = JSON.stringify(history.messages ?? []);
         return text.includes("media://inbound/shot") && text.includes("media://inbound/moved");
       });
-      const lineFor = (name: string) =>
-        `${lit(name)}, \\d+ KB\\. ${lit(SENT_PICTURE_LINES["cannot-load"])}`;
+      const lineFor = (name: string, line: string = SENT_PICTURE_LINES["cannot-load"]) =>
+        `${lit(name)}, \\d+ KB\\. ${lit(line)}`;
       const openTask = (name: string): Step[] => [
         waitFor({ id: "bot-pip" }, 120_000),
         tap({ id: "bot-pip" }),
@@ -2248,12 +2253,21 @@ describe("the iOS app", () => {
       ]);
       devGateway("approve");
       const farSince = Date.now();
+      // The picture, or its line saying it didn't load once the app's 30 s for the read have
+      // passed; then, when the gateway was only slow to answer it, one tap on Try again (#878).
+      const far = farPictureSteps(
+        lit(alt),
+        lineFor("shot.png", SENT_PICTURE_LINES.failed),
+        lineFor("moved.png"),
+      );
+      let slow: FrontRequest | null;
       try {
-        await steps("picture-far", [
-          ...openTask(lineFor("moved.png")),
-          waitFor({ id: "sent-picture", text: lit(alt) }, 60_000),
-          see({ id: "sent-picture", text: lineFor("moved.png") }),
-        ]);
+        slow = await readPictureFar(
+          steps,
+          front,
+          [...openTask(lineFor("moved.png")), ...far.first],
+          far.again,
+        );
       } catch (error) {
         // What the front was asked and answered, the gateway's side and its log's lines then, and
         // the app's reason, each read in a minute at most; Maestro's failure is the one that stands.
@@ -2271,6 +2285,13 @@ describe("the iOS app", () => {
           bound,
         );
       }
+      // After a tap on Try again, the app's reason must be too-slow, read only now because its log
+      // is slow to read; the run's report then says it tapped, with the slow request's line.
+      if (slow) {
+        const since = Math.ceil((Date.now() - farSince) / 1000) + 30;
+        const tried = triedPictureAgain(slow, pictureReasons(appLog(since, APP_LOG_TOTAL_MS)));
+        await annotate(tried.message, tried.type);
+      }
       await shoot("sent-picture-protected");
       // The exact picture sent, drawn from the bytes the gateway gave.
       const at = await layout();
@@ -2279,41 +2300,11 @@ describe("the iOS app", () => {
       expect(near(pixel((box.x1 + box.x2) / 2, (box.y1 + box.y2) / 2), SHOT_RGB, 10)).toBe(true);
 
       // The gateway was asked only on its media route, by GET, with no cookie, although each
-      // answer set one. The ticket requests carry this device's token in their one header, the
-      // bytes request none, and no address carries it. The redirect was not followed.
-      const asked = front.requests;
-      expect(asked.every((request) => request.method === "GET" && media(request.url))).toBe(true);
-      expect(asked.map((request) => request.cookie)).toEqual(asked.map(() => undefined));
-      const ticketFor = (name: string) =>
-        asked.filter((request) => {
-          const query = new URL(request.url, "https://front").searchParams;
-          return (
-            query.get("meta") === "1" && query.get("source")!.startsWith(`media://inbound/${name}`)
-          );
-        });
-      const bytes = asked.filter(
-        (request) => new URL(request.url, "https://front").searchParams.get("meta") !== "1",
-      );
-      expect(ticketFor("shot")).toHaveLength(1);
-      expect(ticketFor("moved")).toHaveLength(1);
-      expect(bytes).toHaveLength(1);
-      expect(bytes[0]!.url).toContain(encodeURIComponent("media://inbound/shot"));
-      // Each ticket request, the redirected one too, carries one Authorization field with the
-      // token the gateway issued this device; the bytes request carries none. The token is
-      // compared here and never printed, and no address holds it, raw or decoded.
-      const issued = front.issued();
-      expect(issued !== null && issued.length > 8).toBe(true);
-      const tickets = [...ticketFor("shot"), ...ticketFor("moved")];
-      expect(tickets.map((request) => request.authorizations)).toEqual([1, 1]);
-      expect(tickets.every((request) => request.authorization === `Bearer ${issued}`)).toBe(true);
-      expect(bytes[0]!.authorizations).toBe(0);
-      const holds = (request: FrontRequest) =>
-        request.url.includes(issued!) ||
-        [...new URL(request.url, "https://front").searchParams].some(
-          ([name, value]) => name.includes(issued!) || value.includes(issued!),
-        );
-      expect(asked.some(holds)).toBe(false);
-      expect(asked.some((request) => request.url.startsWith("/elsewhere"))).toBe(false);
+      // answer set one: moved's ticket, and shot's ticket and bytes, each once, and shot's ticket
+      // once more after a tap on Try again. The ticket requests, the redirected one too, carry
+      // this device's token in their one header, the bytes request none, and no address carries
+      // it. The redirect was not followed. The token is compared, never printed.
+      expect(farReadProblems(front.requests, front.issued(), slow)).toEqual([]);
 
       // A tap opens it larger, as on the desktop, and Close brings the chat back. On CI a tap now
       // and then didn't open it, with the picture loaded and wholly on screen (#1106), so the check
