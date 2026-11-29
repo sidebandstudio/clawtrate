@@ -17,7 +17,7 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { rowTime } from "../../../packages/ui/src/format.ts";
-import { withoutSaidErrors } from "../../../packages/ui/src/live.ts";
+import { saidErrorRow } from "../../../packages/ui/src/live.ts";
 import {
   dayAndTime,
   openingOutcome,
@@ -223,7 +223,7 @@ describe("the rows", () => {
     ]);
   });
 
-  it("find and open a failed run's error row, which this phone draws: no card says it here", () => {
+  it("neither find nor open a failed run's error row, which its card says, as the chat draws it", () => {
     const failed = [
       { role: "user", content: "Check it", timestamp: 1, __openclaw: { id: "u-1", seq: 1 } },
       {
@@ -240,15 +240,18 @@ describe("the rows", () => {
       items: mapHistory(failed),
       runs: runsFromHistory(failed, null, { raw: new RawTable(), sessionKey: DISK.key, now: NOW }),
     } as Transcript;
-    // The desktop leaves the row to its card: here it is drawn, so it is found and opens.
-    expect(withoutSaidErrors(transcript).items.map((item) => item.messageId)).not.toContain("a-2");
+    // The card says the row's words: the chat leaves the row to it, and so does search.
+    expect(saidErrorRow(transcript.runs[0]!)).toBe(
+      transcript.items.find((item) => item.messageId === "a-2")?.id,
+    );
     const now = state({ transcripts: { [DISK.key]: transcript } });
     const links = view({ query: "status", state: now }).groups.find((g) => g.id === "links");
-    expect(links && rows(links).map((row) => row.first)).toEqual(["status.example.com"]);
+    expect(links).toBeUndefined();
     const hit = { key: DISK.key, botId: "otto", messageId: "a-2", timestamp: 2 };
     expect(
-      openingOutcome(now, (id) => id, { ...hit, sessionId: null, wasListed: true }, drawnHere),
-    ).toEqual({ status: "open" });
+      openingOutcome(now, (id) => id, { ...hit, sessionId: null, wasListed: true }, drawnHere)
+        ?.status,
+    ).not.toBe("open");
   });
 
   it("show a link's host, then its whole address, and a link that can't be handed over says why", () => {

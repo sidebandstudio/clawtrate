@@ -15,7 +15,6 @@ import {
   type ClawtrateState,
   type ConnectionState,
   type Task,
-  type Transcript,
 } from "@clawtrate/core";
 import { gatewayLabel, rowTime } from "../../../../packages/ui/src/format.ts";
 import { findIn, indexLinks } from "../../../../packages/ui/src/search/match.ts";
@@ -44,13 +43,14 @@ import {
   type MessagesState,
   type OpeningHit,
 } from "../../../../packages/ui/src/search/rules.ts";
+import { withoutSaidErrors } from "../../../../packages/ui/src/live.ts";
 import { asksMessages, sameConnection, switchedGateway, type Scope } from "../search.ts";
 
 /**
- * What this phone's chat draws of a task's history: all of it, a failed run's error row too, since
- * no card says it here (the desktop's card does, `withoutSaidErrors`).
+ * What this phone's chat draws of a task's history: all of it but a failed run's error row, which
+ * its card says, as the desktop's does (`withoutSaidErrors`).
  */
-export const drawnHere = (transcript: Transcript): Transcript => transcript;
+export const drawnHere = withoutSaidErrors;
 
 /** The phone's own words for its search. */
 export const SEARCH_SCREEN_WORDS = {
