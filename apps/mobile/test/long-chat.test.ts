@@ -662,7 +662,7 @@ describe("#55: a long chat while a reply streams", () => {
     // The device learns it: the bot's words don't carry it as written, so they don't change.
     secrets.learn("connection", JSON.stringify({ token: TOKEN }));
     await choose(LINK_WORDS.copy);
-    await act(async () => link!.props.onPress());
+    await act(async () => link!.props.onPress({ nativeEvent: {} }));
     await act(async () => link!.props.onLongPress());
     expect(native.copied).toEqual([]);
     expect(native.opened).toEqual([]);

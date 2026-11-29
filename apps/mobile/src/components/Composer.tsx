@@ -877,7 +877,7 @@ export function Composer({
             accessibilityActions={sendMenuOf.actions}
             onAccessibilityAction={sendMenuOf.onAction}
             hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
-            onPress={sendMenuOf.open}
+            onPress={() => sendMenuOf.open()}
             style={({ pressed }) => ({
               height: TOUCH.roundButton,
               minWidth: TOUCH.roundButton,

@@ -571,8 +571,8 @@ export function ActionCard({
         onPressIn={() => {
           heldAt.current = held?.scrolls() ?? null;
         }}
-        onLongPress={hold}
-        onPress={toggle}
+        onLongPress={() => hold()}
+        onPress={() => toggle()}
         style={({ pressed }) => ({
           minHeight: TOUCH.taskRow,
           justifyContent: "center",

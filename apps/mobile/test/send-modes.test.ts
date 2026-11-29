@@ -735,8 +735,8 @@ describe("F-280 F-281 F-421: waiting messages' buttons", () => {
     await settle(() => transcript().outbox[1]?.status === "queued");
     const now = one(drawn, "outgoing-sendQueuedNow");
     await act(async () => {
-      now.props.onPress();
-      now.props.onPress();
+      now.props.onPress({ nativeEvent: {} });
+      now.props.onPress({ nativeEvent: {} });
     });
     await settle(() => gateway.calls("chat.send").length === 2);
     expect(of(drawn, "sendQueuedNow")).toHaveLength(1);

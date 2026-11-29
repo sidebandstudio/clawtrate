@@ -1247,8 +1247,8 @@ describe("a new task (F-282)", () => {
     await type(drawn, "Start a report");
     const send = one(drawn, "send");
     await act(async () => {
-      send.props.onPress();
-      send.props.onPress();
+      send.props.onPress({ nativeEvent: {} });
+      send.props.onPress({ nativeEvent: {} });
     });
     await settle(() => drawn.created.length === 1);
     expect(drawn.created).toEqual(["agent:otto:fresh"]);

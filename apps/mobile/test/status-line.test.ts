@@ -349,7 +349,7 @@ describe("#55: the status line while a bot works", () => {
     gateway.handlers["chat.send"] = () => answer.promise;
     expect(all(renderer, "running")).toHaveLength(0);
     await act(async () => one(renderer, "composer-field").props.onChangeText("Is the disk full?"));
-    await act(async () => one(renderer, "send").props.onPress());
+    await act(async () => one(renderer, "send").props.onPress({ nativeEvent: {} }));
     expect(gateway.calls("chat.send")).toHaveLength(1);
     expect(textOf(one(renderer, "running-text"))).toBe("Thinking");
     expect(avatarOf(renderer).props).toMatchObject({ bot: BOT, size: 28, state: "thinking" });
@@ -405,7 +405,7 @@ describe("#55: the status line while a bot works", () => {
     // The card 500 points down the rows, above the view at the end.
     await lay(renderer, 2_400, { "action-card": 500 });
     native.scrolledTo = [];
-    await act(async () => one(renderer, "running").props.onPress());
+    await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
     expect(native.scrolledTo).toEqual([
       { y: 60 + 500 - PROTECTED_BAND - S["space-2"], animated: true },
     ]);
@@ -422,7 +422,7 @@ describe("#55: the status line while a bot works", () => {
     // In view already: nothing moves, and VoiceOver goes there at once.
     await lay(renderer, 400, { "action-card": 500 });
     native.scrolledTo = [];
-    await act(async () => one(renderer, "running").props.onPress());
+    await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
     expect(native.scrolledTo).toEqual([]);
     expect(native.focused).toHaveLength(2);
     expect(focusedOn()?.testID).toBe("action-line");
@@ -433,7 +433,7 @@ describe("#55: the status line while a bot works", () => {
     const { client, renderer, emit } = await opened();
     await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
     await lay(renderer, 2_400, { "action-card": 500 });
-    await act(async () => one(renderer, "running").props.onPress());
+    await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
     native.toEnd = 0;
     // On its way up, the scroll still reports a place near the end, and the content grows.
     await scrollEvent(renderer, 2_380);
@@ -446,7 +446,7 @@ describe("#55: the status line while a bot works", () => {
     expect(native.toEnd).toBe(1);
     // A second reveal, which the reader takes over by dragging.
     await lay(renderer, 2_400, { "action-card": 500 });
-    await act(async () => one(renderer, "running").props.onPress());
+    await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
     await act(async () => one(renderer, "transcript").props.onScrollBeginDrag());
     native.toEnd = 0;
     await scrollEvent(renderer, 2_400);
@@ -656,7 +656,7 @@ describe("the status line, alone", () => {
       accessibilityRole: "button",
       accessibilityLabel: "Otto, working: Running du -sh /srv. Show the action.",
     });
-    await act(async () => pressable.props.onPress());
+    await act(async () => pressable.props.onPress({ nativeEvent: {} }));
     expect(onShow).toHaveBeenCalledTimes(1);
   });
 });

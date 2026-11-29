@@ -1314,7 +1314,7 @@ describe("files follow their draft", () => {
     const button = renderer.root.findAll(
       (node) => typeof node.type === "string" && node.props.testID === "use-another",
     )[0]!;
-    await act(async () => button.props.onPress());
+    await act(async () => button.props.onPress({ nativeEvent: {} }));
     expect(drafts.forget).toHaveBeenCalledTimes(1);
     expect(attached.get("gw|a")).toEqual([]);
     expect(pickers.removed).toEqual(["file:///cache/DocumentPicker/a.txt"]);
