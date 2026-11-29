@@ -5,6 +5,8 @@ import {
   gatewayBotHidden,
   listedBots,
   listedTasks,
+  taskWithoutQuietLines,
+  updateNoticeScope,
   type Bot,
   type ClawtrateState,
   type Task,
@@ -21,7 +23,7 @@ import {
   TASK_WORDS,
   type RunState,
 } from "./presentation/summary.ts";
-import { isUnread, type SeenMap } from "../../../packages/ui/src/unread.ts";
+import { isUnread, unreadSeenOf, type SeenMap } from "../../../packages/ui/src/unread.ts";
 
 export type BotRow = {
   bot: Bot;
@@ -68,11 +70,33 @@ function rowTask(task: Task, current: boolean): Task {
   return task;
 }
 
-export function botRow(state: ClawtrateState, bot: Bot, seen: SeenMap, now: number): BotRow {
+/**
+ * What this phone read, for unread. Its connection is read-only (`runtime.ts`), so the gateway
+ * never hears its reads: its own memory, past the quiet lines the gateway vouches for, as the
+ * desktop's on a read-only connection (`unreadSeenOf`, F-560, F-590).
+ */
+export function unreadSeenOnPhone(state: ClawtrateState, seen: SeenMap): SeenMap {
+  return unreadSeenOf(seen, false, state);
+}
+
+export function botRow(
+  state: ClawtrateState,
+  bot: Bot,
+  seen: SeenMap,
+  now: number,
+  unreadSeen: SeenMap,
+): BotRow {
   const known = state.tasksByBot[bot.id];
   const current = state.connection.status === "connected" && state.discovery.status === "ready";
-  const tasks = (known ?? []).map((task) => rowTask(task, current));
-  const summary = summarize(tasks, seen, null);
+  // A quiet line is not what the bot said: the preview is what came before it.
+  const scope = updateNoticeScope(state);
+  const tasks = (known ?? []).map((task) =>
+    rowTask(
+      taskWithoutQuietLines(task, state.transcripts[task.key], scope, state.quietTails?.[task.key]),
+      current,
+    ),
+  );
+  const summary = summarize(tasks, seen, null, unreadSeen);
   // No list yet, and none to come until discovery is ready: no count to claim.
   const unknown = known === undefined && state.discovery.status !== "ready";
   return {
@@ -112,7 +136,8 @@ export function homeModel(
 ): HomeModel {
   const prefs = state.sidebar?.prefs ? fromSidebar(state.sidebar.prefs, "recent") : DEFAULT_PREFS;
   const arranged = arrange(listedBots(state, kept), listedTasks(state, kept), prefs);
-  const row = (bot: Bot) => botRow(state, bot, seen, now);
+  const unreadSeen = unreadSeenOnPhone(state, seen);
+  const row = (bot: Bot) => botRow(state, bot, seen, now, unreadSeen);
   return {
     pinned: arranged.pinned.map(row),
     rows: arranged.list.map(row),
@@ -151,12 +176,21 @@ export type TaskRow = {
   spoken: string;
 };
 
-/** A bot's task rows, newest activity first, as the engine orders them. */
-export function taskRows(tasks: Task[], seen: SeenMap, now: number, current = true): TaskRow[] {
+/**
+ * A bot's task rows, newest activity first, as the engine orders them. `unreadSeen` is what this
+ * phone read, for unread (`unreadSeenOnPhone`).
+ */
+export function taskRows(
+  tasks: Task[],
+  seen: SeenMap,
+  now: number,
+  current = true,
+  unreadSeen: SeenMap = seen,
+): TaskRow[] {
   return tasks.map((task) => {
     const shown = rowTask(task, current);
     const state = taskState(shown, seen, null);
-    const unread = isUnread(task, seen);
+    const unread = isUnread(task, unreadSeen);
     return {
       task,
       title: task.title,
