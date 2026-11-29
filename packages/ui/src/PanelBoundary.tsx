@@ -13,6 +13,10 @@ type Props = {
    * takes it over, and its Try again takes focus when the panel fails.
    */
   rootRef?: RefObject<HTMLElement | null>;
+  /** What the panel shows; a failure stays only until it changes, so it never follows the person. */
+  shows?: string;
+  /** The dialog's name while the panel is one (the Work drawer): its fallback keeps it. */
+  dialog?: string;
 };
 
 /** One panel that throws shows this in its place; the rail and the other panels stay. */
@@ -30,7 +34,8 @@ export class PanelBoundary extends Component<Props, { failed: boolean }> {
     if (this.props.rootRef) this.tryAgain.current?.focus();
   }
 
-  override componentDidUpdate(_: Props, before: { failed: boolean }): void {
+  override componentDidUpdate(prev: Props, before: { failed: boolean }): void {
+    if (this.state.failed && prev.shows !== this.props.shows) this.setState({ failed: false });
     // Said only once the panel has drawn again: a Try again that fails again never got here.
     if (before.failed && !this.state.failed) this.props.onFailed?.(false);
   }
@@ -44,11 +49,13 @@ export class PanelBoundary extends Component<Props, { failed: boolean }> {
     return (
       <div
         className={this.props.className ? `empty ${this.props.className}` : "empty"}
-        role="alert"
         data-testid="panel-failed"
         ref={this.props.rootRef as RefObject<HTMLDivElement | null> | undefined}
+        {...(this.props.dialog
+          ? { role: "dialog", "aria-modal": true, "aria-label": this.props.dialog }
+          : {})}
       >
-        <div>
+        <div role="alert">
           <h1 tabIndex={-1}>Couldn't show this part</h1>
           <p>Something here stopped working. The rest of Clawtrate still works.</p>
           <div className="empty-actions">

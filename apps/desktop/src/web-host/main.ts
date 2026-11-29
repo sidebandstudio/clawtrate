@@ -142,7 +142,7 @@ async function main(): Promise<void> {
     for (const url of network) console.log(`  Network  ${url}`);
     if (network.length > 0)
       console.log(
-        "\nNetwork links are plain HTTP: the token and the page cross the network unencrypted. Every feature works over them.",
+        `\nNetwork links are plain HTTP: ${accessToken ? "the token and the page cross" : "the page crosses"} the network unencrypted.`,
       );
     console.log(
       accessToken

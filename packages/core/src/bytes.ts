@@ -140,8 +140,9 @@ export function sha256Hex(bytes: Uint8Array): string {
 }
 
 /**
- * A random id. Browsers offer `crypto.randomUUID` only in a secure context, so a page on
- * plain HTTP gets hex from `getRandomValues`, which they offer everywhere; Hermes may have neither.
+ * A random version 4 UUID. Browsers offer `crypto.randomUUID` only in a secure context, so a page
+ * on plain HTTP builds one from `getRandomValues`, which they offer everywhere. Never `Math.random`:
+ * a host without crypto (Hermes) loads a polyfill first.
  */
 export function randomId(): string {
   const api = (
@@ -150,8 +151,11 @@ export function randomId(): string {
     }
   ).crypto;
   if (api?.randomUUID) return api.randomUUID();
+  if (!api?.getRandomValues) throw new Error("This platform offers no secure random numbers");
   const bytes = new Uint8Array(16);
-  if (api?.getRandomValues) api.getRandomValues(bytes);
-  else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  api.getRandomValues(bytes);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }

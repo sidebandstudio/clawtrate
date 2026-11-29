@@ -434,6 +434,7 @@ export function Shell({
   // Only the latest open of a task decides its refusal: a late answer to an earlier
   // one says nothing about now.
   const taskKey = task?.key ?? null;
+  const panelShows = `${bot?.id ?? ""}\n${taskKey ?? ""}`;
   useEffect(() => {
     const wanted = focusCreatedComposer.current;
     if (
@@ -1023,6 +1024,7 @@ export function Shell({
           ) : (
             <PanelBoundary
               key="conversation"
+              shows={panelShows}
               onFailed={onConversationFailed}
               {...(onePane ? { back: { label: "Back to tasks", onClick: backToList } } : {})}
             >
@@ -1079,7 +1081,14 @@ export function Shell({
             onClick={() => setPanel(false)}
           />
           {panelOpen && !routines && (
-            <PanelBoundary key="work" className="work-panel" rootRef={panelRef}>
+            <PanelBoundary
+              key="work"
+              className="work-panel"
+              rootRef={panelRef}
+              shows={panelShows}
+              back={{ label: "Close work panel", onClick: () => setPanel(false) }}
+              {...(drawerOpen ? { dialog: "Work" } : {})}
+            >
               <WorkPanel
                 bot={bot}
                 task={task}

@@ -171,8 +171,10 @@ test("a Work drawer that fails keeps its Try again in reach of the pointer", asy
       ).clawtrateFixture;
       fixture.setState(new Function("state", source) as (s: ClawtrateState) => ClawtrateState);
     }, body);
-  // The accounts made unreadable as a bug would: Work's settings fail with them.
-  await change(`window.keptAccounts = state.accounts; return { ...state, accounts: null };`);
+  // The account bindings made unreadable as a bug would: Work's settings fail with them.
+  await change(
+    `window.keptBindings = state.accounts.bindings; return { ...state, accounts: { ...state.accounts, bindings: null } };`,
+  );
   // Work's fallback comes after the conversation's and the drawer's scrim.
   const failed = page.getByTestId("panel-failed").last();
   await expect(failed).toBeVisible();
@@ -181,7 +183,9 @@ test("a Work drawer that fails keeps its Try again in reach of the pointer", asy
   await expect(tryAgain).toBeFocused();
   await page.keyboard.press("Tab");
   expect(await failed.evaluate((el) => el.contains(document.activeElement))).toBe(true);
-  await change(`return { ...state, accounts: window.keptAccounts };`);
+  await change(
+    `return { ...state, accounts: { ...state.accounts, bindings: window.keptBindings } };`,
+  );
   await failed.getByRole("button", { name: "Try again" }).click();
   await expect(page.locator("aside.work-panel")).toBeVisible();
 });
@@ -253,9 +257,71 @@ test("a Work drawer that fails as it first opens takes focus to its Try again", 
         clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
       }
     ).clawtrateFixture;
-    fixture.setState((state) => ({ ...state, accounts: null as never }));
+    fixture.setState((state) => ({
+      ...state,
+      accounts: { ...state.accounts, bindings: null as never },
+    }));
   });
   await page.keyboard.press("ControlOrMeta+\\");
   const failed = page.getByTestId("panel-failed").last();
   await expect(failed.getByRole("button", { name: "Try again" })).toBeFocused();
+});
+
+test("a failed conversation stays with its task: the next bot's task draws, and is read", async ({
+  page,
+}) => {
+  const KEY = "agent:otto:disk-space";
+  await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`, "light");
+  await expect(page.getByTestId("transcript")).toBeVisible();
+  await page.evaluate((key) => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+      }
+    ).clawtrateFixture;
+    fixture.setState((state) => ({
+      ...state,
+      transcripts: {
+        ...state.transcripts,
+        [key]: { ...state.transcripts[key]!, runs: null as never },
+      },
+    }));
+  }, KEY);
+  await expect(page.getByTestId("panel-failed")).toBeVisible();
+  await page
+    .getByRole("button", { name: /^Marlow/ })
+    .first()
+    .click();
+  await expect(page.getByTestId("panel-failed")).toHaveCount(0);
+  await expect(page.getByTestId("transcript")).toBeVisible();
+  const marlow = await page.evaluate(
+    () =>
+      (
+        window as unknown as { clawtrateFixture: { sent: Array<{ type: string; key?: string }> } }
+      ).clawtrateFixture.sent.filter(
+        (each) => each.type === "markTask" && each.key?.startsWith("agent:marlow:"),
+      ).length,
+  );
+  expect(marlow).toBeGreaterThan(0);
+});
+
+test("on a phone, a failed Work drawer keeps its name and closes", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`, "light");
+  await expect(page.getByRole("dialog", { name: "Work" })).toBeVisible();
+  await page.evaluate(() => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+      }
+    ).clawtrateFixture;
+    fixture.setState((state) => ({
+      ...state,
+      accounts: { ...state.accounts, bindings: null as never },
+    }));
+  });
+  const drawer = page.getByRole("dialog", { name: "Work" });
+  await expect(drawer).toContainText("Couldn't show this part");
+  await drawer.getByRole("button", { name: "Close work panel" }).click();
+  await expect(drawer).toHaveCount(0);
 });
