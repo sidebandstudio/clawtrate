@@ -28,6 +28,7 @@ import {
   type Thought,
   segmentFromStep,
   replyRow,
+  textBlockCut,
   textPlaced,
   type FeedEntry,
   type FeedGroup,
@@ -62,6 +63,7 @@ import {
 import { fullDate } from "../format.ts";
 import { Markdown } from "../Markdown.tsx";
 import { MessageUnit } from "../Messages.tsx";
+import { CutMarkdown, CutNotice, type CutRef } from "../whole-text.tsx";
 import { BotFiles } from "../BotFiles.tsx";
 import { Pictures } from "../Pictures.tsx";
 import {
@@ -88,6 +90,8 @@ export type FeedRef =
       text: string;
       title?: string | undefined;
       messageId?: string | undefined;
+      /** The bubble shows only the start of its words (#1257). */
+      cut?: CutRef | undefined;
       /** The pictures the message of this bubble carried, drawn under it (F-535). */
       pictures?: ChatPicture[];
       /** The other files it carried, drawn under them (F-115). */
@@ -354,6 +358,9 @@ function itemEntries(
             text: block.text,
             title: item.timestamp === null ? undefined : fullDate(item.timestamp),
             messageId: block.messageId,
+            cut: textBlockCut(item, i)
+              ? { itemId: item.id, messageId: block.messageId }
+              : undefined,
           },
         });
     } else if (block.kind === "reasoning") {
@@ -1013,13 +1020,14 @@ function GroupView({
             <MessageUnit
               message={
                 ref.messageId
-                  ? { messageId: ref.messageId, role: "assistant", text: ref.text }
+                  ? { messageId: ref.messageId, role: "assistant", text: ref.text, cut: ref.cut }
                   : null
               }
             >
               <Bubble title={ref.title}>
-                <Markdown text={ref.text} />
+                <CutMarkdown text={ref.text} cut={ref.cut} />
               </Bubble>
+              <CutNotice text={ref.text} cut={ref.cut} />
               {ref.pictures && <BubblePictures pictures={ref.pictures} />}
               {ref.files && <BubbleFiles files={ref.files} />}
             </MessageUnit>

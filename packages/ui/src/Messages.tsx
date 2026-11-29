@@ -8,6 +8,7 @@
 import {
   MAX_OUTBOX,
   namesOutgoing,
+  textBlockCut,
   type MessageReaction,
   type OutgoingMessage,
   type Transcript,
@@ -30,8 +31,15 @@ import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.
 import { ShelfRow } from "./Composer.tsx";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
-import { Markdown } from "./Markdown.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
+import {
+  CUT_WORDS,
+  CutMarkdown,
+  CutNotice,
+  useWholeReadsContext,
+  wholeMessageText,
+  type CutRef,
+} from "./whole-text.tsx";
 
 /** The reactions offered by the react button: one emoji each, as the gateway takes them. */
 export const REACTIONS: Array<{ emoji: string; name: string }> = [
@@ -72,7 +80,20 @@ const useMessages = () => useContext(MessageContext);
  * One message the person can act on: a bubble and the gateway's id of the row it shows. A bot's
  * turn of several rows is several of them, so each action names the bubble it was chosen on.
  */
-export type MessageRef = { messageId: string; role: "user" | "assistant"; text: string };
+export type MessageRef = {
+  messageId: string;
+  role: "user" | "assistant";
+  text: string;
+  /** The message is drawn only in part (#1257): Copy and the thread read it whole first. */
+  cut?: CutRef | undefined;
+};
+
+/** A person's message drawn only in part: any of its text blocks cut. */
+export function userCut(item: TranscriptItem): CutRef | undefined {
+  return item.blocks.some((_, index) => textBlockCut(item, index))
+    ? { itemId: item.id }
+    : undefined;
+}
 
 /**
  * A bubble with what can be done with it: its reactions under it, its replies link, and react,
@@ -112,11 +133,16 @@ export function itemText(item: TranscriptItem): string {
 export function messageOf(transcript: Transcript, messageId: string): MessageRef | null {
   for (const item of transcript.items) {
     if (item.role === "user" && item.messageId === messageId)
-      return { messageId, role: "user", text: itemText(item) };
+      return { messageId, role: "user", text: itemText(item), cut: userCut(item) };
     if (item.role !== "assistant") continue;
-    for (const block of item.blocks)
+    for (const [index, block] of item.blocks.entries())
       if (block.kind === "text" && block.messageId === messageId)
-        return { messageId, role: "assistant", text: block.text };
+        return {
+          messageId,
+          role: "assistant",
+          text: block.text,
+          cut: textBlockCut(item, index) ? { itemId: item.id, messageId } : undefined,
+        };
   }
   return null;
 }
@@ -244,6 +270,7 @@ export function MessageActions({
   const turnRef = unitRef;
   const role = message.role;
   const env = useMessages();
+  const reads = useWholeReadsContext();
   const bridge = useBridge();
   const [menu, setMenu] = useState<null | "react" | "more">(null);
   const [place, setPlace] = useState<Placement | null>(null);
@@ -509,6 +536,13 @@ export function MessageActions({
   const copy = async (text: string, what: string) => {
     env.announce((await copyText(text)) === "copied" ? `Copied ${what}` : "Couldn't copy.");
   };
+  // A message drawn in part is read whole first; one that can't be is said, and nothing is copied.
+  const copyWhole = () =>
+    wholeMessageText(message, reads).then(
+      (text) => copy(text, "text"),
+      (error: unknown) =>
+        env.announce(`${CUT_WORDS.copyFailed} ${error instanceof Error ? error.message : error}`),
+    );
   const moreEntries: MenuEntry[] = [
     {
       kind: "item",
@@ -516,7 +550,7 @@ export function MessageActions({
       onSelect: () => {
         setMenu(null);
         moreRef.current?.focus();
-        void copy(message.text, "text");
+        void copyWhole();
       },
     },
     {
@@ -831,6 +865,13 @@ export function ThreadView({ messageId, onClose }: { messageId: string; onClose:
     if (!watched || !announce) return;
     reconcileReplyReceipts(sent.current, watched).forEach(() => announce("Reply sent"));
   }, [watched, announce, added]);
+  const reads = useWholeReadsContext();
+  const rootCut = watched ? messageOf(watched, messageId)?.cut : undefined;
+  // Replying to a message drawn in part reads it whole first, once: a failure is said under it.
+  useEffect(() => {
+    if (rootCut && reads && reads.get(rootCut.itemId) === undefined)
+      void reads.read(rootCut.itemId).catch(() => {});
+  }, [rootCut?.itemId]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!env) return null;
   const transcript = env.transcript;
   const root = messageOf(transcript, messageId);
@@ -861,14 +902,21 @@ export function ThreadView({ messageId, onClose }: { messageId: string; onClose:
       setError(failure instanceof Error ? failure.message : String(failure));
     }
   };
-  const line = (item: { role: string; text: string; author?: string }, key: string) => (
-    <div className="thread-msg" data-role={item.role} key={key} data-testid="thread-message">
-      <p className="thread-author">{item.author ?? (item.role === "user" ? "You" : env.botName)}</p>
-      <div className="bubble">
-        <Markdown text={item.text} />
+  const line = (
+    item: { role: string; text: string; author?: string; cut?: CutRef | undefined },
+    key: string,
+  ) => {
+    const role = item.role === "user" ? "user" : "assistant";
+    return (
+      <div className="thread-msg" data-role={item.role} key={key} data-testid="thread-message">
+        <p className="thread-author">{item.author ?? (role === "user" ? "You" : env.botName)}</p>
+        <div className="bubble">
+          <CutMarkdown text={item.text} cut={item.cut} role={role} />
+        </div>
+        <CutNotice text={item.text} cut={item.cut} role={role} />
       </div>
-    </div>
-  );
+    );
+  };
   const act = (action: () => unknown) => {
     const result = action();
     if (result instanceof Promise) result.catch(() => {});
