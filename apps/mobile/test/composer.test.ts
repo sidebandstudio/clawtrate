@@ -15,7 +15,12 @@ import {
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { KEY, openTask, sentTexts } from "../../../packages/core/test/client-harness.ts";
+import {
+  agentEvent,
+  KEY,
+  openTask,
+  sentTexts,
+} from "../../../packages/core/test/client-harness.ts";
 import {
   deferred,
   GatewayError,
@@ -455,6 +460,55 @@ describe("sending (F-075, F-106, F-287)", () => {
     expect(one(drawn, "outgoing-waiting").props.accessibilityLabel).toBe(
       "Try this, Failed to send",
     );
+    client.stop();
+  });
+
+  it("#952: your message, the bot's live reply and history's rows each show once, before and after a read that holds the reply", async () => {
+    const { client, gateway, transcript } = await openTask();
+    // The gateway's run of a message is named by the message's key.
+    gateway.handlers["chat.send"] = (params) => ({
+      runId: (params as { idempotencyKey: string }).idempotencyKey,
+      status: "started",
+    });
+    const drawn = await draw(client);
+    const answer = "That file does not exist, so I will carry on without it.";
+    /** How many bubbles of the bot say this. */
+    const replies = () =>
+      drawn.renderer.root.findAll(
+        (node) => String(node.type) === "Markdown" && node.props.text === answer,
+      ).length;
+    await sendText(drawn, "Look for my old notes.");
+    await settle(() => transcript().outbox[0]?.status === "sent");
+    const id = transcript().outbox[0]!.id;
+    gateway.emit("agent", agentEvent(id, 1, "lifecycle", { phase: "start", startedAt: 1_001 }));
+    gateway.emit(
+      "agent",
+      agentEvent(id, 2, "assistant", { text: answer, delta: answer, itemId: "s:0" }),
+    );
+    await settle(() => transcript().runs[0]?.text === answer);
+    expect(yours(drawn)).toEqual(["outgoing-accepted: Look for my old notes."]);
+    expect(replies()).toBe(1);
+    // History holds both while the run goes on: history's row of yours, the live reply, once each.
+    gateway.handlers["chat.history"] = () => ({
+      messages: [
+        {
+          role: "user",
+          content: "Look for my old notes.",
+          idempotencyKey: `${id}:user`,
+          __openclaw: { id: "u-1", seq: 1, idempotencyKey: `${id}:user` },
+        },
+        {
+          role: "assistant",
+          content: [{ type: "text", text: answer }],
+          __openclaw: { id: "a-2", seq: 2, runId: id },
+        },
+      ],
+      inFlightRun: { runId: id },
+    });
+    gateway.emit("session.message", { sessionKey: KEY });
+    await settle(() => transcript().items.length === 2 && transcript().outbox.length === 0);
+    expect(yours(drawn)).toEqual(["turn-user: Look for my old notes."]);
+    expect(replies()).toBe(1);
     client.stop();
   });
 
