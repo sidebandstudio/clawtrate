@@ -126,8 +126,22 @@ try_git "$developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/git" "$@"
 exit 127
 `;
 
-/** The status wait after the service is installed (§10). */
-export const STATUS_WAIT_MS = 150_000;
+/**
+ * The status wait after the service is installed (§10): about seven times what that step takes
+ * on a hosted Mac, from the service's install to the first answer (up to 33 s).
+ */
+export const STATUS_WAIT_MS = 240_000;
+/**
+ * The limit of each of OpenClaw's commands that runs right after a fresh install under what was a
+ * short limit: the discovery setting and each status read. OpenClaw's first starts are its
+ * slowest; the longest of these on a hosted Mac took 19 s, about 25 s on one seven times slower.
+ */
+export const FIRST_START_MS = 90_000;
+/**
+ * How many times a command that only writes a setting runs when its limit fires: once more, and
+ * only when its group has ended. Writing the same setting again changes nothing else.
+ */
+export const SETTING_TRIES = 2;
 /**
  * How long an older build's unfinished attempt, whose programs hold no lock, counts as possibly
  * running after anything of it last changed: its longest step's limit (the installer, 15 min)
@@ -163,7 +177,6 @@ async function newestChange(paths: readonly string[], limit: number): Promise<nu
   return newest;
 }
 const STATUS_EVERY_MS = 2_000;
-const STATUS_RUN_MS = 30_000;
 const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
 const DOWNLOAD_STALL_MS = 60_000;
 /**
@@ -1357,6 +1370,7 @@ export class Installer {
           this.lingering = true;
           this.log("a program's process group couldn't be confirmed ended");
         }
+        if (result.timedOut) this.log(`command ${id} reached its limit of ${request.timeoutMs} ms`);
         // One fixed line per command: its id, its time and what the lock added, nothing else.
         const before = result.lock?.beforeMs ?? 0;
         const after = result.lock?.afterMs ?? 0;
@@ -2569,15 +2583,27 @@ export class Installer {
     } else {
       if (!(await this.serviceAbsent())) return kept("changed");
       if (!(await this.discoveryOff())) {
-        const configured = await this.exec(
-          {
-            program: this.at.openclaw,
-            args: QUIET_DISCOVERY_ARGS,
-            env: this.env(),
-            ...this.quick(),
-          },
-          port,
-        );
+        let configured: InstallResult;
+        for (let tries = 1; ; tries += 1) {
+          configured = await this.exec(
+            {
+              program: this.at.openclaw,
+              args: QUIET_DISCOVERY_ARGS,
+              env: this.env(),
+              ...this.quick(),
+              timeoutMs: FIRST_START_MS,
+            },
+            port,
+          );
+          // Only a setting write whose limit fired and whose group has ended runs once more.
+          if (
+            !configured.timedOut ||
+            configured.lingering ||
+            tries >= SETTING_TRIES ||
+            this.closing
+          )
+            break;
+        }
         if (!ok(configured) || !(await this.discoveryOff()))
           return kept("onboard", { exitCode: configured.exitCode });
       }
@@ -2641,7 +2667,7 @@ export class Installer {
           args: [...PROFILE_ARGS, "gateway", "status", "--json"],
           env: this.env(),
           cwd: place.home,
-          timeoutMs: Math.min(STATUS_RUN_MS, left),
+          timeoutMs: Math.min(FIRST_START_MS, left),
           maxBytes: 1024 * 1024,
         },
         port,
