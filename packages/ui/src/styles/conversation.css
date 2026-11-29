@@ -587,6 +587,26 @@ div.status-line:hover {
   color: var(--text-muted);
 }
 
+/* A Clawtrate link's line above the pill (links.md, section 2): secondary text that wraps on a
+   phone. Empty, it takes no room and stays in place as the live region. */
+.link-line {
+  margin: 0 0 6px;
+  padding-inline: 12px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  text-align: center;
+}
+
+.link-line:empty {
+  position: absolute;
+  margin: 0;
+}
+
+.link-line .link-button {
+  font-size: inherit;
+}
+
 /* The shelf above the pill. */
 .composer-shelf {
   display: flex;

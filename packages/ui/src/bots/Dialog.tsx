@@ -14,6 +14,7 @@ export function Dialog({
   children,
   testId,
   role,
+  onFocusReturned,
 }: {
   fallbackFocus?: RefObject<HTMLElement | null> | undefined;
   kind: "create" | "settings" | "confirm" | "delete";
@@ -23,11 +24,15 @@ export function Dialog({
   children: ReactNode;
   testId?: string;
   role?: "alertdialog" | undefined;
+  /** Called once focus has gone back after the dialog closed. */
+  onFocusReturned?: (() => void) | undefined;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const onCloseRef = useRef(onClose);
+  const returnedRef = useRef(onFocusReturned);
   useEffect(() => {
     onCloseRef.current = onClose;
+    returnedRef.current = onFocusReturned;
   });
   // The control that opened it, as it was when the dialog first rendered.
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
@@ -47,6 +52,7 @@ export function Dialog({
         // Behind a dialog still open, the browser does not let it take focus: nothing happens.
         if (opener?.isConnected && !opener.closest("[inert]")) opener.focus();
         else if (fallback?.isConnected) fallback.focus();
+        returnedRef.current?.();
       });
     };
   }, [opener, fallbackFocus]);

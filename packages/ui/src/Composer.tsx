@@ -35,6 +35,7 @@ import {
   type SendMode,
 } from "./live.ts";
 import { Menu, type MenuEntry } from "./Menu.tsx";
+import { LINK_ADDED, LINK_REPLACED } from "./chat-links.ts";
 
 /** The gateway's limits, checked as files are added (conversation.md, section 15). */
 const MIB = 1024 * 1024;
@@ -177,6 +178,9 @@ export type Notice = { id: string; title: string; reason: string | null; retry?:
 /** What needs the person, for the shelf's row and ⌘J. */
 export type NeedsYou = { kind: "approval" | "question"; text: string } | null;
 
+/** A Clawtrate link's text for the draft (F-248): the host's number for the link, and the text. */
+export type LinkText = { id: number; text: string };
+
 export function Composer({
   bot,
   gateway,
@@ -192,6 +196,8 @@ export function Composer({
   onAnnounce,
   focusRef,
   limits,
+  linkText = null,
+  onLinkApplied,
 }: {
   bot: Bot;
   /** The gateway's address: drafts are kept per gateway and per task. */
@@ -209,6 +215,10 @@ export function Composer({
   focusRef: React.RefObject<HTMLTextAreaElement | null>;
   /** What the gateway said one message may carry; Clawtrate's own ceilings until it has. */
   limits: SendLimits | null;
+  /** A Clawtrate link's text for this draft, put in once (docs/design/links.md, section 2). */
+  linkText?: LinkText | null;
+  /** The link's text is in the draft. */
+  onLinkApplied?: ((id: number) => void) | undefined;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
   const bridge = useBridge();
@@ -266,6 +276,81 @@ export function Composer({
   const modeRef = useRef<HTMLButtonElement>(null);
   const sendRef = useRef<HTMLButtonElement>(null);
 
+  // A Clawtrate link's text (links.md, section 2) goes in place of the draft, unsent, with the
+  // caret at its end; files and chips stay. A draft it replaced is kept for "Put it back" until
+  // the person edits, sends or leaves the chat. The line says so a frame later, so the live
+  // region a new chat's composer brings is in place before it speaks.
+  const [linkLine, setLinkLine] = useState<{ text: string; earlier: string | null } | null>(null);
+  if (linkLine && text !== linkLine.text) setLinkLine(null);
+  const appliedLink = useRef<number | null>(null);
+  const lineFrame = useRef(0);
+  /**
+   * When a link's text went in, until a gesture begins after it: a press, a key, or a click no
+   * press or key from before led to (a screen reader's). A pointer held on Send, a key repeating
+   * or Space released from before never sends the text.
+   */
+  const heldSince = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (!linkText || appliedLink.current === linkText.id) return;
+    appliedLink.current = linkText.id;
+    const line = { text: linkText.text, earlier: text === "" ? null : text };
+    // Now, on the clock input events are stamped with.
+    heldSince.current = new Event("link").timeStamp;
+    setLinkLine(null);
+    setText(linkText.text);
+    setPicker(null);
+    caretAt.current = linkText.text.length;
+    focusRef.current?.focus();
+    cancelAnimationFrame(lineFrame.current);
+    lineFrame.current = requestAnimationFrame(() => setLinkLine(line));
+    onLinkApplied?.(linkText.id);
+  }, [linkText, text, setText, focusRef, onLinkApplied]);
+  useEffect(() => () => cancelAnimationFrame(lineFrame.current), []);
+  useEffect(() => {
+    // Set by what goes on with a gesture from before (its release, a repeat), until the click it
+    // may bring, dispatched in the same task, has passed.
+    let tail = 0;
+    const continued = () => {
+      clearTimeout(tail);
+      tail = window.setTimeout(() => (tail = 0));
+    };
+    const begins = (event: Event) => {
+      const since = heldSince.current;
+      if (since === null) return;
+      if ((event as globalThis.KeyboardEvent).repeat || event.timeStamp < since) continued();
+      else heldSince.current = null;
+    };
+    const ends = () => {
+      if (heldSince.current !== null) continued();
+    };
+    const clicked = (event: Event) => {
+      const since = heldSince.current;
+      if (since !== null && tail === 0 && event.timeStamp >= since) heldSince.current = null;
+    };
+    const listeners = [
+      ["pointerdown", begins],
+      ["keydown", begins],
+      ["pointerup", ends],
+      ["pointercancel", ends],
+      ["keyup", ends],
+      ["click", clicked],
+    ] as const;
+    for (const [type, listener] of listeners) window.addEventListener(type, listener, true);
+    return () => {
+      clearTimeout(tail);
+      for (const [type, listener] of listeners) window.removeEventListener(type, listener, true);
+    };
+  }, []);
+  /** "Put it back": the draft the link replaced, exactly, and the link's text gone. */
+  const putBack = () => {
+    const earlier = linkLine?.earlier;
+    if (earlier == null) return;
+    setLinkLine(null);
+    setText(earlier);
+    caretAt.current = earlier.length;
+    focusRef.current?.focus();
+  };
+
   const runId = transcript?.runs.find((run) => run.state !== "queued" && isLive(run))?.id ?? null;
   const view: ComposerView = composerFor(transcript, {
     bot: bot.name,
@@ -320,6 +405,8 @@ export function Composer({
    */
   const sendAs = useCallback(
     async (how: SendMode | "new-task") => {
+      // A gesture begun before a link's text went in: nothing is sent, and nothing is said.
+      if (heldSince.current !== null) return;
       if (!canSend) {
         // A refused file already says why beside it; a file on its way says nothing else.
         if (hasContent && uploading && !refused)
@@ -853,6 +940,19 @@ export function Composer({
         <div className="composer-shelf" aria-label="Waiting to send">
           {rows}
         </div>
+        <p className="link-line" role="status" aria-live="polite" data-testid="link-line">
+          {linkLine &&
+            (linkLine.earlier === null ? (
+              LINK_ADDED
+            ) : (
+              <>
+                {LINK_REPLACED}{" "}
+                <button type="button" className="link-button" onClick={putBack}>
+                  Put it back
+                </button>
+              </>
+            ))}
+        </p>
         <div className="composer-box" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
           {pickerOpen && (
             <div className="composer-menu" data-testid="composer-menu">
