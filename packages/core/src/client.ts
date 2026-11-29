@@ -1961,11 +1961,14 @@ export class ClawtrateClient {
    */
   private readonly sentSources = new Map<string, Map<string, string>>();
   /**
-   * Each followed task's last history read: the session it was read in, when known, and the
-   * connection (`epoch`). Only such a read of the row's session titles a task
-   * (`settleFirstMessage`).
+   * Each followed task's last history read: the session it was read in, when known, the
+   * connection (`epoch`) and, once that connection names it, the gateway. Only such a read of the
+   * row's session titles a task (`settleFirstMessage`).
    */
-  private readonly historyReads = new Map<string, { session: string | null; epoch: number }>();
+  private readonly historyReads = new Map<
+    string,
+    { session: string | null; epoch: number; gatewayId: string | null }
+  >();
   /**
    * Each outgoing message's session and connection (`epoch`) when it entered the outbox, by
    * message id. Only a message sent in a history read's session on its connection titles a task
@@ -4132,12 +4135,23 @@ export class ClawtrateClient {
       ...(replyToId ? { replyToId } : {}),
     };
     this.noteFirstSend(key, message);
+    // Written after a reconnect, before it named its gateway, in a conversation an earlier
+    // connection read from a gateway it named: it is for that one, files and all. Read on this
+    // connection, or on one never named, it takes the name this connection gives.
+    const read = this.historyReads.get(key);
+    const onScreen =
+      !retry &&
+      writtenFor === undefined &&
+      this.state.connection.status === "connected" &&
+      this.state.connection.gatewayId === null &&
+      read?.epoch !== this.epoch
+        ? (read?.gatewayId ?? undefined)
+        : undefined;
+    writtenFor ??= onScreen;
     if (attachments.length > 0) {
       // A copy of earlier files keeps their gateway: it never becomes this connection's.
-      const binding = filesFor ?? {
-        gatewayId: this.state.connection.gatewayId,
-        ...(this.state.connection.gatewayId ? {} : { epoch: this.epoch }),
-      };
+      const here = onScreen ?? this.state.connection.gatewayId;
+      const binding = filesFor ?? { gatewayId: here, ...(here ? {} : { epoch: this.epoch }) };
       this.attachmentContent.set(message.id, {
         task: key,
         gatewayId: binding.gatewayId,
@@ -11424,7 +11438,12 @@ export class ClawtrateClient {
       this.settleReadStamps(id);
       this.recheckComputerUse();
     }
-    if (current()) this.nameUnnamedSends(id);
+    if (current()) {
+      // So are the conversations read on it before it did.
+      for (const read of this.historyReads.values())
+        if (read.epoch === this.epoch && read.gatewayId === null) read.gatewayId = id;
+      this.nameUnnamedSends(id);
+    }
     // The record of name changes is this gateway's: read again once the gateway is named, as a
     // retried identity read names it after the connection's own read found it unnamed.
     if (current() && named) void this.botNames.loadRecord();
@@ -12646,6 +12665,7 @@ export class ClawtrateClient {
       this.historyReads.set(key, {
         session: read === null || asked?.startsWith(`${read}\u0000`) ? asked : read,
         epoch: this.epoch,
+        gatewayId: this.state.connection.gatewayId,
       });
       const rebuilt: Transcript = {
         ...current,

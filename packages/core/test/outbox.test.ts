@@ -382,6 +382,145 @@ describe("a waiting message goes only to the gateway it was written for (F-287, 
   });
 
   /**
+   * A conversation read from "gateway-test"; the address then answers as `next`, whose read of who
+   * it is is held while a message is written there, then answered.
+   */
+  const writtenBeforeTheReconnectNamesItself = async (next: string) => {
+    const { client, gateway, transcript } = await openTask();
+    await until(() => client.state.connection.gatewayId === "gateway-test");
+    let answer: (() => void) | null = null;
+    gateway.handlers["gateway.identity.get"] = () =>
+      new Promise((resolve) => {
+        answer = () => resolve({ deviceId: next });
+      });
+    gateway.handlers["chat.history"] = () => new Promise(() => {});
+    gateway.dropAll();
+    await until(() => client.state.connection.status === "connected" && answer !== null, 4_000);
+    expect(client.state.connection.gatewayId).toBeNull();
+    return { client, gateway, transcript, answer: () => answer!() };
+  };
+
+  it("#1175: one written after a reconnect, before the gateway named itself, goes nowhere when another gateway answered, and says why", async () => {
+    const { client, gateway, transcript, answer } =
+      await writtenBeforeTheReconnectNamesItself("gateway-x");
+    try {
+      const id = client.sendMessage(KEY, "Written for the first gateway");
+      answer();
+      await until(
+        () => transcript().outbox[0]?.status === "failed" || sentTexts(gateway).length > 0,
+        4_000,
+      );
+      expect(sentTexts(gateway)).toEqual([]);
+      expect(transcript().outbox[0]).toMatchObject({
+        id,
+        gatewayId: "gateway-test",
+        error: ANOTHER,
+      });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("#1175: one written after a reconnect, before the gateway named itself, goes once when it is the same gateway", async () => {
+    const { client, gateway, transcript, answer } =
+      await writtenBeforeTheReconnectNamesItself("gateway-test");
+    try {
+      const id = client.sendMessage(KEY, "Written for the first gateway");
+      await sleep(50);
+      expect(sentTexts(gateway)).toEqual([]);
+      answer();
+      await until(
+        () => sentTexts(gateway).length > 0 || transcript().outbox[0]?.status === "failed",
+        4_000,
+      );
+      await sleep(100);
+      expect(sentTexts(gateway)).toEqual(["Written for the first gateway"]);
+      expect(gateway.calls("chat.send")[0]).toMatchObject({ idempotencyKey: id });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("#1175: files written after a reconnect, before another gateway named itself, wait as Not sent, kept", async () => {
+    const { client, gateway, transcript, answer } =
+      await writtenBeforeTheReconnectNamesItself("gateway-x");
+    try {
+      client.sendMessage(KEY, "Read this.", {
+        attachments: [
+          { type: "file", fileName: "a.txt", mimeType: "text/plain", content: "Zmlyc3Q=" },
+        ],
+      });
+      answer();
+      await until(
+        () =>
+          transcript().outbox[0]?.status === "not-sent" || gateway.calls("chat.send").length > 0,
+        4_000,
+      );
+      expect(gateway.calls("chat.send")).toEqual([]);
+      expect(transcript().outbox[0]).toMatchObject({
+        notSentReason: "another-gateway",
+        error:
+          "It was written for another gateway, so its files stay on this device. Send it once you're connected to that gateway again.",
+      });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("#1175: a conversation read before its connection named the gateway is that gateway's once it does: one written after a reconnect to another goes nowhere", async () => {
+    const gateway = unnamed();
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      // The conversation is read before the connection says which gateway it is; then it does.
+      expect(client.state.connection.gatewayId).toBeNull();
+      gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-test" });
+      await until(() => client.state.connection.gatewayId === "gateway-test", 3_000);
+      expect(gateway.connects).toHaveLength(1);
+      let answer: (() => void) | null = null;
+      gateway.handlers["gateway.identity.get"] = () =>
+        new Promise((resolve) => {
+          answer = () => resolve({ deviceId: "gateway-x" });
+        });
+      gateway.handlers["chat.history"] = () => new Promise(() => {});
+      gateway.dropAll();
+      await until(() => client.state.connection.status === "connected" && answer !== null, 4_000);
+      client.sendMessage(KEY, "Written for the first gateway");
+      answer!();
+      await until(
+        () => transcript().outbox[0]?.status === "failed" || sentTexts(gateway).length > 0,
+        4_000,
+      );
+      expect(sentTexts(gateway)).toEqual([]);
+      expect(transcript().outbox[0]).toMatchObject({ gatewayId: "gateway-test", error: ANOTHER });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("#1175: in a conversation read on a connection that never named its gateway, one written after a reconnect takes the name the next connection gives", async () => {
+    const gateway = unnamed();
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      let answer: (() => void) | null = null;
+      gateway.handlers["gateway.identity.get"] = () =>
+        new Promise((resolve) => {
+          answer = () => resolve({ deviceId: "gateway-test" });
+        });
+      gateway.handlers["chat.history"] = () => new Promise(() => {});
+      gateway.dropAll();
+      await until(() => client.state.connection.status === "connected" && answer !== null, 4_000);
+      client.sendMessage(KEY, "Hello");
+      expect(transcript().outbox[0]?.gatewayId).toBeUndefined();
+      answer!();
+      await until(() => sentTexts(gateway).length > 0, 4_000);
+      expect(transcript().outbox[0]?.gatewayId).toBe("gateway-test");
+      expect(sentTexts(gateway)).toEqual(["Hello"]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  /**
    * Written offline for "gateway-test": the connection comes back, access is held, and the read
    * of who answered is still out when that connection drops.
    */

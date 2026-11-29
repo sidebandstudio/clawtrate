@@ -2196,6 +2196,11 @@ describe("F-480 #988: recovering a message that never ran", () => {
 
   it("files attached before a connection's identity was read are bound to that connection, never a later one", async () => {
     const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 - 60_000 }]);
+    // The conversation is read on a connection that can't say which gateway it is either, so no
+    // gateway is known for what is written in it (one that is: outbox.test.ts, #1175).
+    gateway.handlers["gateway.identity.get"] = () => {
+      throw new Error("unavailable");
+    };
     const { client, transcript } = await openTask({ gateway });
     try {
       // The next connection never says who it is.
@@ -2253,6 +2258,7 @@ describe("F-480 #988: recovering a message that never ran", () => {
 
   it("a file send waits for its connection's identity, then goes, and keeps its retry copy", async () => {
     const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 - 60_000 }]);
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway" });
     let identify: (() => void) | null = null;
     const { client, transcript } = await openTask({ gateway });
     try {
