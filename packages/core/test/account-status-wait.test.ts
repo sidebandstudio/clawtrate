@@ -7,7 +7,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ClawtrateClient } from "../src/client.ts";
-import { ACCOUNT_STATUS_WAIT_MS } from "../src/accounts.ts";
+import { ACCOUNT_LANDED_WAIT_MS, ACCOUNT_STATUS_WAIT_MS } from "../src/accounts.ts";
 import { READ_AGAIN_TRIES, readAgain } from "../src/read-again.ts";
 import { AccountsEngine, type AccountsContext } from "../src/accounts-engine.ts";
 import type { AccountsState } from "../src/accounts.ts";
@@ -517,6 +517,39 @@ describe("#1008: a confirmation stopped ends at once and leaves nothing behind",
     await confirmed;
     expect(vi.getTimerCount()).toBe(0);
     expect(sent).toEqual(["main"]);
+    vi.useRealTimers();
+  });
+});
+
+describe("#1008: the read that says where it landed is let go when its time ends", () => {
+  it("still out after ACCOUNT_LANDED_WAIT_MS: confirmed without the line, no timer left, and its late answer changes nothing", async () => {
+    // The other bot's first read is answered only long after; this request ignores its deadline,
+    // so only the engine's own bound can end the wait.
+    const late = deferred<void>();
+    let held: string | null = null;
+    const { engine, sent, state } = await engineConfirming((agentId) => {
+      if (agentId === "main" || (held !== null && held !== agentId)) return "ready";
+      if (held === null) {
+        held = agentId;
+        return late.promise;
+      }
+      return "ready";
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const confirmed = engine.recheckSignIn();
+    await vi.advanceTimersByTimeAsync(ACCOUNT_LANDED_WAIT_MS + 100);
+    await confirmed;
+    expect(state().signIn).toMatchObject({
+      stage: "connected",
+      result: { landed: "unknown", keptBy: null, readFailed: false },
+    });
+    expect(vi.getTimerCount()).toBe(0);
+    const after = JSON.stringify(state().signIn);
+    const reads = sent.length;
+    late.resolve();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(JSON.stringify(state().signIn)).toBe(after);
+    expect(sent.length).toBe(reads);
     vi.useRealTimers();
   });
 });

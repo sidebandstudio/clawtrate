@@ -15,6 +15,7 @@ import {
   type GatewayAccount,
   type HostInfo,
   type SignInFlow,
+  type SignInResult,
   type SignInState,
 } from "@clawtrate/core";
 
@@ -331,6 +332,26 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
     if (choice) return choice;
   }
   return null;
+}
+
+/**
+ * The line under a connected sign-in saying where its account landed: from the read after the
+ * sign-in when it has one (`landing`), else from the account list. Not known, because the read that
+ * tells where couldn't be had (#1008), it is left unsaid (null): never guessed from the account
+ * list, whose reads of the other bots may have failed the same way.
+ */
+export function landedLine(
+  landing: SignInResult | null,
+  account: GatewayAccount | null,
+  bots: ReadonlyArray<Pick<Bot, "id" | "name">>,
+): string | null {
+  if (landing?.landed === "unknown") return null;
+  const keeper = landing ? landing.keptBy : (account?.keptBy ?? null);
+  const keptBy = keeper ? (bots.find((bot) => bot.id === keeper)?.name ?? keeper) : null;
+  if (keptBy) return `Saved for ${keptBy} only. Other bots can't use it.`;
+  if (landing?.landed === "shared" || (!landing && account))
+    return "Every bot can use it: the gateway shows it to other bots as shared.";
+  return "Clawtrate hasn't seen it in the gateway's lists yet, so it can't say which bots can use it.";
 }
 
 /**
