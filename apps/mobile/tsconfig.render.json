@@ -15,6 +15,8 @@
     "test/questions-with-actions.test.ts",
     "test/keyboard-appearance.test.ts",
     "test/action-cards.test.ts",
+    "test/long-chat.test.ts",
+    "test/composer-menus.test.ts",
     "src/env.d.ts"
   ]
 }

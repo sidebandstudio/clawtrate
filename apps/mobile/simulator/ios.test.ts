@@ -3025,6 +3025,62 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-070 F-071: on iPhone, paired with write, @ in a task's composer lists the bots and puts the chosen name where it was typed, and / at its start lists the gateway's commands, tagged, the chosen one a chip that stays with the draft", async () => {
+    const { key } = await gatewayTask("marlow", "Menus check");
+    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
+    try {
+      // Paired with write at a protected address of its own, as F-002 pairs.
+      front = await protectedFront(Number(new URL(env.gateway).port));
+      launch({ fresh: true, devGateway: front.url });
+      await steps("menus-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the app's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      await steps("menus-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "bot-marlow" }, 60_000),
+        tap({ id: "bot-marlow" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "composer-field" }, 120_000),
+      ]);
+      // "@": the bot by name, put where it was typed.
+      await steps("menus-mention", [
+        typeInto("composer-field", "Ask @Mar"),
+        waitFor({ id: "composer-menu-row", text: "@Marlow, Bot" }, 30_000),
+        tap({ id: "composer-menu-row", text: "@Marlow, Bot" }),
+        waitGone({ id: "composer-menu" }, 10_000),
+        see({ id: "composer-field", text: "Ask @Marlow ?" }),
+      ]);
+      // "/": the gateway's commands, tagged; the chosen one a chip, kept with the draft.
+      await steps("menus-slash", [
+        typeInto("composer-field", "/stat"),
+        waitFor({ id: "composer-menu-row", text: "/status, Command.*" }, 30_000),
+      ]);
+      await shoot("menus-slash");
+      await steps("menus-chip", [
+        tap({ id: "composer-menu-row", text: "/status, Command.*" }),
+        waitFor({ id: "token-chip", text: "Command, /status" }, 10_000),
+        notSee({ id: "composer-menu" }),
+        tap({ id: "back", text: "Back to Marlow's tasks" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "token-chip", text: "Command, /status" }, 20_000),
+      ]);
+      await shoot("menus-chip");
+    } finally {
+      await front?.close();
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    }
+  });
+
   it("F-112 F-113 F-114 F-292 F-302 F-303: on iPhone, paired with write, a bot's question is a card with its lettered options, their grey second lines, Dismiss and Type your own answer while the chat says Waiting for you; a tap answers it and the card folds to the letter and the answer, several answers go together, a typed answer goes as typed with the field and its Send above the keyboard, and Dismiss folds the card to Dismissed", async () => {
     const { key } = await gatewayTask("pip", "Question check");
     const route = "Which route should I plan for Saturday?";

@@ -6,7 +6,7 @@ import {
   mentionRows,
   slashRows,
 } from "../src/composer-menus.ts";
-import { createBridgeSession } from "../src/bridge.ts";
+import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import { KEY, openTask, URL_B } from "./client-harness.ts";
 import { deferred, until } from "./fake-gateway.ts";
 
@@ -294,6 +294,39 @@ describe("the / menu's read", () => {
   });
 });
 
+describe("a credential in a menu row", () => {
+  it("F-071 F-070: is scrubbed before what a row shows is cut, and a row that would insert one is left out, also in the client's read", async () => {
+    const scrub = (text: string) => text.split("held-credential").join("[credential]");
+    // Cut at its bound once scrubbed: no part of it is left.
+    const long = `${"x".repeat(110)}held-credential`;
+    const answer = library(selected([entry({ slug: long, description: "Uses held-credential." })]));
+    expect(slashRows(null, null, answer, false, scrub)).toEqual([
+      { ...tide, name: `${"x".repeat(110)}[credenti…`, description: "Uses [credential]." },
+    ]);
+    const carrying = { commands: [{ name: "held", textAliases: ["/held-credential"] }] };
+    expect(slashRows(null, carrying, null, false, scrub)).toEqual([]);
+    const routines = { jobs: [{ displayName: "Run held-credential" }] };
+    expect(mentionRows([{ id: "held", name: "held-credential" }], routines, scrub)).toEqual([]);
+    // The client's read scrubs what it holds: here its device token.
+    const { client, gateway } = await openTask();
+    gateway.handlers["skills.library.list"] = () =>
+      library(selected([entry({ slug: "device-token" })]));
+    gateway.handlers["chat.metadata"] = () => ({
+      commands: [{ name: "held", textAliases: ["/device-token"] }, ...metadata.commands],
+    });
+    const rows = await client.readComposerMenu(KEY, "/");
+    expect(rows[0]!.name).toBe("[credential]");
+    expect(rows.map((row) => row.insert)).toEqual([
+      tide.insert,
+      moon.insert,
+      "/status",
+      "/weather",
+      "/gh_issues",
+    ]);
+    client.stop();
+  });
+});
+
 describe("attaching a library skill", () => {
   it("F-071: choosing an attachable skill sends the attach with its id and revision before the skill's command, and Undo detaches it", async () => {
     const { client, gateway } = await openTask();
@@ -406,6 +439,37 @@ describe("the @ menu's read", () => {
     void client.connect({ url: URL_B, token: "t" }).catch(() => {});
     routines.resolve({ jobs: [] });
     await expect(reading).rejects.toThrow("The gateway changed while the list was read.");
+    client.stop();
+  });
+
+  it("F-070: a new task, not made yet, reads @ through the bridge with no task; / stays a task's", async () => {
+    const { client, gateway } = await openTask();
+    gateway.handlers["cron.list"] = () => ({ jobs: [{ displayName: "Morning disk check" }] });
+    const session = createBridgeSession(client);
+    expect(
+      (await session.apply({ type: "readComposerMenu", key: null, trigger: "@" })).map(
+        (row) => row.insert,
+      ),
+    ).toEqual(["@Juniper", "@Morning disk check"]);
+    await expect(
+      session.apply({ type: "readComposerMenu", key: null, trigger: "/" }),
+    ).rejects.toThrow();
+    await expect(client.readComposerMenu(null, "/")).rejects.toThrow(
+      "Only a task has skills and commands to list.",
+    );
+    // A host that checks each command lets a missing task through for "@" only.
+    expect(parseBridgeCommand({ type: "readComposerMenu", key: null, trigger: "@" })).toEqual({
+      type: "readComposerMenu",
+      key: null,
+      trigger: "@",
+    });
+    expect(() => parseBridgeCommand({ type: "readComposerMenu", key: null, trigger: "/" })).toThrow(
+      "invalid session key",
+    );
+    // A task's menu is still read only for a task open in this view.
+    await expect(
+      session.apply({ type: "readComposerMenu", key: KEY, trigger: "@" }),
+    ).rejects.toThrow("This task is not open in this view.");
     client.stop();
   });
 });

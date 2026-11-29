@@ -180,8 +180,11 @@ export type BridgeCommand =
   | { type: "setShowOtherToolSessions"; on: boolean }
   /** "Show the gateway's own bot": list the gateway's default bot beside the others, or not. */
   | { type: "setShowGatewayBot"; on: boolean }
-  /** What the composer's "/" or "@" menu lists for a task: read now, kept nowhere (F-071, F-070). */
-  | { type: "readComposerMenu"; key: string; trigger: "/" | "@" }
+  /**
+   * What the composer's "/" or "@" menu lists for a task: read now, kept nowhere (F-071, F-070).
+   * `key` null is a new task not made yet, which only "@" lists for: what "/" lists is the task's.
+   */
+  | { type: "readComposerMenu"; key: string | null; trigger: "/" | "@" }
   /** Attach the person's own library skill a "/" row offers to the task, at that revision (F-071). */
   | { type: "attachLibrarySkill"; key: string; skillId: string; revision: string }
   /** Take a library skill off the task again: the attach line's Undo (F-071). */
@@ -1826,7 +1829,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: "setShowGatewayBot", on: command.on };
     case "readComposerMenu":
       if (command.trigger !== "/" && command.trigger !== "@") throw new Error("invalid menu");
-      return { type: "readComposerMenu", key: sessionKey(command.key), trigger: command.trigger };
+      return {
+        type: "readComposerMenu",
+        key: command.key === null && command.trigger === "@" ? null : sessionKey(command.key),
+        trigger: command.trigger,
+      };
     case "attachLibrarySkill":
       return {
         type: "attachLibrarySkill",
@@ -2801,7 +2808,11 @@ class ViewerSession implements BridgeSession {
       case "setShowGatewayBot":
         return client.setShowGatewayBot(command.on);
       case "readComposerMenu":
-        return client.readComposerMenu(this.mine(command.key), command.trigger);
+        // "@" lists the gateway's bots and routines, for a new task too; "/" an open task's.
+        return client.readComposerMenu(
+          command.key === null ? null : this.mine(command.key),
+          command.trigger,
+        );
       case "attachLibrarySkill":
         return client.attachLibrarySkill(this.mine(command.key), command.skillId, command.revision);
       case "detachLibrarySkill":

@@ -24,6 +24,9 @@
 // "@" lists the gateway's bots (`agents.list`, already in the state) and its
 // routines (`cron.list`). OpenClaw's structured `chat.send` `mentions` are
 // human profiles only, so a bot or routine is inserted as text ("@Marlow").
+//
+// What a row shows is scrubbed of the credentials the client holds (`scrub`) before it is cut to
+// its bound, so no part of one is left; a row whose inserted text carries one is left out.
 
 import { asRecord, type RawRecord } from "./mapping.ts";
 
@@ -49,7 +52,11 @@ const MAX_INSERT_CHARS = 256;
 
 const cut = (text: string | null, max: number) =>
   text === null ? null : text.length > max ? `${text.slice(0, max - 1)}…` : text;
+/** Any credential the client holds, taken out of a text the gateway sent. */
+type Scrub = (text: string) => string;
+const none: Scrub = (text) => text;
 const str = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
+const scrubbed = (text: string | null, scrub: Scrub) => (text === null ? null : scrub(text));
 
 /** A library skill's generated command name (`s_<slug>_<id>`): one word, as `/skill` takes it. */
 const COMMAND_NAME = /^[A-Za-z0-9_-]{1,128}$/;
@@ -60,14 +67,14 @@ const COMMAND_NAME = /^[A-Za-z0-9_-]{1,128}$/;
  * the gateway alone: its `ownerProfileId` against the answer's own `profileId`, the profile this
  * connection acts for. A skill with no owner the answer can match is the team's.
  */
-function libraryRows(libraryAnswer: unknown, canAttach: boolean): MenuRow[] {
+function libraryRows(libraryAnswer: unknown, canAttach: boolean, scrub: Scrub): MenuRow[] {
   const answer = asRecord(libraryAnswer);
   const self = str(answer?.profileId);
   const session = asRecord(answer?.session);
   const row = (entry: unknown, attachable: boolean): MenuRow[] => {
     const skill = asRecord(entry);
     const command = str(skill?.name);
-    if (!skill || !command || !COMMAND_NAME.test(command)) return [];
+    if (!skill || !command || !COMMAND_NAME.test(command) || scrub(command) !== command) return [];
     const mine = self !== null && str(skill.ownerProfileId) === self;
     let attach: MenuRow["attach"];
     if (attachable) {
@@ -80,8 +87,8 @@ function libraryRows(libraryAnswer: unknown, canAttach: boolean): MenuRow[] {
     return [
       {
         kind: mine ? "your-skill" : "team-skill",
-        name: cut(str(skill.slug) ?? command, MAX_NAME_CHARS)!,
-        description: cut(str(skill.description), MAX_DESCRIPTION_CHARS),
+        name: cut(scrub(str(skill.slug) ?? command), MAX_NAME_CHARS)!,
+        description: cut(scrubbed(str(skill.description), scrub), MAX_DESCRIPTION_CHARS),
         insert: `/skill ${command}`,
         ...(attach ? { attach } : {}),
       },
@@ -126,6 +133,7 @@ export function slashRows(
   metadataAnswer: unknown,
   libraryAnswer: unknown = null,
   canAttach = false,
+  scrub: Scrub = none,
 ): MenuRow[] {
   const commands = (
     Array.isArray(asRecord(metadataAnswer)?.commands) ? asRecord(metadataAnswer)!.commands : []
@@ -140,7 +148,7 @@ export function slashRows(
     const aliases = Array.isArray(command?.textAliases) ? command.textAliases : [];
     return aliases.map(str).find((each): each is string => each?.startsWith("/") === true) ?? null;
   };
-  const rows = libraryRows(libraryAnswer, canAttach);
+  const rows = libraryRows(libraryAnswer, canAttach, scrub);
   // A library skill's command, should the gateway list it, is that skill's row, not a Command.
   const skillCommands = new Set(rows.map((row) => row.insert.slice("/skill ".length)));
   const skills = (
@@ -156,22 +164,22 @@ export function slashRows(
     skillCommands.add(commandName);
     const insert = alias(commandOf.get(commandName)) ?? `/skill ${name}`;
     // A row is chosen by its text: one too long to keep whole is left out, never cut.
-    if (insert.length > MAX_INSERT_CHARS) continue;
+    if (insert.length > MAX_INSERT_CHARS || scrub(insert) !== insert) continue;
     rows.push({
       kind: "skill",
-      name: cut(name, MAX_NAME_CHARS)!,
-      description: cut(str(skill.description), MAX_DESCRIPTION_CHARS),
+      name: cut(scrub(name), MAX_NAME_CHARS)!,
+      description: cut(scrubbed(str(skill.description), scrub), MAX_DESCRIPTION_CHARS),
       insert,
     });
   }
   for (const [name, command] of commandOf) {
     if (skillCommands.has(name)) continue;
     const insert = alias(command);
-    if (!insert || insert.length > MAX_INSERT_CHARS) continue;
+    if (!insert || insert.length > MAX_INSERT_CHARS || scrub(insert) !== insert) continue;
     rows.push({
       kind: "command",
       name: cut(insert.slice(1), MAX_NAME_CHARS)!,
-      description: cut(str(command.description), MAX_DESCRIPTION_CHARS),
+      description: cut(scrubbed(str(command.description), scrub), MAX_DESCRIPTION_CHARS),
       insert,
     });
   }
@@ -182,13 +190,17 @@ export function slashRows(
 export function mentionRows(
   bots: Array<{ id: string; name: string }>,
   cronAnswer: unknown,
+  scrub: Scrub = none,
 ): MenuRow[] {
-  const rows: MenuRow[] = bots.map((bot) => ({
-    kind: "bot",
-    name: cut(bot.name, MAX_NAME_CHARS)!,
-    description: null,
-    insert: `@${bot.name}`,
-  }));
+  // A row whose inserted text carries a credential is left out.
+  const rows: MenuRow[] = bots
+    .filter((bot) => scrub(bot.name) === bot.name)
+    .map((bot) => ({
+      kind: "bot",
+      name: cut(bot.name, MAX_NAME_CHARS)!,
+      description: null,
+      insert: `@${bot.name}`,
+    }));
   const jobs = (
     Array.isArray(asRecord(cronAnswer)?.jobs) ? asRecord(cronAnswer)!.jobs : []
   ) as unknown[];
@@ -197,7 +209,7 @@ export function mentionRows(
     // The gateway's own heartbeat is not a routine anyone made.
     if (!job || asRecord(job.payload)?.kind === "heartbeat") continue;
     const name = str(job.displayName) ?? str(job.name);
-    if (!name || name.length + 1 > MAX_INSERT_CHARS) continue;
+    if (!name || name.length + 1 > MAX_INSERT_CHARS || scrub(name) !== name) continue;
     rows.push({
       kind: "routine",
       name: cut(name, MAX_NAME_CHARS)!,
