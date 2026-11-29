@@ -813,6 +813,9 @@ export function createFixtureBridge(
   releaseSnapshots(): void;
   /** Takes the Computer pane has shown refused as busy so far (`computerFixture`'s `refusals`). */
   computerRefusals(): number;
+  /** `computer=desktophold`: the prepare that is out answers; later reads find the desktop up. */
+  releasePrepare(): void;
+  desktopUp(): void;
   /** What the host's own save wrote, in the scenes that have one (`bot-files`). */
   savedFiles: SavedFile[];
 } {
@@ -1778,5 +1781,7 @@ export function createFixtureBridge(
       publish();
     },
     computerRefusals: () => computer?.refusals() ?? 0,
+    releasePrepare: () => computer?.releasePrepare(),
+    desktopUp: () => computer?.desktopUp(),
   };
 }
