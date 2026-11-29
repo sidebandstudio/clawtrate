@@ -212,6 +212,35 @@ describe("Settings' device switches on iPhone", () => {
           1,
         );
       });
+
+  for (const setting of DEVICE_SWITCHES)
+    it(`${FLOW[setting.id]}: "${setting.label}" tapped again after its save and before core reports it shows the second choice, not the first save's`, async () => {
+      const second = Promise.withResolvers<void>();
+      const send = vi
+        .fn((_command: BridgeCommand) => second.promise)
+        .mockReturnValueOnce(Promise.resolve());
+      const { renderer, show } = settings(send);
+      await flip(renderer, setting.label, true);
+      expect(theSwitch(renderer, setting.label).props).toMatchObject({
+        value: true,
+        disabled: false,
+      });
+      // Both taps fall inside one snapshot batch: core reports the first only after the second.
+      await flip(renderer, setting.label, false);
+      expect(send).toHaveBeenLastCalledWith({ type: setting.command, on: false });
+      show(true, { ...OFF, [setting.stateKey]: true });
+      expect(theSwitch(renderer, setting.label).props).toMatchObject({
+        value: false,
+        disabled: true,
+      });
+
+      await act(async () => second.resolve());
+      show(true, OFF);
+      expect(theSwitch(renderer, setting.label).props).toMatchObject({
+        value: false,
+        disabled: false,
+      });
+    });
 });
 
 describe("Settings' access on iPhone", () => {

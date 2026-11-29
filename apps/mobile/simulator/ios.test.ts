@@ -88,7 +88,6 @@ import {
   lit,
   measuredWindows,
   moves,
-  nameAndTime,
   near,
   notSee,
   openSystemSettings,
@@ -130,6 +129,7 @@ import {
   viewerFailure,
   waitFor,
   waitGone,
+  whereAre,
   workspaceFor,
   type FrontRequest,
   type RelayFrame,
@@ -736,10 +736,11 @@ describe("the iOS app", () => {
     const left = leaving();
     await steps("to-home-screen", [{ pressKey: "home" }]);
     expectSwitcherCover(await switcherSnapshot(left.since));
-    activate();
+    const noProcess = activate({ checked: true });
     // When Home doesn't show, the device is asked why, and a running app is launched once more.
     await backInFront((name) => steps(name, [waitFor({ id: "home" }, 30_000)]), {
       ...left,
+      noProcess,
       annotate,
     });
   });
@@ -1182,11 +1183,11 @@ describe("the iOS app", () => {
     );
     expect(running(SAFARI)).toBe(true);
     expect(getsFor("/notes")).toEqual(withoutCredentials("/notes"));
-    activate();
+    const plainNoProcess = activate({ checked: true });
     await backWhereItWas(
       "back-for-plain",
       (name) => steps(name, [waitFor({ id: "transcript" }, 30_000), see(browserText)]),
-      leftForNotes,
+      { ...leftForNotes, noProcess: plainNoProcess },
     );
     // An address written as itself opens at once the same way.
     const leftForCheck = leaving();
@@ -1200,7 +1201,7 @@ describe("the iOS app", () => {
     );
     expect(getsFor("/clawtrate-link-check")).toEqual(withoutCredentials("/clawtrate-link-check"));
     // Back from the browser, the app is where it was.
-    activate();
+    const browserNoProcess = activate({ checked: true });
     await backWhereItWas(
       "back-from-browser",
       (name) =>
@@ -1213,7 +1214,7 @@ describe("the iOS app", () => {
           tap({ id: "back" }),
           waitFor({ id: "home" }, 20_000),
         ]),
-      leftForCheck,
+      { ...leftForCheck, noProcess: browserNoProcess },
     );
     // A GET that came after the check moved on, from a tap that took late, carried nothing either.
     expect(getsFor("/notes")).toEqual(withoutCredentials("/notes"));
@@ -1340,7 +1341,7 @@ describe("the iOS app", () => {
       await until(what, async () => {
         const at = await layout();
         reads += 1;
-        seen = nameAndTime(at, "otto");
+        seen = whereAre(at, "bot-name-otto", "bot-time-otto");
         const name = at.get("bot-name-otto")?.[0];
         const time = at.get("bot-time-otto")?.[0];
         return name && time && time.y1 >= name.y2 - 1 ? true : null;
@@ -2194,10 +2195,17 @@ describe("the iOS app", () => {
       textSize("accessibility-extra-extra-extra-large");
       // At the largest size each long text wraps: taller than two lines of its control.
       await steps("long-tasks-largest", [
-        scrollTo({ id: `task-title-${lit(DISK)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        // The time is a line of its own under the title: the title alone in view can leave it below
+        // the fold (#1238). The title in view in part is enough to read it.
+        scrollTo({ id: `task-time-${lit(DISK)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
       ]);
-      await until("the task rows at the largest size", async () => {
+      let reads = 0;
+      let seen = "";
+      const what = () => `the task rows at the largest size: read ${reads} times, last ${seen}`;
+      await until(what, async () => {
         const at = await layout();
+        reads += 1;
+        seen = whereAre(at, `task-title-${DISK}`, `task-time-${DISK}`);
         const title = at.get(`task-title-${DISK}`)?.[0];
         const time = at.get(`task-time-${DISK}`)?.[0];
         return title && time && time.y1 >= title.y2 - 1 ? true : null;
