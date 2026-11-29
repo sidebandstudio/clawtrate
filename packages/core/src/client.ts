@@ -920,6 +920,20 @@ export type ClientOptions = {
    */
   readOnly?: boolean;
   /**
+   * Hold the connection to the interactive tier (`INTERACTIVE_SCOPES`) at most: a first pairing
+   * with full access asks for those four instead of the six, admin, device access and full
+   * control are never asked for, and a saved record or a grant that holds more is used, and kept
+   * with a token this client saves, only as far as those four (`withinCap`). The iOS app's: it
+   * sends, stops and answers, and changes nothing at the admin tier.
+   */
+  interactiveOnly?: boolean;
+  /**
+   * Whether this client stops a run nobody asked it to stop: one whose tool calls keep timing out
+   * (F-101), or one it started that reached the turn limit. On unless false. What follows the
+   * person's own Stop (its recipients, the turn the gateway starts after them) stops either way.
+   */
+  unattendedStops?: boolean;
+  /**
    * Set by a host that keeps its own memory of what it read, by gateway: whether it has read this
    * task there. Then a connection that doesn't write reads the last rows of such a task when its
    * preview may be a quiet line (`quiet-tails.ts`). No reads without it.
@@ -3426,6 +3440,8 @@ export class ClawtrateClient {
   ): Promise<void> {
     if (this.options.readOnly)
       throw new Error("This host only reads; it does not ask for more access.");
+    if (this.options.interactiveOnly && tier !== "interactive")
+      throw new Error("This host asks for no admin or device access.");
     // A full pairing's grant is the gateway's limit, a narrower one too: nothing asks again,
     // whatever calls this (setup-effortless.md §2).
     if (this.holdsFullPairing()) throw new Error(FULL_PAIRING_LIMIT);
@@ -3493,6 +3509,8 @@ export class ClawtrateClient {
   async requestFullControl(binding: FullControlBinding): Promise<void> {
     if (this.options.readOnly)
       throw new Error("This host only reads; it does not ask for more access.");
+    if (this.options.interactiveOnly)
+      throw new Error("This host asks for no admin or device access.");
     if (!sameStamp(binding.stamp, gatewayStamp(this.state.connection)))
       throw new Error(CONNECTION_CHANGED);
     const generation = this.generation;
@@ -3602,7 +3620,8 @@ export class ClawtrateClient {
    */
   private offerFor(scopes: readonly string[]): "offer" | "settings" | null {
     const url = this.settings?.url;
-    if (!url || !this.fullAccess || !protectedGatewayUrl(url)) return null;
+    if (!url || !this.fullAccess || this.options.interactiveOnly || !protectedGatewayUrl(url))
+      return null;
     if (this.holdsFullPairing() || this.isSetup(url)) return null;
     // Only a device the gateway paired: a hello that left no saved token offers nothing.
     const deviceId = this.state.connection.deviceId;
@@ -3613,9 +3632,12 @@ export class ClawtrateClient {
 
   /** What an access request asks for: its tier, device access when asked for or held. */
   private upgradeTarget(): string[] {
-    if (this.upgradeTier === "full") return [...FULL_SCOPES];
+    if (this.upgradeTier === "full") return this.withinCap(FULL_SCOPES);
     const keepPairing = this.pairingWanted || this.state.connection.scopes.includes(PAIRING_SCOPE);
-    return [...this.tierScopes(this.upgradeTier), ...(keepPairing ? [PAIRING_SCOPE] : [])];
+    return this.withinCap([
+      ...this.tierScopes(this.upgradeTier),
+      ...(keepPairing ? [PAIRING_SCOPE] : []),
+    ]);
   }
 
   /** Device access counts only when granted by name: admin implies it, but was not asked for it. */
@@ -3629,6 +3651,16 @@ export class ClawtrateClient {
   private holds(scope: string): boolean {
     const connection = this.state.connection;
     return connection.status === "connected" && scopeSatisfied(connection.scopes, scope);
+  }
+
+  /**
+   * Of these scopes, what this client may ask for, use or keep: with `interactiveOnly`, the
+   * interactive tier's alone.
+   */
+  private withinCap(scopes: readonly string[]): string[] {
+    return this.options.interactiveOnly
+      ? scopes.filter((scope) => INTERACTIVE_SCOPES.includes(scope))
+      : [...scopes];
   }
 
   private setUpgrade(patch: Partial<ScopeUpgradeState>): void {
@@ -3709,7 +3741,7 @@ export class ClawtrateClient {
               deviceId,
               role,
               fullHeld || tier === "full"
-                ? fullUpgrade(fullHeld ?? [], token, target, scopes)
+                ? fullUpgrade(this.withinCap(fullHeld ?? []), token, target, scopes)
                 : grantRecord(token, scopes, target),
             );
             const key = this.tokenKey(url, deviceId, role);
@@ -9692,7 +9724,8 @@ export class ClawtrateClient {
         (run.state === "running" || run.state === "waiting") &&
         run.stoppedForTimeouts === undefined &&
         this.state.connection.canWrite &&
-        !this.options.readOnly
+        !this.options.readOnly &&
+        this.options.unattendedStops !== false
       ) {
         const count = timeoutsInARow(run);
         if (count >= TIMEOUTS_IN_A_ROW && runningRunId(transcript, run.id) === run.id) {
@@ -9925,6 +9958,7 @@ export class ClawtrateClient {
     if (
       !this.state.connection.canWrite ||
       this.options.readOnly ||
+      this.options.unattendedStops === false ||
       runningRunId(this.state.transcripts[key]!, runId) !== runId
     ) {
       // Not stopped by the limit: it is not asked again, and no later stop is put down to it.
@@ -11243,8 +11277,10 @@ export class ClawtrateClient {
     // wider grant that implies an asked scope supplies it; an unasked scope never enters.
     const asked = this.state.connection.requestedScopes;
     const granted = [...(hello.auth.scopes ?? [])];
-    const scopes = asked.filter((scope) =>
-      scope === PAIRING_SCOPE ? granted.includes(scope) : scopeSatisfied(granted, scope),
+    const scopes = this.withinCap(
+      asked.filter((scope) =>
+        scope === PAIRING_SCOPE ? granted.includes(scope) : scopeSatisfied(granted, scope),
+      ),
     );
     const canWrite = scopeSatisfied(scopes, WRITE_SCOPE);
     const policy = asRecord(hello.policy);
@@ -13956,14 +13992,14 @@ export class ClawtrateClient {
     if (this.options.readOnly) return [...READ_SCOPES];
     if (!token)
       return this.fullAccess && this.fullEligible && this.firstPairingMayAskFull(url)
-        ? [...FULL_SCOPES]
+        ? [...(this.options.interactiveOnly ? INTERACTIVE_SCOPES : FULL_SCOPES)]
         : [...READ_SCOPES];
     // A full pairing's token is used for more than read only while full access holds.
     if (token.fullGrant && !this.fullAccess) return [...READ_SCOPES];
     // A setup reusing this device's saved pairing asks for read alone, as its consent says,
     // with full access too; ordinary reconnects ask for the saved grant.
     if (this.isSetup(url)) return [...READ_SCOPES];
-    return [...token.heldScopes];
+    return this.withinCap(token.heldScopes);
   }
 
   private async loadToken(
@@ -14121,23 +14157,31 @@ export class ClawtrateClient {
         ) {
           // A first full pairing granted nothing usable keeps nothing.
           if (!grant.granted.some((scope) => grant.asked.includes(scope))) return;
-          await this.writeToken(url, deviceId, role, fullRecord(token, grant.granted, grant.asked));
+          await this.writeToken(
+            url,
+            deviceId,
+            role,
+            fullRecord(token, grant.granted, this.withinCap(grant.asked)),
+          );
           // This attempt holds a token now: losing it later ends its full pairing.
           this.planHadToken = true;
           return;
         }
         // A full pairing's replacement token and its narrowed grant go in one write.
-        const held =
+        const kept =
           existing?.fullGrant && grant
             ? narrowedHeld(existing.heldScopes, grant)
             : (existing?.heldScopes ?? [...READ_SCOPES]);
+        // A new token is this client's own, kept to what it may hold; its saved token sent back
+        // leaves the record's grant as another client saved it.
+        const held = existing?.token.trim() === token.trim() ? kept : this.withinCap(kept);
         await this.writeToken(url, deviceId, role, {
           token,
           // A replacement token is held to what this client asks for, whatever it was granted.
           grantedScopes: scopes.filter((scope) => held.includes(scope)),
           heldScopes: held,
-          ...(existing?.adminHeld ? { adminHeld: true } : {}),
-          ...(existing?.pairingHeld ? { pairingHeld: true } : {}),
+          ...(existing?.adminHeld && held.includes(ADMIN_SCOPE) ? { adminHeld: true } : {}),
+          ...(existing?.pairingHeld && held.includes(PAIRING_SCOPE) ? { pairingHeld: true } : {}),
           ...(existing?.fullGrant ? { fullGrant: true } : {}),
         });
         this.planHadToken = true;
