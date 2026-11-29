@@ -2,11 +2,13 @@
 // task it starts: right-aligned, in the raised fill until the gateway accepts it and in your
 // colour then, with the line about its delivery, the gateway's words when it refused it, and
 // its buttons (Resend and Delete, and the like) under it, aligned to the right as
-// visual-language.md, section 8 has it. VoiceOver reads the message with its state.
+// visual-language.md, section 8 has it. VoiceOver reads the message with its state. Its ">"
+// lines read as block quotes, as they will once sent (`SentText`).
 
 import { View } from "react-native";
 import type { OutgoingRow } from "../presentation/outbox.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { SentText } from "./MessageActions.tsx";
 import { Button, Txt } from "./ui.tsx";
 
 export function Outgoing<C extends string>({
@@ -31,9 +33,7 @@ export function Outgoing<C extends string>({
           paddingHorizontal: 14,
         }}
       >
-        <Txt size={TOUCH.bodyText} color={row.accepted ? "bubble-user-text" : "text"} selectable>
-          {row.text}
-        </Txt>
+        <SentText text={row.text} color={row.accepted ? "bubble-user-text" : "text"} selectable />
       </View>
       {row.caption && (
         <Txt

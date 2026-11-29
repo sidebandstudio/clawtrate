@@ -8,6 +8,7 @@
     "test/settings.test.ts",
     "test/composer.test.ts",
     "test/question-card.test.ts",
+    "test/held-messages.test.ts",
     "src/env.d.ts"
   ]
 }

@@ -52,6 +52,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-017:", // 13 (10 to 21)
     "F-115:", // 13 (8 to 16)
     "F-112 F-113 F-114 F-292 F-302 F-303:", // new, not timed yet
+    "F-243 F-260 F-283:", // new, not timed yet
   ],
 ];
 
@@ -75,6 +76,7 @@ export const OWN_START: readonly string[] = [
   "F-002:", // pairs with write at a protected address of its own
   "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
   "F-112 F-113 F-114 F-292 F-302 F-303:", // pairs with write at a protected address of its own
+  "F-243 F-260 F-283:", // pairs with write at a protected address of its own
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */

@@ -11,7 +11,10 @@
 // message, once core keeps a record of its creation, says what became of it in the new task's
 // chat (`NewTask`). Send goes only to the gateway the screen was opened on, once its list came
 // from it (`sendWait`); pressed before then, it says it waits, and sends the words it was pressed
-// for once it may, or nothing if they have changed. Attachments, "@" and "/", dictation and the
+// for once it may, or nothing if they have changed. A reply carries the id of the message it
+// answers, as the desktop's does, and choosing Reply puts the focus in the field; a waiting Send
+// keeps the reply it was pressed with too, and "Stop now" written as a reply is sent as one, as
+// in the desktop's thread. Attachments, "@" and "/", dictation and the
 // send menu are not here yet.
 
 import {
@@ -97,6 +100,7 @@ export function Composer({
   draft,
   answersHere = false,
   autoFocus = false,
+  replyToId = null,
   onSent,
   onCreated,
 }: {
@@ -116,8 +120,10 @@ export function Composer({
   /** The chat draws a question this phone can answer: a held message says to answer it there. */
   answersHere?: boolean;
   autoFocus?: boolean;
-  /** A message went into the task's outbox. */
-  onSent?: () => void;
+  /** The message the next one sent replies to (`MessageActions`); the field takes the focus. */
+  replyToId?: string | null;
+  /** A message went into the task's outbox, replying to this message or to none. */
+  onSent?: (replyToId: string | null) => void;
   /** The first message created this task. */
   onCreated?: (key: string) => void;
 }) {
@@ -137,14 +143,17 @@ export function Composer({
   const sending = useRef(false);
   // A Send pressed while it waits (`wait`): where, and the words it was pressed for. Once the
   // wait ends the tap is released, while rendering, and sent from an effect (`sentFor`).
-  const [asked, setAsked] = useState<{ key: string; text: string } | null>(null);
-  const [released, setReleased] = useState<{ key: string; text: string } | null>(null);
+  // The reply it was pressed with goes with them.
+  type Pressed = { key: string; text: string; replyTo: string | null };
+  const [asked, setAsked] = useState<Pressed | null>(null);
+  const [released, setReleased] = useState<Pressed | null>(null);
   if (asked !== null && wait === null) {
     setAsked(null);
     setReleased(asked);
     setNotice(null);
   }
-  const sentFor = useRef<{ key: string; text: string } | null>(null);
+  const sentFor = useRef<Pressed | null>(null);
+  const replyTo = taskKey ? replyToId : null;
   const view = composerView(transcript, bot.name, connected, answersHere);
   // The task's history, as shown, was read from the gateway its messages go to.
   const historyRead =
@@ -177,6 +186,13 @@ export function Composer({
     }
   });
 
+  // Reply was chosen: the field takes the focus, VoiceOver's too.
+  useEffect(() => {
+    if (!replyToId) return;
+    field.current?.focus();
+    if (field.current) AccessibilityInfo.sendAccessibilityEvent(field.current, "focus");
+  }, [replyToId]);
+
   const stop = (run: Run) => {
     if (taskKey) void send({ type: "stopRun", key: taskKey, runId: run.id }).catch(() => {});
     say(W.stopSaid);
@@ -185,12 +201,13 @@ export function Composer({
   const submit = () => {
     if (text.trim() === "" || sending.current) return;
     if (wait !== null) {
-      setAsked({ key: draftKey, text });
+      setAsked({ key: draftKey, text, replyTo });
       return;
     }
     setNotice(null);
-    // "Stop now" typed during a run is Stop, as the button is: it is not sent as words.
-    if (taskKey && currentRun(transcript) && isStopNow(text)) {
+    // "Stop now" typed during a run is Stop, as the button is: it is not sent as words. Written
+    // as a reply, it is a reply.
+    if (taskKey && !replyTo && currentRun(transcript) && isStopNow(text)) {
       if (!view.stoppable) {
         setNotice({ title: W.stopNow, reason: W.stopNowWhy });
         return;
@@ -199,11 +216,14 @@ export function Composer({
       stop(view.stoppable);
       return;
     }
-    void deliver(text);
+    void deliver(text, replyTo);
   };
 
-  /** Hand the words to core: nothing else on screen changes until core answers. */
-  const deliver = async (words: string) => {
+  /**
+   * Hand the words to core, as the reply they were pressed as or none: nothing else on screen
+   * changes until core answers.
+   */
+  const deliver = async (words: string, replyTo: string | null) => {
     sending.current = true;
     const where = draftKey;
     // Kept until the gateway accepts what they become, so iOS ending the app loses none; the
@@ -219,6 +239,7 @@ export function Composer({
           text: words,
           mode: "auto",
           attachmentIds: [],
+          ...(replyTo ? { replyToId: replyTo } : {}),
         });
         held.sent(taskKey, messageId);
         const said =
@@ -229,7 +250,7 @@ export function Composer({
               : first;
         say(said);
         told.current!.set(messageId, said);
-        onSent?.();
+        onSent?.(replyTo);
       } else {
         say(first);
         const { key } = await send({ type: "createTask", botId: bot.id, text: words, label: null });
@@ -255,14 +276,22 @@ export function Composer({
   };
 
   // A Send pressed while it waited: once Send goes, the words it was pressed for go, where they
-  // were pressed; changed meanwhile, or another gateway's, nothing goes and Send is pressed again.
-  // A waiting "Stop now" is not sent as words, nor taken as Stop: it is pressed again.
+  // were pressed, as the reply they were pressed as; words, reply or gateway changed meanwhile,
+  // nothing goes and Send is pressed again. A waiting "Stop now" is not sent as words, nor taken
+  // as Stop: it is pressed again. Written as a reply, it goes as one.
   useEffect(() => {
     if (released === null || sentFor.current === released) return;
     sentFor.current = released;
-    const stopNow = taskKey !== null && !!currentRun(transcript) && isStopNow(text);
-    if (released.key === draftKey && released.text === text && !sending.current && !stopNow)
-      void deliver(text);
+    const stopNow =
+      !released.replyTo && taskKey !== null && !!currentRun(transcript) && isStopNow(text);
+    if (
+      released.key === draftKey &&
+      released.text === text &&
+      released.replyTo === replyTo &&
+      !sending.current &&
+      !stopNow
+    )
+      void deliver(text, replyTo);
   });
 
   return (
