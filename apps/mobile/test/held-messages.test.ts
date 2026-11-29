@@ -543,6 +543,18 @@ describe("touching and holding a message on iPhone (#54)", () => {
     client.stop();
   });
 
+  it('F-260: a line starting with ">" typed in the composer is sent as written and reads as a block quote', async () => {
+    const { client, gateway, transcript } = await opened();
+    const drawn = await draw(client);
+    await type(drawn, "> The disk is fine.\nAre you sure?");
+    await press(one(drawn, "send"));
+    await settle(() => sentTexts(gateway).length === 1);
+    expect(sentTexts(gateway)).toEqual(["> The disk is fine.\nAre you sure?"]);
+    await settle(() => transcript().outbox[0]?.status === "sent");
+    expect(all(drawn, "sent-quote").map(textOf)).toEqual(["The disk is fine."]);
+    client.stop();
+  });
+
   it('F-260: your history\'s ">" lines read as block quotes, the lines between as written', async () => {
     const { client } = await opened({
       rows: [

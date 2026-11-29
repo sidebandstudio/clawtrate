@@ -159,7 +159,19 @@ beforeEach(() => {
   windowed.field = [0, 120, 390, 48];
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 });
-afterEach(() => vi.unstubAllGlobals());
+/** What each test drew and opened: put away after it, also when an assertion failed. */
+const live = { renderers: [] as ReactTestRenderer[], clients: [] as ClawtrateClient[] };
+afterEach(async () => {
+  for (const renderer of live.renderers.splice(0)) {
+    try {
+      await act(async () => renderer.unmount());
+    } catch {
+      // A test that unmounted it already.
+    }
+  }
+  for (const client of live.clients.splice(0)) client.stop();
+  vi.unstubAllGlobals();
+});
 
 /**
  * A gateway whose run asks: `question.list` lists what is still open, as a real one does, and
@@ -276,6 +288,7 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
       { createNodeMock },
     );
   });
+  live.renderers.push(renderer);
   return { renderer, commands, runtime: made };
 }
 
@@ -325,6 +338,7 @@ const layout = (y: number, height: number, width = 390) => ({
 /** A task open on the gateway, with a run of Otto's that asks this. */
 async function asked(questions: unknown[], options: Parameters<typeof openTask>[0] = {}) {
   const opened = await openTask(options);
+  live.clients.push(opened.client);
   const gateway = asking(opened.gateway);
   gateway.ask(record(questions));
   await until(() => opened.transcript().questions.length === 1);
@@ -1186,6 +1200,7 @@ describe("opening a task that waits for an answer", () => {
   it("a question that comes while the chat is open moves nothing", async () => {
     scroll.scrollTo.mockClear();
     const opened = await openTask();
+    live.clients.push(opened.client);
     const gateway = asking(opened.gateway);
     const drawn = await draw(opened.client);
     gateway.ask(record([ROUTE]));
@@ -1279,6 +1294,7 @@ describe("a connection that can't answer", () => {
    */
   async function withheld(held: readonly string[]) {
     const opened = await openTask({ held });
+    live.clients.push(opened.client);
     const { gateway } = opened;
     gateway.emit("agent", agentEvent(RUN, 1, "lifecycle", { phase: "start" }));
     gateway.emit(
