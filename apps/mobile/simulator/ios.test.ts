@@ -86,6 +86,8 @@ import {
   farPictureSteps,
   farReadProblems,
   gatewayCall,
+  gatewayLines,
+  gatewayLog,
   holdStreamCompletion,
   infoPlist,
   inject,
@@ -195,6 +197,64 @@ async function gatewayTask(botId: string, label: string): Promise<{ key: string;
   const key = `agent:${botId}:ios-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${suffix}`;
   await gatewayCall("sessions.create", { key, agentId: botId, label: title });
   return { key, title };
+}
+
+/**
+ * What the gateway says of a task whose answer didn't come since `since`, for the failure's
+ * message: ids, states and counts, and when its log wrote (`gatewayLines`), never a text.
+ */
+async function runFacts(key: string, since: number): Promise<string> {
+  const read = async (what: string, words: () => Promise<string>) =>
+    `${what}: ${await words().catch(() => "couldn't be read")}`;
+  return [
+    `At ${new Date().toISOString().slice(11, 19)}Z, ${Math.round((Date.now() - since) / 1000)} s after the steps began, the gateway says:`,
+    await read("its open questions", async () => {
+      const { questions = [] } = await gatewayCall<{
+        questions?: Array<{ id?: string; sessionKey?: string; status?: string; runId?: string }>;
+      }>("question.list", {});
+      return questions.length === 0
+        ? "none"
+        : questions
+            .map(
+              (each) =>
+                `${each.id} ${each.status} ${each.sessionKey === key ? "this task's" : "another task's"} run ${each.runId}`,
+            )
+            .join("; ");
+    }),
+    await read("the task's row", async () => {
+      const row = (await sessions()).find((each) => each.key === key);
+      return row
+        ? `status ${row.status}, active run ${row.hasActiveRun}, updated ${row.updatedAt ? new Date(row.updatedAt).toISOString().slice(11, 19) : row.updatedAt}`
+        : "not listed";
+    }),
+    await read("its history", async () => {
+      const history = await gatewayCall<
+        Record<string, unknown> & {
+          messages?: Array<{ role?: string; timestamp?: number }>;
+          inFlightRun?: { runId?: string } | null;
+        }
+      >("chat.history", { sessionKey: key, limit: 40 });
+      const rows = (history.messages ?? []).map(
+        (row) =>
+          `${row.role} ${typeof row.timestamp === "number" ? new Date(row.timestamp).toISOString().slice(11, 19) : "-"}`,
+      );
+      return `${rows.join(", ") || "no rows"}; run in flight ${history.inFlightRun?.runId ?? "none"}; fields ${Object.keys(history).join(" ")}`;
+    }),
+    ...gatewayLines(gatewayLog() ?? "", since, Date.now(), since),
+  ].join("\n");
+}
+
+/** Steps that wait for a bot's answer in a task: when they fail, the gateway's side goes with it. */
+async function answered(name: string, key: string, commands: Step[]): Promise<void> {
+  const since = Date.now();
+  try {
+    await steps(name, commands);
+  } catch (error) {
+    throw new Error(
+      `${error instanceof Error ? error.message : String(error)}\n${await runFacts(key, since)}`,
+      { cause: error },
+    );
+  }
 }
 
 /** How long a bot's first run in a job may take on the gateway, with nothing waiting for it. */
@@ -3206,7 +3266,7 @@ describe("the iOS app", () => {
       await shoot("composer-empty");
 
       // Sent: it shows at once, then once as history holds it, and the bot answers.
-      await steps("composer-send", [
+      await answered("composer-send", key, [
         typeInto("composer-field", hello),
         waitFor({ id: "send" }, 10_000),
         tap({ id: "send" }),
@@ -3319,13 +3379,12 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-061 F-096 F-280 F-281 F-282: on iPhone, paired with write, during a run the mode word opens the send menu in the system's sheet; Queue after this turn waits as Queued, Send now steers it into the run, Cancel takes one away, and Start as new task starts one under the same bot while this chat stays open", async ({
+  it("F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run the mode word opens the send menu in the system's sheet; Queue after this turn waits as Queued with Send now and Cancel, Cancel takes it away, and Start as new task starts one under the same bot while this chat stays open", async ({
     annotate,
   }) => {
     await firstRun("marlow", annotate);
     const { key } = await gatewayTask("marlow", "Send modes check");
     const queued = "Queued from the iPhone";
-    const cancelled = "Cancelled from the iPhone";
     const started = "A new task from the iPhone";
     const before = new Set((await sessions()).map((row) => row.key));
     let created: string | null = null;
@@ -3362,7 +3421,7 @@ describe("the iOS app", () => {
         waitFor({ id: "composer-field" }, 120_000),
       ]);
       // A run held open until the check ends; with words, the mode word reads Steer.
-      await steps("modes-queue", [
+      await answered("modes-queue", key, [
         typeInto("composer-field", "#stream 20"),
         tap({ id: "send" }),
         waitFor({ id: "stop", text: "Stop Marlow" }, 120_000),
@@ -3374,18 +3433,15 @@ describe("the iOS app", () => {
         // The row reads as one element, its state after its words.
         waitFor({ id: "outgoing-waiting", text: `${lit(queued)}, Queued` }, 30_000),
         see({ id: "outgoing-sendQueuedNow", text: "Send now" }),
+        see({ id: "outgoing-cancelQueued", text: "Cancel" }),
       ]);
       await shoot("modes-queued");
-      // Send now: a steer into the run. The mode holds, so the next one waits too, and Cancel
-      // takes it away.
-      await steps("modes-send-now", [
-        tap({ id: "outgoing-sendQueuedNow" }),
-        waitGone({ id: "outgoing-sendQueuedNow" }, 30_000),
-        typeInto("composer-field", cancelled),
-        tap({ id: "send" }),
-        waitFor({ id: "outgoing-cancelQueued" }, 30_000),
+      // Cancel takes it away, and the run goes on. Send now isn't pressed here: a steer sent while
+      // the scripted model streams can end the run (docs/research/gateway-capabilities.md).
+      await steps("modes-cancel", [
         tap({ id: "outgoing-cancelQueued" }),
-        waitGone({ text: `${lit(cancelled)}.*` }, 30_000),
+        waitGone({ text: `${lit(queued)}.*` }, 30_000),
+        see({ id: "stop", text: "Stop Marlow" }),
       ]);
       // Start as new task: this chat stays, its draft clears, and the task is the bot's.
       await steps("modes-new-task", [
@@ -3408,25 +3464,24 @@ describe("the iOS app", () => {
         }
         return null;
       });
-      // Once the run ends, its history holds the steer, and never the cancelled one.
+      // Once the run ends, its history holds the first message, and never the cancelled one.
       unhold();
       await until(
-        "the steer in the task's history",
-        () =>
-          storedAt(key, queued).then(
-            () => true,
-            () => null,
-          ),
+        "the run's end",
+        async () => {
+          const row = (await sessions()).find((each) => each.key === key);
+          return row && !row.hasActiveRun && row.status !== "running" ? row : null;
+        },
         120_000,
       );
-      // Read whole: the history the steer is in has no message with the cancelled words.
+      // Read whole: the history that holds the first message has none with the cancelled words.
       const history = await gatewayCall<{ messages?: unknown[] }>("chat.history", {
         sessionKey: key,
         limit: 40,
       });
       const held = (history.messages ?? []).map((message) => JSON.stringify(message));
-      expect(held.some((message) => message.includes(queued))).toBe(true);
-      expect(held.filter((message) => message.includes(cancelled))).toEqual([]);
+      expect(held.some((message) => message.includes("#stream 20"))).toBe(true);
+      expect(held.filter((message) => message.includes(queued))).toEqual([]);
     } finally {
       unhold();
       await front?.close();
@@ -3482,7 +3537,7 @@ describe("the iOS app", () => {
       expect(resting).toBeDefined();
 
       // One question that takes one answer: shown in full, and the chat waits for you.
-      await steps("questions-ask", [
+      await answered("questions-ask", key, [
         ...ask("#ask"),
         see({ id: "question-title", text: lit(route) }),
         see({ id: "question-dismiss", text: "Dismiss Pip's question" }),
@@ -3513,7 +3568,7 @@ describe("the iOS app", () => {
       await shoot("question-answered");
 
       // Several answers: two chosen, then sent together.
-      await steps("questions-multi", [
+      await answered("questions-multi", key, [
         ...ask("#ask-multi"),
         scrollTo({ id: "question-hint", text: lit("Choose all that apply.") }, "DOWN"),
         scrollTo({ id: "question-option-A", text: "A, Rain shell" }, "DOWN"),
@@ -3542,7 +3597,7 @@ describe("the iOS app", () => {
 
       // A typed answer goes as typed, from the keyboard's Send. While the keyboard is up, the
       // field and its round Send are above it, over the composer, which sits on the keyboard.
-      await steps("questions-typed-ask", [
+      await answered("questions-typed-ask", key, [
         ...ask("#ask-text"),
         scrollTo({ id: "question-own" }, "DOWN"),
       ]);
@@ -3576,8 +3631,11 @@ describe("the iOS app", () => {
       ]);
 
       // Dismissed: no answer is sent, the card folds to Dismissed, and the run goes on.
-      await steps("questions-dismiss", [
+      await answered("questions-dismiss", key, [
         ...ask("#ask"),
+        // With the keyboard up the card fills the view, its top under the header band, where
+        // Maestro still counts it visible: a drag down brings it out and puts the keyboard away.
+        { swipe: { start: "50%, 25%", end: "50%, 45%", duration: 600 } },
         tap({ id: "question-dismiss" }),
         waitFor({ id: "question-folded", text: lit(`${route} Dismissed.`) }, 60_000),
         waitGone({ id: "running" }, 180_000),

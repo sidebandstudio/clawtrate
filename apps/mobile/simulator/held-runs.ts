@@ -308,7 +308,8 @@ export function statusLineRun(key: string) {
         waitFor({ id: task }, 30_000),
         tap({ id: task }),
         waitFor(reply, 90_000),
-        scrollTo({ id: "running" }, "DOWN"),
+        // About three screens of words above it, a swipe at a time on a slow runner.
+        scrollTo({ id: "running" }, "DOWN", 180_000),
         // The bot's avatar beside the phrase, one element by the desktop's name.
         waitFor({ id: "running", text: "Marlow, thinking: Writing\\." }, 30_000),
         see({ id: "running-text", text: "Writing" }),
