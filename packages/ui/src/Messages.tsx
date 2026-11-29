@@ -366,6 +366,24 @@ export function MessageActions({
     );
   }, [turnRef, role]);
 
+  // What places the bar again, below, asks for one placement in the next frame, however many of
+  // them ask in this one: each placement walks every control in the conversation.
+  const frame = useRef<number | null>(null);
+  const placeSoon = useCallback(() => {
+    if (frame.current !== null) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      measure();
+    });
+  }, [measure]);
+  useEffect(
+    () => () => {
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      frame.current = null;
+    },
+    [],
+  );
+
   // A bar is placed again while it shows when its width changes, as when write access comes or
   // goes, and when its message's size does, as when reactions come under the bubble. It shows
   // while the stylesheet lets it take the pointer.
@@ -374,41 +392,43 @@ export function MessageActions({
     const turn = turnRef.current;
     if (!toolbar) return;
     const observer = new ResizeObserver(() => {
-      if (getComputedStyle(toolbar).pointerEvents !== "none") measure();
+      if (getComputedStyle(toolbar).pointerEvents !== "none") placeSoon();
     });
     observer.observe(toolbar);
     if (turn) observer.observe(turn);
     return () => observer.disconnect();
-  }, [turnRef, measure]);
+  }, [turnRef, placeSoon]);
 
   // A finger's bar is placed again when what is drawn over the transcript comes, goes or changes
   // size: Jump to latest when a reply comes, and the status strip, which widens the transcript's
-  // mask without resizing it, when the connection drops. Also when the transcript's view changes
-  // size, and when a pinch zoom moves or resizes what shows on the screen.
+  // mask without resizing it, when the connection drops. Also when the transcript's view or its
+  // content changes size, as when a reply under the message grows, and when a pinch zoom moves
+  // or resizes what shows on the screen.
   useEffect(() => {
     const transcript = held ? turnRef.current?.closest(".transcript") : null;
     const wrap = transcript?.parentElement;
     if (!transcript || !wrap) return;
     const parents = new Set([wrap, transcript.closest(".conversation") ?? wrap]);
-    const resized = new ResizeObserver(() => measure());
+    const resized = new ResizeObserver(placeSoon);
     // Each one is measured once when watched, so one that comes places the bar again.
     const watch = () => {
       resized.disconnect();
+      if (transcript.firstElementChild) resized.observe(transcript.firstElementChild);
       for (const parent of parents) for (const each of parent.children) resized.observe(each);
     };
     const changed = new MutationObserver(watch);
     for (const parent of parents) changed.observe(parent, { childList: true });
     watch();
     const screen = window.visualViewport;
-    screen?.addEventListener("scroll", measure);
-    screen?.addEventListener("resize", measure);
+    screen?.addEventListener("scroll", placeSoon);
+    screen?.addEventListener("resize", placeSoon);
     return () => {
       changed.disconnect();
       resized.disconnect();
-      screen?.removeEventListener("scroll", measure);
-      screen?.removeEventListener("resize", measure);
+      screen?.removeEventListener("scroll", placeSoon);
+      screen?.removeEventListener("resize", placeSoon);
     };
-  }, [held, turnRef, measure]);
+  }, [held, turnRef, placeSoon]);
 
   // After the commit: the turn's own ref is set only once its children's layout effects ran.
   useEffect(() => {

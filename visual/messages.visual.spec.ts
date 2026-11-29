@@ -316,6 +316,103 @@ const styleReadsFar = (page: Page) =>
     return { controls: controls.length, far: far.map((el) => el.textContent) };
   });
 
+/** Change the words of the open task's rows, as the gateway's next event does while a reply streams. */
+const setRows = (page: Page, rows: Record<string, string | null>) =>
+  page.evaluate((rows) => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+      }
+    ).clawtrateFixture;
+    fixture.setState((state) => {
+      const task = "agent:otto:disk-space";
+      const transcript = state.transcripts[task]!;
+      // A row given null is gone.
+      const items = transcript.items
+        .filter((item) => rows[item.messageId ?? ""] !== null)
+        .map((item) => {
+          const text = rows[item.messageId ?? ""];
+          if (typeof text !== "string") return item;
+          const blocks = item.blocks.map((block) =>
+            block.kind === "text" ? { ...block, text } : block,
+          );
+          return { ...item, blocks };
+        });
+      return { ...state, transcripts: { ...state.transcripts, [task]: { ...transcript, items } } };
+    });
+  }, rows);
+
+/** The points across a link's lines that a touch on it does not reach. */
+const linkMissed = (link: Locator) =>
+  link.evaluate((el) =>
+    [...el.getClientRects()].flatMap((box) =>
+      [box.top + 2, (box.top + box.bottom) / 2, box.bottom - 2].flatMap((y) =>
+        [box.left + 2, (box.left + box.right) / 2, box.right - 2]
+          .filter((x) => !el.contains(document.elementFromPoint(x, y)))
+          .map((x) => `${Math.round(x)},${Math.round(y)}`),
+      ),
+    ),
+  );
+
+/**
+ * From here on, the page's animation frames wait until `runFrames` runs them, and each placement
+ * of a bar is counted: each one looks up its message's bubbles.
+ */
+const holdFrames = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as {
+      waiting: Map<number, FrameRequestCallback>;
+      asked: number[];
+      cancelled: number[];
+      placed: number;
+    };
+    w.waiting = new Map();
+    w.asked = [];
+    w.cancelled = [];
+    w.placed = 0;
+    let next = 1;
+    window.requestAnimationFrame = (callback) => {
+      w.waiting.set(next, callback);
+      w.asked.push(next);
+      return next++;
+    };
+    window.cancelAnimationFrame = (id) => {
+      w.cancelled.push(id);
+      w.waiting.delete(id);
+    };
+    const find = Element.prototype.querySelectorAll;
+    Element.prototype.querySelectorAll = function (this: Element, selectors: string) {
+      if (selectors === ".msg > .bubble") w.placed++;
+      return find.call(this, selectors);
+    } as typeof find;
+  });
+
+/** Run the frames waiting so far, as one frame of the browser's. */
+const runFrames = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as { waiting: Map<number, FrameRequestCallback> };
+    const due = [...w.waiting.values()];
+    w.waiting.clear();
+    for (const callback of due) callback(performance.now());
+  });
+
+/** What the held frames record: placements so far, frames asked for and called off, and waiting. */
+const frameLog = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as {
+      waiting: Map<number, FrameRequestCallback>;
+      asked: number[];
+      cancelled: number[];
+      placed: number;
+    };
+    return {
+      placed: w.placed,
+      asked: [...w.asked],
+      cancelled: [...w.cancelled],
+      waiting: [...w.waiting.keys()],
+    };
+  });
+
 /** Four reactions, each a pill of its own. */
 const FOUR: MessageReaction[] = ["👍", "❤️", "🎉", "👀"].map((emoji) => ({
   emoji,
@@ -1767,6 +1864,116 @@ for (const width of [320, 390]) {
         const buttons = message.getByTestId("message-actions").getByRole("button");
         await expect(buttons).toHaveCount(3);
         for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
+      });
+
+      /**
+       * A wide message of Otto's held just under the header, with no room beside it or above it, so
+       * its actions open below it, over the top of Otto's next reply: plain words so far.
+       */
+      const holdOverReply = async (page: Page) => {
+        await open(page);
+        await addMessages(page, [
+          {
+            id: "row-wide",
+            role: "assistant",
+            text: "A wide answer that takes the whole width of its column, so its actions have no room beside it.",
+          },
+          { id: "row-next", role: "assistant", text: "Working on it." },
+          { id: "row-long", role: "user", text: longText },
+        ]);
+        const message = page.locator('[data-message="row-wide"]');
+        const bubble = message.locator(".msg > .bubble");
+        const header = (await page.locator(".conversation-header").boundingBox())!;
+        await topAt(bubble, header.y + header.height + 10);
+        await settle(page);
+        await expect(page.getByTestId("jump-latest")).toHaveCount(0);
+        await holdOn(message);
+        const actions = message.getByTestId("message-actions");
+        const buttons = actions.getByRole("button");
+        await expect(buttons).toHaveCount(3);
+        const box = (await bubble.boundingBox())!;
+        expect((await actions.boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height);
+        for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
+        return {
+          message,
+          actions,
+          buttons,
+          link: page.locator('[data-message="row-next"]').getByRole("link"),
+        };
+      };
+      /** The reply's next words: a link on its first line, then a paragraph. */
+      const LINKED =
+        "[A link on the first line](https://example.com/next) and a few more words.\n\nA second paragraph.";
+
+      test("F-066: when the reply under a wide held message of Otto's gains a link and a paragraph while its actions show below it, they move off the link, each button with its 44 px hit area", async ({
+        page,
+      }) => {
+        const { buttons, link } = await holdOverReply(page);
+        await setRows(page, { "row-next": LINKED });
+        await expect(link).toBeVisible();
+        await expect.poll(() => linkMissed(link)).toEqual([]);
+        for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
+      });
+
+      test("F-066: while a held message's actions show, the screen's zoom and pan and a growing reply under it place them once, in the next frame", async ({
+        page,
+      }) => {
+        const { buttons, link } = await holdOverReply(page);
+        await holdFrames(page);
+        // In one go: what shows on the screen resized and moved, twice each, and the reply grows.
+        await page.evaluate(() => {
+          for (const type of ["resize", "scroll", "resize", "scroll"])
+            window.visualViewport!.dispatchEvent(new Event(type));
+        });
+        await setRows(page, { "row-next": LINKED });
+        await expect(link).toBeVisible();
+        await settle(page);
+        expect((await frameLog(page)).placed).toBe(0);
+        await runFrames(page);
+        expect((await frameLog(page)).placed).toBe(1);
+        await expect.poll(() => linkMissed(link)).toEqual([]);
+        for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
+        // Moving the bar asks for nothing more.
+        await settle(page);
+        await runFrames(page);
+        expect((await frameLog(page)).placed).toBe(1);
+      });
+
+      test("F-066: once a held message's actions close, the screen and a growing reply place them no more, and a placement waiting when the message goes is called off", async ({
+        page,
+      }) => {
+        const { message, actions } = await holdOverReply(page);
+        const errors: Error[] = [];
+        page.on("pageerror", (error) => errors.push(error));
+        // A tap elsewhere closes the actions; then nothing asks for a frame or places them.
+        await page.getByTestId("transcript").dispatchEvent("pointerdown", { pointerType: "touch" });
+        await expect(actions).not.toHaveAttribute("data-open", "true");
+        await settle(page);
+        await holdFrames(page);
+        await page.evaluate(() => {
+          for (const type of ["resize", "scroll"])
+            window.visualViewport!.dispatchEvent(new Event(type));
+        });
+        await setRows(page, { "row-next": LINKED });
+        await settle(page);
+        await runFrames(page);
+        expect(await frameLog(page)).toEqual({ placed: 0, asked: [], cancelled: [], waiting: [] });
+        // Held again, it is placed at once, and asks for a frame as what shows moves. The message
+        // goes before that frame: the frame is called off, and nothing is placed.
+        await holdOn(message);
+        await page.evaluate(() => window.visualViewport!.dispatchEvent(new Event("resize")));
+        await settle(page);
+        const held = await frameLog(page);
+        expect(held.placed).toBe(1);
+        expect(held.waiting).toHaveLength(1);
+        await setRows(page, { "row-wide": null });
+        await expect(message).toHaveCount(0);
+        const gone = await frameLog(page);
+        expect(gone.cancelled).toEqual(held.waiting);
+        expect(gone.waiting).toEqual([]);
+        await runFrames(page);
+        expect((await frameLog(page)).placed).toBe(1);
+        expect(errors).toEqual([]);
       });
     }
   });
