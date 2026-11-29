@@ -52,6 +52,13 @@ export function grantingGateway(): FakeGateway {
   return gateway;
 }
 
+/** A granting gateway that says who it is, as every real one does: a file send waits for that. */
+export function identifiedGateway(deviceId = "gateway"): FakeGateway {
+  const gateway = grantingGateway();
+  gateway.handlers["gateway.identity.get"] = () => ({ deviceId });
+  return gateway;
+}
+
 export async function openTask(
   options: {
     gateway?: FakeGateway;
