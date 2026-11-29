@@ -1,17 +1,20 @@
 // The development gateway runs a pinned OpenClaw, never the one on PATH (#597): which program it
 // picks, which Node runs it, and what it refuses.
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { delimiter, join, relative, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   NODE_VERSION,
@@ -112,7 +115,7 @@ describe("the development gateway's OpenClaw (#597)", () => {
       version: OPENCLAW_VERSION,
     });
     // On one it doesn't, the Node the setup installed beside it.
-    expect(openclawProgram({}, dir, "26.0.0", process.execPath)).toEqual({
+    expect(openclawProgram({}, dir, "26.0.0", process.execPath, "linux")).toEqual({
       command: join(dir, `node-${NODE_VERSION}`, "bin/node"),
       args: [entry],
       version: OPENCLAW_VERSION,
@@ -155,7 +158,7 @@ describe("the development gateway's OpenClaw (#597)", () => {
         { OPENCLAW_NODE: "/no/such/node" },
         () => {},
       ),
-    ).rejects.toThrow("OPENCLAW_NODE names /no/such/node, which does not exist.");
+    ).rejects.toThrow(`OPENCLAW_NODE names ${resolve("/no/such/node")}, which does not exist.`);
   });
 
   it("gives npm and the install scripts no token or key from the caller's shell", () => {
@@ -181,7 +184,8 @@ describe("the development gateway's OpenClaw (#597)", () => {
       "/tool/node/bin",
     );
     expect(env).toEqual({
-      PATH: "/tool/node/bin:/usr/bin:/bin",
+      // `;` on Windows, where a `:` would join the Node's folder to the next one.
+      PATH: `/tool/node/bin${delimiter}/usr/bin:/bin`,
       HOME: home,
       LANG: "en_US.UTF-8",
       HTTPS_PROXY: "http://proxy.test:3128",
@@ -214,6 +218,110 @@ describe("the development gateway's OpenClaw (#597)", () => {
   it("downloads Node only for a computer whose archive it knows", () => {
     expect(nodeArchive("darwin", "arm64").name).toBe(`node-v${NODE_VERSION}-darwin-arm64`);
     expect(nodeArchive("linux", "x64").sha256).toMatch(/^[0-9a-f]{64}$/);
-    expect(() => nodeArchive("win32", "x64")).toThrow(/set OPENCLAW_NODE/);
+    expect(nodeArchive("linux", "x64").file).toBe(`node-v${NODE_VERSION}-linux-x64.tar.gz`);
+    // Node calls Windows `win`, and publishes a .zip for it, not a .tar.gz.
+    expect(nodeArchive("win32", "x64")).toEqual({
+      name: `node-v${NODE_VERSION}-win-x64`,
+      file: `node-v${NODE_VERSION}-win-x64.zip`,
+      sha256: "d2046d28c2c3dcd211ac5145c0bf30e2047ef9dfb306693c8c6e2eccd8b95fa5",
+    });
+    expect(nodeArchive("win32", "arm64").file).toBe(`node-v${NODE_VERSION}-win-arm64.zip`);
+    expect(() => nodeArchive("win32", "ia32")).toThrow(/set OPENCLAW_NODE/);
+    expect(() => nodeArchive("freebsd", "x64")).toThrow(/set OPENCLAW_NODE/);
   });
+
+  it("runs the Node it set up from where that platform's archive puts it", () => {
+    const dir = setUp(false);
+    const unix = join(dir, `node-${NODE_VERSION}`, "bin", "node");
+    const windows = join(dir, `node-${NODE_VERSION}`, "node.exe");
+    mkdirSync(join(dir, `node-${NODE_VERSION}`, "bin"), { recursive: true });
+    writeFileSync(windows, "");
+    // Windows' archive has node.exe at the top; only Windows looks there.
+    expect(openclawProgram({}, dir, "26.0.0", "/x", "win32").command).toBe(windows);
+    expect(() => openclawProgram({}, dir, "26.0.0", "/x", "linux")).toThrow(/not set up/);
+    writeFileSync(unix, "");
+    rmSync(windows);
+    expect(openclawProgram({}, dir, "26.0.0", "/x", "darwin").command).toBe(unix);
+    expect(() => openclawProgram({}, dir, "26.0.0", "/x", "win32")).toThrow(/not set up/);
+  });
+
+  it("installs OpenClaw with npm on the Node it runs on, with nothing secret, and leaves no staging folder", async () => {
+    const home = temp();
+    // A stand-in `openclaw` whose install script reports the Node it ran on and what it was given.
+    const source = join(home, "source");
+    mkdirSync(join(source, "package"), { recursive: true });
+    const manifest = {
+      name: "openclaw",
+      version: OPENCLAW_VERSION,
+      scripts: { postinstall: "node report.cjs" },
+    };
+    writeFileSync(join(source, "package", "package.json"), JSON.stringify(manifest));
+    writeFileSync(join(source, "package", "openclaw.mjs"), "");
+    writeFileSync(
+      join(source, "package", "report.cjs"),
+      'require("fs").writeFileSync(require("path").join(__dirname, "report.json"), JSON.stringify({ node: process.execPath, home: require("os").homedir(), keys: Object.keys(process.env) }));\n',
+    );
+    const packed = spawnSync("tar", ["-czf", "openclaw.tgz", "package"], { cwd: source });
+    expect(packed.status).toBe(0);
+    const tarball = join(source, "openclaw.tgz");
+    const integrity = `sha512-${createHash("sha512").update(readFileSync(tarball)).digest("base64")}`;
+    // A registry of it on loopback, in a process of its own: setup waits for npm synchronously.
+    writeFileSync(
+      join(home, "registry.mjs"),
+      `import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+const manifest = ${JSON.stringify(manifest)};
+const server = createServer((request, response) => {
+  const tarball = "http://127.0.0.1:" + server.address().port + "/openclaw.tgz";
+  const dist = { tarball, integrity: ${JSON.stringify(integrity)} };
+  if (request.url === "/openclaw")
+    response.end(JSON.stringify({ name: "openclaw", versions: { [manifest.version]: { ...manifest, dist } } }));
+  else if (request.url === "/openclaw.tgz") response.end(readFileSync(${JSON.stringify(tarball)}));
+  else response.writeHead(404).end("{}");
+});
+server.listen(0, "127.0.0.1", () => console.log(server.address().port));
+`,
+    );
+    const registry = spawn(process.execPath, [join(home, "registry.mjs")], {
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    try {
+      const port = await new Promise<string>((done) =>
+        registry.stdout.once("data", (data) => done(String(data).trim())),
+      );
+      const dir = join(realpathSync(temp()), "tool");
+      await setupOpenclaw(
+        dir,
+        {
+          PATH: process.env.PATH,
+          HOME: home,
+          USERPROFILE: home,
+          OPENCLAW_NODE: process.execPath,
+          npm_config_registry: `http://127.0.0.1:${port}/`,
+          npm_config_cache: join(home, "npm-cache"),
+          GH_TOKEN: "ghp_secret",
+          // Either would change how npm and the install scripts run, if it reached them.
+          NODE_OPTIONS: `--require ${join(home, "missing.cjs")}`,
+          NODE_V8_COVERAGE: join(home, "coverage"),
+        },
+        () => {},
+      );
+      const pkg = join(dir, `openclaw-${OPENCLAW_VERSION}`, "node_modules", "openclaw");
+      expect(existsSync(join(pkg, "openclaw.mjs"))).toBe(true);
+      expect(readdirSync(dir).sort()).toEqual([`openclaw-${OPENCLAW_VERSION}`, "setup.lock"]);
+      const report = JSON.parse(readFileSync(join(pkg, "report.json"), "utf8")) as {
+        node: string;
+        home: string;
+        keys: string[];
+      };
+      expect(realpathSync(report.node)).toBe(realpathSync(process.execPath));
+      expect(report.home).toBe(home);
+      const keys = report.keys.map((key) => key.toUpperCase());
+      for (const key of ["GH_TOKEN", "NODE_OPTIONS", "NODE_V8_COVERAGE"])
+        expect(keys).not.toContain(key);
+      expect(existsSync(join(home, "coverage"))).toBe(false);
+    } finally {
+      registry.kill();
+    }
+  }, 60_000);
 });
