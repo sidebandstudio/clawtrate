@@ -69,7 +69,6 @@ import { rowsOnScreen } from "../presentation/sent-files.ts";
 import { failureInChat, refreshNoteShown, refreshNoteWords } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { chatRows, runningWords } from "../transcript.ts";
-import { draftKey } from "../drafts.ts";
 import { withOutgoing, type OutgoingRow, type ShownRow } from "../presentation/outbox.ts";
 
 /** A row's words with any credential this host holds scrubbed out. */
@@ -837,7 +836,8 @@ export function Chat({
             taskKey={task.key}
             transcript={transcript}
             connected={online}
-            draftKey={draftKey(state.connection, task.key)}
+            connection={state.connection}
+            draft={task.key}
             autoFocus={autoFocus}
             onSent={toEnd}
           />

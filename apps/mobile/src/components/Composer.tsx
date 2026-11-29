@@ -11,7 +11,13 @@
 // message, once core keeps a record of its creation, says what became of it in the new task's
 // chat (`NewTask`). Attachments, "@" and "/", dictation and the send menu are not here yet.
 
-import { isStopNow, type Bot, type Run, type Transcript } from "@clawtrate/core";
+import {
+  isStopNow,
+  type Bot,
+  type ConnectionState,
+  type Run,
+  type Transcript,
+} from "@clawtrate/core";
 import {
   useEffect,
   useRef,
@@ -80,7 +86,8 @@ export function Composer({
   taskKey,
   transcript,
   connected,
-  draftKey,
+  connection,
+  draft,
   autoFocus = false,
   onSent,
   onCreated,
@@ -90,8 +97,10 @@ export function Composer({
   taskKey: string | null;
   transcript: Transcript | undefined;
   connected: boolean;
-  /** Where its draft is kept (`draftKey`). */
-  draftKey: string;
+  /** The connection, whose gateway its draft belongs to (`Drafts.place`). */
+  connection: Pick<ConnectionState, "gatewayId" | "target">;
+  /** The task its draft is kept for, or `new:<bot>`. */
+  draft: string;
   autoFocus?: boolean;
   /** A message went into the task's outbox. */
   onSent?: () => void;
@@ -102,6 +111,8 @@ export function Composer({
   const { c, scheme } = useTheme();
   const { fontScale, height } = useWindowDimensions();
   const field = useRef<ComponentRef<typeof TextInput>>(null);
+  // Where its draft is; while the gateway says who it is again, Send waits (`waits`).
+  const { key: draftKey, waits } = drafts.place(connection, draft);
   // The draft of where the composer is, read in the render that draws it (`drafts.ts`).
   const text = useSyncExternalStore(drafts.subscribe, () => drafts.get(draftKey));
   const returned = useSyncExternalStore(drafts.subscribe, () => drafts.returned(draftKey));
@@ -110,6 +121,8 @@ export function Composer({
   const [notice, setNotice] = useState<{ title: string; reason: string } | null>(null);
   // One send at a time: while one is handed over, another press does nothing.
   const sending = useRef(false);
+  // Where Send was pressed while the gateway said who it is again (`waits`).
+  const asked = useRef<string | null>(null);
   const view = composerView(transcript, bot.name, connected);
   // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
   // task just created follows its first message.
@@ -139,6 +152,10 @@ export function Composer({
 
   const submit = async () => {
     if (text.trim() === "" || sending.current) return;
+    if (waits) {
+      asked.current = draftKey;
+      return;
+    }
     setNotice(null);
     // "Stop now" typed during a run is Stop, as the button is: it is not sent as words.
     if (taskKey && currentRun(transcript) && isStopNow(text)) {
@@ -200,6 +217,16 @@ export function Composer({
     field.current?.focus();
     if (field.current) AccessibilityInfo.sendAccessibilityEvent(field.current, "focus");
   };
+
+  // Send pressed while the gateway says who it is again: once it has, the words go if it is the
+  // gateway they were shown for, and stay with that gateway's draft if it is another (core binds a
+  // message written meanwhile to whichever gateway the connection names).
+  useEffect(() => {
+    if (waits || asked.current === null) return;
+    const shown = asked.current;
+    asked.current = null;
+    if (shown === draftKey) void submit();
+  });
 
   return (
     <View

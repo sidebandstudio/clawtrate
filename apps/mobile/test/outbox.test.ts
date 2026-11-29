@@ -674,6 +674,31 @@ describe("drafts (F-073)", () => {
     expect(refused.tracked()).toBe(false);
   });
 
+  it("while a connection says who its gateway is again, are still the gateway's it last confirmed in this launch", () => {
+    const state = core(null, 1);
+    const drafts = createDrafts(memoryStorage(), state);
+    const unnamed = { gatewayId: null, target: 1 };
+    // Before the first confirmation: the connection's own, and Send doesn't wait.
+    expect(drafts.place(unnamed, KEY)).toEqual({ key: `#1|${KEY}`, waits: false });
+    state.change((s) => ({ ...s, connection: { ...s.connection, gatewayId: "gw-1" } }));
+    expect(drafts.place(state.get().connection, KEY)).toEqual({ key: A, waits: false });
+    // Saying who it is again: the confirmed gateway's, and Send waits.
+    expect(drafts.place(unnamed, KEY)).toEqual({ key: A, waits: true });
+    // Back as another: that one's, at once.
+    expect(drafts.place({ gatewayId: "gw-2", target: 1 }, KEY)).toEqual({
+      key: `gw-2|${KEY}`,
+      waits: false,
+    });
+    // Another connection (a Connect, a Disconnect, a switch) starts unconfirmed.
+    expect(drafts.place({ gatewayId: null, target: 2 }, KEY)).toEqual({
+      key: `#2|${KEY}`,
+      waits: false,
+    });
+    // So does one after Use another gateway.
+    drafts.forget();
+    expect(drafts.place(unnamed, KEY)).toEqual({ key: `#1|${KEY}`, waits: false });
+  });
+
   it("are all forgotten with the gateway, also before the kept ones are read", async () => {
     const storage = memoryStorage();
     const drafts = createDrafts(storage, core());
