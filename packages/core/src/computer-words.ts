@@ -50,17 +50,33 @@ export const timesLine = (count: number) => `${count} times`;
 export const prepareFailedLine = "Couldn't prepare the gateway's desktop.";
 
 /**
- * A sentence that tells the reader to do something: it addresses them ("You must…", "Please…")
+ * A clause that tells the reader to do something: it addresses them ("You must…", "Please…")
  * or opens with a verb that asks for an action. The "i" says what went wrong; it never passes on
- * the gateway's advice.
+ * the gateway's advice. Such a verb used as a name is not one: before a verb of its own ("Update
+ * failed"), or joined to a word ("Sign-in expired").
  */
 const INSTRUCTION =
-  /^((please|kindly)\b|you(\s+will|'ll)?\s+(must|should|need|have to|may need|might need|may want|might want|can|could|ought)\b|(run|rerun|re-run|execute|install|reinstall|restart|reboot|reload|refresh|reconnect|reset|start|stop|use|try|retry|type|enter|open|close|quit|check|verify|build|rebuild|set|configure|enable|disable|update|upgrade|make sure|ensure|see|add|remove|delete|allow|grant|sign|log|connect|attach|plug|wait|contact|ask|select|choose|click|go|follow|consider|fix|repair)\b)/i;
+  /^((please|kindly)\b|you(\s+will|'ll)?\s+(must|should|need|have to|may need|might need|may want|might want|can|could|ought)\b(?!['\u2019]t)|(run|rerun|re-run|execute|install|reinstall|restart|reboot|reload|refresh|reconnect|reset|start|stop|use|try|retry|type|enter|open|close|quit|check|verify|build|rebuild|set|configure|enable|disable|update|upgrade|make sure|ensure|see|add|remove|delete|allow|grant|sign|log|connect|attach|plug|wait|contact|ask|select|choose|click|go|follow|consider|fix|repair)\b(?!-|\s+(was|were|is|are|has|had|did|didn't|doesn't|isn't|wasn't|couldn't|can't|won't)\b|\s+(failed|timed out|stopped|expired)(\s+(to|with|because|while|after|when)\b|\s*([.!?,;:]|$))))/i;
+/** Advice anywhere in a sentence, however it opens: "If it fails, you should…". */
+const ADVICE =
+  /\b(please|kindly)\b|\byou(\s+will|'ll)?\s+(must|should|need|have to|may need|might need|may want|might want|ought)\b/i;
+/**
+ * Where a clause starts after an introductory phrase or another clause ("To fix this, restart…",
+ * "…; then retry"), and the joining word it may open with.
+ */
+const CLAUSE = /[,;:\u2013\u2014]|\s-\s/;
+const JOINER = /^(and|or|but|so|then|otherwise|or else|and then)\s+/i;
+/** The sentence tells the reader to do something, wherever in it the instruction stands. */
+const instructs = (sentence: string) =>
+  ADVICE.test(sentence) ||
+  sentence.split(CLAUSE).some((clause) => INSTRUCTION.test(clause.trim().replace(JOINER, "")));
 /**
  * A command anywhere in a sentence: quoted as code, a verb that asks for one ("You must run …"),
  * a program people type, or an option such as `--fix`.
  */
 const COMMAND = /`|\b(run|rerun|re-run|execute|reinstall|install)\b|(^|\s)--?[a-z][\w-]*/i;
+/** A shell command written out: a variable set (`FOO=bar`, `export FOO`). A path with flags is an option above. */
+const SHELL = /(^|[\s(])[A-Za-z_][A-Za-z0-9_]*=[^\s=]|\b[Ee]xport\s+[A-Z_][A-Z0-9_]*\b/;
 /** A program as it is typed, in lower case: "OpenClaw", the product's name, is not one. */
 const PROGRAM =
   /\b(openclaw|clawtrate|npm|npx|pnpm|yarn|brew|sudo|apt|apt-get|pip|pip3|docker|systemctl|launchctl|playwright|chmod|chown|curl)\b/;
@@ -101,8 +117,9 @@ export function reasonDetail(reason: string | null | undefined): string | null {
   const first = firstSentence(plain).trim();
   if (
     !first ||
-    INSTRUCTION.test(first) ||
+    instructs(first) ||
     COMMAND.test(first) ||
+    SHELL.test(first) ||
     PROGRAM.test(first) ||
     CREDENTIAL.test(first)
   )
