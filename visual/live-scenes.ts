@@ -55,6 +55,12 @@ export const LIVE_VIEWS: Array<{
     ready: (page) => expect(page.getByTestId("status-strip")).toContainText("Access granted"),
   },
   {
+    scene: "steer-no-reply",
+    rows: "F-616",
+    ready: (page) =>
+      expect(page.getByTestId("no-reply")).toHaveText("Otto finished without replying."),
+  },
+  {
     scene: "read-wait",
     rows: "F-086",
     ready: (page) => expect(page.getByTestId("status-line")).toContainText("Waiting for an answer"),
