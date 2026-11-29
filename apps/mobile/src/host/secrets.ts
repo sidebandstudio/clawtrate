@@ -2,7 +2,8 @@
 // saved connection and every device token. They are learned as core stores and
 // reads them, and scrubbed from every string the host logs or a screen shows,
 // whatever the gateway sent back: a gateway that received a token can echo it in
-// an error, a hint or a message.
+// an error, a hint or a message. Each is matched as written and as JSON text writes
+// it, a quote, backslash or control character escaped, longest first.
 
 import type { KeyValueStore } from "@clawtrate/core";
 
@@ -48,8 +49,11 @@ export function createSecrets(): Secrets {
   let generation = 0;
   const redact = (text: string) => {
     let out = text;
-    for (const secret of [...known].sort((a, b) => b.length - a.length))
-      if (out.includes(secret)) out = out.split(secret).join(REDACTED);
+    const forms = new Set(
+      [...known].flatMap((secret) => [secret, JSON.stringify(secret).slice(1, -1)]),
+    );
+    for (const form of [...forms].sort((a, b) => b.length - a.length))
+      if (out.includes(form)) out = out.split(form).join(REDACTED);
     return out;
   };
   generations.set(redact, () => generation);
