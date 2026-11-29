@@ -289,18 +289,14 @@ export function Composer({
   if (linkLine && text !== linkLine.text) setLinkLine(null);
   const appliedLink = useRef<number | null>(null);
   const lineFrame = useRef(0);
-  /**
-   * When a link's text went in, until a gesture begins after it: a press, a key, or a click no
-   * press or key from before led to (a screen reader's). A pointer held on Send, a key repeating
-   * or Space released from before never sends the text.
-   */
-  const heldSince = useRef<number | null>(null);
+  /** When the latest link's text went in: a send needs an activation begun after it. */
+  const linkedAt = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (!linkText || appliedLink.current === linkText.id) return;
     const { id } = linkText;
     appliedLink.current = id;
     // Now, on the clock input events are stamped with.
-    heldSince.current = new Event("link").timeStamp;
+    linkedAt.current = new Event("link").timeStamp;
     setLinkLine({ id, text: linkText.text, earlier: text === "" ? null : text, spoken: false });
     setText(linkText.text);
     setPicker(null);
@@ -313,41 +309,77 @@ export function Composer({
     onLinkApplied?.(id);
   }, [linkText, text, setText, focusRef, onLinkApplied]);
   useEffect(() => () => cancelAnimationFrame(lineFrame.current), []);
+  /**
+   * When each pointer now down, or just let go, was pressed, and when each key now down went
+   * down. A send's own activation is judged by them (`fresh`): a press on Send held from before
+   * the latest link's text, a key repeating or one pressed before it never sends the text,
+   * whatever else the person does meanwhile.
+   */
+  const pressedAt = useRef(new Map<number, number>());
+  const keyDownAt = useRef(new Map<string, number>());
+  /** The key acting in this task, with when it went down, until the click it may bring has passed. */
+  const keyNow = useRef<{ since: number | null; repeat: boolean } | null>(null);
   useEffect(() => {
-    // Set by what goes on with a gesture from before (its release, a repeat), until the click it
-    // may bring, dispatched in the same task, has passed.
-    let tail = 0;
-    const continued = () => {
-      clearTimeout(tail);
-      tail = window.setTimeout(() => (tail = 0));
+    const pressed = pressedAt.current;
+    const keys = keyDownAt.current;
+    let keyTask = 0;
+    const acting = (since: number | null, repeat: boolean) => {
+      keyNow.current = { since, repeat };
+      clearTimeout(keyTask);
+      keyTask = window.setTimeout(() => (keyNow.current = null));
     };
-    const begins = (event: Event) => {
-      const since = heldSince.current;
-      if (since === null) return;
-      if ((event as globalThis.KeyboardEvent).repeat || event.timeStamp < since) continued();
-      else heldSince.current = null;
+    const pointerDown = (event: PointerEvent) => pressed.set(event.pointerId, event.timeStamp);
+    const pointerUp = (event: PointerEvent) => {
+      const at = pressed.get(event.pointerId);
+      // Kept until the click this release brings, dispatched in the same task, has passed.
+      window.setTimeout(() => {
+        if (pressed.get(event.pointerId) === at) pressed.delete(event.pointerId);
+      });
     };
-    const ends = () => {
-      if (heldSince.current !== null) continued();
+    const keyDown = (event: globalThis.KeyboardEvent) => {
+      if (!event.repeat) keys.set(event.code, event.timeStamp);
+      acting(keys.get(event.code) ?? null, event.repeat);
     };
-    const clicked = (event: Event) => {
-      const since = heldSince.current;
-      if (since !== null && tail === 0 && event.timeStamp >= since) heldSince.current = null;
+    const keyUp = (event: globalThis.KeyboardEvent) => {
+      acting(keys.get(event.code) ?? null, false);
+      keys.delete(event.code);
     };
-    const listeners = [
-      ["pointerdown", begins],
-      ["keydown", begins],
-      ["pointerup", ends],
-      ["pointercancel", ends],
-      ["keyup", ends],
-      ["click", clicked],
-    ] as const;
-    for (const [type, listener] of listeners) window.addEventListener(type, listener, true);
+    window.addEventListener("pointerdown", pointerDown, true);
+    window.addEventListener("pointerup", pointerUp, true);
+    window.addEventListener("pointercancel", pointerUp, true);
+    window.addEventListener("keydown", keyDown, true);
+    window.addEventListener("keyup", keyUp, true);
     return () => {
-      clearTimeout(tail);
-      for (const [type, listener] of listeners) window.removeEventListener(type, listener, true);
+      clearTimeout(keyTask);
+      window.removeEventListener("pointerdown", pointerDown, true);
+      window.removeEventListener("pointerup", pointerUp, true);
+      window.removeEventListener("pointercancel", pointerUp, true);
+      window.removeEventListener("keydown", keyDown, true);
+      window.removeEventListener("keyup", keyUp, true);
     };
   }, []);
+  /** Whether an activation that began at `since` began after the latest link's text went in. */
+  const fresh = useCallback((since: number | null) => {
+    const linked = linkedAt.current;
+    return linked === null || (since !== null && since >= linked);
+  }, []);
+  /** A key that sends, from the field or the window: its own press, not a repeat. */
+  const freshKey = useCallback(
+    (event: globalThis.KeyboardEvent) => !event.repeat && fresh(event.timeStamp),
+    [fresh],
+  );
+  /**
+   * A click on Send: the press of the pointer that made it, or the key that gave it (Enter or
+   * Space on the button); one neither led to, a screen reader's, is its own.
+   */
+  const freshClick = (event: MouseEvent) => {
+    if (event.detail > 0) {
+      const pointer = (event as PointerEvent).pointerId;
+      return fresh(typeof pointer === "number" ? (pressedAt.current.get(pointer) ?? null) : null);
+    }
+    const key = keyNow.current;
+    return key ? !key.repeat && fresh(key.since) : true;
+  };
   /** "Put it back": the draft the link replaced, exactly, and the link's text gone. */
   const putBack = () => {
     const earlier = linkLine?.earlier;
@@ -412,8 +444,6 @@ export function Composer({
    */
   const sendAs = useCallback(
     async (how: SendMode | "new-task") => {
-      // A gesture begun before a link's text went in: nothing is sent, and nothing is said.
-      if (heldSince.current !== null) return;
       if (!canSend) {
         // A refused file already says why beside it; a file on its way says nothing else.
         if (hasContent && uploading && !refused)
@@ -539,7 +569,7 @@ export function Composer({
       } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
         if (target === focusRef.current) return;
         event.preventDefault();
-        void sendAs(view.mode);
+        if (freshKey(event)) void sendAs(view.mode);
       } else if (event.key.toLowerCase() === "i" && !event.shiftKey) {
         event.preventDefault();
         focusRef.current?.focus();
@@ -553,7 +583,7 @@ export function Composer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, stop, sendAs, focusRef, setText, text]);
+  }, [view, stop, sendAs, focusRef, setText, text, freshKey]);
 
   // The "/" and "@" menus (F-071, F-070): what the words before the caret open, read once per opening.
   const shownRows =
@@ -709,6 +739,7 @@ export function Composer({
     if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.shiftKey && !command(event)) return; // a new line
     event.preventDefault();
+    if (!freshKey(event.nativeEvent)) return;
     if (event.shiftKey && command(event)) void sendAs("new-task");
     else if (event.altKey) void sendAs("queue");
     else void sendAs(view.mode);
@@ -1153,12 +1184,14 @@ export function Composer({
               title={refusalReason ?? sendName(view.mode)}
               disabled={!canSend}
               data-testid="send"
-              onClick={() => {
+              onClick={(event) => {
                 // The release that ends a long press is not a send.
                 if (longPressed.current) {
                   longPressed.current = false;
                   return;
                 }
+                // Nor is one whose press, or key, began before a link's text went in.
+                if (!freshClick(event.nativeEvent)) return;
                 void sendAs(view.mode);
               }}
               onPointerDown={(event) => {

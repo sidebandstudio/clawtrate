@@ -231,7 +231,7 @@ test.describe("F-248: a link puts its text in a chat's draft", () => {
 });
 
 test.describe("F-248: nothing begun before a link sends its text", () => {
-  test("F-248: a press on Send held from before the link sends nothing when released; a new click sends", async ({
+  test("F-248: Send held from before the link, then a key pressed meanwhile, sends nothing on release; a new click sends", async ({
     page,
   }) => {
     await openOtto(page);
@@ -245,6 +245,8 @@ test.describe("F-248: nothing begun before a link sends its text", () => {
     await deliver(page, await linkFor(page, "otto"));
     await expect(field(page)).toHaveValue(TEXT);
     await expect(send).toBeEnabled();
+    // Something unrelated the person does now is not the held press.
+    await page.keyboard.press("Shift");
     await page.mouse.up();
     await settle(page);
     expect(await sends()).toEqual([]);
