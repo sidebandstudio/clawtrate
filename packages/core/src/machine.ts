@@ -302,6 +302,9 @@ export function nodeRecord(raw: unknown): NodeRecord | null {
   };
 }
 
+const errorMessage = (error: unknown): unknown =>
+  error instanceof Error ? error.message : typeof error === "string" ? error : null;
+
 /**
  * Read where the bot's commands are set to run, the records of the nodes the
  * setting and the task's evidence name, and the gateway's own desktop. All
@@ -309,17 +312,18 @@ export function nodeRecord(raw: unknown): NodeRecord | null {
  * `probe` ("Prepare it again") asks the gateway to prepare its desktop in the same one
  * `computer.status`, and that answer is the one kept: after a failed prepare the gateway
  * retires the desktop, and a read after it would no longer carry the reason.
+ * `scrub` takes the connection's credentials out of the desktop's reason, whole, before it is
+ * cut to length: a credential the cut split would no longer match.
  */
-const errorMessage = (error: unknown): unknown =>
-  error instanceof Error ? error.message : typeof error === "string" ? error : null;
-
 export async function readMachine(
   request: (method: string, params: unknown) => Promise<unknown>,
   botId: string,
   named: string[],
   now: number,
   probe = false,
+  scrub: (text: string) => string = (text) => text,
 ): Promise<MachineFacts> {
+  const reason = (value: unknown) => text(typeof value === "string" ? scrub(value) : value, 512);
   // A prepare goes first, on its own: what it answers is the desktop's state.
   const prepared = probe
     ? (await Promise.allSettled([request("computer.status", { probe: true })]))[0]
@@ -374,10 +378,10 @@ export async function readMachine(
     sharedWith,
     desktop:
       d?.configured === true
-        ? { available: d.available === true, error: text(d.error, 512) }
+        ? { available: d.available === true, error: reason(d.error) }
         : // A prepare the gateway refused, or that never answered, is a prepare that failed.
           desktop.status === "rejected" && probe
-          ? { available: false, error: text(errorMessage(desktop.reason), 512) }
+          ? { available: false, error: reason(errorMessage(desktop.reason)) }
           : null,
     readAt: now,
   };

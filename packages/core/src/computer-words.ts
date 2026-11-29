@@ -49,9 +49,13 @@ export const timesLine = (count: number) => `${count} times`;
 /** "Prepare it again" asked the gateway to prepare its desktop, and it couldn't. */
 export const prepareFailedLine = "Couldn't prepare the gateway's desktop.";
 
-/** A sentence that tells the reader to do something: run, open or change a thing. */
+/**
+ * A sentence that tells the reader to do something: it addresses them ("You must…", "Please…")
+ * or opens with a verb that asks for an action. The "i" says what went wrong; it never passes on
+ * the gateway's advice.
+ */
 const INSTRUCTION =
-  /^(please\s+)?(run|rerun|re-run|execute|install|reinstall|restart|start|stop|use|try|retry|type|enter|open|check|build|rebuild|set|configure|enable|disable|update|upgrade|make sure|ensure|see)\b/i;
+  /^((please|kindly)\b|you(\s+will|'ll)?\s+(must|should|need|have to|may need|might need|may want|might want|can|could|ought)\b|(run|rerun|re-run|execute|install|reinstall|restart|reboot|reload|refresh|reconnect|reset|start|stop|use|try|retry|type|enter|open|close|quit|check|verify|build|rebuild|set|configure|enable|disable|update|upgrade|make sure|ensure|see|add|remove|delete|allow|grant|sign|log|connect|attach|plug|wait|contact|ask|select|choose|click|go|follow|consider|fix|repair)\b)/i;
 /**
  * A command anywhere in a sentence: quoted as code, a verb that asks for one ("You must run …"),
  * a program people type, or an option such as `--fix`.
@@ -68,9 +72,12 @@ const ABBREVIATION = /\b(e\.g|i\.e|etc|vs|approx|incl|no|mr|mrs|ms|dr|st)\.$/i;
 /** The longest reason an "i" holds; a longer sentence is cut with an ellipsis. */
 const REASON_MAX = 240;
 
-/** The text's first sentence: it ends at a full stop, question or exclamation mark (any script). */
+/**
+ * The text's first sentence: it ends at a full stop, question or exclamation mark (any script).
+ * A full-width mark ends it with or without a space after it, as those scripts write it.
+ */
 function firstSentence(text: string): string {
-  const end = /[.!?\u061f\u3002\uff01\uff1f\u0964](?=\s|$)/g;
+  const end = /[\u3002\uff01\uff1f\uff0e]|[.!?\u061f\u0964](?=\s|$)/g;
   for (let match = end.exec(text); match; match = end.exec(text)) {
     const upTo = text.slice(0, match.index + 1);
     if (match[0] === "." && ABBREVIATION.test(upTo)) continue;
@@ -88,6 +95,8 @@ function firstSentence(text: string): string {
  */
 export function reasonDetail(reason: string | null | undefined): string | null {
   const line = (reason ?? "").split("\n")[0]!.trim();
+  // Before its label is taken off: "TOKEN: …" names a credential with its value.
+  if (CREDENTIAL.test(line.slice(0, firstSentence(line).length))) return null;
   const plain = line.replace(/^(?:Error:\s*)?[A-Z][A-Z0-9_]{2,}:\s*/, "").replace(/^Error:\s*/, "");
   const first = firstSentence(plain).trim();
   if (

@@ -13397,13 +13397,13 @@ export class ClawtrateClient {
       return result;
     };
     // "Prepare it again" asks the gateway to prepare its own desktop; everything else only reads.
-    const facts = await readMachine(request, botId, nodes, this.now(), probe);
+    // The desktop's reason is the gateway's text: no credential this client holds reaches a
+    // screen. It is scrubbed whole, before it is cut to length.
+    const facts = await readMachine(request, botId, nodes, this.now(), probe, (text) =>
+      this.scrub(text),
+    );
     same();
-    // The desktop's reason is the gateway's text: no credential this client holds reaches a screen.
-    const desktop = facts.desktop;
-    return desktop?.error
-      ? { ...facts, desktop: { ...desktop, error: this.scrub(desktop.error) } }
-      : facts;
+    return facts;
   }
 
   // Managing tasks and the rail's arrangement (`task-actions.ts`, `sidebar.ts`) --------

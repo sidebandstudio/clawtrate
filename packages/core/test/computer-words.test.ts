@@ -78,6 +78,33 @@ describe('a gateway\'s reason behind an "i" (#1243)', () => {
     expect(reasonDetail("token: make-believe-credential is not valid.")).toBeNull();
   });
 
+  it("shows no i for a credential label in capitals, checked before the label is taken off", () => {
+    expect(reasonDetail("TOKEN: abc123xyz is not valid.")).toBeNull();
+    expect(reasonDetail("Error: PASSWORD= hunter-made-up was refused.")).toBeNull();
+    // A code that is not a credential's label still comes off, and the reason stays.
+    expect(reasonDetail("COMPUTER_HOST_BUSY: The desktop is busy.")).toBe("The desktop is busy.");
+  });
+
+  it("ends the first sentence at a full-width mark with no space after it", () => {
+    expect(reasonDetail("画面がありません。ゲートウェイを再起動してください。")).toBe(
+      "画面がありません。",
+    );
+    expect(reasonDetail("画面がありません！再起動してください。")).toBe("画面がありません！");
+  });
+
+  it("the i says what went wrong and never passes on the gateway's advice", () => {
+    expect(reasonDetail("You must restart the gateway.")).toBeNull();
+    expect(reasonDetail("You should check the display cable.")).toBeNull();
+    expect(reasonDetail("You need to sign in again.")).toBeNull();
+    expect(reasonDetail("Please reconnect the display.")).toBeNull();
+    expect(reasonDetail("Try again in a minute.")).toBeNull();
+    expect(reasonDetail("Restart the gateway.")).toBeNull();
+    expect(reasonDetail("Reconnect the display, then prepare it again.")).toBeNull();
+    // A plain description keeps its "i".
+    expect(reasonDetail("No display is attached.")).toBe("No display is attached.");
+    expect(reasonDetail("Your display was disconnected.")).toBe("Your display was disconnected.");
+  });
+
   it("shows nothing for no reason", () => {
     expect(reasonDetail(null)).toBeNull();
     expect(reasonDetail("")).toBeNull();

@@ -60,6 +60,22 @@ describe("a desktop's reason holds no credential (F-150, #1243)", () => {
     client.stop();
   });
 
+  it("F-150: a credential that straddles the reason's 512-character cut shows none of itself", async () => {
+    const { client, gateway } = await openTask();
+    // The harness's made-up device token, starting before the cut and ending after it.
+    gateway.handlers["computer.status"] = () => ({
+      configured: true,
+      available: false,
+      error: `${"a".repeat(506)}device-token was refused.`,
+    });
+    gateway.handlers["config.get"] = () => ({ config: {} });
+    gateway.handlers["node.list"] = () => ({ nodes: [] });
+    const facts = await client.readMachine(KEY, [], false);
+    expect(facts.desktop?.error).toHaveLength(512);
+    expect(facts.desktop?.error).not.toContain("device");
+    client.stop();
+  });
+
   it("F-150: a prepare whose status request is rejected is a failed prepare, through the client", async () => {
     const { client, gateway } = await openTask();
     gateway.handlers["computer.status"] = () => {
