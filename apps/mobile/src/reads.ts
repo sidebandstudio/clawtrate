@@ -1,14 +1,17 @@
-// What this phone read, by gateway. Its connection is read-only, so the gateway never hears its
+// What this phone read, by gateway. While its connection reads, the gateway never hears its
 // reads: the phone keeps them, as the desktop keeps its own on a read-only connection. Each is the
 // task's time when it was read, or the time a read passed quiet lines to (`unreadSeenOnPhone`),
 // kept under the gateway's identity (`ConnectionState.gatewayId`) on this device, so it holds past
 // leaving the chat and past a launch, and a read on one gateway never counts on another whose task
-// has the same key. Before the gateway's identity is known, nothing is read or kept.
+// has the same key. Before the gateway's identity is known, nothing is read or kept. While the
+// connection writes, the gateway's marks count (`gatewayOwnsUnread`) and nothing here is kept or
+// changed, so what was read before counts again if write is lost.
 
 import type { ClawtrateState, Task } from "@clawtrate/core";
 import { useCallback, useEffect, useState } from "react";
 import { markSeen, type SeenMap } from "../../../packages/ui/src/unread.ts";
 import { unreadSeenOnPhone } from "./lists.ts";
+import { gatewayOwnsUnread } from "./presentation/access.ts";
 
 /** Where the reads are kept on this device. */
 export const READS_KEY = "clawtrate.reads";
@@ -104,7 +107,7 @@ export function readTask(reads: Reads, gatewayId: string | null, task: Task, now
 export function keepReached(reads: Reads, state: ClawtrateState): Reads {
   const gatewayId = state.connection.gatewayId;
   const kept = gatewayId === null ? undefined : reads[gatewayId];
-  if (!kept) return reads;
+  if (!kept || gatewayOwnsUnread(state.connection)) return reads;
   return withReads(reads, gatewayId, unreadSeenOnPhone(state, kept.seen), kept.usedAt);
 }
 
@@ -121,9 +124,12 @@ export function saveReads(store: ReadsStore, reads: Reads): void {
 export function usePhoneReads(state: ClawtrateState, store: ReadsStore) {
   const [reads, setReads] = useState<Reads>(() => loadReads(store));
   const gatewayId = state.connection.gatewayId;
+  const own = !gatewayOwnsUnread(state.connection);
   const onRead = useCallback(
-    (task: Task) => setReads((was) => readTask(was, gatewayId, task, Date.now())),
-    [gatewayId],
+    (task: Task) => {
+      if (own) setReads((was) => readTask(was, gatewayId, task, Date.now()));
+    },
+    [gatewayId, own],
   );
   // As soon as the lists pass quiet lines, the time they pass to is a read too.
   const reached = keepReached(reads, state);

@@ -126,6 +126,13 @@ describe("the iOS workflow's gate", () => {
     expect(tracked(APP_ENTRY)).toEqual([APP_ENTRY]);
   });
 
+  it("runs the Simulator checks only through check.ts, which pins their time zone and locale (#945)", () => {
+    const commands = workflow.jobs.simulator.steps.map((step) => step.run ?? "");
+    expect(commands.filter((command) => /\bvitest\b/.test(command))).toEqual([]);
+    expect(commands.filter((command) => /\bpnpm mobile:check\b/.test(command))).toHaveLength(1);
+    expect(SCRIPTS["mobile:check"]).toBe("node apps/mobile/scripts/check.ts");
+  });
+
   it("follows the development gateway and the scripts it starts", () => {
     const files = reachedByChecks();
     for (const file of [

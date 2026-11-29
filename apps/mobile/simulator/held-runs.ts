@@ -5,7 +5,17 @@
 // Maestro limits of those flows. The flows are built here too, so the checks run the same steps
 // their unit test (test/held-runs.test.ts) adds up.
 
-import { lit, notSee, scrollTo, see, tap, waitFor, waitGone, type Step } from "./harness.ts";
+import {
+  lit,
+  MOVES_LIMIT_MS,
+  notSee,
+  scrollTo,
+  see,
+  tap,
+  waitFor,
+  waitGone,
+  type Step,
+} from "./harness.ts";
 
 /** How long Maestro 2.12.1 looks for a command's element when the command names no limit. */
 export const MAESTRO_LOOKUP_MS = 17_000;
@@ -31,8 +41,11 @@ export const MIN_TIMEOUT_S = 960;
 /** Maestro flows, each by the name `steps` runs it under. */
 export type Flows = Readonly<Record<string, Step[]>>;
 
-/** A run a check holds open: which one it is, its flows while held, and its flows after release. */
-export type HeldRun = { name: string; held: Flows; released: Flows };
+/**
+ * A run a check holds open: which one it is, its flows while held, its flows after release, and how
+ * many times the check looks at its bot's avatar while it is held (`moves`).
+ */
+export type HeldRun = { name: string; held: Flows; released: Flows; looks?: number };
 
 /** The longest a command may take: its own limit, its inner flow's, or Maestro's lookup limit. */
 function commandLimitMs(command: Step): number {
@@ -51,15 +64,16 @@ export function flowsLimitMs(flows: Flows): number {
 
 /**
  * A held run's `--timeout`: its flows' limits while held and after release, and the margin, one
- * `FLOW_START_MS` for each flow, `RUN_OWN_MS` and one `DRIVER_START_MS`, never less than
- * `MIN_TIMEOUT_S`. `neededS` is the part of it that is derived, and `cliWaitS` how long the CLI
+ * `FLOW_START_MS` for each flow, `MOVES_LIMIT_MS` for each look, `RUN_OWN_MS` and one
+ * `DRIVER_START_MS`, never less than `MIN_TIMEOUT_S`. `neededS` is the part of it that is derived, and `cliWaitS` how long the CLI
  * waits.
  */
 export function runLimit(run: HeldRun) {
   const heldMs = flowsLimitMs(run.held);
   const releasedMs = flowsLimitMs(run.released);
   const flows = Object.keys(run.held).length + Object.keys(run.released).length;
-  const marginMs = flows * FLOW_START_MS + RUN_OWN_MS + DRIVER_START_MS;
+  const looksMs = (run.looks ?? 0) * MOVES_LIMIT_MS;
+  const marginMs = flows * FLOW_START_MS + looksMs + RUN_OWN_MS + DRIVER_START_MS;
   const neededS = Math.ceil((heldMs + releasedMs + marginMs) / 1000);
   const timeoutS = Math.max(neededS, MIN_TIMEOUT_S);
   return {
@@ -127,6 +141,7 @@ export function f020Runs(key: string, title: string) {
   return {
     first: {
       name: "F-020's first run",
+      looks: 1,
       held: {
         working: [
           waitFor({ id: "bot-marlow", text: "Marlow, working, .*" }, 90_000),
@@ -229,4 +244,5 @@ export const F017_RUN = {
   name: "F-017's run",
   held: { "avatar-moving": PIP_WORKING, "avatar-still": PIP_WORKING },
   released: {},
+  looks: 2,
 } satisfies HeldRun;
