@@ -8,9 +8,11 @@
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 import type { EventEmitter } from "node:events";
 import { once } from "node:events";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { FakeGateway, helloOk, type Reply } from "../packages/core/test/fake-gateway.ts";
 
 /** The parts of `ws` used here, from the desktop app's dependencies: the checkout's root has none. */
@@ -41,6 +43,15 @@ export type PairingRequest = {
   deviceId: string;
   publicKey: string;
   scopes: string[];
+};
+
+/** A connect as the stand-in saw it, naming its credentials by kind and never by value. */
+export type SeenConnect = {
+  /** The id the device sent: its public key's SHA-256, no secret. */
+  deviceId: string | null;
+  scopes: string[];
+  credentials: string[];
+  outcome: "hello" | "pairing required" | "refused";
 };
 
 /** The nonce of `FakeGateway`'s challenge, the same on every socket. */
@@ -99,9 +110,10 @@ export async function standInGateway() {
   const paired = new Map<string, { token: string; scopes: string[] }>();
   /** Why each refused connect was refused. */
   const refusals: string[] = [];
+  /** What each connect carried and how it was answered, with no credential's value. */
+  const seen: SeenConnect[] = [];
   const gateway = new FakeGateway();
-  gateway.connectReply = (params): Reply => {
-    const connect = params as Connect;
+  const answer = (connect: Connect): Reply => {
     const refuse = (message: string): Reply => {
       refusals.push(message);
       return { ok: false, error: { code: "INVALID_REQUEST", message } };
@@ -147,6 +159,36 @@ export async function standInGateway() {
       },
     };
   };
+  gateway.connectReply = (params): Reply => {
+    const connect = params as Connect;
+    // Named before the answer, which may give this device its token.
+    const given = paired.get(connect.device?.id ?? "")?.token;
+    const credentials = [
+      ...(connect.auth?.token === undefined
+        ? []
+        : [connect.auth.token === token ? "gateway token" : "a token that isn't the gateway's"]),
+      ...(connect.auth?.deviceToken === undefined
+        ? []
+        : [
+            connect.auth.deviceToken === given
+              ? "device token it gave this device"
+              : "device token it never gave this device",
+          ]),
+      ...(connect.auth?.bootstrapToken === undefined ? [] : ["bootstrap token"]),
+    ];
+    const reply = answer(connect);
+    seen.push({
+      deviceId: connect.device?.id ?? null,
+      scopes: [...(connect.scopes ?? [])],
+      credentials,
+      outcome: reply.ok
+        ? "hello"
+        : reply.error.code === "NOT_PAIRED"
+          ? "pairing required"
+          : "refused",
+    });
+    return reply;
+  };
   server.on("connection", (peer: Peer) => {
     const socket = gateway.createWebSocket(url);
     socket.onmessage = ({ data }) => peer.send(String(data));
@@ -156,8 +198,8 @@ export async function standInGateway() {
   return {
     url,
     token,
-    /** Each connect's params, in the order they came. */
-    connects: gateway.connects as Connect[],
+    /** Each connect in the order it came: what it carried and how it was answered. */
+    seen,
     refusals,
     /** The requests waiting for an approval. */
     requests: () => [...requests.values()],
@@ -166,7 +208,7 @@ export async function standInGateway() {
         throw new Error(`no pairing request ${requestId} is waiting`);
       approved.add(requestId);
     },
-    /** The device token given to the device, if it paired. */
+    /** The device token given to the device, if it paired: for a test to tamper with, never to show. */
     deviceToken: (deviceId: string) => paired.get(deviceId)?.token ?? null,
     async close() {
       for (const peer of server.clients) peer.terminate();
@@ -178,3 +220,94 @@ export async function standInGateway() {
 }
 
 export type StandInGateway = Awaited<ReturnType<typeof standInGateway>>;
+
+// What the check reads of a copy of the app it paired, once the copy has quit.
+
+/**
+ * The encodings `tokenFiles` looks for. The stand-in's tokens are base64url, so their UTF-8 bytes
+ * are also their ASCII, Latin-1, JSON-string and percent-encoded bytes. A token kept compressed
+ * (LevelDB's Snappy-compressed tables, for one), encrypted, hashed or base64-wrapped is not found.
+ */
+export const TOKEN_ENCODINGS = {
+  "utf-8": (value: string) => Buffer.from(value, "utf8"),
+  "utf-16le": (value: string) => Buffer.from(value, "utf16le"),
+  "utf-16be": (value: string) => Buffer.from(value, "utf16le").swap16(),
+};
+
+/**
+ * Every regular file under `root`, by its path from there with forward slashes, and those that
+ * hold `value` in one of `TOKEN_ENCODINGS`, each once, with the first encoding found and never
+ * the value. Bytes are matched at any offset, so UTF-16 text can also match the other byte order.
+ * Links are not followed, so nothing outside `root` is read.
+ */
+export function tokenFiles(root: string, value: string): { scanned: string[]; found: string[] } {
+  const patterns = Object.entries(TOKEN_ENCODINGS).map(
+    ([name, encode]) => [name, encode(value)] as const,
+  );
+  const scanned: string[] = [];
+  const found: string[] = [];
+  const visit = (relative: string) => {
+    const path = join(root, relative);
+    const stat = lstatSync(path);
+    if (stat.isDirectory()) {
+      for (const name of readdirSync(path).sort()) visit(relative ? `${relative}/${name}` : name);
+      return;
+    }
+    if (!stat.isFile()) return;
+    scanned.push(relative);
+    const bytes = readFileSync(path);
+    const match = patterns.find(([, pattern]) => bytes.includes(pattern));
+    if (match) found.push(`${relative} (${match[0]})`);
+  };
+  visit("");
+  return { scanned, found };
+}
+
+/** The device id of the key in a PEM file: the SHA-256 of its raw Ed25519 public key. */
+export function deviceIdOf(pemFile: string): string {
+  const spki = createPublicKey(readFileSync(pemFile, "utf8")).export({
+    type: "spki",
+    format: "der",
+  });
+  return createHash("sha256").update(spki.subarray(-32)).digest("hex");
+}
+
+/** " (CODE)" for an error whose code is a bare system name, else nothing: its text may name paths. */
+export function codeOf(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /^[A-Z][A-Z0-9_]*$/.test(code) ? ` (${code})` : "";
+}
+
+/**
+ * Waits until `end`, a `performance.now()` time, for `list` to name no process, and returns what
+ * its last answer named. Each look may take only the time left, its own subprocess included, and
+ * each pause of up to 200 ms only what is left after it, so the wait is over by `end`. A look that
+ * runs out of time is tried again while time is left; any other failure ends the wait. A failure
+ * is named by its error code alone, since its text may name paths. Ends nothing and never throws.
+ */
+export async function survivorsBy(
+  end: number,
+  list: (timeout: number) => number[],
+): Promise<{ left: number[] | null; problem: string | null }> {
+  let left: number[] | null = null;
+  let problem: string | null = null;
+  for (;;) {
+    const look = Math.floor(end - performance.now());
+    if (look < 1) break;
+    try {
+      left = list(look);
+      problem = null;
+      if (left.length === 0) break;
+    } catch (error) {
+      problem = `the process list could not be read${codeOf(error)}`;
+      if ((error as NodeJS.ErrnoException).code !== "ETIMEDOUT") break;
+    }
+    const pause = Math.floor(end - performance.now());
+    if (pause < 1) break;
+    await sleep(Math.min(200, pause));
+  }
+  return {
+    left,
+    problem: problem ?? (left === null ? "no time was left to read the process list" : null),
+  };
+}
