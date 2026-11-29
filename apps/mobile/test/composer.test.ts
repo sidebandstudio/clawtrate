@@ -408,6 +408,62 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
     expect(native.announced).toEqual(["Sending", "Sent"]);
     client.stop();
   });
+
+  it("what comes in while the chat still goes to the end is followed; a drag, or a chat left elsewhere, isn't", async () => {
+    const { client } = await openTask();
+    const drawn = await draw(client);
+    const view = () => one(drawn, "transcript").props;
+    const at = (y: number, height: number) =>
+      act(async () =>
+        view().onScroll({
+          nativeEvent: {
+            contentOffset: { x: 0, y },
+            contentSize: { width: 390, height },
+            layoutMeasurement: { width: 390, height: 500 },
+          },
+        }),
+      );
+    const grow = (height: number) => act(async () => view().onContentSizeChange(390, height));
+    await act(async () =>
+      view().onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 500 } } }),
+    );
+    await grow(3_000);
+    await at(0, 3_000);
+    scroll.scrollToEnd.mockClear();
+    // Not at the end: nothing is followed.
+    await grow(3_050);
+    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+    await sendText(drawn, "Check the disk");
+    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: true });
+    // On its way there, the message and then the bot's card come in: the chat goes to the new end.
+    await at(1_200, 3_050);
+    scroll.scrollToEnd.mockClear();
+    await grow(3_150);
+    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
+    await at(2_400, 3_150);
+    scroll.scrollToEnd.mockClear();
+    await grow(3_400);
+    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
+    // Once there, a chat that goes elsewhere, as VoiceOver's scroll takes it, is followed no more.
+    await at(2_900, 3_400);
+    const left = async (y: number, height: number) => {
+      await at(y, height);
+      scroll.scrollToEnd.mockClear();
+      await grow(height + 100);
+      expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+    };
+    await left(1_000, 3_400);
+    // Nor on the way there, once the reader drags it, or it has come to rest short of the end.
+    await sendText(drawn, "And the backups");
+    await at(1_500, 3_500);
+    await act(async () => view().onScrollBeginDrag());
+    await left(1_400, 3_500);
+    await sendText(drawn, "And the rest");
+    await at(1_500, 3_600);
+    await act(async () => view().onMomentumScrollEnd());
+    await left(1_400, 3_600);
+    client.stop();
+  });
 });
 
 describe("sending (F-075, F-106, F-287)", () => {
