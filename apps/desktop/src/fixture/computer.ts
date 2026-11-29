@@ -16,7 +16,8 @@
 //               meanwhile find it idle, and after desktopUp() they find it available)
 //             desktoprefused (the gateway's desktop isn't available, and the prepare is refused)
 //             desktopholdok (the prepare answers only on releasePrepare(), and works; reads
-//               meanwhile find the desktop not available, with a reason)
+//               meanwhile find the desktop not available, with a reason, and answer only on
+//               releaseReads(); a node Otto's task names besides media-box is read as connected)
 //             (desktopfail and desktoprefused: as the gateway does, a read after a prepare finds the
 //               desktop not available with no reason)
 //             nopluginemptydesktop (no plugin, no action; the gateway's desktop isn't available)
@@ -463,6 +464,8 @@ export function computerFixture(
   let machineReads = 0;
   /** `desktophold`: the prepare still out, its answer waiting; and whether the desktop came up. */
   let heldPrepare: (() => void) | null = null;
+  /** `desktopholdok`: the reads made while the prepare is out, their answers waiting. */
+  const heldReads: Array<() => void> = [];
   let preparing = false;
   let desktopUp = false;
   /** `conflict-ends`: the other request on the tab ends a moment after the take is refused. */
@@ -825,7 +828,7 @@ export function computerFixture(
     /** How many takes the pane has shown refused as busy: a check waits for this, not a timer. */
     refusals: () => refusals,
     /** Machine facts the scripted gateway gives for `readMachine`; `probe` prepares its desktop. */
-    machine: (key: string, probe: boolean) => {
+    machine: (key: string, probe: boolean, nodes: string[] = []) => {
       // `machinefail`: the first read answers, every later one fails as a whole.
       machineReads += 1;
       if (mode === "machinefail" && machineReads > 1) throw new Error("The gateway didn't answer.");
@@ -836,13 +839,20 @@ export function computerFixture(
         throw new Error("The gateway refused to prepare its desktop.");
       if (probe && (mode === "desktophold" || mode === "desktopholdok")) {
         preparing = true;
-        const answer = facts(key, probe);
+        const answer = facts(key, probe, nodes);
         return new Promise<typeof answer>((resolve) => {
           heldPrepare = () => resolve(answer);
         });
       }
+      // What the gateway found when asked, given only once the check lets it through.
+      if (mode === "desktopholdok" && heldPrepare) {
+        const answer = facts(key, probe, nodes);
+        return new Promise<typeof answer>((resolve) => {
+          heldReads.push(() => resolve(answer));
+        });
+      }
       if (probe) prepared = true;
-      return facts(key, probe);
+      return facts(key, probe, nodes);
     },
     /** `desktophold`: the prepare that is out answers. */
     releasePrepare: () => {
@@ -854,10 +864,34 @@ export function computerFixture(
     desktopUp: () => {
       desktopUp = true;
     },
+    /** `desktopholdok`: the reads held while the prepare was out answer; how many there were. */
+    releaseReads: () => {
+      const held = heldReads.splice(0);
+      for (const each of held) each();
+      return held.length;
+    },
   };
 
-  function facts(key: string, probe: boolean) {
+  function facts(key: string, probe: boolean, named: string[]) {
     const otto = key.startsWith("agent:otto:");
+    const others =
+      otto && mode === "desktopholdok"
+        ? Object.fromEntries(
+            named
+              .filter((id) => id !== "media-box")
+              .map((id) => [
+                id,
+                {
+                  nodeId: id,
+                  name: id,
+                  connected: true,
+                  lastSeenAtMs: Date.now() - 20_000,
+                  lastSeenReason: null,
+                  stats: null,
+                },
+              ]),
+          )
+        : {};
     return {
       // As the gateway reads it: Otto's own node; Juniper sets nothing, so the gateway chooses.
       setting: readCommandPlace(
@@ -896,6 +930,7 @@ export function computerFixture(
                             updatedAtMs: Date.now() - 2 * MINUTE,
                           },
                   },
+            ...others,
           }
         : {},
       sharedWith: otto ? { "media-box": ["Pip"] } : {},

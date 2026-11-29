@@ -344,6 +344,13 @@ export type TranscriptBlock =
        * later message. Present and true only then.
        */
       afterCall?: true;
+      /**
+       * The gateway sent only the start of this text (#1257): its row is flagged
+       * `__openclaw.truncated` and the text ends with the gateway's note (`GATEWAY_CUT_NOTE`), or
+       * the gateway left the row out as too large and this is its placeholder. Present and true
+       * only then; a row cut only in its thinking or a tool's text leaves it off.
+       */
+      clipped?: true;
     }
   | { kind: "reasoning"; text: string }
   | {
