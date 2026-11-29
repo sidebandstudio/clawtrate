@@ -438,23 +438,35 @@ test.describe("the composer's menus", () => {
       ]),
     );
     await expect(page.getByText("Loading skills and commands…")).toHaveCount(0);
+    await settle(page);
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("token-chip")).toHaveCount(0);
   });
 
-  test("F-071: Undo finishing leaves an open @ menu as it is", async ({ page }) => {
+  test("F-071: an open / menu reads again when Undo can't be confirmed, and a read from before doesn't list the skill", async ({
+    page,
+  }) => {
     await open(page);
     await offerAttach(page);
     await page.evaluate(() => {
       const w = window as unknown as {
         clawtrateFixture: { invoke: (command: unknown) => Promise<unknown> };
         detached?: (answer: unknown) => void;
+        answerMenu?: (rows: unknown) => void;
+        menu?: "held" | "after";
       };
       const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
-      w.clawtrateFixture.invoke = (command) =>
-        (command as { type: string }).type === "detachLibrarySkill"
-          ? new Promise((done) => (w.detached = done))
-          : invoke(command);
+      w.clawtrateFixture.invoke = (command) => {
+        const type = (command as { type: string }).type;
+        if (type === "detachLibrarySkill") return new Promise((done) => (w.detached = done));
+        if (type === "readComposerMenu" && w.menu === "held")
+          return new Promise((done) => (w.answerMenu = done));
+        if (type === "readComposerMenu" && w.menu === "after")
+          return Promise.resolve([
+            { kind: "command", name: "status", description: null, insert: "/status" },
+          ]);
+        return invoke(command);
+      };
     });
     await field(page).click();
     await page.keyboard.type("/moon");
@@ -464,19 +476,75 @@ test.describe("the composer's menus", () => {
     await line.getByRole("button", { name: "Undo: attached moon-phase to this task" }).click();
     await field(page).click();
     await page.keyboard.press("Backspace");
-    await page.keyboard.type("@");
-    const bots = page
-      .getByRole("listbox", { name: "Mention a bot or routine" })
-      .getByRole("option");
-    await expect(bots.first()).toBeVisible();
-    const shown = await bots.count();
+    await page.evaluate(() => ((window as unknown as { menu: string }).menu = "held"));
+    await page.keyboard.type("/");
+    await page.evaluate(() => {
+      const w = window as unknown as { menu: string; detached: (answer: unknown) => void };
+      w.menu = "after";
+      w.detached({ detached: false });
+    });
+    const status = page.getByRole("option", { name: /status/ });
+    await expect(status).toBeVisible();
+    // The held read answers as the task was before Undo: the skill is its own.
     await page.evaluate(() =>
-      (window as unknown as { detached: (answer: unknown) => void }).detached({ detached: true }),
+      (window as unknown as { answerMenu: (rows: unknown) => void }).answerMenu([
+        {
+          kind: "your-skill",
+          name: "moon-phase",
+          description: null,
+          insert: "/skill s_moon_phas_e65dd9b102714cd6a01b",
+        },
+      ]),
     );
-    await expect(page.getByTestId("token-chip")).toHaveCount(0);
-    await expect(bots).toHaveCount(shown);
-    await expect(page.getByText("Loading bots and routines…")).toHaveCount(0);
+    await settle(page);
+    await expect(page.getByRole("option", { name: /moon-phase/ })).toHaveCount(0);
+    await expect(status).toBeVisible();
   });
+
+  for (const detached of [true, false])
+    test(`F-071: Undo ${detached ? "finishing" : "that can't be confirmed"} leaves an open @ menu as it is`, async ({
+      page,
+    }) => {
+      await open(page);
+      await offerAttach(page);
+      await page.evaluate(() => {
+        const w = window as unknown as {
+          clawtrateFixture: { invoke: (command: unknown) => Promise<unknown> };
+          detached?: (answer: unknown) => void;
+        };
+        const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+        w.clawtrateFixture.invoke = (command) =>
+          (command as { type: string }).type === "detachLibrarySkill"
+            ? new Promise((done) => (w.detached = done))
+            : invoke(command);
+      });
+      await field(page).click();
+      await page.keyboard.type("/moon");
+      await page.keyboard.press("Enter");
+      const line = page.getByTestId("skill-attached");
+      await expect(line).toHaveText(/Attached moon-phase to this task\./);
+      await line.getByRole("button", { name: "Undo: attached moon-phase to this task" }).click();
+      await field(page).click();
+      await page.keyboard.press("Backspace");
+      await page.keyboard.type("@");
+      const bots = page
+        .getByRole("listbox", { name: "Mention a bot or routine" })
+        .getByRole("option");
+      await expect(bots.first()).toBeVisible();
+      const shown = await bots.count();
+      await page.evaluate(
+        (detached) =>
+          (window as unknown as { detached: (answer: unknown) => void }).detached({ detached }),
+        detached,
+      );
+      if (detached) await expect(line).toHaveText(/Detached moon-phase from this task\./);
+      else
+        await expect(
+          page.getByText("Clawtrate couldn't confirm moon-phase was detached."),
+        ).toBeVisible();
+      await expect(bots).toHaveCount(shown);
+      await expect(page.getByText("Loading bots and routines…")).toHaveCount(0);
+    });
 
   test("F-071: Undo waits while a message with the skill's chip is on its way", async ({
     page,
@@ -513,6 +581,111 @@ test.describe("the composer's menus", () => {
         ).length,
     );
     expect(detaches).toBe(0);
+  });
+
+  test("F-071: Undo waits while a message with the skill's command is queued", async ({ page }) => {
+    await open(page);
+    await offerAttach(page);
+    await record(page);
+    await field(page).click();
+    await page.keyboard.type("/moon");
+    await page.keyboard.press("Enter");
+    const line = page.getByTestId("skill-attached");
+    await expect(line).toHaveText(/Attached moon-phase to this task\./);
+    await page.keyboard.type("for tonight");
+    await page.keyboard.press("Enter");
+    expect(await sends(page)).toHaveLength(1);
+    // The bot is busy, so the host holds the message until its run ends.
+    const setStatus = (status: string) =>
+      page.evaluate((status) => {
+        const fixture = (
+          window as unknown as {
+            clawtrateFixture: {
+              setState: (
+                change: (state: {
+                  transcripts: Record<string, { outbox: Array<{ status: string }> }>;
+                }) => unknown,
+              ) => void;
+            };
+          }
+        ).clawtrateFixture;
+        fixture.setState((state) => {
+          const key = "agent:otto:disk-space";
+          const transcript = state.transcripts[key]!;
+          return {
+            ...state,
+            transcripts: {
+              ...state.transcripts,
+              [key]: {
+                ...transcript,
+                outbox: transcript.outbox.map((message) => ({ ...message, status })),
+              },
+            },
+          };
+        });
+      }, status);
+    await setStatus("queued");
+    const undo = line.getByRole("button", { name: "Undo: attached moon-phase to this task" });
+    await expect(undo).toHaveAttribute("aria-disabled", "true");
+    await undo.click({ force: true });
+    await settle(page);
+    expect(await sent(page)).not.toContain("detachLibrarySkill");
+    await setStatus("sent");
+    await expect(undo).not.toHaveAttribute("aria-disabled");
+    await undo.click();
+    await expect(line).toHaveText(/Detached moon-phase from this task\./);
+  });
+
+  test("F-071: only the latest skill chosen sets the attach line, whichever answer comes first", async ({
+    page,
+  }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: { invoke: (command: unknown) => Promise<unknown> };
+        attached?: Record<string, (answer: unknown) => void>;
+      };
+      w.attached = {};
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      const offered = (name: string, id: string) => ({
+        kind: "your-skill",
+        name,
+        description: null,
+        insert: `/skill ${name}`,
+        attach: { skillId: id, revision: "0123456789abcdef" },
+      });
+      w.clawtrateFixture.invoke = async (command) => {
+        const each = command as { type: string; trigger?: string; skillId?: string };
+        if (each.type === "attachLibrarySkill")
+          return new Promise((done) => (w.attached![each.skillId!] = done));
+        const answer = await invoke(command);
+        if (each.type !== "readComposerMenu" || each.trigger !== "/") return answer;
+        return [offered("moon-phase", "moon"), offered("star-chart", "star"), ...(answer as [])];
+      };
+    });
+    await field(page).click();
+    await page.keyboard.type("/moon");
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("token-chip")).toHaveAttribute("aria-busy", "true");
+    await page.keyboard.press("Backspace");
+    await expect(page.getByTestId("token-chip")).toHaveCount(0);
+    await page.keyboard.type("/star");
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("token-chip")).toHaveText(/star-chart/);
+    const answer = (id: string, command: string) =>
+      page.evaluate(
+        ({ id, command }) =>
+          (window as unknown as { attached: Record<string, (answer: unknown) => void> }).attached[
+            id
+          ]!({ command }),
+        { id, command },
+      );
+    const line = page.getByTestId("skill-attached");
+    await answer("star", "s_star_chart");
+    await expect(line).toHaveText(/Attached star-chart to this task\./);
+    await answer("moon", "s_moon_phase");
+    await settle(page);
+    await expect(line).toHaveText(/Attached star-chart to this task\./);
   });
 
   test("F-071: a chip waits while its skill is still being attached, and goes with the message once it is", async ({

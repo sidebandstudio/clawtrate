@@ -254,8 +254,13 @@ export function Composer({
   } | null>(null);
   /** The latest menu read; an earlier one's answer is not shown. */
   const menuRead = useRef(0);
-  /** What the latest menu read was for. */
-  const menuTrigger = useRef<"/" | "@" | null>(null);
+  /** The menu open now, for an answer that settles after the render that asked. */
+  const openMenu = useRef<"/" | "@" | null>(null);
+  useLayoutEffect(() => {
+    openMenu.current = picker?.trigger ?? null;
+  });
+  /** The latest skill chosen to attach; only its answer sets the line. */
+  const attachChoice = useRef(0);
   const [active, setActive] = useState(0);
   /** Where the caret goes once the field shows the text just set, if somewhere. */
   const caretAt = useRef<number | null>(null);
@@ -518,7 +523,6 @@ export function Composer({
       shownRows.length > 0);
   /** Read what `trigger` lists. Only the latest read's answer is shown. */
   const readMenu = (trigger: "/" | "@") => {
-    menuTrigger.current = trigger;
     const asked = ++menuRead.current;
     setMenuRows({ trigger, rows: null, error: null });
     void bridge.invoke({ type: "readComposerMenu", key: taskKey, trigger }).then(
@@ -534,6 +538,12 @@ export function Composer({
           });
       },
     );
+  };
+  // An attach or Undo changed the task's "/" list, and a read from before may still list it as it
+  // was. An open "/" menu reads again, which drops that read. A menu that opens later reads anyway,
+  // and an open "@" menu, which lists no skills, already replaced it.
+  const skillsChanged = () => {
+    if (openMenu.current === "/") readMenu("/");
   };
   const watchCaret = (value: string, caret: number) => {
     const before = value.slice(0, caret);
@@ -584,12 +594,13 @@ export function Composer({
   // The person chose the skill, so it is attached without asking; its chip sends the command the
   // gateway's answer gives, and its line offers Undo.
   const attach = (row: MenuRow, { skillId, revision }: NonNullable<MenuRow["attach"]>) => {
+    const choice = ++attachChoice.current;
     void bridge.invoke({ type: "attachLibrarySkill", key: taskKey, skillId, revision }).then(
       ({ command }) => {
         // The answer was lost: the next "/" reads whether the task has it.
         if (command === null) {
           setTokens((current) => current.filter((token) => token !== row));
-          setMenuRows(null);
+          skillsChanged();
           onNotice({
             title: `Clawtrate couldn't confirm ${row.name} was attached to this task.`,
             reason: "Choose it from / again to see whether the task has it.",
@@ -604,9 +615,10 @@ export function Composer({
           insert,
         };
         setTokens((current) => current.map((token) => (token === row ? ready : token)));
-        setAttached({ name: row.name, skillId, insert, phase: "ready" });
-        // The task has it now: the next "/" reads the list again.
-        setMenuRows(null);
+        // A skill chosen since, with this one's chip gone, keeps the line.
+        if (choice === attachChoice.current)
+          setAttached({ name: row.name, skillId, insert, phase: "ready" });
+        skillsChanged();
       },
       (error: unknown) => {
         setTokens((current) => current.filter((token) => token !== row));
@@ -617,8 +629,17 @@ export function Composer({
       },
     );
   };
+  // A message with the skill's command that hasn't gone yet would reach the gateway after Undo.
+  const skillQueued =
+    attached !== null &&
+    (transcript?.outbox ?? []).some(
+      (message) =>
+        !["sent", "handled", "cancelled"].includes(message.status) &&
+        (message.text === attached.insert || message.text.startsWith(`${attached.insert} `)),
+    );
   const detach = () => {
     if (!attached || attached.phase !== "ready" || detaching !== null || !connected) return;
+    if (skillQueued) return;
     // A message with its chip is on its way: a refusal puts the chip back, which must still run.
     if (submitting.current) return;
     const { skillId, insert } = attached;
@@ -629,7 +650,7 @@ export function Composer({
         // Whether the task still has it isn't known, so a chip not yet sent can't be trusted.
         if (!detached) {
           setTokens((current) => current.filter((token) => token.insert !== insert));
-          setMenuRows(null);
+          skillsChanged();
           onNotice({
             title: `Clawtrate couldn't confirm ${attached.name} was detached.`,
             reason: "Press Undo to try again, or choose it from / to see whether the task has it.",
@@ -641,9 +662,7 @@ export function Composer({
         );
         // A chip still waiting to send it would run nothing now.
         setTokens((current) => current.filter((token) => token.insert !== insert));
-        // The task's "/" list changed: read it again, which also drops a read from before the
-        // detach that may still list the skill as the task's. An "@" list doesn't hold skills.
-        if (menuTrigger.current === "/") readMenu("/");
+        skillsChanged();
       },
       (error: unknown) => {
         setDetaching(null);
@@ -917,7 +936,11 @@ export function Composer({
           data-size="sm"
           onClick={detach}
           aria-disabled={
-            !connected || attached.phase !== "ready" || detaching !== null || undefined
+            !connected ||
+            attached.phase !== "ready" ||
+            detaching !== null ||
+            skillQueued ||
+            undefined
           }
           aria-busy={detaching === attached.insert || undefined}
           aria-label={`Undo: attached ${attached.name} to this task`}
