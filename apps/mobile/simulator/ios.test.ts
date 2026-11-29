@@ -708,10 +708,11 @@ describe("the iOS app", () => {
     const left = leaving();
     await steps("to-home-screen", [{ pressKey: "home" }]);
     expectSwitcherCover(await switcherSnapshot(left.since));
-    activate();
+    const noProcess = activate({ checked: true });
     // When Home doesn't show, the device is asked why, and a running app is launched once more.
     await backInFront((name) => steps(name, [waitFor({ id: "home" }, 30_000)]), {
       ...left,
+      noProcess,
       annotate,
     });
   });
@@ -1151,11 +1152,11 @@ describe("the iOS app", () => {
       90_000,
     );
     expect(hidden).toEqual({ hasAuthorization: false, hasCookie: false });
-    activate();
+    const plainNoProcess = activate({ checked: true });
     await backWhereItWas(
       "back-for-plain",
       (name) => steps(name, [waitFor({ id: "transcript" }, 30_000), see(browserText)]),
-      leftForNotes,
+      { ...leftForNotes, noProcess: plainNoProcess },
     );
     // An address written as itself opens at once the same way.
     const leftForCheck = leaving();
@@ -1167,7 +1168,7 @@ describe("the iOS app", () => {
     );
     expect(request).toEqual({ hasAuthorization: false, hasCookie: false });
     // Back from the browser, the app is where it was.
-    activate();
+    const browserNoProcess = activate({ checked: true });
     await backWhereItWas(
       "back-from-browser",
       (name) =>
@@ -1180,7 +1181,7 @@ describe("the iOS app", () => {
           tap({ id: "back" }),
           waitFor({ id: "home" }, 20_000),
         ]),
-      leftForCheck,
+      { ...leftForCheck, noProcess: browserNoProcess },
     );
     const log = timedAppLog(
       Math.ceil((Date.now() - started) / 1000) + 30,

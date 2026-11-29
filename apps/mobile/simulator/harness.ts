@@ -874,12 +874,35 @@ export function launch(options: {
 }
 
 /**
+ * Whether a launch that came to an exit of its own found no process (#1216): the Simulator's
+ * launch service got neither a process nor an error back for the app, and said so as ESRCH,
+ * `(domain=NSPOSIXErrorDomain, code=3)`. Every domain and code it names must be that one.
+ */
+function foundNoProcess(result: SimctlResult): boolean {
+  if (!exited(result) || result.status === 0) return false;
+  const rest = result.stderr.replace(/domain=NSPOSIXErrorDomain, code=3\b/g, "");
+  const words = `Application launch for '${env.bundle}' did not return a process handle nor launch error.`;
+  return rest !== result.stderr && !/\b(?:domain|code)=/.test(rest) && rest.includes(words);
+}
+
+/**
  * Bring the app back to the front, as tapping it again would. A running app
  * only comes forward. One that is no longer running starts with what `launch`
- * gave it, so it can still reach the Simulator probe.
+ * gave it, so it can still reach the Simulator probe. A launch that fails
+ * fails at once, except one that found no process when a return check follows
+ * (`checked`): true is returned, for `backInFront` or `backWhereItWas` to ask
+ * the device where the app is, and to say it.
  */
-export function activate() {
-  simctl("launch", env.device, env.bundle, ...launchArgs);
+export function activate({
+  checked = false,
+  run = xcrunSimctl,
+}: { checked?: boolean; run?: SimctlRunner } = {}): boolean {
+  const args = ["launch", env.device, env.bundle, ...launchArgs];
+  const limit = simctlLimit(args);
+  const result = run(args, limit);
+  if (checked && foundNoProcess(result)) return true;
+  simctlOutput(args, result, limit);
+  return false;
 }
 
 /** Put the app in the background without starting a Maestro flow. */
@@ -1267,6 +1290,10 @@ function findings(
   return { running, crash, said: `${state}, and ${said}` };
 }
 
+/** What a launch that found no process said (#1216), in fixed words: no device, path or argument. */
+const NO_PROCESS =
+  "found no process: simctl said the app's launch returned neither a process nor an error (NSPOSIXErrorDomain code 3)";
+
 /**
  * Wait for the app to come back to the front after `activate()` (#1100), with `wait`: Maestro's
  * steps that wait for Home, under the name given. When Home doesn't show, the device is asked
@@ -1276,16 +1303,20 @@ function findings(
  * waited for again, and a second miss fails. Even when Home shows then, a crash written since
  * fails it, and so does a process other than the one it had `before` it left (#1109). Anything
  * else fails at once. A read that fails is named instead, and never hides Maestro's own failure.
+ * When the launch `activate()` made found no process (`noProcess`, #1216), a notice says so, and so
+ * does any failure. The launch once more is still the only one, and one that finds no process fails.
  */
 export async function backInFront(
   wait: (name: string) => Promise<unknown>,
   {
     since,
     before: leftAs,
+    noProcess = false,
     annotate,
     run = xcrunSimctl,
     reports = CRASH_REPORTS,
   }: Left & {
+    noProcess?: boolean;
     annotate: (message: string, type: "notice") => Promise<unknown>;
     run?: SimctlRunner;
     reports?: string[];
@@ -1296,9 +1327,11 @@ export async function backInFront(
       () => null,
       (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
     );
+  const launched = noProcess ? [`The launch that brought it back ${NO_PROCESS}.`] : [];
   const fail = (failure: Error, ...lines: string[]) =>
-    new Error([failure.message, ...lines].join("\n"), { cause: failure });
+    new Error([failure.message, ...launched, ...lines].join("\n"), { cause: failure });
 
+  if (noProcess) await annotate(`The launch that brought the app back ${NO_PROCESS}.`, "notice");
   const first = await missed("back-in-front");
   if (!first) return;
   const before = findings(run, reports, since);
@@ -1306,12 +1339,13 @@ export async function backInFront(
   const found = `When Home didn't show, ${before.said}.`;
   if (before.crash || !before.running) throw fail(first, found);
 
-  const args = ["launch", env.device, env.bundle, ...launchArgs];
+  let again: boolean;
   try {
-    simctlOnce(args, run);
+    again = activate({ checked: true, run });
   } catch (error) {
     throw fail(first, found, `Launching it once more failed: ${(error as Error).message.trim()}`);
   }
+  if (again) throw fail(first, found, `Launching it once more ${NO_PROCESS}.`);
   const second = await missed("back-in-front-again");
   if (!second) {
     // The process is read before the crash reports, as in `findings`, so a report written during
@@ -1351,6 +1385,9 @@ export async function backInFront(
  * device's log says its process ended (#1213). It isn't launched again, since the check is that its
  * screen survives, and a relaunch can't show that. The same process is left to `wait`, whose
  * failure is the check's. A process list that couldn't be read is named after that failure.
+ * When the launch `activate()` made found no process (`noProcess`, #1216), each failure says so too.
+ * It isn't launched again then either: the same process is where it was if it came forward, and
+ * `wait` shows whether it did.
  */
 export async function backWhereItWas(
   name: string,
@@ -1358,26 +1395,28 @@ export async function backWhereItWas(
   {
     since,
     before,
+    noProcess = false,
     run = xcrunSimctl,
     reports = CRASH_REPORTS,
-  }: Left & { run?: SimctlRunner; reports?: string[] },
+  }: Left & { noProcess?: boolean; run?: SimctlRunner; reports?: string[] },
 ): Promise<void> {
+  const launched = noProcess ? `\nThe launch that brought it back ${NO_PROCESS}.` : "";
   const compared = continuity(before, appProcess(run));
   if (compared && "ended" in compared) {
     const why = endedWhy(crashState(reports, since), compared.left, since, run);
     throw new Error(
-      `iOS ended the app while it was away, so "${name}" can't find it where it was. ${compared.ended} ${why}`,
+      `iOS ended the app while it was away, so "${name}" can't find it where it was. ${compared.ended} ${why}${launched}`,
     );
   }
   try {
     await wait(name);
   } catch (error) {
-    if (!compared) throw error;
+    if (!compared && !noProcess) throw error;
     const failed = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `${failed}\nWhether iOS ended the app while it was away isn't known: ${compared.unknown}.`,
-      { cause: error },
-    );
+    const unknown = compared
+      ? `\nWhether iOS ended the app while it was away isn't known: ${compared.unknown}.`
+      : "";
+    throw new Error(`${failed}${launched}${unknown}`, { cause: error });
   }
 }
 
