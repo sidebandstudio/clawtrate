@@ -468,6 +468,21 @@ describe("F-615 a result the gateway marks as an MCP App", () => {
       );
     });
 
+    it("on a history block over a live step that hasn't ended", () => {
+      const activity = agent(emptyActivity, "tool", {
+        phase: "start",
+        name: "coder__show_board",
+        toolCallId: "call_1",
+        args: {},
+      });
+      const run = activity.runs[0]!;
+      const block = mapHistory(rows)
+        .flatMap((item) => item.blocks)
+        .find((each) => each.kind === "tool-call");
+      if (block?.kind !== "tool-call") throw new Error("no tool-call block");
+      reads(readableOf(callFromBlock(block, run.steps[0]!, run)));
+    });
+
     it("on a history block with no step", () => {
       const block = mapHistory(rows)
         .flatMap((item) => item.blocks)

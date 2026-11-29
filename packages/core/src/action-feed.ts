@@ -311,8 +311,11 @@ export function callFromBlock(
     if (block.result && (call.status !== "returned" || !call.text || shortCopy)) {
       // History's text replaces the engine's short copy, its kept end and count with it.
       const { textTail: _tail, textLines: _lines, ...rest } = call;
+      // History's mark of an MCP App, which a step that hasn't ended here doesn't have yet.
+      const app = block.result.facts?.mcpApp;
       return {
         ...rest,
+        ...(app ? { details: { ...rest.details, mcpApp: app } } : {}),
         status: "returned",
         isError: block.result.isError,
         text: block.result.text,
