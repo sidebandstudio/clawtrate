@@ -8,6 +8,7 @@ import {
   applyQuestionRequested,
   emptyActivity,
   INTERACTIVE_SCOPES,
+  MAX_TEXT_BLOCK_CHARS,
   newRun,
   notRunRetryKey,
   parseExecApproval,
@@ -22,6 +23,7 @@ import {
   type Step,
   type Transcript,
   type TranscriptBlock,
+  type TranscriptItem,
 } from "@clawtrate/core";
 import { OPEN_TASK } from "./data.ts";
 
@@ -69,6 +71,8 @@ export const LIVE_SCENES = [
   "message-actions-read",
   "message-thread-question",
   "message-thread-failed",
+  "message-long",
+  "message-long-failed",
   "run-stopped-with",
   "run-stopped-follow-up",
   "run-stopped-timeouts",
@@ -286,6 +290,54 @@ function question(now: number): QuestionCard {
  * the gateway's row id, the bot's report has reactions, and a later message of yours replies to
  * an earlier answer of Otto's (F-066, F-067, F-283).
  */
+/** The long scenes' person's message: notes from a move, numbered so its end shows. */
+const LONG_ASK = Array.from(
+  { length: 120 },
+  (_, i) =>
+    `${i + 1}. The box marked "kitchen ${i + 1}" holds plates, two pans and the spare kettle; it goes on the bottom shelf in the garage until the new cupboards are fitted.`,
+).join("\n\n");
+/** The long scenes' answer: a plan, a section per box, ending on a line of its own. */
+const LONG_ANSWER = `${Array.from(
+  { length: 90 },
+  (_, i) =>
+    `### Box ${i + 1}\n\nUnpack it on the second weekend. Check the plates for chips, keep the spare kettle in its box, and note anything missing in the shared list so it can be replaced before the guests arrive.`,
+).join("\n\n")}\n\nThat is the whole plan, box by box.`;
+
+/**
+ * The long scenes' two items: whole, as a read of the item gives them, or as the conversation
+ * keeps them, each text cut to its bound and marked so.
+ */
+export function longItems(at: number, kept: boolean): TranscriptItem[] {
+  // As the state cuts it: the longest start whose JSON form fits the bound.
+  const text = (whole: string) => {
+    if (!kept) return whole;
+    let shown = whole.slice(0, MAX_TEXT_BLOCK_CHARS);
+    while (JSON.stringify(shown).length > MAX_TEXT_BLOCK_CHARS) shown = shown.slice(0, -1);
+    return shown;
+  };
+  const cut = kept ? { cut: ["blocks[0].text"] } : {};
+  return [
+    {
+      id: "row-long-ask:200",
+      role: "user",
+      timestamp: at,
+      blocks: [{ kind: "text", text: text(LONG_ASK) }],
+      model: null,
+      messageId: "row-long-ask",
+      ...cut,
+    },
+    {
+      id: "row-long-answer:201",
+      role: "assistant",
+      timestamp: at + 40 * SECOND,
+      blocks: [{ kind: "text", text: text(LONG_ANSWER), messageId: "row-long-answer" }],
+      model: null,
+      messageId: "row-long-answer",
+      ...cut,
+    },
+  ];
+}
+
 function withMessages(state: ClawtrateState): ClawtrateState {
   return withTranscript(state, (transcript) => {
     const items = transcript.items.map((each, index) => {
@@ -414,6 +466,17 @@ export function liveScene(
       return { initial: interactive(withMessages(base)), steps: [] };
     case "message-actions-read":
       return { initial: withMessages(base), steps: [] };
+    case "message-long":
+    case "message-long-failed":
+      // A long message of the person's and a longer answer, each kept only to its start (#1257);
+      // in the failed scene the gateway doesn't answer the read for the rest.
+      return {
+        initial: withTranscript(interactive(withMessages(base)), (transcript) => {
+          const at = (transcript.items.at(-1)?.timestamp ?? now) + 60 * SECOND;
+          return { ...transcript, items: [...transcript.items, ...longItems(at, true)] };
+        }),
+        steps: [],
+      };
     case "message-thread-failed":
       // A reply the gateway refused: in its thread as in the transcript, failed, with recovery.
       return {

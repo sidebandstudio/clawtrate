@@ -1,7 +1,8 @@
 // Question cards (conversation.md section 13). Only an ordinary ask-user
 // record is answerable here; any other is shown readable with its Raw. An
 // answer names each chosen option by its place, as the engine gives it. How an answer is put
-// together, and the words, are in question-draft.ts, which the iPhone's card shares.
+// together, and the words, are in question-draft.ts, which the iPhone's card shares. An answer
+// or dismissal goes stamped with where the card was drawn (question-press.ts).
 
 import type { QuestionCard as Question, QuestionItem } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
@@ -36,7 +37,10 @@ import {
   unanswerableTitle,
   type Drafts,
 } from "./question-draft.ts";
+import { failureWords, pressQuestion, type QuestionPress, type Refusal } from "./question-press.ts";
 import { settlingRaw } from "./raw.ts";
+import { useBridge } from "../bridge.tsx";
+import { shownStamp } from "../stamp.ts";
 
 /**
  * Raw for a question: the record as the gateway sent it, which the engine keeps
@@ -187,6 +191,7 @@ function PendingQuestion({
   track: { onFocus: () => void; onBlur: (event: React.FocusEvent) => void };
 }) {
   const env = useCardEnv();
+  const bridge = useBridge();
   const items = card.questions;
   const several = items.length > 1;
   const instant = answersAtOnce(items);
@@ -194,28 +199,37 @@ function PendingQuestion({
   const [focusIndex, setFocusIndex] = useState<Record<string, number>>({});
   const draftFor = (id: string) => draftOf(drafts, id);
   const readOnly = readsOnly(env.connected, env.connection.canAnswer);
-  const busy = card.submitting;
+  // Where the card was drawn: a press goes stamped with it, never with the connection at the press.
+  const [shown] = useState(() => shownStamp(env.connection));
+  const [pressing, setPressing] = useState(false);
+  // Why the last press wasn't taken, when core refused it without recording it on the card.
+  const [refused, setRefused] = useState<Refusal | null>(null);
+  const busy = card.submitting || pressing;
 
   const ready = readyToSend(items, drafts);
 
-  const submit = (next: Drafts = drafts) => {
+  const press = (command: QuestionPress) => {
     if (busy) return;
-    void env
-      .invoke({
-        type: "answerQuestion",
-        key: env.taskKey,
-        questionId: card.id,
-        answers: answersOf(items, next),
-      })
-      .catch(() => undefined);
+    setPressing(true);
+    setRefused(null);
+    const over = card.error;
+    // Sent through the card's own `invoke`, which sends nothing this connection may not answer.
+    void pressQuestion(bridge, env.invoke, shown, command).then((reason) => {
+      setRefused(reason === null ? null : { words: reason, over });
+      setPressing(false);
+    });
   };
 
-  const dismiss = () => {
-    if (busy) return;
-    void env
-      .invoke({ type: "dismissQuestion", key: env.taskKey, questionId: card.id })
-      .catch(() => undefined);
-  };
+  const submit = (next: Drafts = drafts) =>
+    press({
+      type: "answerQuestion",
+      key: env.taskKey,
+      questionId: card.id,
+      answers: answersOf(items, next),
+    });
+
+  const dismiss = () => press({ type: "dismissQuestion", key: env.taskKey, questionId: card.id });
+  const failure = failureWords(refused, card.error);
 
   const choose = (item: QuestionItem, index: number) => {
     if (busy || readOnly) return;
@@ -417,9 +431,9 @@ function PendingQuestion({
           )}
         </>
       )}
-      {card.error && !busy && (
+      {failure && !busy && (
         <p className="standing-error" role="alert">
-          <b>{QUESTION_WORDS.couldNotSend}</b> {card.error}
+          <b>{QUESTION_WORDS.couldNotSend}</b> {failure}
         </p>
       )}
       {!instant && !readOnly && (

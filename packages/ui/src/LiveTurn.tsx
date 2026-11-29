@@ -16,6 +16,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { LiveCutNotice } from "./whole-text.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { useAnnounce } from "./cards/parts.tsx";
 import { copyText, selectContents } from "./clipboard.ts";
@@ -154,6 +155,7 @@ export function RunReply({ run }: { run: Run }) {
           {streaming && <span className="stream-caret" aria-hidden="true" />}
         </div>
       </div>
+      {run.cut?.includes("text") && <LiveCutNotice />}
       {cut && <IncompleteCaption />}
     </div>
   );

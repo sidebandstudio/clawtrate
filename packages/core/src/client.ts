@@ -384,6 +384,7 @@ import {
   MAX_RUN_TEXT_CHARS,
   MAX_STEPS_PER_TASK,
   MAX_TASK_LINE_CHARS,
+  MAX_TEXT_BLOCK_CHARS,
   MAX_TITLE_CHARS,
   MAX_TRACKED_TASKS as TRACKED_TASKS,
   MAX_UNROUTED,
@@ -831,6 +832,31 @@ export type FileReadOptions = { owner?: object; maxChars?: number };
 export const GATEWAY_HISTORY_TEXT_CHARS = 8_000;
 /** The most text per row a whole read asks `chat.history` for: the protocol's `maxChars` maximum. */
 export const MAX_HISTORY_READ_CHARS = 500_000;
+/**
+ * The text per row a task's history page asks `chat.history` for (#1257): as much as the state
+ * keeps of a message's words (`MAX_TEXT_BLOCK_CHARS`), so a reply up to it arrives whole. A tool's
+ * plain-text result keeps the gateway's default (`toolResultMaxChars`), as before.
+ */
+export const HISTORY_TEXT_CHARS = MAX_TEXT_BLOCK_CHARS;
+/** Why a whole read of a history item is not asked: no connection. */
+export const WHOLE_READ_NOT_CONNECTED = "Not connected to the gateway.";
+/**
+ * Why a whole read of a history item is not asked: the history shown was read on an earlier
+ * connection, which may have been another gateway's, and is being read again.
+ */
+export const WHOLE_READ_NOT_YET =
+  "This conversation is being read again since the connection changed. Try again in a moment.";
+/** Why a whole read's answer is not given: the connection it was asked on ended first. */
+export const WHOLE_READ_CONNECTION_CHANGED =
+  "The connection changed before the gateway answered. Try again.";
+/**
+ * Why a whole read's answer is not given: the task was closed and opened again, or its history
+ * was replaced under the same key, while the read was out.
+ */
+export const WHOLE_READ_TASK_CHANGED =
+  "This conversation changed before the gateway answered. Try again.";
+/** Why a whole read's answer is not given: the gateway didn't answer in time. */
+export const WHOLE_READ_NO_ANSWER = "The gateway didn't answer in time.";
 /** Runs of one task whose streaming `chat` text is kept to build on the next delta. */
 export const MAX_STREAMS_PER_TASK = 2;
 /** Spawn links kept (`spawnedBy`), newest. */
@@ -2007,6 +2033,11 @@ export class ClawtrateClient {
     string,
     { session: string | null; epoch: number; gatewayId: string | null; rereading?: true }
   >();
+  /**
+   * The connection (`epoch`) whose gateway refused a history page's text length (`maxChars`): its
+   * pages are asked as before (`readHistoryPage`).
+   */
+  private plainHistoryEpoch: number | null = null;
   /**
    * Each outgoing message's session and connection (`epoch`) when it entered the outbox, by
    * message id. Only a message sent in a history read's session on its connection titles a task
@@ -8185,11 +8216,43 @@ export class ClawtrateClient {
   /**
    * A history item whole, as the gateway has it now, returned without being
    * kept: the way to read text cut to its bound (`TranscriptItem.cut`).
+   *
+   * Asked only on the connection the task's history shown was read on (`historyReads`), so only
+   * of the gateway its rows came from, and answered only while that connection lasts: a read
+   * the connection outlived is refused, never answered from what another connection read. One
+   * request, never asked again here: a failure is said in Clawtrate's words, and another read is
+   * the person's.
    */
   async readHistoryItem(key: string, itemId: string): Promise<TranscriptItem | null> {
     if (!this.state.transcripts[key]) return null;
-    // The length needed is not known here: the most the gateway gives. An item it still cut says so.
-    const history = await this.readHistoryWhole(key, MAX_HISTORY_READ_CHARS);
+    const epoch = this.epoch;
+    const target = this.target;
+    // The opening of the task and the session its history was read in: an answer is this
+    // opening's only.
+    const incarnation = this.incarnations.get(key);
+    const session = this.state.transcripts[key]?.sessionId;
+    const connected = () => this.state.connection.status === "connected";
+    const current = () => this.epoch === epoch && this.target === target && connected();
+    const sameOpening = () =>
+      this.incarnations.get(key) === incarnation &&
+      this.state.transcripts[key] !== undefined &&
+      this.state.transcripts[key]!.sessionId === session;
+    if (!connected()) throw new Error(WHOLE_READ_NOT_CONNECTED);
+    if (this.historyReads.get(key)?.epoch !== epoch) throw new Error(WHOLE_READ_NOT_YET);
+    let history: RawRecord | null;
+    try {
+      // The length needed is not known here: the most the gateway gives. An item it still cut says so.
+      history = await this.readHistoryWhole(key, MAX_HISTORY_READ_CHARS);
+    } catch (error) {
+      if (!current()) throw new Error(WHOLE_READ_CONNECTION_CHANGED, { cause: error });
+      if (error instanceof GatewayProtocolRequestTimeoutError)
+        throw new Error(WHOLE_READ_NO_ANSWER, { cause: error });
+      if (error instanceof GatewayProtocolRequestError)
+        throw new Error(`The gateway answered: ${error.message}`, { cause: error });
+      throw error;
+    }
+    if (!current()) throw new Error(WHOLE_READ_CONNECTION_CHANGED);
+    if (!sameOpening()) throw new Error(WHOLE_READ_TASK_CHANGED);
     return (
       mapHistory(history?.messages, {
         startedAt: startedTaskSince(history),
@@ -8197,6 +8260,31 @@ export class ClawtrateClient {
         skillNotesMarked: this.marksSkillNotes(),
       }).find((item) => item.id === itemId) ?? null
     );
+  }
+
+  /**
+   * A task's history page, asking for each row's text up to `HISTORY_TEXT_CHARS` (#1257). A
+   * gateway that refuses those parameters gets today's request instead, on this read and on every
+   * later one of this connection: asked once, never a refusal per page.
+   */
+  private async readHistoryPage(key: string): Promise<unknown> {
+    const epoch = this.epoch;
+    const plain = { sessionKey: key, limit: HISTORY_LIMIT };
+    if (this.plainHistoryEpoch === epoch) return this.request("chat.history", plain);
+    try {
+      return await this.request("chat.history", {
+        ...plain,
+        maxChars: HISTORY_TEXT_CHARS,
+        toolResultMaxChars: GATEWAY_HISTORY_TEXT_CHARS,
+      });
+    } catch (error) {
+      const refused =
+        error instanceof GatewayProtocolRequestError &&
+        (error.code === "INVALID_REQUEST" || error.code === "INVALID_PARAMS");
+      if (!refused || this.epoch !== epoch) throw error;
+      this.plainHistoryEpoch = epoch;
+      return this.request("chat.history", plain);
+    }
   }
 
   /**
@@ -12799,10 +12887,7 @@ export class ClawtrateClient {
           const askedOutbox = sequenceEvidence(
             (this.state.transcripts[key] ?? emptyActivity).outbox,
           );
-          const raw = await this.request("chat.history", {
-            sessionKey: key,
-            limit: HISTORY_LIMIT,
-          });
+          const raw = await this.readHistoryPage(key);
           return { asked, askedOutbox, endsBefore, held, history: asRecord(raw) };
         },
         () => !stale(),

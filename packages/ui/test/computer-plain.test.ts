@@ -1,9 +1,11 @@
 // What the Computer tab leaves out without the computer plugin, and what its gateway-desktop line
 // says (#1243). A gateway with the plugin keeps every row as before.
 
+import { computerWords, newRun, type Step } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
   afterRead,
+  browserReason,
   desktopLine,
   machineRows,
   prepareResult,
@@ -130,6 +132,48 @@ describe("the gateway's desktop (F-150, #1243)", () => {
     // Still not available, with or without a reason: the failure stays said, once.
     expect(afterRead(failed, { available: false, error: "No display is attached." }, true)).toBe(
       failed,
+    );
+  });
+});
+
+describe("a long reason behind the browser's i (#1296)", () => {
+  const failed = (error: string): Step => ({
+    id: "tool:f1",
+    kind: "tool",
+    title: "Browser",
+    toolName: "browser",
+    toolCallId: "f1",
+    status: "failed",
+    startedAt: 1_000,
+    endedAt: 2_000,
+    argsText: null,
+    output: null,
+    result: null,
+    error: null,
+    approvalId: null,
+    failureKind: null,
+    truncated: false,
+    replaceable: false,
+    correction: 0,
+    continuation: null,
+    raw: null,
+    rawSize: null,
+    args: { action: "open", url: "https://example.org/" },
+    details: { error },
+  });
+  const run = newRun("r1", { state: "completed", origin: "history", bound: true }, 1_000);
+  // Longer than the step's card line holds (120 characters).
+  const long = `The browser couldn't open the page because ${"the profile it was given ".repeat(4)}was locked by another window.`;
+
+  it("the i holds the whole first sentence, not the card line's shortened one", () => {
+    expect(long.length).toBeGreaterThan(120);
+    const reason = browserReason(failed(`${long} Run \`browser doctor\` to see why.`), run);
+    expect(computerWords.reasonDetail(reason)).toBe(long);
+  });
+
+  it("a reason the card line holds whole is that line, as before", () => {
+    expect(computerWords.reasonDetail(browserReason(failed("No display is attached."), run))).toBe(
+      "No display is attached.",
     );
   });
 });
