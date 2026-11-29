@@ -628,7 +628,7 @@ function NoPluginScreen({
   /** The task has no browser or command action. */
   nothing: boolean;
 }) {
-  const failure = browserFailure(transcript, (step, run) => lineOf(callFromStep(step, run)).detail);
+  const failure = browserFailure(transcript, browserReason);
   if (failure)
     return (
       <Failure
