@@ -26,8 +26,16 @@ export function Outgoing<C extends string>({
 }) {
   const { c } = useTheme();
   const words = row.text !== "";
-  // Files alone have no bubble to name their state: the line says it, Sent too.
-  const caption = row.caption ?? (words ? null : row.status);
+  // Files alone have no bubble to name their state: the line says it, Sent too, and what the
+  // caption adds to it, as "Sent. Steer requested".
+  const adds = row.caption !== null && !row.status.includes(row.caption);
+  const caption = words
+    ? row.caption
+    : row.caption === null
+      ? row.status
+      : adds
+        ? `${row.status}. ${row.caption}`
+        : row.caption;
   return (
     <View testID="outgoing" style={{ alignItems: "flex-end", gap: S["space-1"] }}>
       {words && (

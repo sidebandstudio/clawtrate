@@ -298,16 +298,35 @@ function RowView({
             {bubble}
           </>
         );
+      const sent = (
+        <SentFiles
+          taskKey={taskKey}
+          messageKey={row.messageKey}
+          files={row.files}
+          onScreen={onScreen}
+        />
+      );
       return (
         <View style={{ gap: 6 }}>
           {quote}
           {bubble}
-          <SentFiles
-            taskKey={taskKey}
-            messageKey={row.messageKey}
-            files={row.files}
-            onScreen={onScreen}
-          />
+          {bubble ? (
+            sent
+          ) : (
+            // Files alone are held as the message: a reply names them.
+            <HeldMessage
+              env={actions}
+              messageId={row.messageId}
+              text=""
+              quote={row.files.map((file) => file.fileName).join(", ")}
+              parts
+              side="user"
+              testID="turn-user-files"
+              style={{ alignSelf: "stretch" }}
+            >
+              {sent}
+            </HeldMessage>
+          )}
         </View>
       );
     }
@@ -1121,9 +1140,11 @@ export function Chat({
             answersHere={here}
             autoFocus={autoFocus}
             replyToId={actions.replying?.messageId ?? null}
-            onSent={(replied) => {
+            quote={actions.replying}
+            onSent={(replied, messageId, chosen) => {
               toEnd();
               if (replied) actions.clearReply(replied);
+              if (chosen) actions.sent(messageId, chosen);
             }}
           />
         ) : (

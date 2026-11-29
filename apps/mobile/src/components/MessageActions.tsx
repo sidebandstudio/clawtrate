@@ -93,8 +93,8 @@ export type MessageEnv = {
   scrolls: () => number;
   reply: (target: ReplyTarget) => void;
   /**
-   * What each reply chosen here names, by the gateway's id of its row: the bubble it was chosen
-   * on, of a row that shows several, for the line above it while it is in the outbox.
+   * What each reply sent from here names, by its message's id in the outbox: the bubble it was
+   * chosen on as Send was pressed, of a row that shows several, for the line above it there.
    */
   quoted: ReadonlyMap<string, ReplyTarget>;
   select: (text: string) => void;
@@ -203,9 +203,8 @@ export function useMessageActions({
   const [replying, setReplying] = useState<{ draft: string; target: ReplyTarget } | null>(null);
   const [selecting, setSelecting] = useState<{ draft: string; text: string } | null>(null);
   const [quoted, setQuoted] = useState<ReadonlyMap<string, ReplyTarget>>(() => new Map());
-  // A reply's chosen bubble goes once it is neither being written nor in the outbox.
-  const wanted = (id: string) =>
-    replying?.target.messageId === id || !!transcript?.outbox.some((each) => each.replyToId === id);
+  // A reply's chosen bubble goes with its message, once that has left the outbox.
+  const wanted = (id: string) => !!transcript?.outbox.some((each) => each.id === id);
   if (![...quoted.keys()].every(wanted))
     setQuoted(new Map([...quoted].filter(([id]) => wanted(id))));
   // The composer's draft, where the chat is now; asked only while a reply or the sheet is open.
@@ -221,10 +220,7 @@ export function useMessageActions({
           botName,
           writes,
           scrolls: () => scrolls.current,
-          reply: (target) => {
-            setQuoted((all) => new Map(all).set(target.messageId, target));
-            setReplying({ draft: here(latest.current), target });
-          },
+          reply: (target) => setReplying({ draft: here(latest.current), target }),
           quoted,
           select: (text) => setSelecting({ draft: here(latest.current), text }),
           sheet,
@@ -237,6 +233,9 @@ export function useMessageActions({
     env,
     /** The message the composer replies to, where the connection writes. */
     replying: writes && replying && replying.draft === here() ? replying.target : null,
+    /** A reply went into the outbox as this message, naming what was chosen as Send was pressed. */
+    sent: (messageId: string, target: ReplyTarget) =>
+      setQuoted((all) => new Map(all).set(messageId, target)),
     /** The conversation scrolled, by the reader or by itself. */
     scrolled: () => {
       scrolls.current += 1;
@@ -277,6 +276,9 @@ export const useHeldText = () => useContext(HeldText);
 /** A held bubble's press: how long, and what the finger going down and staying does. */
 type Press = Pick<PressableProps, "delayLongPress" | "onPressIn" | "onLongPress">;
 const HeldPress = createContext<Press | null>(null);
+
+/** Inside a message of files alone that can be held: the hold, for a picture's own press. */
+export const useHeldPress = () => useContext(HeldPress);
 
 /**
  * The content of a sideways scroller in a bot's bubble that can be held (a table, a code block):
@@ -321,13 +323,19 @@ type Held = {
   env: MessageEnv;
   messageId: string;
   text: string;
+  /** What a reply names when the message has no words: its files' names. */
+  quote?: string;
+  /** Its parts keep their own presses and VoiceOver elements, each with the actions: a bot's. */
+  parts?: boolean;
   side: "user" | "bot";
   testID: string;
   style: StyleProp<ViewStyle>;
   children: ReactNode;
 };
 
-function HeldBubble({ env, messageId, text: bubbleText, side, testID, style, children }: Held) {
+function HeldBubble(props: Held) {
+  const { env, messageId, text: bubbleText, quote, side, testID, style, children } = props;
+  const parts = props.parts ?? side === "bot";
   const { send, redact } = useRuntime();
   const [pending, setPending] = useState<PendingReaction[]>([]);
   const [refused, setRefused] = useState<string | null>(null);
@@ -345,7 +353,11 @@ function HeldBubble({ env, messageId, text: bubbleText, side, testID, style, chi
     reactions && Object.hasOwn(reactions, messageId) ? reactions[messageId] : undefined;
   const shown = shownReactions(listed, pending);
   const reacts = env.writes && reactsIn(env.transcript);
-  const actions = messageActions({ writes: env.writes, reacts: reactsIn(env.transcript) });
+  const actions = messageActions({
+    writes: env.writes,
+    reacts: reactsIn(env.transcript),
+    words: bubbleText.trim() !== "",
+  });
   const text = () => shownSource(bubbleText, redact);
 
   const react = (emoji: string) => {
@@ -379,7 +391,8 @@ function HeldBubble({ env, messageId, text: bubbleText, side, testID, style, chi
   const act = (action: MessageAction) => {
     if (action === "reply") {
       const target = replyTarget(env.transcript, messageId, env.botName);
-      if (target) env.reply({ ...target, sender: redact(target.sender), text: text() });
+      if (target)
+        env.reply({ ...target, sender: redact(target.sender), text: text() || (quote ?? "") });
     } else if (action === "react") chooseReaction();
     else if (action === "copy") void copyAndSay(text());
     else env.select(text());
@@ -418,14 +431,15 @@ function HeldBubble({ env, messageId, text: bubbleText, side, testID, style, chi
     <>
       <Pressable
         testID={testID}
-        // Your message is one element; a bot's keeps its parts, each with the same actions.
-        accessible={side === "user"}
-        {...(side === "user" ? spoken : {})}
+        // Your words are one element; a bot's message, or your files, keep their parts, each with
+        // the same actions.
+        accessible={!parts}
+        {...(parts ? {} : spoken)}
         {...press}
         style={style}
       >
-        <HeldText.Provider value={side === "bot" ? spoken : null}>
-          <HeldPress.Provider value={side === "bot" ? press : null}>{children}</HeldPress.Provider>
+        <HeldText.Provider value={parts ? spoken : null}>
+          <HeldPress.Provider value={parts ? press : null}>{children}</HeldPress.Provider>
         </HeldText.Provider>
       </Pressable>
       <Reactions
@@ -581,7 +595,7 @@ export function OutboxQuote({
   const replyToId = env?.transcript.outbox.find((each) => each.id === messageId)?.replyToId;
   if (!env || !replyToId) return null;
   const shown = (text: string) => shownSource(text, redact);
-  const chosen = env.quoted.get(replyToId);
+  const chosen = env.quoted.get(messageId);
   return (
     <QuoteLine
       words={redact(

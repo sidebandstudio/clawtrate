@@ -668,6 +668,37 @@ describe("a message in the outbox, to VoiceOver", () => {
     );
     renderer.unmount();
   });
+
+  it("says Sent of a steer of files alone, with what its caption adds", async () => {
+    const steer: OutgoingMessage = {
+      id: "m-2",
+      text: "",
+      mode: "steer",
+      status: "sent",
+      runId: null,
+      messageSeq: null,
+      leftAt: null,
+      createdAt: 1,
+      error: null,
+      attachments: [],
+    };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(
+        createElement(
+          ThemeContext.Provider,
+          { value: themeFor("light") },
+          createElement(Outgoing, { row: outgoingRow(steer, true), onAction: () => {} }),
+        ),
+      );
+    });
+    const caption = renderer.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "outgoing-caption",
+    );
+    expect(caption.props.accessibilityElementsHidden).toBe(false);
+    expect(caption.children.join("")).toBe(`Sent. ${OUTBOX_WORDS.steerAsked}`);
+    renderer.unmount();
+  });
 });
 
 describe("drafts (F-073)", () => {
