@@ -95,12 +95,13 @@ import { AskedLine, QuestionCard, type FieldRow } from "../components/QuestionCa
 import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
+import { RunLine, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import { useGatewayRead, useOpenedOn } from "../gateway-read.ts";
 import { generationOf } from "../host/secrets.ts";
 import { scrubAction } from "../presentation/action-details.ts";
-import { sendWait } from "../presentation/composer.ts";
-import { createDrawn, createKept } from "../presentation/kept.ts";
+import { refusalWords, sendWait } from "../presentation/composer.ts";
+import { createDrawn, createKept, createLast } from "../presentation/kept.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { canLoadFiles } from "../presentation/bot-files.ts";
@@ -123,6 +124,7 @@ function redactRow(
   row: ShownRow,
   redact: (text: string) => string,
   ctx: ReadingContext = {},
+  excerpt: (text: string) => string = redact,
 ): ShownRow {
   if (row.kind === "outgoing")
     return {
@@ -144,6 +146,18 @@ function redactRow(
   if (row.kind === "event" && row.eventText !== undefined)
     return { ...row, text: redact(row.text), eventText: redact(row.eventText) };
   if (row.kind === "running") return { ...row, text: redact(row.text), name: redact(row.name) };
+  if (row.kind === "ending")
+    return { ...row, lead: redact(row.lead), text: redact(row.text), lines: redact(row.lines) };
+  // The reason scrubbed before it is cut, so no cut leaves part of a credential; core may have cut
+  // it already, so a credential's piece at its edge goes too (`redactExcerpt`).
+  if (row.kind === "turn-error")
+    return {
+      ...row,
+      title: redact(row.title),
+      reason: refusalWords(row.reason, excerpt),
+      notes: redact(row.notes),
+      details: row.details && redact(row.details),
+    };
   return { ...row, text: redact(row.text) };
 }
 
@@ -298,6 +312,7 @@ function RowView({
   onEventDisclosureChange,
   shelf,
   ring,
+  ending,
 }: {
   row: ShownRow;
   taskKey?: string;
@@ -322,8 +337,12 @@ function RowView({
   ) => void;
   /** The message opened from Search: its bubble's ring, and how long it stays (`Ring`). */
   ring?: { reduce: boolean; done: () => void } | undefined;
+  /** What a run's ending acts in, and the effort its task asks for (`RunEnd.tsx`). */
+  ending?: { env: EndingEnv; effort: string | null };
 }) {
   const { c } = useTheme();
+  // Opened or closed in place, it holds the reader's place, as a card does.
+  const toggled = (open: boolean) => onEventDisclosureChange?.(rowKey(row), open, null, true);
   const ringed = ring && <Ring {...ring} />;
   switch (row.kind) {
     case "stamp":
@@ -413,15 +432,12 @@ function RowView({
         </>
       );
     case "ending":
+      return <StopNote row={row} />;
+    case "turn-error":
+      return ending ? <TurnError row={row} env={ending.env} onToggle={toggled} /> : null;
+    case "run-line":
       return (
-        <Txt
-          testID="stop-note"
-          size={S["text-sm"]}
-          color="text-faint"
-          style={{ paddingHorizontal: 14 }}
-        >
-          {row.text}
-        </Txt>
+        <RunLine row={row} taskKey={taskKey} effort={ending?.effort ?? null} onToggle={toggled} />
       );
     case "bot":
       return (
@@ -461,13 +477,19 @@ function RowView({
           held={actions}
           column={column}
           // Opened, it holds the reader's place: nothing scrolls, and the end isn't followed.
-          onDisclosureChange={(open) => onEventDisclosureChange?.(rowKey(row), open, null, true)}
+          onDisclosureChange={toggled}
         />
       ) : null;
     case "note":
       return (
         <Txt
-          testID={row.id === "earlier" ? "earlier-note" : "shortened-note"}
+          testID={
+            row.id === "earlier"
+              ? "earlier-note"
+              : row.id.startsWith("incomplete:")
+                ? "incomplete"
+                : "shortened-note"
+          }
           size={S["text-sm"]}
           color="text-faint"
           style={{ paddingHorizontal: 14, textAlign: row.id === "earlier" ? "center" : "left" }}
@@ -620,7 +642,7 @@ export function Chat({
   /** Where Back goes, in words, when not to the bot's tasks: Search, for a task it opened. */
   backLabel?: string;
 }) {
-  const { send, redact, readOn } = useRuntime();
+  const { send, redact, redactExcerpt, readOn } = useRuntime();
   const { c } = useTheme();
   const transcript = state.transcripts[task.key];
   // Each row scrubbed once for the credentials known now, and each row as last drawn: a draw
@@ -735,16 +757,25 @@ export function Chat({
 
   const items = transcript?.items.length ?? 0;
   const here = answersHere(transcript, state.connection, opened);
+  // Try again and the shelf's buttons that send act only where the connection writes, on the
+  // gateway the chat was opened on.
+  const sends = canWrite(state.connection) && wait === null;
   const rows: ChatShownRow[] = transcript
     ? withQuestions(
         withOutgoing(
-          chatRows(task, transcript, bot.name, now, fresh, redact),
+          chatRows(task, transcript, bot.name, now, fresh, redact, {
+            writes: sends,
+            bots: state.bots,
+          }),
           transcript,
           online,
           bot.name,
-          canWrite(state.connection) && wait === null,
+          sends,
           here,
-        ).map((row) => scrubbed(row, generation, [], () => redactRow(row, redact, cards?.ctx))),
+          state.bots,
+        ).map((row) =>
+          scrubbed(row, generation, [], () => redactRow(row, redact, cards?.ctx, redactExcerpt)),
+        ),
         transcript,
         state.connection,
       )
@@ -784,7 +815,8 @@ export function Chat({
           (row) => row.kind === "action" && row.calls.some((call) => call.id === runningCall),
         );
   const lineTarget = runningCard ? rowKey(runningCard) : null;
-  useRunAnnouncement(bot.name, transcript, redact);
+  // A failed turn is heard in its card's words, whose reason core may have cut.
+  useRunAnnouncement(bot.name, transcript, redact, redactExcerpt);
   const note = refreshNoteShown(state, phase, failed) ? refreshNoteWords(failed) : null;
   // The note is above every row: when it comes, goes or changes, the rows move at the same width,
   // and the reader goes back to the same place as after a change of width. Before the rows
@@ -1045,6 +1077,12 @@ export function Chat({
     onScreen: lineOnScreen,
     onShow: lineTarget === null ? null : onShowRunning,
   };
+  // What a run's ending acts in: one object while the task, its bot and the gateway stay.
+  const [endingEnv] = useState(() => createLast<{ env: EndingEnv; effort: string | null }>());
+  const ending = endingEnv([task.key, bot.name, opened, task.effort ?? null], () => ({
+    env: { taskKey: task.key, bot: bot.name, opened },
+    effort: task.effort ?? null,
+  }));
 
   // Each draw keeps only the rows it draws: one with none lets go of every row.
   const draw = drawn();
@@ -1144,8 +1182,10 @@ export function Chat({
             (previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row)) ||
             row.kind === "question" ||
             row.kind === "asked" ||
+            row.kind === "turn-error" ||
             previous?.kind === "question" ||
-            previous?.kind === "asked";
+            previous?.kind === "asked" ||
+            previous?.kind === "turn-error";
           return (
             <View
               key={rowKey(row)}
@@ -1189,6 +1229,7 @@ export function Chat({
                     row.kind === "running" && line.onShow !== null,
                     ringed === rowKey(row),
                     reduce,
+                    row.kind === "turn-error" || row.kind === "run-line" ? ending : null,
                   ],
                   () => (
                     <RowView
@@ -1203,6 +1244,7 @@ export function Chat({
                       onEventDisclosureChange={eventDisclosureChanged}
                       shelf={shelf}
                       ring={ringed === rowKey(row) ? { reduce, done: unring } : undefined}
+                      ending={ending}
                     />
                   ),
                 )

@@ -14,7 +14,6 @@ import {
   isTerminal,
   lastSaidItem,
   LIVE_UPDATES_NOT_STARTED,
-  replyAwaited,
   updateNoticeLine,
   updateNoticeScope,
 } from "@clawtrate/core";
@@ -45,6 +44,9 @@ import {
 import { Composer, reachable, type NeedsYou, type Notice } from "./Composer.tsx";
 import {
   currentRun,
+  echoesError,
+  endedReply,
+  heldByEngine,
   lifecycleWords,
   outgoingBubbles,
   statusLineFor,
@@ -136,13 +138,7 @@ function Turn({
   );
 }
 
-/** A history item whose visible text is exactly a failed run's error: the gateway's own row of it. */
-export function echoesError(item: TranscriptItem, run: Run): boolean {
-  // The row's text may escape punctuation for markdown ("fail\\."); the event's does not.
-  const plain = (text: string) => text.replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, "$1").trim();
-  const error = plain(run.error?.message ?? "");
-  return error !== "" && plain(itemText(item)) === error;
-}
+export { echoesError, heldByEngine };
 
 /** Under the task's name: how much of the model's context the task uses, once the gateway reports it. */
 function TaskContext({ task }: { task: Task }) {
@@ -650,17 +646,6 @@ type LiveParts = {
   onReview: () => void;
 };
 
-/**
- * A terminal run's reply is shown from the engine only until history holds its message, and its
- * reply's row where that row's place is known (`replyAwaited`).
- */
-export function heldByEngine(run: Run, transcript: Transcript): boolean {
-  return (
-    (run.messageId !== null && transcript.outbox.some((message) => message.id === run.messageId)) ||
-    replyAwaited(run, transcript.items)
-  );
-}
-
 type LiveOptions = {
   /** What the reading needs beyond each call, as the cards read it. */
   reading?: ReadingContext;
@@ -740,25 +725,11 @@ function buildLive(bot: Bot, task: Task, transcript: Transcript, options: LiveOp
       />,
     );
     endingsBefore.set(at, list);
-    if (run.state === "stopped" || run.state === "failed") {
-      const group = transcript.items.slice(
-        transcript.items.findIndex((item) => item.id === run.anchorItemId) + 1,
-        at === null ? undefined : transcript.items.findIndex((item) => item.id === at),
-      );
-      const last = [...group]
-        .reverse()
-        .find(
-          (item) =>
-            item.role === "assistant" &&
-            item.runless !== true &&
-            item.blocks.some((block) => block.kind === "text" && block.text.trim()),
-        );
-      // The gateway writes a failure as the run's last row, its text the error itself: the
-      // card says it, once. Otherwise only a reply the gateway had not reported complete was cut.
-      if (last && run.state === "failed" && echoesError(last, run)) {
-        if (last.blocks.every((block) => block.kind === "text")) echoes.add(last.id);
-      } else if (last && !run.textComplete) incomplete.add(last.id);
-    }
+    // The card says a failure the gateway wrote as the run's last row, once; otherwise only a
+    // reply the gateway had not reported complete was cut.
+    const ended = endedReply(run, transcript.items, at);
+    if (ended && "echo" in ended) echoes.add(ended.echo);
+    else if (ended) incomplete.add(ended.incomplete);
   }
 
   const bubble = (id: string) => {

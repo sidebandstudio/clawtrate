@@ -30,7 +30,11 @@
 // and Start as new task; VoiceOver has the items as actions on both. A mode chosen lasts for the
 // rest of the run, then Steer again; Queue sends with core's queue mode. Start as new task makes
 // a task under the same bot with the message, and this one stays open with its draft cleared. A
-// choice acts only while the composer is still where the sheet opened. Dictation is not here yet.
+// choice acts only while the composer is still where the sheet opened. Above it, under
+// "Notifications", are the notices of what didn't go as asked (F-103, F-300), as the desktop's
+// shelf has them: why a send or a Stop didn't go, and a Stop the gateway refused, "Couldn't stop
+// Otto." with Try again, which asks again where the chat was opened, with write held, once per
+// press. Each has Dismiss, and two or more Clear all. Dictation is not here yet.
 
 import {
   isStopNow,
@@ -61,6 +65,7 @@ import {
   type AccessibilityActionEvent,
   type AccessibilityActionInfo,
 } from "react-native";
+import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { currentRun, sendName } from "../../../../packages/ui/src/live.ts";
 import { chosenText, MENU_WORDS, menuAt } from "../../../../packages/ui/src/menu-rows.ts";
 import {
@@ -73,7 +78,9 @@ import {
 } from "../presentation/composer.ts";
 import { ATTACH_WORDS } from "../presentation/attachments.ts";
 import { scrubbedRow } from "../presentation/composer-menus.ts";
+import { NOTICE_WORDS, stopNotices, type Notice } from "../presentation/endings.ts";
 import { OUTBOX_WORDS, spokenState } from "../presentation/outbox.ts";
+import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import {
   MODE_WORD_MAX,
   SEND_MENU_WORDS as M,
@@ -93,7 +100,7 @@ import { bodyOf, named } from "../drafts.ts";
 import type { ReplyTarget } from "../presentation/message-actions.ts";
 import { AttachButton, AttachedFiles, useAttach } from "./Attach.tsx";
 import { ComposerMenu, TokenChip, useMenuRead, type Outside } from "./ComposerMenu.tsx";
-import { ArrowUpIcon } from "./icons.tsx";
+import { ArrowUpIcon, CloseIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
 
 /** A round control in the bar: 40 points, its hit area 44. */
@@ -346,6 +353,36 @@ export function Composer({
   // The run's own lifecycle says "Stopping" once core has it stopping (`useRunAnnouncement`).
   const stop = (run: Run) => {
     if (taskKey) void send({ type: "stopRun", key: taskKey, runId: run.id }).catch(() => {});
+  };
+
+  // The notices above the composer: a Stop the gateway refused, until dismissed, then the
+  // composer's own.
+  const [dismissedStops, setDismissedStops] = useState<ReadonlySet<string>>(() => new Set());
+  const notices: Notice[] = [
+    ...stopNotices(transcript, bot.name, dismissedStops),
+    ...(notice ? [{ id: "composer", ...notice }] : []),
+  ];
+  const dismiss = (shown: readonly Notice[]) => {
+    if (shown.some((each) => each.stop === undefined)) setNotice(null);
+    const stops = shown.filter((each) => each.stop !== undefined);
+    if (stops.length > 0)
+      setDismissedStops((was) => new Set([...was, ...stops.map((each) => each.id)]));
+  };
+  // A Stop asked again, once per press, where the chat was opened and with write held.
+  const asking = useRef(false);
+  const stopAgain = (runId: string) => {
+    if (!taskKey || asking.current || AppState.currentState !== "active") return;
+    const state = client.store.get();
+    const waits = sendWait(opened, state);
+    if (waits) return setNotice({ title: W.stopNow, reason: W[waits] });
+    if (!canWrite(state.connection))
+      return setNotice({ title: W.stopNow, reason: TASK_ACTION_WORDS.connectionChanged });
+    asking.current = true;
+    void send({ type: "stopRun", key: taskKey, runId })
+      .catch(() => {})
+      .finally(() => {
+        asking.current = false;
+      });
   };
 
   // "Stop now" typed during a run is Stop, as the button is: it is not sent as words. Written as
@@ -660,22 +697,74 @@ export function Composer({
           {ATTACH_WORDS.filesNotKept}
         </Txt>
       )}
-      {notice && (
+      {notices.length > 0 && (
         <View
-          testID="composer-notice"
-          accessibilityRole="alert"
-          style={{
-            backgroundColor: c["danger-soft"],
-            borderRadius: S["radius-md"],
-            padding: S["space-3"],
-          }}
+          testID="notices"
+          accessibilityLabel={NOTICE_WORDS.group}
+          style={{ gap: S["space-2"] }}
         >
-          <Txt size={S["text-sm"]} weight="medium">
-            {notice.title}
-          </Txt>
-          <Txt size={S["text-sm"]} color="text-muted">
-            {notice.reason}
-          </Txt>
+          {notices.map((each) => (
+            <View
+              key={each.id}
+              testID={each.stop === undefined ? "composer-notice" : "stop-notice"}
+              accessibilityRole="alert"
+              style={{
+                flexDirection: "row",
+                alignItems: "flex-start",
+                gap: S["space-2"],
+                backgroundColor: c["danger-soft"],
+                borderRadius: S["radius-md"],
+                padding: S["space-3"],
+              }}
+            >
+              <View style={{ flex: 1, gap: S["space-2"] }}>
+                <View>
+                  <Txt size={S["text-sm"]} weight="medium">
+                    {redact(each.title)}
+                  </Txt>
+                  {each.reason !== null && (
+                    <Txt size={S["text-sm"]} color="text-muted">
+                      {refusalWords(each.reason, redact)}
+                    </Txt>
+                  )}
+                </View>
+                {each.stop !== undefined && (
+                  <Button
+                    testID="stop-notice-retry"
+                    label={NOTICE_WORDS.tryAgain}
+                    onPress={() => stopAgain(each.stop!)}
+                  />
+                )}
+              </View>
+              <Pressable
+                testID="notice-dismiss"
+                accessibilityRole="button"
+                accessibilityLabel={NOTICE_WORDS.dismiss}
+                hitSlop={(TOUCH.taskRow - 28) / 2}
+                onPress={() => dismiss([each])}
+                style={{
+                  width: 28,
+                  height: 28,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <CloseIcon color={c["text-muted"]} size={14} />
+              </Pressable>
+            </View>
+          ))}
+          {notices.length > 1 && (
+            <Pressable
+              testID="notices-clear"
+              accessibilityRole="button"
+              onPress={() => dismiss(notices)}
+              style={{ minHeight: TOUCH.taskRow, justifyContent: "center", alignSelf: "flex-end" }}
+            >
+              <Txt size={S["text-sm"]} weight="medium" color="accent">
+                {NOTICE_WORDS.clearAll}
+              </Txt>
+            </Pressable>
+          )}
         </View>
       )}
       {at && (

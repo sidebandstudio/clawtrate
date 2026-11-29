@@ -3909,6 +3909,50 @@ describe("the iOS app", () => {
       await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
     }
   });
+
+  it("F-090 F-102: on iPhone, a turn that fails ends in its card, the triangle, the bot couldn't finish it and the gateway's reason, then its run line with its action; Dismiss folds the card to its line, which opens it again", async () => {
+    const { key } = await gatewayTask("otto", "Endings check");
+    try {
+      // One file read, then the model request fails (the scripted model's `#model-error`).
+      await gatewayCall("chat.send", {
+        sessionKey: key,
+        message: "#read #model-error",
+        idempotencyKey: `ios-endings-${Date.now().toString(36)}`,
+      });
+      await until(
+        "the check's run to end",
+        async () => {
+          const row = (await sessions()).find((each) => each.key === key);
+          return row && !row.hasActiveRun && row.status !== "running" ? row : null;
+        },
+        180_000,
+      );
+      await steps("endings-card", [
+        tap({ id: "bot-otto" }),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        scrollTo({ id: "run-line" }, "DOWN", 120_000),
+        still,
+        see({ id: "turn-error-title", text: "Otto couldn't finish (this|an earlier) turn" }),
+        see({ id: "turn-error-reason", text: ".*scripted model was asked to fail.*" }),
+        see({ id: "run-line", text: "Failed.* · 1 action.*" }),
+      ]);
+      await shoot("turn-error");
+      await steps("endings-dismiss", [
+        tap({ id: "turn-error-dismiss" }),
+        waitFor({ id: "turn-error-line" }, 10_000),
+        notSee({ id: "turn-error" }),
+        tap({ id: "turn-error-line" }),
+        waitFor({ id: "turn-error" }, 10_000),
+        tap({ id: "back" }),
+        waitFor({ id: `task-${lit(key)}` }, 20_000),
+        tap({ id: "back" }),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+    } finally {
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    }
+  });
 });
 
 /** A gateway frame, as far as the echoing relay reads and changes it. */

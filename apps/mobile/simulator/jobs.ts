@@ -64,6 +64,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-070 F-071:", // new, not timed yet
     "F-061 F-096 F-280 F-281 F-282:", // new, not timed yet
     "F-081 F-084 F-089:", // new, not timed yet
+    "F-090 F-102:", // new, not timed yet, with the status line check's pairing
   ],
 ];
 

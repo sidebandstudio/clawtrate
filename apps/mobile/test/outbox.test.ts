@@ -36,7 +36,6 @@ import {
 } from "../src/presentation/composer.ts";
 import {
   creationRow,
-  endingRow,
   outgoingLabel,
   outgoingRow,
   spokenState,
@@ -382,35 +381,6 @@ describe("where Send goes", () => {
     // Offline, once named: what is written goes to core's outbox.
     expect(sendWait(stamp("gw-1"), at("gw-1", "gw-1", "reconnecting"))).toBeNull();
     expect(sendWait(stamp(null), at(null, null, "reconnecting"))).toBe("waiting");
-  });
-});
-
-describe("how a run you stopped ended (F-097)", () => {
-  const ending = (last: Run, runs: Run[] = []) =>
-    endingRow(transcript({ runs: [...runs, last] }), "Otto")?.text ?? null;
-  const stopped = { stopRequestedAt: 5, outcomeKnown: true };
-
-  it("says it stopped, as the desktop's note does, once the gateway confirmed", () => {
-    expect(ending(run("stopped", stopped))).toBe("Stopped. Completed actions are not undone.");
-    expect(ending(run("stopped", { ...stopped, startedAt: 0, endedAt: 12_000 }))).toBe(
-      "Stopped after 12s. Completed actions are not undone.",
-    );
-    expect(ending(run("stopped", { stopRequestedAt: 5, outcomeKnown: false }))).toBe(
-      "Stop requested. The gateway has not confirmed that the turn stopped.",
-    );
-    expect(ending(run("completed", { finishedBeforeStop: true }))).toBe(
-      "Finished before Stop took effect. The turn completed normally.",
-    );
-    expect(ending(run("stopped", { ...stopped, stoppedForTimeouts: 3 }))).toBe(
-      "Stopped after 3 tool calls in a row timed out. The machine Otto works on may not be responding. Completed actions are not undone.",
-    );
-  });
-
-  it("says nothing for a run stopped elsewhere, one still going, or one a later run followed", () => {
-    expect(ending(run("stopped", { stopRequestedAt: null, outcomeKnown: true }))).toBeNull();
-    expect(ending(run("stopping", stopped))).toBeNull();
-    expect(ending(run("completed"))).toBeNull();
-    expect(ending({ ...run("completed"), id: "run-2" }, [run("stopped", stopped)])).toBeNull();
   });
 });
 

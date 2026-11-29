@@ -794,8 +794,12 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
     // The later run ends first; the one followed goes on.
     await hear(transcript([run({ id: "run-a" }), ending("run-b", "completed")]));
     expect(native.announced).toEqual(["Otto is working"]);
+    // A failure is heard in its card's words, once.
     await hear(transcript([ending("run-a", "failed"), ending("run-b", "completed")]));
-    expect(native.announced).toEqual(["Otto is working", "Otto couldn't finish"]);
+    expect(native.announced).toEqual([
+      "Otto is working",
+      "The gateway couldn't run an earlier message. The gateway didn't say why.",
+    ]);
     // An end nothing confirmed isn't said.
     native.announced = [];
     const unconfirmed = await hearing(transcript([]));

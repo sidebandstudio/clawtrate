@@ -325,11 +325,12 @@ export function useActionCards(
 }
 
 /** The clipboard takes the text; VoiceOver hears what was copied, or that nothing was. */
-async function copy(text: string, said: string): Promise<void> {
+export async function copy(text: string, said: string): Promise<boolean> {
   const copied = await Clipboard.setStringAsync(text).catch(() => false);
   AccessibilityInfo.announceForAccessibilityWithOptions(copied ? said : RAW_WORDS.notCopied, {
     queue: true,
   });
+  return copied;
 }
 
 /** The time now, a second at a time while `on`: a running call's elapsed time. */
@@ -893,7 +894,7 @@ function RawPanel({ raw }: { raw: ShownRaw }) {
  * the screen's height when it is long (8.6). Nothing is drawn half-faded. A block the gateway cut
  * says so under it.
  */
-function CodeBlock({
+export function CodeBlock({
   testID,
   label,
   text,

@@ -13,13 +13,16 @@
 // the live text until history holds a row at its place (`replyAwaited`), so it
 // never leaves the screen between the run's end and that read (#1284).
 // A message the engine cut or the gateway truncated, and
-// earlier messages not loaded, are said. Each item's rows are kept while it and what they're
-// read from stay the same (`itemRows`), so a draw while a reply streams reads only what changed.
-// Pure, so the unit tests cover it.
+// earlier messages not loaded, are said. How a run ended goes under its turn, before your next
+// message, once history holds it (presentation/endings.ts): a failed run's row that only repeats
+// its error is left to its card, and a reply a stop or a failure cut off says "Incomplete". Each
+// item's rows are kept while it and what they're read from stay the same (`itemRows`), so a draw
+// while a reply streams reads only what changed. Pure, so the unit tests cover it.
 
 import {
   activeRun,
   callFromBlock,
+  type Bot,
   foldLineOf,
   groupFeed,
   lineOf,
@@ -41,10 +44,11 @@ import {
 } from "@clawtrate/core";
 import { actionWords, isTerminal } from "@clawtrate/core";
 import { redactCall } from "./presentation/action-details.ts";
+import { ENDING_WORDS, endPlaces, endingRows, type EndingRow } from "./presentation/endings.ts";
 import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-words.ts";
 import { createKept } from "./presentation/kept.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
-import { statusLineFor, type AvatarState } from "../../../packages/ui/src/live.ts";
+import { replyCutOff, statusLineFor, type AvatarState } from "../../../packages/ui/src/live.ts";
 import { STATE_WORDS } from "./presentation/summary.ts";
 
 export type ChatRow =
@@ -88,7 +92,9 @@ export type ChatRow =
   /** A message the engine cut or the gateway truncated, or earlier messages not loaded. */
   | { kind: "note"; id: string; text: string }
   /** A run going on now: the status line (`RunningLine`). */
-  | ({ kind: "running"; id: string } & RunningLine);
+  | ({ kind: "running"; id: string } & RunningLine)
+  /** How a run ended: the stop's note or the failed turn's card, then its run line. */
+  | EndingRow;
 
 /**
  * The status line of a run going on now (conversation.md, section 5): what it is doing, in the
@@ -374,6 +380,12 @@ function rowsOf(
  */
 const itemRows = createKept<TranscriptItem, ChatRow[]>();
 
+/**
+ * What the chat's endings read: whether Try again is offered (the connection writes to the
+ * gateway the chat was opened on), and the bots, to name the other bots' runs a stop stopped.
+ */
+export type Ends = { writes?: boolean; bots?: readonly Pick<Bot, "id" | "name">[] };
+
 export function chatRows(
   task: Task,
   transcript: Transcript,
@@ -381,8 +393,14 @@ export function chatRows(
   now: number,
   link: Link,
   scrub?: Scrub,
+  ends: Ends = {},
 ): ChatRow[] {
   const rows: ChatRow[] = [];
+  const places = endPlaces(transcript);
+  const ended = (runs: readonly Run[] | undefined) =>
+    (runs ?? []).flatMap((run) =>
+      endingRows(run, transcript, botName, ends.writes ?? false, ends.bots),
+    );
   if (transcript.hasMore)
     rows.push({ kind: "note", id: "earlier", text: CONVERSATION_WORDS.earlier });
   const ctx = readingContextOf(transcript);
@@ -393,6 +411,10 @@ export function chatRows(
   const reply = active ? replyRow(active, transcript.items) : null;
   let previous: number | null = null;
   for (const item of transcript.items) {
+    // The runs whose turn this message of yours follows end first.
+    rows.push(...ended(places.before.get(item.id)));
+    // A failed run's row that only repeats its error: its card says it, once.
+    if (places.echoes.has(item.id)) continue;
     const at = item.timestamp;
     if (stampBefore(previous, at))
       rows.push({ kind: "stamp", id: `stamp:${item.id}`, text: stampTime(at!, now) });
@@ -419,7 +441,10 @@ export function chatRows(
       ...steps,
     ];
     rows.push(...itemRows(item, null, read, () => rowsOf(item, index, ctx, link, given)));
+    if (places.incomplete.has(item.id))
+      rows.push({ kind: "note", id: `incomplete:${item.id}`, text: ENDING_WORDS.incomplete });
   }
+  rows.push(...ended(places.before.get(null)));
   // What a run has written, before it lands in history: the run going on, and each run that
   // ended whose reply history holds no row for yet (`replyAwaited`), as the desktop holds them
   // (`heldByEngine`). The row keeps its id as the run ends, so it stays where it was.
@@ -433,6 +458,9 @@ export function chatRows(
         id: `shortened:live:${run.id}`,
         text: CONVERSATION_WORDS.shortened,
       });
+    // A reply a stop or a failure cut off keeps its text, and says so (F-433).
+    if (replyCutOff(run))
+      rows.push({ kind: "note", id: `incomplete:live:${run.id}`, text: ENDING_WORDS.incomplete });
   }
   const running = runningWords(task, transcript, botName, link, scrub);
   if (running) rows.push({ kind: "running", id: "running", ...running });
