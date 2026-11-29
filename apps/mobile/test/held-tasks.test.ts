@@ -9,6 +9,7 @@
 import {
   ACTIVE_RUN_MESSAGE,
   ARCHIVED_NOT_DELETED,
+  DELETE_NOT_CONFIRMED,
   AttachmentStore,
   createBridgeSession,
   type BridgeCommand,
@@ -30,7 +31,7 @@ import {
 import { READ_SCOPES } from "../../../packages/core/src/scopes.ts";
 import type * as TaskMenu from "../../../packages/ui/src/task-menu.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
-import { createDrafts, draftKey, type Drafts } from "../src/drafts.ts";
+import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { createAttached } from "../src/attached.ts";
 import { useGatewayRead } from "../src/gateway-read.ts";
@@ -938,6 +939,38 @@ describe("what a removal leaves, and what it says (#1282)", () => {
     client.stop();
   });
 
+  it("F-278: a Delete applied whose answer was lost is a Delete: the gateway's row is gone", async () => {
+    const { client, gateway, rows } = await phone();
+    gateway.handlers["sessions.delete"] = (params) => {
+      rows.delete((params as { key: string }).key);
+      throw new GatewayError({ code: "UNAVAILABLE", message: "connection lost" });
+    };
+    const drawn = await draw(client);
+    await choose((await hold(drawn, DISK))!, "Delete…");
+    await answer("Delete");
+    await settle(() => native.announced.includes("Deleted Disk space."));
+    expect(drawn.gone).toEqual([DISK]);
+    expect(native.announced.some((said) => said.startsWith("Couldn't delete"))).toBe(false);
+    client.stop();
+  });
+
+  it("F-278: a Delete refused once another session is archived under its key says it wasn't confirmed", async () => {
+    const { client, gateway, rows } = await phone();
+    gateway.handlers["sessions.delete"] = (params) => {
+      const { key } = params as { key: string };
+      rows.set(key, { ...rows.get(key)!, sessionId: "s-other", archived: true });
+      throw new GatewayError({ code: "CONFLICT", message: "session changed" });
+    };
+    const drawn = await draw(client);
+    await choose((await hold(drawn, DISK))!, "Delete…");
+    await answer("Delete");
+    await settle(() => native.announced.some((said) => said.includes(DELETE_NOT_CONFIRMED)));
+    expect(notice(drawn)).toBe(
+      `Couldn't delete Disk space. ${DELETE_NOT_CONFIRMED} session changed`,
+    );
+    client.stop();
+  });
+
   it("F-277: Restore from the line right after an archive goes, though the open Archived group was read before it", async () => {
     const { client, gateway } = await phone([
       DISK_ROW,
@@ -1010,6 +1043,38 @@ describe("what a removal leaves, and what it says (#1282)", () => {
     await settle(() => tries === 2);
     await act(() => sleep(10));
     expect(notice(drawn)).toBe(TASK_ACTION_WORDS.draftKeptAgain("Disk space"));
+    client.stop();
+  });
+
+  it("F-278: deleting the open task keeps the line that its draft couldn't be cleared, with Try again, which clears it", async () => {
+    const { client } = await phone();
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage, client.store);
+    await drafts.ready;
+    drafts.set(draftKey(client.state.connection, DISK), "Half a thought");
+    await act(() => sleep(10));
+    const set = storage.set.bind(storage);
+    const remove = storage.delete.bind(storage);
+    let broken = true;
+    storage.set = async (key, value) => {
+      if (broken) throw new Error("Keychain unavailable");
+      return set(key, value);
+    };
+    storage.delete = async (key) => {
+      if (broken) throw new Error("Keychain unavailable");
+      return remove(key);
+    };
+    const drawn = await draw(client, { openKey: DISK }, drafts);
+    await choose((await hold(drawn, DISK))!, "Delete…");
+    await answer("Delete");
+    await settle(() => drawn.gone.length === 1);
+    await act(() => sleep(10));
+    expect(notice(drawn)).toBe(TASK_ACTION_WORDS.draftKeptAgain("Disk space"));
+    broken = false;
+    await press(one(drawn, "task-notice-retry"));
+    await act(() => sleep(10));
+    expect(all(drawn, "task-notice")).toHaveLength(0);
+    expect(storage.data.has(DRAFTS_KEY)).toBe(false);
     client.stop();
   });
 });

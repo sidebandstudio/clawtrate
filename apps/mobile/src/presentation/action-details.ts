@@ -69,12 +69,13 @@ export function scrubText(text: string, redact: Redact): string {
 
 /**
  * A value the gateway sent with every key and every string in it scrubbed (`scrubText`), at any
- * depth: past `MAX_INDENT_DEPTH` levels, the rest as its JSON text, scrubbed.
+ * depth: past `MAX_INDENT_DEPTH` levels, the rest as its JSON text, its keys and strings
+ * scrubbed before it is written, since JSON escapes again what a string already escapes.
  */
 export function scrubValue(value: unknown, redact: Redact, depth = 0): unknown {
   if (typeof value === "string") return scrubText(value, redact);
   if (value === null || typeof value !== "object") return value;
-  if (depth > MAX_INDENT_DEPTH) return scrubText(formatJson(value), redact);
+  if (depth > MAX_INDENT_DEPTH) return scrubText(formatJson(scrubbedDeep(value, redact)), redact);
   if (Array.isArray(value)) return value.map((each) => scrubValue(each, redact, depth + 1));
   return Object.fromEntries(
     Object.entries(value as Record<string, unknown>).map(([key, each]) => [
@@ -82,6 +83,23 @@ export function scrubValue(value: unknown, redact: Redact, depth = 0): unknown {
       scrubValue(each, redact, depth + 1),
     ]),
   );
+}
+
+/** Every key and string of a value scrubbed, however deep, by JSON's own walk of it. */
+function scrubbedDeep(value: unknown, redact: Redact): unknown {
+  try {
+    return JSON.parse(
+      JSON.stringify(value, (_key, each: unknown) => {
+        if (typeof each === "string") return scrubText(each, redact);
+        if (each === null || typeof each !== "object" || Array.isArray(each)) return each;
+        return Object.fromEntries(
+          Object.entries(each).map(([key, inner]) => [scrubText(key, redact), inner]),
+        );
+      }),
+    );
+  } catch {
+    return value;
+  }
 }
 
 /**

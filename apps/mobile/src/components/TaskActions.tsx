@@ -95,6 +95,8 @@ type Notice = {
   restore?: { task: { key: string; title: string }; held: HeldTask; at: GatewayStamp };
   /** The list no longer has the task: Restore can be offered; listed again, the line goes. */
   left?: boolean;
+  /** What Try again does, when the line offers it. */
+  retry?: () => void;
 };
 
 /** What a row is given to be held: the long press and VoiceOver's actions, or nothing. */
@@ -418,13 +420,29 @@ export function useTaskActions({
           // on the gateway it was deleted from, go with it.
           const kept = { drafts, questions, attached };
           const place = draftKey(at, task.key);
-          await forgetDeletedTask(kept, place).catch(async () => {
-            tell({ text: W.draftKept(task.title), tone: "danger" });
-            await forgetDeletedTask(kept, place).catch(() =>
-              tell({ text: W.draftKeptAgain(task.title), tone: "danger" }),
+          // A draft the store didn't let go of is said, tried once more, then offered again; its
+          // line stays when the deleted task's chat closes.
+          const clear = () =>
+            forgetDeletedTask(kept, place).then(
+              () => true,
+              () => false,
             );
+          const keptAgain = (): Notice => ({
+            text: W.draftKeptAgain(task.title),
+            tone: "danger",
+            retry: () =>
+              void clear().then((cleared) => {
+                if (!cleared) tell(keptAgain());
+                else if (mounted.current) setNotice(null);
+              }),
           });
-          if (listed) await afterRemoval(held, at, TASK_SAID.deleted(task.title));
+          let cleared = await clear();
+          if (!cleared) {
+            tell({ text: W.draftKept(task.title), tone: "danger" });
+            cleared = await clear();
+            if (!cleared) tell(keptAgain());
+          }
+          if (listed) await afterRemoval(held, at, cleared ? TASK_SAID.deleted(task.title) : null);
           else goneFromArchive(task);
         }),
     );
@@ -603,6 +621,14 @@ function TaskNotice({
       >
         {notice.text}
       </Txt>
+      {notice.retry && (
+        <Button
+          testID="task-notice-retry"
+          label={W.tryAgain}
+          style={{ minHeight: TOUCH.taskRow }}
+          onPress={notice.retry}
+        />
+      )}
       {notice.restore && notice.left && (
         <Button
           testID="task-notice-restore"

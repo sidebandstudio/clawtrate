@@ -133,6 +133,7 @@ export const TASK_ACTION_WORDS = {
   newMainFailed: (botName: string) => `start a task for ${botName}`,
   archivedOpen: (botName: string) => `Show ${botName}'s archived tasks`,
   dismiss: "Dismiss",
+  tryAgain: "Try again",
 } as const;
 const W = TASK_ACTION_WORDS;
 

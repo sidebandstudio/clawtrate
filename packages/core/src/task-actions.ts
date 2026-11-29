@@ -84,10 +84,14 @@ export type ArchivedList = { tasks: ArchivedTask[]; more: boolean };
 export const ACTIVE_RUN_MESSAGE = "This task is still working. Stop it first.";
 
 /**
- * What a Delete refused after its archive step went through says first: the task is archived
- * now, and where to try again. It crosses the bridge as a message.
+ * What a Delete refused after its archive step went through says first, once the gateway's own
+ * row shows the same session archived: the task is archived now, and where to try again. It
+ * crosses the bridge as a message.
  */
 export const ARCHIVED_NOT_DELETED = "It is archived now: delete it from Archived to try again.";
+/** What it says when the gateway's row shows neither: its answer lost, or another session there. */
+export const DELETE_NOT_CONFIRMED =
+  "The gateway didn't confirm the delete. Look under Archived before you try again.";
 
 export class ActiveRunError extends Error {
   constructor() {
@@ -460,9 +464,13 @@ export async function deleteTask(ctx: TaskActionContext, key: string): Promise<v
   try {
     await call(ctx, "sessions.delete", deleteParams(key, sessionId));
   } catch (error) {
-    throw new Error(
-      `${ARCHIVED_NOT_DELETED} ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    );
+    // What happened, as the gateway's own row says now: gone, it was deleted and its answer lost.
+    const now = await describe(ctx, key).catch(() => undefined);
+    if (now === null) return;
+    const archived = now?.archived === true && now.sessionId === sessionId;
+    const words = archived ? ARCHIVED_NOT_DELETED : DELETE_NOT_CONFIRMED;
+    throw new Error(`${words} ${error instanceof Error ? error.message : String(error)}`, {
+      cause: error,
+    });
   }
 }
