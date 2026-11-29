@@ -88,9 +88,24 @@ function holds(path: string, value: string): string[] {
 const WINDOWS = process.platform === "win32";
 const NO_GATEWAY = "no development gateway runs on Windows";
 
+/**
+ * Every Windows process, asked for again when the list timed out. The first list of a run starts
+ * PowerShell and the provider it asks, which on a slow runner takes longer than the list's own
+ * 5 seconds; the next is quicker (#1209). Any other error, and a third timeout, is thrown.
+ */
+function windowsProcessesAgain(): ReturnType<typeof windowsProcesses> {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return windowsProcesses();
+    } catch (error) {
+      if (tries === 3 || (error as NodeJS.ErrnoException).code !== "ETIMEDOUT") throw error;
+    }
+  }
+}
+
 /** The app's direct children, as the system reports them: PID and full command line. */
 function helpers(): { pid: number; command: string }[] {
-  if (WINDOWS) return windowsProcesses().filter(({ ppid }) => ppid === APP_PID);
+  if (WINDOWS) return windowsProcessesAgain().filter(({ ppid }) => ppid === APP_PID);
   const out = execFileSync("ps", ["-axww", "-o", "pid=,ppid=,command="], { encoding: "utf8" });
   return out.split("\n").flatMap((line) => {
     const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
