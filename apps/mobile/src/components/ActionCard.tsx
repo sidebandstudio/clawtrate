@@ -74,6 +74,8 @@ import {
   type ShownReadable,
 } from "../presentation/action-details.ts";
 import { elsewhere } from "../presentation/composer.ts";
+import { createKept, createLast } from "../presentation/kept.ts";
+import { generationOf } from "../host/secrets.ts";
 import type { ShownRow } from "../presentation/outbox.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -89,6 +91,13 @@ export type ActionCards = Omit<RawEnv, "rawState"> & {
   ctx: ReadingContext;
   /** A step's raw payload as one open Raw panel (`panel`) shows it, read whole when needed. */
   rawState: (stepId: string, panel: object) => StepRawState;
+  /**
+   * The same object while what a card reads here apart from its calls' steps is the same: the
+   * gateway the chat was opened on, Raw's whole reads, and whether the connection is on that
+   * gateway. A card is drawn again only when this or its row changes (`Chat`), and its row is a
+   * new object when a step of its calls changes (`chatRows`).
+   */
+  drawn: object;
 };
 
 const NO_READS: ReadonlyMap<string, Read> = new Map();
@@ -144,8 +153,10 @@ export function useActionCards(
     // The panels that asked for each key by themselves.
     by: new Map<string, WeakSet<object>>(),
   });
-  // Each payload scrubbed once, as long as it is kept.
-  const scrubbed = useRef(new WeakMap<StepRaw, StepRaw>());
+  // Each payload scrubbed once for the credentials known now, as long as it is kept.
+  const [scrubbed] = useState(() => createKept<StepRaw, StepRaw>());
+  const [last] = useState(() => createLast<object>());
+  const drawn = last([opened.gatewayId, opened.target, reads, here], () => ({}));
   if (!transcript) return null;
   const read = (step: Step, key: string) => {
     const request = (asked.current.last += 1);
@@ -170,14 +181,10 @@ export function useActionCards(
       () => answered({ status: "failed" }),
     );
   };
-  const scrub = (raw: StepRaw) => {
-    const known = scrubbed.current.get(raw);
-    if (known) return known;
-    const clean = redactRaw(raw, redact);
-    scrubbed.current.set(raw, clean);
-    return clean;
-  };
+  const scrub = (raw: StepRaw) =>
+    scrubbed(raw, generationOf(redact), [], () => redactRaw(raw, redact));
   return {
+    drawn,
     taskKey,
     sessionKey: transcript.sessionKey,
     ctx: readingContextOf(transcript),

@@ -88,8 +88,10 @@ import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Button, Dot, Txt } from "../components/ui.tsx";
 import { useGatewayRead, useOpenedOn } from "../gateway-read.ts";
+import { generationOf } from "../host/secrets.ts";
 import { scrubAction } from "../presentation/action-details.ts";
 import { sendWait } from "../presentation/composer.ts";
+import { createDrawn, createKept } from "../presentation/kept.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { canLoadFiles } from "../presentation/bot-files.ts";
@@ -488,6 +490,11 @@ export function Chat({
   const { send, redact, readOn } = useRuntime();
   const { c } = useTheme();
   const transcript = state.transcripts[task.key];
+  // Each row scrubbed once for the credentials known now, and each row as last drawn: a draw
+  // while a reply streams scrubs and draws again only what changed (`presentation/kept.ts`).
+  const [scrubbed] = useState(() => createKept<ShownRow, ShownRow>());
+  const [drawn] = useState(() => createDrawn<ReactNode>());
+  const generation = generationOf(redact);
   // A bot's files are read only from the gateway whose history drew them (`historyStamps`).
   const files = transcript
     ? { drawnOn: readOn(transcript.items), canLoad: canLoadFiles(state.connection.gatewayUrl) }
@@ -572,7 +579,7 @@ export function Chat({
           bot.name,
           canWrite(state.connection) && wait === null,
           here,
-        ).map((row) => redactRow(row, redact, cards?.ctx)),
+        ).map((row) => scrubbed(row, generation, [], () => redactRow(row, redact, cards?.ctx))),
         transcript,
         state.connection,
       )
@@ -827,6 +834,7 @@ export function Chat({
   } else if (rows.length === 0) {
     body = <Empty title={W.emptyTitle} body={redact(emptyBody(bot.name))} />;
   } else {
+    const draw = drawn();
     body = (
       <View
         style={{ gap: 4 }}
@@ -853,6 +861,8 @@ export function Chat({
         {rows.map((row, index) => {
           const previous = rows[index - 1];
           const next = rows[index + 1];
+          const above = previous?.kind === "action";
+          const below = next?.kind === "action";
           // 16 points when the sender changes or a card comes or ends, 4 within one sender.
           const changes =
             (previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row)) ||
@@ -880,16 +890,35 @@ export function Chat({
               ) : row.kind === "asked" ? (
                 <AskedLine row={row} connection={state.connection} />
               ) : (
-                <RowView
-                  row={row}
-                  taskKey={task.key}
-                  onScreen={onScreen.has(rowKey(row))}
-                  files={files}
-                  actions={actions.env}
-                  cards={cards}
-                  column={{ above: previous?.kind === "action", below: next?.kind === "action" }}
-                  onEventDisclosureChange={eventDisclosureChanged}
-                />
+                // Drawn again only when it or what it draws from changed (`MessageEnv.drawn`,
+                // `ActionCards.drawn`). A message in the outbox is a new row each draw, so it is
+                // drawn every time. What a row calls when its card or event opens touches only
+                // refs, so one from an earlier draw does the same.
+                draw(
+                  rowKey(row),
+                  row,
+                  [
+                    task.key,
+                    onScreen.has(rowKey(row)),
+                    files?.drawnOn,
+                    files?.canLoad,
+                    row.kind === "action" ? cards?.drawn : actions.env?.drawn,
+                    above,
+                    below,
+                  ],
+                  () => (
+                    <RowView
+                      row={row}
+                      taskKey={task.key}
+                      onScreen={onScreen.has(rowKey(row))}
+                      files={files}
+                      actions={actions.env}
+                      cards={cards}
+                      column={{ above, below }}
+                      onEventDisclosureChange={eventDisclosureChanged}
+                    />
+                  ),
+                )
               )}
             </View>
           );

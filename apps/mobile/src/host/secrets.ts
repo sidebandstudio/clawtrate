@@ -31,19 +31,38 @@ function tokensIn(key: string, value: string): string[] {
   return [];
 }
 
+/** How many credentials each host's `redact` has learned (`generationOf`). */
+const generations = new WeakMap<(text: string) => string, () => number>();
+
+/**
+ * Which generation of the credentials `redact` scrubs: it changes each time one is learned, so
+ * whatever was scrubbed with an earlier generation and kept is scrubbed again before it is shown
+ * (`presentation/kept.ts`). Any other function is always the same generation.
+ */
+export function generationOf(redact: (text: string) => string): number {
+  return generations.get(redact)?.() ?? 0;
+}
+
 export function createSecrets(): Secrets {
   const known = new Set<string>();
+  let generation = 0;
+  const redact = (text: string) => {
+    let out = text;
+    for (const secret of [...known].sort((a, b) => b.length - a.length))
+      if (out.includes(secret)) out = out.split(secret).join(REDACTED);
+    return out;
+  };
+  generations.set(redact, () => generation);
   return {
     learn(key, value) {
       if (value === null) return;
-      for (const token of tokensIn(key, value)) if (token !== "") known.add(token);
+      for (const token of tokensIn(key, value))
+        if (token !== "" && !known.has(token)) {
+          known.add(token);
+          generation += 1;
+        }
     },
-    redact(text) {
-      let out = text;
-      for (const secret of [...known].sort((a, b) => b.length - a.length))
-        if (out.includes(secret)) out = out.split(secret).join(REDACTED);
-      return out;
-    },
+    redact,
   };
 }
 

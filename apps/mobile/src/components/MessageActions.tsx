@@ -43,6 +43,7 @@ import {
   replyQuoteWords,
 } from "../../../../packages/ui/src/message-words.ts";
 import { elsewhere } from "../presentation/composer.ts";
+import { createLast } from "../presentation/kept.ts";
 import {
   MESSAGE_ACTION_WORDS as W,
   messageActions,
@@ -82,6 +83,13 @@ export type MessageEnv = {
   select: (text: string) => void;
   /** Show the system's sheet, titled when `title` isn't empty; a choice acts only where opened. */
   sheet: (title: string, choices: SheetChoice[]) => void;
+  /**
+   * The same object while what a message draws from this is the same: the bot's name, whether
+   * the connection writes, and the reactions. A message is drawn again only when this or its row
+   * changes (`Chat`), and acts through the env it was drawn with, so what an env does reads where
+   * the chat is now.
+   */
+  drawn: object;
 };
 
 /** A choice in a sheet: its words, whether it writes, and what it does. */
@@ -119,13 +127,13 @@ export function useMessageActions({
   const scrolls = useRef(0);
   // Where the chat is now, for a sheet whose choice comes later; whether it is still here; and
   // whether a sheet is open.
-  const latest = useRef({ taskKey, connection, opened, writes });
+  const latest = useRef({ taskKey, connection, opened, writes, scheme });
   const mounted = useRef(false);
   // The owner of this chat's sheets: putting them away never closes the task list's.
   const owner = useRef({});
   const dismiss = () => dismissSheet(owner.current);
   useEffect(() => {
-    latest.current = { taskKey, connection, opened, writes };
+    latest.current = { taskKey, connection, opened, writes, scheme };
   });
   useEffect(() => {
     mounted.current = true;
@@ -157,14 +165,15 @@ export function useMessageActions({
     );
   };
   const sheet = (title: string, choices: SheetChoice[]) => {
-    const at = { taskKey, stamp: opened };
+    const now = latest.current;
+    const at = { taskKey: now.taskKey, stamp: now.opened };
     showSheet(
       owner.current,
       {
         ...(title ? { title } : {}),
         options: [...choices.map((choice) => choice.label), W.cancel],
         cancelButtonIndex: choices.length,
-        userInterfaceStyle: scheme,
+        userInterfaceStyle: now.scheme,
       },
       (index) => {
         const choice = choices[index];
@@ -175,8 +184,10 @@ export function useMessageActions({
   const [replying, setReplying] = useState<{ draft: string; target: ReplyTarget } | null>(null);
   const [selecting, setSelecting] = useState<{ draft: string; text: string } | null>(null);
   // The composer's draft, where the chat is now; asked only while a reply or the sheet is open.
-  const here = () => drafts.place(connection, taskKey).key;
+  const here = (at = { connection, taskKey }) => drafts.place(at.connection, at.taskKey).key;
   const open = selecting && selecting.draft === here() ? selecting : null;
+  const [last] = useState(() => createLast<object>());
+  const drawn = last([botName, writes, transcript?.reactions], () => ({}));
   const env: MessageEnv | null = transcript
     ? {
         taskKey,
@@ -184,9 +195,10 @@ export function useMessageActions({
         botName,
         writes,
         scrolls,
-        reply: (target) => setReplying({ draft: here(), target }),
-        select: (text) => setSelecting({ draft: here(), text }),
+        reply: (target) => setReplying({ draft: here(latest.current), target }),
+        select: (text) => setSelecting({ draft: here(latest.current), text }),
         sheet,
+        drawn,
       }
     : null;
   return {
