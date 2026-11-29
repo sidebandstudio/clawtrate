@@ -2,7 +2,8 @@
 // #993's run the app wasn't in front 30 s after `simctl launch`, and the log couldn't say whether
 // iOS left it behind or the app ended. The Simulator meets this only by chance, so each case is
 // proven here, with stand-ins for Maestro's wait and for `xcrun simctl`, and crash reports
-// written to a folder of the test's own.
+// written to a folder of the test's own. So is what F-063 does when the app comes back from
+// Safari as a new process (#1109): on #1084 and #1096 it was on Home, not in the chat it left.
 
 import {
   chmodSync,
@@ -16,7 +17,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { backInFront, simctlWithin, type SimctlResult } from "../simulator/harness.ts";
+import {
+  backInFront,
+  backWhereItWas,
+  simctlRead,
+  type AppProcess,
+  type SimctlResult,
+} from "../simulator/harness.ts";
 
 const DEVICE = "5F0B2C9E-1100-4000-8000-00000000A11D";
 const BUNDLE = "dev.clawtrate.mobile";
@@ -26,10 +33,14 @@ const SINCE = Date.now() - 60_000;
 const HOME = ["", "Users", "someone"].join("/");
 
 const answer = (stdout: string): SimctlResult => ({ status: 0, stdout, stderr: "" });
-/** What `simctlWithin` gives for a run that failed in this way. */
-const ended = (said: string): SimctlResult => ({ status: null, stdout: "", stderr: `${said}\n` });
-/** What `simctlWithin` gives for a run its limit stopped. */
-const stopped = (limitMs: number) => ended(`stopped after ${limitMs / 1000} s with no answer`);
+/** What spawnSync gives for a run its limit stopped: killed, with no status. */
+const stopped = (): SimctlResult => ({
+  status: null,
+  signal: "SIGKILL",
+  stdout: "",
+  stderr: "",
+  error: Object.assign(new Error("spawnSync xcrun ETIMEDOUT"), { code: "ETIMEDOUT" }),
+});
 
 /**
  * `launchctl list` in the device, as the iOS 27 Simulator prints it, with the app's process when
@@ -63,7 +74,10 @@ function maestro(...shows: boolean[]) {
   return { names, wait, during: (action: (name: string) => void) => (during = action) };
 }
 
-/** A stand-in for `xcrun simctl` that gives these results in turn, with each run and its limit. */
+/**
+ * A stand-in for `xcrun simctl` that gives these results in turn, with each run and its limit. A
+ * run its limit stopped took all of it, on the test's clock.
+ */
 function simctl(...results: SimctlResult[]) {
   const runs: string[][] = [];
   const limits: number[] = [];
@@ -72,6 +86,8 @@ function simctl(...results: SimctlResult[]) {
     limits.push(limitMs);
     const result = results[runs.length - 1];
     if (!result) throw new Error(`simctl ran ${runs.length} times`);
+    if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT")
+      vi.setSystemTime(Date.now() + limitMs);
     return result;
   };
   return { runs, limits, run };
@@ -165,16 +181,34 @@ const RUNNING = "the app's process is running (PID 4242)";
 const MISSED = 'Steps "back-in-front" failed:\nAssert that id: home is visible... FAILED';
 const MISSED_AGAIN =
   'Steps "back-in-front-again" failed:\nAssert that id: home is visible... FAILED';
-const CRASHED =
-  "it crashed since the check began: EXC_CRASH (SIGABRT), top frames __pthread_kill | pthread_kill | abort | Clawtrate | facebook::react::JSIExecutor::callFunction";
+const CRASH_WORDS =
+  "EXC_CRASH (SIGABRT), top frames __pthread_kill | pthread_kill | abort | Clawtrate | facebook::react::JSIExecutor::callFunction";
+const CRASHED = `it crashed since the check began: ${CRASH_WORDS}`;
 const SHOWED = `notice: Home showed after the app was launched once more, and ${NO_CRASH}.`;
+/** What a relaunch says of the app's process: PID 4242 when it left, PID 5151 once it is back. */
+const NEW_PID = "Its process was PID 4242 when it left and is PID 5151 now.";
+const FOR_MEMORY = "No crash report, so iOS most likely ended it for memory.";
+/** What `simctlRead` says of a process list whose one attempt spent its minute in all. */
+const UNREAD = `simctl spawn ${DEVICE} launchctl list: ran out of its 60000 ms`;
+
+/** How the check failed, or null when it passed. */
+const failure = (done: Promise<void>) =>
+  done.then(
+    () => null,
+    (error: Error) => error.message,
+  );
 
 describe("backInFront", () => {
   beforeEach(() => {
     vi.stubEnv("CLAWTRATE_IOS_DEVICE", DEVICE);
     vi.stubEnv("CLAWTRATE_IOS_BUNDLE", BUNDLE);
+    // The process list's minute in all is kept on this clock, which moves only as `simctl` says.
+    vi.useFakeTimers({ toFake: ["Date"] });
   });
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
 
   /** `backInFront` with these stand-ins and report folders, and each notice it gave. */
   function check(
@@ -185,6 +219,7 @@ describe("backInFront", () => {
     const notices: string[] = [];
     const done = backInFront(home.wait, {
       since: SINCE,
+      before: { pid: "4242" },
       annotate: async (message, type) => notices.push(`${type}: ${message}`),
       run: device.run,
       reports: dirs,
@@ -192,15 +227,11 @@ describe("backInFront", () => {
     return { done, notices };
   }
 
-  /** How the check failed, or null when it passed. */
-  const failure = (done: Promise<void>) =>
-    done.then(
-      () => null,
-      (error: Error) => error.message,
-    );
-
-  /** A running app that stayed behind, and the second launch that brings it forward. */
-  const behind = () => simctl(processes(4242), answer(`${BUNDLE}: 4242\n`));
+  /**
+   * A running app that stayed behind, the second launch that brings it forward, and the same
+   * process once Home shows.
+   */
+  const behind = () => simctl(processes(4242), answer(`${BUNDLE}: 4242\n`), processes(4242));
 
   it("passes when Home shows, and asks the device nothing", async () => {
     const home = maestro(true);
@@ -221,8 +252,9 @@ describe("backInFront", () => {
     expect(device.runs).toEqual([
       ["spawn", DEVICE, "launchctl", "list"],
       ["launch", DEVICE, BUNDLE],
+      ["spawn", DEVICE, "launchctl", "list"],
     ]);
-    expect(device.limits).toEqual([60_000, 2 * 60_000]);
+    expect(device.limits).toEqual([60_000, 2 * 60_000, 60_000]);
     expect(notices).toEqual([
       `notice: Home didn't show after the app was brought back: ${RUNNING}, and ${NO_CRASH}.`,
       SHOWED,
@@ -247,6 +279,23 @@ describe("backInFront", () => {
     expect(notices[1]).toBe(
       `notice: Home didn't show after one more launch either: ${RUNNING}, and ${NO_CRASH}.`,
     );
+  });
+
+  it("fails at once when its limit stops the second launch, and doesn't launch the app a third time", async () => {
+    const home = maestro(false, true);
+    const device = simctl(processes(4242), stopped(), answer(`${BUNDLE}: 4242\n`));
+    const { done } = check(home, device, reports());
+    await expect(done).rejects.toThrow(
+      new Error(
+        [
+          MISSED,
+          `When Home didn't show, ${RUNNING}, and ${NO_CRASH}.`,
+          `Launching it once more failed: simctl launch ${DEVICE} ${BUNDLE}: stopped after 120 s with no answer`,
+        ].join("\n"),
+      ),
+    );
+    expect(device.runs.map((args) => args[0])).toEqual(["spawn", "launch"]);
+    expect(home.names).toEqual(["back-in-front"]);
   });
 
   it.each([
@@ -427,51 +476,236 @@ describe("backInFront", () => {
 
   it("names a process list it couldn't read, doesn't hide Maestro's failure, and doesn't launch the app again", async () => {
     const home = maestro(false, true);
-    const device = simctl(stopped(60_000), answer(""));
+    const device = simctl(stopped(), answer(""));
     const { done } = check(home, device, reports());
+    // Its one attempt spent the minute in all, so there was no time to ask again.
     await expect(done).rejects.toThrow(
       new Error(
-        `${MISSED}\nWhen Home didn't show, the device's process list couldn't be read (simctl spawn ${DEVICE} launchctl list: stopped after 60 s with no answer), and ${NO_CRASH}.`,
+        `${MISSED}\nWhen Home didn't show, the device's process list couldn't be read (${UNREAD}), and ${NO_CRASH}.`,
       ),
     );
     expect(device.runs).toHaveLength(1);
     expect(home.names).toEqual(["back-in-front"]);
   });
+
+  it("fails as a relaunch, with the crash, when Home shows after one more launch but the process is new and its report was written while the process list was read", async () => {
+    const home = maestro(false, true);
+    const dir = reports();
+    // Asked about as PID 4242, it then ended, and one more launch started PID 5151, which shows
+    // Home. Its crash report is written as the process list is read, before the search.
+    const device = simctl(processes(4242), answer(`${BUNDLE}: 5151\n`), processes(5151));
+    const run = (args: string[], limitMs: number) => {
+      if (device.runs.length === 2) writeFileSync(join(dir, "Clawtrate-late.ips"), report());
+      return device.run(args, limitMs);
+    };
+    const { done, notices } = check(home, { ...device, run }, dir);
+    expect(await failure(done)).toBe(
+      [
+        MISSED,
+        `When Home didn't show, ${RUNNING}, and ${NO_CRASH}.`,
+        `After one more launch Home showed, but iOS had ended the app while it was away. ${NEW_PID} It crashed since it left: ${CRASH_WORDS}.`,
+      ].join("\n"),
+    );
+    expect(device.runs.map((args) => args[0])).toEqual(["spawn", "launch", "spawn"]);
+    expect(notices).toEqual([
+      `notice: Home didn't show after the app was brought back: ${RUNNING}, and ${NO_CRASH}.`,
+      `notice: Home showed after the app was launched once more, and ${CRASHED}.`,
+    ]);
+  });
+
+  it("fails as a relaunch, most likely for memory, when Home shows after one more launch, the process is new and no crash report is found", async () => {
+    const home = maestro(false, true);
+    const device = simctl(processes(4242), answer(`${BUNDLE}: 5151\n`), processes(5151));
+    const { done, notices } = check(home, device, reports());
+    expect(await failure(done)).toBe(
+      [
+        MISSED,
+        `When Home didn't show, ${RUNNING}, and ${NO_CRASH}.`,
+        `After one more launch Home showed, but iOS had ended the app while it was away. ${NEW_PID} ${FOR_MEMORY}`,
+      ].join("\n"),
+    );
+    expect(notices.at(-1)).toBe(SHOWED);
+  });
+
+  it("passes when Home shows after one more launch though its process when it left is unknown, and says so", async () => {
+    const home = maestro(false, true);
+    const device = behind();
+    const notices: string[] = [];
+    await backInFront(home.wait, {
+      since: SINCE,
+      before: { unread: UNREAD },
+      annotate: async (message, type) => notices.push(`${type}: ${message}`),
+      run: device.run,
+      reports: [reports()],
+    });
+    expect(notices).toEqual([
+      `notice: Home didn't show after the app was brought back: ${RUNNING}, and ${NO_CRASH}.`,
+      SHOWED,
+      `notice: Home showed after one more launch, but whether iOS ended the app while it was away isn't known: the device's process list couldn't be read when it left (${UNREAD}).`,
+    ]);
+  });
+});
+
+describe("backWhereItWas", () => {
+  beforeEach(() => {
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", DEVICE);
+    vi.stubEnv("CLAWTRATE_IOS_BUNDLE", BUNDLE);
+    vi.useFakeTimers({ toFake: ["Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  /** F-063's first return from Safari, with the app's process `before` it left. */
+  const back = (
+    before: AppProcess,
+    home: ReturnType<typeof maestro>,
+    device: ReturnType<typeof simctl>,
+    ...dirs: string[]
+  ) =>
+    backWhereItWas("back-for-plain", home.wait, {
+      since: SINCE,
+      before,
+      run: device.run,
+      reports: dirs,
+    });
+
+  const LEFT_AS = { pid: "4242" };
+  const PLAIN_MISSED = 'Steps "back-for-plain" failed:\nAssert that id: home is visible... FAILED';
+  const ENDED = `iOS ended the app while it was away, so "back-for-plain" can't find it where it was.`;
+
+  it("fails as before when the app is the same process and isn't where it was", async () => {
+    const home = maestro(false);
+    const device = simctl(processes(4242));
+    const done = back(LEFT_AS, home, device, reports());
+    await expect(done).rejects.toThrow(new Error(PLAIN_MISSED));
+    expect(home.names).toEqual(["back-for-plain"]);
+    expect(device.runs).toEqual([["spawn", DEVICE, "launchctl", "list"]]);
+    expect(device.limits).toEqual([60_000]);
+  });
+
+  it("passes when the app is the same process and is where it was", async () => {
+    const home = maestro(true);
+    await expect(back(LEFT_AS, home, simctl(processes(4242)), reports())).resolves.toBeUndefined();
+    expect(home.names).toEqual(["back-for-plain"]);
+  });
+
+  it("fails at once when the app is a new process, with its crash since it left and no path, and doesn't wait or launch it again", async () => {
+    const home = maestro(true);
+    const device = simctl(processes(5151));
+    const dir = reports(
+      { name: "Clawtrate-before.ips", text: report(), at: SINCE - 60_000 },
+      { name: "Clawtrate.ips", text: report() },
+    );
+    const failed = await failure(back(LEFT_AS, home, device, dir));
+    expect(failed).toBe(`${ENDED} ${NEW_PID} It crashed since it left: ${CRASH_WORDS}.`);
+    expect(failed).not.toMatch(/\/|someone|Abort trap|abort\(\) called|sixthFrameNotNamed/);
+    expect(home.names).toEqual([]);
+    expect(device.runs).toEqual([["spawn", DEVICE, "launchctl", "list"]]);
+  });
+
+  it("fails at once when the app is a new process with no crash report since it left, saying iOS most likely ended it for memory", async () => {
+    const home = maestro(true);
+    const dir = reports(
+      { name: "Clawtrate-before.ips", text: report(), at: SINCE - 60_000 },
+      { name: "Preferences.ips", text: report({ bundle: "com.apple.Preferences" }) },
+      { name: "Clawtrate-c.ips", text: "not a report\nnor this\n" },
+    );
+    expect(await failure(back(LEFT_AS, home, simctl(processes(5151)), dir))).toBe(
+      `${ENDED} ${NEW_PID} No crash report (1 unreadable report), so iOS most likely ended it for memory.`,
+    );
+    expect(home.names).toEqual([]);
+  });
+
+  it.each([
+    [
+      "had no process when it left",
+      { pid: null },
+      5151,
+      "wasn't running when it left and is PID 5151",
+    ],
+    [
+      "has no process once it is back",
+      LEFT_AS,
+      undefined,
+      "was PID 4242 when it left and isn't running",
+    ],
+  ])("fails at once as a relaunch when the app %s", async (_, before, pid, said) => {
+    const home = maestro(true);
+    expect(await failure(back(before, home, simctl(processes(pid)), reports()))).toBe(
+      `${ENDED} Its process ${said} now. ${FOR_MEMORY}`,
+    );
+    expect(home.names).toEqual([]);
+  });
+
+  it.each([
+    ["when it left", { unread: UNREAD }, processes(4242)],
+    ["once it was back", LEFT_AS, stopped()],
+  ])(
+    "leaves the check to Maestro when the process list couldn't be read %s, and names that after Maestro's failure",
+    async (when, before, list) => {
+      const failed = back(before, maestro(false), simctl(list), reports());
+      await expect(failed).rejects.toThrow(
+        new Error(
+          `${PLAIN_MISSED}\nWhether iOS ended the app while it was away isn't known: the device's process list couldn't be read ${when} (${UNREAD}).`,
+        ),
+      );
+      const passed = back(before, maestro(true), simctl(list), reports());
+      await expect(passed).resolves.toBeUndefined();
+    },
+  );
 });
 
 // The stand-in is a shell script, and the Simulator checks run only on a Mac.
-describe.skipIf(process.platform === "win32")("simctlWithin", () => {
-  afterEach(() => vi.unstubAllEnvs());
+describe.skipIf(process.platform === "win32")(
+  "a simctl read through the checks' own runner",
+  () => {
+    afterEach(() => vi.unstubAllEnvs());
 
-  /** An `xcrun` of the test's own running this shell script, first on the PATH. */
-  function xcrun(script: string) {
-    const dir = tempDir("ctu-xcrun-");
-    writeFileSync(join(dir, "xcrun"), `#!/bin/sh\n${script}\n`);
-    chmodSync(join(dir, "xcrun"), 0o755);
-    vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
-  }
+    /** An `xcrun` of the test's own running this shell script, first on the PATH. */
+    function xcrun(script: string) {
+      const dir = tempDir("ctu-xcrun-");
+      writeFileSync(join(dir, "xcrun"), `#!/bin/sh\n${script}\n`);
+      chmodSync(join(dir, "xcrun"), 0o755);
+      vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
+    }
 
-  it("stops a simctl that never answers at its limit, even one that ignores SIGTERM, and says so", () => {
-    // It ignores SIGTERM from its start, since an ignored signal stays ignored across `exec`, and
-    // would end by itself only after 20 seconds.
-    xcrun("trap '' TERM\nexec sleep 20");
-    const begun = Date.now();
-    expect(simctlWithin(["pbpaste", DEVICE], 300)).toEqual(stopped(300));
-    expect(Date.now() - begun).toBeLessThan(5_000);
-  });
+    /** `simctl pbpaste` as the checks read it, with `totalMs` in all when given. */
+    const pbpaste = (totalMs?: number) => () =>
+      simctlRead(
+        ["pbpaste", DEVICE],
+        undefined,
+        undefined,
+        totalMs === undefined ? undefined : { ms: totalMs, now: () => Date.now() },
+      );
 
-  it("fails a run whose answer passes its buffer, even one that exits 0", () => {
-    xcrun(`head -c ${64 * 1024 * 1024 + 1} /dev/zero\nexit 0`);
-    expect(simctlWithin(["pbpaste", DEVICE], 30_000)).toEqual(ended("failed (ENOBUFS)"));
-  });
+    it("stops a simctl that never answers at its limit, even one that ignores SIGTERM, and says so", () => {
+      // It ignores SIGTERM from its start, since an ignored signal stays ignored across `exec`, and
+      // would end by itself only after 20 seconds. With 300 ms in all, its one attempt spends them.
+      xcrun("trap '' TERM\nexec sleep 20");
+      const begun = Date.now();
+      expect(pbpaste(300)).toThrow(new Error(`simctl pbpaste ${DEVICE}: ran out of its 300 ms`));
+      expect(Date.now() - begun).toBeLessThan(5_000);
+    });
 
-  it("fails a run that couldn't start", () => {
-    vi.stubEnv("PATH", tempDir("ctu-no-xcrun-"));
-    expect(simctlWithin(["pbpaste", DEVICE], 30_000)).toEqual(ended("failed (ENOENT)"));
-  });
+    it("fails a run whose answer passes its buffer, even one that exits 0", () => {
+      xcrun(`head -c ${64 * 1024 * 1024 + 1} /dev/zero\nexit 0`);
+      expect(pbpaste()).toThrow(
+        new Error(`simctl pbpaste ${DEVICE}: the run failed with ENOBUFS\n`),
+      );
+    });
 
-  it("fails a run a signal ended", () => {
-    xcrun("kill -TERM $$");
-    expect(simctlWithin(["pbpaste", DEVICE], 30_000)).toEqual(ended("ended by SIGTERM"));
-  });
-});
+    it("fails a run that couldn't start", () => {
+      vi.stubEnv("PATH", tempDir("ctu-no-xcrun-"));
+      expect(pbpaste()).toThrow(
+        new Error(`simctl pbpaste ${DEVICE}: the run failed with ENOENT\n`),
+      );
+    });
+
+    it("fails a run a signal ended", () => {
+      xcrun("kill -TERM $$");
+      expect(pbpaste()).toThrow(new Error(`simctl pbpaste ${DEVICE}: ended by SIGTERM\n`));
+    });
+  },
+);

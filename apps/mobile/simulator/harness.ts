@@ -5,9 +5,10 @@
 // protected address for the gateway.
 
 import { isUtf8 } from "node:buffer";
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync, type ChildProcess } from "node:child_process";
 import {
   closeSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -19,7 +20,13 @@ import {
   writeFileSync,
   type Dirent,
 } from "node:fs";
-import { request as httpRequest, type ServerResponse } from "node:http";
+import {
+  request as httpRequest,
+  type ClientRequest,
+  type IncomingMessage,
+  type Server as HttpServer,
+  type ServerResponse,
+} from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { createServer, Socket, type Server } from "node:net";
 import { homedir, networkInterfaces, tmpdir } from "node:os";
@@ -129,9 +136,22 @@ export async function steps(
 const DRIVER_DID_NOT_START =
   /iOS driver not ready in time|operation never finished bootstrapping|IOSDriverTimeoutException/;
 
-/** A server's close, bounded: a socket that lingers does not hold the checks. */
-export function closeWithin(close: Promise<void>, ms = 5_000): Promise<void> {
-  return Promise.race([close, new Promise<void>((resolve) => setTimeout(resolve, ms))]);
+/**
+ * A server's close, or another end, bounded: a socket that lingers does not hold the checks.
+ * The bound's timer is cleared once either is done, so it doesn't outlive the close either.
+ */
+export async function closeWithin(close: Promise<void>, ms = 5_000): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      close,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export type Selector = { id?: string; text?: string; [key: string]: unknown };
@@ -383,29 +403,102 @@ async function mistyped(commands: Step[], output: string): Promise<string> {
 type Node = { attributes?: Record<string, string>; children?: Node[] };
 const BOUNDS = /\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/;
 
+/** A Maestro run's process: what kills it, and whether it has exited, and how. */
+export type MaestroChild = Pick<ChildProcess, "kill" | "exitCode" | "signalCode">;
+
+/** How a Maestro command is run: its process, and what it wrote, once the run has ended. */
+export type MaestroRun = (
+  file: string,
+  args: string[],
+  options: { maxBuffer: number },
+) => { child: MaestroChild; done: Promise<{ stdout: string; stderr: string }> };
+
+/** `execFile`, whose promise settles once the process has exited and its output has closed. */
+export const maestroRun: MaestroRun = (file, args, options) => {
+  const running = run(file, args, options);
+  return { child: running.child, done: running };
+};
+
+/** How long a run killed by its signal is waited for, at most, before the read says it didn't end. */
+export const KILLED_MS = 30_000;
+
+/** A read whose Maestro run hadn't ended `KILLED_MS` after its SIGKILL, and why, by its process. */
+export class NotStopped extends Error {
+  readonly why: "didn't stop after SIGKILL" | "was killed, but its output stayed open";
+  constructor(why: NotStopped["why"]) {
+    super(`The screen read ${why}.`);
+    this.why = why;
+  }
+}
+
+/**
+ * A run's `done`; once `signal` is aborted, its process is killed with SIGKILL, which can't be
+ * ignored. `execFile`'s own `signal` sends SIGTERM whatever `killSignal` says, and settles at
+ * once, while the process may still run. The run is then waited for until it has ended, up to
+ * `KILLED_MS`, past which this fails with `NotStopped`: by the process's exit code and signal,
+ * it is still alive, or it has exited and something else holds its output open.
+ */
+function killedOnAbort<T>(done: Promise<T>, child: MaestroChild, signal: AbortSignal): Promise<T> {
+  let backstop: ReturnType<typeof setTimeout> | undefined;
+  let kill = () => {};
+  const unended = new Promise<never>((_resolve, reject) => {
+    kill = () => {
+      child.kill("SIGKILL");
+      backstop = setTimeout(() => {
+        const exited = child.exitCode !== null || child.signalCode !== null;
+        reject(
+          new NotStopped(
+            exited ? "was killed, but its output stayed open" : "didn't stop after SIGKILL",
+          ),
+        );
+      }, KILLED_MS);
+    };
+  });
+  if (signal.aborted) kill();
+  else signal.addEventListener("abort", kill, { once: true });
+  done
+    .finally(() => {
+      signal.removeEventListener("abort", kill);
+      clearTimeout(backstop);
+    })
+    .catch(() => {});
+  return Promise.race([done, unended]);
+}
+
 /**
  * Maestro's view of the screen, as JSON text. Like `steps`, a driver that did
  * not start is no result of the app's: it is asked once more, with the runner
- * installed afresh. With `timeoutMs`, a try that takes longer is stopped and fails.
+ * installed afresh. With `signal`, the read ends when it is aborted: the try
+ * running then is killed (`killedOnAbort`) and waited for, and no try starts after it.
+ * Nor does one, the first included, start once `deadline` (a time as `performance.now()` gives it, which a change
+ * of the wall clock doesn't move, as it doesn't move a timer) has passed, though
+ * the timer that aborts `signal` may not have run yet.
  */
-async function hierarchy(timeoutMs?: number): Promise<string> {
+async function hierarchy(
+  signal?: AbortSignal,
+  deadline?: number,
+  maestro: MaestroRun = maestroRun,
+): Promise<string> {
   for (let attempt = 1; ; attempt += 1) {
+    signal?.throwIfAborted();
+    if (deadline !== undefined && performance.now() >= deadline)
+      throw new Error("the time for Maestro's view of the screen had passed");
+    const { child, done } = maestro(
+      need("CLAWTRATE_IOS_MAESTRO"),
+      [
+        "--device",
+        env.device,
+        "hierarchy",
+        attempt === 1 ? "--no-reinstall-driver" : "--reinstall-driver",
+      ],
+      { maxBuffer: 64 * 1024 * 1024 },
+    );
     try {
-      const { stdout } = await run(
-        need("CLAWTRATE_IOS_MAESTRO"),
-        [
-          "--device",
-          env.device,
-          "hierarchy",
-          attempt === 1 ? "--no-reinstall-driver" : "--reinstall-driver",
-        ],
-        {
-          maxBuffer: 64 * 1024 * 1024,
-          ...(timeoutMs ? { timeout: timeoutMs, killSignal: "SIGKILL" as const } : {}),
-        },
-      );
+      const { stdout } = await (signal ? killedOnAbort(done, child, signal) : done);
       return stdout;
     } catch (error) {
+      // Stopped: no second try, whatever the first one said.
+      if (signal?.aborted) throw error;
       const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
       if (attempt === 1 && DRIVER_DID_NOT_START.test(`${stdout}${stderr}`)) continue;
       throw error;
@@ -445,11 +538,12 @@ export async function layout(): Promise<
 
 /**
  * The text each element with an id holds now: a field's value, as Maestro reads it.
- * Read only to explain a failure, so a read that stalls is stopped after two
- * minutes rather than hold back the failure it explains.
+ * Read only to explain a failure, so a read that stalls, its second try included,
+ * is stopped after two minutes rather than hold back the failure it explains.
  */
 async function fieldTexts(): Promise<Map<string, string>> {
-  const stdout = await hierarchy(2 * 60_000);
+  const limit = 2 * 60_000;
+  const stdout = await hierarchy(AbortSignal.timeout(limit), performance.now() + limit);
   const tree = JSON.parse(stdout.slice(stdout.indexOf("{"))) as Node;
   const found = new Map<string, string>();
   const walk = (node: Node) => {
@@ -560,29 +654,125 @@ export function near(a: number[], b: number[], tolerance = 6): boolean {
   return a.every((value, i) => Math.abs(value - b[i]!) <= tolerance);
 }
 
-/** How one `xcrun simctl` run ended. */
-export type SimctlResult = { status: number | null; stdout: string; stderr: string };
+/**
+ * How one `xcrun simctl` run ended. `error` is set when it did not run to its
+ * end: `ETIMEDOUT` when its time limit stopped it, `ENOBUFS` when it printed
+ * more than is kept. Its exit status may still be 0, its output cut short.
+ * `signal` is set when a signal ended it, with no status and often no error.
+ */
+export type SimctlResult = {
+  status: number | null;
+  signal?: NodeJS.Signals | null;
+  stdout: string;
+  stderr: string;
+  error?: Error;
+};
 
-// The device's unified log (`appLog`) can run past spawnSync's 1 MB default. With `timeoutMs`, a
-// run that takes longer is stopped and fails.
-const xcrunSimctl = (args: string[], timeoutMs?: number): SimctlResult =>
-  spawnSync("xcrun", ["simctl", ...args], {
+/** Runs `xcrun simctl` with these arguments, stopped once it has taken `limitMs`. */
+export type SimctlRunner = (args: string[], limitMs: number) => SimctlResult;
+
+/**
+ * Run a program to its end, or stop it at `limitMs` with `ETIMEDOUT`. It is
+ * killed outright, since a hung program may ignore SIGTERM, and spawnSync would
+ * then wait for it to end by itself. `input` goes to its stdin.
+ */
+export function runWithin(
+  command: string,
+  args: string[],
+  limitMs: number,
+  input?: string,
+): SimctlResult {
+  // The device's unified log (`appLog`) can run past spawnSync's 1 MB default. A run that prints
+  // past this ends with ENOBUFS, and `simctlOutput` fails it rather than return part of its output.
+  const result = spawnSync(command, args, {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
-    ...(timeoutMs ? { timeout: timeoutMs, killSignal: "SIGKILL" as const } : {}),
+    timeout: limitMs,
+    killSignal: "SIGKILL",
+    input,
   });
+  // A run that couldn't start has no output at all, where an error's message expects text.
+  return { ...result, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+}
+
+const xcrunSimctl = (args: string[], limitMs: number, input?: string): SimctlResult =>
+  runWithin("xcrun", ["simctl", ...args], limitMs, input);
+
+/**
+ * How long one simctl run may take before it is stopped. CoreSimulator can hang
+ * without reporting a timeout of its own, and a synchronous run that never ends
+ * also holds vitest's own time limits, so the check would wait for the job's.
+ * Each limit is many times what the command takes on a loaded machine.
+ */
+function simctlLimit(args: string[]): number {
+  switch (args[0]) {
+    // Copies the app in, or deletes it with its data, and the system registers the change.
+    case "install":
+    case "uninstall":
+      return 5 * 60_000;
+    // Waits for the app's process to start, which is slow from cold on a loaded machine.
+    case "launch":
+      return 2 * 60_000;
+    // `appLog` reads the unified log back to the session's start, which can be an hour of it.
+    case "spawn":
+      return args[2] === "log" ? 5 * 60_000 : 60_000;
+    // A read, a setting, a screenshot or a terminate, each answered in seconds.
+    default:
+      return 60_000;
+  }
+}
+
+/** Whether our own limit stopped the run. simctl may still have exited 0, its output cut short. */
+function stoppedAtLimit(result: SimctlResult): boolean {
+  return (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
+}
+
+/**
+ * Whether the run came to an exit of its own: an exit status, with no signal and no error of the
+ * run's own. Only then does what simctl said about the outcome count.
+ */
+function exited(result: SimctlResult): boolean {
+  return !result.error && result.signal == null && typeof result.status === "number";
+}
 
 /** A run's output, or an error that names the command and holds what simctl said. */
-function simctlOutput(args: string[], result: SimctlResult): string {
+function simctlOutput(args: string[], result: SimctlResult, limitMs: number): string {
+  if (stoppedAtLimit(result))
+    throw new Error(
+      `simctl ${args.join(" ")}: stopped after ${limitMs / 1000} s with no answer\n${result.stderr}`,
+    );
+  // Any other error of the run's own, even at exit 0, leaves its output untrusted: with ENOBUFS,
+  // all it printed past the buffer was dropped, and a token there would go unseen.
+  if (result.error) {
+    const code = (result.error as NodeJS.ErrnoException).code ?? result.error.message;
+    throw new Error(`simctl ${args.join(" ")}: the run failed with ${code}\n${result.stderr}`);
+  }
+  // A run a signal ended said what it had up to then, which is no answer.
+  if (result.signal)
+    throw new Error(`simctl ${args.join(" ")}: ended by ${result.signal}\n${result.stderr}`);
   if (result.status !== 0) throw new Error(`simctl ${args.join(" ")}: ${result.stderr}`);
   return result.stdout;
 }
 
+/**
+ * A simctl command that changes the device, run once. One stopped at its limit,
+ * or timed out by CoreSimulator, may still have taken effect, so it fails
+ * instead of running again.
+ */
+export function simctlOnce(args: string[], run: SimctlRunner = xcrunSimctl): string {
+  const limit = simctlLimit(args);
+  return simctlOutput(args, run(args, limit), limit);
+}
+
 function simctl(...args: string[]) {
-  return simctlOutput(args, xcrunSimctl(args));
+  return simctlOnce(args);
 }
 
 const SIMCTL_READ_ATTEMPTS = 3;
+const SIMCTL_READ_PAUSE = 1_000;
+
+/** A whole read's time limit, across its attempts and the pauses between them, by `now`. */
+export type ReadLimit = { ms: number; now: () => number };
 
 /**
  * Whether simctl's diagnostic on stderr says CoreSimulator did not answer in
@@ -601,50 +791,45 @@ function simctlTimedOut(stderr: string): boolean {
  * A simctl command that only reads, such as `pbpaste`. On a loaded machine
  * CoreSimulator can time out before it answers (#1039), which is no result of
  * the app's, so the read is asked again: three times at most, a second apart,
- * and then it fails with the last error. Any other error fails at once. Never
- * use it for a command that changes the device: one that timed out may still
- * have taken effect.
+ * and then it fails with the last error. A read our own limit stopped is the
+ * same thing without CoreSimulator's word for it, and is asked again too. Any
+ * other error fails at once, including one of the run's own such as ENOBUFS,
+ * and CoreSimulator's timeout counts only from a run that came to an exit of
+ * its own, not one a signal ended. Never use it for a command that changes the
+ * device: one that timed out may still have taken effect.
+ *
+ * With `total`, the read has `total.ms` in all from its start: each attempt is
+ * given the smaller of its own limit and what is left, no attempt starts once
+ * it is spent, and it fails rather than pause when the pause would spend it.
+ * A last attempt stopped at a limit that `total` cut short fails as `total`
+ * running out, not as its own limit.
  */
 export function simctlRead(
   args: string[],
-  run: (args: string[]) => SimctlResult = xcrunSimctl,
+  run: SimctlRunner = xcrunSimctl,
   pause: (ms: number) => void = sleepSync,
+  total?: ReadLimit,
 ): string {
+  const limit = simctlLimit(args);
+  const clock = total?.now ?? (() => 0);
+  const end = total ? clock() + total.ms : Infinity;
+  const ranOut = () => new Error(`simctl ${args.join(" ")}: ran out of its ${total?.ms} ms`);
   for (let attempt = 1; ; attempt += 1) {
-    const result = run(args);
-    if (result.status === 0 || attempt === SIMCTL_READ_ATTEMPTS || !simctlTimedOut(result.stderr))
-      return simctlOutput(args, result);
-    pause(1_000);
+    const left = end - clock();
+    if (left <= 0) throw ranOut();
+    const within = Math.min(limit, left);
+    const result = run(args, within);
+    const timedOut =
+      stoppedAtLimit(result) ||
+      (exited(result) && result.status !== 0 && simctlTimedOut(result.stderr));
+    if (!timedOut || attempt === SIMCTL_READ_ATTEMPTS) {
+      if (stoppedAtLimit(result) && within < limit) throw ranOut();
+      return simctlOutput(args, result, within);
+    }
+    if (end - clock() <= SIMCTL_READ_PAUSE) throw ranOut();
+    pause(SIMCTL_READ_PAUSE);
   }
 }
-
-/** Runs `xcrun simctl` with these arguments, stopped once it has taken `limitMs`. */
-export type SimctlRunner = (args: string[], limitMs: number) => SimctlResult;
-
-/**
- * `xcrun simctl`, stopped at `limitMs`. It is killed outright, since a hung run may ignore
- * SIGTERM. A run the limit stopped, one that couldn't run or whose answer passed the buffer
- * (`ENOBUFS`), and one a signal ended all fail and say so, even when simctl exited 0 with its
- * answer cut short.
- */
-export const simctlWithin: SimctlRunner = (args, limitMs) => {
-  const result = spawnSync("xcrun", ["simctl", ...args], {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    timeout: limitMs,
-    killSignal: "SIGKILL",
-  });
-  const code = (result.error as NodeJS.ErrnoException | undefined)?.code;
-  const ended =
-    code === "ETIMEDOUT"
-      ? `stopped after ${limitMs / 1000} s with no answer`
-      : result.error
-        ? `failed (${code ?? result.error.name})`
-        : result.signal
-          ? `ended by ${result.signal}`
-          : null;
-  return ended ? { status: null, stdout: "", stderr: `${ended}\n` } : result;
-};
 
 /** Block for `ms`, as the synchronous simctl runs around it do. */
 function sleepSync(ms: number) {
@@ -710,10 +895,12 @@ export function running(bundleId: string): boolean {
   );
 }
 
-/** How long a read in the device may take before it is stopped. It answers in about a second. */
-const READ_LIMIT_MS = 60_000;
-/** How long a launch may take before it is stopped. It waits for the app's process to start. */
-const LAUNCH_LIMIT_MS = 2 * 60_000;
+/**
+ * How long the device's process list may take in all, across its attempts and pauses: one that
+ * hangs ends the read within a minute. Each attempt has `simctlLimit`'s minute, and the relaunch
+ * its two.
+ */
+const PROCESS_LIST_TOTAL_MS = 60_000;
 
 /**
  * Where this Mac writes crash reports. The Simulator's apps run as this Mac's processes, so
@@ -834,14 +1021,18 @@ function crashReport(
   }
 }
 
+/** A crash as a summary says it: its exception type, then its top frames' names. */
+const crashWords = (crash: CrashSummary) =>
+  `${crash.exception}, top frames ${crash.frames.join(" | ")}`;
+
+/** What a search of the crash reports found, and what it couldn't search, as `note` says. */
+type CrashState = { crash: CrashSummary | null; note: string; said: string };
+
 /**
  * The app's newest crash on this device since `since`, from every report in `folders`. A report
  * or a folder that can't be read is counted and skipped, and never hides the others.
  */
-function crashState(
-  folders: string[],
-  since: number,
-): { crash: CrashSummary | null; said: string } {
+function crashState(folders: string[], since: number): CrashState {
   let newest: { time: number; summary: CrashSummary } | null = null;
   let unreadable = 0;
   const unsearched: string[] = [];
@@ -867,11 +1058,72 @@ function crashState(
     ...(unreadable ? [`${unreadable} unreadable report${unreadable === 1 ? "" : "s"}`] : []),
     ...unsearched.map((code) => `a folder of reports couldn't be searched: ${code}`),
   ];
+  const note = gaps.length ? ` (${gaps.join("; ")})` : "";
   const said = crash
-    ? `it crashed since the check began: ${crash.exception}, top frames ${crash.frames.join(" | ")}`
+    ? `it crashed since the check began: ${crashWords(crash)}`
     : "no crash report for it was found since the check began";
-  return { crash, said: gaps.length ? `${said} (${gaps.join("; ")})` : said };
+  return { crash, note, said: `${said}${note}` };
 }
+
+/** The app's process: its PID, null when it has none, or why the process list couldn't be read. */
+export type AppProcess = { pid: string | null } | { unread: string };
+
+/** The app's process now, from the device's process list. */
+export function appProcess(run: SimctlRunner = xcrunSimctl): AppProcess {
+  try {
+    const list = simctlRead(["spawn", env.device, "launchctl", "list"], run, sleepSync, {
+      ms: PROCESS_LIST_TOTAL_MS,
+      now: () => Date.now(),
+    });
+    // Each line is "PID\tStatus\tLabel". An app's label is "UIKitApplication:<bundle>[…]", and
+    // its PID is "-" while the system holds its job with no process.
+    const pid = list
+      .split("\n")
+      .map((line) => line.split("\t"))
+      .find(([, , label = ""]) => label.split("[")[0] === `UIKitApplication:${env.bundle}`)?.[0];
+    return { pid: pid !== undefined && /^\d+$/.test(pid) ? pid : null };
+  } catch (error) {
+    return { unread: (error as Error).message.trim() };
+  }
+}
+
+/** When the app left the front, and its process then. */
+export type Left = { since: number; before: AppProcess };
+
+/** The time and the app's process, taken just before the app leaves the front. */
+export function leaving(run: SimctlRunner = xcrunSimctl): Left {
+  const since = Date.now();
+  return { since, before: appProcess(run) };
+}
+
+/**
+ * Whether iOS ended the app while it was away (#1109): its process `now` isn't the one it had
+ * `before` it left, or it had none then. `ended` says what the two reads showed, and `unknown`
+ * says which read failed when they can't be compared. Null when it is the same process.
+ */
+function continuity(
+  before: AppProcess,
+  now: AppProcess,
+): { ended: string } | { unknown: string } | null {
+  if ("unread" in before)
+    return {
+      unknown: `the device's process list couldn't be read when it left (${before.unread})`,
+    };
+  if ("unread" in now)
+    return {
+      unknown: `the device's process list couldn't be read once it was back (${now.unread})`,
+    };
+  if (before.pid !== null && before.pid === now.pid) return null;
+  const was = before.pid ? `was PID ${before.pid}` : "wasn't running";
+  const is = now.pid ? `is PID ${now.pid}` : "isn't running";
+  return { ended: `Its process ${was} when it left and ${is} now.` };
+}
+
+/** Why the app's process ended, from its crash report, or the lack of one. */
+const endedWhy = ({ crash, note }: CrashState) =>
+  crash
+    ? `It crashed since it left: ${crashWords(crash)}${note}.`
+    : `No crash report${note}, so iOS most likely ended it for memory.`;
 
 /** What the device says of the app: whether its process runs and whether it crashed. No paths. */
 function findings(
@@ -879,25 +1131,14 @@ function findings(
   reports: string[],
   since: number,
 ): { running: boolean; crash: CrashSummary | null; said: string } {
-  let running = false;
-  let state: string;
-  try {
-    const list = simctlRead(["spawn", env.device, "launchctl", "list"], (args) =>
-      run(args, READ_LIMIT_MS),
-    );
-    // Each line is "PID\tStatus\tLabel". An app's label is "UIKitApplication:<bundle>[…]", and
-    // its PID is "-" while the system holds its job with no process.
-    const pid = list
-      .split("\n")
-      .map((line) => line.split("\t"))
-      .find(([, , label = ""]) => label.split("[")[0] === `UIKitApplication:${env.bundle}`)?.[0];
-    running = /^\d+$/.test(pid ?? "");
-    state = running
-      ? `the app's process is running (PID ${pid})`
-      : "the app's process isn't running";
-  } catch (error) {
-    state = `the device's process list couldn't be read (${(error as Error).message.trim()})`;
-  }
+  const app = appProcess(run);
+  const running = "pid" in app && app.pid !== null;
+  const state =
+    "unread" in app
+      ? `the device's process list couldn't be read (${app.unread})`
+      : running
+        ? `the app's process is running (PID ${app.pid})`
+        : "the app's process isn't running";
   const { crash, said } = crashState(reports, since);
   return { running, crash, said: `${state}, and ${said}` };
 }
@@ -909,18 +1150,18 @@ function findings(
  * `since`. The run's report says what it said, and so does a failure. A crash is the app's own
  * failure, so it fails at once. An app that runs but stayed behind is launched once more and
  * waited for again, and a second miss fails. Even when Home shows then, a crash written since
- * fails it. Anything else fails at once. A read that fails is named instead, and never hides
- * Maestro's own failure.
+ * fails it, and so does a process other than the one it had `before` it left (#1109). Anything
+ * else fails at once. A read that fails is named instead, and never hides Maestro's own failure.
  */
 export async function backInFront(
   wait: (name: string) => Promise<unknown>,
   {
     since,
+    before: leftAs,
     annotate,
-    run = simctlWithin,
+    run = xcrunSimctl,
     reports = CRASH_REPORTS,
-  }: {
-    since: number;
+  }: Left & {
     annotate: (message: string, type: "notice") => Promise<unknown>;
     run?: SimctlRunner;
     reports?: string[];
@@ -943,20 +1184,76 @@ export async function backInFront(
 
   const args = ["launch", env.device, env.bundle, ...launchArgs];
   try {
-    simctlOutput(args, run(args, LAUNCH_LIMIT_MS));
+    simctlOnce(args, run);
   } catch (error) {
     throw fail(first, found, `Launching it once more failed: ${(error as Error).message.trim()}`);
   }
   const second = await missed("back-in-front-again");
   if (!second) {
-    const { crash, said } = crashState(reports, since);
-    await annotate(`Home showed after the app was launched once more, and ${said}.`, "notice");
-    if (crash) throw fail(first, found, `After one more launch Home showed, but ${said}.`);
+    // The process is read before the crash reports, as in `findings`, so a report written during
+    // that read is found. The process may have ended after it was asked about: one more launch
+    // then started it again, and Home shows as it would after any cold start.
+    const compared = continuity(leftAs, appProcess(run));
+    const state = crashState(reports, since);
+    await annotate(
+      `Home showed after the app was launched once more, and ${state.said}.`,
+      "notice",
+    );
+    // A new process is said first, with its crash since the app left if it has one.
+    if (compared && "ended" in compared) {
+      const ended = `iOS had ended the app while it was away. ${compared.ended} ${endedWhy(state)}`;
+      throw fail(first, found, `After one more launch Home showed, but ${ended}`);
+    }
+    if (state.crash)
+      throw fail(first, found, `After one more launch Home showed, but ${state.said}.`);
+    if (compared) {
+      const unknown = `whether iOS ended the app while it was away isn't known: ${compared.unknown}`;
+      await annotate(`Home showed after one more launch, but ${unknown}.`, "notice");
+    }
     return;
   }
   const after = findings(run, reports, since);
   await annotate(`Home didn't show after one more launch either: ${after.said}.`, "notice");
   throw fail(second, found, `After one more launch, ${after.said}.`);
+}
+
+/**
+ * Check, right after `activate()`, that the app is where it was when it `left` (#1109), with
+ * `wait`: Maestro's steps under `name`. A cold start opens on Home, so an app iOS ended while it
+ * was away comes back on Home, as if it had left its screen by itself. So its process is read
+ * first. A PID other than the one it left with, or none then, means iOS ended it: the check
+ * fails at once and says so, with the app's crash since it left or, with no crash report, that
+ * iOS most likely ended it for memory. It isn't launched again, since the check is that its
+ * screen survives, and a relaunch can't show that. The same process is left to `wait`, whose
+ * failure is the check's. A process list that couldn't be read is named after that failure.
+ */
+export async function backWhereItWas(
+  name: string,
+  wait: (name: string) => Promise<unknown>,
+  {
+    since,
+    before,
+    run = xcrunSimctl,
+    reports = CRASH_REPORTS,
+  }: Left & { run?: SimctlRunner; reports?: string[] },
+): Promise<void> {
+  const compared = continuity(before, appProcess(run));
+  if (compared && "ended" in compared) {
+    const why = endedWhy(crashState(reports, since));
+    throw new Error(
+      `iOS ended the app while it was away, so "${name}" can't find it where it was. ${compared.ended} ${why}`,
+    );
+  }
+  try {
+    await wait(name);
+  } catch (error) {
+    if (!compared) throw error;
+    const failed = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `${failed}\nWhether iOS ended the app while it was away isn't known: ${compared.unknown}.`,
+      { cause: error },
+    );
+  }
 }
 
 /** Delete the app and install it again: iOS removes its data with it, not its Keychain items. */
@@ -969,6 +1266,13 @@ export function reinstall() {
 /** What the device's pasteboard holds. */
 export function pasteboard(): string {
   return simctlRead(["pbpaste", env.device]);
+}
+
+/** Put text on the device's pasteboard. simctl reads it from stdin. */
+export function setPasteboard(text: string) {
+  const args = ["pbcopy", env.device];
+  const limit = simctlLimit(args);
+  simctlOutput(args, xcrunSimctl(args, limit, text), limit);
 }
 
 /** The system's text size, as Settings, Accessibility, Larger Text sets it. */
@@ -1008,9 +1312,10 @@ export function infoPlist(key: string): string {
 
 /**
  * The newest app-switcher snapshot iOS saved in the app's container, as pixels,
- * once one newer than `after` exists. iOS writes it as the app leaves the front.
+ * once one newer than `after` exists, waited for `ms` at most. iOS writes it as
+ * the app leaves the front.
  */
-export async function switcherSnapshot(after: number) {
+export async function switcherSnapshot(after: number, ms = 60_000) {
   const container = simctlRead(["get_app_container", env.device, env.bundle, "data"]).trim();
   const root = join(container, "Library/SplashBoard/Snapshots");
   const newest = () => {
@@ -1031,10 +1336,14 @@ export async function switcherSnapshot(after: number) {
     walk(root);
     return found.sort((a, b) => b.time - a.time)[0];
   };
-  const snapshot = await until("the switcher's snapshot", async () => {
-    const latest = newest();
-    return latest && latest.time > after ? latest : null;
-  });
+  const snapshot = await until(
+    "the switcher's snapshot",
+    async () => {
+      const latest = newest();
+      return latest && latest.time > after ? latest : null;
+    },
+    ms,
+  );
   const png = join(OUTPUT, "switcher.png");
   const converted = spawnSync("sips", ["-s", "format", "png", snapshot.path, "--out", png], {
     encoding: "utf8",
@@ -1089,13 +1398,13 @@ export async function inject(sessionKey: string, message: string): Promise<void>
 }
 
 /** Close the app, as the person would. */
-export function quit() {
-  const result = spawnSync("xcrun", ["simctl", "terminate", env.device, env.bundle], {
-    encoding: "utf8",
-  });
-  // An app that is not running has nothing to close.
-  if (result.status !== 0 && !/found nothing to terminate/.test(result.stderr))
-    throw new Error(`simctl terminate: ${result.stderr}`);
+export function quit(run: SimctlRunner = xcrunSimctl) {
+  const args = ["terminate", env.device, env.bundle];
+  const limit = simctlLimit(args);
+  const result = run(args, limit);
+  // An app that is not running has nothing to close, said by a run that came to its own exit.
+  if (exited(result) && /found nothing to terminate/.test(result.stderr)) return;
+  simctlOutput(args, result, limit);
 }
 
 /** An OpenClaw command on the checks' instance, through the dev tool's guarded runner. */
@@ -1121,6 +1430,20 @@ export function operator(displayName: string, scopes: string[]): Promise<Operato
 /** A folder in the instance's own state for a bot's workspace. */
 export function workspaceFor(name: string): string {
   return join(openInstance(env.instance).stateDir, "workspaces", name);
+}
+
+/**
+ * The checks' gateway's log, as the dev tool keeps it in the instance's run folder (or at `path`):
+ * "" when there is none, and null when it can't be read. It never throws: a failure's report
+ * goes on without it.
+ */
+export function gatewayLog(path?: string): string | null {
+  try {
+    const file = path ?? join(openInstance(env.instance).runDir, "gateway.log");
+    return existsSync(file) ? readFileSync(file, "utf8") : "";
+  } catch {
+    return null;
+  }
 }
 
 /** Keep this task's scripted reply open until the check has observed the live run. */
@@ -1727,6 +2050,98 @@ export class Proxy {
   }
 }
 
+/**
+ * A cut proxy's port, listening again so a check can count the app's attempts to connect (#644).
+ * Each connection is dropped once its request header is in and nothing is passed on, so the app
+ * reaches no gateway, as with nothing listening. `attempts` holds when each request for a
+ * WebSocket came in, in order; the app's other requests to the address are dropped uncounted.
+ * `close` frees the port for `Proxy.restore`.
+ */
+export async function countAttempts(
+  port: number,
+): Promise<{ attempts: number[]; close: () => Promise<void> }> {
+  const attempts: number[] = [];
+  const sockets = new Set<Socket>();
+  const server = createServer((client) => {
+    sockets.add(client);
+    client.on("close", () => sockets.delete(client));
+    client.on("error", () => client.destroy());
+    let head = "";
+    client.on("data", (chunk) => {
+      head += chunk.toString("latin1");
+      const end = head.indexOf("\r\n\r\n");
+      if (end < 0 && head.length < 16_384) return;
+      if (WEBSOCKET_UPGRADE.test(end < 0 ? head : head.slice(0, end + 2)))
+        attempts.push(Date.now());
+      client.destroy();
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", resolve);
+  });
+  return {
+    attempts,
+    close: async () => {
+      for (const socket of sockets) socket.destroy();
+      await closeWithin(new Promise<void>((resolve) => server.close(() => resolve())));
+    },
+  };
+}
+
+/**
+ * The longest gap between two of the app's attempts to connect that shows its backoff was reset
+ * (#644). The dropped-connection check taps Retry now once the strip says the next attempt is 12 s
+ * or more away. That wait was the 16 s or 30 s step of the backoff: core's 1 s doubles up to 30 s
+ * (`packages/core/src/client.ts`), and OpenClaw's client draws each wait from there up to a fifth
+ * more, so the 8 s step waits 9.6 s at most. Every later wait is the 30 s step, which the client
+ * draws from 25 s to 30 s. So, on its own, the app spaces its attempts 25 s or more apart from then
+ * on, and two less than 12 s apart can only follow a reset.
+ */
+const RESET_GAP_MS = 12_000;
+
+/**
+ * How long after the tap's steps end Retry now's attempt, and the one after it, may come (#644).
+ * The reset backoff's first wait is 1.2 s at most, which leaves Retry now 3.8 s to open its
+ * WebSocket, about the 4 s the check gave the strip before. The steps end after the tap, so the
+ * time a runner takes for them is added to that, never taken from it.
+ */
+export const RETRY_AT_ONCE_MS = 5_000;
+
+/**
+ * Whether Retry now reset the reconnect backoff at once while the gateway stayed out of reach
+ * (#644), from when the app's WebSockets opened (`countAttempts`): two in a row less than
+ * `RESET_GAP_MS` apart, the first no earlier than `shown`, a time after the strip said the next
+ * attempt was 12 s or more away, and the second by `RETRY_AT_ONCE_MS` after `tapped`, when the
+ * tap's steps ended. Attempts before `shown` are left out: the backoff's own first steps are less
+ * than 12 s apart. A Retry now that did nothing leaves only the backoff's own attempts, 25 s or more
+ * apart, however long the runner takes; one that acts later than that bound fails as well.
+ */
+export function retriedAtOnce(attempts: readonly number[], shown: number, tapped: number): boolean {
+  const since = attempts.filter((at) => at >= shown);
+  return since.some((at, i) => {
+    const next = since[i + 1];
+    return next !== undefined && next - at < RESET_GAP_MS && next <= tapped + RETRY_AT_ONCE_MS;
+  });
+}
+
+/**
+ * The dropped-connection check's notice on every run (#644): when the app asked for a WebSocket
+ * since counting began, in ms from `shown`, and when the tap's steps ended, so a run shows whether
+ * the backoff's own attempts come one at a time, as `retriedAtOnce` takes them to.
+ */
+export function attemptsNotice(
+  attempts: readonly number[],
+  shown: number,
+  tapped: number,
+): ReportLine {
+  const from = (at: number) => `${at < shown ? "-" : "+"}${Math.abs(at - shown)} ms`;
+  return {
+    message: `Retry now: the app asked for a WebSocket at ${attempts.map(from).join(", ") || "no time"}, from when the strip said 12 s or more; the tap's steps ended at ${from(tapped)}`,
+    type: "notice",
+  };
+}
+
 /** One HTTP request the protected address served, as it arrived. */
 export type FrontRequest = {
   method: string;
@@ -1743,6 +2158,12 @@ export type FrontRequest = {
   ms?: number;
   /** Whether its answer was sent whole, or its connection closed before that. */
   ended?: "sent" | "closed";
+  /**
+   * The gateway's side, when the front passed the request on (`passToGateway`): the status its
+   * answer's headers gave, and `ms`, milliseconds from the request's arrival until they came; or
+   * that the connection to it failed, at `ms`. Empty while neither has happened.
+   */
+  gateway?: { status?: number; ms?: number; failed?: true };
 };
 
 /**
@@ -1761,6 +2182,73 @@ export function trackAnswer(request: FrontRequest, res: ServerResponse, opened: 
     request.ended = "closed";
     request.ms = Date.now() - opened - request.at;
   });
+}
+
+/** Why the front ended a request to the gateway that hadn't answered: the front closed. */
+const FRONT_CLOSED = new Error("The protected front closed.");
+
+/**
+ * Pass `req` to the gateway on `gatewayPort`, and its answer back on `res` with a cookie added,
+ * keeping the gateway's side in `request.gateway` (`FrontRequest`). The request to the gateway
+ * runs on after the app's connection closes, so a late answer is still recorded; once its
+ * headers have come, it ends with the app's connection. It is in `upstreams` while it runs, and
+ * `endUpstreams` ends what is left there.
+ */
+export function passToGateway(
+  request: FrontRequest,
+  req: IncomingMessage,
+  res: ServerResponse,
+  gatewayPort: number,
+  opened: number,
+  upstreams: Set<ClientRequest>,
+): void {
+  const since = () => Date.now() - opened - request.at;
+  const gateway: NonNullable<FrontRequest["gateway"]> = {};
+  request.gateway = gateway;
+  const upstream = httpRequest(
+    {
+      host: "127.0.0.1",
+      port: gatewayPort,
+      method: req.method,
+      path: req.url,
+      headers: req.headers,
+      // A connection of its own, closed with its answer: none is kept in Node's shared pool,
+      // where it would outlive the front.
+      agent: false,
+    },
+    (reply) => {
+      const status = reply.statusCode ?? 502;
+      gateway.status = status;
+      gateway.ms = since();
+      // The app gave up before the gateway answered: there is no one to send the answer to.
+      if (res.destroyed) return void upstream.destroy();
+      res.writeHead(status, {
+        ...reply.headers,
+        "set-cookie": "clawtrate-front=1; Path=/; Secure; HttpOnly",
+      });
+      reply.pipe(res);
+    },
+  );
+  upstreams.add(upstream);
+  upstream.on("close", () => upstreams.delete(upstream));
+  upstream.on("error", (error) => {
+    if (error !== FRONT_CLOSED && gateway.ms === undefined) {
+      gateway.failed = true;
+      gateway.ms = since();
+    }
+    res.destroy();
+  });
+  // An answer the app's connection cut off: the rest of it isn't waited for.
+  res.on("close", () => {
+    if (gateway.ms !== undefined) upstream.destroy();
+  });
+  req.pipe(upstream);
+}
+
+/** End each request to the gateway still running in `upstreams`: the front is closing. */
+export function endUpstreams(upstreams: Set<ClientRequest>): void {
+  for (const upstream of upstreams) upstream.destroy(FRONT_CLOSED);
+  upstreams.clear();
 }
 
 /** The methods the front's log names; any other is `other`. */
@@ -1786,15 +2274,101 @@ function frontRoute(target: string): string {
 }
 
 /**
+ * The subsystem tags of the gateway's log the front prints, as OpenClaw writes them: fixed names
+ * of its own. Any other is `other`, since a tag can also name a plugin or a channel.
+ */
+const GATEWAY_TAGS = new Set([
+  "gateway",
+  "ws",
+  "admission",
+  "diagnostic",
+  "health",
+  "health-monitor",
+  "heartbeat",
+  "lifecycle",
+  "scheduler",
+  "restart",
+  "shutdown",
+  "plugins",
+  "control-ui",
+  "sessions",
+  "sessions/lifecycle",
+  "sessions/store",
+  "sessions/state-events",
+  "sessions/state-notices",
+  "session-events",
+  "agents/agent-command",
+  "agent/embedded",
+  "auto-reply/agent-turn-timing",
+  "auto-reply/reply-timing",
+  "sqlite/transaction",
+  "state/db",
+  "state/sqlite",
+  "state/worker",
+  "state/agent-db",
+  "infra/sqlite-wal",
+  "diagnostics/process",
+  "process/census",
+]);
+
+/** A line of the gateway's log as OpenClaw writes it: when, then its subsystem's tag. */
+const GATEWAY_LINE =
+  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}(?:Z|[+-]\d{2}:\d{2})) \[([^\]]*)\]/;
+
+/**
+ * The gateway log's lines from `from` to `to` (times as `Date.now()` gives them), for a request's
+ * line: each by when it was written, from the front's opening `opened` and as a UTC time, and by
+ * its subsystem's tag, one of `GATEWAY_TAGS` or `other`. Nothing else of a line is printed: its
+ * words can hold a path, a query, a session key or a device's id. A line with no time of its own
+ * is left out. Past 40 lines, the first 20 and the last 20.
+ */
+export function gatewayLines(log: string, from: number, to: number, opened: number): string[] {
+  const lines = log.split(/\r?\n/).flatMap((line) => {
+    const found = GATEWAY_LINE.exec(line);
+    const time = found ? Date.parse(found[1]!) : NaN;
+    if (!found || !(time >= from && time <= to)) return [];
+    const tag = GATEWAY_TAGS.has(found[2]!) ? found[2]! : "other";
+    const utc = new Date(time).toISOString().slice(11, 23);
+    return [`    +${((time - opened) / 1000).toFixed(1)} s ${utc}Z [${tag}]`];
+  });
+  if (lines.length === 0) return ["  The gateway's log then: (no lines)"];
+  return [
+    "  The gateway's log then:",
+    ...(lines.length <= 40
+      ? lines
+      : [...lines.slice(0, 20), `    (${lines.length - 40} more)`, ...lines.slice(-20)]),
+  ];
+}
+
+/**
+ * When the front's requests are described: its opening and `now`, as `Date.now()` gave them, and
+ * the gateway's log. With `afterwards`, the requests are as they were at `now` (`Front.snapshot`)
+ * and `afterwards` holds them as they are since: an answer the gateway gave later is told apart.
+ */
+export type FrontMoment = {
+  opened: number;
+  now: number;
+  /** The gateway's log, or null when it couldn't be read (`gatewayLog`). */
+  gatewayLog: string | null;
+  afterwards?: readonly FrontRequest[];
+};
+
+/**
  * The front's requests, one line each, for a failure's message: when each came, its method, its
  * route by a fixed name and the F-557 picture it read (`frontRoute`), and its answer's status and
  * time. No path or query is ever printed: they are public in CI, a query holds the ticket, and
- * Clawtrate's outgoing media path holds a task's session key.
+ * Clawtrate's outgoing media path holds a task's session key. A request passed to the gateway
+ * whose answer the app didn't get whole also says when the gateway answered, or that it hadn't
+ * by `moment`, and is followed by the gateway log's lines from that time (`gatewayLines`), up to
+ * `moment` at most. One the gateway answered only after `moment` says so after that.
  */
-export function describeFrontRequests(requests: readonly FrontRequest[]): string {
+export function describeFrontRequests(
+  requests: readonly FrontRequest[],
+  moment?: FrontMoment,
+): string {
   if (requests.length === 0) return "(no requests)";
   return requests
-    .map((request) => {
+    .map((request, index) => {
       const method = FRONT_METHODS.has(request.method) ? request.method : "other";
       const answer =
         request.ended === "sent"
@@ -1802,7 +2376,33 @@ export function describeFrontRequests(requests: readonly FrontRequest[]): string
           : request.ended === "closed"
             ? `${request.status === undefined ? "no answer" : `${request.status}, cut off`}: closed after ${request.ms} ms`
             : "no answer yet";
-      return `+${(request.at / 1000).toFixed(1)} s ${method} ${frontRoute(request.url)} -> ${answer}`;
+      const line = `+${(request.at / 1000).toFixed(1)} s ${method} ${frontRoute(request.url)} -> ${answer}`;
+      const gateway = request.gateway;
+      if (!gateway || request.ended === "sent") return line;
+      const waited = moment && moment.now - moment.opened - request.at;
+      const side = gateway.failed
+        ? `the gateway's connection failed after ${gateway.ms} ms`
+        : gateway.status !== undefined
+          ? `the gateway answered ${gateway.status} after ${gateway.ms} ms`
+          : `the gateway hadn't answered ${waited === undefined ? "yet" : `after ${waited} ms`}`;
+      // What the gateway did after `moment`, as a later fact.
+      const later = moment?.afterwards?.[index]?.gateway;
+      const unanswered = !gateway.failed && gateway.status === undefined;
+      const after =
+        !unanswered || later?.ms === undefined
+          ? ""
+          : later.failed
+            ? `; its connection failed after ${later.ms} ms, after the step failed`
+            : `; it answered ${later.status} after ${later.ms} ms, after the step failed`;
+      if (!moment) return `${line}; ${side}`;
+      const from = moment.opened + request.at;
+      const to = from + (gateway.ms ?? moment.now - from);
+      return [
+        `${line}; ${side}${after}`,
+        ...(moment.gatewayLog === null
+          ? ["  The gateway's log then: (it couldn't be read)"]
+          : gatewayLines(moment.gatewayLog, from, to, moment.opened)),
+      ].join("\n");
     })
     .join("\n");
 }
@@ -1824,24 +2424,47 @@ export function pictureReasons(log: string): string[] {
   });
 }
 
-/** A read for a failure's message, given `ms`: what it gave, or that it threw or ran past `ms`. */
+/**
+ * A read for a failure's message, given `ms`: what it gave, or that it threw or ran past `ms`.
+ * The read is also given its `deadline`, `ms` from now by `performance.now()`, the clock timers
+ * keep: the timer that aborts its signal can run late, so the read can check the time itself. A read that fails past its deadline ran past
+ * `ms`. Once `ms` has passed, the read's `signal` is aborted. A `stoppable` read (the screen's, whose
+ * run is killed and waited for, `killedOnAbort`) is then waited for until it has ended, so it
+ * isn't running when this returns; one that didn't end says why (`NotStopped`), and is never
+ * taken as ended. Any other read is given as long again to end, and left to itself after that.
+ */
 async function within<T>(
-  read: () => T | Promise<T>,
+  read: (signal: AbortSignal, deadline: number) => T | Promise<T>,
   ms: number,
-): Promise<{ ok: true; value: T } | { ok: false; why: "threw" | "timed out" }> {
+  stoppable = false,
+): Promise<{ ok: true; value: T } | { ok: false; why: "threw" | "timed out" | NotStopped["why"] }> {
+  const stop = new AbortController();
+  const deadline = performance.now() + ms;
+  const reading = Promise.resolve().then(() => read(stop.signal, deadline));
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<{ ok: false; why: "timed out" }>((resolve) => {
-    timer = setTimeout(() => resolve({ ok: false, why: "timed out" }), ms);
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
   });
   try {
-    return await Promise.race([
-      Promise.resolve()
-        .then(read)
-        .then((value) => ({ ok: true as const, value })),
+    const done = await Promise.race([
+      reading.then((value) => ({ ok: true as const, value })),
       late,
     ]);
+    if (done) return done;
+    stop.abort();
+    const ended = reading.then(
+      () => null,
+      (error: unknown) => (error instanceof NotStopped ? error.why : null),
+    );
+    if (stoppable) return { ok: false, why: (await ended) ?? "timed out" };
+    await closeWithin(
+      ended.then(() => {}),
+      ms,
+    );
+    return { ok: false, why: "timed out" };
   } catch {
-    return { ok: false, why: "threw" };
+    // Failed once its time had passed, before the timer ran: out of time, as one that ran past it.
+    return { ok: false, why: performance.now() >= deadline ? "timed out" : "threw" };
   } finally {
     clearTimeout(timer);
   }
@@ -1849,8 +2472,11 @@ async function within<T>(
 
 /** What F-557's check reads to explain a failure at the protected address. */
 export type PictureFailureReads = {
-  /** Maestro's view of the screen, as text. */
-  screen: () => Promise<string>;
+  /**
+   * Maestro's view of the screen, as text, read until `signal` is aborted, and by `deadline`
+   * (`screenText`): once it is aborted, the read ends, or fails with `NotStopped`.
+   */
+  screen: (signal: AbortSignal, deadline: number) => Promise<string>;
   /** The front's requests, described (`describeFrontRequests`). */
   front: () => string;
   /** The app's log since the steps began. */
@@ -1863,7 +2489,9 @@ export type PictureFailureReads = {
  * app's reasons are printed and added to `error`'s message, with `error` as the cause. When the
  * screen can't be read, they are printed and `error` is thrown as it was, as it is when the screen
  * shows another failure. Each read is given `ms`: one that throws or runs past it is noted in a
- * fixed line, and anything else that fails here leaves `error` as it was.
+ * fixed line, and a read past it is stopped by its signal (`within`). The screen's read is waited
+ * for until it has ended, or noted as not stopped. Anything else that fails here leaves `error`
+ * as it was.
  */
 export async function pictureFailure(
   error: unknown,
@@ -1871,7 +2499,7 @@ export async function pictureFailure(
   ms = 60_000,
 ): Promise<unknown> {
   try {
-    const screen = await within(reads.screen, ms);
+    const screen = await within(reads.screen, ms, true);
     if (screen.ok && !screen.value.includes(SENT_PICTURE_LINES.failed)) return error;
     const front = await within(reads.front, ms);
     const log = await within(reads.log, ms);
@@ -1926,14 +2554,9 @@ function ownAddress(): string {
  */
 export async function protectedFront(
   gatewayPort: number,
-  answer: (url: URL) => { status: number; headers: Record<string, string> } | null = () => null,
-): Promise<{
-  url: string;
-  requests: FrontRequest[];
-  /** The device token the gateway last issued over this address, or null. */
-  issued: () => string | null;
-  close: () => Promise<void>;
-}> {
+  answer: FrontAnswer = () => null,
+  readGatewayLog: () => string | null = gatewayLog,
+): Promise<Omit<Front, "port"> & { url: string }> {
   const address = ownAddress();
   const dir = mkdtempSync(join(tmpdir(), "clawtrate-front-"));
   const file = (name: string) => join(dir, name);
@@ -1978,47 +2601,83 @@ export async function protectedFront(
     ...["-out", file("cert.pem")],
   ]);
   simctl("keychain", env.device, "add-root-cert", file("ca.pem"));
+  const front = await serveFront(
+    createHttpsServer({ key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) }),
+    address,
+    gatewayPort,
+    answer,
+    readGatewayLog,
+  );
+  return {
+    ...front,
+    url: `wss://${address}:${front.port}`,
+    close: async () => {
+      await front.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
 
+/** An answer of the check's own for a request to the front, by its address, or null. */
+export type FrontAnswer = (url: URL) => { status: number; headers: Record<string, string> } | null;
+
+/** A front that serves the gateway (`serveFront`). */
+export type Front = {
+  port: number;
+  requests: FrontRequest[];
+  /** The device token the gateway last issued over this address, or null. */
+  issued: () => string | null;
+  /**
+   * The requests as they are now, copied, and the gateway's log as it is now, read at once: what
+   * comes after is kept apart from them.
+   */
+  snapshot: () => FrontSnapshot;
+  /**
+   * The requests, described (`describeFrontRequests`) with lines from the gateway's log: as they
+   * were at `asOf`, with what the gateway did since told apart, or as they are now.
+   */
+  describe: (asOf?: FrontSnapshot) => string;
+  /** Closes the front, and ends each request to the gateway still running. */
+  close: () => Promise<void>;
+};
+
+/** The front's requests, and the gateway's log (or null), as they were `at` (`Date.now()`). */
+export type FrontSnapshot = { at: number; requests: FrontRequest[]; gatewayLog: string | null };
+
+/**
+ * The protected front's serving, on `server` at `address` (`protectedFront` gives it TLS): it
+ * takes connections from `address` alone, relays a WebSocket to the gateway on `gatewayPort`, and
+ * records each other request and passes it to the gateway (`passToGateway`), unless `answer`
+ * gives one of its own. `readGatewayLog` reads the gateway's log for a snapshot.
+ */
+export async function serveFront(
+  server: HttpServer,
+  address: string,
+  gatewayPort: number,
+  answer: FrontAnswer = () => null,
+  readGatewayLog: () => string | null = () => "",
+): Promise<Front> {
   const requests: FrontRequest[] = [];
   const sockets = new Set<Socket>();
+  const upstreams = new Set<ClientRequest>();
   const opened = Date.now();
-  const server = createHttpsServer(
-    { key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) },
-    (req, res) => {
-      const request: FrontRequest = {
-        method: req.method ?? "",
-        url: req.url ?? "",
-        authorization: req.headers.authorization,
-        authorizations: req.rawHeaders.filter(
-          (field, i) => i % 2 === 0 && field.toLowerCase() === "authorization",
-        ).length,
-        cookie: req.headers.cookie,
-        at: Date.now() - opened,
-      };
-      requests.push(request);
-      trackAnswer(request, res, opened);
-      const own = answer(new URL(req.url ?? "/", `https://${address}`));
-      if (own) return void res.writeHead(own.status, own.headers).end();
-      const upstream = httpRequest(
-        {
-          host: "127.0.0.1",
-          port: gatewayPort,
-          method: req.method,
-          path: req.url,
-          headers: req.headers,
-        },
-        (reply) => {
-          res.writeHead(reply.statusCode ?? 502, {
-            ...reply.headers,
-            "set-cookie": "clawtrate-front=1; Path=/; Secure; HttpOnly",
-          });
-          reply.pipe(res);
-        },
-      );
-      upstream.on("error", () => res.destroy());
-      req.pipe(upstream);
-    },
-  );
+  server.on("request", (req: IncomingMessage, res: ServerResponse) => {
+    const request: FrontRequest = {
+      method: req.method ?? "",
+      url: req.url ?? "",
+      authorization: req.headers.authorization,
+      authorizations: req.rawHeaders.filter(
+        (field, i) => i % 2 === 0 && field.toLowerCase() === "authorization",
+      ).length,
+      cookie: req.headers.cookie,
+      at: Date.now() - opened,
+    };
+    requests.push(request);
+    trackAnswer(request, res, opened);
+    const own = answer(new URL(req.url ?? "/", `https://${address}`));
+    if (own) return void res.writeHead(own.status, own.headers).end();
+    passToGateway(request, req, res, gatewayPort, opened, upstreams);
+  });
   // The gateway socket is relayed frame by frame, as `relay` does, to keep the device token the
   // gateway issues in its `hello-ok`: the token a ticket request must carry.
   const issued: string[] = [];
@@ -2066,15 +2725,28 @@ export async function protectedFront(
     server.listen(0, address, () => resolve());
   });
   const port = (server.address() as { port: number }).port;
+  const snapshot = (): FrontSnapshot => ({
+    at: Date.now(),
+    requests: structuredClone(requests),
+    gatewayLog: readGatewayLog(),
+  });
   return {
-    url: `wss://${address}:${port}`,
+    port,
     requests,
     issued: () => issued.at(-1) ?? null,
+    snapshot,
+    describe: (asOf = snapshot()) =>
+      describeFrontRequests(asOf.requests, {
+        opened,
+        now: asOf.at,
+        gatewayLog: asOf.gatewayLog,
+        afterwards: requests,
+      }),
     close: async () => {
       for (const each of relays) each.terminate();
       for (const socket of sockets) socket.destroy();
+      endUpstreams(upstreams);
       await closeWithin(new Promise<void>((resolve) => server.close(() => resolve())));
-      rmSync(dir, { recursive: true, force: true });
     },
   };
 }
@@ -2265,10 +2937,15 @@ export async function relay(
 
 /**
  * Maestro's whole view of the screen as text: every label and value the app exposes. With
- * `timeoutMs`, a read that takes longer is stopped and fails.
+ * `signal`, the read, its second try included, is stopped and fails once it is aborted, and
+ * no second try starts past `deadline` (`hierarchy`).
  */
-export async function screenText(timeoutMs?: number): Promise<string> {
-  return hierarchy(timeoutMs);
+export async function screenText(
+  signal?: AbortSignal,
+  deadline?: number,
+  maestro?: MaestroRun,
+): Promise<string> {
+  return hierarchy(signal, deadline, maestro);
 }
 
 /** How many of the app's own data files hold each needle, as UTF-8 or UTF-16. */
@@ -2312,15 +2989,14 @@ export function sharedFolders(): string[] {
  * The app's own log lines from the last `sinceSeconds`, from the device's
  * unified log. The start is fixed once, as a date `log show` takes, so a read
  * that is asked again still begins where the first one did. With `timeoutMs`,
- * the read has that long in all: each attempt is given what is left of it and
- * stopped once it runs past that, and no attempt starts once it is spent. `style`
+ * the read has that long in all, across its attempts and pauses (`simctlRead`). `style`
  * is the form `log show` gives it in. The JSON one also has the Info records, where
  * React Native writes the app's warnings, core's records about connecting among them.
  */
 export function appLog(
   sinceSeconds: number,
   timeoutMs?: number,
-  run: (args: string[], timeoutMs?: number) => SimctlResult = xcrunSimctl,
+  run?: SimctlRunner,
   pause?: (ms: number) => void,
   now: () => number = Date.now,
   style: "compact" | "ndjson" = "compact",
@@ -2328,7 +3004,6 @@ export function appLog(
   // UTC to the whole second, rounded down so the window holds all it was asked for.
   const from = new Date(now() - sinceSeconds * 1000).toISOString();
   const start = `${from.slice(0, 10)} ${from.slice(11, 19)}+0000`;
-  const deadline = timeoutMs === undefined ? undefined : now() + timeoutMs;
   return simctlRead(
     [
       "spawn",
@@ -2343,19 +3018,58 @@ export function appLog(
       "--predicate",
       'process == "Clawtrate"',
     ],
-    (args) => {
-      if (deadline === undefined) return run(args);
-      const left = deadline - now();
-      if (left <= 0) throw new Error(`simctl ${args.join(" ")}: ran out of its ${timeoutMs} ms`);
-      return run(args, left);
-    },
+    run,
     pause,
+    timeoutMs === undefined ? undefined : { ms: timeoutMs, now },
   );
 }
 
 /** `appLog` as a JSON record a line, each with its time, zone and whole message (`connectionLines`). */
 export const appLogRecords = (sinceSeconds: number, timeoutMs: number) =>
   appLog(sinceSeconds, timeoutMs, undefined, undefined, undefined, "ndjson");
+
+/**
+ * How long a check's whole read of the app's log may take, across its attempts and pauses: as
+ * long as one attempt may. A read that hangs to that limit ends there, rather than three such
+ * reads spending a quarter of an hour of the job's time.
+ */
+export const APP_LOG_TOTAL_MS = 5 * 60_000;
+
+/**
+ * `appLog` with `timeoutMs` in all, handing `note` a line on how long the read took and how many
+ * attempts it made, whether it gave the log or failed. The token checks add the line to their
+ * result, as the evidence for APP_LOG_TOTAL_MS.
+ */
+export function timedAppLog(
+  sinceSeconds: number,
+  timeoutMs: number,
+  note: (line: string) => void,
+  run: SimctlRunner = xcrunSimctl,
+  pause?: (ms: number) => void,
+  now: () => number = Date.now,
+): string {
+  const begun = now();
+  let attempts = 0;
+  let read = false;
+  try {
+    const log = appLog(
+      sinceSeconds,
+      timeoutMs,
+      (args, limitMs) => {
+        attempts += 1;
+        return run(args, limitMs);
+      },
+      pause,
+      now,
+    );
+    read = true;
+    return log;
+  } finally {
+    const took = `${((now() - begun) / 1000).toFixed(1)} s of its ${timeoutMs / 1000} s`;
+    const tries = `${attempts} ${attempts === 1 ? "attempt" : "attempts"}`;
+    note(`The app's log ${read ? "was read in" : "failed after"} ${took}, in ${tries}.`);
+  }
+}
 
 /** One of the device's built-in displays, as CoreDevice reports it, in points. */
 export type Display = {
@@ -2430,7 +3144,7 @@ export type MeasuredWindow = {
 export function measuredWindows(sinceSeconds: number): MeasuredWindow[] {
   const pattern =
     /window (\d+)x(\d+) hinge=(true|false) sizeClass=(compact|regular) bar=(none|left|right) regions=(\d+) safe=(\d+),(\d+),(\d+),(\d+)/g;
-  return [...appLog(sinceSeconds).matchAll(pattern)].map((m) => ({
+  return [...appLog(sinceSeconds, APP_LOG_TOTAL_MS).matchAll(pattern)].map((m) => ({
     width: Number(m[1]),
     height: Number(m[2]),
     hinge: m[3] === "true",

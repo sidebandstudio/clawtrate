@@ -2420,10 +2420,12 @@ describe.skipIf(!BIN || !mac)(
       try {
         await setup.lookAtStart();
         expect(setup.current.look).toMatchObject({ outcome: "unverified", port });
-        // The stand-in reports its accepts on its output, which may arrive after the look ends.
-        await until(() => proxy.accepted() > 0, 15_000);
-        expect(proxy.accepted()).toBe(1);
-        expect(proxy.bytes()).toBe(0);
+        // The stand-in's own totals once every socket it accepted has closed: its lines as it
+        // goes can still be in the pipe here, a late accept and a late byte alike.
+        client.stop();
+        const totals = await proxy.finish();
+        expect(totals.accepted).toBe(1);
+        expect(totals.bytes).toBe(0);
       } finally {
         client.stop();
         await proxy.stop();
