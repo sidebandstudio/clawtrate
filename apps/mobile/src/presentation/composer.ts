@@ -30,6 +30,8 @@ export const COMPOSER_WORDS = {
   waiting: "Waiting for the gateway. Your words stay here.",
   naming: "Waiting for the gateway to say who it is. Your words stay here.",
   elsewhere: "This chat is from another gateway. Go back and open the task again to send there.",
+  /** What Send does changed between the press and the send: nothing went. */
+  changed: "What Send does changed after you pressed it. Your words stay here. Press Send again.",
   retry: "Retry",
   newTask: "New task",
   /** The title a new task has until the gateway's list names it. */

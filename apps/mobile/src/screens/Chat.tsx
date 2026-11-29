@@ -1186,7 +1186,7 @@ export function Chat({
             quote={actions.replying}
             focusAt={edited}
             outside={outside}
-            onStarted={() => actions.clearReply()}
+            onStarted={(replied) => replied && actions.clearReply(replied)}
             onSent={(replied, messageId, chosen) => {
               toEnd();
               if (replied) actions.clearReply(replied);

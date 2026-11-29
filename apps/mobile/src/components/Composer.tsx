@@ -78,7 +78,10 @@ import {
   MODE_WORD_MAX,
   SEND_MENU_WORDS as M,
   sendMenu,
+  sendsAs,
   sheetLabel,
+  type Chosen,
+  type SendAs,
   type SendChoice,
 } from "../presentation/send-menu.ts";
 import { useRuntime } from "../runtime.ts";
@@ -86,7 +89,7 @@ import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { Forgotten, type Chip } from "../attached.ts";
-import { bodyOf, named, returnedDraft } from "../drafts.ts";
+import { bodyOf, named } from "../drafts.ts";
 import type { ReplyTarget } from "../presentation/message-actions.ts";
 import { AttachButton, AttachedFiles, useAttach } from "./Attach.tsx";
 import { ComposerMenu, TokenChip, useMenuRead, type Outside } from "./ComposerMenu.tsx";
@@ -197,8 +200,8 @@ export function Composer({
   onCreated?: (key: string) => void;
   /** Raised to put the focus in the field: Edit put a message back there. */
   focusAt?: number;
-  /** Start as new task started one with the draft. */
-  onStarted?: () => void;
+  /** Start as new task started one with the draft; the reply chosen as it was pressed. */
+  onStarted?: (replied: string | null) => void;
   /** Taps on the screen outside the composer: an open "/" or "@" menu closes on one. */
   outside?: Outside;
 }) {
@@ -223,7 +226,8 @@ export function Composer({
   const sending = useRef(false);
   // A Send pressed while it waits (`wait`): where, and the words and files it was pressed for.
   // Once the wait ends the tap is released, while rendering, and sent from an effect (`sentFor`).
-  // The reply it was pressed with goes with them; a press that was Stop stays Stop.
+  // The reply it was pressed with goes with them, and what Send said it would do (`as`); a press
+  // that was Stop stays Stop.
   type Pressed = {
     key: string;
     text: string;
@@ -232,6 +236,7 @@ export function Composer({
     files: readonly Chip[];
     chip: MenuRow | null;
     stopNow: boolean;
+    as: SendAs;
   };
   const [asked, setAsked] = useState<Pressed | null>(null);
   const [released, setReleased] = useState<Pressed | null>(null);
@@ -244,16 +249,11 @@ export function Composer({
   const replyTo = taskKey ? replyToId : null;
   // The mode chosen from the menu lasts for the run it was chosen in, then Steer again.
   const run = currentRun(transcript);
-  const [chosenMode, setChosenMode] = useState<{ run: string; mode: "steer" | "queue" } | null>(
-    null,
-  );
-  const view = composerView(
-    transcript,
-    bot.name,
-    connected,
-    answersHere,
-    chosenMode && chosenMode.run === run?.id ? chosenMode.mode : null,
-  );
+  const [chosenMode, setChosenMode] = useState<Chosen | null>(null);
+  const chosen = chosenMode && chosenMode.run === run?.id ? chosenMode : null;
+  const view = composerView(transcript, bot.name, connected, answersHere, chosen?.mode ?? null);
+  // What a press of Send now is for: it goes so, or is pressed again (`sendsAs`).
+  const pressedAs: SendAs = { mode: view.mode, chosen };
   // The task's history, as shown, was read from the gateway its messages go to.
   const historyRead =
     transcript?.status === "ready" &&
@@ -356,14 +356,18 @@ export function Composer({
     attach.count === 0 &&
     !!currentRun(transcript) &&
     isStopNow(text);
-  const submit = () => {
+  /** Send, as it says now, or as `as` says: an idle sheet's Send is a Send. */
+  const submit = (as: SendAs = pressedAs) => {
     if (!hasContent || sending.current || attach.view.sendReason !== null) return;
     setClosed(true);
     if (wait !== null) {
-      setAsked({ key: draftKey, text, replyTo, quote, files: attach.chips, chip, stopNow });
+      setAsked({ key: draftKey, text, replyTo, quote, files: attach.chips, chip, stopNow, as });
       return;
     }
     setNotice(null);
+    // Send does something else now than when it was pressed: nothing goes, and the words stay.
+    if (taskKey && !sendsAs(as, client.store.get().transcripts[taskKey]))
+      return setNotice({ title: W.notSent, reason: W.changed });
     if (stopNow) {
       if (!view.stoppable) {
         setNotice({ title: W.stopNow, reason: W.stopNowWhy });
@@ -373,18 +377,19 @@ export function Composer({
       stop(view.stoppable);
       return;
     }
-    void deliver(text, chip, replyTo, quote);
+    void deliver(text, chip, replyTo, quote, as);
   };
 
   /**
    * Hand the words to core, their chip's text in front, as the reply they were pressed as or
-   * none: nothing else on screen changes until core answers.
+   * none, and as Send said it would (`as`): nothing else on screen changes until core answers.
    */
   const deliver = async (
     words: string,
     token: MenuRow | null,
     replyTo: string | null,
     chosen: ReplyTarget | null,
+    as: SendAs,
   ) => {
     sending.current = true;
     const where = draftKey;
@@ -410,20 +415,23 @@ export function Composer({
           // gateway it was pressed on, whether or not this chat is still on screen.
           const waits = sendWait(pressedOn, client.store.get());
           if (waits !== null) throw new Error(W[waits]);
+          // As it was pressed, or not at all: a run that started or ended meanwhile asks again.
+          const how = sendsAs(as, client.store.get().transcripts[taskKey]);
+          if (!how) throw new Error(W.changed);
           return send({
             type: "sendMessage",
             key: taskKey,
             text: body,
-            mode: view.mode === "queue" ? "queue" : "auto",
+            mode: how.mode,
             attachmentIds,
             ...(replyTo ? { replyToId: replyTo } : {}),
           });
         });
         held.sent(taskKey, messageId);
         const said =
-          view.mode === "hold"
+          as.mode === "hold"
             ? `${O.held}. ${answersHere ? O.answerAbove : O.answerElsewhere}`
-            : view.mode === "queue"
+            : as.mode === "queue"
               ? O.queued
               : first;
         say(said);
@@ -473,7 +481,7 @@ export function Composer({
       !released.stopNow &&
       !stopNow
     )
-      void deliver(text, chip, replyTo, quote);
+      void deliver(text, chip, replyTo, quote, released.as);
   });
 
   /**
@@ -492,16 +500,20 @@ export function Composer({
     const words = text;
     const token = chip;
     const body = bodyOf(token, words);
+    // The reply chosen as it was pressed: only that one clears once the task is made.
+    const replied = replyTo;
     const held = drafts.hold(where, words, bot.id, 0, token);
+    // Refused for certain, now or once core has checked, the words come back to this draft; while
+    // core still finds out whether the task was made, they stay with that creation.
+    held.backIfRefused();
     try {
       const { key } = await send({ type: "createTask", botId: bot.id, text: body, label: null });
       // The new task runs on its own; this viewer stays on this one.
       void send({ type: "closeSession", key }).catch(() => {});
       say(M.started);
-      onStarted?.();
+      onStarted?.(replied);
     } catch (error) {
-      held.release();
-      // The words come back here, so the refused creation doesn't wait on the bot's New task too.
+      // The words are back here, so the refused creation doesn't wait on the bot's New task too.
       const refused = client.store
         .get()
         .creations.find(
@@ -512,14 +524,10 @@ export function Composer({
             each.label === null,
         );
       if (refused) void send({ type: "dismissCreation", creationId: refused.id }).catch(() => {});
-      // Forgotten or dropped since, nothing comes back.
-      if (!held.tracked()) {
-        const back = returnedDraft({ text: drafts.get(where), chip: drafts.chip(where) }, [
-          { words, chip: token },
-        ]);
-        drafts.set(where, back.text, back.chip);
-        setNotice({ title: M.notStarted, reason: refusalWords(error, redact) });
-      }
+      // Not asked of the gateway: back first in the field. Refused, they already are; still being
+      // checked, or forgotten or dropped since, nothing comes back now.
+      if (!held.tracked()) held.back();
+      setNotice({ title: M.notStarted, reason: refusalWords(error, redact) });
     } finally {
       sending.current = false;
     }
@@ -542,7 +550,7 @@ export function Composer({
   /** A choice: a mode for the rest of this run, Send, or Start as new task. */
   const pick = (choice: SendChoice) => {
     if (choice === "new-task") return void startNewTask();
-    if (choice === "send") return submit();
+    if (choice === "send") return submit({ mode: "send", chosen: null });
     if ((choice === "steer" || choice === "queue") && run)
       setChosenMode({ run: run.id, mode: choice });
     field.current?.focus();

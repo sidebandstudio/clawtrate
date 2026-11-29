@@ -7,8 +7,10 @@
 // held. Cancel, Remove and Delete send nothing, so they need neither, as where the connection
 // doesn't write. Edit puts the message back as Send was pressed for it, its words, chip, files and
 // reply (`Drafts.pressed`), and only into an empty field: one that holds anything keeps it, the
-// message stays, and its row says so. A refusal is said under its message and by VoiceOver,
-// scrubbed.
+// message stays, and its row says so. Its files are copied before it is taken back, so a failed
+// copy leaves it as it was, and all of it comes back at once, so Send never goes with part of it.
+// A reply named from history is scrubbed, as shown and as VoiceOver reads it. A refusal is said
+// under its message and by VoiceOver, scrubbed.
 
 import {
   gatewayStamp,
@@ -19,6 +21,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo, AppState } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { scrubText } from "../presentation/action-details.ts";
 import { COMPOSER_WORDS, elsewhere, refusalWords, sendWait } from "../presentation/composer.ts";
 import { useCurrent } from "../presentation/kept.ts";
 import { replyTarget, type ReplyTarget } from "../presentation/message-actions.ts";
@@ -30,6 +33,8 @@ import { useRuntime } from "../runtime.ts";
 export const SHELF_WORDS = {
   /** Edit with something in the field: nothing moves. */
   notEmpty: "The field already has something in it. Send or clear it, then Edit.",
+  /** Edit couldn't copy the message's files to the app's own: it stays as it was. */
+  notCopied: "Its files couldn't be copied here to edit, so the message stays as it was.",
 } as const;
 
 export type Shelf = {
@@ -95,20 +100,34 @@ export function useShelf(chat: {
     if (!empty) return note(messageId, SHELF_WORDS.notEmpty);
     const replyToId = now.transcript?.outbox.find((each) => each.id === messageId)?.replyToId;
     const pressed = drafts.pressed(messageId);
-    const back = await send({ type: "takeBackMessage", key: now.taskKey, messageId });
-    // A message this composer didn't send comes back as its words, with the reply history shows.
+    // Ready before the message is taken back: its files, copied to the app's own, so a copy that
+    // fails leaves the message with them.
+    const files = client.peekTakeBack(now.taskKey, messageId).attachments;
+    const copies = await attached.copy(files).catch(() => {
+      throw new Error(SHELF_WORDS.notCopied);
+    });
+    const back = await send({ type: "takeBackMessage", key: now.taskKey, messageId }).catch(
+      (error: unknown) => {
+        copies.discard();
+        throw error;
+      },
+    );
+    // A message this composer didn't send comes back as its words, with the reply history shows,
+    // scrubbed as it is shown and read, its id kept.
     const words = pressed?.words ?? back.text;
     const chip = pressed?.chip ?? null;
-    const quote = pressed
-      ? pressed.quote
-      : replyToId && now.transcript
+    const named =
+      !pressed && replyToId && now.transcript
         ? replyTarget(now.transcript, replyToId, now.botName)
         : null;
-    // Anything typed while it came back stays, after it.
+    const quote = named
+      ? { ...named, sender: scrubText(named.sender, redact), text: scrubText(named.text, redact) }
+      : (pressed?.quote ?? null);
+    // All of it at once, so Send never goes with part of it; anything typed meanwhile stays after it.
+    if (mounted.current) latest.current.onEdited(quote);
+    copies.keep(key, back.attachments);
     const put = returnedDraft({ text: drafts.get(key), chip: drafts.chip(key) }, [{ words, chip }]);
     drafts.set(key, put.text, put.chip);
-    await attached.restore(key, back.attachments);
-    if (mounted.current) latest.current.onEdited(quote);
   };
 
   const act = (messageId: string, command: MessageCommand) => {

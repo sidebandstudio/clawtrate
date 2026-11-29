@@ -4,9 +4,18 @@
 // answer" while a question is pending, then "Queue after this turn" and "Start as new task", the
 // current mode marked; with no run, "Send" and "Start as new task". A new task takes no files
 // (core's `createTask` carries none), so with files the sheet leaves it out and says why, in the
-// desktop's words. Pure, so the unit tests cover it.
+// desktop's words. A Send goes as it was pressed (`sendsAs`): what the composer said it would do
+// then, and a Queue chosen for that run, which core is asked for even while a question holds the
+// message. Pure, so the unit tests cover it.
 
-import { sendName, type ComposerView, type SendMode } from "../../../../packages/ui/src/live.ts";
+import type { Transcript } from "@clawtrate/core";
+import {
+  composerFor,
+  currentRun,
+  sendName,
+  type ComposerView,
+  type SendMode,
+} from "../../../../packages/ui/src/live.ts";
 
 /** What an item does: send as that mode, or start a new task with the message. */
 export type SendChoice = SendMode | "new-task";
@@ -43,3 +52,24 @@ export function sendMenu(view: Pick<ComposerView, "menu" | "mode">, files: boole
 
 /** An item as the sheet shows it: the current mode marked. */
 export const sheetLabel = (item: SendItem) => (item.checked ? `✓ ${item.label}` : item.label);
+
+/** A mode chosen from the menu, for the run it was chosen in. */
+export type Chosen = { run: string; mode: "steer" | "queue" };
+/** A Send as it was pressed: what the composer said it would do, and the mode chosen then. */
+export type SendAs = { mode: SendMode; chosen: Chosen | null };
+
+/**
+ * How a Send pressed `as` goes now, in core's modes: queued when it was pressed to queue, a Queue
+ * chosen while a question holds it included; or null when it would now do something else than
+ * it was pressed for (a run started or ended, a question came or went), so it is pressed again.
+ */
+export function sendsAs(
+  as: SendAs,
+  transcript: Transcript | undefined,
+): { mode: "auto" | "queue" } | null {
+  const run = currentRun(transcript);
+  const chosen = as.chosen && as.chosen.run === run?.id ? as.chosen.mode : null;
+  const now = composerFor(transcript, { bot: "", connected: true, chosen }).mode;
+  if (now !== as.mode) return null;
+  return { mode: now === "queue" || chosen === "queue" ? "queue" : "auto" };
+}

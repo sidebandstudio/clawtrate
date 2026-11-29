@@ -71,6 +71,12 @@ export type Held = {
    */
   back(): void;
   /**
+   * Start as new task, from a task's draft: they come back to it, as `back` brings them, once
+   * core's creation of them is refused for certain, whenever that is; until then they stay with
+   * the creation, which may yet be made (`tracked`).
+   */
+  backIfRefused(): void;
+  /**
    * Nothing of them comes back to the draft: a task creation core keeps a record of has them and
    * says what became of them, or the draft was forgotten or dropped since.
    */
@@ -230,6 +236,10 @@ type Holding = {
   ended: boolean;
   /** The reply Send was pressed with; in memory only. */
   quote: ReplyTarget | null;
+  /** Their creation refused for certain, they come back to the draft (`backIfRefused`). */
+  backIfRefused: boolean;
+  /** They came back so. */
+  cameBack: boolean;
 };
 
 export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts {
@@ -408,6 +418,14 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       notify();
     });
 
+  /** Held words back in the draft `key`, first in the field, with their chip (`returnedDraft`). */
+  const bringBack = (each: Holding, key: string) => {
+    const now = { text: get(key), chip: chips.get(key) ?? null };
+    const draft = returnedDraft(now, [{ words: each.text, chip: each.chip }]);
+    assign(key, draft.text);
+    assignChip(key, draft.chip);
+  };
+
   /** Who the gateway is, and what became of each send. */
   const follow = () => {
     const { connection, transcripts, creations } = state!.get();
@@ -436,6 +454,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     }
     const before = held.length;
     let moved = false;
+    const refused: Holding[] = [];
     held = held.filter((each) => {
       if (each.id === null && each.bot !== null) {
         // A new task's first message: the creation core made of it, by core's own match.
@@ -450,6 +469,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       if (each.id === null) return true;
       const creation = creations.find((c) => c.id === each.id);
       each.recorded = !!creation;
+      if (each.backIfRefused && creation?.status === "failed") {
+        refused.push(each);
+        return false;
+      }
       if (each.task === null) {
         if (creation && creation.status !== "created") return true;
         // Created: its first message, under the creation's id, is in the new task's outbox.
@@ -472,6 +495,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         transcript?.status === "ready" && loadedFrom.get(transcript.items) === gatewayOf(each.key)
       );
     });
+    for (const each of refused) {
+      each.cameBack = true;
+      bringBack(each, each.key);
+    }
+    if (refused.length > 0) changed = true;
     if (changed || moved || held.length !== before) void write();
     if (changed) notify();
   };
@@ -526,6 +554,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         files,
         ended: false,
         quote,
+        backIfRefused: false,
+        cameBack: false,
       };
       held.push(each);
       const lostAt = lost.delete(key) ? clears : null;
@@ -546,14 +576,16 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
           void write();
         },
         back: () => {
+          // Refused for certain, they came back as core said so (`backIfRefused`): not twice.
+          if (each.cameBack) return;
           if (lostAt === clears && held.includes(each)) loseFiles(key);
           held = held.filter((other) => other !== each);
-          const now = { text: get(key), chip: chips.get(key) ?? null };
-          const draft = returnedDraft(now, [{ words: each.text, chip: each.chip }]);
-          assign(key, draft.text);
-          assignChip(key, draft.chip);
+          bringBack(each, key);
           void write();
           notify();
+        },
+        backIfRefused: () => {
+          each.backIfRefused = true;
         },
         tracked: () => (each.recorded && held.includes(each)) || each.ended,
       };
