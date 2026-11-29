@@ -27,6 +27,15 @@ const answers = (page: Page, action: "hold" | "release") =>
     action,
   );
 
+/** How many Stops the interface has asked the host for. */
+const stopsSent = (page: Page) =>
+  page.evaluate(
+    () =>
+      (
+        window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
+      ).clawtrateFixture.sent.filter((each) => each.type === "stopRun").length,
+  );
+
 /** Change the fixture's state from the test, as the host's next snapshot would. */
 async function setRun(page: Page, change: Record<string, unknown>) {
   await page.evaluate((patch) => {
@@ -1071,6 +1080,60 @@ test.describe("Stop", () => {
     await expect(page.getByRole("button", { name: "Stop Otto" })).toHaveCount(0);
     await answers(page, "release");
     await expect(announcer(page)).toHaveText("Stopped");
+  });
+
+  test("F-097: a held Escape that closes the / menu stops nothing as it repeats", async ({
+    page,
+  }) => {
+    await open(page, "run-working");
+    await field(page).click();
+    await page.keyboard.type("/");
+    await expect(page.getByRole("listbox")).toBeVisible();
+    await page.keyboard.down("Escape");
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+    // Held, the key's next keydowns are repeats.
+    await page.keyboard.down("Escape");
+    await page.keyboard.down("Escape");
+    await page.keyboard.up("Escape");
+    expect(await stopsSent(page)).toBe(0);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => stopsSent(page)).toBe(1);
+  });
+
+  test("F-097: Escape closes the How to send menu left open as Cmd/Ctrl+I comes back to the field, and the run goes on", async ({
+    page,
+  }) => {
+    await open(page, "run-working");
+    await field(page).fill("Then send me a summary");
+    await page.getByRole("button", { name: "How to send: Steer" }).click();
+    const menu = page.getByRole("menu", { name: "How to send" });
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+i");
+    await expect(field(page)).toBeFocused();
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    expect(await stopsSent(page)).toBe(0);
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect.poll(() => stopsSent(page)).toBe(1);
+  });
+
+  test("F-097: an Escape an input method took doesn't stop the run", async ({ page }) => {
+    await open(page, "run-working");
+    await field(page).click();
+    await field(page).evaluate((input) => {
+      const event = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(event, "keyCode", { value: 229 });
+      input.dispatchEvent(event);
+    });
+    expect(await stopsSent(page)).toBe(0);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => stopsSent(page)).toBe(1);
   });
 
   test("F-097: after a stop, Up in the empty field brings back the last message; in a draft or an open menu it moves as before", async ({
