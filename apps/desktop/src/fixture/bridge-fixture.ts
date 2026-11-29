@@ -823,6 +823,8 @@ export function createFixtureBridge(
   /** `computer=desktophold`: the prepare that is out answers; later reads find the desktop up. */
   releasePrepare(): void;
   desktopUp(): void;
+  /** `computer=desktopholdok`: the reads held while the prepare was out answer; how many. */
+  releaseReads(): number;
   /** What the host's own save wrote, in the scenes that have one (`bot-files`). */
   savedFiles: SavedFile[];
 } {
@@ -1216,7 +1218,7 @@ export function createFixtureBridge(
     }
     if (command.type === "readMachine") {
       if (!computer) throw new Error("Not connected to the gateway.");
-      return computer.machine(command.key, command.probe);
+      return computer.machine(command.key, command.probe, command.nodes);
     }
     if (
       command.type === "connect" ||
@@ -1796,5 +1798,6 @@ export function createFixtureBridge(
     computerRefusals: () => computer?.refusals() ?? 0,
     releasePrepare: () => computer?.releasePrepare(),
     desktopUp: () => computer?.desktopUp(),
+    releaseReads: () => computer?.releaseReads() ?? 0,
   };
 }
