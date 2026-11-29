@@ -16,7 +16,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { createSecrets, generationOf } from "../src/host/secrets.ts";
-import { createDrawn, createKept } from "../src/presentation/kept.ts";
+import { createCurrent, createDrawn, createKept } from "../src/presentation/kept.ts";
 import { chatRows } from "../src/transcript.ts";
 
 setFlagsFromString("--expose-gc");
@@ -116,6 +116,22 @@ describe("#55: rows as the last draw drew them", () => {
     })();
     draw({ kind: "bot", id: "b1", text: "Done." });
     expect(await letGo(live)).toBe(true);
+  });
+});
+
+describe("#55: what a kept row acts in", () => {
+  it("is one object whose fields read the value it was last given, and holds nothing of an earlier one", async () => {
+    const current = createCurrent<{ transcript: object; reply: () => string }>();
+    const env = current({ transcript: { items: ["first"] }, reply: () => "first" });
+    const old = new WeakRef(env.transcript);
+    expect(env.reply()).toBe("first");
+    // The next draw's: the same object reads it, its functions too, and a copy of it does.
+    const next = { transcript: { items: ["next"] }, reply: () => "next" };
+    expect(current(next)).toBe(env);
+    expect(env.transcript).toBe(next.transcript);
+    expect(env.reply()).toBe("next");
+    expect({ ...env }.transcript).toBe(next.transcript);
+    expect(await letGo(old)).toBe(true);
   });
 });
 
@@ -245,13 +261,15 @@ describe("#55: each transcript item's rows, kept while what they're read from is
       ...workspace,
       runs: workspace.runs.map((run) => ({ ...run, state: "stopped" as const })),
     };
-    [base, tools, builtin, workspace, stopped].reduce((was, next) => {
+    // The run Raw names, with its step as it was.
+    const renamed = { ...stopped, runs: stopped.runs.map((run) => ({ ...run, id: "run-2" })) };
+    [base, tools, builtin, workspace, stopped, renamed].reduce((was, next) => {
       const before = turn(was);
       expect(turn(was)).toBe(before);
       expect(turn(next)).not.toBe(before);
       return next;
     });
-    const read = turn(stopped);
+    const read = turn(renamed);
     expect(read.kind === "action" && read.calls[0]!.status).toBe("stopped");
   });
 

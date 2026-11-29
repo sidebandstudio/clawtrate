@@ -182,6 +182,47 @@ function MessageOut({
   );
 }
 
+type DisclosureChange = (
+  key: string,
+  open: boolean,
+  toggleY: number | null,
+  positioned?: boolean,
+) => void;
+
+/**
+ * Something opened or closed; `positioned` when it is to stay where it is, as a card does. Made
+ * once, from the chat's refs alone: a row kept from draw to draw holds nothing else of the chat.
+ */
+function useDisclosureChange(at: {
+  openedEvent: { current: OpenedEvent | null };
+  following: { current: boolean };
+  returning: { current: Returning };
+  closedEvent: { current: boolean };
+}): DisclosureChange {
+  const [change] = useState(() => disclosureChange(at));
+  return change;
+}
+
+function disclosureChange(at: Parameters<typeof useDisclosureChange>[0]): DisclosureChange {
+  return (key, open, toggleY, positioned = false) => {
+    if (open) {
+      // Whether the end can still be followed waits for the opened height (`showOpenedEvent`).
+      at.openedEvent.current = {
+        key,
+        toggleY,
+        positioned,
+        following: at.following.current,
+        newBelow: false,
+      };
+      at.following.current = false;
+      at.returning.current = null;
+    } else {
+      if (at.openedEvent.current?.key === key) at.openedEvent.current = null;
+      at.closedEvent.current = true;
+    }
+  };
+}
+
 function RowView({
   row,
   taskKey = "",
@@ -739,29 +780,12 @@ export function Chat({
     );
   };
 
-  /** Something opened or closed; `positioned` when it is to stay where it is, as a card does. */
-  const eventDisclosureChanged = (
-    key: string,
-    open: boolean,
-    toggleY: number | null,
-    positioned = false,
-  ) => {
-    if (open) {
-      // Whether the end can still be followed waits for the opened height (`showOpenedEvent`).
-      openedEvent.current = {
-        key,
-        toggleY,
-        positioned,
-        following: following.current,
-        newBelow: false,
-      };
-      following.current = false;
-      returning.current = null;
-    } else {
-      if (openedEvent.current?.key === key) openedEvent.current = null;
-      closedEvent.current = true;
-    }
-  };
+  const eventDisclosureChanged = useDisclosureChange({
+    openedEvent,
+    following,
+    returning,
+    closedEvent,
+  });
 
   const showOpenedEvent = (opened: OpenedEvent) => {
     if (openedEvent.current !== opened || opened.positioned) return;
@@ -789,6 +813,8 @@ export function Chat({
     setAtEnd(end);
   };
 
+  // Each draw keeps only the rows it draws: one with none lets go of every row.
+  const draw = drawn();
   let body: ReactNode;
   if (!online && !hasConversation) {
     // Nothing loaded to show; what the task was last seen doing is still said.
@@ -847,7 +873,6 @@ export function Chat({
   } else if (rows.length === 0) {
     body = <Empty title={W.emptyTitle} body={redact(emptyBody(bot.name))} />;
   } else {
-    const draw = drawn();
     body = (
       <View
         style={{ gap: 4 }}
@@ -904,14 +929,15 @@ export function Chat({
                 <AskedLine row={row} connection={state.connection} />
               ) : (
                 // Drawn again only when it or what it draws from changed (`MessageEnv.drawn`,
-                // `ActionCards.drawn`). A message in the outbox is a new row each draw, so it is
-                // drawn every time. What a row calls when its card or event opens touches only
-                // refs, so one from an earlier draw does the same.
+                // `ActionCards.drawn`), or a credential was learned since. A message in the outbox
+                // is a new row each draw, so it is drawn every time. What a row acts in reads the
+                // chat now (`useCurrent`), so a kept row holds nothing of an earlier draw.
                 draw(
                   rowKey(row),
                   row,
                   [
                     task.key,
+                    generation,
                     onScreen.has(rowKey(row)),
                     files?.drawnOn,
                     files?.canLoad,

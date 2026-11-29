@@ -298,8 +298,8 @@ function rowsOf(
 
 /**
  * Each item's rows, kept while the item and what else they're read from are the same: the reply
- * block the live row draws, the connection, the reading's context, and each call's step and what
- * its run says of it (`callFromBlock`).
+ * block the live row draws, the connection, the reading's context, and each call's step, its run
+ * and what the run says of it (`callFromBlock`).
  */
 const itemRows = createKept<TranscriptItem, ChatRow[]>();
 
@@ -331,6 +331,7 @@ export function chatRows(
       const found = index.get(block.callId);
       return [
         found?.step,
+        found?.run.id,
         found?.run.state,
         found?.run.error,
         found?.run.ending,

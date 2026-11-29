@@ -3,7 +3,11 @@
 // as drawn. Each is kept under the object it was made from, for as long as that object lives and
 // what else it was made from (`deps`) is the same; a scrubbed row only for the generation of the
 // credentials it was scrubbed with (`generationOf`): a new generation empties the whole cache, so
-// nothing a newer credential would hide is shown again, nor kept. Pure, so the unit tests cover it.
+// nothing a newer credential would hide is shown again, nor kept. A kept row is handed what it
+// acts in as one object that reads the chat now (`createCurrent`). Pure but for `useCurrent`, so
+// the unit tests cover it.
+
+import { useState } from "react";
 
 const same = (a: readonly unknown[], b: readonly unknown[]) =>
   a.length === b.length && a.every((each, i) => Object.is(each, b[i]));
@@ -37,6 +41,31 @@ export function createLast<V>(): (deps: readonly unknown[], make: () => V) => V 
   const key = {};
   const kept = createKept<object, V>();
   return (deps, make) => kept(key, null, deps, make);
+}
+
+/**
+ * One object for as long as it is kept, whose fields read the value it was last given: what the
+ * chat hands a row it keeps from draw to draw, so the row reads the chat's last draw, whenever it
+ * reads, and holds nothing of an earlier one. Each value given has the fields the first had.
+ */
+export function createCurrent<V extends object>(): (value: V) => V {
+  let now: V;
+  let shown: V | null = null;
+  return (value) => {
+    now = value;
+    if (!shown) {
+      shown = {} as V;
+      for (const key of Object.keys(value) as (keyof V)[])
+        Object.defineProperty(shown, key, { enumerable: true, get: () => now[key] });
+    }
+    return shown;
+  };
+}
+
+/** `createCurrent` for a component: null while there is nothing to read. */
+export function useCurrent<V extends object>(value: V | null): V | null {
+  const [current] = useState(() => createCurrent<V>());
+  return value && current(value);
 }
 
 /** Two rows that draw the same: one object, or of one kind with the same fields. */

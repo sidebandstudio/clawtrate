@@ -74,7 +74,7 @@ import {
   type ShownReadable,
 } from "../presentation/action-details.ts";
 import { elsewhere } from "../presentation/composer.ts";
-import { createKept, createLast } from "../presentation/kept.ts";
+import { createKept, createLast, useCurrent } from "../presentation/kept.ts";
 import { generationOf } from "../host/secrets.ts";
 import type { ShownRow } from "../presentation/outbox.ts";
 import { useRuntime } from "../runtime.ts";
@@ -93,11 +93,14 @@ export type ActionCards = Omit<RawEnv, "rawState"> & {
   rawState: (stepId: string, panel: RawPanel) => StepRawState;
   /**
    * The same object while what a card reads here apart from its calls' steps is the same: the
-   * gateway the chat was opened on, Raw's whole reads, and whether the connection is on that
-   * gateway. A card is drawn again only when this or its row changes (`Chat`), and its row is a
-   * new object when a step of its calls changes (`chatRows`).
+   * task's session, the gateway the chat was opened on, Raw's whole reads, and whether the
+   * connection is on that gateway. A card is drawn again only when this or its row changes
+   * (`Chat`), and its row is a new object when a step of its calls or their run changes
+   * (`chatRows`).
    */
   drawn: object;
+  /** Ask for a step's whole read for an open Raw panel, as its step and gateway are now. */
+  ask: (stepId: string, panel: RawPanel) => void;
 };
 
 /** A whole read asked for: what it is kept under, and whether its answer came too late to take. */
@@ -160,8 +163,11 @@ export function useActionCards(
   // Each payload scrubbed once for the credentials known now, as long as it is kept.
   const [scrubbed] = useState(() => createKept<StepRaw, StepRaw>());
   const [last] = useState(() => createLast<object>());
-  const drawn = last([opened.gatewayId, opened.target, reads, here], () => ({}));
-  if (!transcript) return null;
+  const drawn = last(
+    [transcript?.sessionKey, opened.gatewayId, opened.target, reads, here],
+    () => ({}),
+  );
+  const byStep = (stepId: string) => [...index.values()].find((each) => each.step.id === stepId);
   const read = (step: Step, key: string): Asked => {
     const request: Asked = { key, dropped: false };
     const open = isOpenStep(step);
@@ -190,53 +196,65 @@ export function useActionCards(
   };
   const scrub = (raw: StepRaw) =>
     scrubbed(raw, generationOf(redact), [], () => redactRaw(raw, redact));
-  return {
-    drawn,
-    taskKey,
-    sessionKey: transcript.sessionKey,
-    ctx: readingContextOf(transcript),
-    stepOf: (callId) => {
-      const found = index.get(callId);
-      return found && { step: redactStep(found.step, redact), runId: found.runId };
-    },
-    rawState: (stepId, panel) => {
-      if (!here)
-        return {
-          state: "pending",
-          content: { state: "unavailable", reason: W.elsewhere },
-          load: () => {},
-        };
-      const found = [...index.values()].find((each) => each.step.id === stepId);
-      const known = found && reads.get(found.key);
-      // A "not yet" from while the step ran says nothing of its result once it has ended.
-      const stale =
-        known?.status === "not-yet" && whileOpen.current.has(known) && !isOpenStep(found!.step);
-      const kept = stale ? undefined : known;
-      const ask = (step: Step) => {
-        if (found) panel.asked = read(step, found.key);
-      };
-      const state = stepRawState(
-        found?.step,
-        found && kept ? new Map([[found.step.id, kept]]) : NO_READS,
-        ask,
-      );
-      // Asked for only when nothing is kept for this result on this gateway, and only once by this
-      // panel: its answer gone since, it offers Try again instead.
-      const mine = panel.asked;
-      if (found && !found.step.raw && !known && mine?.key === found.key && !mine.dropped)
-        return {
-          state: "pending",
-          content: { state: "failed", retry: () => ask(found.step) },
-          load: () => {},
-        };
-      const load = () => {
-        if (found && !found.step.raw && kept === undefined) ask(found.step);
-      };
-      return state.state === "available" && state.raw
-        ? { ...state, raw: scrub(state.raw), load }
-        : { ...state, load };
-    },
-  };
+  // One object while the chat is open, read as the chat last drew: a card kept from an earlier
+  // draw reads and asks as the chat is now, and holds nothing of it as it was.
+  const cards = useCurrent<ActionCards>(
+    transcript
+      ? {
+          drawn,
+          ask: (stepId, panel) => {
+            const found = byStep(stepId);
+            if (here && found && !found.step.raw) panel.asked = read(found.step, found.key);
+          },
+          taskKey,
+          sessionKey: transcript.sessionKey,
+          ctx: readingContextOf(transcript),
+          stepOf: (callId) => {
+            const found = index.get(callId);
+            return found && { step: redactStep(found.step, redact), runId: found.runId };
+          },
+          rawState: (stepId, panel) => {
+            if (!here)
+              return {
+                state: "pending",
+                content: { state: "unavailable", reason: W.elsewhere },
+                load: () => {},
+              };
+            const found = byStep(stepId);
+            const known = found && reads.get(found.key);
+            // A "not yet" from while the step ran says nothing of its result once it has ended.
+            const stale =
+              known?.status === "not-yet" &&
+              whileOpen.current.has(known) &&
+              !isOpenStep(found!.step);
+            const kept = stale ? undefined : known;
+            // Asked when pressed or shown, of the step and gateway the chat has then.
+            const ask = () => cards?.ask(stepId, panel);
+            const state = stepRawState(
+              found?.step,
+              found && kept ? new Map([[found.step.id, kept]]) : NO_READS,
+              ask,
+            );
+            // Asked for only when nothing is kept for this result on this gateway, and only once
+            // by this panel: its answer gone since, it offers Try again instead.
+            const mine = panel.asked;
+            if (found && !found.step.raw && !known && mine?.key === found.key && !mine.dropped)
+              return {
+                state: "pending",
+                content: { state: "failed", retry: ask },
+                load: () => {},
+              };
+            const load = () => {
+              if (found && !found.step.raw && kept === undefined) ask();
+            };
+            return state.state === "available" && state.raw
+              ? { ...state, raw: scrub(state.raw), load }
+              : { ...state, load };
+          },
+        }
+      : null,
+  );
+  return cards;
 }
 
 /** The clipboard takes the text; VoiceOver hears what was copied, or that nothing was. */
@@ -425,7 +443,7 @@ export function ActionCard({
   const heldAt = useRef<number | null>(null);
   const hold = () => {
     // The conversation moved under the finger: no sheet, and it stays where it went.
-    if (!held || heldAt.current !== held.scrolls.current) return;
+    if (!held || heldAt.current !== held.scrolls()) return;
     held.sheet(
       row.text,
       copyChoice ? [{ label: copyChoice.label, writes: false, act: copyChoice.act }] : [],
@@ -461,7 +479,7 @@ export function ActionCard({
         }}
         delayLongPress={HOLD_MS}
         onPressIn={() => {
-          heldAt.current = held?.scrolls.current ?? null;
+          heldAt.current = held?.scrolls() ?? null;
         }}
         onLongPress={hold}
         onPress={toggle}

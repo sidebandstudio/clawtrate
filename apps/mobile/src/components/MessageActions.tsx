@@ -51,7 +51,7 @@ import {
   replyQuoteWords,
 } from "../../../../packages/ui/src/message-words.ts";
 import { elsewhere } from "../presentation/composer.ts";
-import { createLast } from "../presentation/kept.ts";
+import { createLast, useCurrent } from "../presentation/kept.ts";
 import {
   MESSAGE_ACTION_WORDS as W,
   messageActions,
@@ -78,7 +78,11 @@ import { Txt } from "./ui.tsx";
 /** How long a finger holds a message before its menu opens, as iOS's own long press. */
 export const HOLD_MS = 500;
 
-/** What the messages of a task's chat act in (`useMessageActions`). */
+/**
+ * What the messages of a task's chat act in (`useMessageActions`): one object while the chat is
+ * open, whose fields are the chat's last draw (`createCurrent`), so a message kept from an earlier
+ * draw reads, and acts on, the chat as it is now, and holds nothing of it as it was.
+ */
 export type MessageEnv = {
   taskKey: string;
   transcript: Transcript;
@@ -86,7 +90,7 @@ export type MessageEnv = {
   /** The connection writes: Reply, React and Add to Chat can be offered. */
   writes: boolean;
   /** How many times the conversation has scrolled: a hold it scrolled during opens nothing. */
-  scrolls: { readonly current: number };
+  scrolls: () => number;
   reply: (target: ReplyTarget) => void;
   /**
    * What each reply chosen here names, by the gateway's id of its row: the bubble it was chosen
@@ -101,8 +105,7 @@ export type MessageEnv = {
   /**
    * The same object while what a message draws from this is the same: the bot's name, whether
    * the connection writes, the reactions, and the replies chosen here. A message is drawn again
-   * only when this or its row changes (`Chat`), and acts through the env it was drawn with, so
-   * what an env does reads where the chat is now.
+   * only when this or its row changes (`Chat`).
    */
   drawn: object;
 };
@@ -205,24 +208,26 @@ export function useMessageActions({
   const open = selecting && selecting.draft === here() ? selecting : null;
   const [last] = useState(() => createLast<object>());
   const drawn = last([botName, writes, transcript?.reactions, quoted], () => ({}));
-  const env: MessageEnv | null = transcript
-    ? {
-        taskKey,
-        transcript,
-        botName,
-        writes,
-        scrolls,
-        reply: (target) => {
-          setQuoted((all) => new Map(all).set(target.messageId, target));
-          setReplying({ draft: here(latest.current), target });
-        },
-        quoted,
-        select: (text) => setSelecting({ draft: here(latest.current), text }),
-        sheet,
-        writable: () => still({ taskKey, stamp: opened }, true),
-        drawn,
-      }
-    : null;
+  const env = useCurrent<MessageEnv>(
+    transcript
+      ? {
+          taskKey,
+          transcript,
+          botName,
+          writes,
+          scrolls: () => scrolls.current,
+          reply: (target) => {
+            setQuoted((all) => new Map(all).set(target.messageId, target));
+            setReplying({ draft: here(latest.current), target });
+          },
+          quoted,
+          select: (text) => setSelecting({ draft: here(latest.current), text }),
+          sheet,
+          writable: () => still({ taskKey, stamp: opened }, true),
+          drawn,
+        }
+      : null,
+  );
   return {
     env,
     /** The message the composer replies to, where the connection writes. */
@@ -291,36 +296,44 @@ export function HeldContent({ style, children }: { style?: ViewStyle; children: 
  * a chat with its transcript. Its reactions come under it. Any other bubble is drawn as it is.
  * `text` is what this bubble shows, which Copy, Select Text and Reply take.
  */
-export function HeldMessage({
-  env,
-  messageId,
-  text: bubbleText,
-  side,
-  testID,
-  style,
-  children,
-}: {
-  env: MessageEnv | null | undefined;
-  messageId: string | undefined;
+export function HeldMessage(
+  props: Omit<Held, "env" | "messageId"> & {
+    env: MessageEnv | null | undefined;
+    messageId: string | undefined;
+  },
+) {
+  const { env, messageId, testID, style, children } = props;
+  if (!env || !messageId)
+    return (
+      <View testID={testID} style={style}>
+        {children}
+      </View>
+    );
+  return <HeldBubble {...props} env={env} messageId={messageId} />;
+}
+
+type Held = {
+  env: MessageEnv;
+  messageId: string;
   text: string;
   side: "user" | "bot";
   testID: string;
   style: StyleProp<ViewStyle>;
   children: ReactNode;
-}) {
+};
+
+function HeldBubble({ env, messageId, text: bubbleText, side, testID, style, children }: Held) {
   const { send, redact } = useRuntime();
   const [pending, setPending] = useState<PendingReaction[]>([]);
   const [refused, setRefused] = useState<string | null>(null);
   const counter = useRef(0);
   // How many times the conversation had scrolled when the finger went down.
   const heldAt = useRef<number | null>(null);
-  if (!env || !messageId) {
-    return (
-      <View testID={testID} style={style}>
-        {children}
-      </View>
-    );
-  }
+  // What this bubble does as last drawn, for a sheet's choice made after: a reaction added or
+  // taken away by what the message shows then, the words Copy takes then.
+  const live = useRef<{ act: (action: MessageAction) => void; react: (emoji: string) => void }>(
+    null,
+  );
   // The task's own entry only: a row id such as "constructor" names none.
   const reactions = env.transcript.reactions;
   const listed =
@@ -355,7 +368,7 @@ export function HeldMessage({
       REACTIONS.map(({ emoji, name }) => ({
         label: `${emoji} ${name}`,
         writes: true,
-        act: () => react(emoji),
+        act: () => live.current?.react(emoji),
       })),
     );
   const act = (action: MessageAction) => {
@@ -372,17 +385,20 @@ export function HeldMessage({
       actions.map((action) => ({
         label: W[action],
         writes: action === "reply" || action === "react",
-        act: () => act(action),
+        act: () => live.current?.act(action),
       })),
     );
+  useLayoutEffect(() => {
+    live.current = { act, react };
+  });
   const press: Press = {
     delayLongPress: HOLD_MS,
     onPressIn: () => {
-      heldAt.current = env.scrolls.current;
+      heldAt.current = env.scrolls();
     },
     onLongPress: () => {
       // The conversation moved under the finger: no menu, and it stays where it went.
-      if (heldAt.current === env.scrolls.current) openMenu();
+      if (heldAt.current === env.scrolls()) openMenu();
     },
   };
   const spoken: Spoken = {
