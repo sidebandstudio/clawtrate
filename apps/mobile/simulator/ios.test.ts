@@ -126,6 +126,7 @@ import {
 } from "./harness.ts";
 import { F017_RUN, f020Runs, startHeld, type HeldRun } from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
+import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
 import { coverWhileBlocked } from "./switcher-block.ts";
 
@@ -335,8 +336,16 @@ const MAIL_LINE = "Write [to the team](mailto:someone@example.com) for a copy.";
  */
 const beside = (words: string) => ` \\u2066?\\(${words}\\)\\u2069?`;
 let browserUrl = "";
-/** The listener's GETs by path, and whether each carried a credential. */
-const browserGets = new Map<string, { hasAuthorization: boolean; hasCookie: boolean }>();
+/**
+ * The listener's GETs by path, each with whether it carried a credential. A link tapped once more
+ * (link-tap.ts) can ask for its page twice, so each GET is kept.
+ */
+const browserGets = new Map<string, Array<{ hasAuthorization: boolean; hasCookie: boolean }>>();
+/** Each GET the listener had for `path`. */
+const getsFor = (path: string) => browserGets.get(path) ?? [];
+/** What each GET for a link carries: neither credential, however many taps opened it. */
+const withoutCredentials = (path: string) =>
+  getsFor(path).map(() => ({ hasAuthorization: false, hasCookie: false }));
 let browserRequests = 0;
 /** A link on the listener whose text differs from its address only in the path's case. */
 const lookalike = () => ({
@@ -346,16 +355,18 @@ const lookalike = () => ({
 const browser = createServer((req, res) => {
   browserRequests += 1;
   if (req.method === "GET" && (req.url === "/clawtrate-link-check" || req.url === "/notes")) {
-    browserGets.set(req.url, {
-      hasAuthorization: req.headers.authorization !== undefined,
-      hasCookie: req.headers.cookie !== undefined,
-    });
+    browserGets.set(req.url, [
+      ...getsFor(req.url),
+      {
+        hasAuthorization: req.headers.authorization !== undefined,
+        hasCookie: req.headers.cookie !== undefined,
+      },
+    ]);
   }
   res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
   res.end("Clawtrate link check");
 });
 const switcherProbe = new WebSocketServer({ server: browser });
-const SAFARI = "com.apple.mobilesafari";
 
 beforeAll(async () => {
   started = Date.now();
@@ -898,7 +909,9 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and each action as one line in the engine's words", async () => {
+  it("F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and each action as one line in the engine's words", async ({
+    annotate,
+  }) => {
     const DISK_ASK = "The media box says the disk is 94% full. What is eating the space?";
     // The seed wrote this before the check ran, maybe before the device's midnight (#640). So
     // the stamp shows this message's own time, under "Today" or "Yesterday".
@@ -1082,17 +1095,20 @@ describe("the iOS app", () => {
     expect(running(SAFARI)).toBe(false);
     // The app's process as it leaves, to tell once it is back whether iOS ended it (#1109).
     const leftForNotes = leaving();
-    // A link whose text is another address opens at once in the system browser: the system
-    // starts Safari, which was not running before, and the listener gets its GET. The system
-    // says so; the driver is not asked about a screen while Safari starts.
-    await steps("open-hidden-link", [await transcriptLinkTap(new RegExp(`^${lookalikeText}$`))]);
-    await until("Safari to launch", async () => running(SAFARI), 90_000);
-    const hidden = await until(
-      "Safari's loopback GET for the link whose text is another address",
-      async () => browserGets.get("/notes"),
-      90_000,
+    // A link whose text is another address opens at once in the system browser: the listener
+    // gets its GET, and the system says Safari, which was not running before, now runs. When the
+    // GET is slow to come, the device is asked why (link-tap.ts), and the link is tapped once
+    // more only while the app still shows it.
+    await opensInSafari(
+      { steps: "open-hidden-link", what: "the link whose text is another address" },
+      linkOnSimulator(
+        new RegExp(`^${lookalikeText}$`),
+        () => getsFor("/notes").length > 0,
+        annotate,
+      ),
     );
-    expect(hidden).toEqual({ hasAuthorization: false, hasCookie: false });
+    expect(running(SAFARI)).toBe(true);
+    expect(getsFor("/notes")).toEqual(withoutCredentials("/notes"));
     activate();
     await backWhereItWas(
       "back-for-plain",
@@ -1101,13 +1117,15 @@ describe("the iOS app", () => {
     );
     // An address written as itself opens at once the same way.
     const leftForCheck = leaving();
-    await steps("open-link", [await transcriptLinkTap(new RegExp(`^${browserText}$`))]);
-    const request = await until(
-      "Safari's loopback GET",
-      async () => browserGets.get("/clawtrate-link-check"),
-      90_000,
+    await opensInSafari(
+      { steps: "open-link", what: "the link written as its address" },
+      linkOnSimulator(
+        new RegExp(`^${browserText}$`),
+        () => getsFor("/clawtrate-link-check").length > 0,
+        annotate,
+      ),
     );
-    expect(request).toEqual({ hasAuthorization: false, hasCookie: false });
+    expect(getsFor("/clawtrate-link-check")).toEqual(withoutCredentials("/clawtrate-link-check"));
     // Back from the browser, the app is where it was.
     activate();
     await backWhereItWas(
@@ -1124,6 +1142,9 @@ describe("the iOS app", () => {
         ]),
       leftForCheck,
     );
+    // A GET that came after the check moved on, from a tap that took late, carried nothing either.
+    expect(getsFor("/notes")).toEqual(withoutCredentials("/notes"));
+    expect(getsFor("/clawtrate-link-check")).toEqual(withoutCredentials("/clawtrate-link-check"));
     expect(appLog(Math.ceil((Date.now() - started) / 1000) + 30)).not.toContain(env.token);
   });
 
