@@ -2003,6 +2003,11 @@ export class ClawtrateClient {
    */
   private readonly historyReads = new Map<string, { session: string | null; epoch: number }>();
   /**
+   * The connection (`epoch`) whose gateway refused a history page's text length (`maxChars`): its
+   * pages are asked as before (`readHistoryPage`).
+   */
+  private plainHistoryEpoch: number | null = null;
+  /**
    * Each outgoing message's session and connection (`epoch`) when it entered the outbox, by
    * message id. Only a message sent in a history read's session on its connection titles a task
    * (`settleFirstMessage`); gone when the message leaves the outbox or its task is let go.
@@ -8014,6 +8019,31 @@ export class ClawtrateClient {
   }
 
   /**
+   * A task's history page, asking for each row's text up to `HISTORY_TEXT_CHARS` (#1257). A
+   * gateway that refuses those parameters gets today's request instead, on this read and on every
+   * later one of this connection: asked once, never a refusal per page.
+   */
+  private async readHistoryPage(key: string): Promise<unknown> {
+    const epoch = this.epoch;
+    const plain = { sessionKey: key, limit: HISTORY_LIMIT };
+    if (this.plainHistoryEpoch === epoch) return this.request("chat.history", plain);
+    try {
+      return await this.request("chat.history", {
+        ...plain,
+        maxChars: HISTORY_TEXT_CHARS,
+        toolResultMaxChars: GATEWAY_HISTORY_TEXT_CHARS,
+      });
+    } catch (error) {
+      const refused =
+        error instanceof GatewayProtocolRequestError &&
+        (error.code === "INVALID_REQUEST" || error.code === "INVALID_PARAMS");
+      if (!refused || this.epoch !== epoch) throw error;
+      this.plainHistoryEpoch = epoch;
+      return this.request("chat.history", plain);
+    }
+  }
+
+  /**
    * A history page read for a whole value, at most `MAX_FULL_READS` at once,
    * asking the gateway for text up to `maxChars` (it cuts to 8,000 otherwise).
    */
@@ -12562,12 +12592,7 @@ export class ClawtrateClient {
           const askedOutbox = sequenceEvidence(
             (this.state.transcripts[key] ?? emptyActivity).outbox,
           );
-          const raw = await this.request("chat.history", {
-            sessionKey: key,
-            limit: HISTORY_LIMIT,
-            maxChars: HISTORY_TEXT_CHARS,
-            toolResultMaxChars: GATEWAY_HISTORY_TEXT_CHARS,
-          });
+          const raw = await this.readHistoryPage(key);
           return { asked, askedOutbox, held, history: asRecord(raw) };
         },
         () => !stale(),

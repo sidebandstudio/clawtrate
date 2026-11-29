@@ -22,7 +22,7 @@ import {
 } from "../src/state-bounds.ts";
 import type { TranscriptItem } from "../src/types.ts";
 import { grantingGateway, KEY, openTask } from "./client-harness.ts";
-import { deferred, until, type FakeGateway } from "./fake-gateway.ts";
+import { deferred, GatewayError, until, type FakeGateway } from "./fake-gateway.ts";
 
 type Row = Record<string, unknown>;
 type HistoryParams = { maxChars?: number; toolResultMaxChars?: number };
@@ -243,6 +243,87 @@ describe("a whole read of a history item (#1257)", () => {
           .calls("chat.history")
           .filter((params) => (params as HistoryParams).maxChars === MAX_HISTORY_READ_CHARS),
       ).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+});
+
+describe("the history page's text length (#1257)", () => {
+  const rows = [userRow(words(10_000, "question"), 1)];
+
+  it("falls back to today's read on a gateway that refuses it, once per connection", async () => {
+    const gateway = grantingGateway();
+    gateway.handlers["chat.history"] = (params) => {
+      if ((params as HistoryParams).maxChars !== undefined)
+        throw new GatewayError({ code: "INVALID_REQUEST", message: "invalid chat.history params" });
+      return { messages: projected(rows, params as HistoryParams), hasMore: false };
+    };
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      // The conversation loads, as the gateway sends it by default.
+      expect(transcript().status).toBe("ready");
+      expect(transcript().items[0]!.truncated).toBe(true);
+      const asked = () =>
+        gateway.calls("chat.history").map((params) => (params as HistoryParams).maxChars);
+      expect(asked()).toEqual([MAX_TEXT_BLOCK_CHARS, undefined]);
+      // A later read of this connection asks as before, without being refused again.
+      client.reloadSession(KEY);
+      await until(() => asked().length === 3);
+      expect(asked()).toEqual([MAX_TEXT_BLOCK_CHARS, undefined, undefined]);
+      // A new connection asks again.
+      gateway.dropAll();
+      await until(() => asked().length >= 5);
+      expect(asked().slice(3)).toEqual([MAX_TEXT_BLOCK_CHARS, undefined]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("a page the gateway cut short of its rows is not taken for the task's start", async () => {
+    const spawned = { createdVia: "spawn", createdAt: 500 };
+    // The starting bot's brief: stored as the task is created, under the gateway's `:user` key.
+    const rows = [{ ...userRow(words(10_000, "brief"), 1), idempotencyKey: "spawn-1:user" }];
+    let hasMore = false;
+    const gateway = grantingGateway();
+    gateway.handlers["chat.history"] = (params) => ({
+      messages: projected(rows, params as HistoryParams),
+      sessionInfo: spawned,
+      hasMore,
+    });
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      // The whole history: its first row is the brief the starting bot wrote.
+      expect(transcript().items[0]!.brief).toBe(true);
+      expect(transcript().hasMore).toBe(false);
+      // Long rows fill the gateway's 524,288 bytes first: the page holds the newest rows and says
+      // there are more. Its first row is then not the task's first.
+      hasMore = true;
+      client.reloadSession(KEY);
+      await until(() => transcript().hasMore);
+      expect(transcript().items[0]!.brief).toBeUndefined();
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("a page that is one row the gateway left out still loads, and says so", async () => {
+    const gateway = grantingGateway();
+    gateway.handlers["chat.history"] = () => ({
+      messages: [
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "[chat.history omitted: message too large]" }],
+          __openclaw: { id: "a1", seq: 1, truncated: true, reason: "oversized" },
+        },
+      ],
+      hasMore: false,
+    });
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      expect(transcript().status).toBe("ready");
+      expect(transcript().items).toHaveLength(1);
+      expect(wordsCut(transcript().items[0]!)).toBe(true);
     } finally {
       client.stop();
     }
