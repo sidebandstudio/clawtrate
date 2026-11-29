@@ -48,6 +48,7 @@ import { readPreference, useShowCommands, writePreference } from "../preferences
 import { commandRowWords } from "./command-row.ts";
 import {
   afterRead,
+  browserReason,
   desktopLine,
   prepareResult,
   machineRows,
@@ -1124,9 +1125,15 @@ function MachineSection({
       checking: setChecking,
     }),
   );
+  // A read asks for the nodes named now: the refresh after a prepare too, though the prepare began
+  // when other nodes were named.
+  const askNow = useRef(ask);
+  useLayoutEffect(() => {
+    askNow.current = ask;
+  }, [ask]);
   const readNumbered = () => {
     const seq = ++started.current;
-    return ask(false).then((answer) => ({ answer, seq }));
+    return askNow.current(false).then((answer) => ({ answer, seq }));
   };
   // "Check again": the same read, and when it was made.
   const read = (manual: boolean) => {
@@ -1167,7 +1174,7 @@ function MachineSection({
       reader.invalidate();
       setReadStatus("waiting");
     };
-    // `readNumbered` asks with `ask`, which is listed.
+    // `readNumbered` asks with the newest `ask`, which is listed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ask, online, reader, connectedAt]);
   // Times are read against when the facts were read.
