@@ -78,7 +78,7 @@ export function startRuntime(): Runtime {
     shareFile,
     saves: createSwitchSaves(send, secrets.redact),
     drafts: createDrafts(host.storage, client.store),
-    questions: createQuestionDrafts(),
+    questions: createQuestionDrafts(client.store),
   };
   void client.start({ resume: installedBefore ? true : "disconnected" }).catch((error: unknown) => {
     console.error(

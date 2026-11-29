@@ -458,7 +458,8 @@ export function Chat({
     if (ready) onRead(task);
   }, [ready, task, onRead]);
   useGatewayRead(state.connection, task, ready, send);
-  // The gateway this chat was opened on: Send and Resend go only to it (`sendWait`).
+  // The gateway this chat was opened on: Send, Resend and a question card's press go only to it
+  // (`sendWait`).
   const opened = useOpenedOn(state.connection);
   const wait = sendWait(opened, state);
 
@@ -752,6 +753,8 @@ export function Chat({
                   botName={bot.name}
                   taskKey={task.key}
                   connection={state.connection}
+                  opened={opened}
+                  wait={wait}
                   run={transcript?.runs.find((run) => run.id === row.card.runId)}
                   onFieldFocus={fieldFocused}
                 />

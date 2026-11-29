@@ -1,12 +1,16 @@
 // A question card's answer so far and its last attempt, kept outside the card while the app runs
 // (#57): leaving the chat and coming back finds what was chosen and typed, and what Try again
-// sends. One for each question of each task, on each gateway the card was shown for
-// (`Drafts.shown`), so a card of another gateway, with the same task and question ids, has its
-// own. Read and changed at once, never from a render's copy, so a second tap in the same render
-// sees the first. Not kept across launches. Cleared once the question has settled.
+// sends. One for each question of each task, on each gateway the card was shown for, where the
+// chat's draft is (`Drafts.place`), so a card of another gateway, with the same task and question
+// ids, has its own. As drafts do, what was put together before the gateway named itself moves to
+// that gateway once the same connection names it, and goes with a connection replaced; a press
+// that waited there doesn't move, as a waiting Send doesn't once its draft moves. Read and changed
+// at once, never from a render's copy, so a second tap in the same render sees the first. Not kept
+// across launches. Cleared once the question has settled.
 
-import type { QuestionAnswer } from "@clawtrate/core";
+import type { ConnectionState, QuestionAnswer } from "@clawtrate/core";
 import type { Drafts as Choices } from "../../../packages/ui/src/cards/question-draft.ts";
+import { draftKey } from "./drafts.ts";
 
 /** What a press sends, which Try again sends once more, as it was. */
 export type QuestionAttempt =
@@ -15,9 +19,9 @@ export type QuestionAttempt =
 export type QuestionEntry = {
   /** What is chosen and typed, for each question of the card. */
   choices: Choices;
-  /** The last press: what it sent, or sends once the gateway it was shown for is back. */
+  /** The last press: what it sent, or sends once Send would go. */
   attempt: QuestionAttempt | null;
-  /** The attempt waits for that gateway to be connected and to say who it is. */
+  /** The attempt waits until Send would go (`sendWait`), while its card is in the chat. */
   waiting: boolean;
   /** The attempt is with core: nothing else is taken until it settles. */
   sending: boolean;
@@ -36,9 +40,8 @@ const EMPTY: QuestionEntry = {
 /** Entries kept at most: past this, the oldest gives way. */
 export const MAX_QUESTION_DRAFTS = 50;
 
-/** An entry's key: the gateway shown (or the connection's target before it named itself), the task, the question. */
-export const questionKey = (gateway: string, task: string, question: string) =>
-  JSON.stringify([gateway, task, question]);
+/** An entry's key: where the chat's draft is kept (`Drafts.place`), and the question. */
+export const questionKey = (place: string, question: string) => JSON.stringify([place, question]);
 
 export type QuestionDrafts = {
   get(key: string): QuestionEntry;
@@ -47,19 +50,52 @@ export type QuestionDrafts = {
   subscribe(listener: () => void): () => void;
 };
 
-export function createQuestionDrafts(): QuestionDrafts {
+/** Who the gateway is, followed as the drafts follow it. */
+export type QuestionDraftsState = {
+  get(): { connection: Pick<ConnectionState, "gatewayId" | "target"> };
+  subscribe(listener: () => void): () => void;
+};
+
+/** A draft's place before its gateway named itself (`draftKey`'s): `#<target>|<task>`. */
+const UNNAMED = "#";
+
+export function createQuestionDrafts(state?: QuestionDraftsState): QuestionDrafts {
   const entries = new Map<string, QuestionEntry>();
   const listeners = new Set<() => void>();
   const notify = () => {
     for (const listener of listeners) listener();
   };
+  const put = (key: string, entry: QuestionEntry) => {
+    entries.delete(key);
+    entries.set(key, entry);
+    while (entries.size > MAX_QUESTION_DRAFTS) entries.delete(entries.keys().next().value!);
+  };
+
+  const follow = () => {
+    const { connection } = state!.get();
+    const mine = `${UNNAMED}${connection.target}|`;
+    let changed = false;
+    for (const [key, entry] of [...entries]) {
+      const [place, question] = JSON.parse(key) as [string, string];
+      if (!place.startsWith(UNNAMED)) continue;
+      if (place.startsWith(mine) && connection.gatewayId === null) continue;
+      entries.delete(key);
+      changed = true;
+      if (!place.startsWith(mine)) continue;
+      const named = draftKey(connection, place.slice(mine.length));
+      put(questionKey(named, question), { ...EMPTY, choices: entry.choices });
+    }
+    if (changed) notify();
+  };
+  if (state) {
+    state.subscribe(follow);
+    follow();
+  }
+
   return {
     get: (key) => entries.get(key) ?? EMPTY,
     update: (key, change) => {
-      const next = change(entries.get(key) ?? EMPTY);
-      entries.delete(key);
-      entries.set(key, next);
-      while (entries.size > MAX_QUESTION_DRAFTS) entries.delete(entries.keys().next().value!);
+      put(key, change(entries.get(key) ?? EMPTY));
       notify();
     },
     clear: (key) => {

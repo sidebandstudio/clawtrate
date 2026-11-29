@@ -4,12 +4,15 @@
 // option or sending a typed answer, and several answers or several questions by "Send answer"
 // or "Send answers" at the foot, with how far the answers are. A choice shows at once and stays
 // while the answer goes. What is chosen and typed, and the last press, are kept outside the card
-// (`question-drafts.ts`), so leaving the chat loses nothing. A press is bound to the gateway the
-// card was shown for and goes only there (`stamp`): while that gateway isn't connected, or is
-// saying who it is again, it waits, and it never goes to another. If the gateway refuses it or
-// the connection is lost, the card says so in the gateway's words and offers Try again, which
-// sends exactly what was pressed once more; core reads the gateway's list first when the last
-// reply was lost, so nothing is answered twice. Settled, it folds to each title and what was
+// (`question-drafts.ts`), for the gateway the chat shows, as its draft is (`Drafts.place`), so
+// leaving the chat loses nothing. A press goes by the composer's rule, as Send does: only to the
+// gateway the chat was opened on (`opened`, its `stamp`), once its list came from it (`sendWait`).
+// Until then, and while offline, since core holds no answer as its outbox holds a message, it
+// waits and says why in the composer's own words, the field still open, and goes as it was
+// pressed once it may; a change meanwhile, or leaving the chat, sends nothing. It never goes to another
+// gateway. If the gateway refuses it or the connection is lost, the card says so in the gateway's
+// words and offers Try again, which sends exactly what was pressed once more; core reads the
+// gateway's list first when the last reply was lost, so nothing is answered twice. Settled, it folds to each title and what was
 // answered, or how it ended, which VoiceOver reads as one sentence. A record this app can't answer
 // is shown readable. On a connection that can't answer, the card shows in full without its
 // controls, with the way to get access: the line at the foot of the chat, or, while the
@@ -46,9 +49,8 @@ import {
   typedDraft,
   unanswerableTitle,
 } from "../../../../packages/ui/src/cards/question-draft.ts";
-import { refusalWords } from "../presentation/composer.ts";
+import { COMPOSER_WORDS, refusalWords, type SendWait } from "../presentation/composer.ts";
 import { CONVERSATION_WORDS } from "../presentation/conversation-words.ts";
-import { OUTBOX_WORDS } from "../presentation/outbox.ts";
 import {
   ASKED_WORDS,
   optionSpoken,
@@ -76,6 +78,8 @@ export function QuestionCard({
   botName,
   taskKey,
   connection,
+  opened,
+  wait,
   run,
   onFieldFocus,
 }: {
@@ -83,15 +87,18 @@ export function QuestionCard({
   botName: string;
   taskKey: string;
   connection: ConnectionState;
+  /** The gateway the chat was opened on (`useOpenedOn`), the composer's: the one a press goes to. */
+  opened: GatewayStamp;
+  /** Why a press waits, or null when it goes: the composer's `sendWait`. */
+  wait: SendWait | null;
   /** The run that asked, for how a closed card says it ended. */
   run: Pick<Run, "state" | "outcomeKnown"> | undefined;
   /** An own-answer field took the focus (its row), or gave it up (null). */
   onFieldFocus?: ((row: FieldRow | null) => void) | undefined;
 }) {
   const { redact, drafts, questions } = useRuntime();
-  // The gateway the card is shown for: its answer so far is that gateway's, and goes only there.
-  const gatewayId = drafts.shown(connection);
-  const key = questionKey(gatewayId ?? `#${connection.target}`, taskKey, card.id);
+  // Its answer so far is kept where the composer keeps the chat's draft: for the gateway shown.
+  const key = questionKey(drafts.place(connection, taskKey).key, card.id);
   const settled = card.status !== "pending";
   // Settled, what was chosen, typed and pressed for it goes.
   useEffect(() => {
@@ -108,7 +115,8 @@ export function QuestionCard({
       taskKey={taskKey}
       connection={connection}
       entryKey={key}
-      stamp={{ gatewayId, target: connection.target }}
+      stamp={opened}
+      wait={wait}
       onFieldFocus={onFieldFocus}
     />
   );
@@ -290,6 +298,7 @@ function Pending({
   connection,
   entryKey: key,
   stamp,
+  wait: sends,
   onFieldFocus,
 }: {
   card: Question;
@@ -297,8 +306,9 @@ function Pending({
   taskKey: string;
   connection: ConnectionState;
   entryKey: string;
-  /** Where the card was shown: a press goes only to that gateway. */
+  /** The gateway the chat was opened on: a press goes only there. */
   stamp: GatewayStamp;
+  wait: SendWait | null;
   onFieldFocus?: ((row: FieldRow | null) => void) | undefined;
 }) {
   const { send, redact, questions } = useRuntime();
@@ -309,21 +319,24 @@ function Pending({
   const entry = useSyncExternalStore(questions.subscribe, () => questions.get(key));
   const drafts = entry.choices;
   const readOnly = readsOnly(connection.status === "connected", connection.canAnswer);
-  const busy = card.submitting || entry.sending || entry.waiting;
-  // The gateway the card was shown for is connected and has said so: a press can go now.
-  const reachable =
-    connection.status === "connected" &&
-    stamp.gatewayId !== null &&
-    connection.gatewayId === stamp.gatewayId;
+  const busy = card.submitting || entry.sending;
+  // Send's wait (`sendWait`), and offline too: Send goes to core's outbox then, which holds a
+  // message until the connection is back, but core holds no answer.
+  const wait = sends ?? (connection.status === "connected" ? null : "waiting");
   const fields = useRef(new Map<string, FieldRow | null>());
-  // A press from a card no longer in the chat does nothing.
+  // A press from a card no longer in the chat does nothing, and one made here that waits, for
+  // whichever gateway's card, goes nothing once the chat is left.
   const mounted = useRef(true);
+  const pressed = useRef(new Set<string>());
   useEffect(() => {
     mounted.current = true;
+    const made = pressed.current;
     return () => {
       mounted.current = false;
+      for (const each of made)
+        questions.update(each, (was) => (was.waiting ? { ...was, waiting: false } : was));
     };
-  }, []);
+  }, [questions]);
 
   /** The attempt goes to core, bound to where the card was shown; its outcome is this entry's. */
   const dispatch = (attempt: QuestionAttempt) => {
@@ -349,20 +362,22 @@ function Pending({
     );
   };
   /**
-   * A press: what it sends is taken now, from the kept answer and not this render's copy, and
-   * goes at once, or once the gateway the card was shown for is back. Nothing else is taken
-   * while one waits or goes.
+   * A press: what it sends is taken now, from the kept answer and not this render's copy. It goes
+   * at once when Send would, or else waits (`wait`); a later press takes its place. Nothing else
+   * is taken while one goes.
    */
   const go = (attempt: QuestionAttempt) => {
     const now = questions.get(key);
-    if (!mounted.current || readOnly || card.submitting || now.sending || now.waiting) return;
-    questions.update(key, (was) => ({ ...was, attempt, refused: null, waiting: !reachable }));
-    if (reachable) dispatch(attempt);
+    if (!mounted.current || readOnly || card.submitting || now.sending) return;
+    questions.update(key, (was) => ({ ...was, attempt, refused: null, waiting: wait !== null }));
+    pressed.current.add(key);
+    if (wait === null) dispatch(attempt);
   };
-  // A press that waits goes once the gateway it was shown for is connected and says so; while
-  // another is, this card is that gateway's and has an answer of its own.
+  // A press that waited goes, as it was pressed, once Send would. On another gateway's card the
+  // entry is that gateway's, and has no press of this one.
   useEffect(() => {
-    if (entry.waiting && entry.attempt && reachable && !card.submitting) dispatch(entry.attempt);
+    if (entry.waiting && entry.attempt && wait === null && !card.submitting)
+      dispatch(entry.attempt);
   });
 
   const answer = () =>
@@ -370,27 +385,36 @@ function Pending({
   const dismiss = () => go({ kind: "dismiss" });
   const choose = (item: QuestionItem, index: number) => {
     const now = questions.get(key);
-    if (!mounted.current || readOnly || card.submitting || now.sending || now.waiting) return;
+    if (!mounted.current || readOnly || card.submitting || now.sending) return;
     const choices = {
       ...now.choices,
       [item.id]: chooseOption(item, draftOf(now.choices, item.id), index),
     };
-    // Another answer is put together: Try again is for what was pressed, not for this.
-    questions.update(key, (was) => ({ ...was, choices, attempt: null, refused: null }));
+    // Another answer is put together: Try again, or a press that waits, is for what was
+    // pressed, not for this.
+    questions.update(key, (was) => ({
+      ...was,
+      choices,
+      attempt: null,
+      refused: null,
+      waiting: false,
+    }));
     if (instant) go({ kind: "answer", answers: answersOf(items, choices) });
   };
   const type = (item: QuestionItem, own: string) => {
     const now = questions.get(key);
-    if (card.submitting || now.sending || now.waiting) return;
+    if (card.submitting || now.sending) return;
     questions.update(key, (was) => ({
       ...was,
       choices: { ...was.choices, [item.id]: typedDraft(own) },
       attempt: null,
       refused: null,
+      waiting: false,
     }));
   };
-  // Why the last press didn't go, while the answer is still the one pressed.
-  const failure = entry.attempt && !busy ? (entry.refused ?? card.error) : null;
+  // Why the last press didn't go, while the answer is still the one pressed: scrubbed already,
+  // the card's by `redactCard`, a refusal by `refusalWords`.
+  const failure = entry.attempt && !busy && !entry.waiting ? (entry.refused ?? card.error) : null;
 
   return (
     <Frame testID="question-card">
@@ -561,10 +585,19 @@ function Pending({
             {W.readOnly}
           </Txt>
         ))}
-      {entry.waiting ? (
-        <Txt testID="question-waiting" size={S["text-sm"]} color="text-muted">
-          {OUTBOX_WORDS.reconnect}
-        </Txt>
+      {entry.waiting && wait !== null ? (
+        <View testID="question-waits" style={{ gap: S["space-2"] }}>
+          <Txt size={S["text-sm"]} color="text-muted">
+            {COMPOSER_WORDS[wait]}
+          </Txt>
+          {wait === "naming" && (
+            <Button
+              testID="question-retry"
+              label={COMPOSER_WORDS.retry}
+              onPress={() => void send({ type: "retry" }).catch(() => {})}
+            />
+          )}
+        </View>
       ) : (
         instant &&
         busy && (
@@ -588,7 +621,7 @@ function Pending({
             <Txt size={S["text-sm"]} weight="strong">
               {W.couldNotSend}
             </Txt>
-            {` ${redact(failure)}`}
+            {` ${failure}`}
           </Txt>
           {!readOnly && (
             <Button

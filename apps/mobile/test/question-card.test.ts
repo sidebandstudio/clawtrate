@@ -30,8 +30,9 @@ import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { PROTECTED_BAND } from "../src/components/Top.tsx";
-import { createDrafts } from "../src/drafts.ts";
-import { createQuestionDrafts } from "../src/question-drafts.ts";
+import { createDrafts, draftKey } from "../src/drafts.ts";
+import { createQuestionDrafts, questionKey } from "../src/question-drafts.ts";
+import { COMPOSER_WORDS } from "../src/presentation/composer.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { CHAT_MIN } from "../src/presentation/panes.ts";
 import { CLOSED_UNKNOWN } from "../src/presentation/questions.ts";
@@ -197,7 +198,7 @@ function runtimeOf(client: ClawtrateClient) {
     redact: (text: string) => text.replaceAll(SECRET, REDACTED),
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts: createDrafts(memoryStorage(), client.store),
-    questions: createQuestionDrafts(),
+    questions: createQuestionDrafts(client.store),
   } as unknown as Runtime;
   return { runtime, commands, refuse: (error: Error) => refusals.push(error) };
 }
@@ -636,7 +637,7 @@ describe("when answering fails (F-113)", () => {
     expect(option(drawn, "A").props.accessibilityState).toMatchObject({ selected: true });
     // Try again while it is down waits for the gateway the card was shown for.
     await press(one(drawn, "question-try-again"));
-    expect(textOf(one(drawn, "question-waiting"))).toBe("Sends when reconnected");
+    expect(textOf(one(drawn, "question-waits"))).toBe(COMPOSER_WORDS.waiting);
     expect(all(drawn, "question-try-again")).toHaveLength(0);
     gateway.refuseConnections = false;
     await settle(
@@ -765,7 +766,7 @@ describe("an answer belongs to the gateway its card was shown for (F-113)", () =
     await settle(() => client.state.connection.status !== "connected");
     await act(async () => one(drawn, "question-own").props.onChangeText("Coast weekend"));
     await press(one(drawn, "question-send-own"));
-    expect(textOf(one(drawn, "question-waiting"))).toBe("Sends when reconnected");
+    expect(textOf(one(drawn, "question-waits"))).toBe(COMPOSER_WORDS.waiting);
     // Another gateway answers at the same address, with the same task and question.
     gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-b" });
     gateway.refuseConnections = false;
@@ -778,7 +779,7 @@ describe("an answer belongs to the gateway its card was shown for (F-113)", () =
     await sleep(50);
     expect(gateway.calls("question.resolve")).toEqual([]);
     expect(one(drawn, "question-own").props.value).toBe("");
-    expect(all(drawn, "question-waiting")).toHaveLength(0);
+    expect(all(drawn, "question-waits")).toHaveLength(0);
     // Back on the first gateway, what was pressed for it goes there.
     gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-test" });
     gateway.dropAll();
@@ -786,6 +787,133 @@ describe("an answer belongs to the gateway its card was shown for (F-113)", () =
     expect(gateway.calls("question.resolve")).toEqual([
       { id: ASKED, answers: { answers: { route: ["Coast weekend"] } } },
     ]);
+    client.stop();
+  });
+
+  it("in one chat, the card and the composer wait for the same gateway, in the composer's words: another at the same address takes neither", async () => {
+    const { client, gateway, transcript } = await asked([ROUTE]);
+    const drawn = await draw(client);
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-b" });
+    gateway.dropAll();
+    await settle(
+      () =>
+        client.state.connection.gatewayId === "gateway-b" &&
+        client.state.discovery.tasksRead?.gatewayId === "gateway-b" &&
+        transcript().questions[0]?.status === "pending",
+    );
+    await press(option(drawn, "A"));
+    await act(async () => one(drawn, "composer-field").props.onChangeText("Pick the shortest"));
+    await press(one(drawn, "send"));
+    expect(textOf(one(drawn, "question-waits"))).toBe(COMPOSER_WORDS.elsewhere);
+    expect(textOf(one(drawn, "composer-waits"))).toBe(COMPOSER_WORDS.elsewhere);
+    // The choice stays, and can still be changed.
+    expect(option(drawn, "A").props.accessibilityState).toMatchObject({
+      selected: true,
+      disabled: false,
+    });
+    await sleep(50);
+    expect(gateway.calls("question.resolve")).toEqual([]);
+    expect(gateway.calls("chat.send")).toEqual([]);
+    client.stop();
+  });
+
+  it("while the gateway says who it is, a press waits with the composer's words and Retry, and goes once it has", async () => {
+    const { client, gateway, transcript } = await asked([ROUTE]);
+    const drawn = await draw(client);
+    const named = deferred<void>();
+    gateway.handlers["gateway.identity.get"] = async () => {
+      await named.promise;
+      return { deviceId: "gateway-test" };
+    };
+    gateway.dropAll();
+    await settle(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.gatewayId === null,
+    );
+    await press(option(drawn, "B"));
+    expect(textOf(one(drawn, "question-waits"))).toContain(COMPOSER_WORDS.naming);
+    expect(one(drawn, "question-retry").props.accessibilityRole).toBe("button");
+    expect(gateway.calls("question.resolve")).toEqual([]);
+    named.resolve();
+    await settle(() => transcript().questions[0]?.status === "answered");
+    expect(gateway.calls("question.resolve")).toEqual([
+      { id: ASKED, answers: { answers: { route: ["Ridge trail"] } } },
+    ]);
+    client.stop();
+  });
+
+  it("an edit while a press waits keeps the field open and drops the press: nothing goes", async () => {
+    const { client, gateway } = await asked([ROUTE]);
+    const drawn = await draw(client);
+    gateway.refuseConnections = true;
+    gateway.dropAll();
+    await settle(() => client.state.connection.status !== "connected");
+    await act(async () => one(drawn, "question-own").props.onChangeText("Coast"));
+    await press(one(drawn, "question-send-own"));
+    expect(textOf(one(drawn, "question-waits"))).toBe(COMPOSER_WORDS.waiting);
+    expect(one(drawn, "question-own").props.editable).toBe(true);
+    await act(async () => one(drawn, "question-own").props.onChangeText("Coast weekend"));
+    expect(all(drawn, "question-waits")).toHaveLength(0);
+    gateway.refuseConnections = false;
+    await settle(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.discovery.tasksRead?.gatewayId === "gateway-test",
+    );
+    await sleep(50);
+    expect(gateway.calls("question.resolve")).toEqual([]);
+    expect(one(drawn, "question-own").props.value).toBe("Coast weekend");
+    client.stop();
+  });
+
+  it("on a card of several answers, a change while Send answer waits drops the press too", async () => {
+    const { client, gateway } = await asked([PACKING]);
+    const drawn = await draw(client);
+    gateway.refuseConnections = true;
+    gateway.dropAll();
+    await settle(() => client.state.connection.status !== "connected");
+    await press(option(drawn, "A"));
+    await press(one(drawn, "question-send"));
+    expect(textOf(one(drawn, "question-waits"))).toBe(COMPOSER_WORDS.waiting);
+    await press(option(drawn, "D"));
+    expect(all(drawn, "question-waits")).toHaveLength(0);
+    gateway.refuseConnections = false;
+    await settle(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.discovery.tasksRead?.gatewayId === "gateway-test",
+    );
+    await sleep(50);
+    expect(gateway.calls("question.resolve")).toEqual([]);
+    expect(["A", "D"].map((l) => option(drawn, l).props.accessibilityState.selected)).toEqual([
+      true,
+      true,
+    ]);
+    client.stop();
+  });
+
+  it("a press that waits goes nothing once the chat is left; the choice stays", async () => {
+    const { client, gateway } = await asked([ROUTE]);
+    const first = await draw(client);
+    gateway.refuseConnections = true;
+    gateway.dropAll();
+    await settle(() => client.state.connection.status !== "connected");
+    await press(option(first, "C"));
+    expect(all(first, "question-waits")).toHaveLength(1);
+    await act(async () => first.renderer.unmount());
+    gateway.refuseConnections = false;
+    await settle(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.discovery.tasksRead?.gatewayId === "gateway-test",
+    );
+    const again = await draw(client, { runtime: first.runtime });
+    await sleep(50);
+    expect(again.commands.filter((command) => command.type === "answerQuestion")).toEqual([]);
+    expect(gateway.calls("question.resolve")).toEqual([]);
+    expect(option(again, "C").props.accessibilityState).toMatchObject({ selected: true });
+    expect(all(again, "question-waits")).toHaveLength(0);
     client.stop();
   });
 
@@ -824,7 +952,7 @@ describe("leaving the chat (F-113, F-303)", () => {
     await settle(() => transcript().questions[0]!.status === "answered");
     await act(async () => again.renderer.unmount());
     // Answered, nothing of it is kept.
-    const key = JSON.stringify(["gateway-test", KEY, ASKED]);
+    const key = questionKey(draftKey(client.state.connection, KEY), ASKED);
     expect(first.runtime.runtime.questions.get(key)).toMatchObject({ choices: {}, attempt: null });
     client.stop();
   });
@@ -916,11 +1044,14 @@ describe("while a question is open (F-292)", () => {
     expect(all(drawn, "outgoing-caption").map(textOf)).toEqual(["Held until you answer"]);
     expect(all(drawn, "outgoing-reason").map(textOf)).toEqual(["Answer the question above."]);
     expect(native.announced).toContain("Held until you answer. Answer the question above.");
+
     await sleep(20);
     expect(gateway.calls("chat.send")).toEqual([]);
     await press(option(drawn, "C"));
     await settle(() => gateway.calls("chat.send").length === 1);
     expect(gateway.calls("chat.send")[0]).toMatchObject({ message: "Pick the shortest" });
+    // VoiceOver never pointed at the computer while the card was here to answer.
+    expect(native.announced.filter((said) => said.includes("on your computer"))).toEqual([]);
     client.stop();
   });
 });
