@@ -45,6 +45,7 @@ import { Composer, reachable, type NeedsYou, type Notice } from "./Composer.tsx"
 import {
   currentRun,
   outgoingBubbles,
+  saidErrorRow,
   statusLineFor,
   userMessageAfter,
   type StatusLineView,
@@ -804,7 +805,8 @@ export function buildLive(
       if (message.mode === "steer" && message.runId === run.id) bubble(message.id);
     }
     if (run !== active) {
-      if (run.state === "failed" && run.errorItemId) echoes.add(run.errorItemId);
+      const said = saidErrorRow(run);
+      if (said) echoes.add(said);
       // A finished run the engine still draws folds the notes after its message, as above.
       const anchor = run.anchorItemId;
       foot.push(

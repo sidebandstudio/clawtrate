@@ -11,6 +11,9 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { buildLive } from "../src/Conversation.tsx";
+import { withoutSaidErrors } from "../src/live.ts";
+import { messageOf } from "../src/Messages.tsx";
+import { indexLinks } from "../src/search/match.ts";
 
 const KEY = "agent:otto:disk-space";
 const T0 = 1_795_000_000_000;
@@ -53,17 +56,17 @@ const user = (id: string, seq: number, key?: string) => ({
   timestamp: T0 + seq,
   __openclaw: { id, seq, ...(key ? { idempotencyKey: key } : {}) },
 });
-const errorRow = (id: string, runId: string, seq: number) => ({
+const errorRow = (id: string, runId: string, seq: number, text = "provider down") => ({
   role: "assistant",
-  content: "provider down",
+  content: text,
   stopReason: "error",
-  errorMessage: "provider down",
+  errorMessage: text,
   timestamp: T0 + seq,
   __openclaw: { id, seq, runId },
 });
 
 describe("#723: a failed turn's stored error, once", () => {
-  it("no message known to have started the run: its card at the end, and its error row no reply", () => {
+  it("F-102: no message known to have started the run: its card at the end, and its error row no reply", () => {
     const transcript = reloaded([
       user("u-1", 1),
       errorRow("a-2", "run-a", 2),
@@ -80,9 +83,51 @@ describe("#723: a failed turn's stored error, once", () => {
     expect(replies(transcript)).toEqual(["a-4:3"]);
   });
 
-  it("a run whose card sits under its message: its error row is no reply either", () => {
+  it("F-102: a run whose card sits under its message: its error row is no reply either", () => {
     const transcript = reloaded([user("u-1", 1, "run-a:user"), errorRow("a-2", "run-a", 2)]);
     expect(transcript.runs[0]!.anchorItemId).toBe("u-1:0");
     expect(replies(transcript)).toEqual([]);
+  });
+
+  it("F-102: a partial reply on an error row with no message of the gateway's own stays a reply", () => {
+    const transcript = reloaded([
+      user("u-1", 1),
+      {
+        role: "assistant",
+        content: [
+          { type: "text", text: "Checking the disk." },
+          { type: "text", text: "The largest folder is" },
+        ],
+        stopReason: "error",
+        timestamp: T0 + 2,
+        __openclaw: { id: "a-2", seq: 2, runId: "run-a" },
+      },
+    ]);
+    expect(transcript.runs[0]).toMatchObject({ state: "failed", anchorItemId: null });
+    expect(replies(transcript)).toEqual(["a-2:1"]);
+  });
+
+  it("F-102: the gateway's time limit card has words of its own, so the error row stays", () => {
+    const transcript = reloaded([user("u-1", 1), errorRow("a-2", "run-a", 2)]);
+    expect(replies(transcript)).toEqual([]);
+    const timedOut = {
+      ...transcript,
+      runs: transcript.runs.map((run) => ({
+        ...run,
+        ending: { stopReason: "error", timeoutPhase: "model", providerStarted: true, status: null },
+      })),
+    };
+    expect(replies(timedOut)).toEqual(["a-2:1"]);
+  });
+
+  it("F-033 F-102: search finds no link or message in a row the card stands in for", () => {
+    const transcript = reloaded([
+      user("u-1", 1),
+      errorRow("a-2", "run-a", 2, "provider down, see https://status.example.com"),
+    ]);
+    expect(replies(transcript)).toEqual([]);
+    expect(messageOf(transcript, "a-2")).not.toBeNull();
+    expect(messageOf(withoutSaidErrors(transcript), "a-2")).toBeNull();
+    expect(indexLinks({ [KEY]: transcript })).toEqual([]);
   });
 });

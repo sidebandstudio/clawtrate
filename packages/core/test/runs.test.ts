@@ -941,7 +941,7 @@ describe("rebuilding from history (F-107, F-093)", () => {
     expect(runs[2]!.steps[0]!.status).toBe("running");
   });
 
-  it("a run that failed after it started names the row the gateway stored its error in (#723)", () => {
+  it("F-102: a run that failed after it started names the row the gateway stored its error in (#723)", () => {
     const rows = [
       // No `<runId>:user` key and no `startedBy`: nothing ties the run to a message.
       { role: "user", content: "a", __openclaw: { id: "u1", seq: 1 } },
@@ -971,7 +971,7 @@ describe("rebuilding from history (F-107, F-093)", () => {
     expect(withCall!.errorItemId).toBeUndefined();
   });
 
-  it("a failed run's error row stays when its failure card doesn't say all of it (#723)", () => {
+  it("F-102: a failed run's error row stays when its failure card doesn't say all of it (#723)", () => {
     const failedWith = (text: string, errorMessage?: string) =>
       runsFromHistory(
         [
@@ -988,17 +988,19 @@ describe("rebuilding from history (F-107, F-093)", () => {
         ctx(),
       )[0]!;
     // The card cuts a long error: the row keeps the rest of it.
-    const long = failedWith("x".repeat(2_048));
+    const long = failedWith("x".repeat(2_048), "x".repeat(2_048));
     expect(long.error!.message.length).toBeLessThan(2_048);
     expect(long.errorItemId).toBeUndefined();
     // The card says the gateway's error message, which isn't what the row holds.
     expect(
       failedWith("Retrying with a smaller model.", "provider down").errorItemId,
     ).toBeUndefined();
-    expect(failedWith("provider down").errorItemId).toBe("a1:1");
+    // With no message of the gateway's own, the row's text may be the model's partial reply.
+    expect(failedWith("provider down").errorItemId).toBeUndefined();
+    expect(failedWith("provider down", "provider down").errorItemId).toBe("a1:1");
   });
 
-  it("a failed run's error row stays when the live error its card keeps says something else (#723)", () => {
+  it("F-102: a failed run's error row stays when the live error its card keeps says something else (#723)", () => {
     const history = (text: string) =>
       runsFromHistory(
         [
@@ -1007,6 +1009,7 @@ describe("rebuilding from history (F-107, F-093)", () => {
             role: "assistant",
             content: [{ type: "text", text }],
             stopReason: "error",
+            errorMessage: text,
             __openclaw: { id: "a1", seq: 2, runId: "run-1" },
           },
         ],

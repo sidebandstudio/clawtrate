@@ -3654,9 +3654,12 @@ export function runsFromHistory(
       const textOnly =
         typeof content === "string" ||
         (Array.isArray(content) && content.every((part) => asRecord(part)?.type === "text"));
-      // Left to the row unless the card says its whole text: an error the card cuts, or the
-      // gateway's own message where the row holds other words, keeps the row.
-      const said = failedRun.error?.message === liveTextFromChatMessage(last).trim();
+      // Left to the row unless the card says its whole text in the gateway's own error message:
+      // an error the card cuts, a message where the row holds other words, or a row with no
+      // message whose text may be the model's partial reply, keeps the row.
+      const said =
+        str(last?.errorMessage) !== null &&
+        failedRun.error?.message === liveTextFromChatMessage(last).trim();
       return textOnly && said
         ? { ...failedRun, errorItemId: lastAssistantItem.get(run.id)! }
         : failedRun;
