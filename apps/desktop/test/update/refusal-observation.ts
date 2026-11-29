@@ -1,5 +1,5 @@
-// Read by the standalone update check's runner. Times the installer-refusal
-// loop's wait for the host to report each reason, so a passing run's log says
+// Read by the standalone update check's runner. Times each installer-refusal
+// test's wait for the host to report its reason, so a passing run's log says
 // how long each reason took to show and a failing one says which wait ended
 // without it (#577). It keeps the reason, the wait's wall time and whether it
 // matched, never what the host said.
