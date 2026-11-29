@@ -74,7 +74,14 @@ import {
 } from "./accounts.ts";
 import { machineCommands, NO_MACHINE_PARAMS, type MachineParams } from "./machines.ts";
 import { botDeleteCommands, NO_BOT_DELETE_PARAMS, type BotDeleteParams } from "./bot-delete.ts";
-import { FAILED_EVENT, LIVE_SCENES, liveCommand, liveScene, type LiveScene } from "./live.ts";
+import {
+  FAILED_EVENT,
+  LIVE_SCENES,
+  liveCommand,
+  liveScene,
+  longItems,
+  type LiveScene,
+} from "./live.ts";
 import { isRailScene, RAIL_SCENES, railCommands, railScene } from "./rail.ts";
 import { ACTION_SCENES, actionScene, isActionScene } from "./actions.ts";
 import {
@@ -1640,6 +1647,12 @@ export function createFixtureBridge(
         const whole = wholeApproval(name, now, command.approvalId);
         if (!whole) throw new Error("That approval is no longer open.");
         return { text: decisionText(whole), digest: whole.decisionDigest } as BridgeResultFor<C>;
+      }
+      case "readHistoryItem": {
+        // The long scenes' items whole; the failed one's gateway doesn't answer (#1257).
+        if (name === "message-long-failed") throw new Error("The gateway didn't answer in time.");
+        const whole = longItems(0, false).find((each) => each.id === command.itemId);
+        return (whole ? { ...whole, timestamp: null } : null) as BridgeResultFor<C>;
       }
       case "readStepRaw": {
         const transcript = state.transcripts[command.key];
