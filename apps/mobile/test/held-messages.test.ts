@@ -615,6 +615,66 @@ describe("touching and holding a message on iPhone (#54)", () => {
     client.stop();
   });
 
+  it("lets a reply's chosen bubble go once its message has left the outbox, or the reply was cleared unsent", async () => {
+    const first = "First I'll look at the disk.";
+    const second = "It is 91% full.";
+    const asked = {
+      role: "assistant",
+      content: [
+        { type: "text", text: first },
+        { type: "toolCall", id: "c1", name: "exec", arguments: { command: "df -h /" } },
+        { type: "text", text: second },
+      ],
+      timestamp: AT,
+      __openclaw: { id: "b1", seq: 1 },
+    };
+    const { client, gateway, transcript } = await opened({ rows: [asked] });
+    const drawn = await draw(client);
+    // What the chat keeps of the bubbles replies were chosen on, as its messages see it.
+    const kept = () =>
+      (
+        drawn.renderer.root.findAll((node) => node.props.env?.quoted instanceof Map)[0]?.props.env
+          .quoted as ReadonlyMap<string, unknown>
+      ).size;
+    await hold(drawn, all(drawn, "turn-bot")[1]!);
+    await choose("Reply");
+    expect(kept()).toBe(1);
+    await press(one(drawn, "reply-clear"));
+    await act(async () => {});
+    expect(kept()).toBe(0);
+    await hold(drawn, all(drawn, "turn-bot")[1]!);
+    await choose("Reply");
+    await type(drawn, "Clean it up");
+    await press(one(drawn, "send"));
+    await settle(() => transcript().outbox[0]?.status === "sent");
+    expect(one(drawn, "reply-quote").props.accessibilityLabel).toBe(`Replying to Otto: ${second}`);
+    expect(kept()).toBe(1);
+    // History holds the reply: it leaves the outbox, and what was kept for it goes.
+    const sent = transcript().outbox[0]!;
+    gateway.handlers["chat.history"] = () => ({
+      messages: [
+        asked,
+        {
+          role: "user",
+          content: "Clean it up",
+          timestamp: AT + 1,
+          __openclaw: { id: "u2", idempotencyKey: sent.id, seq: 2, replyToId: "b1" },
+        },
+      ],
+      hasMore: false,
+    });
+    gateway.emit("chat", {
+      runId: transcript().runs.at(-1)!.id,
+      sessionKey: KEY,
+      seq: 2,
+      state: "final",
+    });
+    await settle(() => transcript().outbox.length === 0);
+    await act(async () => {});
+    expect(kept()).toBe(0);
+    client.stop();
+  });
+
   it("Reply names the message above the composer with Clear, puts the focus in the field, and the message sent carries the reply as the desktop sends it", async () => {
     const { client, gateway, transcript } = await opened();
     const drawn = await draw(client);

@@ -191,6 +191,11 @@ export function useMessageActions({
   const [replying, setReplying] = useState<{ draft: string; target: ReplyTarget } | null>(null);
   const [selecting, setSelecting] = useState<{ draft: string; text: string } | null>(null);
   const [quoted, setQuoted] = useState<ReadonlyMap<string, ReplyTarget>>(() => new Map());
+  // A reply's chosen bubble goes once it is neither being written nor in the outbox.
+  const wanted = (id: string) =>
+    replying?.target.messageId === id || !!transcript?.outbox.some((each) => each.replyToId === id);
+  if (![...quoted.keys()].every(wanted))
+    setQuoted(new Map([...quoted].filter(([id]) => wanted(id))));
   // The composer's draft, where the chat is now; asked only while a reply or the sheet is open.
   const here = () => drafts.place(connection, taskKey).key;
   const open = selecting && selecting.draft === here() ? selecting : null;

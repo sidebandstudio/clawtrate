@@ -1319,6 +1319,33 @@ describe("a new task (F-282)", () => {
     client.stop();
   });
 
+  it("refused by core after it made the creation and before it asked the gateway, the words come back to the field", async () => {
+    const { client, gateway } = await openTask();
+    const drawn = await draw(client, {
+      newTask: true,
+      refuse: (command) => {
+        // As the task is asked for, the connection drops and another gateway answers there: core
+        // drops the creation it made, having asked the gateway nothing.
+        if (command.type === "createTask") {
+          gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "another-gateway" });
+          gateway.dropAll();
+        }
+        return null;
+      },
+    });
+    await sendText(drawn, "Start a report");
+    await settle(() => client.state.connection.gatewayId === "another-gateway");
+    await settle(() => client.state.creations.length === 0);
+    expect(gateway.calls("sessions.create")).toEqual([]);
+    // Back on the gateway it was written for, the words are in its field.
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-test" });
+    gateway.dropAll();
+    await settle(() => client.state.connection.gatewayId === "gateway-test");
+    await act(() => sleep(20));
+    expect(field(drawn).props.value).toBe("Start a report");
+    client.stop();
+  });
+
   it("where the connection doesn't write, has the read-only line in the composer's place, and a refused one keeps Dismiss", async () => {
     const { client, gateway } = await openTask();
     gateway.handlers["sessions.create"] = () => {
