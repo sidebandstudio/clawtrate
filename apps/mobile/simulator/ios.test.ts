@@ -2967,7 +2967,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-112 F-113 F-114 F-292 F-302 F-303: on iPhone, paired with write, a bot's question is a card with its lettered options, their grey second lines, Dismiss and Type your own answer while the chat says Waiting for you; a tap answers it and the card folds to the letter and the answer, several answers go together, a typed answer goes as typed, and Dismiss folds the card to Dismissed", async () => {
+  it("F-112 F-113 F-114 F-292 F-302 F-303: on iPhone, paired with write, a bot's question is a card with its lettered options, their grey second lines, Dismiss and Type your own answer while the chat says Waiting for you; a tap answers it and the card folds to the letter and the answer, several answers go together, a typed answer goes as typed with the field and its Send above the keyboard, and Dismiss folds the card to Dismissed", async () => {
     const { key } = await gatewayTask("pip", "Question check");
     const route = "Which route should I plan for Saturday?";
     let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
@@ -3056,11 +3056,26 @@ describe("the iOS app", () => {
         waitGone({ id: "running" }, 180_000),
       ]);
 
-      // A typed answer goes as typed, from the keyboard's Send.
+      // A typed answer goes as typed, from the keyboard's Send. While the keyboard is up, the
+      // field and its round Send are above it, over the composer, which sits on the keyboard.
       await steps("questions-typed", [
         ...ask("#ask-text"),
         scrollTo({ id: "question-own" }, "DOWN"),
         typeInto("question-own", "Coast weekend"),
+      ]);
+      let seen = "";
+      await until(
+        () => `the card's Send above the keyboard: ${seen}`,
+        async () => {
+          const at = await layout();
+          seen = whereAre(at, "question-send-own", "composer");
+          const send = at.get("question-send-own")?.[0];
+          const composer = at.get("composer")?.[0];
+          return send && composer && send.y2 <= composer.y1 ? true : null;
+        },
+      );
+      await shoot("question-typing");
+      await steps("questions-typed-send", [
         { pressKey: "Enter" },
         waitFor(
           {
