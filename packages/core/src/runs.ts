@@ -531,6 +531,12 @@ export type Run = {
    * gateway has reported it; `startedAt` may be this client's own time.
    */
   reportedStartAt: number | null;
+  /**
+   * The history snapshot's start time for a run this client followed live with none of its own.
+   * Stop's follow-up goes by it (#842), but it is no evidence the run started (`startSeen`): the
+   * gateway keeps a snapshot for a message it then fails before running it.
+   */
+  snapshotStartAt?: number;
   endedAt: number | null;
   error: RunError | null;
   /** When the user pressed Stop. */
@@ -3614,6 +3620,10 @@ export function runsFromHistory(
   // id so a step the rows already finished is not repeated. A run with no row
   // yet is built from the snapshot alone.
   if (inFlightRunId) {
+    // Rows give no start time of their own; the snapshot's is the gateway's (#842).
+    const fromRows = runs.get(inFlightRunId);
+    if (fromRows && fromRows.reportedStartAt === null)
+      runs.set(inFlightRunId, { ...fromRows, reportedStartAt: num(snapshot?.startedAt) });
     let activity: TaskActivity = {
       ...emptyActivity,
       runs: [
@@ -3956,6 +3966,12 @@ export function mergeHistoryRuns(
           ? { anchorItemId: current.anchorItemId, anchorKeyed: true as const }
           : { anchorItemId: fromRun.anchorItemId }),
       model: current.model ?? fromRun.model,
+      // A live event that made the run may carry no start time; history's snapshot can (#842).
+      ...(current.reportedStartAt === null &&
+      current.snapshotStartAt === undefined &&
+      fromRun.reportedStartAt !== null
+        ? { snapshotStartAt: fromRun.reportedStartAt }
+        : {}),
       ...mergedAnchor(current, fromRun, steps),
       reasoningRevision: current.reasoningRevision + (reasoningIdsChanged(current, steps) ? 1 : 0),
       // A row of the run in history is the gateway's word that it ran: kept once seen.
