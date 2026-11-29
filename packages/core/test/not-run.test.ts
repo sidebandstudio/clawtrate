@@ -322,6 +322,38 @@ describe("a message the gateway fails before any run of it (#663)", () => {
     });
   }
 
+  it("a read of the run in flight before the gateway fails its message leaves it one that never ran (#842)", async () => {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 - 60_000 }]);
+    const { client, transcript } = await openTask({ gateway });
+    const id = client.sendMessage(KEY, "hello");
+    await until(() => transcript().runs[0]?.bound === true);
+    const read = async (history: Row) => {
+      const before = gateway.calls("chat.history").length;
+      gateway.handlers["chat.history"] = () => ({ hasMore: false, ...history });
+      gateway.emit("session.message", { sessionKey: KEY });
+      await until(() => gateway.calls("chat.history").length > before);
+      await sleep(30);
+    };
+    // The gateway keeps a snapshot of the run, with its time, before it fails the message.
+    await read({
+      messages: [userRow(id)],
+      inFlightRun: { runId: id, status: "running", startedAt: T0, events: [] },
+    });
+    gateway.emit("chat", {
+      runId: id,
+      sessionKey: KEY,
+      seq: 1,
+      state: "error",
+      errorMessage:
+        "This saved login isn't available. Choose another login under Models in the OpenClaw app or run `openclaw configure`.",
+    });
+    await until(() => transcript().runs[0]?.state === "failed");
+    expect(neverRan(transcript().runs[0]!)).toBe(true);
+    await read({ messages: [userRow(id), beforeReplyRow(id)] });
+    expect(neverRan(transcript().runs[0]!)).toBe(true);
+    client.stop();
+  });
+
   it("says the gateway started no run when it accepted the message and then said nothing", async () => {
     const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 - 60_000 }]);
     const { client, transcript } = await openTask({ gateway });
