@@ -7,7 +7,9 @@
 // moves; another, its own draft shows, and the first keeps what was typed meanwhile.
 // Words handed to core stay kept until the gateway accepts them or history holds them (`hold`):
 // if iOS ends the app first, they come back to their field on the next launch, never sent by
-// themselves, marked as maybe sent already (`returned`). Use another gateway forgets them all.
+// themselves, marked as maybe sent already (`returned`). Files sent with them aren't kept (files
+// live only while the app runs, `attached.ts`): the draft says so instead (`lostFiles`), also for
+// a message that was files alone. Use another gateway forgets them all.
 // The kept drafts are one stored item, written again after each change, one write at a time, so
 // a later draft is never overwritten by an earlier one.
 
@@ -46,11 +48,16 @@ export type Drafts = {
   };
   /** The draft holds words sent before iOS ended the app, not known to have gone. */
   returned(key: string): boolean;
-  /** Keep words being sent from this draft; `bot` for a new task's first message. */
-  hold(key: string, text: string, bot?: string): Held;
+  /** Files were sent from this draft before iOS ended the app, not known to have gone, and not kept. */
+  lostFiles(key: string): boolean;
+  /**
+   * Keep words being sent from this draft; `bot` for a new task's first message, `files` the
+   * number of files sent with them.
+   */
+  hold(key: string, text: string, bot?: string, files?: number): Held;
   /** Forget every draft and held word: the gateway is forgotten. */
   forget(): void;
-  /** Called after each change to what `get` and `returned` give. */
+  /** Called after each change to what `get`, `returned` and `lostFiles` give. */
   subscribe(listener: () => void): () => void;
   /** Settles once the drafts kept from an earlier launch have been read. */
   ready: Promise<void>;
@@ -82,7 +89,15 @@ const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 const words = (value: unknown): value is string => typeof value === "string" && value !== "";
 
-type Kept = { drafts: Array<[string, string]>; held: Array<[string, string]>; returned: string[] };
+type Kept = {
+  drafts: Array<[string, string]>;
+  /** The draft's key, the words, and the number of files sent with them when there were any. */
+  held: Array<[string, string, number]>;
+  returned: string[];
+  lost: string[];
+};
+const fileCount = (value: unknown) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;
 
 function parse(value: string | null): Kept {
   try {
@@ -92,13 +107,18 @@ function parse(value: string | null): Kept {
       drafts: Object.entries(record(kept.drafts) ? kept.drafts : {}).filter(
         (entry): entry is [string, string] => words(entry[1]),
       ),
-      held: (Array.isArray(kept.held) ? kept.held : []).filter(
-        (each): each is [string, string] => Array.isArray(each) && words(each[0]) && words(each[1]),
+      held: (Array.isArray(kept.held) ? kept.held : []).flatMap((each): Kept["held"] =>
+        Array.isArray(each) &&
+        words(each[0]) &&
+        (words(each[1]) || (each[1] === "" && fileCount(each[2]) > 0))
+          ? [[each[0], each[1], fileCount(each[2])]]
+          : [],
       ),
       returned: (Array.isArray(kept.returned) ? kept.returned : []).filter(words),
+      lost: (Array.isArray(kept.lost) ? kept.lost : []).filter(words),
     };
   } catch {
-    return { drafts: [], held: [], returned: [] };
+    return { drafts: [], held: [], returned: [], lost: [] };
   }
 }
 
@@ -113,12 +133,16 @@ type Holding = {
   task: string | null;
   /** Core keeps a record of the creation. */
   recorded: boolean;
+  /** Files sent with the words. */
+  files: number;
 };
 
 export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts {
   const drafts = new Map<string, string>();
   const local = new Map<string, string>();
   const returned = new Set<string>();
+  /** Drafts whose files went with a message iOS ended the app on: their files weren't kept. */
+  const lost = new Set<string>();
   let held: Holding[] = [];
   const listeners = new Set<() => void>();
   // Written before the kept drafts were read: these win over what was kept, an empty one too.
@@ -144,13 +168,17 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     // Held words whose gateway hasn't named itself go once it has, under its name.
     const holding = held.filter((each) => !each.key.startsWith(LOCAL));
     const done =
-      drafts.size > 0 || holding.length > 0
+      drafts.size > 0 || holding.length > 0 || lost.size > 0
         ? store.set(
             DRAFTS_KEY,
             JSON.stringify({
               drafts: Object.fromEntries(drafts),
-              held: holding.map((each) => [each.key, each.text]),
+              // How many files went with them, never the files: those aren't kept.
+              held: holding.map((each) =>
+                each.files > 0 ? [each.key, each.text, each.files] : [each.key, each.text],
+              ),
               returned: [...returned],
+              ...(lost.size > 0 ? { lost: [...lost] } : {}),
             }),
           )
         : store.delete(DRAFTS_KEY);
@@ -183,6 +211,12 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
   };
 
   const get = (key: string) => (key.startsWith(LOCAL) ? local : drafts).get(key) ?? "";
+  /** At most `MAX_DRAFTS` of them, the oldest giving way. */
+  const loseFiles = (key: string) => {
+    lost.delete(key);
+    lost.add(key);
+    while (lost.size > MAX_DRAFTS) lost.delete(lost.values().next().value!);
+  };
   /** A change made here, which wins over what an earlier launch kept. */
   const assign = (key: string, text: string) => {
     if (!read) early.set(key, text);
@@ -196,11 +230,14 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       const kept = parse(forgotten ? null : value);
       for (const [key, text] of kept.drafts) put(key, text);
       for (const key of kept.returned) if (drafts.has(key)) returned.add(key);
+      for (const key of kept.lost) loseFiles(key);
       for (const [key, text] of early) put(key, text);
-      // Sent before iOS ended the app and not known to have gone: back ahead of the draft.
+      // Sent before iOS ended the app and not known to have gone: back ahead of the draft, and
+      // its files said to be gone.
       const back = new Set<string>();
-      for (const [key, text] of kept.held) {
-        if (back.has(`${key}\n${text}`)) continue;
+      for (const [key, text, files] of kept.held) {
+        if (files > 0) loseFiles(key);
+        if (text === "" || back.has(`${key}\n${text}`)) continue;
         back.add(`${key}\n${text}`);
         const now = get(key);
         put(key, now.trim() ? `${text}\n${now}` : text);
@@ -277,6 +314,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     get,
     set: (key, text) => {
       if (get(key) === text && read) return;
+      // Written in again: the line about files that weren't kept has been seen.
+      lost.delete(key);
       assign(key, text);
       if (!key.startsWith(LOCAL)) write();
       notify();
@@ -291,9 +330,19 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       };
     },
     returned: (key) => returned.has(key),
-    hold: (key, text, bot) => {
-      const each: Holding = { key, text, bot: bot ?? null, id: null, task: null, recorded: false };
+    lostFiles: (key) => lost.has(key),
+    hold: (key, text, bot, files = 0) => {
+      const each: Holding = {
+        key,
+        text,
+        bot: bot ?? null,
+        id: null,
+        task: null,
+        recorded: false,
+        files,
+      };
       held.push(each);
+      if (lost.delete(key)) notify();
       write();
       return {
         sent: (task, id) => {
@@ -313,6 +362,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       drafts.clear();
       local.clear();
       returned.clear();
+      lost.clear();
       early.clear();
       held = [];
       write();

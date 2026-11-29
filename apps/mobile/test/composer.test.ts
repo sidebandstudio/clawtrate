@@ -5,6 +5,7 @@
 // control as VoiceOver does, by its role and name, or by its test id as the Simulator checks do.
 
 import {
+  AttachmentStore,
   createBridgeSession,
   MAX_ERROR_JSON_CHARS,
   type BridgeCommand,
@@ -30,6 +31,7 @@ import {
   type FakeGateway,
 } from "../../../packages/core/test/fake-gateway.ts";
 import { READ_SCOPES } from "../../../packages/core/src/scopes.ts";
+import { createAttached } from "../src/attached.ts";
 import { PHONE_CLIENT } from "../src/client-options.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
@@ -138,6 +140,11 @@ function runtimeOf(
     redact: (text: string) => text.replaceAll(SECRET, REDACTED),
     readOn: () => null,
     drafts,
+    // Files have checks of their own (attachments.test.ts).
+    attached: createAttached(new AttachmentStore({ newId: () => "file" }), {
+      read: async () => "",
+      remove: () => {},
+    }),
   } as unknown as Runtime;
   return { runtime, commands };
 }

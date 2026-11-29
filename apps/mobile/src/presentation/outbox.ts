@@ -13,6 +13,7 @@ import {
   activeRun,
   isTerminal,
   type OutgoingMessage,
+  type SentAttachment,
   type TaskCreation,
   type Transcript,
 } from "@clawtrate/core";
@@ -46,6 +47,8 @@ export type OutgoingRow<C extends string = MessageCommand> = {
   reason: string | null;
   tone: "danger" | null;
   actions: Array<OutgoingAction<C>>;
+  /** The files sent with it, in their order: shown under it from this app's copy (F-286). */
+  files: readonly SentAttachment[];
 };
 
 /** How a run this device stopped ended, as one quiet line. */
@@ -109,6 +112,7 @@ function drawnRow(message: OutgoingMessage, connected: boolean): OutgoingRow {
     reason: null,
     tone: null,
     actions: [],
+    files: message.attachments,
   };
   const W = OUTBOX_WORDS;
   if (couldNotStart(message))
@@ -200,6 +204,8 @@ export function creationRow(
     reason: null,
     tone: null,
     actions: [],
+    // A new task's first message takes no files.
+    files: [],
     ...more,
   });
   const dismiss = { label: "Dismiss", command: "dismissCreation" } as const;

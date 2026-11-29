@@ -12,6 +12,7 @@ import { createHostFetch, type NativeFetch } from "./fetch.ts";
 import { createSocketFactory, type WebSocketConstructor } from "./socket.ts";
 import { createKeychainSigner } from "./signer.ts";
 import { createKeychainStore } from "./store.ts";
+import { createPickers, type Pickers } from "./pickers.ts";
 import { createSecrets, learningStore, type Secrets } from "./secrets.ts";
 import { createSharing, type ShareFile, type SheetEnd, type ShareSystem } from "./share.ts";
 
@@ -35,6 +36,8 @@ export type IosHost = {
   markInstalled: () => void;
   /** Offer a file a bot handed over in the share sheet (F-115). */
   shareFile: ShareFile;
+  /** Photos, Camera and Files for "+" (F-284). */
+  pickers: Pickers;
 };
 
 /** The app's own folder in its cache for files offered to the share sheet: nothing else is in it. */
@@ -88,12 +91,16 @@ export function createIosHost(): IosHost {
   const sharing = createSharing(iosShareSystem(requireNativeModule<NativeShare>("ClawtrateShare")));
   // What a run closed with the sheet open, or a delete that failed, left: gone before anything else.
   sharing.sweep();
+  // Files chosen in an earlier launch and not sent: they don't outlast it (`attached.ts`).
+  const pickers = createPickers();
+  pickers.sweep();
   return {
     devGateway,
     secrets,
     installedBefore: Settings.get(INSTALL_MARK) === "1",
     markInstalled: () => Settings.set({ [INSTALL_MARK]: "1" }),
     shareFile: sharing.share,
+    pickers,
     host: {
       createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor),
       storage: learningStore(createKeychainStore(SecureStore, accessible), secrets),

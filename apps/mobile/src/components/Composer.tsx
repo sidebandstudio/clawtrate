@@ -9,7 +9,9 @@
 // maybe sent. Focus stays in the field after a send, for VoiceOver too, and VoiceOver hears each
 // message's own state as it changes: Sending, Sends when reconnected, Sent. A new task's first
 // message, once core keeps a record of its creation, says what became of it in the new task's
-// chat (`NewTask`). Attachments, "@" and "/", dictation and the send menu are not here yet.
+// chat (`NewTask`). In a task, "+" adds files (`Attach.tsx`), which go with the words, and Send
+// stays disabled, saying why, while one can't go. "@" and "/", dictation and the send menu are
+// not here yet.
 
 import {
   isStopNow,
@@ -34,10 +36,12 @@ import {
   fieldMaxHeight,
   refusalWords,
 } from "../presentation/composer.ts";
+import { ATTACH_WORDS } from "../presentation/attachments.ts";
 import { OUTBOX_WORDS, spokenState } from "../presentation/outbox.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
+import { AttachButton, AttachedFiles, useAttach } from "./Attach.tsx";
 import { ArrowUpIcon } from "./icons.tsx";
 import { Txt } from "./ui.tsx";
 
@@ -47,12 +51,15 @@ function Round({
   fill,
   testID,
   onPress,
+  disabled = null,
   children,
 }: {
   label: string;
   fill: ColorToken;
   testID: string;
   onPress: () => void;
+  /** Why it can't be pressed now, said as its hint; grey then. */
+  disabled?: string | null;
   children: ReactNode;
 }) {
   const { c } = useTheme();
@@ -61,6 +68,9 @@ function Round({
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={disabled === null ? undefined : { disabled: true }}
+      accessibilityHint={disabled ?? undefined}
+      disabled={disabled !== null}
       hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
       onPress={onPress}
       style={({ pressed }) => ({
@@ -69,7 +79,7 @@ function Round({
         borderRadius: TOUCH.roundButton / 2,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: c[fill],
+        backgroundColor: c[disabled === null ? fill : "bg-bubble"],
         opacity: pressed ? 0.7 : 1,
       })}
     >
@@ -97,8 +107,8 @@ export function Composer({
   taskKey: string | null;
   transcript: Transcript | undefined;
   connected: boolean;
-  /** The connection, whose gateway its draft belongs to (`Drafts.place`). */
-  connection: Pick<ConnectionState, "gatewayId" | "target">;
+  /** The connection: whose gateway its draft belongs to (`Drafts.place`), and what it may send. */
+  connection: Pick<ConnectionState, "gatewayId" | "target" | "sendLimits">;
   /** The task its draft is kept for, or `new:<bot>`. */
   draft: string;
   autoFocus?: boolean;
@@ -107,7 +117,7 @@ export function Composer({
   /** The first message created this task. */
   onCreated?: (key: string) => void;
 }) {
-  const { send, redact, drafts } = useRuntime();
+  const { send, redact, drafts, attached } = useRuntime();
   const { c, scheme } = useTheme();
   const { fontScale, height } = useWindowDimensions();
   const field = useRef<ComponentRef<typeof TextInput>>(null);
@@ -116,6 +126,7 @@ export function Composer({
   // The draft of where the composer is, read in the render that draws it (`drafts.ts`).
   const text = useSyncExternalStore(drafts.subscribe, () => drafts.get(draftKey));
   const returned = useSyncExternalStore(drafts.subscribe, () => drafts.returned(draftKey));
+  const lost = useSyncExternalStore(drafts.subscribe, () => drafts.lostFiles(draftKey));
   const setText = (next: string) => drafts.set(draftKey, next);
   const [focused, setFocused] = useState(false);
   const [notice, setNotice] = useState<{ title: string; reason: string } | null>(null);
@@ -124,6 +135,13 @@ export function Composer({
   // Where Send was pressed while the gateway said who it is again (`waits`).
   const asked = useRef<string | null>(null);
   const view = composerView(transcript, bot.name, connected);
+  // The files chosen for this draft, against the gateway's limits; a new task takes none.
+  const attach = useAttach(
+    draftKey,
+    { taskKey, text, steer: view.mode === "steer" },
+    connection.sendLimits,
+  );
+  const hasContent = text.trim() !== "" || attach.count > 0;
   // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
   // task just created follows its first message.
   const told = useRef<Map<string, string> | null>(null);
@@ -151,14 +169,14 @@ export function Composer({
   };
 
   const submit = async () => {
-    if (text.trim() === "" || sending.current) return;
+    if (!hasContent || sending.current || attach.view.sendReason !== null) return;
     if (waits) {
       asked.current = draftKey;
       return;
     }
     setNotice(null);
     // "Stop now" typed during a run is Stop, as the button is: it is not sent as words.
-    if (taskKey && currentRun(transcript) && isStopNow(text)) {
+    if (taskKey && attach.count === 0 && currentRun(transcript) && isStopNow(text)) {
       if (!view.stoppable) {
         setNotice({ title: W.stopNow, reason: W.stopNowWhy });
         return;
@@ -171,19 +189,16 @@ export function Composer({
     const words = text;
     const where = draftKey;
     // Kept until the gateway accepts what they become, so iOS ending the app loses none.
-    const held = drafts.hold(where, words, taskKey ? undefined : bot.id);
+    const held = drafts.hold(where, words, taskKey ? undefined : bot.id, attach.count);
     setText("");
     const O = OUTBOX_WORDS;
     const first = !connected ? O.reconnect : O.sending;
     try {
       if (taskKey) {
-        const { messageId } = await send({
-          type: "sendMessage",
-          key: taskKey,
-          text: words,
-          mode: "auto",
-          attachmentIds: [],
-        });
+        // The files leave the draft with the words, and come back with them if refused.
+        const { messageId } = await attached.send(where, (attachmentIds) =>
+          send({ type: "sendMessage", key: taskKey, text: words, mode: "auto", attachmentIds }),
+        );
         held.sent(taskKey, messageId);
         const said =
           view.mode === "hold"
@@ -237,6 +252,11 @@ export function Composer({
           {W.returned}
         </Txt>
       )}
+      {lost && (
+        <Txt testID="composer-files-lost" size={S["text-sm"]} color="text-muted">
+          {ATTACH_WORDS.filesNotKept}
+        </Txt>
+      )}
       {notice && (
         <View
           testID="composer-notice"
@@ -255,6 +275,7 @@ export function Composer({
           </Txt>
         </View>
       )}
+      <AttachedFiles view={attach.view} line={attach.line} onRemove={attach.remove} />
       <View
         testID="composer"
         style={{
@@ -265,12 +286,13 @@ export function Composer({
           borderWidth: 1,
           borderColor: focused ? c["accent-line"] : c["border-strong"],
           backgroundColor: c["bg-raised"],
-          paddingLeft: S["space-4"],
+          paddingLeft: taskKey ? 3 : S["space-4"],
           paddingRight: 3,
           paddingVertical: 3,
           gap: S["space-1"],
         }}
       >
+        {taskKey && <AttachButton onPress={attach.open} />}
         <TextInput
           ref={field}
           testID="composer-field"
@@ -317,14 +339,17 @@ export function Composer({
             <View style={{ width: 10, height: 10, borderRadius: 2.5, backgroundColor: c.text }} />
           </Round>
         )}
-        {text.trim() !== "" && (
+        {hasContent && (
           <Round
             testID="send"
             label={sendName(view.mode)}
             fill="bg-inverse"
+            disabled={attach.view.sendReason}
             onPress={() => void submit()}
           >
-            <ArrowUpIcon color={c["text-inverse"]} />
+            <ArrowUpIcon
+              color={c[attach.view.sendReason === null ? "text-inverse" : "text-faint"]}
+            />
           </Round>
         )}
       </View>
