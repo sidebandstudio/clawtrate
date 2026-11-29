@@ -331,6 +331,19 @@ test.describe("1440", () => {
     await expect(view(page)).toContainText("By default the gateway keeps 7 days of runs");
   });
 
+  test("F-355: a host restart reads a routine's runs again, from the first page", async ({
+    page,
+  }) => {
+    await open(page, "scene=main&routines=many");
+    await view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" }).click();
+    await expect(view(page).locator("[data-run-at]")).toHaveCount(20);
+    const reads = async () =>
+      (await sent(page)).filter((type) => type === "readRoutineRuns").length;
+    const before = await reads();
+    await moveTarget(page);
+    await expect.poll(reads).toBe(before + 1);
+  });
+
   test("F-355: an older page that fails after the person left that routine is not announced", async ({
     page,
   }) => {

@@ -359,6 +359,7 @@ type OlderRuns = { reading: boolean; error: string | null; load: () => void };
  */
 function useRuns(
   gateway: string,
+  target: number,
   routine: Routine | undefined,
   listed: boolean,
   announce: (text: string, still: () => boolean) => void,
@@ -366,7 +367,10 @@ function useRuns(
   const bridge = useBridge();
   const id = routine?.id ?? null;
   const [first, retry] = useKeyedRead(
-    id === null ? null : `${gateway}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}`,
+    // A new host target (a restarted host) reads the first page again, which drops older pages.
+    id === null
+      ? null
+      : `${gateway}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}`,
     () => bridge.invoke({ type: "readRoutineRuns", id: id!, offset: 0 }),
   );
   // Older pages hold only under the first page they were read after.
@@ -1010,6 +1014,7 @@ export function RoutinesView({
   // A rail row's run still in progress is not among the runs yet: they are read once it finishes.
   const [runs, retryRuns, older] = useRuns(
     gateway,
+    state.connection.target,
     running ? undefined : shown?.routine,
     !nav.run,
     announce,
