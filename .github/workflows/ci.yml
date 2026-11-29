@@ -463,6 +463,10 @@ jobs:
       # or the machine's processes.
       - name: Check the taskbar overlay read and its diagnostics on Windows
         run: pnpm exec vitest run ./test/windows.test.ts ./test/packaged-overlay-diagnostics.test.ts --reporter=verbose
+      # Skipped elsewhere: the development gateway's process lookup in Windows PowerShell, on the
+      # test's own process and on a child of its own that exits when asked. No other PID is read.
+      - name: Check the development gateway's Windows process lookup
+        run: pnpm exec vitest run ./tools/dev-gateway/test/windows-native-identity.test.ts --reporter=verbose
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - run: node -e "require('electron')"
         working-directory: apps/desktop

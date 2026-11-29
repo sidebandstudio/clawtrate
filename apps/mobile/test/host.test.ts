@@ -283,6 +283,27 @@ describe("gateway actions when the iOS Keychain is unavailable", () => {
   );
 });
 
+describe("forgetting the gateway on iOS", () => {
+  it("says it failed when its drafts couldn't be deleted, and pressed again deletes them without disconnecting twice", async () => {
+    const send = vi.fn(async () => ({}));
+    const showAddress = vi.fn();
+    let deletes = 0;
+    const drafts = {
+      forget: vi.fn(async () => {
+        if ((deletes += 1) === 1) throw new Error("Keychain unavailable");
+      }),
+    };
+    await expect(forgetGateway(send, GATEWAY, showAddress, drafts)).resolves.toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(showAddress).not.toHaveBeenCalled();
+    // The disconnect stays done: the screen has no gateway left to disconnect.
+    await expect(forgetGateway(send, null, showAddress, drafts)).resolves.toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(drafts.forget).toHaveBeenCalledTimes(2);
+    expect(showAddress).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("the iOS host's store", () => {
   it("keeps every value core stores in the Keychain, one item per key, readable only on this device", async () => {
     const keychain = fakeKeychain();
@@ -463,5 +484,15 @@ describe("the iOS host's credential scrubbing", () => {
     secrets.learn("deviceToken:sample", JSON.stringify({ token: device }));
     expect(secrets.redact(device)).toBe(REDACTED);
     expect(secrets.redact(`${bootstrap} and ${device}`)).toBe(`${REDACTED} and ${REDACTED}`);
+  });
+
+  it("scrubs a token with a quote or a backslash in JSON text too, as it is written there (#1269)", () => {
+    const secrets = createSecrets();
+    const token = 'pass"word\\tail';
+    secrets.learn("connection", JSON.stringify({ token }));
+    const json = JSON.stringify({ args: { password: token } });
+    expect(json).not.toContain(token);
+    expect(secrets.redact(json)).toBe(`{"args":{"password":"${REDACTED}"}}`);
+    expect(secrets.redact(`said ${token}`)).toBe(`said ${REDACTED}`);
   });
 });

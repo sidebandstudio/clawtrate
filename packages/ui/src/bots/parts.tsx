@@ -375,11 +375,14 @@ export function Select({
 }
 
 /** One polite live region and a way to speak into it. */
-export function useAnnouncer(): [ReactNode, (text: string) => void] {
+export function useAnnouncer(): [ReactNode, (text: string, still?: () => boolean) => void] {
   const [text, setText] = useState("");
-  const announce = useCallback((next: string) => {
+  // `still` says whether the words still apply when the frame comes.
+  const announce = useCallback((next: string, still?: () => boolean) => {
     setText("");
-    requestAnimationFrame(() => setText(next));
+    requestAnimationFrame(() => {
+      if (still?.() ?? true) setText(next);
+    });
   }, []);
   const node = (
     <p className="visually-hidden" role="status" aria-live="polite" data-testid="b-announcer">
