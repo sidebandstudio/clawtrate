@@ -67,12 +67,16 @@ export function sendWait(
 ): SendWait | null {
   const now = gatewayStamp(state.connection);
   if (sameStamp(opened, now) && sameStamp(state.discovery.tasksRead, now)) return null;
-  if (
+  if (elsewhere(opened, now)) return "elsewhere";
+  return state.connection.status === "connected" && now.gatewayId === null ? "naming" : "waiting";
+}
+
+/** Whether another gateway is named now than `opened`; one still saying who it is isn't another. */
+export function elsewhere(opened: GatewayStamp, now: GatewayStamp): boolean {
+  return (
     opened.target !== now.target ||
     (opened.gatewayId !== null && now.gatewayId !== null && opened.gatewayId !== now.gatewayId)
-  )
-    return "elsewhere";
-  return state.connection.status === "connected" && now.gatewayId === null ? "naming" : "waiting";
+  );
 }
 
 /**

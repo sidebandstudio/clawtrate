@@ -771,6 +771,19 @@ describe("touching and holding a message on iPhone (#54)", () => {
     await choose(/Thumbs up/);
     expect(reactions()).toEqual([]);
     await drawn.update({});
+    // A reconnect whose gateway hasn't said who it is yet: the sheet stays, and nothing that
+    // writes goes, until it is the same one again.
+    const naming = (state: ClawtrateState): ClawtrateState => ({
+      ...state,
+      connection: { ...state.connection, gatewayId: null },
+    });
+    await hold(drawn, theirs(drawn));
+    await choose("React");
+    await drawn.update({ state: naming });
+    expect(native.dismissed).toBe(1);
+    await choose(/Thumbs up/);
+    expect(reactions()).toEqual([]);
+    await drawn.update({});
     // The app out of the front: nothing.
     await hold(drawn, theirs(drawn));
     native.appState = "background";
@@ -784,6 +797,22 @@ describe("touching and holding a message on iPhone (#54)", () => {
     await act(() => sleep(20));
     expect(native.copied).toEqual([]);
     expect(reactions()).toEqual([]);
+    client.stop();
+  });
+
+  it("Copy still copies while a reconnect waits for the gateway to say who it is", async () => {
+    const { client } = await opened();
+    const drawn = await draw(client);
+    const naming = (state: ClawtrateState): ClawtrateState => ({
+      ...state,
+      connection: { ...state.connection, gatewayId: null },
+    });
+    await hold(drawn, theirs(drawn));
+    await drawn.update({ state: naming });
+    expect(native.dismissed).toBe(0);
+    await choose("Copy");
+    await settle(() => native.copied.length === 1);
+    expect(native.copied).toEqual([BOT_TEXT]);
     client.stop();
   });
 

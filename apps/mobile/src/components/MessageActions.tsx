@@ -9,9 +9,9 @@
 // sheet only when the conversation stayed still under the finger, and never moves it; the hold
 // is on the bubble alone, and a link in it takes its own touch first, so links and file rows
 // keep their own presses. A sheet acts only where it was opened: a choice made once the chat has
-// gone, left the front, or shows another gateway than the one it was opened on, or one that
-// writes once the connection no longer does, does nothing, and leaving the chat or its gateway
-// puts an open sheet away. What Copy, Select Text and a reply's line take of a message is what
+// gone or left the front, or one that writes once the connection no longer does or isn't known to
+// be with the gateway it was opened on, does nothing, and leaving the chat or its gateway puts an
+// open sheet away. What Copy, Select Text and a reply's line take of a message is what
 // its bubble shows (`shownSource`).
 
 import {
@@ -42,6 +42,7 @@ import {
   reactionSaid,
   replyQuoteWords,
 } from "../../../../packages/ui/src/message-words.ts";
+import { elsewhere } from "../presentation/composer.ts";
 import {
   MESSAGE_ACTION_WORDS as W,
   messageActions,
@@ -135,21 +136,26 @@ export function useMessageActions({
       dismiss();
     };
   }, []);
-  // The chat shows another gateway than the one it was opened on: an open sheet goes.
-  const onItsGateway = sameStamp(opened, gatewayStamp(connection));
+  // Another gateway is named than the one the chat was opened on: an open sheet goes. A reconnect
+  // whose gateway hasn't said who it is yet closes nothing.
+  const left = elsewhere(opened, gatewayStamp(connection));
   useEffect(() => {
-    if (!onItsGateway) dismiss();
-  }, [onItsGateway]);
-  /** The chat is still here, in front, on the gateway a sheet opened on, and writes if it must. */
+    if (left) dismiss();
+  }, [left]);
+  /**
+   * The chat is still here and in front; a choice that writes also needs the gateway the sheet
+   * opened on, named, and write still held. Copy and Select Text only take words on screen.
+   */
   const still = (at: { taskKey: string; stamp: GatewayStamp }, write: boolean) => {
     const now = latest.current;
     return (
       mounted.current &&
       AppState.currentState === "active" &&
       now.taskKey === at.taskKey &&
-      sameStamp(at.stamp, now.opened) &&
-      sameStamp(at.stamp, gatewayStamp(now.connection)) &&
-      (!write || now.writes)
+      (!write ||
+        (now.writes &&
+          sameStamp(at.stamp, now.opened) &&
+          sameStamp(at.stamp, gatewayStamp(now.connection))))
     );
   };
   const sheet = (title: string, choices: SheetChoice[]) => {
