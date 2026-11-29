@@ -11,7 +11,14 @@
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { closeSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { holdShared, openShared, startKeeper, type HeldLock } from "./attempt-lock.ts";
+import {
+  holdShared,
+  KEEPER_ASKS,
+  KEEPER_LET_GO_MS,
+  openShared,
+  startKeeper,
+  type HeldLock,
+} from "./attempt-lock.ts";
 
 export type InstallRequest = {
   program: string;
@@ -39,6 +46,11 @@ export type InstallResult = {
    * bounded wait: what it may still write is never removed on its account.
    */
   lingering: boolean;
+  /**
+   * With a lock: whether a keeper had started on the command's group, and the milliseconds the
+   * lock took before the command started and after its group had ended (the host's log).
+   */
+  lock?: { watched: boolean; beforeMs: number; afterMs: number };
 };
 
 export type RunInstallProgram = (request: InstallRequest) => Promise<InstallResult>;
@@ -49,8 +61,6 @@ const KILL_WAIT_MS = 5_000;
 /** How long a finished program's group gets to end on its own before it is ended. */
 const DRAIN_MS = 1_000;
 const POLL_MS = 50;
-/** How long a result waits, after its group has ended, for its keeper to let go of the lock. */
-const KEEPER_EXIT_MS = 1_000;
 const SAFE_ENV_VALUE = /^[A-Za-z0-9._:/@+=, -]*$/;
 
 /** Whether a value is one the install's runner passes: a path or word with no quoting or shell syntax. */
@@ -123,6 +133,9 @@ export class InstallRunner {
   private readonly timing: GroupTiming;
   private readonly platform: NodeJS.Platform;
   private readonly keeperImpl: typeof startKeeper;
+  private readonly keeperAsks: number;
+  /** Keepers whose group has ended, until each has let go: at most one per command just run. */
+  private readonly lettingGo = new Set<Promise<void>>();
   private closed = false;
 
   constructor(
@@ -136,10 +149,13 @@ export class InstallRunner {
       platform?: NodeJS.Platform;
       /** For the host's tests: how a keeper is started (`startKeeper`). */
       startKeeper?: typeof startKeeper;
+      /** For the host's tests: fewer asks before a keeper lets go (`KEEPER_ASKS`). */
+      keeperAsks?: number;
     } = {},
   ) {
     this.spawnImpl = options.spawn ?? nodeSpawn;
     this.keeperImpl = options.startKeeper ?? startKeeper;
+    this.keeperAsks = options.keeperAsks ?? KEEPER_ASKS;
     this.platform = options.platform ?? process.platform;
     this.timing = {
       alive: options.alive ?? groupAlive,
@@ -159,6 +175,8 @@ export class InstallRunner {
     request: InstallRequest,
     check: (request: InstallRequest) => void,
     lock?: string,
+    /** Called at once, while the command runs, when it has a lock but no keeper holds it. */
+    unwatched?: () => void,
   ): Promise<InstallResult> {
     checkShape(request);
     check(request);
@@ -176,15 +194,32 @@ export class InstallRunner {
     // A clean-up holds the lock whole: nothing starts beside it. One that can't be opened at all
     // starts unwatched rather than not at all; the look holds where the lock can't be trusted.
     // Linux: a flock of the app's holds it shared from before the command starts.
+    const asked = Date.now();
     if (lock && this.platform === "linux")
       return holdShared(lock, this.platform).then((pre) =>
         pre === "held" || this.closed
           ? (typeof pre === "object" && void pre.release(), notStarted)
-          : this.start(request, lock, null, typeof pre === "object" ? pre : null, notStarted),
+          : this.start(
+              request,
+              lock,
+              null,
+              typeof pre === "object" ? pre : null,
+              notStarted,
+              asked,
+              unwatched,
+            ),
       );
     const shared = lock ? openShared(lock, this.platform) : null;
     if (shared === "held") return Promise.resolve(notStarted);
-    return this.start(request, lock, typeof shared === "number" ? shared : null, null, notStarted);
+    return this.start(
+      request,
+      lock,
+      typeof shared === "number" ? shared : null,
+      null,
+      notStarted,
+      asked,
+      unwatched,
+    );
   }
 
   /**
@@ -198,7 +233,12 @@ export class InstallRunner {
     shared: number | null,
     pre: HeldLock | null,
     notStarted: InstallResult,
+    asked: number,
+    unwatched?: () => void,
   ): Promise<InstallResult> {
+    const beforeMs = Date.now() - asked;
+    let afterMs = 0;
+    let watched = false;
     let closed = false;
     /** The app's own descriptor, given up once the keeper has it, or at the end. */
     const handOver = () => {
@@ -237,24 +277,38 @@ export class InstallRunner {
         return;
       }
       let keeper: ChildProcess | null = null;
+      let keeperExit: Promise<void> | null = null;
+      let told = false;
+      /** Says once that no keeper holds the lock for this command: it runs unwatched. */
+      const noKeeper = () => {
+        if (told || watched || !lock) return;
+        told = true;
+        unwatched?.();
+      };
       // On macOS a keeper only with the lock the app opened for it; Linux's takes its own.
       if (lock && (shared !== null || this.platform !== "darwin")) {
         try {
-          keeper = this.keeperImpl(lock, pgid, shared, this.platform);
+          keeper = this.keeperImpl(lock, pgid, shared, this.platform, this.keeperAsks);
           // The app's copy goes only once the keeper has really started; a start that fails,
-          // now or later, leaves the app holding it until the group has ended.
-          keeper.once("spawn", handOver);
+          // now or later, leaves the app holding it until the group has ended. Nothing waits
+          // for this: the command already runs, under the app's own copy until then.
+          keeper.once("spawn", () => {
+            watched = true;
+            handOver();
+          });
+          const started = keeper;
+          keeperExit = new Promise<void>((done) => {
+            started.once("exit", () => done());
+            started.once("error", () => {
+              noKeeper();
+              done();
+            });
+          });
         } catch {
           // No keeper: the app keeps its own copy until the group has ended.
         }
       }
-      const holder = keeper;
-      const keeperGone = holder
-        ? new Promise<void>((done) => {
-            holder.once("exit", () => done());
-            holder.once("error", () => done());
-          })
-        : Promise.resolve();
+      if (!keeper) noKeeper();
       let ended: Promise<boolean> | null = null;
       /** Ends the whole group once, and remembers the wait. */
       const end = () => (ended ??= endGroup(pgid, this.timing));
@@ -268,11 +322,19 @@ export class InstallRunner {
         const until = Date.now() + DRAIN_MS;
         while (this.timing.alive(pgid) && Date.now() < until) await pause(POLL_MS);
         const gone = await end();
-        // The group has ended: its keeper lets go of the lock within a moment.
+        // The group has ended. Its keeper lets go at its next ask; nothing here waits for that:
+        // the next command takes the lock shared beside it, and a taker of the whole lock waits,
+        // bounded, when it comes (`takeLock`). The app's own hold goes now, before the result.
         if (gone) {
-          await Promise.race([keeperGone, pause(KEEPER_EXIT_MS)]);
-          // The step reports its end only once the app's own hold has let go too.
+          const letGo = Date.now();
           await giveUp();
+          afterMs = Date.now() - letGo;
+          // Kept until it has let go, for a lock check that comes meanwhile (`keepersLetGo`).
+          const exit = keeperExit;
+          if (exit) {
+            this.lettingGo.add(exit);
+            void exit.then(() => this.lettingGo.delete(exit));
+          }
         }
         return gone;
       })();
@@ -325,6 +387,7 @@ export class InstallRunner {
             stopped,
             failed,
             lingering: !gone,
+            ...(lock ? { lock: { watched, beforeMs, afterMs } } : {}),
           }),
         );
       };
@@ -347,6 +410,7 @@ export class InstallRunner {
           stopped,
           failed: false,
           lingering: true,
+          ...(lock ? { lock: { watched, beforeMs, afterMs } } : {}),
         });
       };
       const timer = setTimeout(() => {
@@ -398,6 +462,16 @@ export class InstallRunner {
    * whose end it couldn't confirm, that a signal 0 to the group still finds. A group found gone
    * is forgotten, so this turns false once every one has ended.
    */
+  /**
+   * Resolves once every keeper of a group that has ended has let go, within `KEEPER_LET_GO_MS`:
+   * a lock check that comes straight after a command then sees only someone else's hold.
+   */
+  async keepersLetGo(): Promise<void> {
+    const waiting = [...this.lettingGo];
+    if (waiting.length === 0) return;
+    await Promise.race([Promise.all(waiting), pause(KEEPER_LET_GO_MS)]);
+  }
+
   stillRunning(): boolean {
     const { alive } = this.timing;
     for (const [pgid, release] of this.unended)

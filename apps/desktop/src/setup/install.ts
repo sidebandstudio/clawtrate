@@ -49,6 +49,7 @@ import {
   lstat,
   mkdir,
   open,
+  readdir,
   readFile,
   realpath,
   rename,
@@ -65,7 +66,13 @@ import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { pipeline } from "node:stream/promises";
 import type { InstallPins, InstallTarget } from "./install-pins.ts";
 import { safeValue, type InstallRequest, type InstallResult } from "./install-runner.ts";
-import { onLocalDisk, takeLock, testLock, type HeldLock } from "./attempt-lock.ts";
+import {
+  KEEPER_LET_GO_MS,
+  onLocalDisk,
+  takeLock,
+  testLock,
+  type HeldLock,
+} from "./attempt-lock.ts";
 
 /**
  * On Linux, a user service is reached through the session's bus: only these two, each of the
@@ -126,6 +133,34 @@ export const STATUS_WAIT_MS = 150_000;
  * and that step's stop.
  */
 export const LEGACY_QUIET_MS = 16 * 60_000;
+/**
+ * The most entries of an attempt (its record, program and profile folders, staging folder and
+ * removal folder, nested ones included) the age check reads on a look, newest first by nothing:
+ * past it, the newest change seen so far stands. An install's own tree is well under it.
+ */
+export const AGE_SCAN_ENTRIES = 50_000;
+
+/**
+ * The newest change time under `paths`, nested entries included, links not followed, reading at
+ * most `limit` entries; 0 where none of them is there.
+ */
+async function newestChange(paths: readonly string[], limit: number): Promise<number> {
+  let newest = 0;
+  let read = 0;
+  const pending = [...paths];
+  while (pending.length > 0 && read < limit) {
+    const path = pending.pop()!;
+    const stat = await lstat(path).catch(() => null);
+    read += 1;
+    if (!stat) continue;
+    // Change times, not status times: a program writing changes them; a look's own reads don't.
+    newest = Math.max(newest, stat.mtimeMs);
+    if (!stat.isDirectory()) continue;
+    const names = await readdir(path).catch((): string[] => []);
+    for (const name of names) pending.push(join(path, name));
+  }
+  return newest;
+}
 const STATUS_EVERY_MS = 2_000;
 const STATUS_RUN_MS = 30_000;
 const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
@@ -1134,7 +1169,20 @@ export type InstallOptions = {
     check: (request: InstallRequest) => void,
     /** The attempt's lock file, held by a keeper while the command's group runs. */
     lock?: string,
+    /** Called at once, while the command runs, when its keeper didn't start. */
+    unwatched?: () => void,
   ) => Promise<InstallResult>;
+  /**
+   * Whether the runner keeps each command of the attempt under a keeper that holds the lock
+   * (`InstallRunner` given the lock file): only then does the record say `lock`. Unset means it
+   * does (the app's one host sets it); a command whose keeper didn't start drops it all the same.
+   */
+  watched?: boolean;
+  /**
+   * Resolves once the keepers of commands this app has just run have let go (the app's runner,
+   * `InstallRunner.keepersLetGo`): a lock check then sees only someone else's hold.
+   */
+  keepersLetGo?: () => Promise<void>;
   /** For the host's tests: the system whose lock is taken (this computer's). */
   lockPlatform?: NodeJS.Platform;
   /** For the host's tests: whether Clawtrate's app data is on this computer's own disk. */
@@ -1202,6 +1250,17 @@ export class Installer {
   private readonly at: ReturnType<typeof layout>;
   /** Set when a program's group couldn't be confirmed ended: its attempt's files are then left. */
   private lingering = false;
+  /** A command of this run ran with no keeper: its records no longer say `lock`. */
+  private unwatched = false;
+  /** The record's rewrite once a keeper didn't start, awaited before the command's result. */
+  private rewriting: Promise<void> = Promise.resolve();
+  /** The record this run last wrote, to write it again with its flags brought up to date. */
+  private stageAt: {
+    id: string;
+    stage: Stage;
+    port: number | null;
+    profile?: ProfileProof;
+  } | null = null;
   /** While a look reads (`recovery`): its commands take no lock, so a look makes no file. */
   private reading = false;
   /** The attempt this run made or took up: its programs are known to this app's runner. */
@@ -1250,12 +1309,25 @@ export class Installer {
   }
 
   /** Runs one of this install's own commands; anything else is refused before it starts. */
-  private async exec(request: InstallRequest, port: number | null): Promise<InstallResult> {
+  private async exec(
+    request: InstallRequest,
+    port: number | null,
+    /**
+     * Whether the command is the attempt's own (it can write the attempt's files) and is kept
+     * under a keeper. The service manager's checks (`launchctl print`, `systemctl --user`) touch
+     * none of them and run unwatched.
+     */
+    watch = true,
+  ): Promise<InstallResult> {
     const allowed = commands(this.options.place, this.options.pins, port);
+    const id = this.stepId(request);
+    const started = Date.now();
     // Off this computer's own disk the lock can't be trusted: commands run without a keeper.
     // A look's own checks (`recovery`) take no lock either: a look makes nothing.
     const lock =
-      this.holding > 0 || this.reading || !(await this.onLocalDisk()) ? undefined : this.lockFile;
+      !watch || this.holding > 0 || this.reading || !(await this.onLocalDisk())
+        ? undefined
+        : this.lockFile;
     return this.options
       .run(
         request,
@@ -1270,14 +1342,54 @@ export class Installer {
         },
         // While this run holds the lock whole, its own command runs under that hold.
         lock,
+        // A command of the attempt whose keeper didn't start: the record stops saying its
+        // commands hold the lock straight away, while it runs, so a later app process (this one
+        // quit meanwhile) applies the age rule to it.
+        () => {
+          if (this.unwatched) return;
+          this.unwatched = true;
+          void this.rewriteStage();
+        },
       )
-      .then((result) => {
+      .then(async (result) => {
         if (result.lingering) {
           this.lingering = true;
           this.log("a program's process group couldn't be confirmed ended");
         }
+        // One fixed line per command: its id, its time and what the lock added, nothing else.
+        const before = result.lock?.beforeMs ?? 0;
+        const after = result.lock?.afterMs ?? 0;
+        this.log(
+          `command ${id} took ${Date.now() - started} ms (lock: ${before} ms before, ${after} ms after)`,
+        );
+        // The record's rewrite, if one began, is done before the next step writes it.
+        await this.rewriting;
         return result;
       });
+  }
+
+  /** A command's fixed id, for the host's log: never its path, arguments or output. */
+  private stepId(request: InstallRequest): string {
+    const { place } = this.options;
+    const same = (args: readonly string[]) =>
+      args.length === request.args.length && args.every((arg, at) => arg === request.args[at]);
+    if (request.program === place.serviceManager) {
+      if (same(USER_MANAGER_ARGS)) return "user-manager";
+      if (same(supervisorArgs(place))) return "service-check";
+      if (same(unitStateArgs(place))) return "unit-state";
+      if (same(resumeServiceArgs(place))) return "service-start";
+      return "service-manager";
+    }
+    if (request.program === this.at.openclaw) {
+      if (request.args.includes("onboard")) return "onboard";
+      if (request.args.includes("status")) return "status";
+      if (same(QUIET_DISCOVERY_ARGS)) return "discovery";
+      if (request.args.includes("install")) return "service-install";
+      return "openclaw";
+    }
+    if (request.program === place.tar) return "unpack";
+    if (request.program === place.bash) return "installer";
+    return "node-check";
   }
 
   private env(extra: Record<string, string> = {}): Record<string, string> {
@@ -1303,6 +1415,7 @@ export class Installer {
     const result = await this.exec(
       { program: place.serviceManager, args: USER_MANAGER_ARGS, env: this.env(), ...this.quick() },
       null,
+      false,
     );
     return ok(result) && result.stdout.trim() !== "";
   }
@@ -1318,6 +1431,7 @@ export class Installer {
         ...this.quick(),
       },
       null,
+      false,
     );
     // A probe whose group outlived it isn't taken at its word: never "absent".
     if (result.failed || result.timedOut || result.tooLarge || result.lingering)
@@ -1344,6 +1458,7 @@ export class Installer {
         ...this.quick(),
       },
       null,
+      false,
     );
     return ok(result) && ["inactive", "failed"].includes(result.stdout.trim());
   }
@@ -1478,15 +1593,26 @@ export class Installer {
     const record = await readOwn(place.recordFile);
     if (!record && (await presence(place.programDir)) === "absent") return false;
     const kept = record ? parsed(record.text) : null;
-    // This run's own attempt: its programs are this app's runner's to know.
+    // Unfinished, with files of its own: its program folder in place, or staged for removal.
+    // Not this run's own attempt, whose programs are this app's runner's to know.
     const unfinished = async () =>
       kept !== null &&
       kept.id !== this.ownAttempt &&
       typeof kept.stage === "string" &&
       kept.stage !== "installed" &&
-      (await presence(place.programDir)) !== "absent";
+      ((await presence(place.programDir)) !== "absent" ||
+        (await presence(this.removalPaths.root)) !== "absent");
     if (!(await this.onLocalDisk())) return (await unfinished()) && (await this.changedLately());
-    const state = await testLock(this.lockFile, this.lockPlatform);
+    // A keeper whose group has just ended lets go at its next ask. This app's runner says when
+    // its own have; without it, a held lock is tried again, bounded, before it counts.
+    const known = this.options.keepersLetGo;
+    if (known) await known();
+    let state = await testLock(this.lockFile, this.lockPlatform);
+    const until = Date.now() + KEEPER_LET_GO_MS;
+    while (!known && state === "held" && Date.now() < until) {
+      await new Promise((done) => setTimeout(done, 50));
+      state = await testLock(this.lockFile, this.lockPlatform);
+    }
     if (state === "held") return true;
     // A lock that can't be tried (Linux without `flock`) tells nothing either.
     if (state === "unknown") return (await unfinished()) && (await this.changedLately());
@@ -1502,15 +1628,19 @@ export class Installer {
   /** An older build's attempt: whether its record, program or profile folder changed lately. */
   private async changedLately(): Promise<boolean> {
     const { place } = this.options;
-    const times = await Promise.all(
-      [place.recordFile, place.programDir, place.stateDir].map((path) =>
-        lstat(path).then(
-          (stat) => stat.mtimeMs,
-          () => 0,
-        ),
-      ),
+    const record = parsed((await readOwn(place.recordFile))?.text ?? "");
+    const id = typeof record?.id === "string" && ATTEMPT_ID.test(record.id) ? record.id : null;
+    const newest = await newestChange(
+      [
+        place.recordFile,
+        place.programDir,
+        place.stateDir,
+        this.removalPaths.root,
+        ...(id ? [stagingDir(place, id)] : []),
+      ],
+      AGE_SCAN_ENTRIES,
     );
-    return Date.now() - Math.max(...times) < LEGACY_QUIET_MS;
+    return Date.now() - newest < LEGACY_QUIET_MS;
   }
 
   /**
@@ -1529,11 +1659,12 @@ export class Installer {
     if (await this.attemptHeld()) return "held";
     // Nothing is taken off this computer's own disk (past the check above, the moves go on),
     // nor where neither an attempt nor its lock file is there: nothing to move, nothing made.
-    const nothing = !(await this.attemptThere());
-    const lock: HeldLock | string =
-      (!nothing || (await presence(this.lockFile)) !== "absent") && (await this.onLocalDisk())
-        ? await takeLock(this.lockFile, this.lockPlatform)
-        : { release: async () => {} };
+    // Taken in every case on this computer's own disk, made and locked in one step where the
+    // file isn't there: a clean-up that saw nothing still keeps out a command that starts now.
+    await this.options.keepersLetGo?.();
+    const lock: HeldLock | string = (await this.onLocalDisk())
+      ? await takeLock(this.lockFile, this.lockPlatform)
+      : { release: async () => {} };
     if (lock === "held") return "held";
     this.holding = 1;
     try {
@@ -1954,7 +2085,8 @@ export class Installer {
       ...(profile
         ? { profileIdentity: identity(profile.dir), ownerIdentity: identity(profile.owner) }
         : {}),
-      lock: 1,
+      // Only a run whose commands are kept under keepers says so (`watched`).
+      ...(this.options.watched !== false && !this.unwatched ? { lock: 1 as const } : {}),
     };
   }
 
@@ -1973,6 +2105,17 @@ export class Installer {
       await unlinkIfSame(next, made);
       throw error;
     }
+    this.stageAt = { id, stage, port, ...(profile ? { profile } : {}) };
+  }
+
+  /** The record written again as it stands, its flags brought up to date; a failure leaves it. */
+  private rewriteStage(): Promise<void> {
+    const at = this.stageAt;
+    if (!at) return Promise.resolve();
+    this.rewriting = this.writeStage(at.id, at.stage, at.port, at.profile).catch(() =>
+      this.log("the record couldn't be written again"),
+    );
+    return this.rewriting;
   }
 
   /**
@@ -2106,6 +2249,8 @@ export class Installer {
       // only empty bookkeeping is left. rmdir keeps a bundle that holds anything.
       (staged.bundleGone ||
         staged.moves.some((move) => move.staged) ||
+        // A reading look removes nothing: bookkeeping goes only under the whole lock.
+        this.holding === 0 ||
         !(await this.clearRemoval(staged.receipt)))
     )
       return {
@@ -2116,10 +2261,10 @@ export class Installer {
     const pending = await this.pending();
     // A removal ends by unlinking its receipt, then the folder that held it. An empty folder is
     // what a stop between the two leaves: nothing is under way, and rmdir takes only an empty one.
-    if (!pending) await rmdir(this.removalPaths.root).catch(() => {});
+    if (!pending && this.holding > 0) await rmdir(this.removalPaths.root).catch(() => {});
     if (
       (await presence(this.removalPaths.root)) !== "absent" &&
-      (!pending || !(await this.clearUnusedRemoval(pending.id)))
+      (!pending || this.holding === 0 || !(await this.clearUnusedRemoval(pending.id)))
     )
       return { action: "inspect", location: "staging" };
     if (pending) return { id: pending.id, action: pending.canRemove ? "replace" : "continue" };

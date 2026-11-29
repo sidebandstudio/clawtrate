@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   heldAtPath,
+  KEEPER_LET_GO_MS,
   KEEPER_LOOP,
   mountIsLocal,
   openShared,
@@ -60,7 +61,7 @@ describe.skipIf(!lockable)("the attempt's lock (#1043)", () => {
     expect(await testLock(file, platform)).toBe("free");
   }, 20_000);
 
-  it("F-502: the runner's command holds the lock while it runs and has let go when its result comes", async () => {
+  it("F-502: the runner's command holds the lock while it runs; its keeper lets go within its next ask, and a whole-lock taker then gets it at once", async () => {
     const dir = tempDir("attempt-lock-");
     const file = join(dir, "attempt.lock");
     const runner = new InstallRunner();
@@ -90,10 +91,19 @@ describe.skipIf(!lockable)("the attempt's lock (#1043)", () => {
       () => {},
       file,
     );
-    expect(result).toMatchObject({ exitCode: 0, lingering: false });
-    // At the result itself: without the waits for the keeper (and, on Linux, the app's own
-    // flock), the lock can still be held here.
+    expect(result).toMatchObject({ exitCode: 0, lingering: false, lock: { watched: true } });
+    // The result doesn't wait for the keeper, which lets go at its next ask; the runner says
+    // when it has, within the bound.
+    const asked = Date.now();
+    await runner.keepersLetGo();
+    expect(Date.now() - asked).toBeLessThan(KEEPER_LET_GO_MS);
+    // Then nothing of this command holds it. Without awaiting the app's own Linux flock before
+    // the result, it would still be held here.
     expect(await testLock(file, platform)).toBe("free");
+    // A taker of the whole lock straight after gets it with no wait at all.
+    const whole = await takeLock(file, platform, 0);
+    if (typeof whole === "string") throw new Error(`not taken: ${whole}`);
+    await whole.release();
     await seen;
     expect(states).toEqual(["held"]);
   }, 20_000);
@@ -181,6 +191,22 @@ describe.skipIf(!lockable)("the attempt's lock (#1043)", () => {
     expect(existsSync(marker)).toBe(true);
   }, 20_000);
 
+  it("F-502: a look's try of the lock makes no file, even when the file goes while it tries", async () => {
+    const dir = tempDir("attempt-lock-");
+    const file = join(dir, "attempt.lock");
+    expect(await testLock(file, platform)).toBe("free");
+    expect(existsSync(file)).toBe(false);
+    for (let each = 0; each < 5; each += 1) {
+      writeFileSync(file, "", { mode: 0o600 });
+      // Removed by a clean-up straight after the try began. Without the fix, Linux's try named
+      // the path to `flock`, which made the file again.
+      const tried = testLock(file, platform);
+      unlinkSync(file);
+      expect(await tried).toBe("free");
+      expect(existsSync(file)).toBe(false);
+    }
+  }, 20_000);
+
   it("F-502: a command doesn't start while a clean-up holds the lock whole", async () => {
     const dir = tempDir("attempt-lock-");
     const file = join(dir, "attempt.lock");
@@ -264,6 +290,27 @@ describe("the attempt's lock, without a lock (#1043)", () => {
       expect(denied.exitCode).toBeNull();
       denied.kill("SIGKILL");
       await stopped;
+    }, 20_000);
+
+  for (const shell of shells)
+    it(`F-502: the keeper, run by ${shell}, lets go after its asks are spent, a live group or an id it can't use alike`, async () => {
+      const exits = (child: ChildProcess) =>
+        new Promise<number | null>((done) => child.once("exit", (code) => done(code)));
+      const group = spawn("/bin/sleep", ["30"], { stdio: "ignore", detached: true });
+      try {
+        for (const id of [String(group.pid), "not-a-number"]) {
+          const started = Date.now();
+          // Five asks instead of two hours of them.
+          const keeper = spawn(shell, ["-c", KEEPER_LOOP, "clawtrate-keeper", id, "5"], {
+            stdio: "ignore",
+          });
+          // Without the end: it never exits while the group lives, or on an id it can't use.
+          expect(await exits(keeper)).toBe(0);
+          expect(Date.now() - started).toBeLessThan(5_000);
+        }
+      } finally {
+        process.kill(-group.pid!, "SIGKILL");
+      }
     }, 20_000);
 
   it("F-502: a lock is the path's only while the path still names the file it was taken on", () => {

@@ -36,12 +36,21 @@ const FLOCK = "/usr/bin/flock";
  * not permitted" for a group whose members left are another account's (a `sudo` a script ran),
  * which `kill` gives the same status: one that can't ask fails closed. A group id that isn't a
  * number is never asked about, and holds. No `--`: dash, `/bin/sh` on Debian and Ubuntu,
- * refuses it.
+ * refuses it. Either way it lets go after `$2` asks a tenth of a second apart (`KEEPER_ASKS`,
+ * two hours), a time no install reaches: past it, as on `main`, nothing holds.
  */
 export const KEEPER_LOOP =
-  'case $1 in ""|*[!0-9]*) while :; do sleep 60; done ;; esac; ' +
-  'while :; do m=$(kill -0 "-$1" 2>&1) || case $m in *"No such process"*) exit 0 ;; esac; ' +
-  "sleep 0.1; done";
+  'n=0; e=$2; case $e in ""|*[!0-9]*) e=72000 ;; esac; ' +
+  'case $1 in ""|*[!0-9]*) while [ "$n" -lt "$e" ]; do sleep 0.1; n=$((n + 1)); done; exit 0 ;; esac; ' +
+  'while [ "$n" -lt "$e" ]; do m=$(kill -0 "-$1" 2>&1) || case $m in *"No such process"*) exit 0 ;; esac; ' +
+  "sleep 0.1; n=$((n + 1)); done";
+/** How many asks, a tenth of a second apart, a keeper makes before it lets go: two hours. */
+export const KEEPER_ASKS = 72_000;
+/**
+ * How long a taker of the whole lock waits for a keeper whose group has just ended to let go:
+ * past its next ask, a tenth of a second, with room for a busy computer.
+ */
+export const KEEPER_LET_GO_MS = 1_000;
 const LOOKUP_MS = 5_000;
 
 /** `free`: nothing holds it. `held`: a keeper (a program of an attempt) or a clean-up does. `unknown`: it couldn't be tried. */
@@ -148,7 +157,21 @@ export type HeldLock = { release: () => Promise<void>; remove?: () => void };
  * locked in the same step (macOS: one `open(2)` with `O_CREAT` and `O_EXLOCK`; Linux: `flock`
  * makes and locks it), so a command can't take it shared while a clean-up moves.
  */
-export function takeLock(file: string, platform: NodeJS.Platform): Promise<HeldLock | LockState> {
+export async function takeLock(
+  file: string,
+  platform: NodeJS.Platform,
+  /** How long a held lock is tried again: a keeper whose group has just ended lets go at its next ask. */
+  waitMs = KEEPER_LET_GO_MS,
+): Promise<HeldLock | LockState> {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    const got = await takeLockOnce(file, platform);
+    if (got !== "held" || Date.now() >= until) return got;
+    await new Promise((done) => setTimeout(done, 50));
+  }
+}
+
+function takeLockOnce(file: string, platform: NodeJS.Platform): Promise<HeldLock | LockState> {
   if (platform === "darwin") {
     try {
       const fd = openLocked(file, O_EXLOCK, true);
@@ -244,18 +267,33 @@ export function startKeeper(
   pgid: number,
   fd: number | null,
   platform: NodeJS.Platform,
+  /** For the host's tests: fewer asks before the keeper lets go. */
+  asks = KEEPER_ASKS,
 ): ChildProcess {
   const options = { env: { PATH: "/usr/bin:/bin" }, detached: true } as const;
   const keeper =
     platform === "darwin" && fd !== null
-      ? spawn("/bin/sh", ["-c", KEEPER_LOOP, "clawtrate-keeper", String(pgid)], {
+      ? spawn("/bin/sh", ["-c", KEEPER_LOOP, "clawtrate-keeper", String(pgid), String(asks)], {
           ...options,
           stdio: ["ignore", "ignore", "ignore", fd],
         })
-      : spawn(FLOCK, ["-s", file, "/bin/sh", "-c", KEEPER_LOOP, "clawtrate-keeper", String(pgid)], {
-          ...options,
-          stdio: "ignore",
-        });
+      : spawn(
+          FLOCK,
+          [
+            "-s",
+            file,
+            "/bin/sh",
+            "-c",
+            KEEPER_LOOP,
+            "clawtrate-keeper",
+            String(pgid),
+            String(asks),
+          ],
+          {
+            ...options,
+            stdio: "ignore",
+          },
+        );
   keeper.unref();
   return keeper;
 }

@@ -1413,3 +1413,14 @@ A setting shows its name and its control; what it does is one press away, behind
 - The decision record's retention and listing assume records are appended in time order, so a clock set backwards can delay a record's removal or its listing by the size of the step; a time-ordered index is a larger change than this unit takes.
 - At 50,000 records an append past the cap copies the list of record references, small beside a tool call; a ring buffer can follow.
 - The rules store has no test, and no support, for a file whose identity changes while it is read: the plugin checks the file's metadata separately from opening it, so such a test would have to assert that the reader reports lost and keeps the prior verified policy, which needs a single-descriptor bounded read the store does not have.
+
+## The install attempt's lock
+
+Every command of an install attempt is watched by a keeper that holds a shared lock while the command's process group has a member (`docs/design/setup.md` §10). These are its bounds.
+
+| Owner                    | What it limits                                                                                | Limit   |
+| ------------------------ | --------------------------------------------------------------------------------------------- | ------- |
+| Attempt lock keeper asks | Asks, a tenth of a second apart, before a keeper lets go: two hours, which no install reaches | 72,000  |
+| Attempt lock let-go wait | Milliseconds a lock check waits for a keeper whose group has ended to let go                  | 1,000   |
+| Attempt lock quiet time  | Milliseconds an attempt the lock can't speak for must be unchanged before it is offered       | 960,000 |
+| Attempt lock age scan    | Entries of an attempt (nested ones included) the age check reads on a look                    | 50,000  |
