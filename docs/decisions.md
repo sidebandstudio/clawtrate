@@ -1423,7 +1423,7 @@ Why: the owner asked for one place to change OpenClaw's settings, and every row 
 
 ## The install attempt's lock
 
-Every command of an install attempt is watched by a keeper that holds a shared lock while the command's process group has a member (`docs/design/setup.md` §10). These are its bounds.
+Each command of an install attempt is watched by a keeper that holds a shared lock while the command's process group has a member (`docs/design/setup.md` §10), with three exceptions: the service manager's checks, which touch none of the attempt's files; every command when Clawtrate's app data isn't on this computer's own disk, where a lock can't be trusted; and a command whose keeper fails to start, whose record then drops `lock`, so a later look holds the attempt by the 16-minute rule. These are its bounds.
 
 | Owner                    | What it limits                                                                                | Limit   |
 | ------------------------ | --------------------------------------------------------------------------------------------- | ------- |
