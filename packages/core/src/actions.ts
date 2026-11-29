@@ -34,7 +34,6 @@ import {
   someonesTask,
   spokenSeconds,
   theGoalStatus,
-  tookWords,
   type VerbForms,
 } from "./action-words.ts";
 
@@ -725,11 +724,6 @@ type General = OutcomeOf & { signal: "problem" | "word" };
  * either level outranks a value shown only as received at the other: a
  * nested `ok: false` under an unknown top-level `status` is Failed.
  */
-export function payloadOutcome(details: Rec | null): OutcomeOf | null {
-  const general = generalReading(details);
-  return general && { outcome: general.outcome, ...(general.word ? { word: general.word } : {}) };
-}
-
 function generalReading(details: Rec | null): General | null {
   if (!details) return null;
   const levels = [details, rec(details.result) ?? {}];
@@ -2486,11 +2480,6 @@ export function foldLineOf(calls: ActionCall[], ctx: ReadingContext = {}): FoldL
     spoken: `${label}${detail ? `, ${detail}` : ""}, ${stateSpoken}`,
     title: `${label}${detail ? ` · ${detail}` : ""}`,
   };
-}
-
-/** "0.6s" for a time state, or null when it is not reported. */
-export function foldTime(state: FoldLine["state"]): string | null {
-  return state.type === "time" && state.ms !== null ? tookWords(state.ms) : null;
 }
 
 // Projections the engine keeps ---------------------------------------------------------

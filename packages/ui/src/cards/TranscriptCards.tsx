@@ -274,8 +274,7 @@ export function useScopeCards(): Scope {
 
 /**
  * Cards the transcript has placed itself, inside a run's column of action
- * cards, at their call (`kind:id`): CardSlot, RunCardList and TrailingCards
- * leave them out.
+ * cards, at their call (`kind:id`): CardSlot and TrailingCards leave them out.
  */
 export const PlacedCardsContext = createContext<ReadonlySet<string>>(new Set());
 
@@ -431,26 +430,8 @@ export function CardSlot({ item, children }: { item: TranscriptItem; children: R
 }
 
 /**
- * One run's cards, in order, for a transcript that draws each run itself.
- * Use it or CardSlot's cards for a run, not both.
- */
-export function RunCardList({ runId }: { runId: string }) {
-  const { placement } = useScope();
-  const placed = useContext(PlacedCardsContext);
-  return (
-    <>
-      {(placement.byRun.get(runId) ?? [])
-        .filter((ref) => !placed.has(refKey(ref)))
-        .map((ref) => (
-          <CardFor key={`${ref.kind}:${ref.id}`} cardRef={ref} />
-        ))}
-    </>
-  );
-}
-
-/**
  * Cards whose run the transcript does not show yet, before the streaming reply.
- * `except` names runs the transcript draws itself with RunCardList.
+ * `except` names runs the transcript draws itself, from `placement.byRun`.
  */
 export function TrailingCards({ except }: { except?: ReadonlySet<string> }) {
   const { placement } = useScope();

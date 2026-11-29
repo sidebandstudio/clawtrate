@@ -210,7 +210,7 @@ export function stoppedWithLines(run: Run, nameOf: (sessionKey: string) => strin
   return lines;
 }
 
-export { messageReplyOf, messageTextOf, retryPlan, type RetryPlan } from "@clawtrate/core";
+export { messageReplyOf, messageTextOf, retryPlan } from "@clawtrate/core";
 
 /**
  * How a run ended, where the transcript says more than its text: the stop

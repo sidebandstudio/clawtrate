@@ -122,8 +122,6 @@ export const SIZE_TOKENS = {
   "avatar-pill": 22,
 } as const;
 
-export type SizeToken = keyof typeof SIZE_TOKENS;
-
 /** The phone's own sizes (section 12): rows and avatars at touch size, text one step larger. */
 export const TOUCH = {
   /** A bot row. */

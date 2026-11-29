@@ -38,23 +38,6 @@ export const LIMITS = Object.freeze({
   spawning: 64,
 });
 
-/**
- * Where a run came from, as the plugin's own fields tell it. `typed` is
- * "typed on the gateway's own chat channel": necessary for the person's ask,
- * never enough (only the device's record of what it sent can make it so).
- */
-export const KINDS = Object.freeze([
-  "typed",
-  "chat-app",
-  "bot-message",
-  "task",
-  "report",
-  "routine",
-  "check-in",
-  "command-line",
-  "unknown",
-]);
-
 /** What the source of outside content is called in a line ("after reading …"). */
 export const SOURCES = Object.freeze({
   web: "a web page",

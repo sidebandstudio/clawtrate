@@ -27,11 +27,6 @@ export function nameOf(bots: Bot[], id: string | null, fallback: string): string
   return bots.find((bot) => bot.id === id)?.name ?? id;
 }
 
-/** The bot id in a session key, `agent:<id>:…`. */
-export function agentOfKey(key: string | null): string | null {
-  return key ? (/^agent:([^:]+):/.exec(key)?.[1] ?? null) : null;
-}
-
 function clock(at: number): string {
   return new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }

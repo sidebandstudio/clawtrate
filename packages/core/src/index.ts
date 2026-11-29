@@ -55,9 +55,6 @@ export * from "./waiting.ts";
 export * from "./machines.ts";
 export * from "./device-approval.ts";
 export * from "./bot-delete.ts";
-export * from "./sidebar.ts";
-export * from "./task-actions.ts";
-export * from "./waiting.ts";
 export * from "./file-paths.ts";
 export * from "./check-ins.ts";
 export { isStopNow } from "./stop-words.ts";
@@ -65,12 +62,11 @@ export * from "./send-size.ts";
 export * from "./chat-link.ts";
 export * from "./composer-menus.ts";
 export { fromBase64, randomId, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
-export { worstCase, type Bound, type Digest } from "./bounds.ts";
+export { worstCase, type Bound } from "./bounds.ts";
 export * from "./state-bounds.ts";
 export * from "./worst-case.ts";
 export * from "./owners.ts";
 export * from "./remote-bridge.ts";
-export { utf8Length } from "./encoding.ts";
 export * from "./scopes.ts";
 export { loopbackHost, plainRemoteGatewayUrl, protectedGatewayUrl } from "./gateway-url.ts";
 export * from "./setup.ts";
@@ -78,34 +74,19 @@ export * from "./bridge.ts";
 export * from "./connect-errors.ts";
 export {
   AccessRequestError,
-  APPROVAL_CAPS,
-  capsFor,
-  MAX_GRANT_DAYS,
-  CLIENT_CAPS,
-  CLIENT_ID,
-  CLIENT_MODE,
   ClawtrateClient,
-  DEFAULT_MAX_PAYLOAD_BYTES,
   DEFAULT_TURN_LIMIT_MS,
-  MAX_TURN_LIMIT_MINUTES,
-  MIN_TURN_LIMIT_MINUTES,
   defaultApprovalInstructions,
   GatewayNotAllowedError,
   MAX_FILE_READS,
   MAX_FULL_READS,
   MAX_MESSAGE_CHARS,
-  CONNECT_REFUSED,
   DISCOVERY_NOT_READY,
   GATEWAY_CHANGED_MESSAGE,
   GatewayChangedError,
   LIVE_UPDATES_NOT_STARTED,
-  MAX_SESSION_PAGES,
-  MAX_HISTORY_READ_CHARS,
   LOCAL_ROUTE_ONLY,
-  REQUESTED_SCOPES,
-  ROUTE_IDENTITY_CHANGED,
   SendTooLargeError,
-  SESSION_PAGE_SIZE,
   SETUP_ENDPOINT_CHANGED,
   SETUP_PAIRING_APPEARED,
   SETUP_PAIRING_GONE,
