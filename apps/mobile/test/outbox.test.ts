@@ -216,6 +216,7 @@ describe("where your messages go among the chat's rows", () => {
     kind: "running",
     id: "running",
     text: "Thinking",
+    name: "Otto",
     tone: "live",
     state: "thinking",
     badge: null,

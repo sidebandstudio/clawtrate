@@ -149,12 +149,15 @@ export function statusLineFor(
     quiet?: boolean;
     /** "Show thinking" is on: the thinking shows under the phrase (7.11). */
     thinking?: boolean;
+    /** How this client reads a call before it words it: the iPhone scrubs its credentials. */
+    readCall?: (call: ActionCall) => ActionCall;
   },
 ): StatusLineView {
   let view: StatusLineView;
   // Read as the cards read it: with what the gateway said of the task's tools and workspace.
   const ctx: ReadingContext = { ...options.reading, ...readingContextOf(transcript) };
-  const call = phraseCallOf(run, ctx);
+  const found = phraseCallOf(run, ctx);
+  const call = found && options.readCall ? options.readCall(found) : found;
   if (run.state === "stopping") {
     view = {
       state: "idle",

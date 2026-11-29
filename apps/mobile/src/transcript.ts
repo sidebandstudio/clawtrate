@@ -39,7 +39,8 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import { actionWords } from "@clawtrate/core";
+import { actionWords, isTerminal } from "@clawtrate/core";
+import { redactCall } from "./presentation/action-details.ts";
 import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-words.ts";
 import { createKept } from "./presentation/kept.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
@@ -92,12 +93,14 @@ export type ChatRow =
 /**
  * The status line of a run going on now (conversation.md, section 5): what it is doing, in the
  * status line's words, and the avatar's state and badge. `tone` is the connection's: live while
- * connected, lost while it reconnects, off when the person closed it. `warn` while it waits for
- * you, in the warning colour. `shimmer` while the bot thinks or works, as the desktop's phrase.
- * `callId` is the running call the line brings into view.
+ * connected and the task is caught up, lost while it reconnects or catches up, off when the person
+ * closed it. `warn` while it waits for you, in the warning colour. `shimmer` while the bot thinks
+ * or works, as the desktop's phrase. `callId` is the running call the line brings into view.
+ * `name` is the bot's, as the line says it to VoiceOver.
  */
 export type RunningLine = {
   text: string;
+  name: string;
   tone: "live" | "lost" | "off";
   warn?: true;
   state: AvatarState;
@@ -106,8 +109,15 @@ export type RunningLine = {
   callId: string | null;
 };
 
-/** How the connection stands, for what a run is said to be doing. */
-export type Link = { connected: boolean; closed: boolean };
+/**
+ * How the connection stands, for what a run is said to be doing. `current`: what the task shows
+ * is this connection's (`liveFlags`), false after a reconnect until it has loaded again; true when
+ * not given.
+ */
+export type Link = { connected: boolean; closed: boolean; current?: boolean };
+
+/** A credential scrubber (`Runtime.redact`). */
+type Scrub = (text: string) => string;
 
 /**
  * A call as this connection sees it: last seen while the connection is down, and a wait for
@@ -166,21 +176,26 @@ function entriesOf(
 /**
  * The phrase for a task that runs now, and its tone; null when nothing runs.
  * With no transcript loaded (a task opened while offline), the gateway's row
- * alone says what was last seen.
+ * alone says what was last seen. A run's call is scrubbed (`scrub`) before it
+ * is put into words or shortened.
  */
 export function runningWords(
   task: Task,
   transcript: Transcript | undefined,
   botName: string,
   link: Link,
+  scrub?: Scrub,
 ): RunningLine | null {
-  const tone = link.connected ? "live" : link.closed ? "off" : "lost";
+  const current = link.current ?? true;
+  const tone = link.connected ? (current ? "live" : "lost") : link.closed ? "off" : "lost";
   const run = transcript ? activeRun(transcript) : null;
   if (run && transcript) {
     const view = statusLineFor(run, transcript, {
       connected: link.connected,
+      current,
       // A question card shows here and waits for you (F-292); an approval card doesn't yet.
       interactive: questionPending(transcript, run),
+      ...(scrub ? { readCall: (call: ActionCall) => redactCall(call, scrub) } : {}),
     });
     // Text that streams with no tool running is the bot writing, not thinking.
     const writing =
@@ -193,6 +208,7 @@ export function runningWords(
       : view.phrase;
     return {
       text: writing ? actionWords.PHRASES.writing : phrase,
+      name: botName,
       tone,
       ...(view.tone === "warn" ? { warn: true as const } : {}),
       state: view.state,
@@ -203,26 +219,45 @@ export function runningWords(
     };
   }
   if (task.status !== "running") return null;
+  // The row speaks only for a run this transcript hasn't seen: an end the gateway confirmed
+  // at or after the row's time wins over it.
+  if (transcript && endedSince(transcript, task.updatedAt)) return null;
   // The gateway's row says it runs before this client has seen the run. That is
   // news only while connected; a row kept from before is what was last seen.
   if (link.connected)
     return {
       text: `The gateway reports a run for ${botName}.`,
+      name: botName,
       tone,
       state: "working",
       badge: null,
-      shimmer: true,
+      shimmer: tone === "live",
       callId: null,
     };
   const phrase = link.closed ? actionWords.PHRASES.disconnected : actionWords.PHRASES.reconnecting;
   return {
     text: phrase(STATE_WORDS.working),
+    name: botName,
     tone,
     state: "blocked",
     badge: "blocked",
     shimmer: false,
     callId: null,
   };
+}
+
+/**
+ * Whether a run in `transcript` ended, as the gateway confirmed, at or after `since` (a row's
+ * time, the gateway's clock as a lifecycle end's is); any confirmed end when the row has no time.
+ */
+function endedSince(transcript: Transcript, since: number | null): boolean {
+  return transcript.runs.some(
+    (run) =>
+      isTerminal(run.state) &&
+      run.outcomeKnown &&
+      run.endedAt !== null &&
+      (since === null || run.endedAt >= since),
+  );
 }
 
 /** What to say under an item the gateway truncated when it stored it, or the engine cut a block of to its bound. */
@@ -345,6 +380,7 @@ export function chatRows(
   botName: string,
   now: number,
   link: Link,
+  scrub?: Scrub,
 ): ChatRow[] {
   const rows: ChatRow[] = [];
   if (transcript.hasMore)
@@ -398,7 +434,7 @@ export function chatRows(
         text: CONVERSATION_WORDS.shortened,
       });
   }
-  const running = runningWords(task, transcript, botName, link);
+  const running = runningWords(task, transcript, botName, link, scrub);
   if (running) rows.push({ kind: "running", id: "running", ...running });
   return rows;
 }

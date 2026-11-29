@@ -5,7 +5,8 @@
 // and Reduce Motion is off; otherwise both hold still. VoiceOver reads the line as one element by
 // the desktop's name (`statusLineName`). While the running action's card can be brought into
 // view, the line is a button that does that without opening the card. At the largest text sizes
-// the phrase wraps. The run's lifecycle is announced as the desktop announces it.
+// the phrase wraps. The run's lifecycle is announced as the desktop announces it, in the line's
+// words.
 
 import { activeRun, type Bot, type Transcript } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
@@ -17,7 +18,11 @@ import {
   View,
   type LayoutChangeEvent,
 } from "react-native";
-import { lifecycleWords, statusLineName } from "../../../../packages/ui/src/live.ts";
+import {
+  lifecycleWords,
+  questionPending,
+  statusLineName,
+} from "../../../../packages/ui/src/live.ts";
 import type { RunningLine } from "../transcript.ts";
 import { S, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
@@ -138,6 +143,8 @@ export function StatusLine({
     setBox((was) => (was.width === width && was.height === height ? was : { width, height }));
   };
   const view = { state: line.state, phrase: line.text };
+  // The name as the line says it, scrubbed with its words (`redactRow`).
+  const named = { name: line.name };
   const parts = (
     <>
       <View testID={`running-avatar-${line.tone}`} style={{ width: AVATAR, height: AVATAR }}>
@@ -186,7 +193,7 @@ export function StatusLine({
       <View
         testID="running"
         accessible
-        accessibilityLabel={statusLineName(bot, view, false)}
+        accessibilityLabel={statusLineName(named, view, false)}
         style={style}
       >
         {parts}
@@ -196,7 +203,7 @@ export function StatusLine({
     <Pressable
       testID="running"
       accessibilityRole="button"
-      accessibilityLabel={statusLineName(bot, view, true)}
+      accessibilityLabel={statusLineName(named, view, true)}
       onPress={onShow}
       style={({ pressed }) => [style, pressed ? { backgroundColor: c["bg-hover"] } : null]}
     >
@@ -206,23 +213,51 @@ export function StatusLine({
 }
 
 /**
- * The desktop's announcements of a run's lifecycle (section 2): when the chat's run starts to
- * work, waits for you, is stopping, or ends as the gateway established; never each phrase or
- * action, and nothing for what the chat already showed when it opened.
+ * What the chat says of its run's lifecycle, and the run it follows: the one going on, or, once
+ * none is, the one it followed last, whose end is said only as the gateway established it. Where
+ * this phone can't answer, the line reads "Waiting for an answer" (`statusLineFor`), and so is
+ * the wait said.
  */
-export function useRunAnnouncement(bot: Pick<Bot, "name">, transcript: Transcript | undefined) {
-  const run = transcript ? activeRun(transcript) : undefined;
-  const last = transcript?.runs.filter((each) => each.state !== "queued").at(-1);
-  const loaded = transcript !== undefined;
-  const words = transcript ? lifecycleWords(bot, run, last) : null;
-  // What was last said, or shown as the chat opened; undefined until its transcript is there.
+function lifecycleSaid(
+  name: string,
+  transcript: Transcript,
+  followed: string | null,
+): { words: string | null; follows: string | null } {
+  const run = activeRun(transcript);
+  if (run) {
+    const words =
+      run.state === "waiting" && !questionPending(transcript, run)
+        ? `${name} is waiting for an answer`
+        : lifecycleWords({ name }, run, undefined);
+    return { words, follows: run.id };
+  }
+  const ended = transcript.runs.find((each) => each.id === followed);
+  return { words: ended ? lifecycleWords({ name }, undefined, ended) : null, follows: followed };
+}
+
+/**
+ * The desktop's announcements of a run's lifecycle (section 2): when the chat's run starts to
+ * work, waits, is stopping, or ends as the gateway established; never each phrase or action, and
+ * nothing for what the chat showed once its history first loaded. Every word scrubbed.
+ */
+export function useRunAnnouncement(
+  name: string,
+  transcript: Transcript | undefined,
+  redact: (text: string) => string,
+) {
+  // What was last said, or shown once the history first loaded; undefined until then.
   const heard = useRef<string | null | undefined>(undefined);
+  const followed = useRef<string | null>(null);
+  const loaded = transcript !== undefined && transcript.status !== "loading";
   useEffect(() => {
-    if (!loaded) return;
+    if (!transcript || !loaded) return;
+    const said = lifecycleSaid(name, transcript, followed.current);
+    followed.current = said.follows;
+    const words = said.words === null ? null : redact(said.words);
     const opened = heard.current === undefined;
     if (words === heard.current) return;
     heard.current = words;
     if (words && !opened)
       AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
-  }, [words, loaded]);
+  }, [name, transcript, loaded, redact]);
 }

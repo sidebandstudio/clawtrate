@@ -101,6 +101,7 @@ import { rowsOnScreen } from "../presentation/sent-files.ts";
 import { scrollToShow } from "../presentation/status-line.ts";
 import { failureInChat, refreshNoteShown, refreshNoteWords } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
 import { chatRows, runningWords } from "../transcript.ts";
 import { withOutgoing, type OutgoingRow, type ShownRow } from "../presentation/outbox.ts";
 import {
@@ -135,6 +136,7 @@ function redactRow(
     return { ...row, files: row.files.map((file) => ({ ...file, name: redact(file.name) })) };
   if (row.kind === "event" && row.eventText !== undefined)
     return { ...row, text: redact(row.text), eventText: redact(row.eventText) };
+  if (row.kind === "running") return { ...row, text: redact(row.text), name: redact(row.name) };
   return { ...row, text: redact(row.text) };
 }
 
@@ -572,6 +574,9 @@ export function Chat({
   // A scroll to the end made here is on its way: the places it passes don't end the following, so
   // what comes in meanwhile is followed too. The reader's own drag ends it.
   const heading = useRef(false);
+  // A tap on the status line is bringing its card into view, to this place: until the scroll
+  // settles there or the reader takes over, nothing it passes near the end follows the end.
+  const revealing = useRef<number | null>(null);
   const openedEvent = useRef<OpenedEvent | null>(null);
   // An event was closed: once the content shrinks, a reader left at the end follows it.
   const closedEvent = useRef(false);
@@ -633,6 +638,8 @@ export function Chat({
   const retry = useTaskRetry(task.key, transcript, online);
   const failed = retry.shown;
   const inChat = failureInChat(state, phase);
+  // The run's line says what was last seen until the task has caught up with this connection.
+  const fresh = { ...link, current: liveFlags(state, phase, task.key).current };
   const tryAgain = (testID: string) => (
     <Button
       label={retry.pending ? W.retrying : W.tryAgain}
@@ -647,7 +654,7 @@ export function Chat({
   const rows: ChatShownRow[] = transcript
     ? withQuestions(
         withOutgoing(
-          chatRows(task, transcript, bot.name, now, link),
+          chatRows(task, transcript, bot.name, now, fresh, redact),
           transcript,
           online,
           bot.name,
@@ -678,7 +685,7 @@ export function Chat({
           (row) => row.kind === "action" && row.calls.some((call) => call.id === runningCall),
         );
   const lineTarget = runningCard ? rowKey(runningCard) : null;
-  useRunAnnouncement(bot, transcript);
+  useRunAnnouncement(bot.name, transcript, redact);
   const note = refreshNoteShown(state, phase, failed) ? refreshNoteWords(failed) : null;
   // The note is above every row: when it comes, goes or changes, the rows move at the same width,
   // and the reader goes back to the same place as after a change of width. Before the rows
@@ -886,6 +893,7 @@ export function Chat({
     openedEvent.current = null;
     following.current = false;
     heading.current = false;
+    revealing.current = y;
     returning.current = nextReturning(returning.current, { kind: "reader-scrolled" });
     scroller.current?.scrollTo({ y, animated: true });
     scrollY.current = y;
@@ -901,7 +909,7 @@ export function Chat({
   let body: ReactNode;
   if (!online && !hasConversation) {
     // Nothing loaded to show; what the task was last seen doing is still said.
-    const last = runningWords(task, transcript, bot.name, link);
+    const last = runningWords(task, transcript, bot.name, fresh, redact);
     body = (
       <View>
         <Empty title={W.waitingTitle} body={W.waitingBody} />
@@ -1061,6 +1069,7 @@ export function Chat({
 
   const toEnd = () => {
     openedEvent.current = null;
+    revealing.current = null;
     following.current = true;
     heading.current = !atEnd;
     returning.current = nextReturning(returning.current, { kind: "reader-scrolled" });
@@ -1100,7 +1109,13 @@ export function Chat({
             const end = left < (held?.newBelow ? 1 : NEAR_END);
             if (held?.newBelow ? end : !end && held?.positioned) openedEvent.current = null;
             if (end) heading.current = false;
-            following.current = (end || heading.current) && openedEvent.current === null;
+            // The reveal settles where it was going.
+            if (revealing.current !== null && Math.abs(contentOffset.y - revealing.current) < 1)
+              revealing.current = null;
+            following.current =
+              (end || heading.current) &&
+              openedEvent.current === null &&
+              revealing.current === null;
             setAtEnd(end);
             scrollY.current = contentOffset.y;
             place.current = keptPlace(returning.current, place.current, laidOut(), scrollY.current);
@@ -1108,11 +1123,13 @@ export function Chat({
           }}
           onMomentumScrollEnd={() => {
             heading.current = false;
+            revealing.current = null;
           }}
           onScrollBeginDrag={() => {
             // A drag on the way to the end stops the following now, not at the next scroll event.
             if (heading.current) following.current = false;
             heading.current = false;
+            revealing.current = null;
             openedEvent.current = null;
             bringCard.current = false;
             drags.current += 1;

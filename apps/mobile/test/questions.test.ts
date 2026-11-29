@@ -580,6 +580,7 @@ describe("the chat's running line while a question waits (F-292)", () => {
     const asked = transcript({ runs: [waiting], questions: [card()] });
     expect(runningWords(TASK, asked, "Otto", LINK)).toEqual({
       text: "Waiting for you",
+      name: "Otto",
       tone: "live",
       warn: true,
       state: "waiting",

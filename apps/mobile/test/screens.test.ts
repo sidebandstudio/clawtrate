@@ -506,6 +506,7 @@ describe("the iPhone chat's rows", () => {
       kind: "running",
       id: "running",
       text: "The gateway reports a run for Otto.",
+      name: "Otto",
       tone: "live",
       state: "working",
       badge: null,
@@ -525,7 +526,13 @@ describe("the iPhone chat's rows", () => {
   it("never says a cached task is working while the connection is lost or closed, and says which", () => {
     const cached = task("agent:otto:disk", at, { status: "running" });
     // Blocked, as the desktop's line is while the connection is lost, and still.
-    const lastSeen = { state: "blocked", badge: "blocked", shimmer: false, callId: null };
+    const lastSeen = {
+      name: "Otto",
+      state: "blocked",
+      badge: "blocked",
+      shimmer: false,
+      callId: null,
+    };
     expect(
       runningWords(cached, transcript([]), "Otto", { connected: false, closed: false }),
     ).toEqual({
@@ -574,6 +581,7 @@ describe("the iPhone chat's rows", () => {
         kind: "running",
         id: "running",
         text: "Writing",
+        name: "Otto",
         tone: "live",
         state: "thinking",
         badge: null,

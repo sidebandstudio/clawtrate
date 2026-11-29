@@ -31,18 +31,18 @@ import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
-import { StatusLine } from "../src/components/StatusLine.tsx";
+import { StatusLine, useRunAnnouncement } from "../src/components/StatusLine.tsx";
 import { StateMark } from "../src/components/StateMark.tsx";
 import { PROTECTED_BAND } from "../src/components/Top.tsx";
 import { createDrafts } from "../src/drafts.ts";
-import { createSecrets } from "../src/host/secrets.ts";
+import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { scrollToShow } from "../src/presentation/status-line.ts";
 import { summarize } from "../src/presentation/summary.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { S, ThemeContext, themeFor } from "../src/theme/index.ts";
 import { LIGHT } from "../src/theme/tokens.ts";
-import { runningWords, type RunningLine } from "../src/transcript.ts";
+import { runningWords, type Link, type RunningLine } from "../src/transcript.ts";
 
 const native = vi.hoisted(() => ({
   announced: [] as string[],
@@ -55,6 +55,8 @@ const native = vi.hoisted(() => ({
   /** The native driver's loops running now. */
   loops: 0,
   scrolledTo: [] as Array<{ y: number; animated: boolean }>,
+  /** How many times the chat scrolled to its end. */
+  toEnd: 0,
 }));
 
 vi.mock("react-native", async () => {
@@ -144,6 +146,7 @@ beforeEach(() => {
   native.reduceListeners.clear();
   native.loops = 0;
   native.scrolledTo = [];
+  native.toEnd = 0;
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -193,7 +196,7 @@ const createNodeMock = (element: ReactElement) =>
   element.type === "ScrollView"
     ? {
         scrollTo: (to: { y: number; animated: boolean }) => native.scrolledTo.push(to),
-        scrollToEnd: () => {},
+        scrollToEnd: () => (native.toEnd += 1),
       }
     : null;
 
@@ -221,8 +224,8 @@ function laidOutAbove(node: ReactTestInstance): ReactTestInstance {
   return at;
 }
 
-/** The chat open on a task with this history, its gateway's run started as `start` says. */
-async function opened(history: unknown[] = HISTORY, start = true) {
+/** The chat open on a task with this history and bot, its gateway's run started as `start` says. */
+async function opened(history: unknown[] = HISTORY, start = true, bot: Bot = BOT) {
   const gateway = grantingGateway();
   gateway.handlers["chat.history"] = () => ({ messages: history, hasMore: false });
   const { client } = await openTask({ gateway });
@@ -243,7 +246,7 @@ async function opened(history: unknown[] = HISTORY, start = true) {
     const state = useSyncExternalStore(client.store.subscribe, client.store.get);
     return createElement(Chat, {
       state,
-      bot: BOT,
+      bot,
       task: TASK,
       now: AT + 600_000,
       onBack: () => {},
@@ -275,7 +278,7 @@ async function opened(history: unknown[] = HISTORY, start = true) {
     });
   if (start) await emit("lifecycle", { phase: "start" });
   const transcript = () => client.store.get().transcripts[KEY]!;
-  return { client, gateway, renderer, emit, transcript, draw };
+  return { client, gateway, renderer, emit, transcript, draw, secrets };
 }
 
 /**
@@ -308,6 +311,20 @@ async function lay(
   });
   await act(() => sleep(5));
 }
+
+/** The chat reports a scroll to `y`, 600 points tall over `content`. */
+const scrollEvent = (renderer: ReactTestRenderer, y: number, content = 3_000) =>
+  act(async () =>
+    one(renderer, "transcript").props.onScroll({
+      nativeEvent: {
+        contentOffset: { x: 0, y },
+        contentSize: { width: 390, height: content },
+        layoutMeasurement: { width: 390, height: 600 },
+      },
+    }),
+  );
+/** A credential this device holds, long enough that a phrase shortens it. */
+const CREDENTIAL = "device-token-7f3a9c2e5b8d1f4a6c0e9b7d3a5f8c1e2b4d6f8a0c";
 
 describe("#55: the status line while a bot works", () => {
   it("F-081 F-083 F-085: right after a send, before the gateway answers, the line shows the bot's avatar thinking and the phrase Thinking, with no bot name in front", async () => {
@@ -386,6 +403,68 @@ describe("#55: the status line while a bot works", () => {
     client.stop();
   });
 
+  it("F-087: what the reveal passes near the end, and what comes in meanwhile, doesn't pull the chat back to the end; once it settles, or the reader drags, the end is followed again", async () => {
+    const { client, renderer, emit } = await opened();
+    await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
+    await lay(renderer, 2_400, { "action-card": 500 });
+    await act(async () => one(renderer, "running").props.onPress());
+    native.toEnd = 0;
+    // On its way up, the scroll still reports a place near the end, and the content grows.
+    await scrollEvent(renderer, 2_380);
+    await act(async () => one(renderer, "transcript").props.onContentSizeChange(390, 3_100));
+    expect(native.toEnd).toBe(0);
+    // It settles: back at the end, what comes in is followed again.
+    await act(async () => one(renderer, "transcript").props.onMomentumScrollEnd());
+    await scrollEvent(renderer, 2_500, 3_100);
+    await act(async () => one(renderer, "transcript").props.onContentSizeChange(390, 3_200));
+    expect(native.toEnd).toBe(1);
+    // A second reveal, which the reader takes over by dragging.
+    await lay(renderer, 2_400, { "action-card": 500 });
+    await act(async () => one(renderer, "running").props.onPress());
+    await act(async () => one(renderer, "transcript").props.onScrollBeginDrag());
+    native.toEnd = 0;
+    await scrollEvent(renderer, 2_400);
+    await act(async () => one(renderer, "transcript").props.onContentSizeChange(390, 3_100));
+    expect(native.toEnd).toBe(1);
+    client.stop();
+  });
+
+  it("scrubs a credential from the phrase before it shortens it, and from the bot's name in the label and what VoiceOver hears", async () => {
+    const named = { ...BOT, name: `Otto ${CREDENTIAL}` };
+    const { client, renderer, emit, secrets } = await opened(HISTORY, false, named);
+    await act(async () => secrets.learn("connection", JSON.stringify({ token: CREDENTIAL })));
+    await emit("lifecycle", { phase: "start" });
+    const query = `quarterly numbers ${CREDENTIAL} and more words after it`;
+    await emit("tool", { phase: "start", name: "web_search", toolCallId: "s1", args: { query } });
+    const phrase = textOf(one(renderer, "running-text"));
+    expect(phrase).toMatch(/^Searching the web for /);
+    const label = one(renderer, "running").props.accessibilityLabel as string;
+    // Not even the credential's start, which shortening would leave.
+    for (const said of [phrase, label, ...native.announced])
+      expect(said).not.toContain(CREDENTIAL.slice(0, 16));
+    expect(label.startsWith(`Otto ${REDACTED}, working: Searching the web for `)).toBe(true);
+    expect(native.announced).toEqual([`Otto ${REDACTED} is working`]);
+    client.stop();
+  });
+
+  it("after a reconnect, says what was last seen and holds still until the task has loaded again", async () => {
+    const { client, gateway, renderer } = await opened();
+    expect(textOf(one(renderer, "running-text"))).toBe("Thinking");
+    const reload = deferred<unknown>();
+    gateway.handlers["chat.history"] = () => reload.promise;
+    await act(async () => {
+      gateway.dropAll();
+      await until(() => client.store.get().connection.status !== "connected");
+      await until(() => client.store.get().connection.status === "connected");
+      await sleep(20);
+    });
+    expect(textOf(one(renderer, "running-text"))).toBe("Catching up. Last seen thinking");
+    expect(all(renderer, "running-avatar-lost")).toHaveLength(1);
+    await lay(renderer, 2_400);
+    expect(avatarOf(renderer).props.animate).toBe(false);
+    client.stop();
+  });
+
   it("VoiceOver hears the run's lifecycle once for each change, as the desktop says it, and not for each action", async () => {
     const { client, renderer, emit, draw } = await opened();
     // The run started after the chat opened.
@@ -422,6 +501,7 @@ describe("#55: the status line while a bot works", () => {
 describe("the status line, alone", () => {
   const LINE: RunningLine = {
     text: "Thinking",
+    name: "Otto",
     tone: "live",
     state: "thinking",
     badge: null,
@@ -609,7 +689,7 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
     ...newRun(RUN, { state: "running", origin: "local", bound: true }, 1),
     ...extra,
   });
-  const line = (r: Run, link = LINK) => runningWords(TASK, transcript([r]), "Otto", link)!;
+  const line = (r: Run, link: Link = LINK) => runningWords(TASK, transcript([r]), "Otto", link)!;
 
   it("F-082 F-085: stopping, then waiting for you, then a retry, then the reported phase, then Thinking; never empty", () => {
     const waiting = { pendingCards: [{ kind: "question" as const, id: "ask_1", since: 10 }] };
@@ -650,6 +730,35 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
     );
   });
 
+  it("a confirmed end wins over an older row that says the task runs; the row speaks for a run the transcript hasn't seen", () => {
+    const running = { ...TASK, status: "running" as const, updatedAt: 100 };
+    const ended = (extra: Partial<Run>) =>
+      transcript([run({ state: "completed", outcomeKnown: true, endedAt: 200, ...extra })]);
+    // The row was read before the end the gateway confirmed.
+    expect(runningWords(running, ended({}), "Otto", LINK)).toBeNull();
+    expect(runningWords(running, ended({}), "Otto", { connected: false, closed: true })).toBeNull();
+    // A row newer than every end speaks of a run not seen yet; so does an end nothing confirmed.
+    expect(runningWords({ ...running, updatedAt: 300 }, ended({}), "Otto", LINK)?.text).toBe(
+      "The gateway reports a run for Otto.",
+    );
+    expect(runningWords(running, ended({ outcomeKnown: false }), "Otto", LINK)?.text).toBe(
+      "The gateway reports a run for Otto.",
+    );
+  });
+
+  it("a task not caught up with this connection says what was last seen, blocked and still", () => {
+    expect(line(run(), { connected: true, closed: false, current: false })).toMatchObject({
+      text: "Catching up. Last seen thinking",
+      tone: "lost",
+      state: "blocked",
+      shimmer: false,
+    });
+    expect(line(run(), { connected: true, closed: false, current: true })).toMatchObject({
+      text: "Thinking",
+      tone: "live",
+    });
+  });
+
   it("F-087: the smallest scroll that shows a card: under the header band from above, its foot at the view's foot from below, none when it shows", () => {
     // A 600-point view at 1,000, a 100-point band.
     expect(scrollToShow({ y: 400, height: 60 }, 1_000, 600, 3_000, 100)).toBe(300);
@@ -660,5 +769,70 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
     // Never past the ends.
     expect(scrollToShow({ y: 50, height: 60 }, 1_000, 600, 3_000, 100)).toBe(0);
     expect(scrollToShow({ y: 2_980, height: 60 }, 1_000, 600, 3_000, 100)).toBe(2_400);
+  });
+
+  /** A chat's announcements over these transcripts, one after another. */
+  async function hearing(first: Transcript | undefined, redact = (text: string) => text) {
+    function Hear({ shown }: { shown: Transcript | undefined }) {
+      useRunAnnouncement("Otto", shown, redact);
+      return null;
+    }
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(createElement(Hear, { shown: first }));
+    });
+    return (next: Transcript | undefined) =>
+      act(async () => renderer.update(createElement(Hear, { shown: next })));
+  }
+  const ending = (id: string, state: Run["state"], outcomeKnown = true) =>
+    run({ id, state, outcomeKnown, endedAt: 200 });
+
+  it("says the end of the run it followed, by its id, and only as the gateway confirmed it", async () => {
+    const hear = await hearing(transcript([]));
+    await hear(transcript([run({ id: "run-a" }), run({ id: "run-b" })]));
+    expect(native.announced).toEqual(["Otto is working"]);
+    // The later run ends first; the one followed goes on.
+    await hear(transcript([run({ id: "run-a" }), ending("run-b", "completed")]));
+    expect(native.announced).toEqual(["Otto is working"]);
+    await hear(transcript([ending("run-a", "failed"), ending("run-b", "completed")]));
+    expect(native.announced).toEqual(["Otto is working", "Otto couldn't finish"]);
+    // An end nothing confirmed isn't said.
+    native.announced = [];
+    const unconfirmed = await hearing(transcript([]));
+    await unconfirmed(transcript([run({ id: "run-c" })]));
+    await unconfirmed(transcript([ending("run-c", "failed", false)]));
+    expect(native.announced).toEqual(["Otto is working"]);
+  });
+
+  it("says the wait in the line's words: Waiting for an answer where this phone can't answer", async () => {
+    const approval = run({
+      state: "waiting",
+      pendingCards: [{ kind: "approval", id: "ap-1", since: 10 }],
+    });
+    expect(line(approval).text).toBe("Waiting for an answer");
+    const hear = await hearing(transcript([]));
+    await hear(transcript([approval]));
+    const question = run({
+      state: "waiting",
+      pendingCards: [{ kind: "question", id: "ask_1", since: 10 }],
+    });
+    // A question it can answer here: Waiting for you, as the line says.
+    await hear(transcript([question]));
+    expect(line(question).text).toBe("Waiting for you");
+    expect(native.announced).toEqual(["Otto is waiting for an answer", "Otto is waiting for you"]);
+  });
+
+  it("opened on a run going on, says nothing of it while the history loads empty, then only its end", async () => {
+    const hear = await hearing(transcript([], { status: "loading", loadedAt: null }));
+    await hear(transcript([run({ id: "run-a" })]));
+    expect(native.announced).toEqual([]);
+    await hear(transcript([ending("run-a", "completed")]));
+    expect(native.announced).toEqual(["Otto finished"]);
+  });
+
+  it("scrubs every word it says", async () => {
+    const hear = await hearing(transcript([]), (text) => text.replace("Otto", "[redacted]"));
+    await hear(transcript([run()]));
+    expect(native.announced).toEqual(["[redacted] is working"]);
   });
 });
