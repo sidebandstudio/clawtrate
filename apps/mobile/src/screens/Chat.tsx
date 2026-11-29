@@ -726,6 +726,8 @@ export function Chat({
   // A task opens at its start, its title in view; the reader follows the end
   // once they reach it, as section 18 has it.
   const following = useRef(false);
+  /** Where the reader was when the following last held at the end, or on its way there. */
+  const followedAt = useRef(0);
   // A scroll to the end made here is on its way: the places it passes don't end the following, so
   // what comes in meanwhile is followed too. The reader's own drag ends it.
   const heading = useRef(false);
@@ -1438,12 +1440,14 @@ export function Chat({
               if (focusOnReveal.current) focusLine();
             }
             // What comes in can reach a scroll event before its own size change (#1286): a reader
-            // no higher than at the last event hasn't left the end, and it is still followed.
-            const stayed = following.current && contentOffset.y >= scrollY.current - 1;
+            // no higher than where the following last held hasn't left the end, and it is still
+            // followed. Up a point at a time, they leave it as one move does.
+            const stayed = following.current && contentOffset.y >= followedAt.current - 1;
             following.current =
               (end || heading.current || stayed) &&
               openedEvent.current === null &&
               revealing.current === null;
+            if (end || heading.current) followedAt.current = contentOffset.y;
             setAtEnd(end);
             scrollY.current = contentOffset.y;
             place.current = keptPlace(returning.current, place.current, laidOut(), scrollY.current);
@@ -1511,6 +1515,7 @@ export function Chat({
               height - (scrollY.current + extent.current.view) < NEAR_END
             ) {
               following.current = true;
+              followedAt.current = scrollY.current;
               setAtEnd(true);
             }
             closedEvent.current = false;

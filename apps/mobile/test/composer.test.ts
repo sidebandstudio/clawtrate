@@ -457,6 +457,13 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
     await grow(3_700);
     expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
     await at(3_200, 3_700);
+    // Dragged up a point at a time past the near-end margin, the chat has left the end as one
+    // move takes it: what comes in then stays below.
+    await act(async () => view().onScrollBeginDrag());
+    for (let y = 3_199; y >= 3_100; y -= 1) await at(y, 3_700);
+    scroll.scrollToEnd.mockClear();
+    await grow(3_750);
+    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
     const left = async (y: number, height: number) => {
       await at(y, height);
       scroll.scrollToEnd.mockClear();

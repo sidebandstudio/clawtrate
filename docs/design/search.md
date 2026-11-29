@@ -192,7 +192,7 @@ The palette knows the index is catching up only from the reply: `sessions.search
 | Failed or timed out                                      | "Pip · couldn't search: <the gateway's message>", with "Try again for Pip"                                                                     |
 | `indexing` or the archive count, with or without matches | "Juniper · Some messages are still being indexed." and/or "Juniper · Older messages in 2 tasks weren't searched.", over its rows if it has any |
 
-A bot that found nothing isn't named, unless its reply says what it left out: then its line stands under Messages with no rows, since its matches may be among what was left out. With more than 24 bots, "Search the next 6 bots" asks the rest; the prototype's `bots=30` draws it. A new query starts again from the first search.
+A bot that found nothing isn't named, unless its reply says what it left out: then its line stands under Messages with no rows, since its matches may be among what was left out. With more than 24 bots, "Search the next 6 bots" asks the rest; the prototype's `bots=30` draws it. While those are searched, what the bots asked before found stays, and nothing more is offered until they answer. A new query starts again from the first search.
 
 **What it cannot find.** Inside one bot, matches beyond what that bot's search returns. The gateway would return some of them for a narrower set of that bot's tasks (research §7), but nothing reaches all of them, and the palette does not walk a bot's tasks in batches to collect a list it still could not call complete. More words narrow a search to what a person wants. It also cannot find text the gateway does not index (section 5) or messages in archived tasks.
 

@@ -45,6 +45,7 @@ import {
 } from "../../../../packages/ui/src/search/rules.ts";
 import { withoutSaidErrors } from "../../../../packages/ui/src/live.ts";
 import { asksMessages, sameConnection, switchedGateway, type Scope } from "../search.ts";
+import { scrubText } from "./action-details.ts";
 
 /**
  * What this phone's chat draws of a task's history: all of it but a failed run's error row, which
@@ -351,14 +352,17 @@ export function searchView(input: SearchInput): SearchView {
 
   if (shows.includes("links")) {
     const rows = indexLinks(state.transcripts, drawnHere).flatMap((link): SearchRow[] => {
-      const address = redact(link.address);
+      // Scrubbed as an action's text is (`scrubText`), so an address that carries a credential
+      // percent-encoded goes whole before it is matched, drawn or said. The key keeps the address
+      // as written, so two such links stay two rows.
+      const address = scrubText(link.address, redact);
       if (!address.toLowerCase().includes(query.toLowerCase())) return [];
       const task = taskByKey.get(link.sessionKey);
       const botId = task?.botId ?? link.sessionKey.split(":")[1] ?? "";
       const title = redactExcerpt(task?.title ?? link.sessionKey);
       return [
         {
-          key: `link:${link.sessionKey}:${link.messageId}:${address}`,
+          key: `link:${link.sessionKey}:${link.messageId}:${redact(link.address)}`,
           kind: "link",
           botId: null,
           first: link.host === null ? address : redact(link.host),
