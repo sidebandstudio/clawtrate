@@ -1152,19 +1152,28 @@ export function ShelfRow({
     act(() => bridge.send({ type, key: taskKey, messageId: message.id }));
   if (message.status === "not-sent") {
     return (
-      <div className="shelf-row" data-kind="not-sent" data-testid="shelf-row">
+      <div
+        className="shelf-row"
+        data-kind="not-sent"
+        data-testid="shelf-row"
+        {...(message.notSentReason ? { "data-reason": message.notSentReason } : {})}
+      >
         <span className="glyph" data-state="stopped" aria-hidden="true" />
         <span className="shelf-text">
-          <b>Not sent</b> <span>{message.text}</span>
+          <b>Not sent</b> {message.error && <span>{message.error}</span>}{" "}
+          <span>{message.text}</span>
         </span>
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          onClick={() => send("retryMessage")}
-        >
-          Send
-        </button>
+        {/* Its files are gone: Send could only fail. The words say how to send it again. */}
+        {message.notSentReason !== "files-unavailable" && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            onClick={() => send("retryMessage")}
+          >
+            Send
+          </button>
+        )}
         <button
           type="button"
           className="button"

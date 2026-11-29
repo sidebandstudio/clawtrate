@@ -760,7 +760,8 @@ One card for each message a bot sends to another bot: the action card for `sessi
 | Sent                 | check               | The call returned and its result says the recipient accepted the message                                                                                                                                                                      |
 | Working              | working, `--accent` | The result named the recipient's run, and that run's own events show it active                                                                                                                                                                |
 | Recipient waiting    | waiting, `--warn`   | That run is waiting on its user: it asked a question, or it needs an approval                                                                                                                                                                 |
-| No reply yet         | hollow ring         | That run finished, or the call returned, without a reply. This includes a result that reports a timeout and says the message was sent before the error: the message went, and a reply may still come.                                         |
+| Finished             | check               | The call didn't wait (`accepted`), and that run's own events show it completed; where that run produced a readable answer, the card says where it is                                                                                          |
+| No reply yet         | hollow ring         | That run finished after a call that waited, or the call returned, without a reply. This includes a result that reports a timeout and says the message was sent before the error: the message went, and a reply may still come.                |
 | Replied              | check, `--accent`   | A reply arrived that an identifier ties to this message                                                                                                                                                                                       |
 | Recipient stopped    | stopped             | That run ended as stopped or cancelled without a reply (F-434)                                                                                                                                                                                |
 | Recipient failed     | failed, `--danger`  | That run ended as failed. The message was delivered; the failure is the recipient's.                                                                                                                                                          |
@@ -778,12 +779,13 @@ Call started ─► Waiting for approval ─► Call started     (allowed: the s
      ├─► Not sent                       (skipped before it ran)
      ├─► Sent ─► Working ⇄ Recipient waiting
      │     │        │
-     │     └────────┴─► Replied | No reply yet | Recipient stopped | Recipient failed
+     │     └────────┴─► Replied | Finished | No reply yet | Recipient stopped | Recipient failed
      ├─► No reply yet                   (a timeout that says the message was sent)
      ├─► Failed                         (an error, with nothing to say it was sent)
      └─► Unknown | Not sent             (the sender was stopped)
 
 No reply yet ─► Replied          only on a reply an identifier ties to this message
+Finished     ─► Replied          likewise
 Unknown      ─► whatever a later event that names this message establishes
 ```
 
@@ -805,6 +807,7 @@ Unknown      ─► whatever a later event that names this message establishes
 | Sent                 | "Marlow received it. No reply yet."                                                                                                                                                                                    |
 | Working              | The recipient's state avatar at 22 px, its name and its current phrase on one row, updating as its actions change: "Marlow · Reading the house log". Nothing else: the folded line already says Working. (F-438)       |
 | Recipient waiting    | "Marlow asked a question in its own task and is waiting for the answer.", or "Marlow needs your approval in its own task." Either has "Open in Marlow", which goes to that card.                                       |
+| Finished             | "Finished. The answer is in Marlow's task.", naming the task's title on a "Sent to <task>" card, when that run produced a readable answer; otherwise "Finished."                                                       |
 | No reply yet         | "Marlow's run finished without a reply." or, after a timeout, "The message was sent, and no reply came in time." Then: "A reply that names this message appears here; any other arrives as a message from Marlow."     |
 | Replied              | "Marlow replied" and the time, then the reply on an inset                                                                                                                                                              |
 | Recipient stopped    | "Marlow's run for this message was stopped before it replied."                                                                                                                                                         |
@@ -1246,7 +1249,7 @@ It lists every helper run, bot run and process the gateway reports as stopped, a
 **A failed turn** ends with a card on `--danger-soft`: a triangle, a semibold title ("Otto couldn't finish this turn"), the reason in one or two sentences, and actions: "Try again", "Copy request ID", "Raw", and a round Dismiss. It is `role="alert"`. (F-102, F-301)
 
 - "Try again" sends the same message as a new run.
-- "Copy request ID" copies the id and reports it as any copy does (section 9). "Raw" is the error event as received. Dismiss, named "Dismiss this error", folds the card to an event line, "Otto couldn't finish this turn", which opens it again.
+- "Copy request ID" copies the id and reports it as any copy does (section 9). "Raw" is the error event, with any credential in it replaced. Dismiss, named "Dismiss this error", folds the card to an event line, "Otto couldn't finish this turn", which opens it again.
 - The reason says what is known and what was not undone: "The model provider is overloaded. Nothing ran after the 4th action, and actions already completed are not undone."
 - A reply that was reasoning only also ends here: the gateway asks the model again twice, then ends the run as an error ("Agent couldn't generate a response"). The run's "Thought" line stands above the card (7.5).
 - A turn no person asked for (a wake, an automation, another bot's message) that the bot answers quietly is no failure, on either OpenClaw version: no card, no failed mark on the task or its bot. On 2026.11.10 the gateway ends it with an error it marks not to show; it is the quiet answer it says only once a read of the gateway's history that holds the whole run shows no reply of it that answered nothing. The same marked end after a reply of reasoning only (2026.11.10's "No answer was returned. Ask again if you still need one."), or one whose history couldn't be read whole, is this card, for an earlier turn, while the app follows the run. After a reload the conversation is rebuilt from history, which keeps neither the end nor the card; the task's row still names that run as failed with the mark, so it is this card again, as long as it is the task's latest run and its rows are in the page of history the conversation loaded; a run the page doesn't reach isn't drawn, and has no card (#680, #766). A row the gateway left out for its size (its placeholder, "[chat.history omitted: message too large]") is no answer here: a run of it and reasoning only is this card too.
