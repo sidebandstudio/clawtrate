@@ -535,13 +535,17 @@ export async function layout(): Promise<
   return found;
 }
 
-/** Where `at` has a bot's name and its time on Home, for a failure's message (#1218). */
-export function nameAndTime(at: Awaited<ReturnType<typeof layout>>, bot: string): string {
+/** Where `at` has two elements, for a failure's message (#1218, #1238). */
+export function whereAre(
+  at: Awaited<ReturnType<typeof layout>>,
+  first: string,
+  second: string,
+): string {
   const where = (id: string) => {
     const box = at.get(id)?.[0];
     return box ? `${id} from ${box.y1} to ${box.y2}` : `no ${id}`;
   };
-  return `${where(`bot-name-${bot}`)} and ${where(`bot-time-${bot}`)}`;
+  return `${where(first)} and ${where(second)}`;
 }
 
 /**
