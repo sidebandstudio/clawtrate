@@ -2206,21 +2206,37 @@ export class AccountsEngine {
         if (view.unavailable) this.readFailed(ctx, agentId, seq, "unavailable", view.unavailable);
         return view;
       };
+      const unavailable = () => new Error("The gateway says its account status is unavailable.");
       const target = await read(signIn.forBot);
-      const second = other && !target.unavailable ? await read(other) : null;
-      if (target.unavailable || second?.unavailable)
-        throw new Error("The gateway says its account status is unavailable.");
+      if (target.unavailable) throw unavailable();
       const known = new Set(before);
       result.added = target.profiles
         .filter((p) => p.provider === signIn.provider && !known.has(p.id))
         .map((p) => p.id);
+      // The target's own read, sent after the gateway answered the save, confirms it when it shows
+      // an account that wasn't there before. The other bot's read only says where it landed: one
+      // that can't be had to the end of its tries leaves that unsaid (#1008). Without a new account
+      // in the target's read, the other bot's read failing still fails the confirmation.
+      let second: BotView | null = null;
+      let unread = false;
+      if (other) {
+        try {
+          second = await read(other);
+          if (second.unavailable) throw unavailable();
+        } catch (error) {
+          if (error instanceof ConfirmationEnded || result.added.length === 0) throw error;
+          second = null;
+          unread = true;
+        }
+      }
       const first = result.added.length === 1 ? result.added[0] : undefined;
       if (first) {
-        const shared =
-          second?.profiles.some((p) => p.id === first && p.source !== "saved") ??
-          (signIn.forBot === "main" && !signIn.keptOnly && ctx.get().mainShared);
-        result.landed = shared ? "shared" : "kept";
-        result.keptBy = shared ? null : signIn.forBot;
+        const shared = unread
+          ? null
+          : (second?.profiles.some((p) => p.id === first && p.source !== "saved") ??
+            (signIn.forBot === "main" && !signIn.keptOnly && ctx.get().mainShared));
+        result.landed = shared === null ? "unknown" : shared ? "shared" : "kept";
+        result.keptBy = shared === false ? signIn.forBot : null;
         if (signIn.stage === "checking" || signIn.stage === "unconfirmed") {
           if (!owned()) throw new ConfirmationEnded();
           await race(this.recordKind(first, kindOf(signIn)));

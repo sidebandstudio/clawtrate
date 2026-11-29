@@ -473,8 +473,11 @@ export type LockCheck = {
 export type SignInResult = {
   /** Accounts of the provider that were not there before the sign-in. */
   added: string[];
-  /** Where the first of them is visible: to every bot, or to one. */
-  landed: "shared" | "kept" | null;
+  /**
+   * Where the first of them is visible: to every bot, or to one; `unknown` when the bot's own read
+   * showed it but the other bot's read, which tells where, couldn't be had (#1008).
+   */
+  landed: "shared" | "kept" | "unknown" | null;
   keptBy: string | null;
   /** The read after the sign-in failed. */
   readFailed: boolean;
