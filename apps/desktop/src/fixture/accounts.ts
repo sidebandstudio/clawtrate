@@ -5,7 +5,8 @@
 //
 // Address parameters:
 //   access=read|write|admin   what the connection may do (default: the scene's)
-//   accounts=none|loading|error   no account yet, still loading, or a failed read
+//   accounts=none|loading|error|partial   no account yet, still loading, a failed read, or
+//                             Marlow's and Pip's reads failed while the others answered
 //   lock=locked|bound|stale|gone|failed|multi|old|gateway|retained|none|watching|differs|lost|unwritten
 //        |configured|unavailable|elsewhere
 //                             the open bot's binding and evidence
@@ -89,7 +90,7 @@ import {
 
 export type AccountParams = {
   access: "read" | "write" | "admin" | null;
-  accounts: "ready" | "none" | "loading" | "error";
+  accounts: "ready" | "none" | "loading" | "error" | "partial";
   lock: string | null;
   signin: string | null;
   saved: boolean;
@@ -155,7 +156,12 @@ export function accountParams(params: URLSearchParams): AccountParams {
   return {
     access: access === "read" || access === "write" || access === "admin" ? access : null,
     accounts:
-      accounts === "none" || accounts === "loading" || accounts === "error" ? accounts : "ready",
+      accounts === "none" ||
+      accounts === "loading" ||
+      accounts === "error" ||
+      accounts === "partial"
+        ? accounts
+        : "ready",
     lock: params.get("lock"),
     signin: params.get("signin"),
     saved: params.get("saved") === "1",
@@ -393,9 +399,21 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         bound("pip", "openai/gpt-5.5-mini@openai:home", "low", now),
         binding("quartermaster", {}),
       ];
+  // Two bots' reads refused as the gateway words it, with its state path (#1292); the others answered.
+  const partial = params.accounts === "partial";
+  const refused = (botId: string) =>
+    `Error: prepared model runtime publication was superseded for /made-up/state/agents/${botId}/agent`;
+  if (partial)
+    for (const [at, each] of bindings.entries())
+      if (each.botId === "marlow" || each.botId === "pip")
+        bindings[at] = {
+          ...each,
+          evidence: { ...each.evidence, status: "failed", error: refused(each.botId) },
+        };
   const state: AccountsState = {
     ...initialAccountsState,
-    status: "ready",
+    status: partial ? "error" : "ready",
+    ...(partial ? { error: refused("marlow") } : {}),
     readAt: now - READ_AGO,
     labels: params.access === "admin",
     defaultModel: params.defacct ? "openai/gpt-5.5@openai:work" : "openai/gpt-5.5",
