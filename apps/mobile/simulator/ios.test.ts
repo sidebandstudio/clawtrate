@@ -3503,7 +3503,11 @@ describe("the iOS app", () => {
       waitFor({ id: "bot-tasks-otto" }, 20_000),
       tap({ id: `task-${lit(key)}` }),
       waitFor({ id: "turn-bot" }, 60_000),
+      // From the title at the top, so that the line comes up from below: a line under the header's
+      // band counts as in view.
+      scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
       scrollTo({ text: read }, "DOWN", TRANSCRIPT_SCROLL_MS),
+      still,
       notSee({ id: "action-readable" }),
     ]);
     await shoot("action-closed");
@@ -3514,6 +3518,19 @@ describe("the iOS app", () => {
     expect(closed.y2 - closed.y1).toBeGreaterThanOrEqual(TOUCH.taskRow);
     expect(closed.x1).toBeLessThan(view.x1 + 24);
     expect(closed.x2).toBeGreaterThan(view.x2 - 24);
+
+    // F-431: touch and hold offers Copy result, which copies exactly the result. A placeholder,
+    // read back first, makes a Copy that did nothing fail the check.
+    setPasteboard("Clawtrate action check: before Copy result");
+    expect(pasteboard()).toBe("Clawtrate action check: before Copy result");
+    await steps("action-hold", [{ longPressOn: { text: read } }, waitFor("Copy result", 10_000)]);
+    await shoot("action-hold");
+    await steps("action-copied", [
+      tap("Copy result"),
+      waitGone("Copy result", 10_000),
+      see({ id: "transcript" }),
+    ]);
+    expect(pasteboard()).toBe(received);
 
     // F-293: a tap opens it in place, and the line stays where it was tapped.
     await steps("action-open", [tap({ text: read })]);
@@ -3546,23 +3563,6 @@ describe("the iOS app", () => {
       see({ id: "action-raw" }),
     ]);
 
-    // F-431: touch and hold offers Copy result, which copies exactly the result. A placeholder,
-    // read back first, makes a Copy that did nothing fail the check.
-    setPasteboard("Clawtrate action check: before Copy result");
-    expect(pasteboard()).toBe("Clawtrate action check: before Copy result");
-    await steps("action-hold", [
-      scrollTo({ text: read }, "UP", TRANSCRIPT_SCROLL_MS),
-      still,
-      { longPressOn: { text: read } },
-      waitFor("Copy result", 10_000),
-    ]);
-    await shoot("action-hold");
-    await steps("action-copied", [
-      tap("Copy result"),
-      waitGone("Copy result", 10_000),
-      see({ id: "transcript" }),
-    ]);
-    expect(pasteboard()).toBe(received);
     await steps("action-home", [
       tap({ id: "back" }),
       waitFor({ id: "bot-tasks-otto" }, 20_000),
