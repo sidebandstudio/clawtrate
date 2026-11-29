@@ -197,17 +197,25 @@ const createNodeMock = (element: ReactElement) =>
         ? measured(() => native.field)
         : null;
 
-type Drawn = { renderer: ReactTestRenderer; commands: BridgeCommand[]; pickers: { next: Picked } };
+type Drawn = {
+  renderer: ReactTestRenderer;
+  commands: BridgeCommand[];
+  pickers: { next: Picked; asked: string[] };
+};
 
-/** The system's pickers: Files gives what the test sets, and a copy reads as its content. */
+/**
+ * The system's pickers: Files gives what the test sets, Photos and Camera nothing, and a copy
+ * reads as its content. Each says when it was asked.
+ */
 const NOTES = Uint8Array.from("Trail map notes\n", (char) => char.charCodeAt(0));
 const NOTES_URI = "file:///cache/DocumentPicker/notes.txt";
 function fakePickers() {
   const pickers = {
     next: { status: "cancelled" } as Picked,
-    files: async () => pickers.next,
-    photos: async () => pickers.next,
-    camera: async () => pickers.next,
+    asked: [] as string[],
+    files: async () => (pickers.asked.push("files"), pickers.next),
+    photos: async (): Promise<Picked> => (pickers.asked.push("photos"), { status: "cancelled" }),
+    camera: async (): Promise<Picked> => (pickers.asked.push("camera"), { status: "cancelled" }),
     read: async () => toBase64(NOTES),
     remove: () => {},
     sweep: () => {},
@@ -281,17 +289,21 @@ async function holdAndChoose(bubble: ReactTestInstance, label: string) {
   expect(index, label).toBeGreaterThanOrEqual(0);
   await act(async () => last.choose(index));
 }
-/** Choose a file with "+" → Files. */
+/** Choose a file with "+" → Files, by its name, and only Files is asked. */
 async function attachNotes(drawn: Drawn) {
   drawn.pickers.next = {
     status: "picked",
     files: [{ uri: NOTES_URI, name: "notes.txt", mimeType: "text/plain", bytes: NOTES.length }],
   };
+  const asked = drawn.pickers.asked.length;
   await press(one(drawn, "attach"));
+  const files = native.sheets.at(-1)!.options.options.indexOf("Files");
+  expect(files).toBeGreaterThanOrEqual(0);
   await act(async () => {
-    native.sheets.at(-1)!.choose(2);
+    native.sheets.at(-1)!.choose(files);
     await sleep(0);
   });
+  expect(drawn.pickers.asked.slice(asked)).toEqual(["files"]);
 }
 const NOTES_SENT = [
   { type: "file", mimeType: "text/plain", fileName: "notes.txt", content: toBase64(NOTES) },

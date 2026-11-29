@@ -241,6 +241,19 @@ describe("what Copy, Select Text and a reply's line take of a message on iPhone"
         redact,
       ),
     ).toBe("![a chart](https://example.com/c.png)");
+    // An autolink's text is its address: carrying a credential, nothing of it is kept.
+    expect(shownSource(`Log: <https://example.com/?k=${encoded}> here.`, redact)).toBe(
+      "Log:  here.",
+    );
+    expect(shownSource(`Log: https://example.com/?k=${encoded} here.`, redact)).toBe("Log:  here.");
+    expect(
+      shownSource(`[&#100;evice-token-7f3a9c2e](https://example.com/?k=${encoded})`, redact),
+    ).toBe("");
+    // A link's own text that carries none stays as written, and so does ordinary text.
+    expect(shownSource(`See [the **log**](https://example.com/?k=${encoded}).`, redact)).toBe(
+      "See the **log**.",
+    );
+    expect(shownSource(`Plain ${encoded} text.`, redact)).toBe(`Plain ${encoded} text.`);
     // An ordinary description is unchanged.
     expect(shownSource(`![a &amp; b](https://example.com/c.png?k=${encoded})`, redact)).toBe(
       "a & b",

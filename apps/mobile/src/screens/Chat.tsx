@@ -590,6 +590,8 @@ export function Chat({
       (transcript !== undefined && cardToShow(transcript) !== null),
   );
   const shownCard = transcript ? cardToShow(transcript) : null;
+  // The reader's drags: one after the move to the card was queued cancels it.
+  const drags = useRef(0);
   const hasConversation =
     items > 0 || rows.some((row) => ["bot", "outgoing", "question", "asked"].includes(row.kind));
   const running = rows.find((row) => row.kind === "running");
@@ -674,9 +676,10 @@ export function Chat({
     if (!bringCard.current || key === null || !boxes.current.has(key) || extent.current.view === 0)
       return;
     bringCard.current = false;
+    const dragged = drags.current;
     requestAnimationFrame(() => {
       const box = boxes.current.get(key);
-      if (!box) return;
+      if (!box || drags.current !== dragged) return;
       const { view, content } = extent.current;
       const top = bodyTop.current + box.y;
       const y = Math.max(0, Math.min(content - view, top - PROTECTED_BAND - S["space-2"]));
@@ -953,6 +956,7 @@ export function Chat({
           onScrollBeginDrag={() => {
             openedEvent.current = null;
             bringCard.current = false;
+            drags.current += 1;
             returning.current = nextReturning(returning.current, { kind: "reader-scrolled" });
           }}
           onLayout={({ nativeEvent }) => {

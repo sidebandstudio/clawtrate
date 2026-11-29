@@ -759,6 +759,37 @@ describe("a file the gateway won't take (F-285)", () => {
     client.stop();
   });
 
+  it("a pick that comes back keeps files up to the limit as it is then", async () => {
+    const { client } = await openTask();
+    let most = 2;
+    const limited = (state: ClawtrateState): ClawtrateState => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        sendLimits: { ...state.connection.sendLimits!, files: most },
+      },
+    });
+    const drawn = await draw(client, { state: limited });
+    const picked = deferred<Picked>();
+    drawn.pickers.files = () => picked.promise;
+    await press(one(drawn, "attach"));
+    await act(async () => native.sheets.at(-1)!.pick(2));
+    // The limit grows while Files is open.
+    most = 4;
+    await drawn.update({ state: limited });
+    const three = ["a", "b", "c"].map((name) =>
+      chosen(drawn.pickers, `${name}.txt`, "text/plain", 10),
+    );
+    await act(async () => {
+      picked.resolve(files(...three));
+      await sleep(0);
+    });
+    expect(chips(drawn)).toHaveLength(3);
+    expect(all(drawn, "attach-line")).toHaveLength(0);
+    expect(drawn.pickers.removed).toEqual([]);
+    client.stop();
+  });
+
   it("F-285: more files than a message can carry, however they came, or more than it can send, says so under them in the desktop's words", async () => {
     const twentyOne = Array.from({ length: 21 }, (_, n) => ({
       key: `f${n}`,
@@ -876,9 +907,10 @@ describe("a message with files on its way (F-286)", () => {
     client.stop();
   });
 
-  it("F-286: a message that is files alone has its state read from its line", async () => {
-    const { client, gateway } = await openTask();
-    gateway.handlers["chat.send"] = () => new Promise(() => {});
+  it("F-286: a message that is files alone has its state read from its line, Sent too once the gateway takes it", async () => {
+    const { client, gateway, transcript } = await openTask();
+    const answer = deferred<unknown>();
+    gateway.handlers["chat.send"] = () => answer.promise;
     const drawn = await draw(client);
     await choose(drawn, "files", files(chosen(drawn.pickers, "notes.txt", "text/plain", NOTES)));
     await press(one(drawn, "send"));
@@ -886,6 +918,10 @@ describe("a message with files on its way (F-286)", () => {
     expect(all(drawn, "outgoing-waiting")).toHaveLength(0);
     expect(one(drawn, "outgoing-caption").props.accessibilityElementsHidden).toBe(false);
     expect(filesShown(drawn)).toEqual([["notes.txt"]]);
+    answer.resolve({ runId: "run-1", status: "started" });
+    await settle(() => transcript().outbox[0]?.status === "sent");
+    expect(texts(drawn, "outgoing-caption")).toEqual(["Sent"]);
+    expect(one(drawn, "outgoing-caption").props.accessibilityElementsHidden).toBe(false);
     client.stop();
   });
 });
@@ -1087,6 +1123,35 @@ describe("files follow their draft", () => {
     client.stop();
   });
 
+  it("a Send that waits sends nothing, and reads no file, once the gateway's limits refuse its files", async () => {
+    const gateway = grantingGateway();
+    const { client } = await openTask({ gateway });
+    const drawn = await draw(client);
+    await type(drawn, "With the log");
+    await choose(drawn, "files", files(chosen(drawn.pickers, "log.txt", "text/plain", 3 * MIB)));
+    const reads = drawn.pickers.reads.length;
+    await reconnecting(client, gateway);
+    await press(one(drawn, "send"));
+    expect(all(drawn, "composer-waits")).toHaveLength(1);
+    // While it waits, the gateway comes back with a smaller limit, and then names itself.
+    const hello = gateway.connectReply;
+    gateway.connectReply = (params, url) => {
+      const reply = hello(params, url) as { ok: true; payload: { policy: object } };
+      const policy = {
+        ...reply.payload.policy,
+        attachments: { maxImageBytes: MIB, maxBytes: MIB },
+      };
+      return { ...reply, payload: { ...reply.payload, policy } };
+    };
+    const answer = await reconnecting(client, gateway);
+    await answer("gateway-test");
+    expect(chips(drawn)).toEqual(["refused: log.txt, 3.0 MB. Files can be up to 1 MB."]);
+    expect(sends(gateway)).toEqual([]);
+    expect(drawn.pickers.reads).toHaveLength(reads);
+    expect(one(drawn, "composer-field").props.value).toBe("With the log");
+    client.stop();
+  });
+
   it('"+" shows only once the gateway has named itself: no file waits under a name it may not keep', async () => {
     const { client } = await openTask();
     // Drafts that have seen no gateway named yet, on a connection that hasn't named one.
@@ -1228,6 +1293,25 @@ describe("files follow their draft", () => {
     expect(pickers.removed).toEqual(["file:///cache/DocumentPicker/a.txt"]);
   });
 
+  it("files of refused sends come back in the order chosen, also when two sends overlap", async () => {
+    const pickers = fakePickers();
+    const attached = createAttached(new AttachmentStore({ newId: () => "x" }), pickers);
+    const draft = "gw|a";
+    attached.add(draft, [chosen(pickers, "a.txt", "text/plain", NOTES)]);
+    const first = deferred<never>();
+    const sendingA = attached.send(draft, () => first.promise);
+    attached.add(draft, [chosen(pickers, "b.txt", "text/plain", NOTES)]);
+    const second = deferred<never>();
+    const sendingB = attached.send(draft, () => second.promise);
+    attached.add(draft, [chosen(pickers, "c.txt", "text/plain", NOTES)]);
+    await until(() => attached.get(draft).length === 1);
+    first.reject(new Error("refused"));
+    await expect(sendingA).rejects.toThrow("refused");
+    second.reject(new Error("refused"));
+    await expect(sendingB).rejects.toThrow("refused");
+    expect(attached.get(draft).map((chip) => chip.name)).toEqual(["a.txt", "b.txt", "c.txt"]);
+  });
+
   it("forgetting every draft's files deletes all their copies", () => {
     const pickers = fakePickers();
     const attached = createAttached(new AttachmentStore({ newId: () => "x" }), pickers);
@@ -1330,6 +1414,50 @@ describe("files and the end of the app", () => {
     again.hold(B, "Typed under it", undefined, 0);
     expect(again.lostFiles(B)).toBe(false);
     client.stop();
+  });
+});
+
+describe("the line about lost files, emptied early or sent and refused", () => {
+  const A = "gateway-test|agent:otto:disk-space";
+  const kept = () =>
+    memoryStorage({
+      [DRAFTS_KEY]: JSON.stringify({
+        drafts: { [A]: "Check the shelf" },
+        held: [],
+        returned: [],
+        lost: [A],
+      }),
+    });
+
+  it("a field emptied before the kept drafts are read ends the line, as one emptied after does", async () => {
+    const storage = kept();
+    const read = deferred<void>();
+    const drafts = createDrafts({
+      ...storage,
+      get: async (key) => {
+        await read.promise;
+        return storage.get(key);
+      },
+    });
+    drafts.set(A, "");
+    read.resolve();
+    await drafts.ready;
+    expect([drafts.get(A), drafts.lostFiles(A)]).toEqual(["", false]);
+  });
+
+  it("a send refused brings the line back with its words, unless the draft was emptied since", async () => {
+    const drafts = createDrafts(kept());
+    await drafts.ready;
+    expect(drafts.lostFiles(A)).toBe(true);
+    const held = drafts.hold(A, "Check the shelf");
+    expect(drafts.lostFiles(A)).toBe(false);
+    held.release();
+    expect(drafts.lostFiles(A)).toBe(true);
+    const again = drafts.hold(A, "Check the shelf");
+    drafts.set(A, "Something else");
+    drafts.set(A, "");
+    again.release();
+    expect(drafts.lostFiles(A)).toBe(false);
   });
 });
 

@@ -826,6 +826,41 @@ describe("an answer belongs to the gateway its card was shown for (F-113)", () =
     client.stop();
   });
 
+  it("a press that waits sends nothing once the connection no longer answers, and no longer waits", async () => {
+    const { client, gateway, transcript } = await asked([ROUTE]);
+    let answers = true;
+    const drawn = await draw(client, {
+      state: (state) =>
+        answers ? state : { ...state, connection: { ...state.connection, canAnswer: false } },
+    });
+    gateway.refuseConnections = true;
+    gateway.dropAll();
+    await settle(() => client.state.connection.status !== "connected");
+    await act(async () => one(drawn, "question-own").props.onChangeText("Coast weekend"));
+    await press(one(drawn, "question-send-own"));
+    expect(textOf(one(drawn, "question-waits"))).toBe(COMPOSER_WORDS.waiting);
+    answers = false;
+    gateway.refuseConnections = false;
+    await settle(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.gatewayId === "gateway-test" &&
+        transcript().status === "ready",
+    );
+    await act(() => sleep(50));
+    expect(gateway.calls("question.resolve")).toEqual([]);
+    expect(all(drawn, "question-waits")).toHaveLength(0);
+    // It no longer waits: answering again later, the old press doesn't go by itself.
+    answers = true;
+    gateway.dropAll();
+    await settle(
+      () => client.state.connection.status === "connected" && transcript().status === "ready",
+    );
+    await act(() => sleep(50));
+    expect(gateway.calls("question.resolve")).toEqual([]);
+    client.stop();
+  });
+
   it("while the gateway says who it is, a press waits with the composer's words and Retry, and goes once it has", async () => {
     const { client, gateway, transcript } = await asked([ROUTE]);
     const drawn = await draw(client);
@@ -1066,8 +1101,11 @@ describe("while a question is open (F-292)", () => {
 });
 
 describe("opening a task that waits for an answer", () => {
-  /** The chat 600 points tall over 3,000 of content, with the card 1,500 down the rows. */
-  async function laidOut(drawn: Drawn, card = 1_500) {
+  /**
+   * The chat 600 points tall over 3,000 of content, with the card 1,500 down the rows; `then`
+   * runs in the same moment, before the next frame.
+   */
+  async function laidOut(drawn: Drawn, card = 1_500, then = () => {}) {
     const scroller = one(drawn, "transcript");
     const row = laidOutAbove(
       drawn.renderer.root.find(
@@ -1080,6 +1118,7 @@ describe("opening a task that waits for an answer", () => {
       scroller.props.onContentSizeChange(390, 3_000);
       body.props.onLayout(layout(60, 2_900));
       row.props.onLayout(layout(card, 300));
+      then();
     });
     await act(() => sleep(5));
     return { scroller, row, body };
@@ -1117,6 +1156,15 @@ describe("opening a task that waits for an answer", () => {
     const drawn = await draw(client, { task: WAITING });
     await act(async () => one(drawn, "transcript").props.onScrollBeginDrag());
     await laidOut(drawn);
+    expect(moves()).toEqual([]);
+    client.stop();
+  });
+
+  it("a drag between the card's layout and the next frame keeps the conversation where the reader took it", async () => {
+    scroll.scrollTo.mockClear();
+    const { client } = await asked([ROUTE]);
+    const drawn = await draw(client, { task: WAITING });
+    await laidOut(drawn, 1_500, () => one(drawn, "transcript").props.onScrollBeginDrag());
     expect(moves()).toEqual([]);
     client.stop();
   });
@@ -1212,18 +1260,12 @@ describe("a connection that can't answer", () => {
 
   /**
    * A task open on a gateway that sends this connection no questions, as a live one does without
-   * `operator.questions`: no `question.requested`, and `question.list` refused. Otto's run calls
-   * ask_user, whose tool events every connection that reads gets.
+   * `operator.questions`: no `question.requested`, and this connection asks for no list.
+   * Otto's run calls ask_user, whose tool events every connection that reads gets.
    */
   async function withheld(held: readonly string[]) {
     const opened = await openTask({ held });
     const { gateway } = opened;
-    gateway.handlers["question.list"] = () => {
-      throw new GatewayError({
-        code: "FORBIDDEN",
-        message: "Session-scoped access requires a verified user profile.",
-      });
-    };
     gateway.emit("agent", agentEvent(RUN, 1, "lifecycle", { phase: "start" }));
     gateway.emit(
       "agent",
@@ -1242,6 +1284,7 @@ describe("a connection that can't answer", () => {
     const { client, gateway, transcript } = await withheld([READ_SCOPE]);
     const drawn = await draw(client);
     expect(transcript().questions).toEqual([]);
+    expect(gateway.calls("question.list")).toEqual([]);
     expect(all(drawn, "question-card")).toHaveLength(0);
     const line = one(drawn, "question-asked-line");
     expect(textOf(one(drawn, "question-asked-text"))).toBe(`${ROUTE.question} ${REDACTED}`);
@@ -1262,9 +1305,10 @@ describe("a connection that can't answer", () => {
   });
 
   it("on one that writes without question access, the call's line has the access line for answering", async () => {
-    const { client } = await withheld([READ_SCOPE, WRITE_SCOPE]);
+    const { client, gateway } = await withheld([READ_SCOPE, WRITE_SCOPE]);
     const drawn = await draw(client);
     expect(all(drawn, "question-card")).toHaveLength(0);
+    expect(gateway.calls("question.list")).toEqual([]);
     expect(one(drawn, "question-asked")).toBeDefined();
     expect(all(drawn, "question-asked-note")).toHaveLength(0);
     expect(one(drawn, "question-access").props.accessibilityLabel).toBe(

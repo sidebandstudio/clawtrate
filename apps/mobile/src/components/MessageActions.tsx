@@ -95,6 +95,8 @@ export type MessageEnv = {
   select: (text: string) => void;
   /** Show the system's sheet, titled when `title` isn't empty; a choice acts only where opened. */
   sheet: (title: string, choices: SheetChoice[]) => void;
+  /** A write may go now, as a sheet's choice that writes would: a reaction's badge pressed. */
+  writable: () => boolean;
 };
 
 /** A choice in a sheet: its words, whether it writes, and what it does. */
@@ -206,6 +208,7 @@ export function useMessageActions({
         quoted,
         select: (text) => setSelecting({ draft: here(), text }),
         sheet,
+        writable: () => still({ taskKey, stamp: opened }, true),
       }
     : null;
   return {
@@ -306,7 +309,11 @@ export function HeldMessage({
       </View>
     );
   }
-  const shown = shownReactions(env.transcript.reactions?.[messageId], pending);
+  // The task's own entry only: a row id such as "constructor" names none.
+  const reactions = env.transcript.reactions;
+  const listed =
+    reactions && Object.hasOwn(reactions, messageId) ? reactions[messageId] : undefined;
+  const shown = shownReactions(listed, pending);
   const reacts = env.writes && reactsIn(env.transcript);
   const actions = messageActions({ writes: env.writes, reacts: reactsIn(env.transcript) });
   const text = () => shownSource(bubbleText, redact);
@@ -388,7 +395,12 @@ export function HeldMessage({
           <HeldPress.Provider value={side === "bot" ? press : null}>{children}</HeldPress.Provider>
         </HeldText.Provider>
       </Pressable>
-      <Reactions shown={shown} side={side} reacts={reacts} onPress={react} />
+      <Reactions
+        shown={shown}
+        side={side}
+        reacts={reacts}
+        onPress={(emoji) => env.writable() && react(emoji)}
+      />
       {refused && (
         <Txt
           testID="reaction-refused"

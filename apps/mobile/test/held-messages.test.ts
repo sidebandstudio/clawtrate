@@ -668,6 +668,14 @@ describe("touching and holding a message on iPhone (#54)", () => {
     await press(one(drawn, "send"));
     await settle(() => gateway.calls("chat.send").length === 1);
     expect((gateway.calls("chat.send")[0] as { replyToId?: string }).replyToId).toBeUndefined();
+    // Back to the task on its gateway, both open again; then only the gateway changes.
+    await drawn.update({});
+    await hold(drawn, theirs(drawn));
+    await choose("Reply");
+    await hold(drawn, theirs(drawn));
+    await choose("Select Text");
+    expect(all(drawn, "reply-bar")).toHaveLength(1);
+    expect(all(drawn, "select-text")).toHaveLength(1);
     const elsewhere = (state: ClawtrateState): ClawtrateState => ({
       ...state,
       connection: { ...state.connection, gatewayId: "another-gateway" },
@@ -677,6 +685,7 @@ describe("touching and holding a message on iPhone (#54)", () => {
       draftKey(client.state.connection, KEY),
     );
     expect(all(drawn, "reply-bar")).toHaveLength(0);
+    expect(all(drawn, "select-text")).toHaveLength(0);
     client.stop();
   });
 
@@ -832,6 +841,62 @@ describe("touching and holding a message on iPhone (#54)", () => {
     expect(badges(drawn)).toEqual([{ label: "🙏 1 reaction", role: "image", text: "🙏1" }]);
     expect(one(drawn, "reaction").props.onPress).toBeUndefined();
     reading.client.stop();
+  });
+
+  it("F-283: a badge's press writes only as a sheet's choice would: on the gateway the chat was opened on, in front", async () => {
+    const { client, gateway, transcript } = await opened();
+    gateway.handlers["session.reactions.set"] = () => ({
+      messageId: "u1",
+      reactions: summary("👀", "someone", "me"),
+    });
+    const drawn = await draw(client);
+    reactedElsewhere(gateway, "u1", summary("👀", "someone"));
+    await settle(() => transcript().reactions?.u1 !== undefined);
+    const reactions = () => drawn.commands.filter((command) => command.type === "setReaction");
+    // A reconnect whose gateway hasn't said who it is yet: the badge stays, and writes nothing.
+    const naming = (state: ClawtrateState): ClawtrateState => ({
+      ...state,
+      connection: { ...state.connection, gatewayId: null },
+    });
+    await drawn.update({ state: naming });
+    await press(one(drawn, "reaction"));
+    // Out of the front: nothing either.
+    await drawn.update({});
+    native.appState = "background";
+    await press(one(drawn, "reaction"));
+    expect(reactions()).toEqual([]);
+    native.appState = "active";
+    await press(one(drawn, "reaction"));
+    expect(reactions()).toEqual([
+      { type: "setReaction", key: KEY, messageId: "u1", emoji: "👀", remove: false },
+    ]);
+    client.stop();
+  });
+
+  it("F-283: a message whose id names a property every object has, such as constructor, shows only its own reactions", async () => {
+    stored = { toString: summary("🎉", "someone") };
+    const { client } = await opened({
+      rows: [
+        {
+          role: "user",
+          content: "Is the disk full?",
+          timestamp: AT,
+          __openclaw: { id: "constructor", seq: 1 },
+        },
+        {
+          role: "user",
+          content: "And now?",
+          timestamp: AT,
+          __openclaw: { id: "toString", seq: 2 },
+        },
+      ],
+    });
+    const drawn = await draw(client);
+    expect(all(drawn, "turn-user")).toHaveLength(2);
+    expect(badges(drawn)).toEqual([
+      { label: "🎉 1 reaction. Add yours", role: "button", text: "🎉1" },
+    ]);
+    client.stop();
   });
 
   it("in a bot's bubble, each sideways scroller's content takes the hold below the scroller, so it still scrolls, and a hold there opens the menu", async () => {
@@ -1147,6 +1212,33 @@ describe("touching and holding a message on iPhone (#54)", () => {
       await settle(() => gateway.calls("chat.send").length === 2);
       expect(gateway.calls("chat.send")[1]).toMatchObject({ message: "Stop now", replyToId: "b1" });
       expect(gateway.calls("chat.abort")).toEqual([]);
+      client.stop();
+    });
+
+    it('"Stop now" pressed as no reply during a run stays Stop: the run ended meanwhile, nothing goes, and the words stay', async () => {
+      const { client, gateway, transcript } = await opened();
+      const drawn = await draw(client);
+      await type(drawn, "Take your time");
+      await press(one(drawn, "send"));
+      await settle(() => transcript().outbox[0]?.status === "sent");
+      await type(drawn, "Stop now");
+      // The history read again after the reconnect is held, so the run still goes at the press.
+      const reread = deferred<unknown>();
+      gateway.handlers["chat.history"] = () => reread.promise;
+      const named = await reconnecting(client, gateway);
+      expect(transcript().runs.map((each) => each.state)).toContain("running");
+      await press(one(drawn, "send"));
+      expect(all(drawn, "composer-waits")).toHaveLength(1);
+      // The run ends before the gateway says who it is.
+      const run = transcript().runs.at(-1)!.id;
+      gateway.emit("chat", { runId: run, sessionKey: KEY, seq: 2, state: "final" });
+      await settle(() => transcript().runs.every((each) => each.state !== "running"));
+      await named();
+      reread.resolve({ messages: HISTORY, hasMore: false });
+      await act(() => sleep(30));
+      expect(gateway.calls("chat.send")).toHaveLength(1);
+      expect(gateway.calls("chat.abort")).toEqual([]);
+      expect(field(drawn).props.value).toBe("Stop now");
       client.stop();
     });
 

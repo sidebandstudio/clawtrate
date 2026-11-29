@@ -4,8 +4,9 @@
 // gateway before another goes. Without a stamp nothing changes (the desktop's answers).
 
 import { describe, expect, it } from "vitest";
-import { parseBridgeCommand } from "../src/bridge.ts";
+import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import { gatewayStamp, type GatewayStamp } from "../src/types.ts";
+import { QUESTIONS_SCOPE, INTERACTIVE_SCOPES } from "../src/scopes.ts";
 import { KEY, openTask, questionRecord } from "./client-harness.ts";
 import { deferred, GatewayError, sleep, until, type FakeGateway } from "./fake-gateway.ts";
 
@@ -103,6 +104,27 @@ describe("an answer stamped with the gateway its card was shown on (#57)", () =>
     await expect(answering).rejects.toThrow("The connection changed");
     expect(card()).toMatchObject({ submitting: false, error: null });
     expect(gateway.calls("question.resolve")).toEqual([]);
+    client.stop();
+  });
+
+  it("sends nothing when a listener of the card's sent mark closes the task and opens it again", async () => {
+    const { client, gateway, card, stamp } = await asked();
+    let reopened = false;
+    const stop = client.store.subscribe(() => {
+      if (reopened || !card()?.sent) return;
+      reopened = true;
+      client.closeSession(KEY);
+      client.openSession(KEY);
+    });
+    await expect(
+      client.answerQuestion(KEY, ASK, { color: ["Teal"] }, { stamp: stamp() }),
+    ).rejects.toThrow("The connection changed");
+    stop();
+    expect(reopened).toBe(true);
+    await sleep(20);
+    expect(gateway.calls("question.resolve")).toEqual([]);
+    await until(() => card()?.status === "pending");
+    expect(card().sent ?? null).toBeNull();
     client.stop();
   });
 
@@ -244,6 +266,82 @@ describe("an answer stamped with the gateway its card was shown on (#57)", () =>
     ]);
     expect(open.size).toBe(0);
     expect(card().status).toBe("dismissed");
+    client.stop();
+  });
+
+  it("waiting for access to answer, asks no other gateway for it after a reconnect lands there", async () => {
+    const opened = await openTask({
+      held: INTERACTIVE_SCOPES.filter((scope) => scope !== QUESTIONS_SCOPE),
+    });
+    const { client, gateway, transcript } = opened;
+    gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "up-1" });
+    gateway.handlers["device.scopes.waitUpgrade"] = () => deferred<unknown>().promise;
+    gateway.emit("question.requested", questionRecord(ASK, "run-1"));
+    await until(() => transcript().questions[0]?.status === "pending");
+    await until(() => client.state.connection.gatewayId === "gateway-test");
+    const answering = client.answerQuestion(
+      KEY,
+      ASK,
+      { color: ["Blue"] },
+      { stamp: gatewayStamp(client.state.connection) },
+    );
+    const refused = expect(answering).rejects.toThrow("made for another gateway");
+    await until(() => gateway.calls("device.scopes.requestUpgrade").length === 1);
+    await reconnectTo(gateway, client, "gateway-b");
+    await refused;
+    await sleep(30);
+    expect(gateway.calls("device.scopes.requestUpgrade")).toHaveLength(1);
+    expect(gateway.calls("question.resolve")).toEqual([]);
+    client.stop();
+  });
+
+  it("over a bridge, a Try again that reads the list first goes nothing once its chat is left; one already on its way still settles its card", async () => {
+    const { client, gateway, open, card, stamp } = await asked();
+    const take = gateway.handlers["question.resolve"]!;
+    gateway.handlers["question.resolve"] = () => {
+      throw new GatewayError({ code: "UNAVAILABLE", message: "Try later" });
+    };
+    await expect(
+      client.answerQuestion(KEY, ASK, { color: ["Teal"] }, { stamp: stamp() }),
+    ).rejects.toThrow();
+    gateway.handlers["question.resolve"] = take;
+    const answer = (session: ReturnType<typeof createBridgeSession>) =>
+      session.apply({
+        type: "answerQuestion",
+        key: KEY,
+        questionId: ASK,
+        answers: { color: ["Teal"] },
+        stamp: stamp(),
+      });
+    // The chat is left while the list is read: nothing goes.
+    const listed = deferred<void>();
+    gateway.handlers["question.list"] = async () => {
+      await listed.promise;
+      return { questions: [...open.values()] };
+    };
+    const left = createBridgeSession(client);
+    await left.apply({ type: "openSession", key: KEY });
+    const retried = answer(left);
+    await until(() => gateway.calls("question.list").length > 0);
+    await left.apply({ type: "closeSession", key: KEY });
+    listed.resolve();
+    await expect(retried).rejects.toThrow();
+    expect(gateway.calls("question.resolve")).toHaveLength(1);
+    // On its way when the chat is left: its reply settles the card.
+    const reply = deferred<void>();
+    gateway.handlers["question.resolve"] = async (params) => {
+      await reply.promise;
+      return take(params);
+    };
+    await until(() => card().status === "pending" && !card().submitting);
+    const going = createBridgeSession(client);
+    await going.apply({ type: "openSession", key: KEY });
+    const sent = answer(going);
+    await until(() => gateway.calls("question.resolve").length === 2);
+    await going.apply({ type: "closeSession", key: KEY });
+    reply.resolve();
+    await sent;
+    expect(card().status).toBe("answered");
     client.stop();
   });
 

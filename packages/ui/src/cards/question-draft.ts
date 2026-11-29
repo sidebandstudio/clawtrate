@@ -11,8 +11,9 @@ export type Draft = { picked: number[]; own: string };
 /** The drafts of a card's questions, by question id. */
 export type Drafts = Record<string, Draft>;
 
+/** A question's draft, read as the drafts' own: an id such as "constructor" names no draft. */
 export function draftOf(drafts: Drafts, id: string): Draft {
-  return drafts[id] ?? { picked: [], own: "" };
+  return (Object.hasOwn(drafts, id) ? drafts[id] : undefined) ?? { picked: [], own: "" };
 }
 
 /** One question that takes one answer: choosing an option, or sending a typed answer, answers the card. */

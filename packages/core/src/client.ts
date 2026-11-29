@@ -7854,7 +7854,8 @@ export class ClawtrateClient {
     );
     try {
       if (stamp) await this.requireSameGateway(stamp);
-      await this.ensureScope(QUESTIONS_SCOPE, owner);
+      // A stamped answer's access is asked of its own gateway only (`resumeUpgrade`).
+      await this.ensureScope(QUESTIONS_SCOPE, owner, stamp?.gatewayId ?? null);
       holds(false);
       if (settleFirst) {
         const open = await this.questionListed(questionId);
@@ -7881,6 +7882,8 @@ export class ClawtrateClient {
           sent: { method: "question.resolve", params },
         }),
       );
+      // A listener of that update can close the task and open it again: nothing goes then.
+      holds(false);
       const reply = await this.request("question.resolve", params);
       holds(true);
       const result = asRecord(reply);

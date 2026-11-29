@@ -61,6 +61,19 @@ describe("a question card's answer", () => {
     expect(draftOf({}, "route")).toEqual({ picked: [], own: "" });
   });
 
+  it("reads a question's draft as the drafts' own: an id such as constructor names none", () => {
+    const empty = { picked: [], own: "" };
+    expect(draftOf({}, "constructor")).toEqual(empty);
+    expect(draftOf({}, "toString")).toEqual(empty);
+    const asked = item("constructor");
+    expect(answeredCount([asked], {})).toBe(0);
+    expect(readyToSend([asked], {})).toBe(false);
+    expect(draftOf({ constructor: { picked: [1], own: "" } }, "constructor")).toEqual({
+      picked: [1],
+      own: "",
+    });
+  });
+
   it("sends a typed answer as typed, trimmed, else each chosen option by its place", () => {
     const route = item("route");
     const packing = item("packing", true);

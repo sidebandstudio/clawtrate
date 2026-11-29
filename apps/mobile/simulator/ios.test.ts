@@ -3101,20 +3101,28 @@ describe("the iOS app", () => {
 
       // A typed answer goes as typed, from the keyboard's Send. While the keyboard is up, the
       // field and its round Send are above it, over the composer, which sits on the keyboard.
-      await steps("questions-typed", [
+      await steps("questions-typed-ask", [
         ...ask("#ask-text"),
         scrollTo({ id: "question-own" }, "DOWN"),
-        typeInto("question-own", "Coast weekend"),
       ]);
+      // Where the composer rests with no keyboard: once the keyboard is up, it sits on it, well
+      // above this.
+      const resting = (await layout()).get("composer")?.[0];
+      expect(resting).toBeDefined();
+      await steps("questions-typed", [typeInto("question-own", "Coast weekend")]);
       let seen = "";
       await until(
-        () => `the card's Send above the keyboard: ${seen}`,
+        () => `the card's field and Send above the keyboard: ${seen}`,
         async () => {
           const at = await layout();
-          seen = whereAre(at, "question-send-own", "composer");
+          seen = `${whereAre(at, "question-own", "composer")} ${whereAre(at, "question-send-own", "composer")}`;
+          const field = at.get("question-own")?.[0];
           const send = at.get("question-send-own")?.[0];
           const composer = at.get("composer")?.[0];
-          return send && composer && send.y2 <= composer.y1 ? true : null;
+          const keyboard = composer && resting!.y2 - composer.y2 > resting!.y2 * 0.2;
+          return keyboard && field && send && Math.max(field.y2, send.y2) <= composer.y1
+            ? true
+            : null;
         },
       );
       await shoot("question-typing");
@@ -3161,10 +3169,8 @@ describe("the iOS app", () => {
     const { key } = await gatewayTask("marlow", "Held message check");
     const answer = "The disk is 61% full, and the backups ran at noon.";
     const reply = "Which backups?";
-    await inject(key, answer);
     // A code block scrolls sideways in its bubble, and its content takes the hold.
     const code = "df -h /";
-    await inject(key, `\`\`\`\n${code}\n\`\`\``);
     type Row = {
       role?: string;
       content?: unknown;
@@ -3192,6 +3198,9 @@ describe("the iOS app", () => {
       ]);
     let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
     try {
+      // Inside the try: the task is deleted whatever fails after it was made.
+      await inject(key, answer);
+      await inject(key, `\`\`\`\n${code}\n\`\`\``);
       // Paired with write at a protected address of its own, as F-002 pairs.
       front = await protectedFront(Number(new URL(env.gateway).port));
       launch({ fresh: true, devGateway: front.url });

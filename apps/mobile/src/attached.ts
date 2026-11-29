@@ -184,7 +184,12 @@ export function createAttached(
               ? { ...chip, error: ATTACH_WORDS.unread }
               : chip,
           );
-          put(draft, [...back, ...get(draft)]);
+          // Each comes back to its place in the order the files were chosen (`next`).
+          const order = (chip: Chip) => Number(chip.key.slice("file-".length));
+          put(
+            draft,
+            [...back, ...get(draft)].sort((a, b) => order(a) - order(b)),
+          );
         }
         throw error;
       }
