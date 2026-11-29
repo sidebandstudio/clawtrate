@@ -124,7 +124,7 @@ export function useTaskActions({
   openKey: string | null;
   onTaskGone: (key: string) => void;
 }) {
-  const { send, redact, drafts, questions } = useRuntime();
+  const { send, redact, drafts, questions, attached } = useRuntime();
   const { scheme } = useTheme();
   const writes = canWrite(state.connection);
   // The gateway this list was opened on: its sheets act there and nowhere else.
@@ -398,9 +398,9 @@ export function useTaskActions({
           say(TASK_SAID.deleted(task.title));
           // The key is another session's now: its words and its chat are that one's, and stay.
           if (replacedSince(held, listedNow())) return;
-          // Its draft, the words held from it and its question cards' answers, on the gateway it
-          // was deleted from, go with it.
-          forgetDeletedTask({ drafts, questions }, draftKey(at, task.key));
+          // Its draft, the words held from it, its question cards' answers and its chosen files,
+          // on the gateway it was deleted from, go with it.
+          forgetDeletedTask({ drafts, questions, attached }, draftKey(at, task.key));
           if (listed) await afterRemoval(held, at, TASK_SAID.deleted(task.title));
           else goneFromArchive(task);
         }),

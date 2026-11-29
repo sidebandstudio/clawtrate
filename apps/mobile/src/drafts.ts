@@ -378,6 +378,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     },
     drop: (key) => {
       assign(key, "");
+      lost.delete(key);
       held = held.filter((each) => each.key !== key);
       write();
       notify();

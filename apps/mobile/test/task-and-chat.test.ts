@@ -262,6 +262,7 @@ const createNodeMock = (element: ReactElement) =>
 type Drawn = {
   renderer: ReactTestRenderer;
   runtime: Runtime;
+  picks: { next: Picked; wait: Promise<void> | null; opened: number; removed: string[] };
   /** The chat beside the list goes, as Back would take it. */
   closeChat: () => Promise<void>;
 };
@@ -270,14 +271,26 @@ type Drawn = {
 async function draw(client: ClawtrateClient): Promise<Drawn> {
   const store = new AttachmentStore({ newId: () => "file" });
   const session = createBridgeSession(client, { attachments: store });
-  // The system's pickers, which nothing here opens.
-  const cancelled = async (): Promise<Picked> => ({ status: "cancelled" });
+  // The system's pickers: each gives what the test sets, once `wait` lets it, and each copy the
+  // app deletes is noted.
+  const picks = {
+    next: { status: "cancelled" } as Picked,
+    wait: null as Promise<void> | null,
+    opened: 0,
+    removed: [] as string[],
+  };
+  const pick = async (): Promise<Picked> => {
+    picks.opened += 1;
+    const next = picks.next;
+    if (picks.wait) await picks.wait;
+    return next;
+  };
   const pickers = {
-    files: cancelled,
-    photos: cancelled,
-    camera: cancelled,
+    files: pick,
+    photos: pick,
+    camera: pick,
     read: async () => "",
-    remove: () => {},
+    remove: (uri: string) => void picks.removed.push(uri),
     sweep: () => {},
   } as unknown as Pickers;
   const runtime = {
@@ -334,7 +347,7 @@ async function draw(client: ClawtrateClient): Promise<Drawn> {
     );
   });
   shown.push(renderer);
-  return { renderer, runtime, closeChat: () => act(async () => close()) };
+  return { renderer, runtime, picks, closeChat: () => act(async () => close()) };
 }
 
 const all = (drawn: Drawn, id: string) =>
@@ -473,5 +486,111 @@ describe("the list's sheet and the chat's share the system's one sheet", () => {
     dismissSheet(list);
     dismissSheet(chat);
     expect(native.dismissed).toBe(1);
+  });
+});
+
+/** A file the system's picker hands over: the app's copy, by its own address. */
+const file = (name: string) => ({
+  uri: `file:///cache/${name}`,
+  name,
+  mimeType: "text/plain",
+  bytes: 12,
+});
+const picked = (name: string): Picked => ({ status: "picked", files: [file(name)] });
+/** "+" in the chat's composer, then Files in its sheet. */
+async function attach(drawn: Drawn) {
+  await act(async () => one(drawn, "attach").props.onPress());
+  const sheet = native.sheets.at(-1)!;
+  await act(async () => {
+    sheet.choose(2);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+describe("a deleted task's chosen files (#53, #56)", () => {
+  it("F-278: a confirmed delete takes the files chosen for the task's next message and their copies, and a pick that lands after it adds nothing; another task's files stay", async () => {
+    const { client } = await phone();
+    const drawn = await draw(client);
+    const place = draftKey(gatewayStamp(client.state.connection), KEY);
+    const backups = draftKey(gatewayStamp(client.state.connection), BACKUPS);
+    drawn.picks.next = picked("route.txt");
+    await attach(drawn);
+    expect(drawn.runtime.attached.get(place).map((chip) => chip.name)).toEqual(["route.txt"]);
+    expect(all(drawn, "attached-file")).toHaveLength(1);
+    drawn.runtime.attached.add(backups, [file("backups.txt")]);
+    // A second pick is open in the system's picker as the task is deleted.
+    const late = deferred<void>();
+    drawn.picks.wait = late.promise;
+    drawn.picks.next = picked("late.txt");
+    await attach(drawn);
+    await hold(one(drawn, `task-${KEY}`));
+    await choose(native.sheets.at(-1)!, "Delete…");
+    await answer("Delete");
+    await settle(() => native.announced.includes("Deleted Saturday."));
+    expect(drawn.runtime.attached.get(place)).toEqual([]);
+    expect(drawn.picks.removed).toEqual(["file:///cache/route.txt"]);
+    late.resolve();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(drawn.runtime.attached.get(place)).toEqual([]);
+    expect(drawn.picks.removed).toEqual(["file:///cache/route.txt", "file:///cache/late.txt"]);
+    expect(drawn.runtime.attached.get(backups).map((chip) => chip.name)).toEqual(["backups.txt"]);
+    client.stop();
+  });
+
+  it("F-278: a delete the gateway refuses keeps the chosen files", async () => {
+    const { client } = await phone({
+      archived: async () => {
+        throw new GatewayError({ code: "UNAVAILABLE", message: "not now" });
+      },
+    });
+    const drawn = await draw(client);
+    const place = draftKey(gatewayStamp(client.state.connection), KEY);
+    drawn.picks.next = picked("route.txt");
+    await attach(drawn);
+    await hold(one(drawn, `task-${KEY}`));
+    await choose(native.sheets.at(-1)!, "Delete…");
+    await answer("Delete");
+    await settle(() => all(drawn, "task-notice-text").length === 1);
+    expect(drawn.runtime.attached.get(place).map((chip) => chip.name)).toEqual(["route.txt"]);
+    expect(drawn.picks.removed).toEqual([]);
+    client.stop();
+  });
+
+  it("\"+\"'s sheet shares the one sheet: the list's takes its place, and leaving the chat doesn't close the list's", async () => {
+    const { client, gateway } = await phone();
+    const drawn = await draw(client);
+    await act(async () => one(drawn, "attach").props.onPress());
+    const plus = native.sheets.at(-1)!;
+    await hold(one(drawn, `task-${BACKUPS}`));
+    const taskSheet = native.sheets.at(-1)!;
+    expect(native.dismissed).toBe(1);
+    await drawn.closeChat();
+    expect(native.dismissed).toBe(1);
+    // The sheet "+" opened was put away: its choice opens no picker.
+    await act(async () => plus.choose(2));
+    expect(drawn.picks.opened).toBe(0);
+    await choose(taskSheet, "Archive");
+    await settle(() => gateway.calls("sessions.patch").length === 1);
+    client.stop();
+  });
+
+  it("a drop leaves another task's pick under way as it was, and a pick opened after the drop keeps its files", () => {
+    const removed: string[] = [];
+    const attached = createAttached(new AttachmentStore({ newId: () => "file" }), {
+      read: async () => "",
+      remove: (uri) => void removed.push(uri),
+    });
+    const other = { generation: attached.generation(), most: 10 };
+    attached.drop("gateway-a|agent:otto:disk");
+    expect(attached.add("gateway-a|agent:otto:backups", [file("notes.txt")], other)).toBe(0);
+    expect(attached.get("gateway-a|agent:otto:backups").map((chip) => chip.name)).toEqual([
+      "notes.txt",
+    ]);
+    const after = { generation: attached.generation(), most: 10 };
+    attached.add("gateway-a|agent:otto:disk", [file("again.txt")], after);
+    expect(attached.get("gateway-a|agent:otto:disk").map((chip) => chip.name)).toEqual([
+      "again.txt",
+    ]);
+    expect(removed).toEqual([]);
   });
 });

@@ -7,6 +7,7 @@
 // (`useGatewayRead`), as on iPhone Duo unfolded.
 
 import {
+  AttachmentStore,
   createBridgeSession,
   type BridgeCommand,
   type ClawtrateClient,
@@ -28,6 +29,7 @@ import type * as TaskMenu from "../../../packages/ui/src/task-menu.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createDrafts, draftKey, type Drafts } from "../src/drafts.ts";
 import { createQuestionDrafts } from "../src/question-drafts.ts";
+import { createAttached } from "../src/attached.ts";
 import { useGatewayRead } from "../src/gateway-read.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
@@ -298,6 +300,10 @@ async function draw(
     readOn: () => null,
     drafts,
     questions: createQuestionDrafts(client.store),
+    attached: createAttached(new AttachmentStore({ newId: () => "file" }), {
+      read: async () => "",
+      remove: () => {},
+    }),
   } as unknown as Runtime;
   const gone: string[] = [];
   function ChatReads({ state, taskKey }: { state: ClawtrateState; taskKey: string }) {

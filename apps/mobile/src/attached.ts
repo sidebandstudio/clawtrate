@@ -9,6 +9,8 @@
 // content waits in memory with a draft, and the store's time limit never runs out under one. A
 // copy whose content isn't the size it was chosen at goes back marked unreadable. Forget ends
 // what was under way: a pick or a send that lands after it keeps nothing, and deletes its copies.
+// A deleted task's draft goes the same way on its own (`drop`): its files and their copies, and
+// a pick or send for that draft that lands after it; every other draft's are as they were.
 
 import { validateAttachmentMeta, type AttachmentStore } from "@clawtrate/core";
 import type { PickedFile, Pickers } from "./host/pickers.ts";
@@ -29,7 +31,10 @@ export type Chip = {
 export type Attached = {
   /** A draft's files, in the order chosen; the same list until it changes. */
   get(draft: string): readonly Chip[];
-  /** Which Forget this is: a pick opened before the next one keeps nothing. */
+  /**
+   * Which Forget or drop this is: a pick opened before the next Forget, or before the next drop of
+   * its own draft, keeps nothing.
+   */
   generation(): number;
   /**
    * Add files to a draft, after any it has, at most `most` in all. Those past it, and every one
@@ -53,11 +58,15 @@ export type Attached = {
   send<T>(draft: string, deliver: (ids: string[]) => Promise<T>): Promise<T>;
   /** Forget every draft's files: the gateway is forgotten. */
   forget(): void;
+  /** A deleted task's files where its draft was: as Forget, for that draft alone. */
+  drop(draft: string): void;
   /** Called after each change to what `get` gives. */
   subscribe(listener: () => void): () => void;
 };
 
 const NONE: readonly Chip[] = Object.freeze([]);
+/** Deleted tasks' drafts remembered at most, for a pick or send still under way. */
+const MAX_DROPPED = 50;
 
 /** A send that Forget overtook: nothing of it comes back. */
 export class Forgotten extends Error {
@@ -87,6 +96,12 @@ export function createAttached(
   const listeners = new Set<() => void>();
   let next = 0;
   let generation = 0;
+  /** The generation of the last Forget, and of each draft's last drop, the oldest giving way. */
+  let forgotAt = 0;
+  const droppedAt = new Map<string, number>();
+  /** Forget, or a drop of `draft`, came after `since`: what was under way keeps nothing. */
+  const ended = (draft: string, since: number) =>
+    since < forgotAt || (droppedAt.get(draft) ?? -1) > since;
   const notify = () => {
     for (const listener of listeners) listener();
   };
@@ -101,7 +116,7 @@ export function createAttached(
     get,
     generation: () => generation,
     add: (draft, files, since) => {
-      const live = !since || since.generation === generation;
+      const live = !since || !ended(draft, since.generation);
       const room = live ? Math.max(0, (since?.most ?? Infinity) - get(draft).length) : 0;
       const kept = files.slice(0, room);
       for (const file of files.slice(kept.length)) pickers.remove(file.uri);
@@ -152,14 +167,14 @@ export function createAttached(
           const read = content;
           ids.push(room.commit(() => read).id);
         }
-        if (at !== generation) throw new Forgotten();
+        if (ended(draft, at)) throw new Forgotten();
         const result = await deliver(ids);
         for (const chip of taken) pickers.remove(chip.uri);
         return result;
       } catch (error) {
         // The message took nothing: what the store holds for it is let go.
         store.release(ids);
-        if (at !== generation) {
+        if (ended(draft, at)) {
           for (const chip of taken) pickers.remove(chip.uri);
           throw new Forgotten();
         }
@@ -176,9 +191,18 @@ export function createAttached(
     },
     forget: () => {
       generation += 1;
+      forgotAt = generation;
       for (const chips of drafts.values()) for (const chip of chips) pickers.remove(chip.uri);
       drafts.clear();
       notify();
+    },
+    drop: (draft) => {
+      generation += 1;
+      droppedAt.delete(draft);
+      droppedAt.set(draft, generation);
+      while (droppedAt.size > MAX_DROPPED) droppedAt.delete(droppedAt.keys().next().value!);
+      for (const chip of get(draft)) pickers.remove(chip.uri);
+      put(draft, NONE);
     },
     subscribe: (listener) => {
       listeners.add(listener);

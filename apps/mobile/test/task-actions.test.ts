@@ -305,7 +305,12 @@ describe("a deleted task's question answers", () => {
     for (const key of [deleted, other, elsewhere])
       questions.update(key, (was) => ({ ...was, choices: { route: { picked: [0] } } as never }));
     const drafts = createDrafts(memoryStorage());
-    forgetDeletedTask({ drafts, questions }, "gateway-a|agent:otto:disk");
+    const files: string[] = [];
+    forgetDeletedTask(
+      { drafts, questions, attached: { drop: (draft) => void files.push(draft) } },
+      "gateway-a|agent:otto:disk",
+    );
+    expect(files).toEqual(["gateway-a|agent:otto:disk"]);
     expect(questions.get(deleted).choices).toEqual({});
     expect(questions.get(other).choices).not.toEqual({});
     expect(questions.get(elsewhere).choices).not.toEqual({});
@@ -316,5 +321,22 @@ describe("a deleted task's question answers", () => {
     const next = questionKey("gateway-a|agent:otto:disk", "q2");
     questions.update(next, (was) => ({ ...was, refused: "kept" }));
     expect(questions.get(next).refused).toBe("kept");
+  });
+});
+
+describe("a deleted task's files sent before iOS ended the app", () => {
+  it("F-278: the line saying they weren't kept goes with the task", async () => {
+    const storage = memoryStorage({
+      [DRAFTS_KEY]: JSON.stringify({
+        drafts: {},
+        held: [["gateway-a|agent:otto:disk", "", 2]],
+        returned: [],
+      }),
+    });
+    const drafts = createDrafts(storage);
+    await drafts.ready;
+    expect(drafts.lostFiles("gateway-a|agent:otto:disk")).toBe(true);
+    drafts.drop("gateway-a|agent:otto:disk");
+    expect(drafts.lostFiles("gateway-a|agent:otto:disk")).toBe(false);
   });
 });
