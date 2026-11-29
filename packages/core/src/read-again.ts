@@ -76,6 +76,16 @@ export type ReadAgainOptions<T> = {
   notReady?: ((answer: T) => boolean) | undefined;
   /** Also ends a wait, as the connection's end does (the screen that waited has gone). */
   stop?: AbortSignal | undefined;
+  /**
+   * Sends each read after the first, when its turn comes: a line that several reads share, so
+   * their reads again go out one at a time and in the order they were asked (#1008).
+   */
+  line?: (<A>(send: () => Promise<A>) => Promise<A>) | undefined;
+  /**
+   * A newer read of the same thing, begun since this one (a Check again): this read is not asked
+   * again but takes that read's answer, so the two never wait side by side.
+   */
+  join?: (() => Promise<T> | null) | undefined;
 };
 
 /**
@@ -110,19 +120,39 @@ export async function readAgain<T>(
       const timer = setTimeout(done, ms);
       for (const each of signals) each.addEventListener("abort", done, { once: true });
     });
-  for (let attempt = 0; ; attempt += 1) {
-    let answer: T;
-    try {
-      answer = await read();
-    } catch (error) {
-      if (attempt >= tries || !askedAgain(error) || !current() || stopped()) throw error;
-      const asked = (error as GatewayProtocolRequestError).retryAfterMs ?? 0;
-      await wait(Math.min(Math.max(firstMs * 2 ** attempt, asked), READ_AGAIN_MAX_MS));
-      if (!current() || stopped()) throw error;
-      continue;
+  const settle = (sent: Promise<T>): Promise<Outcome<T>> =>
+    sent.then(
+      (answer) => ({ ok: true, answer }),
+      (error: unknown) => ({ ok: false, error }),
+    );
+  // The first read goes at once; each one after it takes its turn in `line`, if one is given,
+  // and isn't sent when its turn comes after its connection or its wait has ended.
+  // A newer read is joined outside the line, so a line of reads never waits on itself.
+  const again = () =>
+    (options.line ?? ((send) => send()))<Outcome<T> | { newer: Promise<T> } | null>(() => {
+      if (!current() || stopped()) return Promise.resolve(null);
+      const newer = options.join?.();
+      return newer ? Promise.resolve({ newer }) : settle(read());
+    });
+  let last = await settle(read());
+  for (let attempt = 0; attempt < tries; attempt += 1) {
+    const passing = last.ok ? options.notReady?.(last.answer) === true : askedAgain(last.error);
+    if (!passing || !current() || stopped()) break;
+    const asked = last.ok ? 0 : ((last.error as GatewayProtocolRequestError).retryAfterMs ?? 0);
+    await wait(Math.min(Math.max(firstMs * 2 ** attempt, asked), READ_AGAIN_MAX_MS));
+    if (!current() || stopped()) break;
+    const newer = options.join?.();
+    const next = newer ? { newer } : await again();
+    if (!next) break;
+    if ("newer" in next) {
+      last = await settle(next.newer);
+      break;
     }
-    if (attempt >= tries || !options.notReady?.(answer) || !current() || stopped()) return answer;
-    await wait(Math.min(firstMs * 2 ** attempt, READ_AGAIN_MAX_MS));
-    if (!current() || stopped()) return answer;
+    last = next;
   }
+  if (last.ok) return last.answer;
+  throw last.error;
 }
+
+/** A read's answer or its error, as it came. */
+type Outcome<T> = { ok: true; answer: T } | { ok: false; error: unknown };
