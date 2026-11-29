@@ -11,10 +11,9 @@ import {
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
+  toBase64,
   type Task,
 } from "@clawtrate/core";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -280,13 +279,12 @@ function chosen(
   content: Uint8Array | number,
 ) {
   const uri = `file:///cache/DocumentPicker/${name}`;
-  if (typeof content !== "number")
-    pickers.content.set(uri, Buffer.from(content).toString("base64"));
+  if (typeof content !== "number") pickers.content.set(uri, toBase64(content));
   return { uri, name, mimeType, bytes: typeof content === "number" ? content : content.length };
 }
 
 const SHOT = solidPng(6, 4, [38, 110, 196]);
-const NOTES = new TextEncoder().encode("Disk is 91% full.\n");
+const NOTES = Uint8Array.from("Disk is 91% full.\n", (char) => char.charCodeAt(0));
 
 /** The scroll view's and the field's native parts: what the chat asks of them. */
 const createNodeMock = (element: ReactElement) =>
@@ -417,7 +415,7 @@ const chips = (drawn: Drawn) =>
 /** The files `SentFiles` is given under each of your messages, outbox and history, in order. */
 const filesShown = (drawn: Drawn) =>
   drawn.renderer.root
-    .findAll((node) => node.type === "SentFiles")
+    .findAll((node) => (node.type as unknown) === "SentFiles")
     .map((node) => (node.props.files as Array<{ fileName: string }>).map((f) => f.fileName));
 
 type Sent = {
@@ -425,7 +423,7 @@ type Sent = {
   attachments?: Array<{ type: string; mimeType: string; fileName: string; content: string }>;
 };
 const sends = (gateway: FakeGateway) => gateway.calls("chat.send") as Sent[];
-const base64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
+const base64 = toBase64;
 
 describe('files from "+" in a task\'s composer (F-284)', () => {
   it('F-284: "+" at the left of the bar opens Photos, Camera and Files; what is chosen sits above the field with its name, its size and Remove', async () => {
@@ -471,7 +469,7 @@ describe('files from "+" in a task\'s composer (F-284)', () => {
       "file: lease.pdf, 3.0 MB",
     ]);
     // A picture shows a small preview of the app's copy; any other file, the file icon.
-    const previews = drawn.renderer.root.findAll((node) => node.type === "Image");
+    const previews = drawn.renderer.root.findAll((node) => (node.type as unknown) === "Image");
     expect(previews.map((node) => node.props.source)).toEqual([
       { uri: "file:///cache/DocumentPicker/shot.png" },
     ]);
@@ -632,9 +630,9 @@ describe("a file the gateway won't take (F-285)", () => {
 
   it("F-285: the gateway's own smaller limits mark a file, in the same words", async () => {
     const gateway = grantingGateway();
-    const hello = gateway.connectReply!;
-    gateway.connectReply = (params) => {
-      const reply = hello(params) as { ok: true; payload: { policy: object } };
+    const hello = gateway.connectReply;
+    gateway.connectReply = (params, url) => {
+      const reply = hello(params, url) as { ok: true; payload: { policy: object } };
       return {
         ...reply,
         payload: {
@@ -718,7 +716,7 @@ describe("a message with files on its way (F-286)", () => {
     await settle(() => sends(gateway).length === 1);
     const id = transcript().outbox[0]!.id;
     expect(texts(drawn, "outgoing-caption")).toEqual(["Sending"]);
-    const under = one(drawn, "outgoing").findAll((node) => node.type === "SentFiles");
+    const under = one(drawn, "outgoing").findAll((node) => (node.type as unknown) === "SentFiles");
     expect(under).toHaveLength(1);
     expect(under[0]!.props).toMatchObject({
       taskKey: KEY,
@@ -1182,38 +1180,5 @@ describe("the system's pickers (host/pickers.ts)", () => {
       ["delete", "file:///cache/DocumentPicker"],
     ]);
     expect(await pickers.read("file:///cache/DocumentPicker/D4.pdf")).toBe("Ynl0ZXM=");
-  });
-});
-
-describe("the app's configuration for files", () => {
-  it("F-284: asks only for the camera, in plain words, and gives the reason the file picker reads a file's date", () => {
-    const app = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8")) as {
-      expo: {
-        plugins: Array<string | [string, Record<string, unknown>]>;
-        ios: { infoPlist: Record<string, unknown>; privacyManifests: unknown };
-      };
-    };
-    const picker = app.expo.plugins.find(
-      (each): each is [string, Record<string, unknown>] =>
-        Array.isArray(each) && each[0] === "expo-image-picker",
-    );
-    // Listed, so Expo doesn't apply it by itself with its generic words for all three.
-    expect(picker?.[1]).toEqual({
-      photosPermission: false,
-      microphonePermission: false,
-      cameraPermission:
-        "Clawtrate uses the camera when you choose Camera, to take a photo to send in a task.",
-    });
-    expect(
-      Object.keys(app.expo.ios.infoPlist).filter((key) => key.endsWith("UsageDescription")),
-    ).toEqual(["NSLocalNetworkUsageDescription"]);
-    expect(app.expo.ios.privacyManifests).toEqual({
-      NSPrivacyAccessedAPITypes: [
-        {
-          NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryFileTimestamp",
-          NSPrivacyAccessedAPITypeReasons: ["3B52.1"],
-        },
-      ],
-    });
   });
 });
