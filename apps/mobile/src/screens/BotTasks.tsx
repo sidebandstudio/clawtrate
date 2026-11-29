@@ -56,7 +56,7 @@ export function BotTasks({
     unreadSeenOnPhone(state, seen),
   );
   const stack = stacked(useWindowDimensions().fontScale);
-  const actions = useTaskActions({ state, bot, openKey, onTaskGone });
+  const actions = useTaskActions({ state, bot, now, openKey, onTaskGone });
   return (
     <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
       <Top
