@@ -11,7 +11,8 @@
 // field on the next launch in the order they were sent, never sent by themselves, marked as
 // maybe sent already (`returned`). Files sent with them aren't kept (files live only while the
 // app runs, `attached.ts`): the draft says so instead (`lostFiles`), also for a message that was
-// files alone. Use another gateway forgets them all.
+// files alone, until a message is sent from it or its field is emptied. Use another gateway
+// forgets them all.
 // The kept drafts are one stored item, written again after each change, one write at a time, so
 // a later draft is never overwritten by an earlier one.
 
@@ -78,6 +79,9 @@ export function draftKey(
 ): string {
   return `${connection.gatewayId ?? `${LOCAL}${connection.target}`}|${task}`;
 }
+
+/** The draft is a named gateway's: its gateway has said who it is. */
+export const named = (key: string) => !key.startsWith(LOCAL);
 
 const gatewayOf = (key: string) => key.slice(0, key.indexOf("|"));
 const taskOf = (key: string) => key.slice(key.indexOf("|") + 1);
@@ -324,8 +328,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     get,
     set: (key, text) => {
       if (get(key) === text && read) return;
-      // Written in again: the line about files that weren't kept has been seen.
-      lost.delete(key);
+      // Emptied: the line about files that weren't kept goes with the words it was about.
+      if (text === "") lost.delete(key);
       assign(key, text);
       if (!key.startsWith(LOCAL)) write();
       notify();

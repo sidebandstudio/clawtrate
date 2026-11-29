@@ -3,18 +3,28 @@
 // the menu was opened for, whatever has changed since. The files sit above the bar, each with
 // its name and size, a small preview for a picture, and its Remove button; one over the
 // gateway's limit stays, on the danger fill, with the limit it is over, and the message's own
-// limit is a line under them (`presentation/attachments.ts`). A chosen file is never dropped
-// without a word: the camera off for the app, a device with no camera, or a picker that didn't
-// open, says so in one line.
+// limit is a line under them (`presentation/attachments.ts`). Many of them scroll, a fifth of the
+// window at most, so Remove and Send stay in reach. A chosen file is never dropped without a
+// word: files past the message's limit, the camera off for the app, a device with no camera, or a
+// picker that didn't open, says so in one line. A pick that Forget overtook keeps nothing.
 
 import type { SendLimits } from "@clawtrate/core";
 import { useState, useSyncExternalStore } from "react";
-import { ActionSheetIOS, Image, Pressable, View } from "react-native";
+import {
+  ActionSheetIOS,
+  Image,
+  Pressable,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import type { Picked } from "../host/pickers.ts";
 import {
   ATTACH_WORDS as W,
   attachedView,
+  chipsMaxHeight,
   couldNotOpen,
+  notAdded,
   removeName,
   type AttachedView,
   type ChipRow,
@@ -39,7 +49,12 @@ export function useAttach(
   const [said, setSaid] = useState<{ draft: string; line: string } | null>(null);
   const view = attachedView(chips, { ...message, taskKey: message.taskKey ?? "" }, limits);
 
-  const choose = async (index: number, to: string, room: number) => {
+  const choose = async (
+    index: number,
+    to: string,
+    room: number,
+    since: { generation: number; most: number },
+  ) => {
     const pick: Record<number, () => Promise<Picked>> = {
       0: () => pickers.photos(room),
       1: () => pickers.camera(),
@@ -51,7 +66,8 @@ export function useAttach(
       const picked = await pick[index]();
       if (picked.status === "camera-off") setSaid({ draft: to, line: W.cameraOff });
       if (picked.status === "no-camera") setSaid({ draft: to, line: W.noCamera });
-      if (picked.status === "picked") attached.add(to, picked.files);
+      const cut = picked.status === "picked" ? attached.add(to, picked.files, since) : 0;
+      if (cut > 0) setSaid({ draft: to, line: notAdded(cut, since.most) });
     } catch {
       setSaid({ draft: to, line: couldNotOpen(MENU[index]!) });
     }
@@ -62,15 +78,17 @@ export function useAttach(
       ...view,
       rows: view.rows.map((row) => ({ ...row, name: redact(row.name) })),
     } satisfies AttachedView,
+    chips,
     count: chips.length,
     line: said?.draft === draft ? said.line : null,
     open: () => {
       // Chosen files go to the draft shown now, even if another is shown by the time they come.
       const to = draft;
       const room = view.room;
+      const since = { generation: attached.generation(), most: view.most };
       ActionSheetIOS.showActionSheetWithOptions(
         { options: [...MENU], cancelButtonIndex: MENU.indexOf(W.cancel) },
-        (index) => void choose(index, to, room),
+        (index) => void choose(index, to, room, since),
       );
     },
     remove: (key: string) => attached.remove(draft, key),
@@ -170,6 +188,7 @@ export function AttachedFiles({
   onRemove: (key: string) => void;
 }) {
   const { c } = useTheme();
+  const { height } = useWindowDimensions();
   if (view.rows.length === 0 && line === null) return null;
   return (
     <View testID="attached" style={{ gap: S["space-2"] }}>
@@ -179,11 +198,16 @@ export function AttachedFiles({
         </Txt>
       )}
       {view.rows.length > 0 && (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
+        <ScrollView
+          testID="attached-list"
+          style={{ maxHeight: chipsMaxHeight(height) }}
+          contentContainerStyle={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}
+          keyboardShouldPersistTaps="handled"
+        >
           {view.rows.map((row) => (
             <Chip key={row.key} row={row} onRemove={() => onRemove(row.key)} />
           ))}
-        </View>
+        </ScrollView>
       )}
       {view.note !== null && (
         <View

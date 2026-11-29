@@ -10,13 +10,15 @@
 // message's own state as it changes: Sending, Sends when reconnected, Sent. A new task's first
 // message, once core keeps a record of its creation, says what became of it in the new task's
 // chat (`NewTask`). Send goes only to the gateway the screen was opened on, once its list came
-// from it (`sendWait`); pressed before then, it says it waits, and sends the words it was pressed
-// for once it may, or nothing if they have changed. In a task, "+" adds files (`Attach.tsx`),
-// which go with the words, and Send stays disabled, saying why, while one can't go. "@" and "/",
-// dictation and the send menu are not here yet.
+// from it (`sendWait`); pressed before then, it says it waits, and sends the words and files it
+// was pressed for once it may, or nothing if they have changed. In a task, "+" adds files
+// (`Attach.tsx`) once the gateway has named itself; they go with the words, and Send stays
+// disabled, saying why, while one can't go. "@" and "/", dictation and the send menu are not
+// here yet.
 
 import {
   isStopNow,
+  sameStamp,
   type Bot,
   type ConnectionState,
   type GatewayStamp,
@@ -45,6 +47,8 @@ import { OUTBOX_WORDS, spokenState } from "../presentation/outbox.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
+import { Forgotten, type Chip } from "../attached.ts";
+import { named } from "../drafts.ts";
 import { AttachButton, AttachedFiles, useAttach } from "./Attach.tsx";
 import { ArrowUpIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
@@ -142,9 +146,9 @@ export function Composer({
   const [notice, setNotice] = useState<{ title: string; reason: string } | null>(null);
   // One send at a time: while one is handed over, another press does nothing.
   const sending = useRef(false);
-  // A Send pressed while it waits (`wait`): where, and the words it was pressed for. Once the
-  // wait ends the tap is released, while rendering, and sent from an effect (`sentFor`).
-  type Asked = { key: string; text: string };
+  // A Send pressed while it waits (`wait`): where, and the words and files it was pressed for.
+  // Once the wait ends the tap is released, while rendering, and sent from an effect (`sentFor`).
+  type Asked = { key: string; text: string; files: readonly Chip[] };
   const [asked, setAsked] = useState<Asked | null>(null);
   const [released, setReleased] = useState<Asked | null>(null);
   if (asked !== null && wait === null) {
@@ -166,7 +170,14 @@ export function Composer({
     connection.sendLimits,
   );
   const hasContent = text.trim() !== "" || attach.count > 0;
-  const attaches = taskKey !== null;
+  // Files go only into a named gateway's draft: one named later doesn't take them along.
+  const attaches = taskKey !== null && named(draftKey);
+  // Send's wait and the gateway the screen was opened on, as they are now: checked again once a
+  // message's files have been read.
+  const latest = useRef({ wait, opened });
+  useEffect(() => {
+    latest.current = { wait, opened };
+  });
   // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
   // task just created follows its first message.
   const told = useRef<Map<string, string> | null>(null);
@@ -197,7 +208,7 @@ export function Composer({
   const submit = () => {
     if (!hasContent || sending.current || attach.view.sendReason !== null) return;
     if (wait !== null) {
-      setAsked({ key: draftKey, text });
+      setAsked({ key: draftKey, text, files: attach.chips });
       return;
     }
     setNotice(null);
@@ -221,14 +232,24 @@ export function Composer({
     // Kept until the gateway accepts what they become, so iOS ending the app loses none; the
     // field empties, and how many files went with them is kept, in the same change.
     const held = drafts.hold(where, words, taskKey ? undefined : bot.id, attach.count);
+    const pressedOn = opened;
     const O = OUTBOX_WORDS;
     const first = !connected ? O.reconnect : O.sending;
     try {
       if (taskKey) {
         // The files leave the draft with the words, and come back with them if refused.
-        const { messageId } = await attached.send(where, (attachmentIds) =>
-          send({ type: "sendMessage", key: taskKey, text: words, mode: "auto", attachmentIds }),
-        );
+        const { messageId } = await attached.send(where, (attachmentIds) => {
+          // Files take a moment to read: they go only if Send still goes, to where it was pressed.
+          const { wait: waits, opened: on } = latest.current;
+          if (waits !== null || !sameStamp(on, pressedOn)) throw new Error(W[waits ?? "elsewhere"]);
+          return send({
+            type: "sendMessage",
+            key: taskKey,
+            text: words,
+            mode: "auto",
+            attachmentIds,
+          });
+        });
         held.sent(taskKey, messageId);
         const said =
           view.mode === "hold"
@@ -245,8 +266,9 @@ export function Composer({
         onCreated?.(key);
       }
     } catch (error) {
-      // A creation core keeps says itself what became of it, with its ways on (`NewTask`).
-      if (!held.tracked()) {
+      // A creation core keeps says itself what became of it, with its ways on (`NewTask`); one
+      // that Use another gateway overtook brings nothing back.
+      if (!held.tracked() && !(error instanceof Forgotten)) {
         held.release();
         const now = drafts.get(where);
         drafts.set(where, now.trim() ? `${words}\n${now}` : words);
@@ -271,7 +293,8 @@ export function Composer({
     sentFor.current = released;
     const stopNow =
       taskKey !== null && attach.count === 0 && !!currentRun(transcript) && isStopNow(text);
-    const same = released.key === draftKey && released.text === text;
+    const same =
+      released.key === draftKey && released.text === text && released.files === attach.chips;
     if (same && !sending.current && !stopNow) void deliver(text);
   });
 

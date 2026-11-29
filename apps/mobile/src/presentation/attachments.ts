@@ -5,6 +5,7 @@
 // shows, Send is disabled and says why. Pure, so the unit tests cover it.
 
 import { isImageType, MAX_ATTACHMENTS_PER_MESSAGE, type SendLimits } from "@clawtrate/core";
+import { TOUCH } from "../theme/tokens.ts";
 import {
   DEFAULT_LIMITS,
   messageRefusal,
@@ -40,6 +41,15 @@ export const ATTACH_WORDS = {
 export const removeName = (name: string) => `Remove ${name}`;
 /** A picker that didn't open. */
 export const couldNotOpen = (what: string) => `Couldn't open ${what}.`;
+/** Files a pick gave past the message's limit, which weren't added. */
+export const notAdded = (count: number, most: number) =>
+  `${count === 1 ? "1 file wasn't" : `${count} files weren't`} added. A message can carry up to ${most} files.`;
+
+/** The most of the window's height the chosen files take before they scroll. */
+export const CHIPS_SHARE = 0.2;
+/** The chosen files' tallest: a fifth of the window, never less than one row. */
+export const chipsMaxHeight = (windowHeight: number) =>
+  Math.max(TOUCH.taskRow, Math.round(windowHeight * CHIPS_SHARE));
 
 /** A chosen file as drawn. */
 export type ChipRow = {
@@ -59,7 +69,9 @@ export type AttachedView = {
   note: string | null;
   /** Send is disabled, and this is why; null when it isn't. */
   sendReason: string | null;
-  /** Files still allowed in this message, by the gateway's count and core's own. */
+  /** Files one message may carry, by the gateway's count and core's own. */
+  most: number;
+  /** Files still allowed in this message. */
   room: number;
 };
 
@@ -118,6 +130,7 @@ export function attachedView(
     note,
     sendReason:
       note ?? (overLimit ? ATTACH_WORDS.tooLarge : refused ? ATTACH_WORDS.cannotSend : null),
+    most: Math.min(limits.files, MAX_ATTACHMENTS_PER_MESSAGE),
     room: Math.min(limits.files, MAX_ATTACHMENTS_PER_MESSAGE) - chips.length,
   };
 }
