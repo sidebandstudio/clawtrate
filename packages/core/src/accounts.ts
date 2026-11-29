@@ -9,6 +9,7 @@
 // one request each; no field of the state, no collection and no error message
 // holds them (`withoutSecret`).
 
+import { MAX_CUT_PATHS } from "./bounds.ts";
 import { cleanLine } from "./gateway-names.ts";
 import { openClawAtLeast } from "./gateway-version.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
@@ -37,6 +38,8 @@ export const MAX_EFFORT_LEVELS = 12;
 export const MAX_ORDER_IDS = 16;
 /** Fallback models a bot's model lists, as kept. */
 export const MAX_FALLBACKS = 16;
+/** A gateway frame can carry more backups than the editor can edit. Keep the list whole. */
+export const MAX_DEFAULT_BACKUPS_JSON = 26_214_400;
 /** Bots whose lock a sign-in re-checks. */
 export const MAX_LOCK_CHECKS = 32;
 /** Bots whose `models.authStatus` is read at once. */
@@ -180,6 +183,8 @@ export type KeyProvider = {
 };
 
 export type CatalogModel = {
+  /** The alias projected by the gateway's catalog. */
+  alias?: string;
   provider: string;
   id: string;
   name: string | null;
@@ -598,6 +603,77 @@ export type OrderClear = {
 /** How long a press waits for the gateway's answer before it reads the order to find out. */
 export const ORDER_CLEAR_WAIT_MS = 20_000;
 
+/**
+ * The models every bot uses unless it has its own (gateway-settings.md section 4.1), as one
+ * `config.get` read them. `null` for a setting means it is absent from the config.
+ */
+export type ModelDefaults = {
+  /** `agents.defaults.model.primary`. */
+  primary: string | null;
+  /** The complete configured backup list, including lists longer than the editor supports. */
+  fallbacks: string[] | null;
+  /** `agents.defaults.thinkingDefault`. */
+  thinking: string | null;
+  /** `gateway.reload.mode` is "off": every change restarts OpenClaw (section 7). */
+  reloadOff: boolean;
+  /** The list did not fit in a gateway frame's worth of retained state. */
+  backupsUnread?: boolean;
+};
+
+/** The settings a Models change sets: each is written, or `null` to take it out of the config. */
+export type DefaultsValues = {
+  primary?: string | null;
+  fallbacks?: string[] | null;
+  thinking?: string | null;
+};
+
+/** What a Models save chooses: the default model and thinking; backups change by `edit` alone. */
+export type ChosenDefaults = Omit<DefaultsValues, "fallbacks">;
+
+/** A single edit of the backup list, applied to the list from a fresh gateway read. */
+export type DefaultsBackupEdit = { operation: "add" | "remove"; model: string };
+
+/**
+ * The last change made in Settings › Models from this device, with what it put back
+ * (gateway-settings.md sections 6 and 7). Kept in the state only: Put back is this device's.
+ */
+export type DefaultsChange = {
+  id?: string;
+  canPutBack?: boolean;
+  backupEdit?: DefaultsBackupEdit;
+  /**
+   * `held`: it restarts OpenClaw and waits for Save and restart. `saving`: sent. `restarting`:
+   * written; OpenClaw restarts to apply it. `saved`: read back as written. `changedSince`: read
+   * back holding another value. `notApplied`: saved, and OpenClaw applies it when it next
+   * restarts (reload off on 2026.11.10). `unconfirmed`: not read back in time. `failed`: refused.
+   */
+  status:
+    | "held"
+    | "saving"
+    | "restarting"
+    | "saved"
+    | "changedSince"
+    | "notApplied"
+    | "unconfirmed"
+    | "failed";
+  /** The values before, as the read before the write showed them; only the settings changed. */
+  before: DefaultsValues;
+  /** The values written. */
+  after: DefaultsValues;
+  /** What the read-back found instead, for `changedSince`. */
+  current: DefaultsValues | null;
+  /** It restarts OpenClaw. */
+  restart: boolean;
+  /** This change is a Put back of the one before it. */
+  putBack: boolean;
+  error: string | null;
+  at: number;
+  /** The gateway it was written to. */
+  gatewayId: string | null;
+  /** What was cut to its bound, such as `current.fallbacks` past 16 backups another device left. */
+  cut?: string[];
+};
+
 export type AccountsState = {
   status: "idle" | "loading" | "ready" | "error";
   error: string | null;
@@ -608,6 +684,12 @@ export type AccountsState = {
   labels: boolean;
   /** `agents.defaults.model.primary`. */
   defaultModel: string | null;
+  /** The defaults Settings › Models shows, from the same read; null before one. */
+  defaults: ModelDefaults | null;
+  /** The last change made there from this device. */
+  defaultsChange: DefaultsChange | null;
+  /** Shared accounts that every bot's current auth read shows it can use. */
+  defaultModelAccounts?: string[];
   /** A sign-in for `main` lands in the gateway's standard shared store. */
   mainShared: boolean;
   accounts: GatewayAccount[];
@@ -693,6 +775,8 @@ export const initialAccountsState: AccountsState = {
   readOn: null,
   labels: false,
   defaultModel: null,
+  defaults: null,
+  defaultsChange: null,
   mainShared: false,
   accounts: [],
   methods: [],
@@ -1346,6 +1430,9 @@ function modelRows(answer: unknown): CatalogModel[] {
       id,
       name: str(model.name),
       available: model.available !== false,
+      ...(typeof model.alias === "string" && model.alias.trim()
+        ? { alias: model.alias.trim() }
+        : {}),
       levels,
       defaultLevel: str(model.thinkingDefault),
     });
@@ -1365,6 +1452,107 @@ export function readModelConfig(value: unknown): {
     primary: str(record.primary),
     fallbacks: Array.isArray(record.fallbacks) ? strings(record.fallbacks, MAX_FALLBACKS) : null,
   };
+}
+
+/** The models every bot uses unless it has its own, from one `config.get` answer's `config`. */
+export function readModelDefaults(root: unknown): ModelDefaults {
+  const config = asRecord(root) ?? {};
+  const defaults = asRecord(asRecord(config.agents)?.defaults) ?? {};
+  const model = readModelConfig(defaults.model);
+  const raw = asRecord(defaults.model)?.fallbacks;
+  const fallbacks = Array.isArray(raw)
+    ? raw.filter((each): each is string => typeof each === "string")
+    : null;
+  const backupsUnread =
+    fallbacks !== null && JSON.stringify(fallbacks).length > MAX_DEFAULT_BACKUPS_JSON;
+  return {
+    primary: model.primary,
+    fallbacks: backupsUnread ? null : fallbacks,
+    ...(backupsUnread ? { backupsUnread } : {}),
+    thinking: str(defaults.thinkingDefault),
+    reloadOff: asRecord(asRecord(config.gateway)?.reload)?.mode === "off",
+  };
+}
+
+/** The raw model field whose shape determines how a merge patch will apply. */
+export function defaultsModelOf(root: unknown): unknown {
+  return asRecord(asRecord(asRecord(root)?.agents)?.defaults)?.model;
+}
+
+/** Resolve the aliases OpenClaw exposes through the model catalog without changing stored refs. */
+export function resolveDefaultsModel(
+  ref: string | null,
+  models: readonly CatalogModel[],
+): ModelRef | null {
+  if (!ref) return null;
+  const parsed = parseModelRef(ref);
+  if (parsed && models.some((m) => m.provider === parsed.provider && m.id === parsed.model))
+    return parsed;
+  const key = (parsed?.model ?? ref).trim().toLowerCase();
+  const aliased = models.findLast(
+    (m) => m.alias?.toLowerCase() === key && (!parsed || m.provider === parsed.provider),
+  );
+  return aliased
+    ? { provider: aliased.provider, model: aliased.id, account: parsed?.account ?? null }
+    : parsed;
+}
+
+/** Why a Models change whose earlier values were cut to their bound can't be put back. */
+export const PUT_BACK_CUT =
+  "What this change replaced is too long for Clawtrate to keep, so it can't be put back.";
+
+/**
+ * Whether part of a Models change record was cut to its bound (`cut`), so that a value there is a
+ * digest and not what the gateway had. A full list of cut paths may have let one go.
+ */
+export function defaultsCut(
+  change: DefaultsChange,
+  part: "before" | "after" | "backupEdit",
+): boolean {
+  const cut = change.cut ?? [];
+  return (
+    cut.length >= MAX_CUT_PATHS ||
+    cut.some((path) => path === part || path.startsWith(`${part}.`) || path.startsWith(`${part}[`))
+  );
+}
+
+/** Credential statuses the gateway reports as usable, including non-expiring API keys. */
+export function usableDefaultsAccount(status: string | null): boolean {
+  return status === "ok" || status === "expiring" || status === "static";
+}
+
+/** The values of `fields` as `defaults` holds them. */
+export function defaultsValues(
+  defaults: ModelDefaults,
+  fields: ReadonlyArray<keyof DefaultsValues>,
+): DefaultsValues {
+  const out: DefaultsValues = {};
+  for (const field of fields) out[field] = defaults[field] as never;
+  return out;
+}
+
+/** Every setting `want` names holds the same value in `have`: a list in the same order. */
+export function sameDefaults(want: DefaultsValues, have: DefaultsValues): boolean {
+  for (const field of Object.keys(want) as Array<keyof DefaultsValues>) {
+    const a = want[field] ?? null;
+    const b = have[field] ?? null;
+    if (Array.isArray(a) || Array.isArray(b)) {
+      if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+      if (a.some((each, i) => each !== b[i])) return false;
+    } else if (a !== b) return false;
+  }
+  return true;
+}
+
+/** The merge patch that writes `values` into `agents.defaults`; `null` takes a setting out. */
+export function defaultsPatch(values: DefaultsValues): Record<string, unknown> {
+  const defaults: Record<string, unknown> = {};
+  const model: Record<string, unknown> = {};
+  if ("primary" in values) model.primary = values.primary ?? null;
+  if ("fallbacks" in values) model.fallbacks = values.fallbacks ?? null;
+  if (Object.keys(model).length > 0) defaults.model = model;
+  if ("thinking" in values) defaults.thinkingDefault = values.thinking ?? null;
+  return { agents: { defaults } };
 }
 
 /** What Clawtrate set for a bot, kept with the person's preferences. */
