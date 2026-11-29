@@ -57,23 +57,32 @@ bot in the rail. Open its last selected task if still available, or its most
 recent task otherwise. A link cannot name or create a task. Save the draft of
 the chat being left through the normal composer path.
 
-| State                      | What is shown and what happens                                                                                                                                                                                                                                                                                                                                                                       |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Opened into an empty draft | Open the conversation. Fill the composer. Show and announce “Link text added to your draft. Nothing was sent.” Focus the field with the caret at the end. Drop the notice on edit or navigation.                                                                                                                                                                                                     |
-| Existing draft             | Open the conversation and put the link's text in place of the draft, with nothing asked ("Doing, not asking"). Any non-empty draft counts, including whitespace. Show and announce “Replaced your draft. Nothing was sent.” with “Put it back”, which restores the earlier draft exactly and drops the link's text. Keep the earlier draft until the person sends, edits past it or leaves the chat. |
+| State                      | What is shown and what happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Opened into an empty draft | Open the conversation. Fill the composer. Show and announce “Link text added to your draft. Nothing was sent.” Focus the field with the caret at the end. Drop the notice on edit or navigation.                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Existing draft             | Open the conversation with its draft intact. A draft counts when it holds anything: words, whitespace alone included, attached files, or a chosen skill or command. Show “Replace your draft?” and “You already have a draft in this chat with <Bot>. Replacing it puts the link's text in place of its words.”, followed by what stays: “Its attached file stays.”, “Its attached files stay.”, “Its skill or command stays.”, or both together, as in “Its attached file and its skill or command stay.” Buttons read “Keep draft” and “Replace draft”. Nothing in the draft changes while the choice is open. |
+| Keep draft                 | Close the dialog, leave the draft exactly as it was, its words, files and skill or command, and let the link go. Focus the draft with the caret at the end. Escape does the same.                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Replace draft              | Close the dialog, put the link's text in place of the draft's words, keep its files and its skill or command, and show the opened state. Nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+
+A link's text is only ever sent by an activation that began after the text went
+in: a new press on Send, a new Enter or Space on it, a new Enter in the field,
+or a click that no press or key led to, such as a screen reader's. A press on
+Send held from before and released after, or a key repeating from before, sends
+nothing, whatever else the person does meanwhile.
 
 Use the composer and focus ring from [Visual language, section 8](visual-language.md#8-the-conversation)
 and the composer behaviour from [Conversation, section 15](conversation.md#15-the-composer-during-a-run).
 The status line above the composer uses secondary text and a polite live region.
-It never appears as a message in the transcript. “Put it back” is a button in
-that line, reached by Tab from the field.
+It never appears as a message in the transcript. The choice uses the existing
+confirmation dialog, with the title and description as its accessible name and
+description. Focus begins on “Keep draft”. Tab and Shift+Tab stay inside. While
+it is open, the composer's shortcuts don't act on the draft behind it.
 
 At 1440, 1100 and 800 px, keep the normal rail and conversation layout, with
-the line above the composer. At 390 px the conversation takes the whole pane
-with Back to bots, and the line wraps above the composer. Use the same wording,
-focus order and tokens in light and dark. The prototype's draft states still
-show the earlier Keep draft and Replace draft choice until this conversion is
-built (`doing-not-asking.md`, row D9).
+the line above the composer, and use the centred confirmation card. At 390 px
+the conversation takes the whole pane with Back to bots, the line wraps above
+the composer, and the confirmation uses the existing bottom card with stacked
+buttons. Use the same wording, focus order and tokens in light and dark.
 
 ## 3. When a link cannot open
 
@@ -135,5 +144,6 @@ replacing an existing draft. Explain when the link cannot open.
    Invalid link, No gateway, Different gateway, Chat details unavailable,
    Unknown bot, No chat and Read-only. `?scene=draft` opens the choice, and
    `?link=` accepts an encoded sample URL for validation checks. The prototype
-   stops at editing. Run
+   stops at editing. Its choice predates files and skills in the composer and
+   says Replace discards the draft; section 2's wording is the one built. Run
    `node docs/design/prototype/tools/checks/links.mjs` from the repository root.
