@@ -329,7 +329,8 @@ const keptPlaces = createKept<
 
 /**
  * Where each of the task's runs ends, as the desktop's `buildLive` places it, but after a steer
- * the run took in, which the desktop's places before.
+ * the run took in, which the desktop's places before, and before a message from another bot that
+ * started the next run, which the desktop's places after when the gateway keeps it as its own row.
  */
 export function endPlaces(transcript: Transcript): EndPlaces {
   const active = activeRun(transcript);
@@ -339,6 +340,17 @@ export function endPlaces(transcript: Transcript): EndPlaces {
     echoes: new Set(),
     incomplete: new Set(),
   };
+  // A message from another bot that started a run starts a turn as a person's does, though the
+  // gateway may keep it as a row of its own (OpenClaw 2026.10.6): the run before ends above it.
+  const anchors = new Set(transcript.runs.map((run) => run.anchorItemId));
+  const byBot = transcript.items.filter((item) => item.role !== "user" && anchors.has(item.id));
+  const turns = transcript.items.flatMap((item) =>
+    byBot.includes(item)
+      ? [{ id: item.id, role: "user" }]
+      : item.role === "user" && item.steered === true
+        ? []
+        : [item],
+  );
   for (const run of transcript.runs) {
     // Wherever the run's card is drawn, as the desktop's `buildLive` leaves it (#818).
     const said = saidErrorRow(run);
@@ -346,17 +358,14 @@ export function endPlaces(transcript: Transcript): EndPlaces {
     const place = keptPlaces(
       run,
       null,
-      [run === active, transcript.items, transcript.outbox],
+      [run === active, transcript.items, transcript.outbox, byBot.map((item) => item.id).join(" ")],
       () => {
         if (run.state === "queued" || run.state === "cancelled") return null;
         if (run === active || heldByEngine(run, transcript) || run.anchorItemId === null)
           return { foot: true as const };
         // A message history places inside a run joined it as a steer: what the run wrote after
         // it is the run's too, so its ending follows that (7.7).
-        const next = userMessageAfter(
-          transcript.items.filter((item) => item.role !== "user" || item.steered !== true),
-          run.anchorItemId,
-        );
+        const next = userMessageAfter(turns, run.anchorItemId);
         return { next, ended: endedReply(run, transcript.items, next) };
       },
     );

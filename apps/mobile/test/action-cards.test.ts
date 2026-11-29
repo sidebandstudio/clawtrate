@@ -396,7 +396,7 @@ const isOpen = (line: ReactTestInstance) =>
 /** Touch and hold a line, the conversation still under the finger unless `scrolled`. */
 async function hold(drawn: Drawn, line: ReactTestInstance, scrolled = false) {
   await act(async () => {
-    line.props.onPressIn();
+    line.props.onPressIn({ nativeEvent: {} });
     if (scrolled)
       one(drawn, "transcript").props.onScroll({
         nativeEvent: {
@@ -405,7 +405,7 @@ async function hold(drawn: Drawn, line: ReactTestInstance, scrolled = false) {
           layoutMeasurement: { height: 700 },
         },
       });
-    line.props.onLongPress();
+    line.props.onLongPress({ nativeEvent: {} });
   });
 }
 /** Choose in the last sheet by the words on its button. */

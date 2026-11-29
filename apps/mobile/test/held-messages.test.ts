@@ -347,7 +347,7 @@ const theirs = (drawn: Drawn) => one(drawn, "turn-bot");
 /** Touch and hold a bubble, the conversation still under the finger unless `scrolled`. */
 async function hold(drawn: Drawn, bubble: ReactTestInstance, scrolled = false) {
   await act(async () => {
-    bubble.props.onPressIn();
+    bubble.props.onPressIn({ nativeEvent: {} });
     if (scrolled)
       one(drawn, "transcript").props.onScroll({
         nativeEvent: {
@@ -356,7 +356,7 @@ async function hold(drawn: Drawn, bubble: ReactTestInstance, scrolled = false) {
           layoutMeasurement: { height: 700 },
         },
       });
-    bubble.props.onLongPress();
+    bubble.props.onLongPress({ nativeEvent: {} });
   });
 }
 /** The last sheet the system was asked for: its title and its choices but Cancel. */
@@ -1206,8 +1206,8 @@ describe("touching and holding a message on iPhone (#54)", () => {
       expect(holder!.props).toMatchObject({ accessible: false, delayLongPress: 500 });
       const asked = native.sheets.length;
       await act(async () => {
-        holder!.props.onPressIn();
-        holder!.props.onLongPress();
+        holder!.props.onPressIn({ nativeEvent: {} });
+        holder!.props.onLongPress({ nativeEvent: {} });
       });
       expect(native.sheets, word).toHaveLength(asked + 1);
       expect(sheet().choices).toEqual(["Reply", "React", "Copy", "Select Text"]);

@@ -1060,3 +1060,125 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     client.stop();
   });
 });
+
+describe("where the cards meet how a run ended, on iPhone (#55, #58, #818)", () => {
+  const ERROR = "Out of credits.";
+  const rowsOf = (shown: Task, client: ClawtrateClient, bot: string) =>
+    chatRows(shown, client.store.get().transcripts[shown.key]!, bot, AT, {
+      connected: true,
+      closed: false,
+    }).filter((row) => row.kind !== "stamp");
+  /**
+   * In Marlow's task: a person's run a stop cut off, then Otto's message, whose run fails. The
+   * gateway keeps a bot's message as a user row, or as a row of its own (OpenClaw 2026.10.6).
+   */
+  const ended = (role: "user" | "assistant") => [
+    {
+      role: "user",
+      content: "Look at the map",
+      timestamp: AT,
+      __openclaw: { id: "u0", seq: 1, idempotencyKey: "run-a:user" },
+    },
+    {
+      role: "assistant",
+      content: [{ type: "text", text: "Looking at the" }],
+      stopReason: "aborted",
+      timestamp: AT + 1000,
+      ...meta("a0", 2, { runId: "run-a" }),
+    },
+    {
+      role,
+      content: [{ type: "text", text: "Please check the route" }],
+      provenance: { kind: "inter_session", sourceSessionKey: SENDER, sourceTool: "sessions_send" },
+      senderLabel: "Otto",
+      timestamp: AT + 2000,
+      __openclaw: { id: "i1", seq: 3, idempotencyKey: "run-x:user" },
+    },
+    {
+      role: "assistant",
+      content: [{ type: "text", text: ERROR }],
+      stopReason: "error",
+      errorMessage: ERROR,
+      timestamp: AT + 3000,
+      ...meta("a1", 4, { runId: "run-x" }),
+    },
+  ];
+
+  it.each(["user", "assistant"] as const)(
+    "F-102 F-125 F-433: each run's ending goes to its own run: the run before a bot's message (a %s row) ends above its card, its own reply cut off, and the run the message started ends under it, its error row left to its card",
+    async (role) => {
+      const { client, task: shown } = await chatOn(ended(role), "marlow");
+      await until(() => client.store.get().transcripts[shown.key]?.runs.length === 2);
+      const rows = rowsOf(shown, client, "Marlow");
+      expect(rows.map((row) => `${row.kind}:${row.id}`)).toEqual([
+        "user:u0:0",
+        "bot:a0:1:t0",
+        "note:incomplete:a0:1",
+        "ending:ending:run-a",
+        "received:i1:2",
+        "turn-error:turn-error:run-x",
+      ]);
+      // The message is its card, whatever its run did; the failure is said once, by its card.
+      expect(rows.filter((row) => JSON.stringify(row).includes(ERROR))).toHaveLength(1);
+      client.stop();
+    },
+  );
+
+  it.each([
+    ["after its call", false],
+    ["in its call's row", true],
+  ])(
+    "F-102 F-119: a Messaged card is never a run's ending or its error row: a run that failed %s keeps its card in its call's place, and its failure is its own card",
+    async (_where, together) => {
+      const call = toolCall("c2", "sessions_send", {
+        agentId: "marlow",
+        message: MESSAGE,
+        timeoutSeconds: 180,
+      });
+      const failure = { stopReason: "error", errorMessage: ERROR };
+      const history = [
+        {
+          role: "user",
+          content: "Get the plan checked",
+          timestamp: AT,
+          __openclaw: { id: "u1", seq: 1, idempotencyKey: "run-0:user" },
+        },
+        {
+          role: "assistant",
+          content: together ? [call, { type: "text", text: ERROR }] : [call],
+          ...(together ? failure : {}),
+          timestamp: AT + 2000,
+          ...meta("a1", 2),
+        },
+        result(
+          "c2",
+          "sessions_send",
+          3,
+          JSON.stringify({ status: "ok", runId: "run-r", sessionKey: MARLOW_KEY, reply: REPLY }),
+          { details: { sessionKey: MARLOW_KEY } },
+        ),
+        ...(together
+          ? []
+          : [
+              {
+                role: "assistant",
+                content: [{ type: "text", text: ERROR }],
+                ...failure,
+                timestamp: AT + 4000,
+                ...meta("a4", 4),
+              },
+            ]),
+      ];
+      const { client, task: shown } = await chatOn(history);
+      await until(() => client.store.get().transcripts[shown.key]?.runs[0]?.state === "failed");
+      const rows = rowsOf(shown, client, "Otto");
+      const kinds = rows.map((row) => row.kind);
+      expect(kinds).toContain("messaged");
+      expect(kinds.indexOf("messaged")).toBeLessThan(kinds.indexOf("turn-error"));
+      // The card says what its message did, never the run's failure.
+      const drawn = await draw(client, shown, OTTO);
+      expect(card(drawn, "Messaged Marlow: Could you look over the plan? Replied.")).toBeDefined();
+      client.stop();
+    },
+  );
+});

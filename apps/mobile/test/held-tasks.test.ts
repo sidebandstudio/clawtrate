@@ -392,8 +392,8 @@ async function hold(drawn: Drawn, key: string): Promise<Sheet | undefined> {
   const before = native.sheets.length;
   await act(async () => {
     const target = row(drawn, key);
-    target.props.onPressIn?.();
-    target.props.onLongPress?.();
+    target.props.onPressIn?.({ nativeEvent: {} });
+    target.props.onLongPress?.({ nativeEvent: {} });
   });
   return native.sheets.length > before ? native.sheets.at(-1) : undefined;
 }
@@ -470,9 +470,9 @@ describe("touching and holding a task on iPhone", () => {
     const drawn = await draw(client);
     await act(async () => {
       const target = row(drawn, DISK);
-      target.props.onPressIn();
+      target.props.onPressIn({ nativeEvent: {} });
       one(drawn, "bot-tasks-otto").props.onScroll();
-      target.props.onLongPress();
+      target.props.onLongPress({ nativeEvent: {} });
     });
     expect(native.sheets).toEqual([]);
     client.stop();

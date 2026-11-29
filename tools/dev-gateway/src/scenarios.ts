@@ -1367,8 +1367,17 @@ export const SCENARIOS: Scenario[] = [
     name: "message",
     phrase: "message your partner",
     bots: "Marlow or Pip",
-    summary: "A message to the other bot of the pair, answered in the same call.",
-    steps: () => message("#reply", "Could you look over the plan?", SAME_CALL_REPLY_SECONDS),
+    summary:
+      "A message to the other bot of the pair, answered in the same call: to its main conversation, or to its task the directive names (`#message <task key>`).",
+    steps: (_arg, after = "") => {
+      const sessionKey = lineArg(after);
+      return message(
+        "#reply",
+        "Could you look over the plan?",
+        SAME_CALL_REPLY_SECONDS,
+        sessionKey ? { sessionKey } : {},
+      );
+    },
   },
   {
     name: "message-slow",

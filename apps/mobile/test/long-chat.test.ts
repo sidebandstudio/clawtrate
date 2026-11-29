@@ -357,8 +357,8 @@ const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ 
 /** Touch and hold, the conversation still under the finger. */
 const hold = (node: ReactTestInstance) =>
   act(async () => {
-    node.props.onPressIn();
-    node.props.onLongPress();
+    node.props.onPressIn({ nativeEvent: {} });
+    node.props.onLongPress({ nativeEvent: {} });
   });
 /** Choose in the last sheet by the words on its button. */
 async function choose(label: string) {
@@ -735,14 +735,14 @@ describe("#55: a long chat while a reply streams", () => {
     const [link] = links(renderer);
     expect(link).toBeDefined();
     // Its address held open in its sheet, and the link as the reader last saw it.
-    await act(async () => link!.props.onLongPress());
+    await act(async () => link!.props.onLongPress({ nativeEvent: {} }));
     expect(native.sheets).toHaveLength(1);
 
     // The device learns it: the bot's words don't carry it as written, so they don't change.
     secrets.learn("connection", JSON.stringify({ token: TOKEN }));
     await choose(LINK_WORDS.copy);
     await act(async () => link!.props.onPress({ nativeEvent: {} }));
-    await act(async () => link!.props.onLongPress());
+    await act(async () => link!.props.onLongPress({ nativeEvent: {} }));
     expect(native.copied).toEqual([]);
     expect(native.opened).toEqual([]);
     expect(native.sheets).toHaveLength(1);

@@ -13,6 +13,7 @@ import type { OperatorSession } from "../src/operator.ts";
 import {
   lastStartedTask,
   resolveRound,
+  SAME_CALL_REPLY_SECONDS,
   scenarioRounds,
   SCENARIOS,
   selectScenarios,
@@ -319,6 +320,26 @@ describe("the planner", () => {
     expect(target("pip")).toBe("marlow");
     expect(target("marlow")).toBe("pip");
     expect(target("main")).toBe("marlow");
+  });
+
+  it("messages the other bot's task the directive names, and its main conversation without one", () => {
+    const args = (text: string) =>
+      (
+        planReply([user(text, "pip")], ALL_TOOLS).find((s) => s.kind === "tool") as {
+          arguments: Record<string, unknown>;
+        }
+      ).arguments;
+    expect(args("#message agent:marlow:ios-messaged-here-1a2b")).toEqual({
+      agentId: "marlow",
+      sessionKey: "agent:marlow:ios-messaged-here-1a2b",
+      message: "#reply Could you look over the plan?",
+      timeoutSeconds: SAME_CALL_REPLY_SECONDS,
+    });
+    expect(args("#message")).toEqual({
+      agentId: "marlow",
+      message: "#reply Could you look over the plan?",
+      timeoutSeconds: SAME_CALL_REPLY_SECONDS,
+    });
   });
 
   it("echoes the answers to a question", () => {

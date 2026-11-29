@@ -334,8 +334,8 @@ async function hold(drawn: Drawn, id: string): Promise<Sheet | undefined> {
   const before = native.sheets.length;
   await act(async () => {
     const target = one(drawn, id);
-    target.props.onPressIn?.();
-    target.props.onLongPress?.();
+    target.props.onPressIn?.({ nativeEvent: {} });
+    target.props.onLongPress?.({ nativeEvent: {} });
   });
   return native.sheets.length > before ? native.sheets.at(-1) : undefined;
 }
@@ -451,9 +451,9 @@ describe("pinning and hiding a bot on Home, on a connection that writes", () => 
     const drawn = await draw(made.client);
     await act(async () => {
       const row = one(drawn, "bot-otto");
-      row.props.onPressIn();
+      row.props.onPressIn({ nativeEvent: {} });
       one(drawn, "home").props.onScroll();
-      row.props.onLongPress();
+      row.props.onLongPress({ nativeEvent: {} });
     });
     expect(native.sheets).toEqual([]);
   });
@@ -463,13 +463,13 @@ describe("pinning and hiding a bot on Home, on a connection that writes", () => 
     const drawn = await draw(made.client);
     const sheet = (await hold(drawn, "bot-otto"))!;
     await swipe(drawn, "pip", -120);
-    const pin = one(drawn, "swipe-pin-pip").props.onPress as () => void;
+    const pin = one(drawn, "swipe-pin-pip").props.onPress as (event: unknown) => void;
     made.id.value = "gateway-b";
     made.gateway.dropAll();
     await settle(() => made.client.state.connection.gatewayId === "gateway-b");
     expect(native.dismissed).toBe(1);
     await choose(sheet, "Pin");
-    await act(async () => pin());
+    await act(async () => pin({ nativeEvent: {} }));
     expect(prefsSet(made)).toEqual([]);
     expect(textOf(one(drawn, "task-notice-text"))).toMatch(/^The connection changed/);
     expect(where(drawn)).toEqual({ pinned: [], rows: ["otto", "pip"] });

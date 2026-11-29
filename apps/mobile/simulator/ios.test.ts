@@ -4097,9 +4097,15 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-119 F-121 F-122 F-123 F-124 F-125 F-440: on iPhone, a bot's message to another bot is its Messaged card with the recipient, the message's first line and Replied; touch and hold copies the message, a tap opens it to the message and the reply, and Open in goes to the recipient's Message from card, from where Back returns to the card still open", async () => {
+  it("F-119 F-121 F-122 F-123 F-124 F-125 F-440: on iPhone, a bot's message to another bot is its Messaged card with the recipient, the message's first line and Replied; touch and hold copies the message, a tap opens it to the message and the reply, and Open in goes to the recipient's Message from card, from where Back returns to the card still open, as the phone does when that task is deleted on the gateway", async ({
+    annotate,
+  }) => {
+    await firstRun("pip", annotate);
+    await firstRun("marlow", annotate);
     const { key } = await gatewayTask("pip", "Messaged check");
-    // Pip messages Marlow, who replies in the same call (the scripted model's `#message`).
+    // The task of Marlow's the message goes to: one the gateway can delete, as it can't a main task.
+    const there = await gatewayTask("marlow", "Messaged here");
+    // Pip messages it, and Marlow replies in the same call (the scripted model's `#message`).
     const card = {
       id: "messaged-toggle",
       text: "Messaged Marlow: #reply Could you look over the plan\\? Replied\\.",
@@ -4107,7 +4113,7 @@ describe("the iOS app", () => {
     try {
       await gatewayCall("chat.send", {
         sessionKey: key,
-        message: "#message",
+        message: `#message ${there.key}`,
         idempotencyKey: `ios-messaged-${Date.now().toString(36)}`,
       });
       await until(
@@ -4158,13 +4164,29 @@ describe("the iOS app", () => {
         tap({ id: "back" }),
         waitFor(card, 20_000),
         see({ id: "messaged-reply" }),
+        scrollTo({ id: "messaged-open" }, "DOWN"),
+        tap({ id: "messaged-open" }),
+        waitFor({ id: "messaged-toggle", text: "Message from Pip: .*" }, 60_000),
+        still,
+      ]);
+      // Marlow's task deleted on the gateway while it shows: the phone goes back to Pip's chat,
+      // the card still open.
+      await gatewayCall("sessions.delete", { key: there.key, deleteTranscript: true });
+      await steps("messaged-gone", [
+        waitFor(card, 60_000),
+        see({ id: "messaged-reply" }),
+        notSee({ id: "messaged-toggle", text: "Message from Pip: .*" }),
+      ]);
+      await shoot("messaged-gone");
+      await steps("messaged-home", [
         tap({ id: "back" }),
         waitFor({ id: "bot-tasks-pip" }, 20_000),
         tap({ id: "back" }),
         waitFor({ id: "home" }, 20_000),
       ]);
     } finally {
-      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+      for (const each of [key, there.key])
+        await gatewayCall("sessions.delete", { key: each, deleteTranscript: true }).catch(() => {});
     }
   });
 });

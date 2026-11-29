@@ -210,7 +210,7 @@ function strings(node: ReactNode): string[] {
 
 const press = (element: Element | undefined) => {
   expect(element?.props.onPress).toBeTypeOf("function");
-  (element!.props.onPress as () => void)();
+  (element!.props.onPress as (event: unknown) => void)({ nativeEvent: {} });
 };
 
 /** A style as one object, however it was given. */

@@ -283,8 +283,8 @@ const settle = (check: () => boolean) => act(() => until(check));
 /** Touch and hold a bubble, then choose in the system's sheet by the words on its button. */
 async function holdAndChoose(bubble: ReactTestInstance, label: string) {
   await act(async () => {
-    bubble.props.onPressIn();
-    bubble.props.onLongPress();
+    bubble.props.onPressIn({ nativeEvent: {} });
+    bubble.props.onLongPress({ nativeEvent: {} });
   });
   const last = native.sheets.at(-1)!;
   const index = last.options.options.indexOf(label);

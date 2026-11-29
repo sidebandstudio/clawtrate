@@ -588,8 +588,8 @@ describe("the list and the chip, on the phone", () => {
     // A reply bar 200 points tall: half of what the keyboard and it leave.
     const bubble = one(drawn, "turn-bot");
     await act(async () => {
-      bubble.props.onPressIn();
-      bubble.props.onLongPress();
+      bubble.props.onPressIn({ nativeEvent: {} });
+      bubble.props.onLongPress({ nativeEvent: {} });
     });
     const sheet = native.sheets.at(-1)!;
     await act(async () => sheet.choose(sheet.options.options.indexOf("Reply")));

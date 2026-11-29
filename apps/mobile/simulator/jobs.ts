@@ -59,7 +59,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-022 F-056 F-277 F-278:", // new, not timed yet
     "F-112 F-113 F-114 F-292 F-302 F-303:", // new, not timed yet
     "F-243 F-260 F-283:", // 25, on one slow run
-    "F-119 F-121 F-122 F-123 F-124 F-125 F-440:", // new, not timed yet, pairs read-only first
+    "F-119 F-121 F-122 F-123 F-124 F-125 F-440:", // new, not timed yet, pairs read-only first, after Pip's and Marlow's first runs
   ],
   [
     "F-091 F-093 F-293 F-429 F-430 F-431:", // new, not timed yet, with the job's pairing

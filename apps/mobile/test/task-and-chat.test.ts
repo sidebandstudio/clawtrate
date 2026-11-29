@@ -361,8 +361,8 @@ const settle = (check: () => boolean) => act(() => until(check));
 /** Touch and hold, as iOS reports it: the press-in, then the long press. */
 const hold = (node: ReactTestInstance) =>
   act(async () => {
-    node.props.onPressIn?.();
-    node.props.onLongPress?.();
+    node.props.onPressIn?.({ nativeEvent: {} });
+    node.props.onLongPress?.({ nativeEvent: {} });
   });
 const choose = (sheet: Sheet, words: string) =>
   act(async () => sheet.choose(sheet.options.options.indexOf(words)));
