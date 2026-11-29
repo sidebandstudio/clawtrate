@@ -355,6 +355,25 @@ describe("a creation the gateway refused", () => {
 });
 
 describe("a creation asked for while the connection is down (#749)", () => {
+  it("F-282 #1175: refused when its access wait ends on another gateway, it keeps nothing a retry could take there", async () => {
+    const { client, gateway } = await openTask();
+    try {
+      await until(() => client.state.connection.gatewayId === "gateway-test");
+      gateway.refuseConnections = true;
+      gateway.dropAll();
+      await until(() => client.state.connection.status !== "connected");
+      const creation = client.createTask("otto", "do this");
+      creation.catch(() => {});
+      gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "replacement" });
+      gateway.refuseConnections = false;
+      await expect(creation).rejects.toThrow("written for another gateway");
+      // Nothing was asked of any gateway, and no record of it is left to retry.
+      expect(client.state.creations).toEqual([]);
+      expect(gateway.calls("sessions.create")).toEqual([]);
+    } finally {
+      client.stop();
+    }
+  });
   it("F-282: asks a read-only device's access of no other gateway answering at the same address", async () => {
     const { client, gateway } = await openTask({ held: READ_SCOPES });
     try {

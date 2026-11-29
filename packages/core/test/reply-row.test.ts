@@ -7,13 +7,15 @@ import { mapHistory } from "../src/mapping.ts";
 import {
   applyAgentEvent,
   emptyActivity,
+  markEndsUnread,
   RawTable,
+  replyAwaited,
   replyRow,
   runsFromHistory,
   type Run,
 } from "../src/runs.ts";
-import { agentEvent, openTask, questionRecord } from "./client-harness.ts";
-import { until } from "./fake-gateway.ts";
+import { agentEvent, KEY, openTask, questionRecord } from "./client-harness.ts";
+import { deferred, GatewayError, until } from "./fake-gateway.ts";
 
 describe("what the stream was followed from is forgotten when frames may have been missed", () => {
   const followedRun = async () => {
@@ -333,5 +335,157 @@ describe("F-551's run on each version: the answer's row is known while the run g
       answerRow,
     ]);
     expect(replyRow(run, items)).toEqual({ itemId: items[1]!.id, block: 4 });
+  });
+});
+
+describe("#912: an ended run's reply is drawn from the run until a read asked after its end lands", () => {
+  it("a stop after a reconnect: the read asked before it doesn't end the wait, the next one does", async () => {
+    const { client, gateway, transcript } = await openTask();
+    for (const payload of [
+      agentEvent("run-9", 1, "lifecycle", { phase: "start", startedAt: 1_001 }),
+      agentEvent("run-9", 2, "assistant", { text: "Half an", delta: "Half an", itemId: "s:0" }),
+    ])
+      gateway.emit("agent", payload);
+    await until(() => transcript().runs[0]?.text === "Half an");
+    const person = { role: "user", content: "Check the disk.", __openclaw: { id: "u1", seq: 1 } };
+    // The reconnect's read is asked while the run goes on, and answered after it stopped.
+    const before = deferred<unknown>();
+    gateway.handlers["chat.history"] = () => before.promise;
+    gateway.dropAll();
+    await until(() => client.state.connection.status === "connected");
+    await until(() => gateway.calls("chat.history").length === 2);
+    const after = deferred<unknown>();
+    gateway.handlers["chat.history"] = () => after.promise;
+    gateway.emit("chat", { runId: "run-9", sessionKey: KEY, seq: 3, state: "aborted" });
+    await until(() => transcript().runs[0]?.state === "stopped");
+    expect(transcript().runs[0]!.endUnread).toBe(true);
+    before.resolve({ messages: [person], inFlightRun: { runId: "run-9" } });
+    await until(() => transcript().items.length === 1);
+    expect(transcript().runs[0]!.state).toBe("stopped");
+    expect(replyAwaited(transcript().runs[0]!, transcript().items)).toBe(true);
+    after.resolve({
+      messages: [
+        person,
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "Half an" }],
+          stopReason: "aborted",
+          __openclaw: { id: "a1", seq: 2, runId: "run-9" },
+        },
+      ],
+    });
+    await until(() => transcript().items.length === 2);
+    expect(transcript().runs[0]!.endUnread).toBeUndefined();
+    expect(replyAwaited(transcript().runs[0]!, transcript().items)).toBe(false);
+    client.stop();
+  });
+
+  it("a read asked again after the end that came between its tries ends the wait", async () => {
+    const { client, gateway, transcript } = await openTask();
+    for (const payload of [
+      agentEvent("run-9", 1, "lifecycle", { phase: "start", startedAt: 1_001 }),
+      agentEvent("run-9", 2, "assistant", { text: "Half an", delta: "Half an", itemId: "s:0" }),
+    ])
+      gateway.emit("agent", payload);
+    await until(() => transcript().runs[0]?.text === "Half an");
+    const person = { role: "user", content: "Check the disk.", __openclaw: { id: "u1", seq: 1 } };
+    // The reconnect's first try fails as the run stops; the try after it is asked after the end.
+    let tries = 0;
+    const later = deferred<unknown>();
+    gateway.handlers["chat.history"] = () => {
+      tries += 1;
+      if (tries === 1) {
+        gateway.emit("chat", { runId: "run-9", sessionKey: KEY, seq: 3, state: "aborted" });
+        throw new GatewayError({ code: "UNAVAILABLE", message: "The gateway is starting." });
+      }
+      if (tries > 2) return later.promise;
+      return {
+        messages: [
+          person,
+          {
+            role: "assistant",
+            content: [{ type: "text", text: "Half an" }],
+            stopReason: "aborted",
+            __openclaw: { id: "a1", seq: 2, runId: "run-9" },
+          },
+        ],
+      };
+    };
+    gateway.dropAll();
+    await until(() => transcript().items.length === 2);
+    expect(tries).toBe(2);
+    expect(transcript().runs[0]!.endUnread).toBeUndefined();
+    client.stop();
+  });
+
+  it("a run the read asked after its end renames to its send's id: that read ends the wait", async () => {
+    const { client, gateway, transcript } = await openTask();
+    // Another device's send: this client learns its id only from the read's user row.
+    gateway.handlers["chat.history"] = () => ({
+      messages: [
+        {
+          role: "user",
+          content: "Check the disk.",
+          __openclaw: { id: "u1", idempotencyKey: "peer-c:user" },
+        },
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "All clean." }],
+          stopReason: "stop",
+          __openclaw: { id: "a1", seq: 2, runId: "run-9" },
+        },
+      ],
+    });
+    for (const payload of [
+      agentEvent("run-9", 1, "lifecycle", { phase: "start", startedAt: 1_001 }),
+      agentEvent("run-9", 2, "tool", { toolCallId: "c1", name: "ls", phase: "start", args: {} }),
+      agentEvent("run-9", 3, "tool", { toolCallId: "c1", name: "ls", phase: "result", result: {} }),
+      agentEvent("run-9", 4, "assistant", {
+        text: "All clean.",
+        delta: "All clean.",
+        itemId: "s:0",
+      }),
+      agentEvent("run-9", 5, "lifecycle", { phase: "end", endedAt: 1_002 }),
+    ])
+      gateway.emit("agent", payload);
+    await until(() => transcript().runs[0]?.id === "peer-c");
+    // The page holds the reply but not the call it followed: only the read ending the wait keeps
+    // the reply from being drawn twice, from history and from the run.
+    expect(replyAwaited(transcript().runs[0]!, transcript().items)).toBe(false);
+    expect(transcript().runs[0]!.endUnread).toBeUndefined();
+    client.stop();
+  });
+
+  it("the gateway's end of a run history only inferred to have ended starts the wait", () => {
+    const ctx = { sessionKey: KEY, now: 5_000, raw: new RawTable() };
+    const event = (seq: number, stream: string, data: Record<string, unknown>) => ({
+      runId: "run-9",
+      seq,
+      stream,
+      ts: 1_000 + seq,
+      sessionKey: KEY,
+      data,
+    });
+    let activity = emptyActivity;
+    for (const payload of [
+      event(1, "lifecycle", { phase: "start" }),
+      event(2, "assistant", { text: "Half an", delta: "Half an", itemId: "s:0" }),
+    ])
+      activity = applyAgentEvent(activity, payload, ctx).activity;
+    const inferred = {
+      ...activity,
+      runs: [
+        { ...activity.runs[0]!, state: "completed" as const, endedAt: 1_003, outcomeKnown: false },
+      ],
+    };
+    const ended = applyAgentEvent(inferred, event(3, "lifecycle", { phase: "end" }), ctx).activity;
+    expect(ended.runs[0]!.outcomeKnown).toBe(true);
+    const marked = markEndsUnread(inferred, ended);
+    expect(marked.runs[0]!.endUnread).toBe(true);
+    // Once that end is known, the gateway's end again is not a new one.
+    const { endUnread: _read, ...known } = marked.runs[0]!;
+    const read = { ...marked, runs: [known] };
+    const again = applyAgentEvent(read, event(4, "lifecycle", { phase: "end" }), ctx).activity;
+    expect(markEndsUnread(read, again).runs[0]!.endUnread).toBeUndefined();
   });
 });

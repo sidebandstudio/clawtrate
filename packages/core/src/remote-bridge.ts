@@ -168,6 +168,8 @@ export function createRemoteBridge(options: RemoteBridgeOptions): Promise<Clawtr
               ...state.connection,
               status: "reconnecting",
               retryAt: now() + retryMs,
+              // The gateway's restart notice is timed by the host; without the host it can't end.
+              restart: null,
               error: { code: "HOST_UNREACHABLE", message: "Lost the preview host", hint: null },
             },
           });
