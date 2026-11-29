@@ -19,7 +19,6 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { INSTALL_OPENCLAW_VERSION } from "../../packages/core/src/setup.ts";
 import { appEnv } from "../desktop-driver.ts";
-import { emptySaveRecord, saveDuringRestart, watchGatewayProcess } from "./account-save.ts";
 import { SCRIPTED_REPLY, scriptedProvider, successfulScriptedRequests } from "./provider.ts";
 import {
   assertPublic,
@@ -169,7 +168,6 @@ let connectedAt: number | undefined;
 let provider: Server | undefined;
 let accountSheet: RawResult["accountSheet"] = null;
 let accountProbe: RawResult["accountProbe"] = null;
-const accountSave = emptySaveRecord();
 let notFoundAdvancedCount: number | null = null;
 
 const system = observeMac(raw);
@@ -563,61 +561,29 @@ async function waitForGatewayReturn(deadline: number) {
   throw new Stop("reconnect-not-observed", "Connected was not seen after Reconnecting.");
 }
 
-/** The LaunchAgent the app installs the gateway as (`apps/desktop/src/setup/install.ts`). */
-const GATEWAY_SERVICE = "ai.openclaw.clawtrate";
-
-/** The gateway service's running process id, null when none runs; throws when it can't tell. */
-async function gatewayPid(): Promise<number | null> {
-  try {
-    const { stdout } = await run("/bin/launchctl", ["list", GATEWAY_SERVICE], { timeout: 2000 });
-    const pid = /"PID" = (\d+);/.exec(stdout)?.[1];
-    return pid === undefined ? null : Number(pid);
-  } catch (error) {
-    // launchctl exits with a status when the service is not loaded: then nothing runs.
-    if (typeof (error as { code?: unknown }).code === "number") return null;
-    throw error;
-  }
-}
-
 async function configureAccount() {
   let fixture: Awaited<ReturnType<typeof scriptedProvider>>;
   try {
-    fixture = await scriptedProvider(profile, appData!, note, join(raw, "account-save.txt"));
+    fixture = await scriptedProvider(profile, appData!, note);
     provider = fixture.server;
+    fixture.applyConfig();
   } catch (error) {
     throw new Stop("fixture-failed", show(error));
   }
+  moments.config = now();
   // The account is saved while the gateway restarts for the new config, before the app
   // sees it connected again, so the open picker has to notice the account by itself.
-  const watch = watchGatewayProcess(gatewayPid, now);
-  let handOff: Awaited<ReturnType<typeof saveDuringRestart>>;
+  const saving = fixture.saveAccount().then(() => {
+    moments.saved = now();
+  });
+  void saving.catch(() => undefined);
+  await waitForGatewayReturn(performance.now() + 150_000);
   try {
-    handOff = await saveDuringRestart({
-      attempt: fixture.attemptSave,
-      applyConfig: () => {
-        fixture.applyConfig();
-        moments.config = now();
-      },
-      waitForReturn: async () => {
-        await waitForGatewayReturn(performance.now() + 150_000);
-        await watch.stop();
-        return moments.railConnected!;
-      },
-      now,
-      record: accountSave,
-    });
+    await saving;
   } catch (error) {
-    // Only the config write fails before it is written; later stops keep their own outcome.
-    throw moments.config === null ? new Stop("fixture-failed", show(error)) : error;
-  } finally {
-    await watch.stop();
-    accountSave.gatewayProcess = watch.change(moments.config);
+    throw new Stop("fixture-failed", show(error));
   }
-  moments.saved = handOff.savedAt;
-  if (handOff.stop === "account-save-failed") {
-    throw new Stop("account-save-failed", "OpenClaw did not save the scripted account.");
-  }
-  if (handOff.stop === "account-saved-after-reconnect") {
+  if (!(moments.saved! < moments.railConnected!)) {
     throw new Stop("account-saved-after-reconnect", "The account was saved after Connected.");
   }
 }
@@ -889,7 +855,6 @@ try {
     appOutput: existsSync(appOutput) ? readFileSync(appOutput, "utf8") : null,
     accountSheet,
     accountProbe,
-    accountSave: accountSave.attempts > 0 ? accountSave : null,
     accountTiming: {
       configAt: at(moments.config),
       savedAt: at(moments.saved),
