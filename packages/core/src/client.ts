@@ -5944,20 +5944,33 @@ export class ClawtrateClient {
    * nothing is sent again by itself. It settles as a withdrawn steer does (`markWithdrawn`): Not
    * sent, its own run gone, its files kept, in Clawtrate's words. The person's next press takes the
    * withdrawn steer's path in `retryMessage`: a new id, the same gateway, text, files and place, and
-   * a not-run retry, whose one key every device shares, is refused there.
+   * a not-run retry, whose one key every device shares, is refused there. If the person pressed
+   * Stop on its own run, that Stop is confirmed here: what waits behind it is parked, Not sent, as
+   * after any confirmed Stop (`parkAfterStop`), in the same update that takes the run away.
    */
   private settleStoppedBeforeItRan(key: string, messageId: string): void {
     if (!this.outgoing(key, messageId)) return;
-    this.updateActivity(key, (activity) => ({
-      ...updateMessage(activity, messageId, {
+    this.updateActivity(key, (activity) => {
+      const own = (run: Run) => run.id === messageId && run.origin === "local";
+      const settled = updateMessage(activity, messageId, {
         status: "not-sent",
         steer: "withdrawn",
         runId: null,
         notSentReason: "stopped-before-it-ran",
         error: STOPPED_BEFORE_IT_REACHED,
-      }),
-      runs: activity.runs.filter((run) => run.id !== messageId || run.origin !== "local"),
-    }));
+      });
+      const parked = activity.runs.some((run) => own(run) && run.state === "stopping")
+        ? parkAfterStop(
+            activity,
+            {
+              ...settled,
+              runs: settled.runs.map((run) => (own(run) ? { ...run, state: "stopped" } : run)),
+            },
+            this.now(),
+          )
+        : settled;
+      return { ...parked, runs: parked.runs.filter((run) => !own(run)) };
+    });
   }
 
   /**

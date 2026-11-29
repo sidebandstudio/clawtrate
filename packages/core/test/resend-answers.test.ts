@@ -210,6 +210,35 @@ describe("Resend on a message the gateway says was stopped before it ran (#1299)
     task.done();
   });
 
+  it("a Stop pressed on it with a message queued behind: the gateway's answer confirms the Stop, and the queued one stays Not sent", async () => {
+    const answer = deferred<unknown>();
+    const task = await sentOnce([() => answer.promise]);
+    task.client.retryMessage(KEY, task.id);
+    await until(() => task.sends().length === 2);
+    await until(() => task.transcript().runs.some((run) => run.id === task.id));
+    const later = task.client.sendMessage(KEY, "Later words.", { mode: "queue" });
+    await until(() => task.transcript().outbox[1]?.status === "queued");
+    void task.client.stopRun(KEY, task.id);
+    await until(() => task.transcript().runs.some((run) => run.state === "stopping"));
+    answer.reject(new GatewayError(CANCELLED));
+    await until(() => task.transcript().outbox[0]?.status === "not-sent");
+    await sleep(200);
+    expect(task.sends().map((send) => send.message)).toEqual(["Read this.", "Read this."]);
+    expect(task.transcript().outbox.map((message) => [message.id, message.status])).toEqual([
+      [task.id, "not-sent"],
+      [later, "not-sent"],
+    ]);
+    // Its own run is gone, and the queued one's run ended as any Stop ends it: nothing starts.
+    expect(task.transcript().runs.some((run) => run.id === task.id)).toBe(false);
+    expect(
+      task
+        .transcript()
+        .runs.filter((run) => run.id === later)
+        .map((run) => run.state),
+    ).toEqual(["cancelled"]);
+    task.done();
+  });
+
   it("an UNAVAILABLE that names the same reason is not taken for it: Failed, as any refusal", async () => {
     const task = await sentOnce([
       refuse({ code: "UNAVAILABLE", message: "x", details: { reason: "chat-input-cancelled" } }),
