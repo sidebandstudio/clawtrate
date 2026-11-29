@@ -740,9 +740,11 @@ export type OutgoingMessage = {
   /**
    * Why a Not sent message waits, when it is about its files: `another-gateway`, they were
    * attached for a gateway this connection isn't, and are kept for it (Send works there again);
-   * `files-unavailable`, they are gone, so it can only be written again with them.
+   * `files-unavailable`, they are gone, so it can only be written again with them. Or about its
+   * task (#157), which the gateway said is gone (`task-gone`: deleted, or started over in another
+   * session) or archived (`task-archived`): it can only go to a new task the person starts with it.
    */
-  notSentReason?: "another-gateway" | "files-unavailable";
+  notSentReason?: "another-gateway" | "files-unavailable" | "task-gone" | "task-archived";
   text: string;
   /**
    * How it was delivered: a new run, a steer into the active run, or queued

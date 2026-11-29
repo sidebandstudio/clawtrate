@@ -513,6 +513,27 @@ const FILES_GATEWAY_UNKNOWN =
   "Clawtrate couldn't tell which gateway its files were for, so it didn't send them. To send it, attach them to a new message.";
 /** A message that declares files this device no longer holds never goes without them. */
 const FILES_NOT_HELD = "Its files are no longer held; attach them again.";
+/** A message the gateway refused because the task on screen is no longer there (#157). */
+const TASK_GONE = "This task was deleted or started over, so this message wasn't sent.";
+/** A message the gateway refused because its task is archived (#157). */
+const TASK_ARCHIVED = "This task was archived, so this message wasn't sent.";
+
+/**
+ * Whether the gateway refused a send because the task it was written in is gone, in OpenClaw
+ * 2026.10.6's own words (#157): `task-gone`, the key no longer holds the session the message
+ * named (`active-leaf-changed`), or the task was deleted or replaced while the gateway was taking
+ * it; `task-archived`, the task is archived. Each refusal started nothing.
+ */
+function taskGoneRefusal(error: unknown): "task-gone" | "task-archived" | null {
+  if (!(error instanceof GatewayProtocolRequestError) || error.gatewayCode !== "INVALID_REQUEST")
+    return null;
+  if (asRecord(error.details)?.reason === "active-leaf-changed") return "task-gone";
+  if (/^Session ".*" (was deleted|changed) while starting work\. Retry\.$/s.test(error.message))
+    return "task-gone";
+  if (/^Session ".*" is archived\. Restore it before starting new work\.$/s.test(error.message))
+    return "task-archived";
+  return null;
+}
 /** Why a waiting message is not sent to the gateway that answered (`deliver`). */
 const WRITTEN_FOR_ANOTHER =
   "This message was written for another gateway, or one that hasn't said which it is, so it wasn't sent.";
@@ -1963,15 +1984,25 @@ export class ClawtrateClient {
   /**
    * Each followed task's last history read: the session it was read in, when known, and the
    * connection (`epoch`). Only such a read of the row's session titles a task
-   * (`settleFirstMessage`).
+   * (`settleFirstMessage`). `shown`: the id of the last session any read of it named, kept through
+   * a read that names none, which a deleted task's does: what a message sent there is for
+   * (`shownSession`).
    */
-  private readonly historyReads = new Map<string, { session: string | null; epoch: number }>();
+  private readonly historyReads = new Map<
+    string,
+    { session: string | null; epoch: number; shown: string | null }
+  >();
   /**
    * Each outgoing message's session and connection (`epoch`) when it entered the outbox, by
    * message id. Only a message sent in a history read's session on its connection titles a task
    * (`settleFirstMessage`); gone when the message leaves the outbox or its task is let go.
+   * `shown`: the id of the session on screen as it was written, the only one the gateway may admit
+   * it into (`shownSession`, #157).
    */
-  private readonly outboxOrigins = new Map<string, { session: string | null; epoch: number }>();
+  private readonly outboxOrigins = new Map<
+    string,
+    { session: string | null; epoch: number; shown: string | null }
+  >();
   /**
    * Tasks this client names (#750), by key, oldest first: `waiting` until the gateway accepts the
    * message it is named from (`TaskNaming`), `naming` while the name is made. Only the device that sends a task's
@@ -4087,7 +4118,16 @@ export class ClawtrateClient {
       );
     // As it will be sent, its reply reference included; checked again at delivery.
     this.checkSize(
-      this.sendParams(key, body, "x".repeat(36), "followup", attachments, options.replyToId),
+      this.sendParams(
+        key,
+        body,
+        "x".repeat(36),
+        "followup",
+        attachments,
+        options.replyToId,
+        undefined,
+        this.shownSession(key),
+      ),
     );
     const bytes = attachments.reduce((sum, each) => sum + decodedBytes(each.content), 0);
     if (this.attachmentBytes + bytes > MAX_RETAINED_ATTACHMENT_BYTES) {
@@ -4151,7 +4191,11 @@ export class ClawtrateClient {
         this.dropSentPictures(id);
       }
     }
-    this.outboxOrigins.set(message.id, { session: this.messageSession(key), epoch: this.epoch });
+    this.outboxOrigins.set(message.id, {
+      session: this.messageSession(key),
+      epoch: this.epoch,
+      shown: this.shownSession(key),
+    });
     this.updateActivity(key, (activity) => {
       const withMessage = { ...activity, outbox: [...activity.outbox, message] };
       // A held message starts nothing: once the question settles it is queued, as a turn of its own.
@@ -4359,9 +4403,10 @@ export class ClawtrateClient {
     attachments: OutgoingAttachment[],
     replyToId?: string,
     marked = !goesUnmarked(text),
+    sessionId: string | null = null,
   ) {
     return chatSendParams(
-      { sessionKey: key, text, idempotencyKey, queueMode, replyToId: replyToId ?? null },
+      { sessionKey: key, text, idempotencyKey, queueMode, replyToId: replyToId ?? null, sessionId },
       attachments,
       marked,
     );
@@ -5207,7 +5252,11 @@ export class ClawtrateClient {
     this.openSession(key, true);
     const outbox = this.state.transcripts[key]?.outbox ?? [];
     if (!outbox.some((each) => each.id === id) && outbox.length < MAX_OUTBOX_PER_TASK)
-      this.outboxOrigins.set(id, { session, epoch: this.epoch });
+      this.outboxOrigins.set(id, {
+        session,
+        epoch: this.epoch,
+        shown: session?.split("\u0000")[0] ?? null,
+      });
     this.updateActivity(key, (activity, ctx) => {
       if (activity.outbox.some((each) => each.id === id)) return activity;
       const next = startLocalRun(
@@ -5562,6 +5611,9 @@ export class ClawtrateClient {
         this.attachmentContent.get(messageId)?.files ?? [],
         message.replyToId,
         marked,
+        // The session on screen as it was written, through every wait and retry; one written
+        // before any session was known takes the one on screen now.
+        this.outboxOrigins.get(messageId)?.shown ?? this.shownSession(key),
       );
       this.checkSize(params);
       // A send that starts its own run names that run's request: what a failed turn's
@@ -5647,6 +5699,12 @@ export class ClawtrateClient {
         error instanceof SendTooLargeError ||
         error instanceof NotSentError
       ) {
+        // Its task is gone or archived: it waits, Not sent, for the person to choose a new task.
+        const gone = taskGoneRefusal(error);
+        if (gone) {
+          this.parkNotSent(key, messageId, gone, gone === "task-gone" ? TASK_GONE : TASK_ARCHIVED);
+          return;
+        }
         // Refused by the gateway, or never sent: it did not happen.
         this.failDelivery(key, messageId, error, !(error instanceof NotSentError));
         return;
@@ -11883,6 +11941,19 @@ export class ClawtrateClient {
     if (verdict !== "quiet" && epoch === this.epoch) this.publishTasks();
   }
 
+  /**
+   * The session id a message sent to `key` names, so that the gateway admits it only into that
+   * session (`chatSendParams`, #157): the one its history on screen was last read in, else, before
+   * any read named one, the one its row names. A replacement's row never displaces what is on
+   * screen. None when neither is known, as for a bot's task that doesn't exist yet: such a
+   * message goes unchecked, as before.
+   */
+  private shownSession(key: string): string | null {
+    const shown =
+      this.historyReads.get(key)?.shown ?? sessionOfRow(this.rows.get(capId(key, MAX_ID_CHARS)));
+    return shown?.split("\u0000")[0] ?? null;
+  }
+
   /** The session a message entering `key`'s outbox belongs to: the row's, else its current read's. */
   private messageSession(key: string): string | null {
     const row = sessionOfRow(this.rows.get(capId(key, MAX_ID_CHARS)));
@@ -12609,9 +12680,11 @@ export class ClawtrateClient {
       // since is another session's, and takes no title from this read); with that row's revision
       // when the reply names the same id without one.
       const read = sessionOfRow(asRecord(history?.sessionInfo)) ?? sessionOfRow(history);
+      const session = read === null || asked?.startsWith(`${read}\u0000`) ? asked : read;
       this.historyReads.set(key, {
-        session: read === null || asked?.startsWith(`${read}\u0000`) ? asked : read,
+        session,
         epoch: this.epoch,
+        shown: session?.split("\u0000")[0] ?? this.historyReads.get(key)?.shown ?? null,
       });
       const rebuilt: Transcript = {
         ...current,

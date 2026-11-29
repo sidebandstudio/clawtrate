@@ -5,7 +5,7 @@
 
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "./attachments.ts";
 import { utf8Length } from "./encoding.ts";
-import { CLAWTRATE_WORK_CONTEXT, goesUnmarked } from "./send-marker.ts";
+import { CLAWTRATE_WORK_CONTEXT, goesUnmarked, isStopRequest } from "./send-marker.ts";
 import type { SendLimits } from "./types.ts";
 
 /** A file as a request carries it, its content aside: what its size depends on. */
@@ -20,6 +20,8 @@ export type SendShape = {
   idempotencyKey: string;
   queueMode: "steer" | "followup";
   replyToId?: string | null;
+  /** The session of its task the message is for, when one is known (`chatSendParams`). */
+  sessionId?: string | null;
   files: SizedFile[];
 };
 
@@ -39,12 +41,24 @@ export const attachmentType = (mimeType: string) =>
  * The `chat.send` parameters, built only here. `content` is each file's base64. `marked`: the
  * message says it comes from Clawtrate (`send-marker.ts`), unless it is a command or a stop word
  * (`goesUnmarked`); a message the gateway refused it on goes without it.
+ *
+ * A message for a known session names it, with `expectedLeafEntryId: null` (#157): OpenClaw
+ * 2026.10.6 then admits it only while the key still holds that session, and otherwise refuses it
+ * as `active-leaf-changed` and starts nothing, where a plain send to a deleted task's key makes a
+ * new, empty task there. The check runs as the gateway admits the message, so no deletion can
+ * come between them. It doesn't run for a steer (`queueMode: "steer"`), which goes without it, and
+ * the gateway's stop path checks a null row without the allowance an ordinary send has, so a
+ * stop (`isStopRequest`), which starts no task, goes without it too.
  */
 export function chatSendParams<A extends { fileName: string; mimeType: string; content: string }>(
   shape: Omit<SendShape, "files">,
   attachments: Array<A & { type: string }>,
   marked = !goesUnmarked(shape.text),
 ) {
+  const checked =
+    shape.sessionId && shape.queueMode === "followup" && !isStopRequest(shape.text)
+      ? shape.sessionId
+      : null;
   return {
     sessionKey: shape.sessionKey,
     message: shape.text,
@@ -54,6 +68,7 @@ export function chatSendParams<A extends { fileName: string; mimeType: string; c
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(shape.replyToId ? { replyToId: shape.replyToId } : {}),
     ...(marked ? { workContext: CLAWTRATE_WORK_CONTEXT } : {}),
+    ...(checked ? { sessionId: checked, expectedLeafEntryId: null } : {}),
   };
 }
 

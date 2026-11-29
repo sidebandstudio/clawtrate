@@ -72,7 +72,11 @@ const TRAILING_PUNCTUATION = /[.!?！？…,，。;；:：'"’”)\]}]+$/u;
  * (`normalizeAbortTriggerText`).
  */
 export function isAbortWord(text: string): boolean {
-  const read = text
+  return ABORT_WORDS.has(abortRead(text));
+}
+
+const abortRead = (text: string) =>
+  text
     .normalize("NFC")
     .replace(CONTROL_CHARACTERS, "")
     .trim()
@@ -81,7 +85,19 @@ export function isAbortWord(text: string): boolean {
     .replace(/\s+/g, " ")
     .replace(TRAILING_PUNCTUATION, "")
     .trim();
-  return ABORT_WORDS.has(read);
+
+/**
+ * Whether the gateway may handle this text as a stop rather than a turn (`isAbortRequestText`,
+ * OpenClaw 2026.10.6): a stop word, or `/stop`, the stop command's one alias, which takes no
+ * arguments, so the gateway reads only its first line. Its stop path starts no task, and it checks
+ * an expected row without the allowance an ordinary send has for one that names none, so a stop
+ * goes without the session check (`chatSendParams`). Read a little wider than the gateway reads
+ * it (`/stop.` above more lines counts here, not there): a stop taken for a message would be
+ * refused as a changed task, a message taken for a stop only goes unchecked.
+ */
+export function isStopRequest(text: string): boolean {
+  const firstLine = text.normalize("NFC").replace(CONTROL_CHARACTERS, "").trim().split("\n")[0]!;
+  return isAbortWord(text) || abortRead(firstLine) === "/stop";
 }
 
 /**
