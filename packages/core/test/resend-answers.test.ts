@@ -220,7 +220,7 @@ describe("Resend on a message the gateway says was stopped before it ran (#1299)
     task.done();
   });
 
-  it("the new id leaves nothing of the old: no steer alias, no sequence number", async () => {
+  it("the new id carries no sequence number of the old, and the old id's steer alias stays: its late end makes no run", async () => {
     const task = await openTask();
     let calls = 0;
     // The new id's answer is held: what the row carries is checked before it comes.
@@ -248,7 +248,15 @@ describe("Resend on a message the gateway says was stopped before it ran (#1299)
     const fresh = task.transcript().outbox[0]!;
     expect(fresh.id).not.toBe(id);
     expect(fresh.messageSeq).toBeNull();
-    expect(Object.hasOwn(task.transcript().steerAliases, id)).toBe(false);
+    expect(Object.hasOwn(task.transcript().steerAliases, id)).toBe(true);
+    // A late end under the old id is the withdrawn steer's: no run of its own appears.
+    task.gateway.emit("chat", { runId: id, sessionKey: KEY, state: "aborted", stopReason: "rpc" });
+    task.gateway.emit(
+      "agent",
+      agentEvent(id, 9, "lifecycle", { phase: "end", aborted: true, status: "cancelled" }),
+    );
+    await sleep(150);
+    expect(task.transcript().runs.some((run) => run.id === id)).toBe(false);
     third.resolve({ runId: fresh.id, status: "started" });
     task.client.stop();
   });
@@ -321,6 +329,58 @@ describe("Resend on a message the gateway asks to send the same again (#1299)", 
     await until(() => task.reads() === before + 1 + READ_AGAIN_TRIES);
     await sleep(300);
     expect(task.reads()).toBe(before + 1 + READ_AGAIN_TRIES);
+    task.done();
+  });
+
+  it("a refused re-read never shows the task's error", async () => {
+    const task = await sentOnce([refuse(STILL_QUEUED)]);
+    const before = task.reads();
+    const states: string[] = [];
+    const watch = task.client.store.subscribe(() => {
+      const { status, error } = task.transcript();
+      states.push(`${status} ${error ?? ""}`);
+    });
+    task.historyAnswers(() => {
+      throw new GatewayError(STILL_QUEUED as ConstructorParameters<typeof GatewayError>[0]);
+    });
+    task.client.retryMessage(KEY, task.id);
+    await until(() => task.reads() === before + 1 + READ_AGAIN_TRIES);
+    await sleep(100);
+    watch();
+    expect(states.filter((each) => !each.startsWith("ready "))).toEqual([]);
+    expect(task.transcript()).toMatchObject({ status: "ready", error: null });
+    task.done();
+  });
+
+  it("an earlier attempt's reads end when the row is sent again and comes back as it was", async () => {
+    // Two presses, each answered "send the same again": only the second attempt's reads go on.
+    const task = await sentOnce([refuse(STILL_QUEUED), refuse(STILL_QUEUED)], {
+      client: { readAgainMs: 150 },
+    });
+    const before = task.reads();
+    task.client.retryMessage(KEY, task.id);
+    await until(() => task.reads() === before + 1);
+    await until(() => task.transcript().outbox[0]?.status === "unconfirmed");
+    await sleep(20);
+    task.client.retryMessage(KEY, task.id);
+    await until(() => task.sends().length === 3);
+    await until(() => task.transcript().outbox[0]?.status === "unconfirmed");
+    // The second attempt's count: its first read at once, then four, 150 ms apart and doubling.
+    await sleep(150 * (1 + 2 + 4 + 8) + 600);
+    expect(task.reads()).toBe(before + 1 + 1 + READ_AGAIN_TRIES);
+    task.done();
+  });
+
+  it("a press of a Failed one forgets what was known before: 'send the same again' is then Failed", async () => {
+    const task = await sentOnce([refuse(PLAIN), refuse(STILL_QUEUED)]);
+    task.client.retryMessage(KEY, task.id);
+    await until(() => task.transcript().outbox[0]?.status === "failed");
+    task.client.retryMessage(KEY, task.id);
+    await until(() => task.sends().length === 3);
+    await until(() => task.transcript().outbox[0]?.status === "failed");
+    await sleep(50);
+    expect(task.transcript().outbox[0]!.status).toBe("failed");
+    expect(task.transcript().outbox[0]!.earlierDelivery).toBeUndefined();
     task.done();
   });
 

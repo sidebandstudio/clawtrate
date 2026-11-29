@@ -38,7 +38,13 @@ import {
   type HelloOk,
 } from "@openclaw/gateway-client/browser";
 import { isRefusedDecision } from "./approval-refusals.ts";
-import { answerKind, readAgain, READ_AGAIN_TRIES, type ReadAgainOptions } from "./read-again.ts";
+import {
+  answerKind,
+  askedAgain,
+  readAgain,
+  READ_AGAIN_TRIES,
+  type ReadAgainOptions,
+} from "./read-again.ts";
 import { fromBase64, randomId, toBase64 } from "./bytes.ts";
 import { goesUnmarked, markerRefusal } from "./send-marker.ts";
 import { askedToSendAgain, stoppedBeforeItRan } from "./resend-answers.ts";
@@ -4534,22 +4540,18 @@ export class ClawtrateClient {
         this.unnamedSends.delete(messageId);
         this.unnamedSends.set(id, unnamed);
       }
-      // What the old id was known by goes with it: its steer alias, and the sequence number its
-      // send's answer gave, which names that id's row, never the new one's.
-      this.updateActivity(key, (activity) => {
-        const { [messageId]: _alias, ...steerAliases } = activity.steerAliases;
-        return {
-          ...activity,
-          steerAliases,
-          outbox: activity.outbox.map((each) => {
-            if (each.id !== messageId) return each;
-            const fresh = { ...each, id, messageSeq: null };
-            delete fresh.steer;
-            delete fresh.earlierDelivery;
-            return fresh;
-          }),
-        };
-      });
+      // The sequence number the old id's answer gave names that id's row, never the new one's.
+      // Its steer alias stays: a late event under the old id is the withdrawn steer's, no run.
+      this.updateActivity(key, (activity) => ({
+        ...activity,
+        outbox: activity.outbox.map((each) => {
+          if (each.id !== messageId) return each;
+          const fresh = { ...each, id, messageSeq: null };
+          delete fresh.steer;
+          delete fresh.earlierDelivery;
+          return fresh;
+        }),
+      }));
       return this.retryMessage(key, id);
     }
     // Written before any gateway named itself (its read of the name failed): retried on the
@@ -13107,6 +13109,9 @@ export class ClawtrateClient {
       if (current.workspaceRoot === undefined) void this.readWorkspaceRoot(key, generation);
     } catch (error) {
       if (stale()) return;
+      // A background re-read with no retry of its own (`keepEarlierDelivery`): a refusal that may
+      // pass leaves the task as it was, and the next read of that count asks again.
+      if (historyTries === 0 && askedAgain(error)) return;
       const before = this.state.transcripts[key]?.runs ?? [];
       // Without its subscription, that is what the task says: Try again reads both again.
       this.setTranscript(key, (current) => ({
