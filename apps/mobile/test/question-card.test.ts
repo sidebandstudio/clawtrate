@@ -26,7 +26,9 @@ import {
 } from "../../../packages/core/test/fake-gateway.ts";
 import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
 import { READ_SCOPE, WRITE_SCOPE } from "../../../packages/core/src/scopes.ts";
+import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
+import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { PROTECTED_BAND } from "../src/components/Top.tsx";
 import { createDrafts } from "../src/drafts.ts";
 import { createQuestionDrafts } from "../src/question-drafts.ts";
@@ -68,7 +70,10 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   StatusStrip: "StatusStrip",
 }));
 // The gateway's read mark has tests of its own (access.test.ts).
-vi.mock("../src/gateway-read.ts", () => ({ useGatewayRead: () => {} }));
+vi.mock("../src/gateway-read.ts", async (load) => ({
+  ...(await load<typeof GatewayReadModule>()),
+  useGatewayRead: () => {},
+}));
 vi.mock("../src/host/index.ts", () => ({
   createIosHost: () => {
     throw new Error("the unit tests start no iOS host");
@@ -190,7 +195,7 @@ function runtimeOf(client: ClawtrateClient) {
       return refused ? Promise.reject(refused) : session.apply(command);
     },
     redact: (text: string) => text.replaceAll(SECRET, REDACTED),
-    readOn: () => null,
+    readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts: createDrafts(memoryStorage(), client.store),
     questions: createQuestionDrafts(),
   } as unknown as Runtime;

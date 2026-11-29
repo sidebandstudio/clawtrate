@@ -451,7 +451,7 @@ describe("what a message held by the question says (F-292)", () => {
       reason: "Answer the question above.",
       status: "Held until you answer. Answer the question above.",
     });
-    expect(spokenState(held, true, null, true)).toBe(
+    expect(spokenState(held, true, null, false, true)).toBe(
       "Held until you answer. Answer the question above.",
     );
     expect(outgoingRow(held, true)).toMatchObject({

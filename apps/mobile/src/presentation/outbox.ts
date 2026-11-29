@@ -171,18 +171,23 @@ function drawnRow(message: OutgoingMessage, connected: boolean, answersHere: boo
 
 /**
  * What VoiceOver says next of a message you sent: its state each time it changes, "Sent" once
- * the gateway accepted it or history holds it; null once you took it away.
+ * the gateway accepted it or history holds it; null once you took it away. A message gone from
+ * the outbox proves nothing until the task's history is loaded from the gateway it was written
+ * for (`historyRead`): until then, nothing new is said.
  */
 export function spokenState(
   message: OutgoingMessage | undefined,
   connected: boolean,
   said: string | null,
+  historyRead: boolean,
   answersHere = false,
 ): string | null {
   if (message) return outgoingRow(message, connected, true, answersHere).status;
   const W = OUTBOX_WORDS;
+  const onItsWay = said === W.sending || said === W.reconnect || said === W.checking;
+  if (onItsWay && !historyRead) return said;
   // Gone on its way: history holds it. Gone otherwise: removed or cancelled.
-  return said === W.sending || said === W.reconnect || said === W.checking ? W.sent : null;
+  return onItsWay ? W.sent : null;
 }
 
 /**

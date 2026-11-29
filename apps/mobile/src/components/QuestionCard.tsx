@@ -341,7 +341,11 @@ function Pending({
     void sent.then(
       () => questions.update(key, (now) => ({ ...now, sending: false })),
       (error: unknown) =>
-        questions.update(key, (now) => ({ ...now, sending: false, refused: refusalWords(error) })),
+        questions.update(key, (now) => ({
+          ...now,
+          sending: false,
+          refused: refusalWords(error, redact),
+        })),
     );
   };
   /**
