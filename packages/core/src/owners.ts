@@ -50,6 +50,7 @@ import {
   MAX_PICTURE_READS,
   MAX_READ_BACK_PICTURES,
   MAX_SENT_PICTURE_MESSAGES,
+  MAX_SKILL_VERDICTS,
   MAX_SPAWN_LINKS,
   MAX_STREAMS_PER_TASK,
 } from "./client.ts";
@@ -141,6 +142,8 @@ const ID = MAX_ID_CHARS;
 const N = 24;
 /** A scope name, a resync reason, a list kind. */
 const SHORT = 32;
+/** A skill note's verdict key: a SHA-256 in hex. */
+const VERDICT_KEY = 64;
 /** A digest key (`digestKey`): three base-36 numbers. */
 const DIGEST = 32;
 const runWithoutSteps = worstCase(RUN, new Map([["steps", 0]]));
@@ -371,6 +374,13 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     row: "bookkeeping",
   },
   "sentSources.*": { max: MAX_SENT_SOURCES, each: 2 * MAX_INBOUND_REF_CHARS + N, row: null },
+  // Each followed task's skill notes, by review id, and whether the gateway's skill changes confirm it.
+  skillVerdicts: {
+    max: T,
+    each: ID + MAX_SKILL_VERDICTS * (VERDICT_KEY + N),
+    row: "bookkeeping",
+  },
+  "skillVerdicts.*": { max: MAX_SKILL_VERDICTS, each: VERDICT_KEY + N, row: null },
   // Each followed task's last history read, by key: the session it was read in, the connection's
   // count, the gateway that connection named and whether a title asked for it again, with the
   // names and marks of its fields and its place in the map.

@@ -58,6 +58,15 @@ const SCENES: Scene[] = [
     ready: heldFailed,
   },
   { name: "settings-openclaw-read", query: `scene=main&${OTTO_DISK}&access=read`, ready: models },
+  // A failed accounts load: the heading's words and Try again, never the gateway's sentence (#1292).
+  {
+    name: "settings-openclaw-failed",
+    query: `${ADMIN}&accounts=error`,
+    ready: async (page) => {
+      await models(page);
+      await expect(page.getByTestId("models-failed")).toBeVisible();
+    },
+  },
 ];
 
 /** Light too, for the section and a change: the others differ from dark only in colour. */

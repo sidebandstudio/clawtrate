@@ -38,9 +38,16 @@ import {
   type HelloOk,
 } from "@openclaw/gateway-client/browser";
 import { isRefusedDecision } from "./approval-refusals.ts";
-import { answerKind, readAgain, READ_AGAIN_TRIES, type ReadAgainOptions } from "./read-again.ts";
-import { fromBase64, randomId, toBase64 } from "./bytes.ts";
+import {
+  answerKind,
+  askedAgain,
+  readAgain,
+  READ_AGAIN_TRIES,
+  type ReadAgainOptions,
+} from "./read-again.ts";
+import { fromBase64, randomId, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
 import { goesUnmarked, markerRefusal } from "./send-marker.ts";
+import { askedToSendAgain, stoppedBeforeItRan } from "./resend-answers.ts";
 import { chatSendParams, sendRefusal } from "./send-size.ts";
 import { GatewayScopeUpgrade } from "@openclaw/gateway-client/scope-upgrade";
 import { ConnectErrorDetailCodes } from "@openclaw/gateway-protocol/connect-error-details";
@@ -215,7 +222,14 @@ import {
   type RawRecord,
 } from "./mapping.ts";
 import { holdsUpdateNotice, mainToReadAgain, rowIdempotencyKey } from "./update-notice.ts";
-import { SKILL_REVIEW_RUN_PREFIX } from "./skill-notes.ts";
+import {
+  MAX_SKILL_CHANGES,
+  reviewNotes,
+  reviewWrote,
+  SKILL_REVIEW_RUN_PREFIX,
+  skillNoteOf,
+  type SkillNote,
+} from "./skill-notes.ts";
 import {
   MAX_SEARCHES_IN_FLIGHT,
   searchFiles,
@@ -268,6 +282,9 @@ import {
   cachedSize,
   isTerminal,
   markUnconfirmed,
+  STOPPED_BEFORE_IT_REACHED,
+  UNCONFIRMED_ERROR,
+  UNKNOWN_ERROR,
   parkAfterStop,
   markQuestion,
   historyItemId,
@@ -779,6 +796,16 @@ const SESSION_LIST_PARAMS = {
   excludeSubagents: true,
 };
 const HISTORY_LIMIT = 200;
+/** The skill notes one task keeps a verdict for: at most one per row of its history read. */
+export const MAX_SKILL_VERDICTS = HISTORY_LIMIT;
+/** How long a history read waits for the list of skill changes before it shows without it. */
+export const SKILL_REVIEWS_WAIT_MS = 2_000;
+/**
+ * What a skill note's verdict is kept under: the whole note a review is said to have written, so
+ * a later row naming the same review in other words, or for another bot, isn't taken for it.
+ */
+const verdictKey = (note: SkillNote, text: string) =>
+  sha256Hex(utf8Bytes(`${note.reviewId}\0${note.agentId ?? ""}\0${text}`));
 
 /** Whether a history read lists a turn the gateway holds to run. One it withdrew stays listed as `cancelled`. */
 function holdsInput(history: RawRecord | null): boolean {
@@ -2035,6 +2062,13 @@ export class ClawtrateClient {
    * from its last history read: what a picture with no copy here is read back by.
    */
   private readonly sentSources = new Map<string, Map<string, string>>();
+  /**
+   * Each followed task's skill notes from its last history read, by review id: whether the
+   * gateway's list of skill changes showed the review wrote that note (#875), on this connection
+   * (`endConnection`). A note without a verdict is read for once; a failed or slow read gives
+   * none, so the next history read asks again.
+   */
+  private readonly skillVerdicts = new Map<string, Map<string, boolean>>();
   /**
    * Each followed task's last history read: the session it was read in, when known, the
    * connection (`epoch`) and, once that connection names it, the gateway; `rereading` while a
@@ -3523,6 +3557,7 @@ export class ClawtrateClient {
     // this device, and they show there once more. Their own bound lets them go. Its references
     // come back with its next history read.
     this.sentSources.delete(key);
+    this.skillVerdicts.delete(key);
     this.historyReads.delete(key);
     this.recipients.delete(key);
     for (const readKey of [...this.approvalReads.keys()])
@@ -4603,7 +4638,8 @@ export class ClawtrateClient {
 
   /**
    * Send a failed, unconfirmed or unknown message again, with the same idempotency key,
-   * so the gateway delivers it at most once. It already counts against the
+   * so the gateway delivers it at most once; a withdrawn one, or one the gateway stopped before it
+   * ran (#1299), under a new key. It already counts against the
    * outbox bounds, so a retry is never refused for room.
    */
   retryMessage(key: string, messageId: string): void {
@@ -4635,6 +4671,8 @@ export class ClawtrateClient {
       if (naming?.first === messageId) naming.first = id;
       if (naming?.later.includes(messageId))
         naming.later = naming.later.map((each) => (each === messageId ? id : each));
+      if (naming?.textless.includes(messageId))
+        naming.textless = naming.textless.map((each) => (each === messageId ? id : each));
       const kept = this.attachmentContent.get(messageId);
       if (kept) {
         this.attachmentContent.delete(messageId);
@@ -4650,12 +4688,15 @@ export class ClawtrateClient {
         this.unnamedSends.delete(messageId);
         this.unnamedSends.set(id, unnamed);
       }
+      // The sequence number the old id's answer gave names that id's row, never the new one's.
+      // Its steer alias stays: a late event under the old id is the withdrawn steer's, no run.
       this.updateActivity(key, (activity) => ({
         ...activity,
         outbox: activity.outbox.map((each) => {
           if (each.id !== messageId) return each;
-          const fresh = { ...each, id };
+          const fresh = { ...each, id, messageSeq: null };
           delete fresh.steer;
+          delete fresh.earlierDelivery;
           return fresh;
         }),
       }));
@@ -4681,6 +4722,14 @@ export class ClawtrateClient {
     // "Send" on one left Not sent after a Stop follows the normal send rules instead: it goes
     // as a message sent at that moment would, a steer into a run the person has since started.
     const fromQueue = message.mode === "queue" && message.status !== "not-sent";
+    // What was known of its delivery under this id when it went again (#1299): a "send the same
+    // again" answer leaves it so. A refusal settled a Failed one; a Not sent one keeps what it had.
+    const earlier =
+      message.status === "unknown" || message.status === "unconfirmed"
+        ? message.status
+        : message.status === "failed"
+          ? undefined
+          : message.earlierDelivery;
     const mode = fromQueue
       ? "queue"
       : !active
@@ -4718,7 +4767,8 @@ export class ClawtrateClient {
         ...changed,
         outbox: changed.outbox.map((each) => {
           if (each.id !== messageId) return each;
-          const { notSentReason: _, ...fresh } = each;
+          const { notSentReason: _, earlierDelivery: _earlier, ...rest } = each;
+          const fresh: OutgoingMessage = earlier ? { ...rest, earlierDelivery: earlier } : rest;
           if (activity.sessionId !== undefined) fresh.sessionId = activity.sessionId;
           else delete fresh.sessionId;
           if (fresh.sessionId !== each.sessionId) fresh.messageSeq = null;
@@ -5868,6 +5918,15 @@ export class ClawtrateClient {
       this.noteMissingScope(error);
       // A Stop withdrew it while the answer was on its way: it stays Not sent.
       if (this.outgoing(key, messageId)?.steer === "withdrawn") return;
+      // OpenClaw 2026.11.12 answers a send under an id it holds by what became of the first (#1299).
+      if (stoppedBeforeItRan(error)) {
+        this.settleStoppedBeforeItRan(key, messageId);
+        return;
+      }
+      if (askedToSendAgain(error) && this.outgoing(key, messageId)?.earlierDelivery) {
+        this.keepEarlierDelivery(key, messageId);
+        return;
+      }
       if (
         error instanceof GatewayProtocolRequestError ||
         error instanceof SendTooLargeError ||
@@ -6026,6 +6085,84 @@ export class ClawtrateClient {
         },
       ),
     );
+  }
+
+  /**
+   * The gateway says the message was stopped before it ran, and won't take its id again (#1299):
+   * nothing is sent again by itself. It settles as a withdrawn steer does (`markWithdrawn`): Not
+   * sent, its own run gone, its files kept, in Clawtrate's words. The person's next press takes the
+   * withdrawn steer's path in `retryMessage`: a new id, the same gateway, text, files and place, and
+   * a not-run retry, whose one key every device shares, is refused there. If the person pressed
+   * Stop on its own run, that Stop is confirmed here: what waits behind it is parked, Not sent, as
+   * after any confirmed Stop (`parkAfterStop`), in the same update that takes the run away.
+   */
+  private settleStoppedBeforeItRan(key: string, messageId: string): void {
+    if (!this.outgoing(key, messageId)) return;
+    this.updateActivity(key, (activity) => {
+      const own = (run: Run) => run.id === messageId && run.origin === "local";
+      const settled = updateMessage(activity, messageId, {
+        status: "not-sent",
+        steer: "withdrawn",
+        runId: null,
+        notSentReason: "stopped-before-it-ran",
+        error: STOPPED_BEFORE_IT_REACHED,
+      });
+      const parked = activity.runs.some((run) => own(run) && run.state === "stopping")
+        ? parkAfterStop(
+            activity,
+            {
+              ...settled,
+              runs: settled.runs.map((run) => (own(run) ? { ...run, state: "stopped" } : run)),
+            },
+            this.now(),
+          )
+        : settled;
+      return { ...parked, runs: parked.runs.filter((run) => !own(run)) };
+    });
+  }
+
+  /**
+   * The gateway asked for the same send again, of a message whose delivery under this id wasn't
+   * known (#1299): it keeps what was known (Unknown stays Unknown, Unconfirmed stays Unconfirmed),
+   * is never sent again by itself, and history is read again to settle it. The reads are one count:
+   * the first at once, then `READ_AGAIN_TRIES` (4) more, `READ_AGAIN_MS` (1 s) apart and doubling,
+   * at most 15 s of waits, each one `chat.history` request with no retry of its own; a read already
+   * under way for the task is waited for instead. Before each read the message must still be as
+   * this answer left it, the same attempt: settled, deleted or pressed again, nothing more is read.
+   * History holding its key settles it as sent; when the count ends it stays, with Resend and Delete.
+   */
+  private keepEarlierDelivery(key: string, messageId: string): void {
+    const message = this.outgoing(key, messageId);
+    const earlier = message?.earlierDelivery;
+    if (!message || !earlier) return;
+    const attempt = message.leftAt;
+    // Taken before the store's listeners are told: one of them may stop the client.
+    const generation = this.generation;
+    this.updateActivity(key, (activity) =>
+      dropUnboundRunUnlessStopping(
+        updateMessage(activity, messageId, {
+          status: earlier,
+          runId: null,
+          error: earlier === "unknown" ? UNKNOWN_ERROR : UNCONFIRMED_ERROR,
+        }),
+        messageId,
+      ),
+    );
+    const still = () => {
+      const now = this.outgoing(key, messageId);
+      return now?.status === earlier && now.leftAt === attempt;
+    };
+    void this.readAgain(
+      async () => {
+        if (generation !== this.generation || !still()) return false;
+        const load = this.loads.get(key);
+        await (load ? load.done : this.loadTranscript(key, false, null, 0));
+        return still();
+      },
+      () => generation === this.generation && this.tracked(key),
+      undefined,
+      { notReady: (unsettled) => unsettled },
+    ).catch((error: unknown) => this.logFailure("warn", "chat.history", error));
   }
 
   /**
@@ -6257,7 +6394,8 @@ export class ClawtrateClient {
         message.mode === "steer" &&
         (message.runId === runId || transcript.steerAliases[message.id] === runId) &&
         message.leftAt !== null &&
-        ["sending", "sent", "checking", "unknown"].includes(message.status) &&
+        // Unconfirmed too: a resend the gateway asked to send again stays so while it holds it.
+        ["sending", "sent", "checking", "unknown", "unconfirmed"].includes(message.status) &&
         message.steer === undefined,
     );
     await Promise.all(
@@ -7383,6 +7521,52 @@ export class ClawtrateClient {
   }
 
   /**
+   * The notes the task's background reviews wrote, by review id (`reviewNotes`), read from the
+   * gateway's list of its bot's skill changes (`skills.workshop.changes`, `operator.read` on both
+   * versions) when a skill note in `rows` has no verdict yet: undefined when none needs it, null
+   * when the read failed or took longer than `SKILL_REVIEWS_WAIT_MS`. The gateway records a
+   * review's changes before it writes its note, so a read after the note's row came holds them.
+   */
+  private async readSkillReviews(
+    key: string,
+    rows: unknown,
+  ): Promise<Map<string, string> | null | undefined> {
+    const bot = botIdFromSessionKey(key);
+    const verdicts = this.skillVerdicts.get(key);
+    const marked = this.marksSkillNotes();
+    const unsettled =
+      Array.isArray(rows) &&
+      rows.some((row) => {
+        let unread = false;
+        skillNoteOf(row, marked, (note, text) => {
+          unread = verdicts?.get(verdictKey(note, text)) === undefined;
+          return true;
+        });
+        return unread;
+      });
+    if (!bot || !unsettled) return undefined;
+    let waited: ReturnType<typeof setTimeout> | undefined;
+    try {
+      // The history waits for this list, so a slow one only leaves its notes messages for now.
+      const answer = await Promise.race([
+        this.request("skills.workshop.changes", { agentId: bot, limit: MAX_SKILL_CHANGES }),
+        new Promise<never>((_, reject) => {
+          waited = setTimeout(
+            () => reject(new Error(`No answer in ${SKILL_REVIEWS_WAIT_MS} ms.`)),
+            SKILL_REVIEWS_WAIT_MS,
+          );
+        }),
+      ]);
+      return reviewNotes(answer, key);
+    } catch (error) {
+      this.logFailure("warn", "skills.workshop.changes", error);
+      return null;
+    } finally {
+      clearTimeout(waited);
+    }
+  }
+
+  /**
    * Read the reactions on a task's messages (`session.reactions.list`, `operator.read`) once its
    * history loads, keeping those of the messages it shows. Later changes come as
    * `session.reaction` events. A failed read leaves what was shown before (F-283).
@@ -8342,6 +8526,8 @@ export class ClawtrateClient {
         startedAt: startedTaskSince(history),
         gatewayEvents: this.writesEvents(),
         skillNotesMarked: this.marksSkillNotes(),
+        skillNoteConfirmed: (note, text) =>
+          this.skillVerdicts.get(key)?.get(verdictKey(note, text)) === true,
       }).find((item) => item.id === itemId) ?? null
     );
   }
@@ -11439,6 +11625,7 @@ export class ClawtrateClient {
     this.readBackPictures.clear();
     this.readBackBytes = 0;
     this.sentSources.clear();
+    this.skillVerdicts.clear();
     this.historyReads.clear();
     this.outboxOrigins.clear();
     this.unnamedSends.clear();
@@ -12867,6 +13054,8 @@ export class ClawtrateClient {
     key: string,
     subscribe: boolean,
     resync: CaughtUp["reason"] | null,
+    /** How often this load's own `chat.history` is asked again; `readAgain`'s count if not given. */
+    historyTries?: number,
   ): Promise<void> {
     const load = this.loads.get(key);
     if (load) {
@@ -12889,8 +13078,11 @@ export class ClawtrateClient {
         subscribe,
         resync,
       };
+      // Only the first read is the caller's; one asked for meanwhile is asked as any read is.
+      let tries = historyTries;
       while (next) {
-        await this.readTranscript(key, next.subscribe, next.resync);
+        await this.readTranscript(key, next.subscribe, next.resync, tries);
+        tries = undefined;
         // If `releaseTask` dropped this entry while the read was in flight, stop instead of
         // running queued work under a reopened task's new incarnation.
         if (this.loads.get(key) !== entry) break;
@@ -12911,6 +13103,7 @@ export class ClawtrateClient {
     key: string,
     subscribe: boolean,
     resync: CaughtUp["reason"] | null,
+    historyTries?: number,
   ): Promise<void> {
     const generation = this.generation;
     const epoch = this.epoch;
@@ -12976,7 +13169,11 @@ export class ClawtrateClient {
           return { asked, askedOutbox, endsBefore, held, history: asRecord(raw) };
         },
         () => !stale(),
+        historyTries,
       );
+      if (stale()) return;
+      // Asked before the history shows, so a real note is drawn folded from the start.
+      const reviews = await this.readSkillReviews(key, history?.messages);
       if (stale()) return;
       // A resync starts every stream of this task again from what the gateway sends next.
       if (resync) this.streams.retire(key);
@@ -13143,11 +13340,22 @@ export class ClawtrateClient {
         this.keepSentPictures(message);
       }
       const activity = markUnconfirmed(reconciled);
+      const verdicts = this.skillVerdicts.get(key);
+      const settled = new Map<string, boolean>();
       const items = mapHistory(messages, {
         startedAt: startedTaskSince(history),
         gatewayEvents: this.writesEvents(),
         skillNotesMarked: this.marksSkillNotes(),
+        skillNoteConfirmed: (note, text) => {
+          const verdict =
+            verdicts?.get(verdictKey(note, text)) ??
+            (reviews ? reviewWrote(reviews, botIdFromSessionKey(key), note, text) : undefined);
+          if (verdict !== undefined) settled.set(verdictKey(note, text), verdict);
+          return verdict === true;
+        },
       });
+      if (settled.size > 0) this.skillVerdicts.set(key, settled);
+      else this.skillVerdicts.delete(key);
       this.sentSources.set(key, sentSources(messages));
       // The session the reply says it read, else the row's when it was asked (a row that moved
       // since is another session's, and takes no title from this read); with that row's revision
@@ -13205,6 +13413,9 @@ export class ClawtrateClient {
       if (current.workspaceRoot === undefined) void this.readWorkspaceRoot(key, generation);
     } catch (error) {
       if (stale()) return;
+      // A background re-read with no retry of its own (`keepEarlierDelivery`): a refusal that may
+      // pass leaves the task as it was, and the next read of that count asks again.
+      if (historyTries === 0 && askedAgain(error)) return;
       const before = this.state.transcripts[key]?.runs ?? [];
       // Without its subscription, that is what the task says: Try again reads both again.
       this.setTranscript(key, (current) => ({
@@ -14288,6 +14499,9 @@ export class ClawtrateClient {
   private endConnection(): void {
     this.connectionEnded.abort();
     this.connectionEnded = new AbortController();
+    // A verdict is what one connection's list said: a new socket, perhaps to another gateway at
+    // the same address, reads the list again.
+    this.skillVerdicts.clear();
     // Messages written before it named its gateway are named by no later connection.
     this.unnamedSends.clear();
   }

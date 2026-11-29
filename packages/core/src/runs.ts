@@ -777,11 +777,13 @@ export type OutgoingMessage = {
   /** A retry of a not-run message can only go to the gateway that held the first send. */
   retryGatewayId?: string;
   /**
-   * Why a Not sent message waits, when it is about its files: `another-gateway`, they were
+   * Why a Not sent message waits, when its row says so: `another-gateway`, its files were
    * attached for a gateway this connection isn't, and are kept for it (Send works there again);
-   * `files-unavailable`, they are gone, so it can only be written again with them.
+   * `files-unavailable`, they are gone, so it can only be written again with them;
+   * `stopped-before-it-ran`, the gateway says it was stopped before it ran (#1299), and Send sends
+   * it under a new id. Its row gives the reason in full.
    */
-  notSentReason?: "another-gateway" | "files-unavailable";
+  notSentReason?: "another-gateway" | "files-unavailable" | "stopped-before-it-ran";
   text: string;
   /**
    * How it was delivered: a new run, a steer into the active run, or queued
@@ -824,6 +826,12 @@ export type OutgoingMessage = {
    * id answered that it cancelled it, so it never runs, and that id cannot be sent again.
    */
   steer?: "joined" | "withdrawn";
+  /**
+   * What was known of its delivery under this id when it was sent again: Unknown or Unconfirmed;
+   * the gateway may hold it. A "send the same again" answer (`UNAVAILABLE`, retryable) leaves it
+   * so, never Failed (#1299). A new id, or a press of a Failed one, clears it.
+   */
+  earlierDelivery?: "unknown" | "unconfirmed";
   /**
    * The gateway refused the marker that says it comes from Clawtrate (`send-marker.ts`), so it
    * went without it; sent again, it goes the same way, as the gateway took it.
@@ -4487,6 +4495,10 @@ export function reconcileOutbox(
 /** Shown on a message the gateway accepted that history does not hold. */
 export const UNCONFIRMED_ERROR =
   "The gateway accepted this message, but its history does not show it. It may not have been delivered.";
+
+/** On a message the gateway says was stopped before it ran (#1299): Not sent, to send again or not. */
+export const STOPPED_BEFORE_IT_REACHED =
+  "Stopped before it reached the bot. Send it again if you still want it.";
 
 /** Whether a message is unsent work this client still holds: its frame has not left. */
 /** A message that hasn't left this device: queued, held, or sending before it went. */

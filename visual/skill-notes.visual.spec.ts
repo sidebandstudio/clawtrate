@@ -292,7 +292,8 @@ async function showRows(
   /** The run's message still in this device's outbox, so the engine draws the finished run. */
   held = false,
 ) {
-  const items = mapHistory(rows);
+  // As the client maps them once the gateway's list of skill changes confirms each note.
+  const items = mapHistory(rows, { skillNoteConfirmed: () => true });
   const built = runsFromHistory(rows, null, {
     sessionKey: TASK,
     now: NOW.getTime(),
@@ -495,7 +496,11 @@ test.describe("the folded skill note's undo and activity", () => {
     await open(page);
     await update(page, { items: mapHistory(PAGE) });
     const top = await readBack(page);
-    await update(page, { items: mapHistory([...PAGE.slice(1), skillNote(true, 5_000)]) });
+    await update(page, {
+      items: mapHistory([...PAGE.slice(1), skillNote(true, 5_000)], {
+        skillNoteConfirmed: () => true,
+      }),
+    });
     await expect(jump(page)).toHaveCount(0);
     expect((await measured(page)).top).toBe(top);
   });
