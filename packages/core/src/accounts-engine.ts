@@ -128,6 +128,8 @@ import { sameStamp, type GatewayStamp, type ReadStamp } from "./types.ts";
 /** What the engine needs from the client. */
 /** Why the accounts read shows no answer: its connection ended before it finished. */
 export const ACCOUNTS_READ_CUT_OFF = "The connection ended before the accounts were read.";
+export const ACCOUNTS_CONFIG_CHANGED =
+  "OpenClaw's settings changed while the accounts were read. Try again.";
 
 export type AccountsContext = {
   request(
@@ -484,8 +486,6 @@ export class AccountsEngine {
     const failed: BotReadFailure[] = [];
     // Each bot's request, by the number its chunk took as it was sent (`readViews`).
     const sent = new Map<string, number>();
-    // Each bot's entry in the config its chunk read beside its status (`readViews`).
-    const readEntries = new Map<string, RawRecord | null>();
     let configFailed = false;
     try {
       // Every read asked is answered before the account read ends, a failed one too: a Refresh
@@ -496,16 +496,16 @@ export class AccountsEngine {
           failure ??= { error };
           return null;
         });
-      const firstConfig = ctx
-        .readAgain(() => {
-          configSeq = this.nextDefaultsRead();
-          return ctx.request("config.get", {});
-        }, current)
-        .then(asRecord, (error) => {
+      // Each config read beside a chunk's statuses, numbered as it is sent; a failure here, not a
+      // status's, leaves every bot's order unread.
+      const readConfig = () => {
+        configSeq = this.nextDefaultsRead();
+        configFailed = false;
+        return ctx.request("config.get", {}).then(asRecord, (error) => {
           configFailed = true;
           throw error;
         });
-      const configRead = settle(firstConfig);
+      };
       // Each bot's reading is shown as it arrives, whatever becomes of the others': a press on the
       // bot is held back only by a read of its own still out or failed.
       const arrived = (botId: string, view: BotView, own: number, entry: RawRecord | null) => {
@@ -521,23 +521,22 @@ export class AccountsEngine {
           ),
         );
       };
-      const [config, views, prefs] = await Promise.all([
-        configRead,
+      const [result, prefs] = await Promise.all([
         settle(
           this.readViews(
             bots.length > 0 ? bots.map((bot) => bot.id) : [""],
             failed,
             sent,
-            firstConfig,
+            readConfig,
             current,
-            readEntries,
             arrived,
           ),
         ),
         ctx.request("users.prefs.get", {}).then(asRecord, () => null),
       ]);
       if (failure) throw (failure as { error: unknown }).error;
-      if (views === null) return;
+      if (result === null) return;
+      const { views, config } = result;
       // Checked before the preferences are read: another gateway's must never refill the maps
       // the reset cleared.
       if (resets !== this.resets) return;
@@ -575,7 +574,6 @@ export class AccountsEngine {
           seq,
           gateway,
           sent,
-          readEntries,
         );
         // A read sent after this one is shown: its defaults are newer.
         const defaults = showDefaults ? {} : { defaults: a.defaults, defaultModel: a.defaultModel };
@@ -853,64 +851,58 @@ export class AccountsEngine {
    * Every bot's view, in chunks; each one read goes to `arrived` as it answers, and each bot whose
    * read fails or is unavailable goes in `failed`. Each chunk takes its number as it is sent, and
    * stamps its bots with it (`sent`): a later chunk goes out after the earlier ones settle, maybe
-   * after a press's read before its send. Each later chunk reads `config.get` beside its statuses,
-   * as `readOrder` does, so a binding never pairs an older model with a newer order (#944); the
-   * first chunk uses the load's `config`.
+   * after a press's read before its send. Each chunk reads the config beside its statuses, and a
+   * config read asked again sends them again with it, so a binding never pairs one revision's
+   * model with another's order (#944). Returns the views and the config they were all read beside.
    */
   private async readViews(
     botIds: string[],
     failed: BotReadFailure[],
     sent: Map<string, number>,
-    config: Promise<RawRecord | null>,
+    readConfig: () => Promise<RawRecord | null>,
     current: () => boolean,
-    entries: Map<string, RawRecord | null>,
     arrived: (botId: string, view: BotView, seq: number, entry: RawRecord | null) => void,
-  ): Promise<Map<string, BotView>> {
+  ): Promise<{ views: Map<string, BotView>; config: RawRecord | null }> {
     const views = new Map<string, BotView>();
-    // A few bots at a time. Sharing is decided only from refreshed answers (row 33).
-    for (let i = 0; i < botIds.length; i += ACCOUNT_READ_CONCURRENCY) {
-      const chunk = botIds.slice(i, i + ACCOUNT_READ_CONCURRENCY);
-      // Every request of the chunk is answered before a failure ends the read, so nothing of it
-      // is still out when a Refresh that waits for the read asks (#565); no later chunk starts.
-      const { seq, out } = this.statusRead(this.ctx, chunk, () => {
-        const statuses = chunk.map((agentId) =>
-          this.ctx.request("models.authStatus", { ...(agentId ? { agentId } : {}), refresh: true }),
-        );
-        const settings =
-          i === 0
-            ? config
-            : this.ctx.readAgain(() => this.ctx.request("config.get", {}), current).then(asRecord);
-        return Promise.all([
-          Promise.allSettled(
-            chunk.map((agentId, index) =>
-              statuses[index]!.then(async (answer) => {
-                const resolved = await settings;
-                const entry = entryOf(resolved, agentId);
-                // The bot's own provider first, so its account stays within the caps (#823).
-                const view = readBotView(answer, providerOf(entry));
-                if (resolved !== null && agentId && !view.unavailable)
-                  arrived(agentId, view, seq, entry);
-                return { view, entry };
-              }),
+    let config: RawRecord | null = null;
+    // Every request of the chunk is answered before a failure ends the read, so nothing of it is
+    // still out when a Refresh that waits for the read asks (#565); no later chunk starts.
+    const readChunk = async (chunk: string[]) => {
+      const { seq, settled, read } = await this.ctx.readAgain<{
+        seq: number;
+        settled: PromiseSettledResult<BotView>[];
+        read: RawRecord | null;
+      }>(() => {
+        const { seq, out } = this.statusRead(this.ctx, chunk, () => {
+          const settings = readConfig();
+          return Promise.allSettled(
+            chunk.map((agentId) =>
+              this.ctx
+                .request("models.authStatus", { ...(agentId ? { agentId } : {}), refresh: true })
+                .then(async (answer) => {
+                  const read = await settings;
+                  const entry = entryOf(read, agentId);
+                  // The bot's own provider first, so its account stays within the caps (#823).
+                  const view = readBotView(answer, providerOf(entry));
+                  if (read !== null && agentId && !view.unavailable)
+                    arrived(agentId, view, seq, entry);
+                  return view;
+                }),
             ),
-          ),
-          settings.then(
-            () => undefined,
-            () => undefined,
-          ),
-        ]).then(([settled]) => settled);
-      });
-      for (const botId of chunk) sent.set(botId, seq);
-      const settled = await out;
+          ).then(async (settled) => ({ settled, read: await settings }));
+        });
+        for (const botId of chunk) sent.set(botId, seq);
+        return out.then((each) => ({ ...each, seq }));
+      }, current);
+      config = read;
       let first: unknown = null;
       for (let j = 0; j < chunk.length; j += 1) {
         const botId = chunk[j]!;
         const each = settled[j]!;
         let view: BotView;
-        let entry: RawRecord | null;
         try {
           if (each.status === "rejected") throw each.reason;
-          ({ view, entry } = each.value);
+          view = each.value;
         } catch (error) {
           failed.push({ botId, seq, status: "failed", error: this.scrub(errorText(error)) });
           first ??= error;
@@ -925,11 +917,24 @@ export class AccountsEngine {
           continue;
         }
         views.set(botId, view);
-        entries.set(botId, entry);
       }
       if (first !== null) throw first;
+      return read?.hash;
+    };
+    // A few bots at a time. Sharing is decided only from refreshed answers (row 33).
+    const chunks: { bots: string[]; hash: unknown }[] = [];
+    for (let i = 0; i < botIds.length; i += ACCOUNT_READ_CONCURRENCY) {
+      const bots = botIds.slice(i, i + ACCOUNT_READ_CONCURRENCY);
+      chunks.push({ bots, hash: await readChunk(bots) });
     }
-    return views;
+    // The page's default, refusals and limits come from one revision, so every bot's row must too:
+    // a chunk that read another revision than the last is read again, once.
+    const newest = chunks.at(-1)!.hash;
+    for (const { bots, hash } of chunks) {
+      if (hash !== newest && (await readChunk(bots)) !== newest)
+        throw new Error(ACCOUNTS_CONFIG_CHANGED);
+    }
+    return { views, config };
   }
 
   private readPrefs(prefs: RawRecord | null): void {
@@ -965,7 +970,6 @@ export class AccountsEngine {
     seq: number | null = null,
     gateway: string | null = null,
     sent: ReadonlyMap<string, number> | null = null,
-    readEntries: ReadonlyMap<string, RawRecord | null> | null = null,
   ): AccountsState {
     const root = asRecord(config?.config) ?? {};
     const agents = asRecord(root.agents) ?? {};
@@ -1010,7 +1014,7 @@ export class AccountsEngine {
         return before;
       return this.binding(
         botId,
-        readEntries?.has(botId) ? readEntries.get(botId)! : asRecord(entries[botId]),
+        asRecord(entries[botId]),
         views.get(botId)!,
         before,
         startedAt,
