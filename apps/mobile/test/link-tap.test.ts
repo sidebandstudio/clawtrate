@@ -14,6 +14,7 @@ import {
   type Front,
   type LinkDevice,
   type Read,
+  type ReadLimit,
   type Seen,
 } from "../simulator/link-tap.ts";
 
@@ -24,8 +25,15 @@ const ARTIFACT = /^apps\/mobile\/build\/maestro\/(?:[^/]+\/)*screenshots\/[^/]+\
 const LISTENER = `http://${[127, 0, 0, 1].join(".")}:52144`;
 const TOKEN = "setup-token-4f1c";
 
-/** One answer of a stand-in read: a value, a throw, or no answer at all. */
-type Answer<T> = T | { throws: true } | { hangs: true };
+/**
+ * One answer of a stand-in read: a value; a throw; no answer until its signal is aborted, when it
+ * fails as a killed read does, `STOPPING_MS` later (`hangs`); or, as a synchronous read stopped by
+ * its own limit, a throw once its deadline has passed (`outlasts`).
+ */
+type Answer<T> = T | { throws: true } | { hangs: true } | { outlasts: true };
+
+/** How long a read that hung takes to end once it is stopped: longer than its 20 ms bound. */
+const STOPPING_MS = 60;
 
 /** The app's log around a tap that opened Safari, in `log show --style compact`'s form. */
 const OPENED_LOG = [
@@ -38,7 +46,7 @@ const OPENED_LOG = [
  * A stand-in for the device. The GET comes `get.after` ms after tap `get.tap` (never when that tap
  * isn't made), or, with `whileAsked`, during the first read of the log. Each read gives its answers
  * in turn, the last one again, and takes `readMs` of the clock. `calls` lists each tap and read in
- * order, with the bound it was given.
+ * order, with the bound it was given in whole seconds, and when a read that hung was stopped.
  */
 function standIn({
   get,
@@ -66,15 +74,33 @@ function standIn({
   const shots: string[] = [];
   const taps: number[] = [];
   const asked = { safari: 0, front: 0, log: 0, shot: 0 };
-  const answer = async <T>(answers: Answer<T>[], at: number, bound: number): Promise<T> => {
+  const answer = async <T>(
+    name: string,
+    answers: Answer<T>[],
+    at: number,
+    { signal, deadline }: ReadLimit,
+  ): Promise<T> => {
     const given = answers[Math.min(at, answers.length - 1)]!;
-    if (given !== null && typeof given === "object" && "hangs" in given)
-      return new Promise<T>(() => {});
-    clock += Math.min(readMs, bound);
-    if (given !== null && typeof given === "object" && "throws" in given)
-      throw new Error(`simctl spawn: read failed at ${LISTENER}/notes`);
+    const is = (kind: string) => given !== null && typeof given === "object" && kind in given;
+    if (is("hangs"))
+      return new Promise<T>((_resolve, reject) =>
+        signal.addEventListener("abort", () =>
+          setTimeout(() => {
+            calls.push(`${name} stopped`);
+            reject(new Error(`Command failed: maestro hierarchy at ${LISTENER}`));
+          }, STOPPING_MS),
+        ),
+      );
+    if (is("outlasts")) {
+      while (performance.now() < deadline);
+      throw new Error(`simctl: stopped after its limit at ${LISTENER}/notes`);
+    }
+    clock += readMs;
+    if (is("throws")) throw new Error(`simctl spawn: read failed at ${LISTENER}/notes`);
     return given as T;
   };
+  /** The bound a read was given, in whole seconds. */
+  const bound = ({ deadline }: ReadLimit) => Math.round((deadline - performance.now()) / 1000);
   const device: LinkDevice = {
     tap: async (name) => {
       calls.push(`tap ${name}`);
@@ -85,23 +111,23 @@ function standIn({
       clock += 2_000;
     },
     got: () => clock >= gotAt,
-    safari: (ms) => {
-      calls.push(`safari ${ms}`);
-      return answer(safari, asked.safari++, ms);
+    safari: (limit) => {
+      calls.push(`safari ${bound(limit)} s`);
+      return answer("safari", safari, asked.safari++, limit);
     },
-    front: (ms) => {
-      calls.push(`front ${ms}`);
-      return answer(front, asked.front++, ms);
+    front: (limit) => {
+      calls.push(`front ${bound(limit)} s`);
+      return answer("front", front, asked.front++, limit);
     },
-    log: (sinceSeconds, ms) => {
-      calls.push(`log ${sinceSeconds} s ${ms}`);
+    log: (sinceSeconds, limit) => {
+      calls.push(`log since ${sinceSeconds} s, ${bound(limit)} s`);
       if (whileAsked && asked.log === 0) gotAt = clock;
-      return answer(log, asked.log++, ms);
+      return answer("log", log, asked.log++, limit);
     },
-    screenshot: (file, ms) => {
-      calls.push(`screenshot ${ms}`);
+    screenshot: (file, limit) => {
+      calls.push(`screenshot ${bound(limit)} s`);
       shots.push(file);
-      return answer(shot, asked.shot++, ms);
+      return answer("screenshot", shot, asked.shot++, limit);
     },
     annotate: async (message, type) => {
       expect(type).toBe("notice");
@@ -117,13 +143,13 @@ function standIn({
 
 const LINK = { steps: "open-link", what: "the link written as its address" };
 const ok = <T>(value: T): Read<T> => ({ ok: true, value });
-const unread: Read<never> = { ok: false, why: "failed" };
+const unread: Read<never> = { ok: false, why: "threw" };
 /** The reads after the first bound, in order. */
 const ASKED = [
-  "safari 30000",
-  "front 60000",
-  expect.stringMatching(/^log \d+ s 60000$/),
-  "screenshot 30000",
+  "safari 30 s",
+  "front 60 s",
+  expect.stringMatching(/^log since \d+ s, 60 s$/),
+  "screenshot 30 s",
 ];
 
 describe("nextMove", () => {
@@ -305,7 +331,7 @@ describe("opensInSafari", () => {
     const run = standIn({ safari: [{ throws: true }], front: [{ throws: true }] });
     const failure = opensInSafari(LINK, run.device);
     await expect(failure).rejects.toThrow(
-      "Then whether Safari runs couldn't be read: it failed; the screen couldn't be read: it failed;",
+      "Then whether Safari runs couldn't be read: it threw; the screen couldn't be read: it threw;",
     );
     await expect(failure).rejects.toThrow(
       "Neither Safari's state nor the screen could be read, so nothing says whether to tap again or wait",
@@ -336,18 +362,20 @@ describe("opensInSafari", () => {
     expect(run.notices[0]).toMatch(/The GET came while the device was asked\.$/);
   });
 
-  it("leaves a read that gives no answer at its bound and names it, and one that ran out by its own bound", async () => {
-    const run = standIn({
-      get: { tap: 1, after: LINK_BOUNDS.firstMs + 30_000 },
-      safari: [{ throws: true }],
-      front: [{ hangs: true }],
-      readMs: 45_000,
-    });
-    const bounds = { ...LINK_BOUNDS, screenMs: 20 };
-    await expect(opensInSafari(LINK, run.device, bounds)).resolves.toBe(1);
-    expect(run.notices[0]).toContain(
-      "whether Safari runs couldn't be read: it gave no answer in 30 s; the screen couldn't be read: it gave no answer in 0.02 s;",
+  it("stops Maestro's view of the screen at its bound and lets it end before the log is read, and names each read that ran out", async () => {
+    const run = standIn({ safari: [{ outlasts: true }], front: [{ hangs: true }] });
+    const bounds = { ...LINK_BOUNDS, safariMs: 15, screenMs: 20 };
+    await expect(opensInSafari(LINK, run.device, bounds)).rejects.toThrow(
+      "Then whether Safari runs couldn't be read: it timed out after 0.015 s; the screen couldn't be read: it timed out after 0.02 s;",
     );
+    expect(run.calls).toEqual([
+      "tap open-link",
+      "safari 0 s",
+      "front 0 s",
+      "front stopped",
+      expect.stringMatching(/^log since \d+ s, 60 s$/),
+      "screenshot 30 s",
+    ]);
   });
 
   it("names a log or screenshot that failed, and still decides", async () => {
@@ -358,7 +386,7 @@ describe("opensInSafari", () => {
     });
     await expect(opensInSafari(LINK, run.device)).resolves.toBe(2);
     expect(run.notices[0]).toContain(
-      "the app's log couldn't be read: it failed; the screen couldn't be saved: it failed.",
+      "the app's log couldn't be read: it threw; the screen couldn't be saved: it threw.",
     );
   });
 
@@ -376,7 +404,9 @@ describe("opensInSafari", () => {
     expect(run.notices.join("\n")).not.toContain(TOKEN);
     expect(run.notices.join("\n")).not.toContain(LISTENER);
     // The log is read from before the tap: the first bound and the tap's steps, and five seconds.
-    const since = Number(/^log (\d+) s/.exec(run.calls.find((c) => c.startsWith("log"))!)![1]);
+    const since = Number(
+      /^log since (\d+) s/.exec(run.calls.find((c) => c.startsWith("log"))!)![1],
+    );
     expect(since * 1000).toBeGreaterThanOrEqual(LINK_BOUNDS.firstMs + 2_000 + 5_000);
   });
 

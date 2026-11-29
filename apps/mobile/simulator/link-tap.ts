@@ -15,6 +15,7 @@ import {
   simctlWithin,
   steps,
   transcriptLinkTap,
+  within,
 } from "./harness.ts";
 
 /** The system browser's bundle id. */
@@ -61,7 +62,7 @@ const LOG_BEFORE_TAP_S = 5;
 /** The most of the app's lines about opening a link a message holds. */
 const OPENING_LINES_SHOWN = 10;
 
-/** A read's answer, or in fixed words why it gave none. */
+/** A read's answer, or in fixed words why it gave none (`within`). */
 export type Read<T> = { ok: true; value: T } | { ok: false; why: string };
 
 /**
@@ -189,52 +190,46 @@ export function openingLines(log: string): string[] {
   });
 }
 
-/** The device as the link check asks it. Each read is given its bound. */
+/**
+ * What a read is given (`within`): a `signal` aborted once its bound has passed, and its
+ * `deadline`, a time as `performance.now()` gives it. A synchronous read stops itself by then.
+ */
+export type ReadLimit = { signal: AbortSignal; deadline: number };
+
+/** The device as the link check asks it. */
 export type LinkDevice = {
   /** Tap the link, as Maestro's steps under `name`. */
   tap: (name: string) => Promise<unknown>;
   /** Whether the listener has had the link's GET. */
   got: () => boolean;
   /** Whether Safari runs. */
-  safari: (ms: number) => boolean | Promise<boolean>;
-  /** What the screen shows of the link. */
-  front: (ms: number) => Front | Promise<Front>;
+  safari: (limit: ReadLimit) => boolean | Promise<boolean>;
+  /** What the screen shows of the link. Once `signal` is aborted, the read ends. */
+  front: (limit: ReadLimit) => Front | Promise<Front>;
   /** The app's log from the last `sinceSeconds`. */
-  log: (sinceSeconds: number, ms: number) => string | Promise<string>;
+  log: (sinceSeconds: number, limit: ReadLimit) => string | Promise<string>;
   /** Save the screen as a PNG at `file`. */
-  screenshot: (file: string, ms: number) => unknown;
+  screenshot: (file: string, limit: ReadLimit) => unknown;
+  /** A line in the run's report, a notice on CI. */
   annotate: (message: string, type: "notice") => Promise<unknown>;
+  /** The clock the waits keep, in milliseconds, and their pause between looks at the listener. */
   now: () => number;
   sleep: (ms: number) => Promise<void>;
 };
 
 /**
- * `read`, given `ms`: an async read that runs past it is left behind, and a synchronous one is
- * stopped by its own bound. Why one gave no answer is said in fixed words, so no path or address
- * from an error reaches the message.
+ * `read`, given `ms` (`within`): Maestro's view of the screen, `stoppable`, is killed at its bound
+ * and waited for, so it isn't running when the check goes on to its next step. Why a read gave no
+ * answer is said in fixed words, so no path or address from an error reaches the message.
  */
 async function bounded<T>(
-  read: () => T | Promise<T>,
+  read: (limit: ReadLimit) => T | Promise<T>,
   ms: number,
-  now: () => number,
+  stoppable = false,
 ): Promise<Read<T>> {
-  const started = now();
-  const late = `gave no answer in ${ms / 1000} s`;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      Promise.resolve()
-        .then(read)
-        .then((value) => ({ ok: true as const, value })),
-      new Promise<Read<T>>((resolve) => {
-        timer = setTimeout(() => resolve({ ok: false, why: late }), ms);
-      }),
-    ]);
-  } catch {
-    return { ok: false, why: now() - started >= ms ? late : "failed" };
-  } finally {
-    clearTimeout(timer);
-  }
+  const done = await within((signal, deadline) => read({ signal, deadline }), ms, stoppable);
+  if (done.ok) return done;
+  return { ok: false, why: done.why === "timed out" ? `timed out after ${ms / 1000} s` : done.why };
 }
 
 /** What the device said when the GET hadn't come, and where its screenshot went. */
@@ -258,17 +253,13 @@ async function ask(
   name: string,
   shot: string,
 ): Promise<Asked> {
-  const safari = await bounded(() => device.safari(bounds.safariMs), bounds.safariMs, device.now);
-  const front = await bounded(() => device.front(bounds.screenMs), bounds.screenMs, device.now);
+  const safari = await bounded(device.safari, bounds.safariMs);
+  const front = await bounded(device.front, bounds.screenMs, true);
   const since = Math.ceil((device.now() - tapped) / 1000) + LOG_BEFORE_TAP_S;
-  const read = await bounded(() => device.log(since, bounds.logMs), bounds.logMs, device.now);
+  const read = await bounded((limit) => device.log(since, limit), bounds.logMs);
   const log: Read<string[]> = read.ok ? { ok: true, value: openingLines(read.value) } : read;
   const file = join(OUTPUT, name, "screenshots", `${shot}.png`);
-  const saved = await bounded(
-    () => device.screenshot(file, bounds.shotMs),
-    bounds.shotMs,
-    device.now,
-  );
+  const saved = await bounded((limit) => device.screenshot(file, limit), bounds.shotMs);
   return { safari, front, log, shot: saved, file };
 }
 
@@ -399,6 +390,9 @@ export async function opensInSafari(
   ]);
 }
 
+/** The milliseconds left before `deadline`, for a synchronous read's own limit. */
+const left = (deadline: number) => Math.max(1, Math.ceil(deadline - performance.now()));
+
 /** The screen as a PNG within `ms`: on iPhone Duo, of the display in use, as `shoot` takes it. */
 function screenshotWithin(file: string, ms: number) {
   mkdirSync(dirname(file), { recursive: true });
@@ -428,14 +422,15 @@ export function linkOnSimulator(
   return {
     tap: async (name) => steps(name, [await transcriptLinkTap(pattern)]),
     got,
-    safari: (ms) => {
-      const result = simctlWithin(["spawn", env.device, "launchctl", "list"], ms);
+    safari: ({ deadline }) => {
+      const result = simctlWithin(["spawn", env.device, "launchctl", "list"], left(deadline));
       if (result.status !== 0) throw new Error(`simctl spawn launchctl list: ${result.stderr}`);
       return result.stdout.includes(`UIKitApplication:${SAFARI}`);
     },
-    front: async (ms) => linkOnScreen(await screenText(ms), pattern),
-    log: (sinceSeconds, ms) => appLog(sinceSeconds, ms),
-    screenshot: screenshotWithin,
+    front: async ({ signal, deadline }) =>
+      linkOnScreen(await screenText(signal, deadline), pattern),
+    log: (sinceSeconds, { deadline }) => appLog(sinceSeconds, left(deadline)),
+    screenshot: (file, { deadline }) => screenshotWithin(file, left(deadline)),
     annotate,
     now: Date.now,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

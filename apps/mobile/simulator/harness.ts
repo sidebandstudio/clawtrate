@@ -1945,7 +1945,7 @@ export function pictureReasons(log: string): string[] {
  * isn't running when this returns; one that didn't end says why (`NotStopped`), and is never
  * taken as ended. Any other read is given as long again to end, and left to itself after that.
  */
-async function within<T>(
+export async function within<T>(
   read: (signal: AbortSignal, deadline: number) => T | Promise<T>,
   ms: number,
   stoppable = false,
