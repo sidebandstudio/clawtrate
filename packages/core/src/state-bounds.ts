@@ -294,6 +294,8 @@ export const MAX_PENDING_CARDS = 4;
 export const MAX_CLOSED_CARDS_PER_RUN = 8;
 /** Texts beside a tool call kept per run (`Run.preambles`). */
 export const MAX_PREAMBLES_PER_RUN = 8;
+/** Steers the gateway took into one run that it keeps (`Run.steers`). */
+export const MAX_STEERS_PER_RUN = 8;
 /** Retried-attempt errors kept per run. */
 export const MAX_ATTEMPT_ERROR_COUNT = 5;
 /** Items of a task's history page (`chat.history` limit) and blocks across them. */
@@ -529,6 +531,8 @@ export const RUN: Bound = flagged<Run>()({
   computerUseGatewayChanged: FLAG,
   computerUseReadback: ENUM,
   preambles: list(MAX_PREAMBLES_PER_RUN, preamble),
+  steers: list(MAX_STEERS_PER_RUN, ID),
+  endReadWhole: FLAG,
   reasoningAnchor: ID,
   nextReasoning: NUMBER,
   reasoningRevision: NUMBER,
@@ -569,6 +573,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   replyToId: ID,
   sessionId: ID,
   steer: ENUM,
+  earlierDelivery: ENUM,
   unmarked: FLAG,
   gatewayId: ID,
 });

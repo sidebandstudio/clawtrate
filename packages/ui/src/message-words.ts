@@ -39,6 +39,11 @@ export type CutRef = {
   messageId?: string | undefined;
   /** The gateway sent only the start of the shown text (`clipped`), its note at its end. */
   clipped?: boolean | undefined;
+  /**
+   * The text block's place among its row's text blocks, from 0: a row can hold several that begin
+   * alike, and a whole read gives the one at this place.
+   */
+  part?: number | undefined;
 };
 
 /**
@@ -50,7 +55,15 @@ export function cutOf(item: TranscriptItem, index: number): CutRef | undefined {
   const block = item.blocks[index];
   const messageId = block?.kind === "text" ? block.messageId : undefined;
   const clipped = block?.kind === "text" && block.clipped === true;
-  return { itemId: item.id, ...(messageId ? { messageId } : {}), ...(clipped ? { clipped } : {}) };
+  const part = item.blocks
+    .slice(0, index)
+    .filter((each) => each.kind === "text" && each.messageId === messageId).length;
+  return {
+    itemId: item.id,
+    ...(messageId ? { messageId } : {}),
+    ...(clipped ? { clipped } : {}),
+    part,
+  };
 }
 
 /** A person's message drawn only in part: any of its text blocks cut. */
