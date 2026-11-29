@@ -165,13 +165,18 @@ async function openFirstRun(
 
 /**
  * One command to the preview host on a bridge socket of the test's own, answered before it
- * returns. A command the host refuses fails here, with the host's words.
+ * returns. A command the host refuses fails here, with the host's words; one it doesn't answer
+ * within 15 seconds fails too, so a loop that sends it can't hang.
  */
 function hostCommand(page: Page, command: Record<string, unknown>) {
   return page.evaluate(
     (command) =>
       new Promise<void>((resolve, reject) => {
         const socket = new WebSocket(`ws://${location.host}/bridge`);
+        const timer = setTimeout(() => {
+          socket.close();
+          reject(new Error(`The preview host didn't answer ${String(command.type)} in 15 s`));
+        }, 15_000);
         socket.onmessage = (event) => {
           const message = JSON.parse(String(event.data)) as {
             type: string;
@@ -182,6 +187,7 @@ function hostCommand(page: Page, command: Record<string, unknown>) {
           if (message.type === "hello")
             socket.send(JSON.stringify({ type: "command", id: "test", command }));
           else if (message.id === "test") {
+            clearTimeout(timer);
             socket.close();
             if (message.ok === false)
               reject(
@@ -190,7 +196,10 @@ function hostCommand(page: Page, command: Record<string, unknown>) {
             else resolve();
           }
         };
-        socket.onerror = () => reject(new Error("Could not reach the preview host"));
+        socket.onerror = () => {
+          clearTimeout(timer);
+          reject(new Error("Could not reach the preview host"));
+        };
       }),
     command,
   );
@@ -337,8 +346,9 @@ async function restartWhileOpen(run: FirstRun, page: Page, account?: string) {
       reconnecting,
     ]);
   } finally {
+    // Both settle before the clean-up: its reset waits for the lock the restart holds.
     stopped = true;
-    await reconnecting.catch(() => {});
+    await Promise.allSettled([reconnecting, restarting]);
   }
   const after = listInstances().find((row) => row.name === run.instance)?.gatewayPid;
   expect(after).not.toBeNull();

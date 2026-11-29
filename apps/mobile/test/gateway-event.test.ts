@@ -19,6 +19,7 @@ import { grantingGateway, KEY, openTask } from "../../../packages/core/test/clie
 import { helloOk, until } from "../../../packages/core/test/fake-gateway.ts";
 import { GatewayEvent } from "../src/components/GatewayEvent.tsx";
 import { Txt } from "../src/components/ui.tsx";
+import type * as StripModule from "../src/components/Strip.tsx";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import type * as ThemeModule from "../src/theme/index.ts";
 import { chatRows, type ChatRow } from "../src/transcript.ts";
@@ -42,24 +43,35 @@ vi.mock("react", async (load) => ({
   useState,
   useRef: (initial: unknown) => ({ current: initial }),
   useEffect: () => {},
+  useLayoutEffect: () => {},
 }));
 vi.mock("react-native", () => ({
   Pressable: "Pressable",
   Text: "Text",
   View: "View",
   ScrollView: "ScrollView",
+  KeyboardAvoidingView: "KeyboardAvoidingView",
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
-vi.mock("../src/components/Strip.tsx", () => ({ StatusStrip: "StatusStrip" }));
+// The chat reads the strip's phase; the strip itself isn't drawn here.
+vi.mock("../src/components/Strip.tsx", async (load) => ({
+  ...(await load<typeof StripModule>()),
+  StatusStrip: "StatusStrip",
+}));
 vi.mock("../src/components/icons.tsx", () => ({
   BackIcon: "BackIcon",
   ChevronIcon: "ChevronIcon",
   EyeIcon: "EyeIcon",
   SettingsIcon: "SettingsIcon",
+}));
+// Its reads on the gateway are checked in access.test.ts.
+vi.mock("../src/gateway-read.ts", async () => ({
+  useGatewayRead: () => {},
+  useOpenedOn: (await import("@clawtrate/core")).gatewayStamp,
 }));
 vi.mock("../src/runtime.ts", () => ({ useRuntime: () => ({ readOn: () => null, redact }) }));
 vi.mock("../src/theme/index.ts", async (load) => {
@@ -281,15 +293,16 @@ function eventInChat(raw: unknown) {
 const VIEW = 500;
 
 /**
- * In a 500-point view, the reader at `offset` in content `height` points tall
- * opens the event, whose button sits 1,400 points down the content. Its text
- * adds `added` points. `resize` lays out new content and runs the next frame,
- * and the view reports a move as Fabric does, only when the offset changed.
+ * In a 500-point view, the reader is at `offset` in content `height` points
+ * tall, with the event's button 1,400 points down the content. `resize` lays
+ * out new content and runs the next frame.
  */
-function openInChat(raw: unknown, at: { height: number; offset: number; added: number }) {
+function inChat(raw: unknown, at: { height: number; offset: number }) {
   const { scroll, body, row, event, jumpShown } = eventInChat(raw);
-  const frames: FrameRequestCallback[] = [];
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
+  const frames: ((time: number) => void)[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: (time: number) => void) =>
+    frames.push(callback),
+  );
   const scrollTo = vi.fn<ScrollTo>();
   const scrollToEnd = vi.fn<ScrollToEnd>();
   scroll.ref.current = { scrollTo, scrollToEnd };
@@ -311,6 +324,17 @@ function openInChat(raw: unknown, at: { height: number; offset: number; added: n
   body.onLayout!(layout(100, at.height - 100));
   row.onLayout!(layout(1_270, 74));
   sendScroll(at.offset, at.height);
+  return { scroll, row, event, sendScroll, resize, scrollTo, scrollToEnd, jumpShown };
+}
+
+/**
+ * In `inChat`, the reader opens the event, whose text adds `added` points, and
+ * the view reports a move as Fabric does, only when the offset changed.
+ * `close` closes it again and lays out content `height` points tall.
+ */
+function openInChat(raw: unknown, at: { height: number; offset: number; added: number }) {
+  const chat = inChat(raw, at);
+  const { row, event, sendScroll, resize, scrollTo } = chat;
   const toggle = childrenOf(event())[1]!;
   toggle.props.onLayout!(layout(30, 44));
   toggle.props.onPress!();
@@ -321,13 +345,17 @@ function openInChat(raw: unknown, at: { height: number; offset: number; added: n
   const moved = scrollTo.mock.lastCall?.[0].y;
   if (moved !== undefined && moved !== at.offset) sendScroll(moved, at.height + at.added);
 
-  const close = () => {
+  const close = (height = at.height) => {
     childrenOf(event())[1]!.props.onPress!();
     row.onLayout!(layout(1_270, 74));
-    resize(at.height);
+    resize(height);
   };
-  return { scroll, sendScroll, resize, close, scrollTo, scrollToEnd, jumpShown };
+  return { ...chat, close };
 }
+
+// The reader is at the end. The text adds 360 points and just fails to fit, so the
+// button is held under the header, 8 points from the end.
+const HELD_NEAR_END = { height: 1_450, offset: 950, added: 360 };
 
 function pressEvent(event: () => NativeElement): NativeElement {
   const toggle = childrenOf(event()).find((child) => child.props.testID === "event-text-toggle");
@@ -430,6 +458,71 @@ describe("iPhone gateway events (#699)", () => {
     scrollToEnd.mockClear();
     resize(at.height + 120);
     expect(scrollToEnd).toHaveBeenLastCalledWith({ animated: false });
+  });
+
+  it("#1044: a message under an event held near the end shows Jump to latest", () => {
+    const { resize, scrollTo, scrollToEnd, jumpShown } = openInChat(
+      eventRow(EXEC.repeat(8)),
+      HELD_NEAR_END,
+    );
+    // The hold is unchanged: the button stays under the header, with no Jump to latest yet.
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({
+      y: 1_400 - PROTECTED_BAND,
+      animated: false,
+    });
+    expect(jumpShown()).toBe(false);
+
+    // A 52-point message ends 60 points below the view, inside the near-end margin.
+    resize(1_862);
+    expect(jumpShown()).toBe(true);
+    expect(scrollToEnd).not.toHaveBeenCalled();
+    expect(scrollTo).toHaveBeenCalledOnce();
+  });
+
+  it("#1044: a scroll short of the end keeps Jump to latest under a held event", () => {
+    const { sendScroll, resize, jumpShown } = openInChat(eventRow(EXEC.repeat(8)), HELD_NEAR_END);
+    resize(1_862);
+    // The hold's own move reported late, then VoiceOver moving the view without a drag.
+    for (const y of [1_302, 1_340]) {
+      sendScroll(y, 1_862);
+      expect(jumpShown()).toBe(true);
+    }
+  });
+
+  // Each leaves content of the given height, with the reader at its end.
+  it.each<[string, number, (chat: ReturnType<typeof openInChat>) => void]>([
+    // Closing takes the text's 360 points away.
+    ["closing the event", 1_502, (chat) => chat.close(1_502)],
+    [
+      "dragging to the end",
+      1_862,
+      (chat) => {
+        chat.scroll.onScrollBeginDrag();
+        chat.sendScroll(1_362, 1_862);
+      },
+    ],
+    ["VoiceOver scrolling to the end", 1_862, (chat) => chat.sendScroll(1_362, 1_862)],
+  ])("#1044: after a message under a held event, %s follows again", (_case, height, act) => {
+    const chat = openInChat(eventRow(EXEC.repeat(8)), HELD_NEAR_END);
+    chat.resize(1_862);
+    act(chat);
+    expect(chat.jumpShown()).toBe(false);
+
+    chat.scrollToEnd.mockClear();
+    chat.resize(height + 52);
+    expect(chat.scrollToEnd).toHaveBeenLastCalledWith({ animated: false });
+    expect(chat.jumpShown()).toBe(false);
+  });
+
+  it("#1044: with no event open, a message near the end is still followed", () => {
+    // The reader is 60 points from the end.
+    const { resize, scrollToEnd, jumpShown } = inChat(eventRow(EXEC), {
+      height: 1_500,
+      offset: 940,
+    });
+    resize(1_552);
+    expect(scrollToEnd).toHaveBeenLastCalledWith({ animated: false });
+    expect(jumpShown()).toBe(false);
   });
 
   it("#699: keeps the centred gateway line apart from the event text", () => {
