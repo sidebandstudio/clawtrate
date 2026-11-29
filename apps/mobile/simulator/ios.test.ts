@@ -23,6 +23,7 @@ import {
   READ_AGAIN_TRIES,
   DISCOVERY_NOT_READY,
   LIVE_UPDATES_NOT_STARTED,
+  MAX_TEXT_BLOCK_CHARS,
   type AvatarChoice,
 } from "@clawtrate/core";
 import {
@@ -381,7 +382,9 @@ const WIDE_TABLE = [
   `| ${Array.from({ length: 9 }, (_, i) => (i === 8 ? "Last near" : `A long value in column ${i + 1}`)).join(" | ")} |`,
   `| ${Array.from({ length: 9 }, (_, i) => (i === 8 ? FAR_CELL : `Another long value ${i + 1}`)).join(" | ")} |`,
 ].join("\n");
-const LONG_MESSAGE = "This line repeats to make a message longer than a block may be. ".repeat(60);
+const LONG_MESSAGE = "This line repeats to make a message longer than a block may be. ".repeat(
+  Math.ceil(MAX_TEXT_BLOCK_CHARS / 64) + 4,
+);
 const HIDDEN_LINK_TEXT = "the quarterly report on heating costs";
 const HIDDEN_LINK = `[${HIDDEN_LINK_TEXT}](https://example.com/report)`;
 /** An address on the person's own network, built from its parts (test/addresses.test.ts). */
