@@ -6,8 +6,9 @@
 // where is left unsaid (`landed: "unknown"`), never guessed. "Signed in, not confirmed" stays for
 // a target read that can't be had, or that shows no new account.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ClawtrateClient } from "../src/client.ts";
+import { ACCOUNT_LANDED_WAIT_MS, ACCOUNT_STATUS_WAIT_MS } from "../src/accounts.ts";
 import { READ_AGAIN_TRIES } from "../src/read-again.ts";
 import { accountsClient, CHOICES } from "./accounts-fake.ts";
 import { deferred, GatewayError, sleep, until } from "./fake-gateway.ts";
@@ -48,15 +49,23 @@ type Refuse = (bot: string, n: number) => boolean;
  * A client whose status reads, once the gateway has answered the save, are refused as superseded
  * where `refuse` says. `after` counts the reads of each bot sent after the save.
  */
-async function saving(refuse: Refuse) {
-  const { client, fake, accounts } = await accountsClient();
+async function saving(refuse: Refuse, options: { readAgainMs?: number } = {}) {
+  const { client, fake, accounts } = await accountsClient(options);
   const status = fake.gateway.handlers["models.authStatus"]!;
   const next = fake.gateway.handlers["wizard.next"]!;
-  const seen = { saved: false, after: [] as string[] };
+  const seen = {
+    saved: false,
+    savedAt: 0,
+    after: [] as string[],
+    at: [] as Array<[string, number]>,
+  };
   const reads = (bot: string) => seen.after.filter((each) => each === bot).length;
   fake.gateway.handlers["wizard.next"] = async (params) => {
     const answer = await next(params);
-    if ((answer as { done?: unknown } | null)?.done === true) seen.saved = true;
+    if ((answer as { done?: unknown } | null)?.done === true && !seen.saved) {
+      seen.saved = true;
+      seen.savedAt = Date.now();
+    }
     return answer;
   };
   fake.gateway.handlers["models.authStatus"] = async (params) => {
@@ -64,6 +73,7 @@ async function saving(refuse: Refuse) {
     if (!seen.saved) return status(params);
     const n = reads(agentId);
     seen.after.push(agentId);
+    seen.at.push([agentId, Date.now() - seen.savedAt]);
     await sleep(5);
     if (refuse(agentId, n)) throw superseded(agentId);
     return status(params);
@@ -198,6 +208,81 @@ describe("#1008: a confirmed sign-in stays confirmed", () => {
     await until(() => accounts().signIn?.stage === "waiting");
     await client.refreshAccounts();
     expect(accounts().signIn).toMatchObject({ stage: "waiting", result: null });
+    client.stop();
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/**
+ * A key save with the client's own waits (1, 2, 4, 8 s), on a fake clock: the time from the save's
+ * answer to the sign-in's result, and the reads of each bot in between.
+ */
+async function timed(refuse: Refuse) {
+  const harness = await saving(refuse, { readAgainMs: 1_000 });
+  const { client, accounts, seen } = harness;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  void client.saveApiKey("acme", KEY, null);
+  let settledAt = 0;
+  for (let step = 0; step < 400 && !settledAt; step += 1) {
+    await vi.advanceTimersByTimeAsync(50);
+    if (accounts().signIn?.result != null) settledAt = Date.now();
+  }
+  vi.useRealTimers();
+  /** When each read of `bot` was sent, in ms after the save's answer. */
+  const sentAt = (bot: string) => seen.at.filter(([each]) => each === bot).map(([, ms]) => ms);
+  return { ...harness, waited: settledAt - seen.savedAt, sentAt };
+}
+
+describe("#1008: where it landed waits at most ACCOUNT_LANDED_WAIT_MS once the target has shown it", () => {
+  it("the target confirms at once and the other bot stays refused: confirmed without the line within about 3 s, not 16", async () => {
+    const { client, accounts, waited, sentAt } = await timed((bot) => bot === "otto");
+    expect(accounts().signIn).toMatchObject({
+      stage: "connected",
+      result: { added: ["acme:travel"], landed: "unknown", readFailed: false },
+    });
+    // Its first try and the retry after 1 s; the next would come 2 s later, past the bound. (Its
+    // lock check and the load after the result read it again.)
+    expect(sentAt("otto").filter((ms) => ms < ACCOUNT_LANDED_WAIT_MS)).toHaveLength(2);
+    expect(waited).toBeLessThanOrEqual(ACCOUNT_LANDED_WAIT_MS + 1_000);
+    client.stop();
+  });
+
+  it("the other bot answers on its retry at 1 s: confirmed with the line", async () => {
+    const { client, accounts, waited } = await timed((bot, n) => bot === "otto" && n === 0);
+    expect(accounts().signIn).toMatchObject({
+      stage: "connected",
+      result: { added: ["acme:travel"], landed: "shared", readFailed: false },
+    });
+    expect(waited).toBeLessThanOrEqual(ACCOUNT_LANDED_WAIT_MS);
+    client.stop();
+  });
+
+  it("the 3 s run from the target's answer, not from the press: a late target still leaves the other bot its retry", async () => {
+    // Main answers on its third try, about 3 s after the save; otto is refused once, then answers.
+    const { client, accounts, waited, sentAt } = await timed(
+      (bot, n) => (bot === "main" && n < 2) || (bot === "otto" && n === 0),
+    );
+    expect(sentAt("main")[2]).toBeGreaterThanOrEqual(3_000);
+    expect(accounts().signIn).toMatchObject({
+      stage: "connected",
+      result: { added: ["acme:travel"], landed: "shared", readFailed: false },
+    });
+    expect(waited).toBeGreaterThan(ACCOUNT_LANDED_WAIT_MS);
+    client.stop();
+  });
+
+  it("the target's own read refused at first still gets its full retries within ACCOUNT_STATUS_WAIT_MS", async () => {
+    // Refused three times: answered on the retry after 1 + 2 + 4 s, past the other bot's 3 s.
+    const { client, accounts, waited } = await timed((bot, n) => bot === "main" && n < 3);
+    expect(accounts().signIn).toMatchObject({
+      stage: "connected",
+      result: { added: ["acme:travel"], landed: "shared", readFailed: false },
+    });
+    expect(waited).toBeGreaterThan(7_000);
+    expect(waited).toBeLessThanOrEqual(ACCOUNT_STATUS_WAIT_MS);
     client.stop();
   });
 });

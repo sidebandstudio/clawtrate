@@ -9,6 +9,7 @@
 import { openClawAtLeast } from "./gateway-version.ts";
 import {
   ACCOUNT_READ_CONCURRENCY,
+  ACCOUNT_LANDED_WAIT_MS,
   ACCOUNT_STATUS_WAIT_MS,
   accountProvider,
   catalogModel,
@@ -252,6 +253,14 @@ class ConfirmationEnded extends Error {
   constructor() {
     super("The sign-in's confirmation ended.");
     this.name = "ConfirmationEnded";
+  }
+}
+
+/** The other bot's read still out when `ACCOUNT_LANDED_WAIT_MS` ended: let go, not failed. */
+class LandedLetGo extends Error {
+  constructor() {
+    super("The read that says where the account landed was let go.");
+    this.name = "LandedLetGo";
   }
 }
 
@@ -2125,6 +2134,54 @@ export class AccountsEngine {
     };
   }
 
+  /**
+   * The other bot's read's bound once the target has shown the new account (#1008):
+   * `ACCOUNT_LANDED_WAIT_MS` from now, or what is left of the confirmation's if that is sooner.
+   * Its waits end with the confirmation's too. `end()` leaves no timer or listener.
+   */
+  private landedBound(
+    outer: AbortSignal,
+    outerLeft: () => number,
+  ): {
+    left: () => number;
+    waits: AbortSignal;
+    cut: <T>(read: Promise<T>) => Promise<T>;
+    end: () => void;
+  } {
+    const { ctx } = this;
+    const deadline = ctx.now() + Math.min(ACCOUNT_LANDED_WAIT_MS, Math.max(0, outerLeft()));
+    const waits = new AbortController();
+    const endWaits = () => waits.abort();
+    const timer = setTimeout(endWaits, Math.max(0, deadline - ctx.now()));
+    if (outer.aborted) endWaits();
+    else outer.addEventListener("abort", endWaits, { once: true });
+    return {
+      left: () => deadline - ctx.now(),
+      waits: waits.signal,
+      // A read still out when the bound ends is let go: whatever it answers later reaches nothing.
+      cut: <T>(read: Promise<T>) =>
+        new Promise<T>((resolve, reject) => {
+          const letGo = () => reject(new LandedLetGo());
+          read.then(
+            (value) => {
+              waits.signal.removeEventListener("abort", letGo);
+              resolve(value);
+            },
+            (error: unknown) => {
+              waits.signal.removeEventListener("abort", letGo);
+              reject(error);
+            },
+          );
+          if (waits.signal.aborted) letGo();
+          else waits.signal.addEventListener("abort", letGo, { once: true });
+        }),
+      end: () => {
+        clearTimeout(timer);
+        outer.removeEventListener("abort", endWaits);
+      },
+    };
+  }
+
   /** The confirmation under way no longer belongs to its sign-in: it stops and sends nothing more. */
   private endConfirmation(): void {
     this.confirming?.stop(false);
@@ -2164,7 +2221,10 @@ export class AccountsEngine {
       const other = ctx.bots().find((bot) => bot.id !== signIn.forBot)?.id ?? null;
       // Neither read is shown as the bot's order, but one that fails is its newest attempt, as
       // a failed Check now: a press begun before it sends nothing after it.
-      const read = async (agentId: string) => {
+      // A read's own bound: the confirmation's, or a shorter one inside it (`ACCOUNT_LANDED_WAIT_MS`).
+      type Bound = { left: () => number; waits: AbortSignal };
+      const whole: Bound = { left: confirmation.left, waits: confirmation.waits };
+      const read = async (agentId: string, bound: Bound = whole) => {
         if (!owned()) throw new ConfirmationEnded();
         // Each attempt is its own read, numbered and stamped as it is sent: a press begun before
         // an attempt sends nothing after it (Unlock's guard), and a failure is said at the newest.
@@ -2179,10 +2239,10 @@ export class AccountsEngine {
                 .request(
                   "models.authStatus",
                   { ...(ctx.bots().length > 0 ? { agentId } : {}), refresh: true },
-                  { timeoutMs: Math.max(1, confirmation.left()) },
+                  { timeoutMs: Math.max(1, bound.left()) },
                 )
                 .catch((error: unknown) => {
-                  if (owned() && confirmation.left() <= 0) return noAnswerInTime();
+                  if (owned() && bound.left() <= 0) return noAnswerInTime();
                   throw error;
                 }),
             );
@@ -2192,7 +2252,7 @@ export class AccountsEngine {
           owned,
           {
             notReady: (answer) => unavailableReason(answer) !== null,
-            stop: confirmation.waits,
+            stop: bound.waits,
           },
         );
         let view: BotView;
@@ -2217,16 +2277,25 @@ export class AccountsEngine {
       // an account that wasn't there before. The other bot's read only says where it landed: one
       // that can't be had to the end of its tries leaves that unsaid (#1008). Without a new account
       // in the target's read, the other bot's read failing still fails the confirmation.
+      // Once the target has shown it, that read gets `ACCOUNT_LANDED_WAIT_MS` in all, inside the
+      // confirmation's bound: the sheet doesn't wait out the whole bound for one line.
       let second: BotView | null = null;
       let unread = false;
       if (other) {
+        const landed =
+          result.added.length > 0 ? this.landedBound(confirmation.waits, confirmation.left) : null;
         try {
-          second = await read(other);
+          const out = read(other, landed ?? whole);
+          second = await (landed ? landed.cut(out) : out);
           if (second.unavailable) throw unavailable();
         } catch (error) {
           if (error instanceof ConfirmationEnded || result.added.length === 0) throw error;
+          // Let go because the confirmation itself stopped: it ends as a stopped one does.
+          if (!owned()) throw new ConfirmationEnded();
           second = null;
           unread = true;
+        } finally {
+          landed?.end();
         }
       }
       const first = result.added.length === 1 ? result.added[0] : undefined;
