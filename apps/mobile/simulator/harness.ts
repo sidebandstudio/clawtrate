@@ -1279,21 +1279,23 @@ export const MOTION_TOLERANCE = 24;
  */
 export const MOVES_FRAMES = 6;
 /**
- * How long `moves` looks at the least before it says still, as it did before: thirteen loops, so a
- * hitch in the app shorter than this isn't taken for a still avatar.
+ * How long `moves` looks at the least after its first frame before it says still, as it did
+ * before: thirteen loops, so a hitch in the app shorter than this isn't taken for a still avatar.
  */
 export const MOVES_MIN_MS = 8_000;
 /**
- * When `moves` stops however few frames it has, a frame past it at most: frames of about 4 s each
- * still reach MOVES_FRAMES.
+ * When `moves` stops however few frames it has, counted from before its first frame, a frame past
+ * it at most: frames of about 4 s each still reach MOVES_FRAMES.
  */
 export const MOVES_LIMIT_MS = 30_000;
 
 /**
- * What `moves` has seen: the frames it compared with the first, by how long after the first began,
- * the largest difference in any channel of any pixel, and its answer once it has one.
+ * What `moves` has seen: how long its first frame took, the frames it compared with that one, by
+ * how long after the first began, the largest difference in any channel of any pixel, and its
+ * answer once it has one.
  */
 export type Look = {
+  firstMs: number;
   frames: number;
   ms: number;
   largest: number;
@@ -1303,7 +1305,8 @@ export type Look = {
 /**
  * `look` with one more frame, `next`, taken by `ms` after `first` began: "moved" once a frame
  * differs from the first by more than MOTION_TOLERANCE, "still" once MOVES_FRAMES frames over
- * MOVES_MIN_MS, or any number by MOVES_LIMIT_MS, all look like it, and no answer before.
+ * MOVES_MIN_MS after the first was taken, or any number by MOVES_LIMIT_MS, all look like it, and
+ * no answer before.
  */
 export function lookAgain(
   look: Look,
@@ -1315,8 +1318,10 @@ export function lookAgain(
   for (let i = 0; i < first.length; i += 1)
     difference = Math.max(difference, Math.abs(next[i]! - first[i]!));
   const frames = look.frames + 1;
-  const still = (frames >= MOVES_FRAMES && ms >= MOVES_MIN_MS) || ms >= MOVES_LIMIT_MS;
+  const still =
+    (frames >= MOVES_FRAMES && ms - look.firstMs >= MOVES_MIN_MS) || ms >= MOVES_LIMIT_MS;
   return {
+    firstMs: look.firstMs,
     frames,
     ms,
     largest: Math.max(look.largest, difference),
@@ -1363,7 +1368,8 @@ export async function moves(
   };
   const started = Date.now();
   const first = crop(frame());
-  let look: Look = { frames: 0, ms: 0, largest: 0, answer: undefined };
+  const firstMs = Date.now() - started;
+  let look: Look = { firstMs, frames: 0, ms: firstMs, largest: 0, answer: undefined };
   while (!look.answer) {
     await new Promise((resolve) => setTimeout(resolve, Math.random() * WORKING_LOOP_MS));
     look = lookAgain(look, first, crop(frame()), Date.now() - started);

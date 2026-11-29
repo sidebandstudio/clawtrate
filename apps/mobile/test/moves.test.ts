@@ -1,7 +1,9 @@
-// When the Simulator checks say an avatar moves or stands still (#500). F-020 failed once because
-// eight seconds of whole-screen frames on a loaded runner compared only a frame or two with the
-// first, and a frame of the working pose looks like the first about one time in seven. `moves` now
-// compares MOVES_FRAMES frames over MOVES_MIN_MS at the least, and stops at MOVES_LIMIT_MS.
+// When the Simulator checks say an avatar moves or stands still (#500). F-020 failed once. The
+// likely cause: eight seconds of whole-screen frames on a loaded runner compared only a frame or two
+// with the first, and a frame of the working pose looks like the first about one time in seven. The
+// CI logs hold no frame times, so an animation that stalled under load isn't ruled out. `moves` now
+// compares MOVES_FRAMES frames over MOVES_MIN_MS after the first at the least, and stops at
+// MOVES_LIMIT_MS.
 
 import {
   AVATAR_FAMILIES,
@@ -32,11 +34,11 @@ const off = (by: number) => FIRST.map((value, i) => (i === 4 ? value - by : valu
 
 /**
  * The looks `moves` takes over frames that end at `times` (ms after the first began), each `by`
- * away from the first, up to and with the first answer.
+ * away from the first, up to and with the first answer. The first frame took `firstMs`.
  */
-function looks(times: number[], by: (frame: number) => number = () => 0): Look[] {
+function looks(times: number[], by: (frame: number) => number = () => 0, firstMs = 0): Look[] {
   const seen: Look[] = [];
-  let look: Look = { frames: 0, ms: 0, largest: 0, answer: undefined };
+  let look: Look = { firstMs, frames: 0, ms: firstMs, largest: 0, answer: undefined };
   for (const [frame, ms] of times.entries()) {
     look = lookAgain(look, FIRST, off(by(frame)), ms);
     seen.push(look);
@@ -45,14 +47,14 @@ function looks(times: number[], by: (frame: number) => number = () => 0): Look[]
   return seen;
 }
 
-/** Frames every `each` ms, from `each` on, up to `until`. */
-const every = (each: number, until = 120_000) =>
-  Array.from({ length: Math.floor(until / each) }, (_, i) => (i + 1) * each);
+/** Frames every `each` ms after `from`, up to `until` more. */
+const every = (each: number, until = 120_000, from = 0) =>
+  Array.from({ length: Math.floor(until / each) }, (_, i) => from + (i + 1) * each);
 
 describe("lookAgain", () => {
   it("says moved at the first frame that differs by more than the tolerance", () => {
     const seen = looks(every(1_500), (frame) => (frame === 1 ? MOTION_TOLERANCE + 1 : 3));
-    expect(seen.at(-1)).toEqual({ frames: 2, ms: 3_000, largest: 25, answer: "moved" });
+    expect(seen.at(-1)).toEqual({ firstMs: 0, frames: 2, ms: 3_000, largest: 25, answer: "moved" });
     expect(seen[0]!.answer).toBeUndefined();
   });
 
@@ -63,7 +65,12 @@ describe("lookAgain", () => {
 
   it("on a fast runner says still after MOVES_MIN_MS, as before, with many more frames", () => {
     const seen = looks(every(400));
-    expect(seen.at(-1)).toEqual({ frames: 20, ms: MOVES_MIN_MS, largest: 0, answer: "still" });
+    expect(seen.at(-1)).toMatchObject({
+      frames: 20,
+      ms: MOVES_MIN_MS,
+      largest: 0,
+      answer: "still",
+    });
     expect(seen.slice(0, -1).every((look) => look.answer === undefined)).toBe(true);
   });
 
@@ -79,13 +86,31 @@ describe("lookAgain", () => {
 
   it("on a slow runner finds motion in a frame the eight seconds alone would not have reached", () => {
     const seen = looks(every(4_000), (frame) => (frame === 4 ? 60 : 0));
-    expect(seen.at(-1)).toEqual({ frames: 5, ms: 20_000, largest: 60, answer: "moved" });
+    expect(seen.at(-1)).toMatchObject({ frames: 5, ms: 20_000, largest: 60, answer: "moved" });
   });
 
   it("stops at MOVES_LIMIT_MS however few frames it has", () => {
     const seen = looks(every(12_000));
-    expect(seen.at(-1)).toEqual({ frames: 3, ms: 36_000, largest: 0, answer: "still" });
+    expect(seen.at(-1)).toMatchObject({ frames: 3, ms: 36_000, largest: 0, answer: "still" });
     expect(seen[1]).toMatchObject({ ms: 24_000, answer: undefined });
+  });
+
+  it("starts MOVES_MIN_MS after the first frame, however long that took", () => {
+    // A first frame of 7 s, then frames every 250 ms: six of them by 8.5 s, too soon.
+    const seen = looks(every(250, 120_000, 7_000), () => 0, 7_000);
+    expect(seen.at(-1)).toMatchObject({ frames: 32, ms: 7_000 + MOVES_MIN_MS, answer: "still" });
+  });
+
+  it("counts MOVES_LIMIT_MS from before the first frame", () => {
+    // A first frame of 25 s, then frames every second: the limit comes 5 s after it.
+    const seen = looks(every(1_000, 120_000, 25_000), () => 0, 25_000);
+    expect(seen.at(-1)).toEqual({
+      firstMs: 25_000,
+      frames: 5,
+      ms: MOVES_LIMIT_MS,
+      largest: 0,
+      answer: "still",
+    });
   });
 
   it("keeps the largest difference it saw, not the last", () => {
@@ -109,7 +134,7 @@ describe("lookAgain", () => {
 });
 
 describe("stillWords", () => {
-  const look: Look = { frames: 6, ms: 24_350, largest: 9, answer: "still" };
+  const look: Look = { firstMs: 1_200, frames: 6, ms: 24_350, largest: 9, answer: "still" };
 
   it("says how many frames over how long, the largest difference, and that the avatar still worked", () => {
     expect(stillWords(look, true)).toBe(
