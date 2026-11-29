@@ -3665,9 +3665,10 @@ export class ClawtrateClient {
   }
 
   private setUpgrade(patch: Partial<ScopeUpgradeState>): void {
+    const scrubbed = this.scrubUpgrade(patch);
     this.store.update((state) => ({
       ...state,
-      connection: { ...state.connection, upgrade: { ...state.connection.upgrade, ...patch } },
+      connection: { ...state.connection, upgrade: { ...state.connection.upgrade, ...scrubbed } },
     }));
   }
 
@@ -3827,7 +3828,7 @@ export class ClawtrateClient {
             return;
           }
           settled();
-          this.failAccess(new AccessRequestError("error", errorMessage(error)));
+          this.failAccess(new AccessRequestError("error", this.scrub(errorMessage(error))));
         },
       );
   }
@@ -13971,6 +13972,16 @@ export class ClawtrateClient {
         approveNote:
           next.pairing.approveNote === null ? null : this.scrub(next.pairing.approveNote),
       };
+    }
+    return next;
+  }
+
+  /** An access request's patch with no credential in the gateway's request id or words. */
+  private scrubUpgrade(patch: Partial<ScopeUpgradeState>): Partial<ScopeUpgradeState> {
+    const next = { ...patch };
+    for (const field of ["requestId", "approveCommand", "approveNote", "error"] as const) {
+      const text = next[field];
+      if (typeof text === "string") next[field] = this.scrub(text);
     }
     return next;
   }
