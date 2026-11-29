@@ -45,6 +45,13 @@ type TestApp = {
 /** The app's own limit for making an offer's folders, and a moment to send the request. */
 const folderWait = PRIVATE_DIRECTORIES_TIMEOUT_MS + 5_000;
 
+/**
+ * How long a downloaded file's check may take. On Windows each of its two read-backs is
+ * a PowerShell run that compiles a C# helper. That check usually ends within 1.5 s on a
+ * hosted runner, but sometimes stays at verifying past 5 s (#577).
+ */
+const checkWait = 30_000;
+
 type ProbeWindow = Window & {
   clawtrateHost: { desktopUpdates: DesktopUpdates };
   seenUpdates: string[];
@@ -321,7 +328,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
         readSteps(desktopApp.profile)?.map((each) =>
           "step" in each ? [each.step, each.endUnknown ? "running" : each.outcome] : each,
         ),
-      { timeout: 30_000 },
+      { timeout: checkWait },
     )
     .toEqual([
       ["folders", "made"],
@@ -334,7 +341,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   // Windows reads the file back in PowerShell, which first compiles its C# helper.
   await expect(line).toHaveText(
     "Clawtrate 1.1.0 is downloaded, and its size and checksum match the update source. Ready to install.",
-    { timeout: 30_000 },
+    { timeout: checkWait },
   );
   await expect(page.getByRole("button", { name: "Restart to Update" })).toBeVisible();
   const nightly = page.getByRole("radio", { name: "Beta" });
@@ -527,7 +534,7 @@ for (const stage of ["check", "download"] as const) {
           timeout: folderWait,
         })
         .toBeGreaterThan(fetched);
-      await expect(status).toContainText("checksum match");
+      await expect(status).toContainText("checksum match", { timeout: checkWait });
       expect(await page.evaluate(() => (window as unknown as ProbeWindow).seenUpdates)).toContain(
         "verified",
       );
@@ -617,7 +624,7 @@ test("F-231 F-559 F-561: a dated beta updates to a three-numbered Beta build, wh
   await page.getByRole("button", { name: "Download", exact: true }).click();
   await expect(line(page)).toHaveText(
     "Clawtrate Beta · 0.2.0 is downloaded, and its size and checksum match the update source. Ready to install.",
-    { timeout: 30_000 },
+    { timeout: checkWait },
   );
   expect(feedRequests(server)).toEqual(["/nightly", filePath]);
   // Never the same build or an older one, asked of the host so each answer is its own check's.
@@ -886,16 +893,20 @@ test.describe("installer refusals", () => {
       // Timed, so the log says how long the host took to report it or that the wait ran out (#577).
       await observeRefusal(reason, () =>
         expect
-          .poll(() =>
-            page.evaluate(async () => {
-              const s = await (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.get();
-              return (
-                (s.state.kind === "verified" ||
-                  (s.state.kind === "failed" && s.state.reason === "artifact-changed")) &&
-                s.install.kind === "unavailable-in-this-build" &&
-                s.install.reason
-              );
-            }),
+          .poll(
+            () =>
+              page.evaluate(async () => {
+                const s = await (
+                  window as unknown as ProbeWindow
+                ).clawtrateHost.desktopUpdates.get();
+                return (
+                  (s.state.kind === "verified" ||
+                    (s.state.kind === "failed" && s.state.reason === "artifact-changed")) &&
+                  s.install.kind === "unavailable-in-this-build" &&
+                  s.install.reason
+                );
+              }),
+            { timeout: checkWait },
           )
           .toBe(reason),
       );
