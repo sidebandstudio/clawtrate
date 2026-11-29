@@ -798,11 +798,11 @@ export type OutgoingMessage = {
    */
   steer?: "joined" | "withdrawn";
   /**
-   * Sent again while its delivery under this id was not known (it was Unconfirmed or Unknown): the
-   * gateway may hold it. A "send the same again" answer (`UNAVAILABLE`, retryable) then leaves it
-   * Unconfirmed, never Failed (#1299). A new id, or a press of a Failed one, clears it.
+   * What was known of its delivery under this id when it was sent again: Unknown or Unconfirmed;
+   * the gateway may hold it. A "send the same again" answer (`UNAVAILABLE`, retryable) leaves it
+   * so, never Failed (#1299). A new id, or a press of a Failed one, clears it.
    */
-  deliveryUnknown?: true;
+  earlierDelivery?: "unknown" | "unconfirmed";
   /**
    * The gateway refused the marker that says it comes from Clawtrate (`send-marker.ts`), so it
    * went without it; sent again, it goes the same way, as the gateway took it.
@@ -4428,11 +4428,9 @@ export function reconcileOutbox(
 export const UNCONFIRMED_ERROR =
   "The gateway accepted this message, but its history does not show it. It may not have been delivered.";
 
-/**
- * Shown on a message the gateway says was stopped before it ran (#1299), when this press can't send
- * it on under a new id: its Resend is a new press, which can.
- */
-export const STOPPED_BEFORE_IT_RAN = "Stopped before it was sent on. Resend sends it again.";
+/** On a message the gateway says was stopped before it ran (#1299): Not sent, to send again or not. */
+export const STOPPED_BEFORE_IT_REACHED =
+  "Stopped before it reached the bot. Send it again if you still want it.";
 
 /** Whether a message is unsent work this client still holds: its frame has not left. */
 /** A message that hasn't left this device: queued, held, or sending before it went. */
