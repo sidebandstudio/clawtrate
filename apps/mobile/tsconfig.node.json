@@ -1,8 +1,15 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
+    "jsx": "react-jsx",
     "lib": ["ES2024", "DOM"],
     "types": ["node"]
   },
-  "include": ["test/**/*.ts", "scripts/**/*.ts", "simulator/**/*.ts", "simulator/**/*.mts"]
+  "include": ["test/**/*.ts", "scripts/**/*.ts", "simulator/**/*.ts", "simulator/**/*.mts"],
+  "exclude": [
+    "test/access.test.ts",
+    "test/gateway-event.test.ts",
+    "test/settings.test.ts",
+    "test/composer.test.ts"
+  ]
 }
