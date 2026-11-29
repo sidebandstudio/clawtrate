@@ -343,6 +343,63 @@ test.describe("an attached picture's thumbnail", () => {
     await expect(refused.locator("span")).toHaveText("No room for this file.");
   });
 
+  test("F-074: a file the host takes while another file's settle renders is handed over once", async ({
+    page,
+  }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: { attach: (file: { name: string }) => Promise<unknown> };
+        read: string[];
+        handed: string[];
+        releasePlan: () => void;
+      };
+      w.read = [];
+      w.handed = [];
+      // Each hand-over starts with the composer reading the file, in the same pass that decides it.
+      const read = Blob.prototype.arrayBuffer;
+      Blob.prototype.arrayBuffer = function (this: Blob) {
+        if (this instanceof File) w.read.push(this.name);
+        return read.call(this);
+      };
+      // The host holds the first two files it is handed until each is let go.
+      const fixture = w.clawtrateFixture;
+      const attachToHost = fixture.attach.bind(fixture);
+      const held = new Map<string, () => void>();
+      fixture.attach = (file) => {
+        w.handed.push(file.name);
+        if (w.handed.length > 2) return attachToHost(file);
+        return new Promise<void>((resolve) => held.set(file.name, resolve)).then(() =>
+          attachToHost(file),
+        );
+      };
+      // The host takes notes.txt the moment plan.pdf's settle is drawn, before the composer's
+      // next pass over its files.
+      w.releasePlan = () => {
+        const plan = [...document.querySelectorAll(".attachments .chip")].find((each) =>
+          each.textContent?.includes("plan.pdf"),
+        )!;
+        new MutationObserver((_, observer) => {
+          if (plan.hasAttribute("aria-busy")) return;
+          observer.disconnect();
+          held.get("notes.txt")!();
+        }).observe(plan, { attributes: true });
+        held.get("plan.pdf")!();
+      };
+    });
+    const handed = () =>
+      page.evaluate(() => (window as unknown as { handed: string[] }).handed.toSorted());
+    await attach(page, [PLAN, NOTES]);
+    await expect.poll(handed).toEqual(["notes.txt", "plan.pdf"]);
+    await page.evaluate(() => (window as unknown as { releasePlan: () => void }).releasePlan());
+    await expect(page.locator(".attachments .chip[aria-busy=true]")).toHaveCount(0);
+    // A second hand-over would have read its file by now; each file was read, and handed, once.
+    expect(
+      await page.evaluate(() => (window as unknown as { read: string[] }).read.toSorted()),
+    ).toEqual(["notes.txt", "plan.pdf"]);
+    expect(await handed()).toEqual(["notes.txt", "plan.pdf"]);
+  });
+
   test("F-074: pictures added together are drawn one at a time, in order; one removed while it waits is never decoded", async ({
     page,
   }) => {
