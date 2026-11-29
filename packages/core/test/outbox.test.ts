@@ -365,17 +365,146 @@ describe("a waiting message goes only to the gateway it was written for (F-287, 
     try {
       gateway.emit("agent", agentEvent("active", 1, "lifecycle", { phase: "start" }));
       await until(() => transcript().runs.some((run) => run.id === "active"));
-      const id = client.sendMessage(KEY, "After this turn", { mode: "queue" });
+      // Each way a message leaves the outbox takes its record, the one before it already gone.
+      const edited = client.sendMessage(KEY, "Edit me", { mode: "queue" });
       expect(unnamedSends().size).toBe(1);
-      client.takeBack(KEY, id);
-      client.deleteMessage(KEY, id);
-      expect(transcript().outbox).toEqual([]);
+      client.takeBack(KEY, edited);
+      expect(unnamedSends().size).toBe(0);
+      const cancelled = client.sendMessage(KEY, "Cancel me", { mode: "queue" });
+      expect(unnamedSends().size).toBe(1);
+      client.cancelQueued(KEY, cancelled);
+      expect(unnamedSends().size).toBe(0);
+      // Refused while the gateway can't say which it is, it waits, Not sent, with its record.
+      const refused = client.sendMessage(KEY, "Delete me");
+      await until(
+        () => transcript().outbox.find((message) => message.id === refused)?.status === "failed",
+        4_000,
+      );
+      expect(unnamedSends().size).toBe(1);
+      client.deleteMessage(KEY, refused);
       expect(unnamedSends().size).toBe(0);
       client.sendMessage(KEY, "After this turn", { mode: "queue" });
       expect(unnamedSends().size).toBe(1);
       gateway.dropAll();
       await until(() => client.state.connection.status !== "connected");
       expect(unnamedSends().size).toBe(0);
+    } finally {
+      client.stop();
+    }
+  });
+
+  const FILE = { type: "file", fileName: "a.txt", mimeType: "text/plain", content: "Zmlyc3Q=" };
+  const FILES_KEPT =
+    "It was written for another gateway, so its files stay on this device. Send it once you're connected to that gateway again.";
+
+  /**
+   * A conversation read from "gateway-test", with a turn running and a message with a file queued
+   * behind it; the address then answers as `next`, which names itself while its history is out.
+   */
+  const reconnectedBeforeItsHistory = async (next: string) => {
+    const { client, gateway, transcript } = await openTask();
+    await until(() => client.state.connection.gatewayId === "gateway-test");
+    gateway.emit("agent", agentEvent("active", 1, "lifecycle", { phase: "start" }));
+    await until(() => transcript().runs.some((run) => run.id === "active"));
+    const queued = client.sendMessage(KEY, "After this turn", {
+      mode: "queue",
+      attachments: [FILE],
+    });
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: next });
+    gateway.handlers["chat.history"] = () => new Promise(() => {});
+    gateway.dropAll();
+    await until(() => client.state.connection.gatewayId === next, 4_000);
+    return { client, gateway, transcript, queued };
+  };
+
+  it("#1175: one written against the first gateway's conversation after another has named itself goes nowhere, nor do its files", async () => {
+    const { client, gateway, transcript } = await reconnectedBeforeItsHistory("gateway-x");
+    try {
+      const words = client.sendMessage(KEY, "Written for the first gateway");
+      const files = client.sendMessage(KEY, "Read this.", { attachments: [FILE] });
+      const row = (id: string) => transcript().outbox.find((message) => message.id === id);
+      await until(
+        () =>
+          (row(words)?.status === "failed" && row(files)?.status === "not-sent") ||
+          gateway.calls("chat.send").length > 0,
+        4_000,
+      );
+      expect(gateway.calls("chat.send")).toEqual([]);
+      expect(row(words)).toMatchObject({ gatewayId: "gateway-test", error: ANOTHER });
+      expect(row(files)).toMatchObject({ notSentReason: "another-gateway", error: FILES_KEPT });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("#1175: words and files Edit gives back are sent from the same screen: to another gateway, nothing", async () => {
+    const { client, gateway, transcript, queued } = await reconnectedBeforeItsHistory("gateway-x");
+    try {
+      const { text, attachments } = client.takeBack(KEY, queued);
+      const again = client.sendMessage(KEY, text, { attachments });
+      const row = () => transcript().outbox.find((message) => message.id === again);
+      await until(
+        () => row()?.status === "not-sent" || gateway.calls("chat.send").length > 0,
+        4_000,
+      );
+      expect(gateway.calls("chat.send")).toEqual([]);
+      expect(row()).toMatchObject({ gatewayId: "gateway-test", notSentReason: "another-gateway" });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it.each([
+    ["deletes", { sessionKey: KEY, reason: "delete" }],
+    ["archives", { sessionKey: KEY, session: { archived: true } }],
+  ])(
+    "#1175: another gateway that %s the task at the same address cancels nothing written for the first, and its files stay",
+    async (_, event) => {
+      const { client, gateway, transcript, queued } =
+        await reconnectedBeforeItsHistory("gateway-x");
+      try {
+        gateway.emit("sessions.changed", event);
+        await sleep(100);
+        expect(transcript().outbox.find((message) => message.id === queued)?.status).toBe("queued");
+        expect(
+          (client as unknown as { attachmentContent: Map<string, unknown> }).attachmentContent.has(
+            queued,
+          ),
+        ).toBe(true);
+      } finally {
+        client.stop();
+      }
+    },
+  );
+
+  it("#1175: a connection that ends while a file's gateway is checked waits for the next, and the message goes once", async () => {
+    const { client, gateway, transcript } = await openTask();
+    try {
+      await until(() => client.state.connection.gatewayId === "gateway-test");
+      const inner = client as unknown as {
+        requireSameGateway(stamp: unknown): Promise<unknown>;
+      };
+      const check = inner.requireSameGateway.bind(client);
+      let first = true;
+      // The connection ends as the check starts, the host still pointed where it was.
+      inner.requireSameGateway = async (stamp) => {
+        if (first) {
+          first = false;
+          gateway.dropAll();
+          await until(() => client.state.connection.status !== "connected");
+        }
+        return check(stamp);
+      };
+      const id = client.sendMessage(KEY, "Read this.", { attachments: [FILE] });
+      await until(
+        () => gateway.calls("chat.send").length > 0 || transcript().outbox[0]?.status === "failed",
+        4_000,
+      );
+      await sleep(100);
+      expect(first).toBe(false);
+      expect(transcript().outbox[0]?.status).not.toBe("failed");
+      expect(gateway.calls("chat.send")).toHaveLength(1);
+      expect(gateway.calls("chat.send")[0]).toMatchObject({ idempotencyKey: id });
     } finally {
       client.stop();
     }
