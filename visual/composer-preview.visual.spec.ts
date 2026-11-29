@@ -451,7 +451,7 @@ test.describe("an attached picture's thumbnail", () => {
           attach: (file: { name: string; type: string; data: ArrayBuffer }) => Promise<unknown>;
           invoke: (command: unknown) => Promise<unknown>;
         };
-        handed: Array<{ name: string; type: string; bytes: number[] }>;
+        handed: Array<{ name: string; type: string; bytes: number[]; id: string }>;
         sends: unknown[];
       };
       w.handed = [];
@@ -459,9 +459,13 @@ test.describe("an attached picture's thumbnail", () => {
       const fixture = w.clawtrateFixture;
       const attachToHost = fixture.attach.bind(fixture);
       const invoke = fixture.invoke.bind(fixture);
-      fixture.attach = (file) => {
-        w.handed.push({ name: file.name, type: file.type, bytes: [...new Uint8Array(file.data)] });
-        return attachToHost(file);
+      // Each file is read on its own, so the host may take them in any order: each is kept with
+      // the id the host gave it.
+      fixture.attach = async (file) => {
+        const bytes = [...new Uint8Array(file.data)];
+        const info = (await attachToHost(file)) as { id: string };
+        w.handed.push({ name: file.name, type: file.type, bytes, id: info.id });
+        return info;
       };
       fixture.invoke = (command) => {
         if ((command as { type: string }).type === "sendMessage") w.sends.push(command);
@@ -480,23 +484,29 @@ test.describe("an attached picture's thumbnail", () => {
     await allClosed(page, 4);
     await expect(tiles(page)).toHaveCount(0);
     const { handed, sends } = await page.evaluate(() => {
-      const w = window as unknown as { handed: unknown[]; sends: unknown[] };
+      const w = window as unknown as {
+        handed: Array<{ name: string; type: string; bytes: number[]; id: string }>;
+        sends: unknown[];
+      };
       return { handed: w.handed, sends: w.sends };
     });
-    expect(handed).toEqual(
-      [HARBOUR, NOTES, SKETCH].map((file) => ({
-        name: file.name,
+    // Compared by name, not by when each read finished.
+    const byName = new Map(handed.map((file) => [file.name, file]));
+    expect(handed).toHaveLength(3);
+    const chosen = [HARBOUR, NOTES, SKETCH];
+    for (const file of chosen)
+      expect(byName.get(file.name)).toMatchObject({
         type: file.mimeType,
         bytes: [...file.buffer],
-      })),
-    );
+      });
     expect(sends).toEqual([
       {
         type: "sendMessage",
         key: "agent:otto:disk-space",
         text: "Which one?",
         mode: "auto",
-        attachmentIds: ["file-1", "file-2", "file-3"],
+        // The ids the host gave each file, in the order the files were chosen.
+        attachmentIds: chosen.map((file) => byName.get(file.name)!.id),
       },
     ]);
     // The message carries the files as before: their names, in order.
