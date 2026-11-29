@@ -8002,10 +8002,11 @@ export class ClawtrateClient {
       // The length needed is not known here: the most the gateway gives. An item it still cut says so.
       history = await this.readHistoryWhole(key, MAX_HISTORY_READ_CHARS);
     } catch (error) {
-      if (!current()) throw new Error(WHOLE_READ_CONNECTION_CHANGED);
-      if (error instanceof GatewayProtocolRequestTimeoutError) throw new Error(WHOLE_READ_NO_ANSWER);
+      if (!current()) throw new Error(WHOLE_READ_CONNECTION_CHANGED, { cause: error });
+      if (error instanceof GatewayProtocolRequestTimeoutError)
+        throw new Error(WHOLE_READ_NO_ANSWER, { cause: error });
       if (error instanceof GatewayProtocolRequestError)
-        throw new Error(`The gateway answered: ${error.message}`);
+        throw new Error(`The gateway answered: ${error.message}`, { cause: error });
       throw error;
     }
     if (!current()) throw new Error(WHOLE_READ_CONNECTION_CHANGED);

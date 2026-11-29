@@ -110,9 +110,7 @@ describe("a message drawn only in part (#1257)", () => {
   it("an item read whole that no longer holds the message says so", () => {
     const other = item("assistant", "Something else entirely.", false);
     const html = drawn(SHOWN, cut, { status: "read", item: other });
-    expect(html).toContain(
-      `Couldn&#x27;t read the rest: The gateway no longer has this message.`,
-    );
+    expect(html).toContain(`Couldn&#x27;t read the rest: The gateway no longer has this message.`);
   });
 
   it("a live reply past its bound says only its start shows until it ends", () => {
