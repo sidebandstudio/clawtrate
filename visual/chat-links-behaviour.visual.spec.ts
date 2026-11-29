@@ -541,4 +541,19 @@ test.describe("F-248: a link that can't open says why, and changes nothing", () 
     await expect(field(page)).toBeFocused();
     await expect(pill(page)).toHaveAccessibleName(/^Pip, /);
   });
+
+  test("F-248: a later link into the chat on screen keeps the field focused after the card hands focus back", async ({
+    page,
+  }) => {
+    await openOtto(page);
+    // The card's focus goes back to the title, then the link's text takes it.
+    await pill(page).focus();
+    await deliver(page, linkTo("0".repeat(64), "otto"));
+    await expect(card(page)).toBeVisible();
+    await deliver(page, await linkFor(page, "otto"));
+    await expect(card(page)).toHaveCount(0);
+    await expect(field(page)).toHaveValue(TEXT);
+    await settle(page);
+    await expect(field(page)).toBeFocused();
+  });
 });
