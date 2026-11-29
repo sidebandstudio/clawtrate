@@ -1256,6 +1256,36 @@ export function execScopeProblem(scope: ExecScope): string | null {
     : `exec for ${scope.agentId ?? "the default scope"} must be denied; it is ${got}`;
 }
 
+/**
+ * OpenClaw's answer to `approvals get` when the gateway that owns the state changed under the
+ * request, as it does while a restart settles (#1230). In 2026.10.6, 2026.11.10 and 2026.11.11 the
+ * gateway's `exec.approvals.get` checks its owner when the request starts and again after its
+ * read, and sends "Error: Gateway state owner or requester changed; rerun against the current
+ * owner." from either. The CLI puts that in its own sentence after the state folder and port, and
+ * ends it by which check it was: after the read, that the outcome may be partial (a read changes
+ * nothing); at the start, that nothing was attempted. It prints the sentence as its one
+ * `cli_error` on stdout, and again on stderr.
+ */
+const APPROVALS_OWNER_CHANGED =
+  /^Gateway owning \/[^\n]* on local port \d{1,5} could not complete exec\.approvals\.get for default exec approvals: /;
+const APPROVALS_OWNER_CHANGED_ENDS: readonly string[] = [
+  "Error: Gateway state owner or requester changed; rerun against the current owner.. The outcome may be partial; inspect openclaw approvals get --json and the target before retrying. No local fallback was attempted.",
+  "Error: Gateway state owner or requester changed; rerun against the current owner.. No local mutation was attempted. Update the Gateway or fix authentication and retry. To run offline, stop the Gateway through its service owner, wait for ownership to release, then rerun this exact command.",
+];
+
+/**
+ * An `approvals get` that failed with that answer: its output holds exactly one top-level `ok:
+ * false` failure, of any type, and that one is a `cli_error` whose message is the whole sentence.
+ */
+function isApprovalsOwnerChanged(error: unknown): boolean {
+  const failures = commandFailures(error);
+  if (failures.length !== 1 || failures[0]!.type !== "cli_error") return false;
+  const message = failures[0]!.message;
+  if (typeof message !== "string") return false;
+  const head = APPROVALS_OWNER_CHANGED.exec(message);
+  return head !== null && APPROVALS_OWNER_CHANGED_ENDS.includes(message.slice(head[0].length));
+}
+
 /** Ask the running gateway what exec policy each bot actually gets. */
 export async function execPolicyProblems(inst: DevInstance): Promise<string[]> {
   // A read, so safe to try again.
@@ -2309,9 +2339,10 @@ export const SEED_RETRY_DELAYS_MS: readonly number[] = [
 ];
 
 /**
- * `call`, tried again after each delay while it fails on transport; any other failure is thrown.
- * Only for reads. A write the gateway didn't answer may still be carried out, so the seed reads
- * what it did before writing again (`createSeedSession`, `runSeedTurn`).
+ * `call`, tried again after each delay while it fails on transport, or while `approvals get` meets
+ * the gateway's state owner changing (#1230); any other failure is thrown. Only for reads. A write
+ * the gateway didn't answer may still be carried out, so the seed reads what it did before writing
+ * again (`createSeedSession`, `runSeedTurn`).
  */
 export async function retryOnTransport<T>(
   call: () => Promise<T>,
@@ -2329,9 +2360,12 @@ export async function retryOnTransport<T>(
     try {
       return await call();
     } catch (error) {
-      if (!isTransportFailure(error) || attempt >= delays.length) throw error;
+      const ownerChanged = isApprovalsOwnerChanged(error);
+      if (!(ownerChanged || isTransportFailure(error)) || attempt >= delays.length) throw error;
       log(
-        `  the gateway didn't answer ${options.what ?? "a call"}; trying again in ${delays[attempt]! / 1000} s`,
+        ownerChanged
+          ? `  the gateway's state owner changed under ${options.what ?? "a call"}; asking again in ${delays[attempt]! / 1000} s`
+          : `  the gateway didn't answer ${options.what ?? "a call"}; trying again in ${delays[attempt]! / 1000} s`,
       );
       await wait(delays[attempt]!);
     }
