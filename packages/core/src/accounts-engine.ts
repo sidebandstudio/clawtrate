@@ -3052,6 +3052,8 @@ export class AccountsEngine {
     owns: () => boolean,
   ): Promise<void> {
     const key = `agent:${botId}:main`;
+    let failed = false;
+    let failure: unknown;
     try {
       await ctx.request("sessions.patch", { key, model: formatModelRef(ref) });
       const answer = await ctx.request("models.list", { sessionKey: key, provider: ref.provider });
@@ -3074,10 +3076,18 @@ export class AccountsEngine {
         if (owns() && this.planned?.botId === botId)
           this.planned.effort = selected.defaultLevel ?? null;
       }
-    } finally {
-      // The conversation follows its bot's settings after this read.
-      await ctx.request("sessions.patch", { key, model: null });
+    } catch (error) {
+      failed = true;
+      failure = error;
     }
+    // The conversation follows its bot's settings after this read. The catalogue's refusal is kept
+    // apart from this clean-up: one that fails too still leaves the refused account needing another.
+    try {
+      await ctx.request("sessions.patch", { key, model: null });
+    } catch (error) {
+      if (!(failure instanceof AccountModelRefused)) throw error;
+    }
+    if (failed) throw failure;
   }
 
   /**

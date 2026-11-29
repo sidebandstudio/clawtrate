@@ -1432,6 +1432,36 @@ describe("a bot left half-made", () => {
     },
   );
 
+  it("F-504: without the probe, a refusal stands when the clean-up after it fails too", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    const list = fake.gateway.handlers["models.list"]!;
+    fake.gateway.handlers["sessions.patch"] = (params) => {
+      // The conversation's model is projected; putting it back after the read is refused.
+      if ((params as { model: string | null }).model === null)
+        throw new GatewayError({ code: "UNAVAILABLE", message: "sessions.patch timed out" });
+      return { ok: true };
+    };
+    fake.gateway.handlers["models.list"] = (params) => {
+      if (!(params as { sessionKey?: string }).sessionKey) return list(params);
+      return {
+        accountSelection: { kind: "automatic" },
+        models: [
+          { id: "dev-1", provider: "acme", available: false },
+          { id: "dev-2", provider: "acme", available: true },
+        ],
+      };
+    };
+    const made = await client.createBot({ ...input, verifyAccountModel: true });
+    expect(made.missing).toEqual(["account-model"]);
+    // The catalogue's no is kept: Finish needs another account, not the one it refused.
+    expect(accounts().creation).toMatchObject({ status: "partial", accountChecked: "acme:work" });
+    await expect(client.finishBot("viral")).rejects.toThrow(
+      "Choose another account to finish this bot.",
+    );
+    expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+    client.stop();
+  });
+
   /** The task catalogue as it reads with an account projected into the new conversation. */
   const taskCatalogue = (
     fake: Awaited<ReturnType<typeof accountsClient>>["fake"],

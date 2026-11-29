@@ -132,8 +132,6 @@ export function NewBot({
   const [unsure, setUnsure] = useState<readonly UnsureSignIn[]>(
     () => (first ? firstDraftFor(connection)?.unsure : null) ?? [],
   );
-  const leftUnsure = (account: GatewayAccount) =>
-    unsure.some((each) => each.provider === account.provider && !each.known.includes(account.id));
   const [firstRequestFailed, setFirstRequestFailed] = useState(false);
   // This opening of the dialog: whether it still stands, the gateway it was opened on, the draft
   // as it is now, and whether a Create is being prepared or sent.
@@ -183,7 +181,7 @@ export function NewBot({
   const granted = useGranted(connection);
   const admin = connection.canAdmin;
   const [now] = useState(() => Date.now());
-  const keepFirstDraft = (name: string, account: string | null, kept = unsure) => {
+  const keepFirstDraft = (name: string, account: string | null, kept = unsureNow) => {
     remember(FIRST_KEPT, {
       target,
       url: gateway,
@@ -247,26 +245,6 @@ export function NewBot({
     first && ready
       ? accounts.accounts.filter((account) => firstBotModel(accounts, account.id))
       : [];
-  // With several usable accounts and none chosen or confirmed, the person chooses: Create never
-  // sends its real request through an account picked for them unseen. One goes straight on,
-  // unless an unsure sign-in may have saved it.
-  const onlyChoice =
-    first && ready && (signedIn !== null || candidates.length <= 1)
-      ? firstBotModel(accounts, signedIn)
-      : null;
-  const firstChoice =
-    onlyChoice && signedIn === null && leftUnsure(onlyChoice.account) ? null : onlyChoice;
-  const nameIt = signedIn === null && (candidates.length > 1 || candidates.some(leftUnsure));
-  // A Create whose answer was lost stays with the account it was made with until it settles: its
-  // retry sends that account's plan, so the sheet shows that account and nothing swaps it.
-  const attempt =
-    first && accounts.creation?.status === "failed" && accounts.creation.uncertain
-      ? (accounts.creation.accountChecked ?? null)
-      : null;
-  if (attempt !== null && signedIn !== attempt) {
-    setSignedIn(attempt);
-    keepFirstDraft(draft.name, attempt);
-  }
   // The sign-in this sheet started, by the id it sent with it (kept through closing the sheet).
   // Only its ending may choose the account here, never one begun on another screen.
   const [ownSignIns, setOwnSignIns] = useState<readonly string[]>(
@@ -278,21 +256,6 @@ export function NewBot({
     remember(FIRST_SIGN_IN, next);
     setOwnSignIns(next);
   };
-  const keptAccount = accounts.accounts.find(
-    (account) =>
-      account.keptBy !== null &&
-      (signedIn === null || account.id === signedIn) &&
-      bots.some((bot) => bot.id === account.keptBy),
-  );
-  // The accounts with a model when the provider tiles opened: one found since moves setup on.
-  const [knownAtConnect, setKnownAtConnect] = useState<readonly string[]>([]);
-  // The connection whose first reads after a reconnect found nothing usable: read again on it.
-  const [rereadOn, setRereadOn] = useState<number | null>(null);
-  // A settled sign-in setup moved on from, let go once.
-  const [usedSignIns, setUsedSignIns] = useState(0);
-  useEffect(() => {
-    if (usedSignIns > 0) void bridge.send({ type: "dismissSignIn" }).catch(() => {});
-  }, [bridge, usedSignIns]);
   // A sign-in that ended unsure or not confirmed: the account it may have saved is the person's
   // to name, so setup opens again on that ending instead of going on with the account.
   const signInUnsure =
@@ -322,6 +285,47 @@ export function NewBot({
     setUnsure(unsureNow);
     keepFirstDraft(draft.name, signedIn, unsureNow);
   }
+  // Asked of what this render knows: the sign-in recorded just above counts at once, even when
+  // its first snapshot already shows it ended with its account.
+  const leftUnsure = (account: GatewayAccount) =>
+    unsureNow.some(
+      (each) => each.provider === account.provider && !each.known.includes(account.id),
+    );
+  // With several usable accounts and none chosen or confirmed, the person chooses: Create never
+  // sends its real request through an account picked for them unseen. One goes straight on,
+  // unless an unsure sign-in may have saved it.
+  const onlyChoice =
+    first && ready && (signedIn !== null || candidates.length <= 1)
+      ? firstBotModel(accounts, signedIn)
+      : null;
+  const firstChoice =
+    onlyChoice && signedIn === null && leftUnsure(onlyChoice.account) ? null : onlyChoice;
+  const nameIt = signedIn === null && (candidates.length > 1 || candidates.some(leftUnsure));
+  // A Create whose answer was lost stays with the account it was made with until it settles: its
+  // retry sends that account's plan, so the sheet shows that account and nothing swaps it.
+  const attempt =
+    first && accounts.creation?.status === "failed" && accounts.creation.uncertain
+      ? (accounts.creation.accountChecked ?? null)
+      : null;
+  if (attempt !== null && signedIn !== attempt) {
+    setSignedIn(attempt);
+    keepFirstDraft(draft.name, attempt);
+  }
+  const keptAccount = accounts.accounts.find(
+    (account) =>
+      account.keptBy !== null &&
+      (signedIn === null || account.id === signedIn) &&
+      bots.some((bot) => bot.id === account.keptBy),
+  );
+  // The accounts with a model when the provider tiles opened: one found since moves setup on.
+  const [knownAtConnect, setKnownAtConnect] = useState<readonly string[]>([]);
+  // The connection whose first reads after a reconnect found nothing usable: read again on it.
+  const [rereadOn, setRereadOn] = useState<number | null>(null);
+  // A settled sign-in setup moved on from, let go once.
+  const [usedSignIns, setUsedSignIns] = useState(0);
+  useEffect(() => {
+    if (usedSignIns > 0) void bridge.send({ type: "dismissSignIn" }).catch(() => {});
+  }, [bridge, usedSignIns]);
   // A sign-in of this sheet's still under way, or one whose own ending decides what comes next,
   // is the sign-in's to finish. One that ended, failed, expired or was cancelled holds nothing;
   // one that failed unsure is the person's to name, never an account chosen for them.
@@ -331,12 +335,25 @@ export function NewBot({
     (accounts.signIn.stage === "failed" && !accounts.signIn.unsure) ||
     accounts.signIn.stage === "expired" ||
     accounts.signIn.stage === "cancelled";
+  // The sheet's own sign-in, not yet settled: its ending may still choose the account.
+  const ownPending = !!accounts.signIn && !foreignSignIn && !signInSettled;
+  // The account the sheet's own sign-in confirmed when it ended, among those that can run a model.
+  const ended =
+    accounts.signIn &&
+    accounts.signIn.stage === "ended" &&
+    accounts.signIn.request !== undefined &&
+    accounts.signIn.request === ownSignIn
+      ? accounts.signIn
+      : null;
+  const recovered = ended ? recoveredSignInAccount(ended, ended.method) : null;
+  const confirmed = candidates.some((account) => account.id === recovered) ? recovered : null;
   // One rule for every complete read on this connection, the first and each later one, on the
   // tiles and past them: a saved choice that can no longer run a model gives way to the accounts
   // that still can, offered as for a choice never made (one, unless a sign-in left it to the
   // person to name; else the chooser), and setup leaves the tiles for them. Empty and failed
-  // reads keep it, and so do a Create under way, one whose answer was lost, and a sign-in of the
-  // sheet's still running.
+  // reads keep it, and so do a Create under way and one whose answer was lost. A sign-in of the
+  // sheet's that hasn't settled keeps it too, in every state: setup shows that sign-in, whose
+  // ending decides. One that ended with a confirmed account gives way to that account.
   const creating =
     preparing ||
     accounts.creation?.status === "creating" ||
@@ -352,7 +369,18 @@ export function NewBot({
     signedIn !== null &&
     firstChoice === null &&
     candidates.length > 0;
-  if (gone) {
+  if (gone && ownPending) {
+    if (firstConnect !== true) {
+      setConnectReadAt(connection.connectedAt);
+      setKnownAtConnect(candidates.map((account) => account.id));
+      setFirstConnect(true);
+    }
+  } else if (gone && confirmed) {
+    chooseFirstAccount(confirmed);
+    setFoundForThem(true);
+    setUsedSignIns((count) => count + 1);
+    if (firstConnect !== false) setFirstConnect(false);
+  } else if (gone) {
     setSignedIn(null);
     keepFirstDraft(draft.name, null, unsureNow);
     // Found for them: named in full where it is offered.
@@ -410,23 +438,21 @@ export function NewBot({
   ) {
     if (returning) setConnectReadAt(connection.connectedAt);
     const fresh = candidates.filter((account) => !knownAtConnect.includes(account.id));
-    const ended =
-      accounts.signIn &&
-      accounts.signIn.stage === "ended" &&
-      accounts.signIn.request !== undefined &&
-      accounts.signIn.request === ownSignIn
-        ? accounts.signIn
-        : null;
-    const recovered = ended ? recoveredSignInAccount(ended, ended.method) : null;
-    const confirmed = candidates.some((account) => account.id === recovered) ? recovered : null;
     const moveOn = confirmed
       ? true
       : signedIn
         ? firstChoice !== null && (returning || !knownAtConnect.includes(signedIn))
         : fresh.length > 0;
     if (moveOn) {
+      // A read alone never chooses for a bot already made: its Finish takes only an account the
+      // person names, so the one found stays in the Account list.
       if (confirmed) chooseFirstAccount(confirmed);
-      else if (signedIn === null && candidates.length === 1 && !leftUnsure(candidates[0]!))
+      else if (
+        signedIn === null &&
+        candidates.length === 1 &&
+        !leftUnsure(candidates[0]!) &&
+        accounts.creation?.status !== "partial"
+      )
         chooseFirstAccount(candidates[0]!.id);
       if (confirmed || signedIn === null) setFoundForThem(true);
       // The settled sign-in is used up here, so Connect another account starts afresh instead of

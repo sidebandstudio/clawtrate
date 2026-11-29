@@ -1440,7 +1440,15 @@ export function useConnect({
         data-size="lg"
         disabled={!current.result || several}
         onClick={() =>
-          added ? setWhere({ view: "label", account: added, byKey: current.byKey }) : finish(null)
+          // Another screen's account, as on its connected ending: first setup doesn't choose it.
+          added
+            ? setWhere({
+                view: "label",
+                account: added,
+                byKey: current.byKey,
+                ...(owns(current) ? {} : { foreign: true }),
+              })
+            : finish(null)
         }
       >
         Continue
