@@ -304,10 +304,9 @@ function said({ safari, front, log, shot, file }: Asked): string[] {
  * from when the tap's steps end. A second miss fails, with what the device said both times and the
  * screenshots' paths, and so does a move that fails at once. A GET that came is said in a notice
  * too, with how long it took. A Maestro failure of the first tap is thrown as it was; of the
- * second, with what the device said, unless the GET came meanwhile: from the first tap, with Safari
- * over the link. Resolves with the number of taps that Maestro completed. The app is the process
- * it was before the first tap, since it was in front for the second, so the caller's `leaving()`
- * from then still holds.
+ * second, with what the device said, once the GET has had `bounds.secondMs` after it too. Resolves
+ * with the number of taps that Maestro completed. The app is the process it was before the first
+ * tap, since it was in front for the second, so the caller's `leaving()` from then still holds.
  */
 export async function opensInSafari(
   link: { steps: string; what: string },
@@ -368,32 +367,38 @@ export async function opensInSafari(
   const how = again ? "So it is tapped once more" : "So with Safari in front, it waits with no tap";
   await notice(`${missed} ${how}, up to ${bounds.secondMs / 1000} s more.`);
   const retapped = device.now();
+  let retryFailed: { error: unknown } | null = null;
   if (again) {
     try {
       await device.tap(`${link.steps}-again`);
     } catch (error) {
-      if (device.got()) {
-        await notice("Safari's GET came while the second tap's steps ran, and they failed.");
-        return 1;
-      }
-      const maestro = error instanceof Error ? error.message : String(error);
-      throw failure([missed, "Tapping it once more failed:", maestro], error);
+      // The first tap's Safari may have come in front since the screen was read, so there is no
+      // link to tap and its GET may still come: it has the same wait.
+      retryFailed = { error };
     }
   }
   if (await waitGet(bounds.secondMs)) {
     await notice(
-      again
-        ? `Safari's GET came ${secs(device.now() - retapped)} after the second tap.`
-        : `Safari's GET came ${secs(device.now() - tapped)} after the tap, with Safari in front.`,
+      retryFailed
+        ? `Safari's GET came ${secs(device.now() - tapped)} after the tap. The second tap's steps failed.`
+        : again
+          ? `Safari's GET came ${secs(device.now() - retapped)} after the second tap.`
+          : `Safari's GET came ${secs(device.now() - tapped)} after the tap, with Safari in front.`,
     );
-    return again ? 2 : 1;
+    return again && !retryFailed ? 2 : 1;
   }
   const second = await ask(device, bounds, tapped, link.steps, "second-miss");
   const then = again ? "after tapping once more" : "more with Safari in front";
-  throw failure([
-    missed,
-    `No GET in ${bounds.secondMs / 1000} s ${then}. Then ${said(second).join("; ")}.`,
-  ]);
+  const error = retryFailed?.error;
+  const maestro = error instanceof Error ? error.message : String(error);
+  throw failure(
+    [
+      missed,
+      ...(retryFailed ? ["Tapping it once more failed:", maestro] : []),
+      `No GET in ${bounds.secondMs / 1000} s ${then}. Then ${said(second).join("; ")}.`,
+    ],
+    error,
+  );
 }
 
 /** The milliseconds left before `deadline`, for a synchronous read's own limit. */

@@ -141,6 +141,7 @@ function standIn({
   return { device, calls, notices, shots, taps, now: () => clock };
 }
 
+const FAILED_AGAIN = `Steps "open-link-again" failed:\nTap on point... FAILED`;
 const LINK = { steps: "open-link", what: "the link written as its address" };
 const ok = <T>(value: T): Read<T> => ({ ok: true, value });
 const unread: Read<never> = { ok: false, why: "threw" };
@@ -430,20 +431,28 @@ describe("opensInSafari", () => {
     expect(run.calls).toEqual(["tap open-link"]);
   });
 
-  it("passes when the GET came while the second tap's steps ran, though they failed, and says so", async () => {
-    const run = standIn({ get: { tap: 1, after: 67_000 }, tapFails: [2] });
+  it.each([
+    ["came while the second tap's steps ran", 67_000],
+    ["comes in the second bound", 150_000],
+  ])("passes when the GET %s, though the steps failed, and says so", async (_when, after) => {
+    const run = standIn({ get: { tap: 1, after }, tapFails: [2] });
     await expect(opensInSafari(LINK, run.device)).resolves.toBe(1);
     expect(run.calls).toEqual(["tap open-link", ...ASKED, "tap open-link-again"]);
-    expect(run.notices[1]).toBe(
-      "The link written as its address: Safari's GET came while the second tap's steps ran, and they failed.",
+    expect(run.notices[1]).toMatch(
+      /Safari's GET came \d+\.\d s after the tap\. The second tap's steps failed\.$/,
     );
   });
 
-  it("fails with what the device said when the second tap's steps fail", async () => {
+  it("fails with what the device said both times when the second tap's steps fail and no GET comes", async () => {
     const run = standIn({ tapFails: [2] });
     const failure = opensInSafari(LINK, run.device);
     await expect(failure).rejects.toThrow(
       /the app is in front with the link in view;[^\n]*\nTapping it once more failed:\nSteps "open-link-again" failed:/,
     );
+    await expect(failure).rejects.toThrow(
+      /\nNo GET in 120 s after tapping once more\. Then [^\n]*second-miss\.png\.$/,
+    );
+    await expect(failure).rejects.toHaveProperty("cause.message", FAILED_AGAIN);
+    expect(run.calls).toEqual(["tap open-link", ...ASKED, "tap open-link-again", ...ASKED]);
   });
 });
