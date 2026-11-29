@@ -7405,18 +7405,20 @@ export class ClawtrateClient {
   /**
    * What the composer's "/" or "@" menu lists for a task (`composer-menus.ts`), read now and
    * kept nowhere (F-071, F-070). Each read is `operator.read`, `skills.library.list` included.
+   * "@" reads no task, so a new task not made yet (`key` null) has it too.
    */
-  async readComposerMenu(key: string, trigger: "/" | "@"): Promise<MenuRow[]> {
+  async readComposerMenu(key: string | null, trigger: "/" | "@"): Promise<MenuRow[]> {
     if (this.state.connection.status !== "connected")
       throw new Error("Not connected to the gateway.");
-    if (trigger === "@") {
+    if (trigger === "@" || key === null) {
+      if (trigger !== "@") throw new Error("Only a task has skills and commands to list.");
       const generation = this.generation;
       const routines = await this.request("cron.list", {}).catch(() => null);
       // The bots are read now: from the gateway the routines came from, or not at all.
       if (generation !== this.generation)
         throw new Error("The gateway changed while the list was read.");
       // The bots the sidebar lists (F-562).
-      return mentionRows(listedBots(this.state), routines);
+      return mentionRows(listedBots(this.state), routines, (text) => this.scrub(text));
     }
     const agentId = botIdFromSessionKey(key);
     const [skills, metadata, library] = await Promise.all([
@@ -7428,7 +7430,7 @@ export class ClawtrateClient {
     if (skills === null && metadata === null && library === null)
       throw new Error("The gateway did not list them.");
     const canAttach = !this.options.readOnly && this.state.connection.canWrite;
-    return slashRows(skills, metadata, library, canAttach);
+    return slashRows(skills, metadata, library, canAttach, (text) => this.scrub(text));
   }
 
   /**

@@ -135,8 +135,10 @@ const shape = (rows: ChatShownRow[]) =>
   rows.map((row) => (row.kind === "question" ? `question:${row.id}` : row.kind));
 
 /** A connection that is sent questions, and one that isn't (read-only, or without the scope). */
-const ANSWERS = { canAnswer: true };
-const NOT_SENT = { canAnswer: false };
+const ANSWERS = { canAnswer: true, gatewayId: "gw-1", target: 1 };
+const NOT_SENT = { canAnswer: false, gatewayId: "gw-1", target: 1 };
+/** The gateway the chat was opened on. */
+const OPENED = { gatewayId: "gw-1", target: 1 };
 
 const rowsOf = (t: Transcript, connection = ANSWERS) =>
   withQuestions(withOutgoing(chatRows(TASK, t, "Otto", 0, LINK), t, true, "Otto"), t, connection);
@@ -437,15 +439,19 @@ describe("what VoiceOver hears and what is scrubbed", () => {
 describe("what a message held by the question says (F-292)", () => {
   it("to answer the question above while this phone can answer it, else on the computer", () => {
     const asked = transcript({ runs: [run("waiting")], questions: [card()] });
-    expect(answersHere(asked, ANSWERS)).toBe(true);
-    expect(answersHere(asked, NOT_SENT)).toBe(false);
-    expect(answersHere(transcript({ questions: [card({ ordinary: false })] }), ANSWERS)).toBe(
-      false,
-    );
-    expect(answersHere(transcript({ questions: [card({ status: "answered" })] }), ANSWERS)).toBe(
-      false,
-    );
-    expect(answersHere(undefined, ANSWERS)).toBe(false);
+    expect(answersHere(asked, ANSWERS, OPENED)).toBe(true);
+    expect(answersHere(asked, NOT_SENT, OPENED)).toBe(false);
+    expect(
+      answersHere(transcript({ questions: [card({ ordinary: false })] }), ANSWERS, OPENED),
+    ).toBe(false);
+    expect(
+      answersHere(transcript({ questions: [card({ status: "answered" })] }), ANSWERS, OPENED),
+    ).toBe(false);
+    expect(answersHere(undefined, ANSWERS, OPENED)).toBe(false);
+    // Another gateway named now than the chat's, whose card isn't drawn: not above. One still
+    // saying who it is is the same.
+    expect(answersHere(asked, { ...ANSWERS, gatewayId: "gw-2" }, OPENED)).toBe(false);
+    expect(answersHere(asked, { ...ANSWERS, gatewayId: null }, OPENED)).toBe(true);
     const held = waiter("held");
     expect(outgoingRow(held, true, true, true)).toMatchObject({
       reason: "Answer the question above.",

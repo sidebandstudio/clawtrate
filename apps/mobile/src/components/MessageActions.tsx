@@ -51,6 +51,7 @@ import {
   replyQuoteWords,
 } from "../../../../packages/ui/src/message-words.ts";
 import { elsewhere } from "../presentation/composer.ts";
+import { createLast, useCurrent } from "../presentation/kept.ts";
 import {
   MESSAGE_ACTION_WORDS as W,
   messageActions,
@@ -77,7 +78,11 @@ import { Txt } from "./ui.tsx";
 /** How long a finger holds a message before its menu opens, as iOS's own long press. */
 export const HOLD_MS = 500;
 
-/** What the messages of a task's chat act in (`useMessageActions`). */
+/**
+ * What the messages of a task's chat act in (`useMessageActions`): one object while the chat is
+ * open, whose fields are the chat's last draw (`createCurrent`), so a message kept from an earlier
+ * draw reads, and acts on, the chat as it is now, and holds nothing of it as it was.
+ */
 export type MessageEnv = {
   taskKey: string;
   transcript: Transcript;
@@ -85,11 +90,11 @@ export type MessageEnv = {
   /** The connection writes: Reply, React and Add to Chat can be offered. */
   writes: boolean;
   /** How many times the conversation has scrolled: a hold it scrolled during opens nothing. */
-  scrolls: { readonly current: number };
+  scrolls: () => number;
   reply: (target: ReplyTarget) => void;
   /**
-   * What each reply chosen here names, by the gateway's id of its row: the bubble it was chosen
-   * on, of a row that shows several, for the line above it while it is in the outbox.
+   * What each reply sent from here names, by its message's id in the outbox: the bubble it was
+   * chosen on as Send was pressed, of a row that shows several, for the line above it there.
    */
   quoted: ReadonlyMap<string, ReplyTarget>;
   select: (text: string) => void;
@@ -97,6 +102,12 @@ export type MessageEnv = {
   sheet: (title: string, choices: SheetChoice[]) => void;
   /** A write may go now, as a sheet's choice that writes would: a reaction's badge pressed. */
   writable: () => boolean;
+  /**
+   * The same object while what a message draws from this is the same: the bot's name, whether
+   * the connection writes, the reactions, and the replies chosen here. A message is drawn again
+   * only when this or its row changes (`Chat`).
+   */
+  drawn: object;
 };
 
 /** A choice in a sheet: its words, whether it writes, and what it does. */
@@ -134,14 +145,14 @@ export function useMessageActions({
   const scrolls = useRef(0);
   // Where the chat is now, for a sheet whose choice comes later; whether it is still here; and
   // whether a sheet is open.
-  const latest = useRef({ taskKey, connection, opened, writes });
+  const latest = useRef({ taskKey, connection, opened, writes, scheme });
   const mounted = useRef(false);
   // The owner of this chat's sheets: putting them away never closes the task list's.
   const owner = useRef({});
   const dismiss = () => dismissSheet(owner.current);
   // During the commit, so a sheet's choice made before the passive effects run sees this one.
   useLayoutEffect(() => {
-    latest.current = { taskKey, connection, opened, writes };
+    latest.current = { taskKey, connection, opened, writes, scheme };
   });
   useEffect(() => {
     mounted.current = true;
@@ -173,14 +184,15 @@ export function useMessageActions({
     );
   };
   const sheet = (title: string, choices: SheetChoice[]) => {
-    const at = { taskKey, stamp: opened };
+    const now = latest.current;
+    const at = { taskKey: now.taskKey, stamp: now.opened };
     showSheet(
       owner.current,
       {
         ...(title ? { title } : {}),
         options: [...choices.map((choice) => choice.label), W.cancel],
         cancelButtonIndex: choices.length,
-        userInterfaceStyle: scheme,
+        userInterfaceStyle: now.scheme,
       },
       (index) => {
         const choice = choices[index];
@@ -191,35 +203,39 @@ export function useMessageActions({
   const [replying, setReplying] = useState<{ draft: string; target: ReplyTarget } | null>(null);
   const [selecting, setSelecting] = useState<{ draft: string; text: string } | null>(null);
   const [quoted, setQuoted] = useState<ReadonlyMap<string, ReplyTarget>>(() => new Map());
-  // A reply's chosen bubble goes once it is neither being written nor in the outbox.
-  const wanted = (id: string) =>
-    replying?.target.messageId === id || !!transcript?.outbox.some((each) => each.replyToId === id);
+  // A reply's chosen bubble goes with its message, once that has left the outbox.
+  const wanted = (id: string) => !!transcript?.outbox.some((each) => each.id === id);
   if (![...quoted.keys()].every(wanted))
     setQuoted(new Map([...quoted].filter(([id]) => wanted(id))));
   // The composer's draft, where the chat is now; asked only while a reply or the sheet is open.
-  const here = () => drafts.place(connection, taskKey).key;
+  const here = (at = { connection, taskKey }) => drafts.place(at.connection, at.taskKey).key;
   const open = selecting && selecting.draft === here() ? selecting : null;
-  const env: MessageEnv | null = transcript
-    ? {
-        taskKey,
-        transcript,
-        botName,
-        writes,
-        scrolls,
-        reply: (target) => {
-          setQuoted((all) => new Map(all).set(target.messageId, target));
-          setReplying({ draft: here(), target });
-        },
-        quoted,
-        select: (text) => setSelecting({ draft: here(), text }),
-        sheet,
-        writable: () => still({ taskKey, stamp: opened }, true),
-      }
-    : null;
+  const [last] = useState(() => createLast<object>());
+  const drawn = last([botName, writes, transcript?.reactions, quoted], () => ({}));
+  const env = useCurrent<MessageEnv>(
+    transcript
+      ? {
+          taskKey,
+          transcript,
+          botName,
+          writes,
+          scrolls: () => scrolls.current,
+          reply: (target) => setReplying({ draft: here(latest.current), target }),
+          quoted,
+          select: (text) => setSelecting({ draft: here(latest.current), text }),
+          sheet,
+          writable: () => still({ taskKey, stamp: opened }, true),
+          drawn,
+        }
+      : null,
+  );
   return {
     env,
     /** The message the composer replies to, where the connection writes. */
     replying: writes && replying && replying.draft === here() ? replying.target : null,
+    /** A reply went into the outbox as this message, naming what was chosen as Send was pressed. */
+    sent: (messageId: string, target: ReplyTarget) =>
+      setQuoted((all) => new Map(all).set(messageId, target)),
     /** The conversation scrolled, by the reader or by itself. */
     scrolled: () => {
       scrolls.current += 1;
@@ -261,6 +277,9 @@ export const useHeldText = () => useContext(HeldText);
 type Press = Pick<PressableProps, "delayLongPress" | "onPressIn" | "onLongPress">;
 const HeldPress = createContext<Press | null>(null);
 
+/** Inside a message of files alone that can be held: the hold, for a picture's own press. */
+export const useHeldPress = () => useContext(HeldPress);
+
 /**
  * The content of a sideways scroller in a bot's bubble that can be held (a table, a code block):
  * it takes the hold itself. React Native's iOS scroll view doesn't scroll while a view above it
@@ -284,43 +303,61 @@ export function HeldContent({ style, children }: { style?: ViewStyle; children: 
  * a chat with its transcript. Its reactions come under it. Any other bubble is drawn as it is.
  * `text` is what this bubble shows, which Copy, Select Text and Reply take.
  */
-export function HeldMessage({
-  env,
-  messageId,
-  text: bubbleText,
-  side,
-  testID,
-  style,
-  children,
-}: {
-  env: MessageEnv | null | undefined;
-  messageId: string | undefined;
+export function HeldMessage(
+  props: Omit<Held, "env" | "messageId"> & {
+    env: MessageEnv | null | undefined;
+    messageId: string | undefined;
+  },
+) {
+  const { env, messageId, testID, style, children } = props;
+  if (!env || !messageId)
+    return (
+      <View testID={testID} style={style}>
+        {children}
+      </View>
+    );
+  return <HeldBubble {...props} env={env} messageId={messageId} />;
+}
+
+type Held = {
+  env: MessageEnv;
+  messageId: string;
   text: string;
+  /** What a reply names when the message has no words: its files' names. */
+  quote?: string;
+  /** Its parts keep their own presses and VoiceOver elements, each with the actions: a bot's. */
+  parts?: boolean;
   side: "user" | "bot";
   testID: string;
   style: StyleProp<ViewStyle>;
   children: ReactNode;
-}) {
+};
+
+function HeldBubble(props: Held) {
+  const { env, messageId, text: bubbleText, quote, side, testID, style, children } = props;
+  const parts = props.parts ?? side === "bot";
   const { send, redact } = useRuntime();
   const [pending, setPending] = useState<PendingReaction[]>([]);
   const [refused, setRefused] = useState<string | null>(null);
   const counter = useRef(0);
   // How many times the conversation had scrolled when the finger went down.
   const heldAt = useRef<number | null>(null);
-  if (!env || !messageId) {
-    return (
-      <View testID={testID} style={style}>
-        {children}
-      </View>
-    );
-  }
+  // What this bubble does as last drawn, for a sheet's choice made after: a reaction added or
+  // taken away by what the message shows then, the words Copy takes then.
+  const live = useRef<{ act: (action: MessageAction) => void; react: (emoji: string) => void }>(
+    null,
+  );
   // The task's own entry only: a row id such as "constructor" names none.
   const reactions = env.transcript.reactions;
   const listed =
     reactions && Object.hasOwn(reactions, messageId) ? reactions[messageId] : undefined;
   const shown = shownReactions(listed, pending);
   const reacts = env.writes && reactsIn(env.transcript);
-  const actions = messageActions({ writes: env.writes, reacts: reactsIn(env.transcript) });
+  const actions = messageActions({
+    writes: env.writes,
+    reacts: reactsIn(env.transcript),
+    words: bubbleText.trim() !== "",
+  });
   const text = () => shownSource(bubbleText, redact);
 
   const react = (emoji: string) => {
@@ -348,13 +385,14 @@ export function HeldMessage({
       REACTIONS.map(({ emoji, name }) => ({
         label: `${emoji} ${name}`,
         writes: true,
-        act: () => react(emoji),
+        act: () => live.current?.react(emoji),
       })),
     );
   const act = (action: MessageAction) => {
     if (action === "reply") {
       const target = replyTarget(env.transcript, messageId, env.botName);
-      if (target) env.reply({ ...target, sender: redact(target.sender), text: text() });
+      if (target)
+        env.reply({ ...target, sender: redact(target.sender), text: text() || (quote ?? "") });
     } else if (action === "react") chooseReaction();
     else if (action === "copy") void copyAndSay(text());
     else env.select(text());
@@ -365,17 +403,20 @@ export function HeldMessage({
       actions.map((action) => ({
         label: W[action],
         writes: action === "reply" || action === "react",
-        act: () => act(action),
+        act: () => live.current?.act(action),
       })),
     );
+  useLayoutEffect(() => {
+    live.current = { act, react };
+  });
   const press: Press = {
     delayLongPress: HOLD_MS,
     onPressIn: () => {
-      heldAt.current = env.scrolls.current;
+      heldAt.current = env.scrolls();
     },
     onLongPress: () => {
       // The conversation moved under the finger: no menu, and it stays where it went.
-      if (heldAt.current === env.scrolls.current) openMenu();
+      if (heldAt.current === env.scrolls()) openMenu();
     },
   };
   const spoken: Spoken = {
@@ -390,14 +431,15 @@ export function HeldMessage({
     <>
       <Pressable
         testID={testID}
-        // Your message is one element; a bot's keeps its parts, each with the same actions.
-        accessible={side === "user"}
-        {...(side === "user" ? spoken : {})}
+        // Your words are one element; a bot's message, or your files, keep their parts, each with
+        // the same actions.
+        accessible={!parts}
+        {...(parts ? {} : spoken)}
         {...press}
         style={style}
       >
-        <HeldText.Provider value={side === "bot" ? spoken : null}>
-          <HeldPress.Provider value={side === "bot" ? press : null}>{children}</HeldPress.Provider>
+        <HeldText.Provider value={parts ? spoken : null}>
+          <HeldPress.Provider value={parts ? press : null}>{children}</HeldPress.Provider>
         </HeldText.Provider>
       </Pressable>
       <Reactions
@@ -553,7 +595,7 @@ export function OutboxQuote({
   const replyToId = env?.transcript.outbox.find((each) => each.id === messageId)?.replyToId;
   if (!env || !replyToId) return null;
   const shown = (text: string) => shownSource(text, redact);
-  const chosen = env.quoted.get(replyToId);
+  const chosen = env.quoted.get(messageId);
   return (
     <QuoteLine
       words={redact(

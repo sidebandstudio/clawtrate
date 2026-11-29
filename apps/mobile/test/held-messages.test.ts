@@ -32,6 +32,7 @@ import {
 import { READ_SCOPES } from "../../../packages/core/src/scopes.ts";
 import { fullDate } from "../../../packages/ui/src/format.ts";
 import { messageOf } from "../../../packages/ui/src/message-words.ts";
+import { NOTES, SHOT, sentRow } from "../../../packages/core/test/sent-attachments-rows.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import { createAttached } from "../src/attached.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
@@ -39,6 +40,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, draftKey, type Drafts } from "../src/drafts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { HeldMessage, type MessageEnv } from "../src/components/MessageActions.tsx";
 import { Chat } from "../src/screens/Chat.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
@@ -60,6 +62,8 @@ const native = vi.hoisted(() => ({
   appState: "active",
   /** Times the app put an open sheet away. */
   dismissed: 0,
+  /** A file being sent is read once this settles, when a test holds it. */
+  reading: null as Promise<void> | null,
 }));
 
 vi.mock("react-native", async () => {
@@ -202,6 +206,7 @@ async function opened(options: { reactions?: boolean; rows?: unknown[]; readOnly
     gateway,
     ...(options.readOnly ? { held: READ_SCOPES } : {}),
   });
+  live.clients.push(task.client);
   if (options.reactions !== false) await until(() => task.transcript().reactions !== undefined);
   return task;
 }
@@ -217,9 +222,22 @@ beforeEach(() => {
   native.reduceMotionAnswer = null;
   native.appState = "active";
   native.dismissed = 0;
+  native.reading = null;
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 });
-afterEach(() => vi.unstubAllGlobals());
+/** What each test drew and opened: put away after it, also when an assertion failed. */
+const live = { renderers: [] as ReactTestRenderer[], clients: [] as ClawtrateClient[] };
+afterEach(async () => {
+  for (const renderer of live.renderers.splice(0)) {
+    try {
+      await act(async () => renderer.unmount());
+    } catch {
+      // A test that unmounted it already.
+    }
+  }
+  for (const client of live.clients.splice(0)) client.stop();
+  vi.unstubAllGlobals();
+});
 
 const scroll = { scrollTo: vi.fn(), scrollToEnd: vi.fn() };
 const input = { focus: vi.fn() };
@@ -237,13 +255,17 @@ type Drawn = {
   renderer: ReactTestRenderer;
   commands: BridgeCommand[];
   drafts: Drafts;
+  attached: ReturnType<typeof createAttached>;
   update: (screen: Screen) => Promise<void>;
 };
 
 /** The chat of a task, drawn from the client's state as it changes. */
 async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn> {
   const drafts = createDrafts(memoryStorage(), client.store);
-  const session = createBridgeSession(client);
+  // Core's file store, shared by the session and the chat's chosen files.
+  let ids = 0;
+  const store = new AttachmentStore({ newId: () => `file-${(ids += 1)}` });
+  const session = createBridgeSession(client, { attachments: store });
   const commands: BridgeCommand[] = [];
   const runtime = {
     client,
@@ -256,8 +278,11 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts,
     // Files have checks of their own (attachments.test.ts).
-    attached: createAttached(new AttachmentStore({ newId: () => "file" }), {
-      read: async () => "",
+    attached: createAttached(store, {
+      read: async () => {
+        await native.reading;
+        return "aGk=";
+      },
       remove: () => {},
     }),
   } as unknown as Runtime;
@@ -292,10 +317,12 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
   await act(async () => {
     renderer = create(tree(screen), { createNodeMock });
   });
+  live.renderers.push(renderer);
   return {
     renderer,
     commands,
     drafts,
+    attached: (runtime as unknown as { attached: Drawn["attached"] }).attached,
     update: (next) => act(async () => renderer.update(tree(next))),
   };
 }
@@ -516,6 +543,18 @@ describe("touching and holding a message on iPhone (#54)", () => {
     client.stop();
   });
 
+  it('F-260: a line starting with ">" typed in the composer is sent as written and reads as a block quote', async () => {
+    const { client, gateway, transcript } = await opened();
+    const drawn = await draw(client);
+    await type(drawn, "> The disk is fine.\nAre you sure?");
+    await press(one(drawn, "send"));
+    await settle(() => sentTexts(gateway).length === 1);
+    expect(sentTexts(gateway)).toEqual(["> The disk is fine.\nAre you sure?"]);
+    await settle(() => transcript().outbox[0]?.status === "sent");
+    expect(all(drawn, "sent-quote").map(textOf)).toEqual(["The disk is fine."]);
+    client.stop();
+  });
+
   it('F-260: your history\'s ">" lines read as block quotes, the lines between as written', async () => {
     const { client } = await opened({
       rows: [
@@ -615,7 +654,7 @@ describe("touching and holding a message on iPhone (#54)", () => {
     client.stop();
   });
 
-  it("lets a reply's chosen bubble go once its message has left the outbox, or the reply was cleared unsent", async () => {
+  it("keeps a reply's chosen bubble with its message from Send until it has left the outbox, and nothing of one cleared unsent", async () => {
     const first = "First I'll look at the disk.";
     const second = "It is 91% full.";
     const asked = {
@@ -636,9 +675,10 @@ describe("touching and holding a message on iPhone (#54)", () => {
         drawn.renderer.root.findAll((node) => node.props.env?.quoted instanceof Map)[0]?.props.env
           .quoted as ReadonlyMap<string, unknown>
       ).size;
+    // Chosen and cleared unsent: nothing is kept for it.
     await hold(drawn, all(drawn, "turn-bot")[1]!);
     await choose("Reply");
-    expect(kept()).toBe(1);
+    expect(kept()).toBe(0);
     await press(one(drawn, "reply-clear"));
     await act(async () => {});
     expect(kept()).toBe(0);
@@ -672,6 +712,171 @@ describe("touching and holding a message on iPhone (#54)", () => {
     await settle(() => transcript().outbox.length === 0);
     await act(async () => {});
     expect(kept()).toBe(0);
+    client.stop();
+  });
+
+  it("gives each reply in the outbox the bubble it was chosen on, two replies to one row included", async () => {
+    const first = "First I'll look at the disk.";
+    const second = "It is 91% full.";
+    const { client, gateway, transcript } = await opened({
+      rows: [
+        {
+          role: "assistant",
+          content: [
+            { type: "text", text: first },
+            { type: "toolCall", id: "c1", name: "exec", arguments: { command: "df -h /" } },
+            { type: "text", text: second },
+          ],
+          timestamp: AT,
+          __openclaw: { id: "b1", seq: 1 },
+        },
+      ],
+    });
+    const drawn = await draw(client);
+    for (const [index, words] of [
+      [0, "Why look?"],
+      [1, "Clean it up"],
+    ] as const) {
+      await hold(drawn, all(drawn, "turn-bot")[index]!);
+      await choose("Reply");
+      await type(drawn, words);
+      await press(one(drawn, "send"));
+      await settle(() => transcript().outbox.length === index + 1);
+    }
+    await settle(() => transcript().outbox.every((each) => each.status === "sent"));
+    expect(all(drawn, "reply-quote").map((node) => node.props.accessibilityLabel)).toEqual([
+      `Replying to Otto: ${first}`,
+      `Replying to Otto: ${second}`,
+    ]);
+    expect(
+      (gateway.calls("chat.send") as Array<{ replyToId?: string }>).map((each) => each.replyToId),
+    ).toEqual(["b1", "b1"]);
+    client.stop();
+  });
+
+  it("keeps a reply's chosen bubble while its files are read, when Clear is pressed meanwhile", async () => {
+    const first = "First I'll look at the disk.";
+    const second = "It is 91% full.";
+    const { client, gateway, transcript } = await opened({
+      rows: [
+        {
+          role: "assistant",
+          content: [
+            { type: "text", text: first },
+            { type: "toolCall", id: "c1", name: "exec", arguments: { command: "df -h /" } },
+            { type: "text", text: second },
+          ],
+          timestamp: AT,
+          __openclaw: { id: "b1", seq: 1 },
+        },
+      ],
+    });
+    const drawn = await draw(client);
+    await hold(drawn, all(drawn, "turn-bot")[1]!);
+    await choose("Reply");
+    const reading = deferred<void>();
+    native.reading = reading.promise;
+    await act(async () => {
+      drawn.attached.add(drawn.drafts.place(client.state.connection, KEY).key, [
+        { uri: "file:///cache/df.txt", name: "df.txt", mimeType: "text/plain", bytes: 2 },
+      ]);
+    });
+    await type(drawn, "Clean it up");
+    await press(one(drawn, "send"));
+    await press(one(drawn, "reply-clear"));
+    expect(all(drawn, "reply-bar")).toHaveLength(0);
+    await act(async () => reading.resolve());
+    await settle(() => transcript().outbox[0]?.status === "sent");
+    expect((gateway.calls("chat.send")[0] as { replyToId?: string }).replyToId).toBe("b1");
+    expect(one(drawn, "reply-quote").props.accessibilityLabel).toBe(`Replying to Otto: ${second}`);
+    client.stop();
+  });
+
+  it("F-283: a reaction chosen from a sheet opened earlier acts on the reaction as it is then", async () => {
+    const { client, gateway } = await opened();
+    gateway.handlers["session.reactions.set"] = () => ({ reactions: [] });
+    const drawn = await draw(client);
+    await hold(drawn, theirs(drawn));
+    await choose("React");
+    // While the sheet is open, the same person reacts with 👍 on another device.
+    reactedElsewhere(gateway, "b1", summary("👍", "me"));
+    await settle(() => client.state.transcripts[KEY]?.reactions?.b1?.[0]?.mine === true);
+    await choose(/Thumbs up/);
+    await settle(() => gateway.calls("session.reactions.set").length === 1);
+    expect(gateway.calls("session.reactions.set")[0]).toMatchObject({ emoji: "👍", remove: true });
+    client.stop();
+  });
+
+  it("holds a message of files alone as any other: Reply names its files, React, and VoiceOver's actions; no Copy or Select Text, with no words", async () => {
+    const { client, gateway } = await opened({ rows: [sentRow("m1", "", [SHOT, NOTES])] });
+    gateway.handlers["session.reactions.set"] = () => ({ reactions: summary("👍", "me") });
+    const drawn = await draw(client);
+    const files = one(drawn, "turn-user-files");
+    // Its files keep their own parts for VoiceOver, each with the message's actions.
+    expect(files.props.accessible).toBe(false);
+    await hold(drawn, files);
+    expect(sheet().choices).toEqual(["Reply", "React"]);
+    await choose("Reply");
+    expect(one(drawn, "reply-bar-text").children.join("")).toBe("shot.png, notes.txt");
+    await hold(drawn, one(drawn, "turn-user-files"));
+    await choose("React");
+    await choose(/Thumbs up/);
+    await settle(() => gateway.calls("session.reactions.set").length === 1);
+    expect(gateway.calls("session.reactions.set")[0]).toMatchObject({ messageId: "row-m1" });
+    expect(badges(drawn).map((badge) => badge.text)).toEqual(["👍1"]);
+    // Drawn as the app draws them, each picture and file is VoiceOver's own, with the actions.
+    const env = drawn.renderer.root.findAll((node) => node.props.env?.quoted instanceof Map)[0]!
+      .props.env as MessageEnv;
+    const { SentFiles } = await vi.importActual<{
+      SentFiles: (props: Record<string, unknown>) => ReactElement;
+    }>("../src/components/SentFiles.tsx");
+    let parts!: ReactTestRenderer;
+    await act(async () => {
+      parts = create(
+        createElement(
+          RuntimeContext.Provider,
+          { value: { client, send: async () => ({}), redact: (text: string) => text } as never },
+          createElement(
+            ThemeContext.Provider,
+            { value: themeFor("light") },
+            createElement(
+              HeldMessage,
+              {
+                env,
+                messageId: "row-m1",
+                text: "",
+                parts: true,
+                side: "user",
+                testID: "held",
+                style: {},
+                children: null,
+              },
+              createElement(SentFiles, {
+                taskKey: KEY,
+                messageKey: null,
+                files: [
+                  { fileName: "shot.png", mimeType: "image/png", sizeBytes: 111 },
+                  { fileName: "notes.txt", mimeType: "text/plain", sizeBytes: 10 },
+                ],
+                onScreen: false,
+              }),
+            ),
+          ),
+        ),
+      );
+    });
+    const named = parts.root.findAll(
+      (node) =>
+        typeof node.type === "string" &&
+        ["sent-picture", "sent-file"].includes(node.props.testID as string),
+    );
+    expect(named).toHaveLength(2);
+    for (const part of named)
+      expect(part.props.accessibilityActions).toEqual([
+        { name: "reply", label: "Reply" },
+        { name: "react", label: "React" },
+      ]);
+    parts.unmount();
     client.stop();
   });
 
@@ -1299,6 +1504,42 @@ describe("touching and holding a message on iPhone (#54)", () => {
       expect(gateway.calls("chat.send")).toHaveLength(1);
       expect(gateway.calls("chat.abort")).toEqual([]);
       expect(field(drawn).props.value).toBe("Stop now");
+      client.stop();
+    });
+
+    it("pressed as a reply to one bubble, sends nothing once another bubble of its row is chosen meanwhile", async () => {
+      const { client, gateway } = await opened({
+        rows: [
+          {
+            role: "assistant",
+            content: [
+              { type: "text", text: "First I'll look at the disk." },
+              { type: "toolCall", id: "c1", name: "exec", arguments: { command: "df -h /" } },
+              { type: "text", text: "It is 91% full." },
+            ],
+            timestamp: AT,
+            __openclaw: { id: "b1", seq: 1 },
+          },
+        ],
+      });
+      const drawn = await draw(client);
+      await hold(drawn, all(drawn, "turn-bot")[0]!);
+      await choose("Reply");
+      await type(drawn, "Why look?");
+      const named = await reconnecting(client, gateway);
+      await press(one(drawn, "send"));
+      expect(all(drawn, "composer-waits")).toHaveLength(1);
+      // The other bubble of the same row, chosen while it waits, as VoiceOver offers it.
+      const part = all(drawn, "turn-bot")[1]!.find(
+        (node) => typeof node.type === "string" && Array.isArray(node.props.accessibilityActions),
+      );
+      await act(async () =>
+        part.props.onAccessibilityAction({ nativeEvent: { actionName: "reply" } }),
+      );
+      expect(one(drawn, "reply-bar-text").children.join("")).toBe("It is 91% full.");
+      await named();
+      expect(gateway.calls("chat.send")).toEqual([]);
+      expect(field(drawn).props.value).toBe("Why look?");
       client.stop();
     });
 

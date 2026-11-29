@@ -485,4 +485,14 @@ describe("the iOS host's credential scrubbing", () => {
     expect(secrets.redact(device)).toBe(REDACTED);
     expect(secrets.redact(`${bootstrap} and ${device}`)).toBe(`${REDACTED} and ${REDACTED}`);
   });
+
+  it("scrubs a token with a quote or a backslash in JSON text too, as it is written there (#1269)", () => {
+    const secrets = createSecrets();
+    const token = 'pass"word\\tail';
+    secrets.learn("connection", JSON.stringify({ token }));
+    const json = JSON.stringify({ args: { password: token } });
+    expect(json).not.toContain(token);
+    expect(secrets.redact(json)).toBe(`{"args":{"password":"${REDACTED}"}}`);
+    expect(secrets.redact(`said ${token}`)).toBe(`said ${REDACTED}`);
+  });
 });

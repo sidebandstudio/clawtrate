@@ -124,10 +124,16 @@ export const TASK_ACTION_WORDS = {
   taskChanged:
     "This task changed since it was shown, so nothing was sent. Look again, then try again.",
   deleteFailed: (title: string) => `delete ${title}`,
+  /** A deleted task's draft the store didn't let go of: tried again, then left to the next save. */
+  draftKept: (title: string) =>
+    `Couldn't remove what was typed in ${title} from this iPhone. Trying again.`,
+  draftKeptAgain: (title: string) =>
+    `Couldn't remove what was typed in ${title} from this iPhone. It goes when this iPhone next saves a draft.`,
   renameFailed: (title: string) => `rename ${title}`,
   newMainFailed: (botName: string) => `start a task for ${botName}`,
   archivedOpen: (botName: string) => `Show ${botName}'s archived tasks`,
   dismiss: "Dismiss",
+  tryAgain: "Try again",
 } as const;
 const W = TASK_ACTION_WORDS;
 

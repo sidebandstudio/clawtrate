@@ -34,11 +34,16 @@ export type MessageAction = "reply" | "react" | "copy" | "select";
  * where the gateway has reactions; Copy and Select Text always, on a connection that only reads
  * too.
  */
-export function messageActions(can: { writes: boolean; reacts: boolean }): MessageAction[] {
+export function messageActions(can: {
+  writes: boolean;
+  reacts: boolean;
+  /** It has words to take: a message of files alone has none to copy or select. */
+  words?: boolean;
+}): MessageAction[] {
   const actions: MessageAction[] = [];
   if (can.writes) actions.push("reply");
   if (can.writes && can.reacts) actions.push("react");
-  actions.push("copy", "select");
+  if (can.words !== false) actions.push("copy", "select");
   return actions;
 }
 
