@@ -13,7 +13,6 @@ import { MAX_CUT_PATHS } from "./bounds.ts";
 import { cleanLine } from "./gateway-names.ts";
 import { openClawAtLeast } from "./gateway-version.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
-import { READ_AGAIN_WAIT_MS } from "./read-again.ts";
 import type { ReadStamp } from "./types.ts";
 
 // Bounds --------------------------------------------------------------------------
@@ -45,18 +44,13 @@ export const MAX_LOCK_CHECKS = 32;
 /** Bots whose `models.authStatus` is read at once. */
 export const ACCOUNT_READ_CONCURRENCY = 4;
 /**
- * Bots whose newest account status read is kept for an older read waiting to ask again to join
- * (#1008): as many as the state lists (`MAX_BOTS`, which `owners.test.ts` holds it to).
- */
-export const MAX_STATUS_JOINS = 32;
-/**
- * How long a read of a bot's account status waits, in all, while the gateway answers that the
- * status isn't ready yet (#1008): OpenClaw rebuilds its account catalogue after an account
+ * How long the reads that confirm a sign-in may take, in all, while the gateway answers that the
+ * account status isn't ready yet (#1008): OpenClaw rebuilds its account catalogue after an account
  * changes, and 2026.11.10 and later refuse a refreshed read whose catalogue was replaced under it.
- * The read's own waits are `readAgain`'s; past them it settles on the last answer, and a sign-in
- * says "Signed in, not confirmed".
+ * The reads are asked again 1, 2, 4 and 8 seconds apart, or as the gateway asks, within it; then
+ * the sign-in says "Signed in, not confirmed".
  */
-export const ACCOUNT_STATUS_WAIT_MS = READ_AGAIN_WAIT_MS;
+export const ACCOUNT_STATUS_WAIT_MS = 15_000;
 /** A label: trimmed, 1 to 32 characters (bots.md section 22). */
 export const MAX_LABEL_CHARS = 32;
 /**

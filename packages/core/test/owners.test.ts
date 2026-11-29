@@ -27,10 +27,8 @@ import {
   VIEWER_OWNERS,
   type Owner,
 } from "../src/owners.ts";
-import { MAX_STATUS_JOINS } from "../src/accounts.ts";
 import {
   APPROVAL,
-  MAX_BOTS,
   MAX_ID_CHARS,
   MAX_RUN_TEXT_CHARS,
   MAX_TITLE_CHARS,
@@ -152,10 +150,6 @@ function expectRegistered(
 const size = (value: unknown) => JSON.stringify(value).length;
 
 describe("the registry of what the host keeps", () => {
-  it("#1008: keeps each bot's newest account status read for as many bots as the state lists", () => {
-    // Kept in accounts.ts, which state-bounds.ts imports: the engine can't import MAX_BOTS itself.
-    expect(MAX_STATUS_JOINS).toBe(MAX_BOTS);
-  });
   it("F-552: budgets the JSON-escaped run ID of a start read", () => {
     const start = { botId: "pip", name: "Pip" };
     expect(size(["\u0000".repeat(MAX_CHECKED_RUN_CHARS), start])).toBeLessThanOrEqual(

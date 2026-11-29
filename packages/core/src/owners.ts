@@ -22,7 +22,6 @@ import {
   MAX_PREF_ID_CHARS,
   MAX_SECRET_JSON_CHARS,
   MAX_SIGNIN_SECRETS,
-  MAX_STATUS_JOINS,
 } from "./accounts.ts";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PENDING_ATTACHMENTS } from "./attachments.ts";
 import { jsonLength, worstCase } from "./bounds.ts";
@@ -416,9 +415,6 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   // What the person typed into the one sign-in under way, in the forms it may come back in, while
   // that sign-in lasts, to scrub the gateway's answers: never in the state, forgotten at its end.
   "accounts.secrets": { max: MAX_SIGNIN_SECRETS, each: MAX_SECRET_JSON_CHARS, row: "bookkeeping" },
-  // Each bot's newest status read, which an older read waiting to ask again joins (#1008): its bot,
-  // its number and its promise, one a bot, the oldest let go past `MAX_STATUS_JOINS`.
-  "accounts.newestStatus": { max: MAX_STATUS_JOINS, each: ID + SHORT, row: "bookkeeping" },
   // Names bots wrote for themselves (`bot-names.ts`): one line per listed bot, the reads under
   // way (one per bot, within the file reads), the bots whose file is too long to read, and the
   // runs this device started with the first characters of what it sent, to judge whose ask a

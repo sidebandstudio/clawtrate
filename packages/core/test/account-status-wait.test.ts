@@ -1,11 +1,17 @@
-// #1008: a read of a bot's account status that the gateway answers as not ready yet (OpenClaw
-// 2026.11.10 and 2026.11.11 rebuild their account catalogue after an account changes) is read
-// again within a bound, not taken as a failed read. Reads asked again go out one at a time and
-// never while a save is out; a newer read of the bot answers for an older one still waiting.
+// #1008: the reads that confirm a sign-in or a key save. Once the gateway has answered the
+// sign-in (after its save), the target bot is read, then one other bot, one after the other; a
+// read the gateway answers as not ready yet, or refuses with no reason because its account
+// catalogue was replaced under the read (OpenClaw 2026.11.10 and later), is asked again within
+// one bound for the whole confirmation. Nothing is sent once the confirmation no longer belongs
+// to its sign-in, connection and gateway. Every other status read reads as before.
 
-import { describe, expect, it } from "vitest";
-import { READ_AGAIN_TRIES } from "../src/read-again.ts";
-import { accountsClient } from "./accounts-fake.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ClawtrateClient } from "../src/client.ts";
+import { ACCOUNT_STATUS_WAIT_MS } from "../src/accounts.ts";
+import { READ_AGAIN_TRIES, readAgain } from "../src/read-again.ts";
+import { AccountsEngine, type AccountsContext } from "../src/accounts-engine.ts";
+import type { AccountsState } from "../src/accounts.ts";
+import { accountsClient, CHOICES } from "./accounts-fake.ts";
 import { deferred, GatewayError, sleep, until } from "./fake-gateway.ts";
 
 const KEY = "clawtrate-dev-key.acme.made-up-0042";
@@ -25,110 +31,208 @@ const SUPERSEDED = {
   message: "prepared model runtime publication was superseded for /made-up/agents/main/agent",
 };
 
-type Script = (agentId: string, n: number) => "ready" | typeof NOT_READY | GatewayError;
+type Answer = "ready" | typeof NOT_READY | GatewayError | Promise<void>;
+/** How a confirmation's status read of `agentId` is answered: `n` reads of it came before. */
+type Script = (agentId: string, n: number) => Answer;
+
+/** The three ways a sign-in is saved: a key saved, a key typed as its first answer, a sign-in. */
+const WAYS: Record<string, (client: ClawtrateClient, fake: Fake) => Promise<unknown>> = {
+  "a key save": (client) => client.saveApiKey("acme", KEY, null),
+  "a key typed as the sign-in's first answer": async (client) => {
+    await client.startSignIn(CHOICES.key, null);
+    await until(() => client.state.accounts.signIn?.stage === "entering");
+    await client.answerSignIn(KEY);
+  },
+  "a sign-in": async (client, fake) => {
+    await client.startSignIn(CHOICES.device, null);
+    await until(() => client.state.accounts.signIn?.stage === "waiting");
+    fake.answerDevice();
+  },
+};
+type Fake = Awaited<ReturnType<typeof accountsClient>>["fake"];
 
 /**
- * A client whose key sign-in, once the gateway has saved the key, has its status reads answered
- * by `script` (the bot and how many reads of it came before) until the sign-in has its result.
- * `reads` lists those reads' bots in order; `most` is how many were out at once.
+ * A client whose sign-in, once the gateway has answered its last step, has its status reads
+ * answered by `script` until it has its result. `log` lists what the gateway saw in order: the
+ * save's answer (`saved`), then each status read's bot; `most` is how many reads were out at once.
  */
-async function keySignIn(script: Script, options: { readAgainMs?: number } = {}) {
+async function confirming(
+  script: Script,
+  options: { way?: string; readAgainMs?: number; later?: true } = {},
+) {
   const { client, fake, accounts } = await accountsClient(options);
   const status = fake.gateway.handlers["models.authStatus"]!;
   const next = fake.gateway.handlers["wizard.next"]!;
-  const seen = { saved: false, reads: [] as string[], out: 0, most: 0 };
+  const seen = { saved: false, log: [] as string[], out: 0, most: 0 };
+  const reads = (bot: string) => seen.log.filter((each) => each === bot).length;
   fake.gateway.handlers["wizard.next"] = async (params) => {
     const answer = await next(params);
-    if ((params as { answer?: { value?: unknown } }).answer?.value === KEY) seen.saved = true;
+    if ((answer as { done?: unknown } | null)?.done === true) {
+      seen.saved = true;
+      seen.log.push("saved");
+    }
     return answer;
   };
   fake.gateway.handlers["models.authStatus"] = async (params) => {
     const { agentId } = params as { agentId: string };
     if (!seen.saved || accounts().signIn?.result != null) return status(params);
-    const n = seen.reads.filter((each) => each === agentId).length;
-    seen.reads.push(agentId);
+    const n = reads(agentId);
+    seen.log.push(agentId);
     seen.out += 1;
     seen.most = Math.max(seen.most, seen.out);
     try {
       await sleep(15);
       const answer = script(agentId, n);
+      if (answer instanceof Promise) {
+        await answer;
+        return status(params);
+      }
       if (answer instanceof GatewayError) throw answer;
       return answer === "ready" ? status(params) : answer;
     } finally {
       seen.out -= 1;
     }
   };
-  const saved = client.saveApiKey("acme", KEY, null);
-  return { client, fake, accounts, seen, saved };
+  const start = () => WAYS[options.way ?? "a key save"]!(client, fake);
+  const done = options.later ? Promise.resolve() : start();
+  return { client, fake, accounts, seen, reads, done, start };
 }
 
 const onMain =
-  (answer: (n: number) => "ready" | typeof NOT_READY | GatewayError): Script =>
+  (answer: (n: number) => Answer): Script =>
   (agentId, n) =>
     agentId === "main" ? answer(n) : "ready";
 
-describe("#1008: after a sign-in, a status that isn't ready yet is read again", () => {
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("#1008: the reads that confirm a sign-in ask again while the status isn't ready", () => {
   it("not ready, then ready inside the bound: the account is connected", async () => {
-    const { client, accounts, seen, saved } = await keySignIn(
+    const { client, accounts, reads, done } = await confirming(
       onMain((n) => (n === 0 ? NOT_READY : "ready")),
     );
-    await saved;
-    await until(() => accounts().signIn?.result != null);
+    await done;
     expect(accounts().signIn).toMatchObject({ stage: "connected", result: { readFailed: false } });
-    expect(seen.reads.filter((each) => each === "main")).toHaveLength(2);
+    expect(reads("main")).toBe(2);
     client.stop();
   });
 
   it("replaced under the read (UNAVAILABLE with no reason), then ready: connected", async () => {
-    const { client, accounts, seen, saved } = await keySignIn(
+    const { client, accounts, reads, done } = await confirming(
       onMain((n) => (n === 0 ? new GatewayError(SUPERSEDED) : "ready")),
     );
-    await saved;
-    await until(() => accounts().signIn?.result != null);
+    await done;
     expect(accounts().signIn).toMatchObject({ stage: "connected", result: { readFailed: false } });
-    expect(seen.reads.filter((each) => each === "main")).toHaveLength(2);
+    expect(reads("main")).toBe(2);
     client.stop();
   });
 
-  it("refused: Signed in, not confirmed at once, after one read", async () => {
-    const { client, accounts, seen, saved } = await keySignIn(
+  it("a real refusal settles at once: Signed in, not confirmed, after one read", async () => {
+    const { client, accounts, reads, done } = await confirming(
       onMain(() => new GatewayError({ code: "INVALID_REQUEST", message: "unknown agent" })),
     );
-    await saved;
-    await until(() => accounts().signIn?.result != null);
+    await done;
     expect(accounts().signIn).toMatchObject({ stage: "unverified", result: { readFailed: true } });
-    expect(seen.reads.filter((each) => each === "main")).toHaveLength(1);
+    expect(reads("main")).toBe(1);
     client.stop();
   });
 
-  it("not ready past the bound: Signed in, not confirmed, after the bound's reads", async () => {
-    const { client, accounts, seen, saved } = await keySignIn(onMain(() => NOT_READY));
-    await saved;
-    await until(() => accounts().signIn?.result != null);
+  it("not ready past the bound's tries: Signed in, not confirmed", async () => {
+    const { client, accounts, reads, done } = await confirming(onMain(() => NOT_READY));
+    await done;
     expect(accounts().signIn).toMatchObject({ stage: "unverified", result: { readFailed: true } });
-    expect(seen.reads.filter((each) => each === "main")).toHaveLength(1 + READ_AGAIN_TRIES);
+    expect(reads("main")).toBe(1 + READ_AGAIN_TRIES);
     client.stop();
   });
 
-  it("the two reads go one after the other, the target bot first, and only after the save answered", async () => {
-    const { client, fake, accounts, seen, saved } = await keySignIn(() => "ready");
-    await saved;
-    await until(() => accounts().signIn?.result != null);
-    expect(seen.reads.slice(0, 2)).toEqual(["main", "otto"]);
-    expect(seen.most).toBe(1);
-    // Every read counted came after the gateway answered the step that carried the key.
-    expect(fake.typed.filter((value) => value === KEY)).toHaveLength(1);
+  it("a gateway's hint that would pass the bound is cut to it", async () => {
+    const { client, accounts, seen, reads, start } = await confirming(
+      onMain(() => new GatewayError({ ...SUPERSEDED, retryable: true, retryAfterMs: 8_000 })),
+      // The waits are the gateway's: 8 s each, so the second would end past the 15 s.
+      { readAgainMs: 8_000, later: true },
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    void start();
+    let first = 0;
+    for (let step = 0; step < 400 && accounts().signIn?.result == null; step += 1) {
+      await vi.advanceTimersByTimeAsync(100);
+      if (!first && reads("main") === 1) first = Date.now();
+    }
+    expect(accounts().signIn).toMatchObject({ stage: "unverified", result: { readFailed: true } });
+    // One read at once and one 8 s later; the next wait would end at 16 s, past the bound.
+    expect(reads("main")).toBe(2);
+    expect(Date.now() - first).toBeLessThanOrEqual(ACCOUNT_STATUS_WAIT_MS + 500);
+    expect(seen.log.filter((each) => each !== "saved" && each !== "main")).toEqual([]);
+    vi.useRealTimers();
     client.stop();
   });
 
-  it("a connection lost during the wait ends the wait at once: nothing is read again", async () => {
+  for (const way of Object.keys(WAYS))
+    it(`the two reads go one after the other, the target first, after the save answered: ${way}`, async () => {
+      const { client, accounts, seen } = await confirming(() => "ready", { way });
+      await until(() => accounts().signIn?.result != null);
+      expect(seen.log.slice(0, 3)).toEqual(["saved", "main", "otto"]);
+      expect(seen.most).toBe(1);
+      client.stop();
+    });
+});
+
+describe("#1008: a confirmation sends nothing once it isn't its sign-in's", () => {
+  it("closed and replaced while its first read is out: no second read and no lock check", async () => {
+    const held = deferred<void>();
+    const { client, reads, seen } = await confirming(
+      onMain((n) => (n === 0 ? held.promise : "ready")),
+    );
+    await until(() => reads("main") === 1);
+    expect(await client.dismissSignIn()).toEqual({ dismissed: true });
+    void client.startSignIn(CHOICES.device, null);
+    await until(() => client.state.accounts.signIn?.stage === "waiting");
+    held.resolve();
+    await sleep(200);
+    expect(seen.log).toEqual(["saved", "main"]);
+    client.stop();
+  });
+
+  it("closed and replaced while its second read is out: no lock check", async () => {
+    const held = deferred<void>();
+    const { client, seen, reads } = await confirming((agentId, n) =>
+      agentId === "otto" && n === 0 ? held.promise : "ready",
+    );
+    await until(() => reads("otto") === 1);
+    expect(await client.dismissSignIn()).toEqual({ dismissed: true });
+    void client.startSignIn(CHOICES.device, null);
+    await until(() => client.state.accounts.signIn?.stage === "waiting");
+    held.resolve();
+    await sleep(200);
+    expect(seen.log).toEqual(["saved", "main", "otto"]);
+    client.stop();
+  });
+
+  it("closed and replaced while a lock check is out: no further lock check", async () => {
+    const held = deferred<void>();
+    // The third read is the first lock check's (otto's order), the fourth would be pip's.
+    const { client, seen, reads } = await confirming((agentId, n) =>
+      agentId === "otto" && n === 1 ? held.promise : "ready",
+    );
+    await until(() => reads("otto") === 2);
+    expect(await client.dismissSignIn()).toEqual({ dismissed: true });
+    void client.startSignIn(CHOICES.device, null);
+    await until(() => client.state.accounts.signIn?.stage === "waiting");
+    held.resolve();
+    await sleep(200);
+    expect(seen.log).toEqual(["saved", "main", "otto", "otto"]);
+    client.stop();
+  });
+
+  it("the connection lost while it waits: it ends at once, and nothing more is read", async () => {
     const answered = deferred<void>();
-    const { client, fake, seen, saved } = await keySignIn(
+    const { client, fake, reads, done } = await confirming(
       onMain(() => {
         answered.resolve();
         return NOT_READY;
       }),
-      // The bound's waits come to 15 s here: the wait must end with the connection, not run out.
+      // Its waits come to 15 s here: it must end with the connection, not run out.
       { readAgainMs: 1_000 },
     );
     await answered.promise;
@@ -136,158 +240,241 @@ describe("#1008: after a sign-in, a status that isn't ready yet is read again", 
     fake.gateway.refuseConnections = true;
     const lost = Date.now();
     fake.gateway.dropAll();
-    await saved;
+    await done;
     expect(Date.now() - lost).toBeLessThan(900);
     await sleep(100);
-    expect(seen.reads.filter((each) => each === "main")).toHaveLength(1);
+    expect(reads("main")).toBe(1);
     client.stop();
   });
 
-  it("Check now pressed during the wait: one read of the bot, not two waits", async () => {
-    const waiting = deferred<void>();
-    const { client, accounts, seen, saved } = await keySignIn(
-      onMain((n) => {
-        if (n > 0) return "ready";
-        waiting.resolve();
+  it("closed while it waits: let go at once, nothing more is read, no wizard cancel is sent", async () => {
+    const answered = deferred<void>();
+    const { client, fake, accounts, reads } = await confirming(
+      onMain(() => {
+        answered.resolve();
         return NOT_READY;
       }),
-      { readAgainMs: 400 },
+      { readAgainMs: 1_000 },
     );
-    await waiting.promise;
+    await answered.promise;
     await sleep(50);
-    // Pressed while the first answer waits to be asked again: its read answers for both.
-    await client.checkLock("main");
-    await saved;
-    expect(accounts().signIn).toMatchObject({ stage: "connected" });
-    expect(seen.reads.filter((each) => each === "main")).toHaveLength(2);
+    const cancels = fake.gateway.calls("wizard.cancel").length;
+    expect(await client.dismissSignIn()).toEqual({ dismissed: true });
+    expect(accounts().signIn).toBeNull();
+    await sleep(1_200);
+    expect(reads("main")).toBe(1);
+    expect(fake.gateway.calls("wizard.cancel")).toHaveLength(cancels);
     client.stop();
   });
-});
 
-describe("#1008: reads asked again go one at a time", () => {
-  it("two bots not ready at once: their reads again go out one at a time, in the order asked", async () => {
-    const { client, fake, accounts } = await accountsClient();
-    const status = fake.gateway.handlers["models.authStatus"]!;
-    const asked = new Set<string>();
-    const again: string[] = [];
-    let out = 0;
-    let most = 0;
-    fake.gateway.handlers["models.authStatus"] = async (params) => {
-      const { agentId } = params as { agentId: string };
-      if (!asked.has(agentId)) {
-        asked.add(agentId);
+  it("Cancel during Finishing the sign-in: stops the confirmation, Signed in, not confirmed", async () => {
+    const answered = deferred<void>();
+    const { client, fake, accounts, reads } = await confirming(
+      onMain(() => {
+        answered.resolve();
         return NOT_READY;
-      }
-      again.push(agentId);
-      out += 1;
-      most = Math.max(most, out);
-      await sleep(20);
-      out -= 1;
-      return status(params);
-    };
-    await client.refreshAccounts();
-    expect(accounts().status).toBe("ready");
-    expect(again).toEqual(["main", "otto", "pip"]);
-    expect(most).toBe(1);
-    client.stop();
-  });
-
-  it("no read is asked again while a save of the app's is out", async () => {
-    const { client, fake, accounts } = await accountsClient();
-    const status = fake.gateway.handlers["models.authStatus"]!;
-    const next = fake.gateway.handlers["wizard.next"]!;
-    const saving = deferred<void>();
-    const sent = deferred<void>();
-    fake.gateway.handlers["wizard.next"] = async (params) => {
-      if ((params as { answer?: { value?: unknown } }).answer?.value === KEY) {
-        sent.resolve();
-        await saving.promise;
-      }
-      return next(params);
-    };
-    const pip: number[] = [];
-    let first = true;
-    fake.gateway.handlers["models.authStatus"] = (params) => {
-      const { agentId } = params as { agentId: string };
-      if (agentId !== "pip") return status(params);
-      pip.push(Date.now());
-      if (first) {
-        first = false;
-        return NOT_READY;
-      }
-      return status(params);
-    };
-    const signedIn = client.saveApiKey("acme", KEY, null);
-    await sent.promise;
-    const loaded = client.refreshAccounts();
-    await until(() => pip.length === 1);
-    await sleep(200);
-    expect(pip).toHaveLength(1);
-    saving.resolve();
-    await loaded;
-    expect(pip.length).toBeGreaterThan(1);
-    expect(accounts().status).toBe("ready");
-    await signedIn;
+      }),
+      { readAgainMs: 1_000 },
+    );
+    await answered.promise;
+    await sleep(50);
+    expect(accounts().signIn?.stage).toBe("checking");
+    const cancels = fake.gateway.calls("wizard.cancel").length;
+    const pressed = Date.now();
+    await client.cancelSignIn();
+    await until(() => accounts().signIn?.result != null);
+    expect(Date.now() - pressed).toBeLessThan(900);
+    expect(accounts().signIn).toMatchObject({ stage: "unverified", result: { readFailed: true } });
+    expect(reads("main")).toBe(1);
+    expect(fake.gateway.calls("wizard.cancel")).toHaveLength(cancels);
     client.stop();
   });
 });
 
-describe("#1008: a read refused while a save is out", () => {
-  it("a load's read sent before the save and refused during it is asked again only after the save answered", async () => {
+describe("#1008: every other status read reads as before", () => {
+  it("an accounts load, Check now and the machines page are not asked again", async () => {
     const { client, fake, accounts } = await accountsClient();
     const status = fake.gateway.handlers["models.authStatus"]!;
-    const next = fake.gateway.handlers["wizard.next"]!;
-    const saving = deferred<void>();
-    const sent = deferred<void>();
-    fake.gateway.handlers["wizard.next"] = async (params) => {
-      if ((params as { answer?: { value?: unknown } }).answer?.value === KEY) {
-        sent.resolve();
-        await saving.promise;
-      }
-      return next(params);
-    };
-    // Pip's read of the load is held until the key is sent, then refused as superseded.
-    const pip: string[] = [];
-    let held = true;
-    fake.gateway.handlers["models.authStatus"] = async (params) => {
-      const { agentId } = params as { agentId: string };
-      if (agentId !== "pip") return status(params);
-      pip.push(held ? "first" : "again");
-      if (held) {
-        held = false;
-        await sent.promise;
-        throw new GatewayError(SUPERSEDED);
-      }
-      return status(params);
-    };
-    const loaded = client.refreshAccounts();
-    await until(() => pip.length === 1);
-    const signedIn = client.saveApiKey("acme", KEY, null);
-    await sent.promise;
-    await sleep(200);
-    expect(pip).toEqual(["first"]);
-    saving.resolve();
-    await loaded;
-    await signedIn;
-    // Asked again once the save answered (the reads after the sign-in read Pip again too).
-    expect(pip.slice(0, 2)).toEqual(["first", "again"]);
-    expect(accounts().status).toBe("ready");
-    client.stop();
-  });
-});
-
-describe("#1008: the machines page's read of a bot's accounts", () => {
-  it("not ready, then ready: the accounts are shown, not unavailable", async () => {
-    const { client, fake } = await accountsClient();
-    const status = fake.gateway.handlers["models.authStatus"]!;
+    let answer: "superseded" | "not-ready" | "ready" = "superseded";
     let reads = 0;
     fake.gateway.handlers["models.authStatus"] = (params) => {
       reads += 1;
-      return reads === 1 ? NOT_READY : status(params);
+      if (answer === "superseded") throw new GatewayError(SUPERSEDED);
+      if (answer === "not-ready") return NOT_READY;
+      return status(params);
     };
-    const { accounts } = await client.readPlacement("otto", "inventory");
-    expect(Array.isArray(accounts)).toBe(true);
-    expect(reads).toBe(2);
+    // The load: its first chunk of four reads, refused, ends it; nothing is asked again.
+    await client.refreshAccounts();
+    await sleep(100);
+    expect(reads).toBe(3);
+    expect(accounts().status).not.toBe("ready");
+    // Check now: one read, said not ready.
+    answer = "not-ready";
+    reads = 0;
+    await client.checkLock("otto");
+    await sleep(100);
+    expect(reads).toBe(1);
+    // The machines page: one read, unavailable.
+    reads = 0;
+    const { accounts: inventory } = await client.readPlacement("otto", "inventory");
+    await sleep(100);
+    expect(reads).toBe(1);
+    expect(inventory).toMatchObject({ status: "failed" });
     client.stop();
+  });
+});
+
+/**
+ * An engine on a hand-made context, holding the state a real client reached: its accounts read
+ * and a key sign-in that ended "Signed in, not confirmed". Check again then confirms it again,
+ * with each status read answered by `answer`; `change` moves the connection, the gateway or the
+ * sign-in on, as nothing but the engine's own checks can see.
+ */
+async function engineConfirming(
+  answer: (agentId: string, n: number) => "ready" | "not-ready" | Promise<void>,
+) {
+  const real = await confirming(
+    onMain(() => new GatewayError({ code: "INVALID_REQUEST", message: "unknown agent" })),
+  );
+  await real.done;
+  const status = real.fake.gateway.handlers["models.authStatus"]!;
+  const config = real.fake.gateway.handlers["config.get"]!;
+  let state = structuredClone(real.client.state.accounts);
+  const bots = real.client.state.accounts.bindings.map((b) => ({
+    id: b.botId,
+    name: b.botId,
+    isDefault: b.botId === "main",
+    avatarUrl: null,
+  }));
+  real.client.stop();
+  expect(state.signIn?.stage).toBe("unverified");
+  let stamp = { gatewayId: "gateway-a" as string | null, target: 1, connectedAt: 1 };
+  const sent: string[] = [];
+  const ctx = {
+    request: async (method: string, params: unknown) => {
+      if (method === "models.authStatus") {
+        const { agentId } = params as { agentId: string };
+        const n = sent.filter((each) => each === agentId).length;
+        sent.push(agentId);
+        const how = answer(agentId, n);
+        if (how === "not-ready") return NOT_READY;
+        if (how instanceof Promise) await how;
+        return status(params);
+      }
+      if (method === "config.get") return config(params);
+      return {};
+    },
+    readAgain: <T>(read: () => Promise<T>, current: () => boolean, options = {}) =>
+      readAgain(read, current, { ...options, firstMs: 20 }),
+    get: () => state,
+    update: (change: (a: AccountsState) => AccountsState) => {
+      state = change(state);
+    },
+    bots: () => bots,
+    connected: () => true,
+    admin: () => true,
+    offers: () => true,
+    readStamp: () => stamp,
+    gatewayNow: () => stamp.gatewayId,
+    target: () => stamp.target,
+    now: () => 10,
+    randomId: () => "id-1",
+    log: () => {},
+  } as unknown as AccountsContext;
+  const engine = new AccountsEngine(ctx);
+  const changes = {
+    connection: () => (stamp = { ...stamp, connectedAt: 2 }),
+    gateway: () => (stamp = { ...stamp, gatewayId: "gateway-b" }),
+    "sign-in": () => {
+      state = { ...state, signIn: { ...state.signIn!, id: "another-sign-in" } };
+    },
+  };
+  return { engine, sent, changes, state: () => state };
+}
+
+describe("#1008: each read of a confirmation goes out only while it is still its own", () => {
+  for (const what of ["connection", "gateway", "sign-in"] as const) {
+    it(`the ${what} changed while the first read waits to be asked again: nothing more is sent`, async () => {
+      const waiting = deferred<void>();
+      const { engine, sent, changes } = await engineConfirming((agentId) => {
+        if (agentId !== "main") return "ready";
+        waiting.resolve();
+        return "not-ready";
+      });
+      const confirmed = engine.recheckSignIn();
+      await waiting.promise;
+      changes[what]();
+      await confirmed;
+      await sleep(100);
+      expect(sent).toEqual(["main"]);
+    });
+
+    it(`the ${what} changed while the first read is out: the second read isn't sent`, async () => {
+      const held = deferred<void>();
+      const out = deferred<void>();
+      const { engine, sent, changes } = await engineConfirming((agentId) => {
+        if (agentId !== "main") return "ready";
+        out.resolve();
+        return held.promise;
+      });
+      const confirmed = engine.recheckSignIn();
+      await out.promise;
+      changes[what]();
+      held.resolve();
+      await confirmed;
+      expect(sent).toEqual(["main"]);
+    });
+
+    it(`the ${what} changed while a lock check is out: no further lock check`, async () => {
+      const held = deferred<void>();
+      const out = deferred<void>();
+      // otto's second read is the first lock check's; pip's would be the next.
+      const { engine, sent, changes } = await engineConfirming((agentId, n) => {
+        if (agentId !== "otto" || n !== 1) return "ready";
+        out.resolve();
+        return held.promise;
+      });
+      const confirmed = engine.recheckSignIn();
+      await out.promise;
+      changes[what]();
+      held.resolve();
+      await confirmed;
+      expect(sent).toEqual(["main", "otto", "otto"]);
+    });
+  }
+});
+
+describe("#1008: a confirmation stopped ends at once and leaves nothing behind", () => {
+  it("closed while its read is out and the gateway stays silent: it ends at once", async () => {
+    const silent = new Promise<void>(() => {});
+    const { client, accounts, reads, done } = await confirming(onMain(() => silent));
+    await until(() => reads("main") === 1);
+    const closed = Date.now();
+    expect(await client.dismissSignIn()).toEqual({ dismissed: true });
+    await done;
+    expect(Date.now() - closed).toBeLessThan(500);
+    expect(accounts().signIn).toBeNull();
+    expect(reads("otto")).toBe(0);
+    client.stop();
+  });
+
+  it("closed while it waits to ask again: no timer is left", async () => {
+    const waiting = deferred<void>();
+    const { engine, sent } = await engineConfirming((agentId) => {
+      if (agentId !== "main") return "ready";
+      waiting.resolve();
+      return "not-ready";
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const confirmed = engine.recheckSignIn();
+    await waiting.promise;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    expect(await engine.dismissSignIn()).toEqual({ dismissed: true });
+    await vi.advanceTimersByTimeAsync(0);
+    await confirmed;
+    expect(vi.getTimerCount()).toBe(0);
+    expect(sent).toEqual(["main"]);
+    vi.useRealTimers();
   });
 });

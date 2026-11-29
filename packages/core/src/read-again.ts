@@ -24,13 +24,6 @@ export const READ_AGAIN_TRIES = 4;
 export const READ_AGAIN_MS = 1_000;
 /** No wait is longer, whatever the gateway asks for (`retryAfterMs`). */
 export const READ_AGAIN_MAX_MS = 8_000;
-/**
- * The waits of a read asked again every time, added up, when the gateway names no longer wait
- * (`retryAfterMs`): 1 + 2 + 4 + 8 seconds.
- */
-export const READ_AGAIN_WAIT_MS = Array.from({ length: READ_AGAIN_TRIES }, (_, attempt) =>
-  Math.min(READ_AGAIN_MS * 2 ** attempt, READ_AGAIN_MAX_MS),
-).reduce((sum, each) => sum + each, 0);
 
 /** A reason the gateway names that passes, though it doesn't mark it retryable. */
 function passingReason(reason: string): boolean {
@@ -66,26 +59,16 @@ export function askedAgain(error: unknown): boolean {
   return answerKind(error) !== "lasting";
 }
 
-/** How the waits of `readAgain` are told apart from the gateway's: what may end them early. */
+/** What else `readAgain` asks again, and what else ends its waits (#1008). */
 export type ReadAgainOptions<T> = {
   /**
    * An answer that says it isn't ready yet (`models.authStatus` while OpenClaw rebuilds its
-   * account catalogue): asked again within the same bound, as an answer that may pass is. The
-   * last one, when the bound is spent, is returned as it came.
+   * account catalogue): asked again with the same waits as an answer that may pass. The last one,
+   * when the tries are spent, is returned as it came.
    */
   notReady?: ((answer: T) => boolean) | undefined;
-  /** Also ends a wait, as the connection's end does (the screen that waited has gone). */
+  /** Also ends a wait, as the connection's end does, and no try is made after it. */
   stop?: AbortSignal | undefined;
-  /**
-   * Sends each read after the first, when its turn comes: a line that several reads share, so
-   * their reads again go out one at a time and in the order they were asked (#1008).
-   */
-  line?: (<A>(send: () => Promise<A>) => Promise<A>) | undefined;
-  /**
-   * A newer read of the same thing, begun since this one (a Check again): this read is not asked
-   * again but takes that read's answer, so the two never wait side by side.
-   */
-  join?: (() => Promise<T> | null) | undefined;
 };
 
 /**
@@ -120,39 +103,19 @@ export async function readAgain<T>(
       const timer = setTimeout(done, ms);
       for (const each of signals) each.addEventListener("abort", done, { once: true });
     });
-  const settle = (sent: Promise<T>): Promise<Outcome<T>> =>
-    sent.then(
-      (answer) => ({ ok: true, answer }),
-      (error: unknown) => ({ ok: false, error }),
-    );
-  // The first read goes at once; each one after it takes its turn in `line`, if one is given,
-  // and isn't sent when its turn comes after its connection or its wait has ended.
-  // A newer read is joined outside the line, so a line of reads never waits on itself.
-  const again = () =>
-    (options.line ?? ((send) => send()))<Outcome<T> | { newer: Promise<T> } | null>(() => {
-      if (!current() || stopped()) return Promise.resolve(null);
-      const newer = options.join?.();
-      return newer ? Promise.resolve({ newer }) : settle(read());
-    });
-  let last = await settle(read());
-  for (let attempt = 0; attempt < tries; attempt += 1) {
-    const passing = last.ok ? options.notReady?.(last.answer) === true : askedAgain(last.error);
-    if (!passing || !current() || stopped()) break;
-    const asked = last.ok ? 0 : ((last.error as GatewayProtocolRequestError).retryAfterMs ?? 0);
-    await wait(Math.min(Math.max(firstMs * 2 ** attempt, asked), READ_AGAIN_MAX_MS));
-    if (!current() || stopped()) break;
-    const newer = options.join?.();
-    const next = newer ? { newer } : await again();
-    if (!next) break;
-    if ("newer" in next) {
-      last = await settle(next.newer);
-      break;
+  for (let attempt = 0; ; attempt += 1) {
+    let answer: T;
+    try {
+      answer = await read();
+    } catch (error) {
+      if (attempt >= tries || !askedAgain(error) || !current() || stopped()) throw error;
+      const asked = (error as GatewayProtocolRequestError).retryAfterMs ?? 0;
+      await wait(Math.min(Math.max(firstMs * 2 ** attempt, asked), READ_AGAIN_MAX_MS));
+      if (!current() || stopped()) throw error;
+      continue;
     }
-    last = next;
+    if (attempt >= tries || !options.notReady?.(answer) || !current() || stopped()) return answer;
+    await wait(Math.min(firstMs * 2 ** attempt, READ_AGAIN_MAX_MS));
+    if (!current() || stopped()) return answer;
   }
-  if (last.ok) return last.answer;
-  throw last.error;
 }
-
-/** A read's answer or its error, as it came. */
-type Outcome<T> = { ok: true; answer: T } | { ok: false; error: unknown };

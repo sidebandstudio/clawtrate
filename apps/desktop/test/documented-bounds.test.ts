@@ -93,8 +93,8 @@ it("F-504: the first bot's setup documents its waiting limits", () => {
   expect(lastCell("First-bot later re-read")).toBe(written(FIRST_BOT_REREAD_SLOW_MS));
 });
 
-it("#1008: a bot's account status that isn't ready yet documents its wait", () => {
-  expect(lastCell("Account status read again")).toBe(written(ACCOUNT_STATUS_WAIT_MS));
+it("#1008: a sign-in's confirmation documents its wait", () => {
+  expect(lastCell("Sign-in confirmation")).toBe(written(ACCOUNT_STATUS_WAIT_MS));
 });
 
 /** The bound at `path` beneath `bound`: field names, `item` for a list's item, `value` for a map's. */
