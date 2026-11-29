@@ -18,6 +18,7 @@
 import {
   gatewayStamp,
   isOpenStep,
+  MAX_FULL_READS,
   type ActionCall,
   type ConnectionState,
   type GatewayStamp,
@@ -129,12 +130,16 @@ const readKey = (taskKey: string, opened: GatewayStamp, runId: string, step: Ste
  * than asking again, since with more panels open than reads kept each answer would push out
  * another's. A "not yet" answered while the step ran is let go once it has ended, so Raw asks for
  * its result. What Raw reads of the step and its payload is scrubbed (`redactStep`, `redactRaw`).
+ * Nothing is asked until the chat's task is open (`taskOpen`), and at most core's `MAX_FULL_READS`
+ * at once: the others wait their turn, and one whose key is no longer current by then asks nothing.
  */
 export function useActionCards(
   taskKey: string,
   transcript: Transcript | undefined,
   connection: Pick<ConnectionState, "gatewayId" | "target">,
   opened: GatewayStamp,
+  /** The chat's opening of its task has settled: a read of it may go. */
+  taskOpen = true,
 ): ActionCards | null {
   const { send, redact } = useRuntime();
   const [reads, setReads] = useState<ReadonlyMap<string, Read>>(NO_READS);
@@ -158,6 +163,11 @@ export function useActionCards(
   });
   // The read awaited for each key.
   const awaited = useRef(new Map<string, Asked>());
+  // Raw asked for before the task was open, by step: asked once it is.
+  const early = useRef(new Map<string, RawPanel>());
+  // Reads on their way, and those waiting for one of them to settle.
+  const flight = useRef({ count: 0, waiting: [] as Array<() => void> });
+  const next = () => flight.current.waiting.shift()?.();
   // The "not yet" answers that came for a step still running.
   const whileOpen = useRef(new WeakSet<Read>());
   // Each payload scrubbed once for the credentials known now, as long as it is kept.
@@ -188,10 +198,25 @@ export function useActionCards(
         return next;
       });
     };
-    send({ type: "readStepRaw", key: taskKey, stepId: step.id }).then(
-      (answer) => answered(readOf(answer, step.correction)),
-      () => answered({ status: "failed" }),
-    );
+    const go = () => {
+      // Its turn came once its key went, or a newer read took its place: nothing is asked.
+      if (awaited.current.get(key) !== request || !current.current.has(key)) {
+        answered({ status: "failed" });
+        return next();
+      }
+      flight.current.count += 1;
+      void send({ type: "readStepRaw", key: taskKey, stepId: step.id })
+        .then(
+          (answer) => answered(readOf(answer, step.correction)),
+          () => answered({ status: "failed" }),
+        )
+        .finally(() => {
+          flight.current.count -= 1;
+          next();
+        });
+    };
+    if (flight.current.count < MAX_FULL_READS) go();
+    else flight.current.waiting.push(go);
     return request;
   };
   const scrub = (raw: StepRaw) =>
@@ -204,7 +229,9 @@ export function useActionCards(
           drawn,
           ask: (stepId, panel) => {
             const found = byStep(stepId);
-            if (here && found && !found.step.raw) panel.asked = read(found.step, found.key);
+            if (!here || !found || found.step.raw) return;
+            if (taskOpen) panel.asked = read(found.step, found.key);
+            else early.current.set(stepId, panel);
           },
           taskKey,
           sessionKey: transcript.sessionKey,
@@ -254,6 +281,12 @@ export function useActionCards(
         }
       : null,
   );
+  useEffect(() => {
+    if (!taskOpen) return;
+    const asked = [...early.current];
+    early.current.clear();
+    for (const [stepId, panel] of asked) cards?.ask(stepId, panel);
+  }, [taskOpen, cards]);
   return cards;
 }
 

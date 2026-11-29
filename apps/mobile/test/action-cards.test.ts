@@ -12,6 +12,7 @@ import {
   type ClawtrateClient,
   type ClawtrateState,
   type Task,
+  MAX_FULL_READS,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -1216,4 +1217,51 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     client.stop();
     // 49 cards opened one by one: some seconds alone, many more on a loaded machine.
   }, 120_000);
+
+  it("F-093: Raw panels left open read once their task is open again, five of them too: none is refused", async () => {
+    const OPEN = MAX_FULL_READS + 1;
+    const label = (i: number) => `r${String(i).padStart(2, "0")}.md`;
+    const name = (i: number) => `again/${label(i)}`;
+    const rows = [
+      HISTORY[0],
+      ...Array.from({ length: OPEN }, (_, i) => [
+        assistant(`ra${i}`, 2 + i * 2, [
+          { type: "text", text: `Again ${i + 1}.` },
+          toolCall(`rc${i}`, "read", { path: name(i + 1) }),
+        ]),
+        result(`rc${i}`, "read", 3 + i * 2, `${"line of the note ".repeat(200)}${i + 1}`),
+      ]).flat(),
+    ];
+    const { client, task } = await opened({ rows: () => rows });
+    let drawn = await draw(client, { task });
+    const raw = (i: number) =>
+      textOf(one(drawn, "action-raw", shell(card(drawn, `Read ${label(i)}`))));
+    for (let i = 1; i <= OPEN; i += 1) {
+      const line = card(drawn, `Read ${label(i)}`);
+      await press(line);
+      await press(one(drawn, "action-tab-raw", shell(line)));
+      await settle(() => raw(i).includes(name(i)));
+    }
+    // Left and opened again: the panels are open as they were, and each reads its result. At
+    // most core's whole reads go at once; the fifth goes once one of them has its answer.
+    await act(async () => drawn.renderer.unmount());
+    drawn = await draw(client, { task }, (command) => command.type === "readStepRaw");
+    const asked = () => drawn.commands.filter((command) => command.type === "readStepRaw");
+    await settle(() => asked().length === MAX_FULL_READS);
+    await act(async () => sleep(30));
+    expect(asked()).toHaveLength(MAX_FULL_READS);
+    // None before the task is open on this session.
+    const order = drawn.commands
+      .map((command) => command.type)
+      .filter((each) => each === "openSession" || each === "readStepRaw");
+    expect(order[0]).toBe("openSession");
+    await drawn.held[0]!.release();
+    await settle(() => asked().length === OPEN);
+    for (const each of drawn.held.slice(1)) await each.release();
+    await settle(() =>
+      Array.from({ length: OPEN }, (_, i) => raw(i + 1).includes(name(i + 1))).every(Boolean),
+    );
+    for (let i = 1; i <= OPEN; i += 1) expect(raw(i)).not.toContain("Couldn't load");
+    client.stop();
+  });
 });

@@ -592,10 +592,16 @@ export function Chat({
   // The messages with files that have been on screen: their pictures are read.
   const [onScreen, setOnScreen] = useState<ReadonlySet<string>>(() => new Set());
 
-  // The task is open while its chat is on screen.
+  // The task is open while its chat is on screen; what reads it waits until it is (`taskOpen`).
+  const [taskOpen, setTaskOpen] = useState(false);
   useEffect(() => {
-    void send({ type: "openSession", key: task.key }).catch(() => {});
+    let here = true;
+    void send({ type: "openSession", key: task.key }).then(
+      () => here && setTaskOpen(true),
+      () => {},
+    );
     return () => {
+      here = false;
       void send({ type: "closeSession", key: task.key }).catch(() => {});
     };
   }, [send, task.key]);
@@ -618,7 +624,7 @@ export function Chat({
     connection: state.connection,
     opened,
   });
-  const cards = useActionCards(task.key, transcript, state.connection, opened);
+  const cards = useActionCards(task.key, transcript, state.connection, opened, taskOpen);
 
   // The strip's phase: after a drop it says what failed, and the chat doesn't repeat it.
   const phase = useSyncPhase(state, task.key);
