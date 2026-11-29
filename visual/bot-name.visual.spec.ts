@@ -246,5 +246,7 @@ test.describe("bot name behaviour", () => {
     await changes.getByRole("button", { name: "Undo: back to New bot" }).click();
     await expect(changes).toContainText("Put back to New bot");
     await expect(changes.getByRole("button")).toHaveCount(0);
+    // A screen reader hears it, in the line's words.
+    await expect(page.getByTestId("work-announcer")).toHaveText("Back to New bot.");
   });
 });
