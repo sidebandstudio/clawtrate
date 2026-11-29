@@ -92,6 +92,7 @@ export {
   defaultApprovalInstructions,
   GatewayNotAllowedError,
   MAX_FILE_READS,
+  MAX_FULL_READS,
   MAX_MESSAGE_CHARS,
   CONNECT_REFUSED,
   DISCOVERY_NOT_READY,

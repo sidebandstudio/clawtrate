@@ -7337,18 +7337,20 @@ export class ClawtrateClient {
   /**
    * What the composer's "/" or "@" menu lists for a task (`composer-menus.ts`), read now and
    * kept nowhere (F-071, F-070). Each read is `operator.read`, `skills.library.list` included.
+   * "@" reads no task, so a new task not made yet (`key` null) has it too.
    */
-  async readComposerMenu(key: string, trigger: "/" | "@"): Promise<MenuRow[]> {
+  async readComposerMenu(key: string | null, trigger: "/" | "@"): Promise<MenuRow[]> {
     if (this.state.connection.status !== "connected")
       throw new Error("Not connected to the gateway.");
-    if (trigger === "@") {
+    if (trigger === "@" || key === null) {
+      if (trigger !== "@") throw new Error("Only a task has skills and commands to list.");
       const generation = this.generation;
       const routines = await this.request("cron.list", {}).catch(() => null);
       // The bots are read now: from the gateway the routines came from, or not at all.
       if (generation !== this.generation)
         throw new Error("The gateway changed while the list was read.");
       // The bots the sidebar lists (F-562).
-      return mentionRows(listedBots(this.state), routines);
+      return mentionRows(listedBots(this.state), routines, (text) => this.scrub(text));
     }
     const agentId = botIdFromSessionKey(key);
     const [skills, metadata, library] = await Promise.all([
@@ -7360,7 +7362,7 @@ export class ClawtrateClient {
     if (skills === null && metadata === null && library === null)
       throw new Error("The gateway did not list them.");
     const canAttach = !this.options.readOnly && this.state.connection.canWrite;
-    return slashRows(skills, metadata, library, canAttach);
+    return slashRows(skills, metadata, library, canAttach, (text) => this.scrub(text));
   }
 
   /**
@@ -11702,7 +11704,8 @@ export class ClawtrateClient {
       : null;
     this.voiceAdvertised = listed === null ? null : listed.includes(VOICE_GET);
     this.setupAuthAdvertised = listed?.includes(SETUP_AUTH_START) ?? false;
-    this.computer.hello(listed ?? []);
+    // A hello without a method list says nothing about the plugin: unknown, never absent.
+    this.computer.hello(listed);
     if (!this.isSetup(this.settings?.url)) this.deviceApprovals.onHello();
     const reason =
       this.pendingResync ?? (wasConnected && !this.quietReconnect ? "reconnect" : null);
@@ -13566,9 +13569,11 @@ export class ClawtrateClient {
       return result;
     };
     // "Prepare it again" asks the gateway to prepare its own desktop; everything else only reads.
-    if (probe) await request("computer.status", { probe: true }).catch(() => null);
-    same();
-    const facts = await readMachine(request, botId, nodes, this.now());
+    // The desktop's reason is the gateway's text: no credential this client holds reaches a
+    // screen. It is scrubbed whole, before it is cut to length.
+    const facts = await readMachine(request, botId, nodes, this.now(), probe, (text) =>
+      this.scrub(text),
+    );
     same();
     return facts;
   }

@@ -18,6 +18,7 @@
 import {
   gatewayStamp,
   isOpenStep,
+  MAX_FULL_READS,
   type ActionCall,
   type ConnectionState,
   type GatewayStamp,
@@ -74,6 +75,8 @@ import {
   type ShownReadable,
 } from "../presentation/action-details.ts";
 import { elsewhere } from "../presentation/composer.ts";
+import { createKept, createLast, useCurrent } from "../presentation/kept.ts";
+import { generationOf } from "../host/secrets.ts";
 import type { ShownRow } from "../presentation/outbox.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -89,6 +92,18 @@ export type ActionCards = Omit<RawEnv, "rawState"> & {
   ctx: ReadingContext;
   /** A step's raw payload as one open Raw panel (`panel`) shows it, read whole when needed. */
   rawState: (stepId: string, panel: RawPanel) => StepRawState;
+  /**
+   * The same object while what a card reads here apart from its calls' steps is the same: the
+   * task's session, the gateway the chat was opened on, Raw's whole reads, and whether the
+   * connection is on that gateway. A card is drawn again only when this or its row changes
+   * (`Chat`), and its row is a new object when a step of its calls or their run changes
+   * (`chatRows`).
+   */
+  drawn: object;
+  /** Ask for a step's whole read for an open Raw panel, as its step and gateway are now. */
+  ask: (stepId: string, panel: RawPanel) => void;
+  /** The panel no longer shows Raw: a read waiting its turn for it alone goes unasked. */
+  release: (panel: RawPanel) => void;
 };
 
 /** A whole read asked for: what it is kept under, and whether its answer came too late to take. */
@@ -97,6 +112,9 @@ type Asked = { key: string; dropped: boolean };
 export type RawPanel = { asked: Asked | null };
 
 const NO_READS: ReadonlyMap<string, Read> = new Map();
+const NO_KEYS: ReadonlySet<string> = new Set();
+/** A read asked for and not answered yet. */
+const LOADING: Read = { status: "loading" };
 
 /**
  * What a whole read is kept under: the task, the gateway the chat was opened on (`useOpenedOn`),
@@ -117,15 +135,23 @@ const readKey = (taskKey: string, opened: GatewayStamp, runId: string, step: Ste
  * than asking again, since with more panels open than reads kept each answer would push out
  * another's. A "not yet" answered while the step ran is let go once it has ended, so Raw asks for
  * its result. What Raw reads of the step and its payload is scrubbed (`redactStep`, `redactRaw`).
+ * Nothing is asked until the chat's task is open (`taskOpen`), and at most core's `MAX_FULL_READS`
+ * at once: the others wait their turn, once per key, outside the reads kept (`MAX_READS`), so none
+ * of them pushes out a read still going. One whose key is no longer current by its turn, whose
+ * panels all stopped showing Raw, or whose chat was left, asks nothing.
  */
 export function useActionCards(
   taskKey: string,
   transcript: Transcript | undefined,
   connection: Pick<ConnectionState, "gatewayId" | "target">,
   opened: GatewayStamp,
+  /** The chat's opening of its task has settled: a read of it may go. */
+  taskOpen = true,
 ): ActionCards | null {
   const { send, redact } = useRuntime();
   const [reads, setReads] = useState<ReadonlyMap<string, Read>>(NO_READS);
+  // Reads asked for and not answered yet, waiting their turn or on their way.
+  const [pending, setPending] = useState<ReadonlySet<string>>(NO_KEYS);
   // Elsewhere, nothing of this chat's gateway is shown, asked or taken.
   const here = !elsewhere(opened, gatewayStamp(connection));
   // The engine's step for each call, by the gateway's tool call id, and what its read is kept under.
@@ -144,22 +170,45 @@ export function useActionCards(
   useEffect(() => {
     current.current = keys;
   });
+  // The panels showing Raw that wait for each key.
+  const wanting = useRef(new Map<string, Set<RawPanel>>());
   // The read awaited for each key.
   const awaited = useRef(new Map<string, Asked>());
+  // Raw asked for before the task was open, by step: asked once it is.
+  const early = useRef(new Map<string, RawPanel>());
+  // Reads on their way, and those waiting for one of them to settle.
+  const flight = useRef({ count: 0, waiting: [] as Array<() => void> });
+  const next = () => flight.current.waiting.shift()?.();
   // The "not yet" answers that came for a step still running.
   const whileOpen = useRef(new WeakSet<Read>());
-  // Each payload scrubbed once, as long as it is kept.
-  const scrubbed = useRef(new WeakMap<StepRaw, StepRaw>());
-  if (!transcript) return null;
+  // Each payload scrubbed once for the credentials known now, as long as it is kept.
+  const [scrubbed] = useState(() => createKept<StepRaw, StepRaw>());
+  const [last] = useState(() => createLast<object>());
+  const drawn = last(
+    [transcript?.sessionKey, opened.gatewayId, opened.target, reads, pending, here],
+    () => ({}),
+  );
+  const byStep = (stepId: string) => [...index.values()].find((each) => each.step.id === stepId);
+  const settled = (key: string) =>
+    setPending((now) => {
+      if (!now.has(key)) return now;
+      const next = new Set(now);
+      next.delete(key);
+      return next;
+    });
   const read = (step: Step, key: string): Asked => {
+    // Asked once while its answer hasn't come.
+    const asked = awaited.current.get(key);
+    if (asked) return asked;
     const request: Asked = { key, dropped: false };
     const open = isOpenStep(step);
     awaited.current.set(key, request);
-    setReads((now) => withRead(now, key, { status: "loading" }));
+    setPending((now) => new Set(now).add(key));
     const answered = (each: Read) => {
       // A later request for the same key takes this one's place.
       if (awaited.current.get(key) !== request) return;
       awaited.current.delete(key);
+      settled(key);
       const taken = current.current.has(key);
       // An answer not taken was never shown: its panel asks again by itself once it's current.
       request.dropped = !taken;
@@ -171,65 +220,108 @@ export function useActionCards(
         return next;
       });
     };
-    send({ type: "readStepRaw", key: taskKey, stepId: step.id }).then(
-      (answer) => answered(readOf(answer, step.correction)),
-      () => answered({ status: "failed" }),
-    );
+    const go = () => {
+      // Its turn came once its key went (another gateway named, its run's step changed), or its
+      // panels stopped showing Raw, as all do when the chat is left: nothing is asked, and a
+      // panel showing it again asks.
+      const wanted = current.current.has(key) && (wanting.current.get(key)?.size ?? 0) > 0;
+      if (awaited.current.get(key) !== request || !wanted) {
+        if (awaited.current.get(key) === request) awaited.current.delete(key);
+        settled(key);
+        request.dropped = true;
+        return next();
+      }
+      flight.current.count += 1;
+      void send({ type: "readStepRaw", key: taskKey, stepId: step.id })
+        .then(
+          (answer) => answered(readOf(answer, step.correction)),
+          () => answered({ status: "failed" }),
+        )
+        .finally(() => {
+          flight.current.count -= 1;
+          next();
+        });
+    };
+    if (flight.current.count < MAX_FULL_READS) go();
+    else flight.current.waiting.push(go);
     return request;
   };
-  const scrub = (raw: StepRaw) => {
-    const known = scrubbed.current.get(raw);
-    if (known) return known;
-    const clean = redactRaw(raw, redact);
-    scrubbed.current.set(raw, clean);
-    return clean;
-  };
-  return {
-    taskKey,
-    sessionKey: transcript.sessionKey,
-    ctx: readingContextOf(transcript),
-    stepOf: (callId) => {
-      const found = index.get(callId);
-      return found && { step: redactStep(found.step, redact), runId: found.runId };
-    },
-    rawState: (stepId, panel) => {
-      if (!here)
-        return {
-          state: "pending",
-          content: { state: "unavailable", reason: W.elsewhere },
-          load: () => {},
-        };
-      const found = [...index.values()].find((each) => each.step.id === stepId);
-      const known = found && reads.get(found.key);
-      // A "not yet" from while the step ran says nothing of its result once it has ended.
-      const stale =
-        known?.status === "not-yet" && whileOpen.current.has(known) && !isOpenStep(found!.step);
-      const kept = stale ? undefined : known;
-      const ask = (step: Step) => {
-        if (found) panel.asked = read(step, found.key);
-      };
-      const state = stepRawState(
-        found?.step,
-        found && kept ? new Map([[found.step.id, kept]]) : NO_READS,
-        ask,
-      );
-      // Asked for only when nothing is kept for this result on this gateway, and only once by this
-      // panel: its answer gone since, it offers Try again instead.
-      const mine = panel.asked;
-      if (found && !found.step.raw && !known && mine?.key === found.key && !mine.dropped)
-        return {
-          state: "pending",
-          content: { state: "failed", retry: () => ask(found.step) },
-          load: () => {},
-        };
-      const load = () => {
-        if (found && !found.step.raw && kept === undefined) ask(found.step);
-      };
-      return state.state === "available" && state.raw
-        ? { ...state, raw: scrub(state.raw), load }
-        : { ...state, load };
-    },
-  };
+  const scrub = (raw: StepRaw) =>
+    scrubbed(raw, generationOf(redact), [], () => redactRaw(raw, redact));
+  // One object while the chat is open, read as the chat last drew: a card kept from an earlier
+  // draw reads and asks as the chat is now, and holds nothing of it as it was.
+  const cards = useCurrent<ActionCards>(
+    transcript
+      ? {
+          drawn,
+          ask: (stepId, panel) => {
+            const found = byStep(stepId);
+            if (!here || !found || found.step.raw) return;
+            const waiting = wanting.current.get(found.key) ?? new Set<RawPanel>();
+            wanting.current.set(found.key, waiting.add(panel));
+            if (taskOpen) panel.asked = read(found.step, found.key);
+            else early.current.set(stepId, panel);
+          },
+          release: (panel) => {
+            for (const [key, waiting] of wanting.current)
+              if (waiting.delete(panel) && waiting.size === 0) wanting.current.delete(key);
+          },
+          taskKey,
+          sessionKey: transcript.sessionKey,
+          ctx: readingContextOf(transcript),
+          stepOf: (callId) => {
+            const found = index.get(callId);
+            return found && { step: redactStep(found.step, redact), runId: found.runId };
+          },
+          rawState: (stepId, panel) => {
+            if (!here)
+              return {
+                state: "pending",
+                content: { state: "unavailable", reason: W.elsewhere },
+                load: () => {},
+              };
+            const found = byStep(stepId);
+            const known =
+              found && (reads.get(found.key) ?? (pending.has(found.key) ? LOADING : undefined));
+            // A "not yet" from while the step ran says nothing of its result once it has ended.
+            const stale =
+              known?.status === "not-yet" &&
+              whileOpen.current.has(known) &&
+              !isOpenStep(found!.step);
+            const kept = stale ? undefined : known;
+            // Asked when pressed or shown, of the step and gateway the chat has then.
+            const ask = () => cards?.ask(stepId, panel);
+            const state = stepRawState(
+              found?.step,
+              found && kept ? new Map([[found.step.id, kept]]) : NO_READS,
+              ask,
+            );
+            // Asked for only when nothing is kept for this result on this gateway, and only once
+            // by this panel: its answer gone since, it offers Try again instead.
+            const mine = panel.asked;
+            if (found && !found.step.raw && !known && mine?.key === found.key && !mine.dropped)
+              return {
+                state: "pending",
+                content: { state: "failed", retry: ask },
+                load: () => {},
+              };
+            const load = () => {
+              if (found && !found.step.raw && kept === undefined) ask();
+            };
+            return state.state === "available" && state.raw
+              ? { ...state, raw: scrub(state.raw), load }
+              : { ...state, load };
+          },
+        }
+      : null,
+  );
+  useEffect(() => {
+    if (!taskOpen) return;
+    const asked = [...early.current];
+    early.current.clear();
+    for (const [stepId, panel] of asked) cards?.ask(stepId, panel);
+  }, [taskOpen, cards]);
+  return cards;
 }
 
 /** The clipboard takes the text; VoiceOver hears what was copied, or that nothing was. */
@@ -418,7 +510,7 @@ export function ActionCard({
   const heldAt = useRef<number | null>(null);
   const hold = () => {
     // The conversation moved under the finger: no sheet, and it stays where it went.
-    if (!held || heldAt.current !== held.scrolls.current) return;
+    if (!held || heldAt.current !== held.scrolls()) return;
     held.sheet(
       row.text,
       copyChoice ? [{ label: copyChoice.label, writes: false, act: copyChoice.act }] : [],
@@ -454,7 +546,7 @@ export function ActionCard({
         }}
         delayLongPress={HOLD_MS}
         onPressIn={() => {
-          heldAt.current = held?.scrolls.current ?? null;
+          heldAt.current = held?.scrolls() ?? null;
         }}
         onLongPress={hold}
         onPress={toggle}
@@ -550,6 +642,11 @@ function ActionDetail({ call, cards }: { call: ActionCall; cards: ActionCards })
   useEffect(() => {
     if (loading) load();
   }, [loading, load]);
+  // While Raw shows, this panel waits for its read; once it doesn't, a read waiting for it alone goes.
+  const showing = view === "raw";
+  useEffect(() => {
+    if (showing) return () => cards.release(panel);
+  }, [showing, cards, panel]);
   const tab = (key: "readable" | "raw", label: string) => {
     const selected = view === key;
     return (

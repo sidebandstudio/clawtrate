@@ -25,14 +25,19 @@ import { Txt } from "./ui.tsx";
 
 /**
  * Leave the app for a link, at once: where it goes is beside its text, and opening a page
- * changes nothing of the person's.
+ * changes nothing of the person's. Never to an address that carries a credential learned since
+ * the link was drawn.
  */
-function openLink(url: string) {
-  void Linking.openURL(url).catch(() => {});
+function openLink(url: string, redact: (text: string) => string) {
+  if (!carriesCredential(url, redact)) void Linking.openURL(url).catch(() => {});
 }
 
-/** A long press shows the full address with Copy, and never opens the link. */
-function showAddress(url: string) {
+/**
+ * A long press shows the full address with Copy, and never opens the link. As when it is opened,
+ * a credential learned since the link was drawn is checked for again (`carriesCredential`).
+ */
+function showAddress(url: string, redact: (text: string) => string) {
+  if (carriesCredential(url, redact)) return;
   ActionSheetIOS.showActionSheetWithOptions(
     {
       title: LINK_WORDS.outside,
@@ -41,7 +46,7 @@ function showAddress(url: string) {
       cancelButtonIndex: 1,
     },
     (chosen) => {
-      if (chosen === 0) void Clipboard.setStringAsync(url);
+      if (chosen === 0 && !carriesCredential(url, redact)) void Clipboard.setStringAsync(url);
     },
   );
 }
@@ -100,8 +105,8 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
                 color="accent"
                 accessibilityRole="link"
                 style={{ textDecorationLine: "underline" }}
-                onPress={() => openLink(node.url)}
-                onLongPress={() => showAddress(node.url)}
+                onPress={() => openLink(node.url, redact)}
+                onLongPress={() => showAddress(node.url, redact)}
               >
                 <Inlines nodes={node.children} />
                 {beside !== null && (
