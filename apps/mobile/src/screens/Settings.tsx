@@ -282,7 +282,7 @@ export function Settings({
                 </Fact>
               )}
             </View>
-            <Access connection={connection} testID="settings-access" />
+            <Access connection={connection} testID="settings-access" cleartextShown />
             {problem && (
               <View
                 testID="gateway-problem"

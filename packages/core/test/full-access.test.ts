@@ -19,11 +19,20 @@ import {
 import type { KeyValueStore } from "../src/host.ts";
 import { FULL_SCOPES, INTERACTIVE_SCOPES, READ_SCOPES } from "../src/scopes.ts";
 import { gatewayStamp } from "../src/types.ts";
-import { FakeGateway, helloOk, memoryStorage, testHost, tokenKey, until } from "./fake-gateway.ts";
+import {
+  deferred,
+  FakeGateway,
+  helloOk,
+  memoryStorage,
+  testHost,
+  tokenKey,
+  until,
+} from "./fake-gateway.ts";
 
 const URL = "wss://gateway.example:19950";
 const SHARED = "shared-gateway-token-7d3f";
 const ISSUED = "issued-device-token-41ac";
+const ROTATED = "rotated-device-token-c5e0";
 const CODE = "setup-bootstrap-0123456789abcdefghijklmnopqrstuvw";
 const FAST = { reconnect: { initialMs: 20, maxMs: 40 } };
 
@@ -817,8 +826,8 @@ describe("a client held to the interactive tier (`interactiveOnly`, the iOS app'
   const HELD = { client: { interactiveOnly: true } };
   const NO_MORE = "This host asks for no admin or device access.";
 
-  it("asks a first pairing at a protected address for the interactive tier alone, holds it, and asks for nothing more", async () => {
-    const gateway = grantingGateway();
+  it("asks a first pairing at a protected address for the interactive tier alone, holds it from a gateway that grants all six, and asks for nothing more", async () => {
+    const gateway = grantingGateway([...FULL_SCOPES]);
     const { client, storage } = fullClient(gateway, HELD);
     await client.start();
     await client.connect({ url: URL, token: SHARED });
@@ -829,6 +838,7 @@ describe("a client held to the interactive tier (`interactiveOnly`, the iOS app'
       fullGrant: true,
     });
     expect(client.state.connection).toMatchObject({
+      scopes: [...INTERACTIVE_SCOPES],
       canWrite: true,
       canAdmin: false,
       fullPairing: true,
@@ -856,7 +866,8 @@ describe("a client held to the interactive tier (`interactiveOnly`, the iOS app'
     await until(() => earlier.state.connection.status === "connected");
     earlier.stop();
     gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "up-1" });
-    gateway.handlers["device.scopes.waitUpgrade"] = () => new Promise(() => {});
+    const approval = deferred<unknown>();
+    gateway.handlers["device.scopes.waitUpgrade"] = () => approval.promise;
     gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-a" });
     const { client } = fullClient(gateway, { storage, ...HELD });
     await client.start({ resume: true });
@@ -872,6 +883,75 @@ describe("a client held to the interactive tier (`interactiveOnly`, the iOS app'
     expect(gateway.calls("device.scopes.requestUpgrade")).toEqual([
       { scopes: [...INTERACTIVE_SCOPES] },
     ]);
+    // The owner grants all six: the rotated token is kept, and used, for the four.
+    approval.resolve({
+      status: "approved",
+      requestId: "up-1",
+      deviceToken: ROTATED,
+      scopes: [...FULL_SCOPES],
+    });
+    await until(
+      () => client.state.connection.canWrite && client.state.connection.status === "connected",
+    );
+    expect(stored(storage)).toMatchObject({ token: ROTATED, heldScopes: [...INTERACTIVE_SCOPES] });
+    expect(stored(storage)).not.toHaveProperty("adminHeld");
+    expect(connectAt(gateway, -1).scopes).toEqual([...INTERACTIVE_SCOPES]);
+    expect(client.state.connection).toMatchObject({ canAdmin: false, fullOffer: null });
+    client.stop();
+  });
+
+  /** A pairing a client with full access saved: all six, as a full pairing's record. */
+  async function pairedWithSix(gateway: FakeGateway) {
+    const storage = memoryStorage();
+    const earlier = fullClient(gateway, { storage }).client;
+    await earlier.start();
+    await earlier.connect({ url: URL, token: SHARED });
+    await until(() => earlier.state.connection.status === "connected");
+    earlier.stop();
+    expect(stored(storage)).toMatchObject({ heldScopes: [...FULL_SCOPES], fullGrant: true });
+    return storage;
+  }
+
+  it("uses a pairing saved with all six only as far as the four, and leaves the saved record as it is", async () => {
+    const gateway = grantingGateway([...FULL_SCOPES]);
+    const storage = await pairedWithSix(gateway);
+    const { client } = fullClient(gateway, { storage, ...HELD });
+    await client.start({ resume: true });
+    await until(() => client.state.connection.status === "connected");
+    expect(connectAt(gateway, -1)).toMatchObject({
+      scopes: [...INTERACTIVE_SCOPES],
+      auth: { deviceToken: ISSUED },
+    });
+    expect(client.state.connection).toMatchObject({
+      scopes: [...INTERACTIVE_SCOPES],
+      canWrite: true,
+      canAdmin: false,
+    });
+    await expect(client.requestAccess("admin")).rejects.toThrow(NO_MORE);
+    // Read, and its token sent back as it was: what the record holds stays as another client saved it.
+    expect(stored(storage)).toMatchObject({
+      token: ISSUED,
+      heldScopes: [...FULL_SCOPES],
+      fullGrant: true,
+    });
+    client.stop();
+  });
+
+  it("keeps a replacement token's record to the four, whatever the record it replaces held", async () => {
+    const gateway = grantingGateway([...FULL_SCOPES]);
+    const storage = await pairedWithSix(gateway);
+    gateway.connectReply = (params) => ({
+      ok: true,
+      payload: helloOk(
+        [...FULL_SCOPES],
+        (params as ConnectParams).auth?.deviceToken ? ROTATED : ISSUED,
+      ),
+    });
+    const { client } = fullClient(gateway, { storage, ...HELD });
+    await client.start({ resume: true });
+    await until(() => stored(storage)?.token === ROTATED);
+    expect(stored(storage)).toMatchObject({ heldScopes: [...INTERACTIVE_SCOPES] });
+    expect(client.state.connection.canAdmin).toBe(false);
     client.stop();
   });
 });

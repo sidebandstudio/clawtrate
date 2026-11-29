@@ -75,6 +75,8 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
 }));
+// The gateway's read mark has tests of its own (access.test.ts).
+vi.mock("../src/gateway-read.ts", () => ({ useGatewayRead: () => {} }));
 vi.mock("../src/host/index.ts", () => ({
   createIosHost: () => {
     throw new Error("the unit tests start no iOS host");

@@ -21,6 +21,8 @@ import { createDrafts, type Drafts } from "./drafts.ts";
 import { createIosHost } from "./host/index.ts";
 import type { DevGatewayHint } from "./host/dev-gateway.ts";
 import type { ShareFile } from "./host/share.ts";
+import { READS_STORE } from "./reads-store.ts";
+import { hasRead } from "./reads.ts";
 import { createSwitchSaves, type SwitchSaves } from "./switch-saves.ts";
 
 export type Runtime = {
@@ -51,7 +53,10 @@ export function startRuntime(): Runtime {
   const { host, devGateway, secrets, installedBefore, markInstalled, shareFile } = createIosHost();
   // A gateway saved by an earlier install of the app is kept, not reopened: the
   // welcome screen offers it as a choice.
-  const client = new ClawtrateClient(host, PHONE_CLIENT);
+  const client = new ClawtrateClient(host, {
+    ...PHONE_CLIENT,
+    readQuietTail: (gatewayId, key) => hasRead(READS_STORE, gatewayId, key),
+  });
   const session = createBridgeSession(client);
   // From before the first connect, so every read of a task's history is stamped.
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
