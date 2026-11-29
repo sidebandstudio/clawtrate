@@ -28,7 +28,7 @@ export type Read =
   /** Not readable now, with the engine's reason: not yet in history, not established, too large. */
   | { status: "not-yet"; reason: string }
   /** History holds it cut by the gateway: shown in Raw as cut, never used to decide a card's state. */
-  | { status: "cut"; raw: StepRaw; reason: string }
+  | { status: "cut"; raw: StepRaw; reason: string; correction: number }
   | { status: "failed" };
 
 /** What a whole read answered, kept for a view. Only `available` carries the step's whole payload. */
@@ -38,7 +38,7 @@ export function readOf(answer: StepRead | null, correction: number): Read {
     case "available":
       return { status: "available", raw: answer.raw, correction };
     case "cut-by-gateway":
-      return { status: "cut", raw: answer.raw, reason: answer.reason };
+      return { status: "cut", raw: answer.raw, reason: answer.reason, correction };
     case "not-available-yet":
     case "not-established":
     case "too-large-for-gateway":
@@ -91,8 +91,11 @@ export function stepRawState(
   if (known.status === "not-yet") {
     return { state: "pending", content: { state: "unavailable", reason: known.reason }, load };
   }
+  // A cut read of an earlier result of the step is not this result's, as a whole read isn't.
   if (known.status === "cut") {
-    return { state: "available", raw: known.raw, load, cut: known.reason };
+    return known.correction === step.correction
+      ? { state: "available", raw: known.raw, load, cut: known.reason }
+      : { state: "available", raw: null, load };
   }
   if (known.status === "failed") {
     return { state: "pending", content: { state: "failed", retry: () => read(step) }, load };

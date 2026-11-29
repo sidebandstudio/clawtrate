@@ -36,7 +36,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts } from "../src/drafts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { truncatedWords } from "../../../packages/ui/src/cards/raw-format.ts";
-import { readableShown } from "../src/presentation/action-details.ts";
+import { readableShown, redactCall } from "../src/presentation/action-details.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
@@ -111,8 +111,23 @@ vi.mock("../src/host/index.ts", () => ({
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-/** A credential the gateway echoes back: it is never shown, nor copied. */
+/** Two credentials the gateway echoes back, one with a quote JSON escapes: never shown, nor copied. */
 const SECRET = "device-token-7f3a9c2e";
+const QUOTED = 'pass"word-91b2';
+const redact = (text: string) => text.replaceAll(SECRET, REDACTED).replaceAll(QUOTED, REDACTED);
+/** Every character percent-encoded, as an address can carry it. */
+const encoded = (text: string) =>
+  [...text].map((ch) => `%${ch.charCodeAt(0).toString(16).padStart(2, "0")}`).join("");
+/** Whether a text shows either credential in any form: as written, JSON-escaped or encoded. */
+const leaks = (text: string) =>
+  [SECRET, QUOTED, JSON.stringify(QUOTED).slice(1, -1), encoded(SECRET)].some((form) =>
+    text.includes(form),
+  );
+/** What a result's details carry: a key with a credential, and an address that encodes one. */
+const CARRIES = {
+  [`${QUOTED} key`]: SECRET,
+  report: `https://example.com/report?t=${encoded(SECRET)}`,
+};
 const AT = 1_800_000_000_000;
 const RUN = "run-0";
 const BOT = {
@@ -181,8 +196,8 @@ const HISTORY = [
     timestamp: AT,
     __openclaw: { id: "u1", seq: 1 },
   },
-  assistant("a1", 2, [toolCall("c1", "read", { path: "notes/space.md" })]),
-  result("c1", "read", 3, SPACE),
+  assistant("a1", 2, [toolCall("c1", "read", { path: "notes/space.md", [QUOTED]: SECRET })]),
+  result("c1", "read", 3, SPACE, { details: CARRIES }),
   assistant("a2", 4, [
     { type: "text", text: "Now the logs." },
     toolCall("c2", "read", { path: "logs/a.log" }),
@@ -192,9 +207,12 @@ const HISTORY = [
   result("c3", "read", 6, "File not found.", { isError: true }),
   assistant("a3", 7, [
     { type: "text", text: "And the sizes." },
-    toolCall("c4", "exec", { command: "du -sh /srv/media/*" }),
+    toolCall("c4", "exec", { command: "du -sh /srv/media/*", [QUOTED]: SECRET }),
   ]),
-  result("c4", "exec", 8, SIZES, { __openclaw: { id: "r8", seq: 8, runId: RUN, truncated: true } }),
+  result("c4", "exec", 8, SIZES, {
+    details: CARRIES,
+    __openclaw: { id: "r8", seq: 8, runId: RUN, truncated: true },
+  }),
   assistant("a4", 9, [{ type: "text", text: "The library is the largest." }]),
 ];
 
@@ -258,22 +276,44 @@ const createNodeMock = (element: ReactElement) =>
       : null;
 
 type Screen = { task?: Task; dark?: boolean; state?: (state: ClawtrateState) => ClawtrateState };
+/** A command whose answer waits until the test lets it go, or fails it. */
+type Held = { command: BridgeCommand; release: () => Promise<void>; fail: () => Promise<void> };
 type Drawn = {
   renderer: ReactTestRenderer;
   commands: BridgeCommand[];
+  /** The commands held back, in order (`draw`'s `hold`). */
+  held: Held[];
   update: (screen: Screen) => Promise<void>;
 };
 
-/** The chat of a task, drawn from the client's state as it changes. */
-async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn> {
+/**
+ * The chat of a task, drawn from the client's state as it changes. A command `hold` names waits
+ * for its answer until the test lets it go.
+ */
+async function draw(
+  client: ClawtrateClient,
+  screen: Screen = {},
+  hold: (command: BridgeCommand) => boolean = () => false,
+): Promise<Drawn> {
   const session = createBridgeSession(client);
   const commands: BridgeCommand[] = [];
+  const held: Held[] = [];
   const runtime = {
     send: (command: BridgeCommand) => {
       commands.push(command);
-      return session.apply(command);
+      // A chat that asks for the same thing again and again fails here rather than looping.
+      if (commands.filter((each) => each.type === "readStepRaw").length > 20)
+        throw new Error("Raw was asked for again and again");
+      if (!hold(command)) return session.apply(command);
+      return new Promise((resolve, reject) => {
+        held.push({
+          command,
+          release: () => act(async () => resolve(await session.apply(command))),
+          fail: () => act(async () => reject(new Error("The gateway didn't answer."))),
+        });
+      });
     },
-    redact: (text: string) => text.replaceAll(SECRET, REDACTED),
+    redact,
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts: createDrafts(memoryStorage(), client.store),
     // Files have checks of their own (attachments.test.ts).
@@ -307,7 +347,12 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
   await act(async () => {
     renderer = create(tree(screen), { createNodeMock });
   });
-  return { renderer, commands, update: (next) => act(async () => renderer.update(tree(next))) };
+  return {
+    renderer,
+    commands,
+    held,
+    update: (next) => act(async () => renderer.update(tree(next))),
+  };
 }
 
 function textOf(node: ReactTestInstance | string): string {
@@ -376,10 +421,12 @@ const colorOf = (node: ReactTestInstance) =>
       (color, each) => (each as { color?: string } | null)?.color ?? color,
       undefined,
     );
-/** A style as drawn: Pressable's function form unpressed. */
-const styleOf = (node: ReactTestInstance) => {
-  const style = node.props.style as object | ((state: { pressed: boolean }) => object);
-  return (typeof style === "function" ? style({ pressed: false }) : style) as Record<
+/** A style as drawn: Pressable's function form unpressed, its layers flattened. */
+const styleOf = (node: ReactTestInstance): Record<string, unknown> => {
+  const style = node.props.style as unknown;
+  const drawn =
+    typeof style === "function" ? (style as (s: object) => unknown)({ pressed: false }) : style;
+  return Object.assign({}, ...([drawn] as unknown[]).flat(4).filter(Boolean)) as Record<
     string,
     unknown
   >;
@@ -438,7 +485,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     // Nothing is opened yet: no readable view, no Raw.
     expect(all(drawn, "action-body")).toHaveLength(0);
     expect(all(drawn, "action-rows")).toHaveLength(0);
-    expect(shownWords(drawn)).not.toContain(SECRET);
+    expect(leaks(shownWords(drawn))).toBe(false);
     client.stop();
   });
 
@@ -459,19 +506,18 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     // The result, as the desktop's view reads it: eight lines, then Show all 13 lines, scrubbed.
     const row = chatRows(task, transcript(), "Otto", 0, LINK).find((each) => each.id === "c1");
     if (row?.kind !== "action") throw new Error("no card for c1");
-    const shown = readableShown(row.calls[0]!, {}, false, (text) =>
-      text.replaceAll(SECRET, REDACTED),
-    );
+    const shown = readableShown(redactCall(row.calls[0]!, redact), {}, false);
     expect(shown.block!.label).toBe("Result");
     const result = () => one(drawn, "action-result", body);
     expect(textOf(result())).toBe(shown.block!.text.split("\n").slice(0, 8).join("\n"));
-    expect(result().props.numberOfLines).toBe(8);
+    const lines = () => one(drawn, "action-result-text", body);
+    expect(lines().props.numberOfLines).toBe(8);
     expect(textOf(one(drawn, "action-more", body))).toBe("Show all 13 lines");
     await press(one(drawn, "action-more", body));
     expect(textOf(result())).toBe(shown.block!.text);
-    expect(result().props.numberOfLines).toBeUndefined();
+    expect(lines().props.numberOfLines).toBeUndefined();
     expect(textOf(one(drawn, "action-more", body))).toBe("Show fewer");
-    expect(shownWords(drawn)).not.toContain(SECRET);
+    expect(leaks(shownWords(drawn))).toBe(false);
     // Only this card opened.
     expect(all(drawn, "action-body")).toHaveLength(1);
     expect(isOpen(card(drawn, "Read 1 file"))).toBe(false);
@@ -530,7 +576,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     expect(isOpen(each[0]!)).toBe(false);
     const failed = one(drawn, "action-readable", rows);
     expect(textOf(failed)).toContain("Error");
-    expect(colorOf(one(drawn, "action-result", failed))).toBe(LIGHT.danger);
+    expect(colorOf(one(drawn, "action-result-text", failed))).toBe(LIGHT.danger);
     expect(textOf(one(drawn, "action-result", failed))).toBe("File not found.");
     await press(each[0]!);
     expect(all(drawn, "action-readable", rows)).toHaveLength(2);
@@ -568,8 +614,11 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     expect(words).toContain(task.key);
     expect(words).toContain('"path": "notes/space.md"');
     expect(words).toContain(REDACTED);
-    expect(shownWords(drawn)).not.toContain(SECRET);
-    const parts = [...all(drawn, "action-raw-block", raw), ...all(drawn, "action-raw-value", raw)];
+    expect(leaks(shownWords(drawn))).toBe(false);
+    const parts = [
+      ...all(drawn, "action-raw-block-text", raw),
+      ...all(drawn, "action-raw-value", raw),
+    ];
     expect(parts.length).toBeGreaterThan(4);
     for (const part of parts) {
       expect(part.props.selectable).toBe(true);
@@ -783,13 +832,242 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     await press(read);
     for (const tab of ["action-tab-readable", "action-tab-raw"]) {
       const node = one(drawn, tab);
-      expect((styleOf(node).minHeight as number) + 2 * (node.props.hitSlop as number)).toBe(44);
+      expect(styleOf(node).minHeight).toBe(44);
+      expect(node.props.hitSlop).toBeUndefined();
     }
     expect(styleOf(one(drawn, "action-more")).minHeight).toBeGreaterThanOrEqual(44);
     await press(fold);
     for (const row of all(drawn, "action-row")) expect(styleOf(row).minHeight).toBe(44);
     await press(one(drawn, "action-tab-raw"));
     expect(textOf(one(drawn, "action-raw"))).toContain("Arguments");
+    client.stop();
+  });
+
+  it("F-093 F-429: a Raw read is this step's result on this gateway: an answer that comes once the chat is elsewhere or the result changed isn't shown, and Raw asks again", async () => {
+    const { client, task } = await opened();
+    const drawn = await draw(client, { task }, (command) => command.type === "readStepRaw");
+    const reads = () => drawn.commands.filter((command) => command.type === "readStepRaw");
+    const sizes = card(drawn, "Ran du");
+    await press(sizes);
+    await press(one(drawn, "action-tab-raw", shell(sizes)));
+    const raw = () => textOf(one(drawn, "action-raw", shell(sizes)));
+    expect(reads()).toHaveLength(1);
+    expect(raw()).toBe("Loading what the gateway sent…");
+    // The connection moves to another gateway while the read is on its way: the answer that comes
+    // is that gateway's chat's no longer, and nothing of it shows.
+    const away = (live: ClawtrateState) => ({
+      ...live,
+      connection: { ...live.connection, gatewayId: "gateway-elsewhere" },
+    });
+    await drawn.update({ task, state: away });
+    expect(raw()).toBe(
+      "This chat was opened on another gateway. What it sent is read only from that one.",
+    );
+    await drawn.held[0]!.release();
+    expect(raw()).not.toContain("collection-120");
+    expect(reads()).toHaveLength(1);
+    // Back on the gateway it was opened on, nothing is kept for it: Raw asks again, and shows it.
+    await drawn.update({ task });
+    expect(reads()).toHaveLength(2);
+    await drawn.held[1]!.release();
+    expect(raw()).toContain("collection-120");
+    // The step's result changes: what was read of the earlier one isn't this one's.
+    const corrected = (live: ClawtrateState) => {
+      const transcript = live.transcripts[task.key]!;
+      return {
+        ...live,
+        transcripts: {
+          ...live.transcripts,
+          [task.key]: {
+            ...transcript,
+            runs: transcript.runs.map((run) => ({
+              ...run,
+              steps: run.steps.map((step) =>
+                step.id === "tool:c4" ? { ...step, correction: step.correction + 1 } : step,
+              ),
+            })),
+          },
+        },
+      };
+    };
+    await drawn.update({ task, state: corrected });
+    expect(raw()).toBe("Loading what the gateway sent…");
+    expect(reads()).toHaveLength(3);
+    // A read that fails says so, with Try again on a 44-point target, which asks again.
+    await drawn.held[2]!.fail();
+    const retry = one(drawn, "action-raw-retry", shell(sizes));
+    expect(raw()).toContain("Couldn't load what the gateway sent.");
+    expect(styleOf(retry).minHeight).toBeGreaterThanOrEqual(44);
+    await press(retry);
+    expect(reads()).toHaveLength(4);
+    await drawn.held[3]!.release();
+    expect(raw()).toContain("collection-120");
+    expect(leaks(shownWords(drawn))).toBe(false);
+    client.stop();
+  });
+
+  it("F-093: Raw never sits on Loading: a payload the snapshot no longer carries is read, a read on its way isn't asked twice, and a kept answer isn't asked again", async () => {
+    const { client, task } = await opened();
+    let drop = false;
+    // A later snapshot no longer carries the inline payload of the first read.
+    const later = (live: ClawtrateState) => {
+      if (!drop) return live;
+      const transcript = live.transcripts[task.key]!;
+      return {
+        ...live,
+        transcripts: {
+          ...live.transcripts,
+          [task.key]: {
+            ...transcript,
+            runs: transcript.runs.map((run) => ({
+              ...run,
+              steps: run.steps.map((step) =>
+                step.id === "tool:c1" ? { ...step, raw: null } : step,
+              ),
+            })),
+          },
+        },
+      };
+    };
+    const drawn = await draw(
+      client,
+      { task, state: later },
+      (command) => command.type === "readStepRaw",
+    );
+    const reads = () => drawn.commands.filter((command) => command.type === "readStepRaw");
+    const read = card(drawn, "Read space.md");
+    await press(read);
+    await press(one(drawn, "action-tab-raw", shell(read)));
+    const raw = () => textOf(one(drawn, "action-raw", shell(read)));
+    expect(raw()).toContain("notes/space.md");
+    expect(reads()).toEqual([]);
+    drop = true;
+    await drawn.update({ task, state: later });
+    expect(reads()).toEqual([{ type: "readStepRaw", key: task.key, stepId: "tool:c1" }]);
+    // On its way: switching tabs and drawing again asks nothing more.
+    await press(one(drawn, "action-tab-readable", shell(read)));
+    await press(one(drawn, "action-tab-raw", shell(read)));
+    await drawn.update({ task, state: later });
+    expect(reads()).toHaveLength(1);
+    await drawn.held[0]!.release();
+    expect(raw()).toContain("notes/space.md");
+    expect(raw()).not.toContain("Loading");
+    // Closed and opened again, the answer is kept: nothing is asked.
+    await press(read);
+    await press(read);
+    expect(raw()).toContain("notes/space.md");
+    expect(reads()).toHaveLength(1);
+    expect(leaks(shownWords(drawn))).toBe(false);
+    client.stop();
+  });
+
+  it("Show all draws a long block in pieces, so no one text is too tall to draw", async () => {
+    const wide = `${"9.0G\t/srv/media/".repeat(1_600)}end`;
+    const { client, task } = await opened({
+      rows: () => [
+        HISTORY[0],
+        assistant("a1", 2, [toolCall("c1", "exec", { command: "du -sh /srv/media/*" })]),
+        result("c1", "exec", 3, wide),
+      ],
+    });
+    const drawn = await draw(client, { task });
+    const sizes = card(drawn, "Ran du");
+    await press(sizes);
+    await press(one(drawn, "action-tab-raw", shell(sizes)));
+    const raw = () => one(drawn, "action-raw", shell(sizes));
+    await settle(() => all(drawn, "action-more", raw()).length > 0);
+    await press(all(drawn, "action-more", raw()).at(-1)!);
+    // In full, inside its own scroll, so it is drawn again there.
+    const block = all(drawn, "action-raw-block", raw()).at(-1)!;
+    const pieces = all(drawn, "action-raw-block-text", block);
+    expect(pieces.length).toBeGreaterThan(2);
+    for (const piece of pieces) expect(textOf(piece).length).toBeLessThanOrEqual(8_000);
+    // All of it, as JSON writes it, across the pieces.
+    expect(textOf(block)).toContain(JSON.stringify(wide).slice(1, -1));
+    client.stop();
+  });
+
+  it("F-293: a card that grows above the reader's place, as late Raw or streaming output does, keeps that place; one below it moves nothing", async () => {
+    const { client, task } = await opened();
+    const drawn = await draw(client, { task });
+    const wrapperOf = (line: ReactTestInstance) => {
+      let node = shell(line).parent;
+      while (
+        node &&
+        !((node.type as string) === "View" && typeof node.props.onLayout === "function")
+      )
+        node = node.parent;
+      return node!;
+    };
+    const first = wrapperOf(card(drawn, "Read space.md"));
+    const body = first.parent!;
+    const rows = body.children as ReactTestInstance[];
+    const at = (row: ReactTestInstance) => rows.indexOf(row);
+    const place = at(wrapperOf(card(drawn, "Ran du")));
+    expect(at(first)).toBeLessThan(place);
+    // Each row 96 points tall, 100 apart, under a body 60 points down.
+    const layOut = (grown: number, from: number) =>
+      act(async () => {
+        rows.forEach((row, i) => {
+          if (i < from) return;
+          const height = i === from ? 96 + grown : 96;
+          row.props.onLayout({
+            nativeEvent: {
+              layout: { x: 0, y: i * 100 + (i > from ? grown : 0), width: 358, height },
+            },
+          });
+        });
+      });
+    await act(async () => {
+      body.props.onLayout({ nativeEvent: { layout: { x: 0, y: 60, width: 358, height: 1000 } } });
+    });
+    await layOut(0, 0);
+    // The reader reads the command's card, 10 points into it, far from the end.
+    await scrolled(drawn, 60 + place * 100 + 10, 60 + rows.length * 100 + 2_000);
+    scroll.scrollTo.mockClear();
+    // The first card, above, grows by 200: the reader goes back to where they were.
+    await layOut(200, at(first));
+    expect(scroll.scrollTo).toHaveBeenLastCalledWith({
+      y: 60 + place * 100 + 200 + 10,
+      animated: false,
+    });
+    await act(async () => sleep(5));
+    // A card below the place grows: nothing moves.
+    scroll.scrollTo.mockClear();
+    await layOut(200, place + 1);
+    expect(scroll.scrollTo).not.toHaveBeenCalled();
+    client.stop();
+  });
+
+  it("a long block's own scroll has nothing above it that takes the touch: the card's tap and hold are on its line alone", async () => {
+    const { client, task } = await opened();
+    const drawn = await draw(client, { task });
+    const read = card(drawn, "Read space.md");
+    await press(read);
+    await press(one(drawn, "action-more", shell(read)));
+    const sizes = card(drawn, "Ran du");
+    await press(sizes);
+    await press(one(drawn, "action-tab-raw", shell(sizes)));
+    await settle(() => all(drawn, "action-more", shell(sizes)).length > 0);
+    for (const more of all(drawn, "action-more", shell(sizes))) await press(more);
+    const scrollers = drawn.renderer.root
+      .findAll(
+        (node) => (node.type as string) === "ScrollView" && node.props.testID !== "transcript",
+      )
+      .filter((node) => {
+        for (let up = node.parent; up; up = up.parent)
+          if (["action-card", "action-fold"].includes(up.props.testID as string)) return true;
+        return false;
+      });
+    expect(scrollers.length).toBeGreaterThanOrEqual(2);
+    // React Native's iOS scroll view doesn't scroll while an ancestor holds the touch.
+    for (const scroller of scrollers)
+      for (let up = scroller.parent; up; up = up.parent)
+        expect(
+          (up.type as string) === "Pressable" &&
+            (typeof up.props.onPress === "function" || typeof up.props.onLongPress === "function"),
+          `a ${String(up.props.testID ?? up.type)} above a block's scroll takes the touch`,
+        ).toBe(false);
     client.stop();
   });
 });

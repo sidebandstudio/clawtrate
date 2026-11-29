@@ -31,6 +31,7 @@ import {
   LIVE_UPDATES_NOT_STARTED,
   type Bot,
   type ClawtrateState,
+  type ReadingContext,
   type Task,
 } from "@clawtrate/core";
 import { CONVERSATION_WORDS as W, emptyBody } from "../presentation/conversation-words.ts";
@@ -87,6 +88,7 @@ import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Button, Dot, Txt } from "../components/ui.tsx";
 import { useGatewayRead, useOpenedOn } from "../gateway-read.ts";
+import { scrubAction } from "../presentation/action-details.ts";
 import { sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
@@ -104,7 +106,11 @@ import {
 } from "../presentation/questions.ts";
 
 /** A row's words with any credential this host holds scrubbed out. */
-function redactRow(row: ShownRow, redact: (text: string) => string): ShownRow {
+function redactRow(
+  row: ShownRow,
+  redact: (text: string) => string,
+  ctx: ReadingContext = {},
+): ShownRow {
   if (row.kind === "outgoing")
     return {
       ...row,
@@ -112,7 +118,8 @@ function redactRow(row: ShownRow, redact: (text: string) => string): ShownRow {
       reason: row.reason && redact(row.reason),
       files: row.files.map((file) => ({ ...file, fileName: redact(file.fileName) })),
     };
-  if (row.kind === "action") return { ...row, text: redact(row.text), spoken: redact(row.spoken) };
+  // An action's calls, scrubbed before anything reads them, and its words read from them.
+  if (row.kind === "action") return scrubAction(row, ctx, redact);
   if (row.kind === "user")
     return {
       ...row,
@@ -537,7 +544,7 @@ export function Chat({
     connection: state.connection,
     opened,
   });
-  const cards = useActionCards(task.key, transcript);
+  const cards = useActionCards(task.key, transcript, state.connection, opened);
 
   // The strip's phase: after a drop it says what failed, and the chat doesn't repeat it.
   const phase = useSyncPhase(state, task.key);
@@ -565,7 +572,7 @@ export function Chat({
           bot.name,
           canWrite(state.connection) && wait === null,
           here,
-        ).map((row) => redactRow(row, redact)),
+        ).map((row) => redactRow(row, redact, cards?.ctx)),
         transcript,
         state.connection,
       )
@@ -624,7 +631,32 @@ export function Chat({
   };
   const measure = (key: string, event: LayoutChangeEvent) => {
     const { y, height } = event.nativeEvent.layout;
+    const was = boxes.current.get(key);
     boxes.current.set(key, { y, height });
+    // A row wholly above the reader's place changed height (Raw that came late, output streaming
+    // into an open card, a fold that changed): the rows under it move, so the reader goes back to
+    // their place, as when the note above the rows comes or goes. A return under way has its own.
+    const at = place.current && boxes.current.get(place.current.key);
+    if (
+      was &&
+      was.height !== height &&
+      returning.current === null &&
+      at &&
+      place.current!.key !== TASK_LINE &&
+      key !== place.current!.key &&
+      was.y + was.height <= at.y
+    ) {
+      returning.current = nextReturning(
+        nextReturning(null, {
+          kind: "moved-above",
+          width: extent.current.width,
+          following: following.current,
+          place: place.current,
+        }),
+        { kind: "content-laid-out", width: extent.current.width },
+      );
+      settle();
+    }
     returnToPlace();
     look();
     bringIntoView();

@@ -1,9 +1,12 @@
 // What an action's card in a task's chat on iPhone says (conversation.md, 7.2 to 7.4, 7.9, 8.6
 // and 9): its line, a fold's rows, the readable view it opens to, and Raw, what the gateway sent.
 // The words and the bounds are the desktop's: the engine's reading (`lineOf`, `foldLineOf`,
-// `readableOf`) and its Raw (`rawContentOf`, `raw-format.ts`); every text is scrubbed of the
-// credentials this device holds, as the chat scrubs what it shows. Also what touch and hold
-// copies, and whether a fold opens as it is drawn. Pure, so the unit tests cover it.
+// `readableOf`) and its Raw (`rawContentOf`, `raw-format.ts`). A call is scrubbed once, before
+// anything reads it (`redactCall`): every key and every string the gateway sent, of its
+// arguments, result, output and details, and of what Raw shows of it (`scrubValue`), so the line,
+// the readable view, Raw, Copy and VoiceOver all read what was scrubbed, never a credential cut
+// short or escaped by what they make of it. Also what touch and hold copies, how a long block is
+// drawn, and whether a fold opens as it is drawn. Pure, so the unit tests cover it.
 
 import {
   actionWords,
@@ -15,17 +18,23 @@ import {
   type ActionCall,
   type ActionIcon,
   type ReadingContext,
+  type Step,
+  type StepRaw,
 } from "@clawtrate/core";
 import type { RawContent } from "../../../../packages/ui/src/cards/raw.ts";
 import {
   CLIP_LINES,
   countLines,
   formatJson,
+  MAX_INDENT_DEPTH,
   moreWords,
   RAW_WORDS,
 } from "../../../../packages/ui/src/cards/raw-format.ts";
 import { viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
+import { REDACTED } from "../host/secrets.ts";
+import { carriesCredential } from "../markdown.ts";
 
+/** Any credential this device holds, scrubbed out of a text (`Secrets.redact`). */
 type Redact = (text: string) => string;
 
 export const ACTION_DETAIL_WORDS = {
@@ -35,7 +44,93 @@ export const ACTION_DETAIL_WORDS = {
   received: "what was received",
   /** VoiceOver's word for a card or row that is closed. */
   collapsed: "collapsed",
+  /** Raw, while the connection is on another gateway than the one the chat was opened on. */
+  elsewhere: "This chat was opened on another gateway. What it sent is read only from that one.",
 } as const;
+
+// Scrubbing ---------------------------------------------------------------------------
+
+/** A run of text with a percent escape in it: an address, or a part of one. */
+const ESCAPED_RUN = /[^\s"'<>()[\]{}]*%[0-9a-f]{2}[^\s"'<>()[\]{}]*/gi;
+
+/**
+ * A text with every credential this device holds scrubbed out, as written; and each run of it
+ * that carries one percent-encoded goes, as a link whose address carries one does
+ * (`carriesCredential`).
+ */
+export function scrubText(text: string, redact: Redact): string {
+  const scrubbed = redact(text);
+  if (!scrubbed.includes("%")) return scrubbed;
+  return scrubbed.replace(ESCAPED_RUN, (run) => (carriesCredential(run, redact) ? REDACTED : run));
+}
+
+/**
+ * A value the gateway sent with every key and every string in it scrubbed (`scrubText`), at any
+ * depth: past `MAX_INDENT_DEPTH` levels, the rest as its JSON text, scrubbed.
+ */
+export function scrubValue(value: unknown, redact: Redact, depth = 0): unknown {
+  if (typeof value === "string") return scrubText(value, redact);
+  if (value === null || typeof value !== "object") return value;
+  if (depth > MAX_INDENT_DEPTH) return scrubText(formatJson(value), redact);
+  if (Array.isArray(value)) return value.map((each) => scrubValue(each, redact, depth + 1));
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([key, each]) => [
+      scrubText(key, redact),
+      scrubValue(each, redact, depth + 1),
+    ]),
+  );
+}
+
+/**
+ * A call as every view of it reads it: its name, its arguments, its result's text, its output so
+ * far and its details, each key and string scrubbed. Its id stays: it is the gateway's key for the
+ * call, and what it is kept under.
+ */
+export function redactCall(call: ActionCall, redact: Redact): ActionCall {
+  const rec = (value: Record<string, unknown>) =>
+    scrubValue(value, redact) as Record<string, unknown>;
+  const text = (value: string) => scrubText(value, redact);
+  return {
+    ...call,
+    name: text(call.name),
+    args: rec(call.args),
+    text: call.text === null ? null : text(call.text),
+    details: call.details === null ? null : rec(call.details),
+    ...(typeof call.partial === "string" ? { partial: text(call.partial) } : {}),
+    ...(call.textTail !== undefined ? { textTail: text(call.textTail) } : {}),
+    ...(typeof call.gatewayTitle === "string" ? { gatewayTitle: text(call.gatewayTitle) } : {}),
+    ...(call.rowArgs?.kept
+      ? { rowArgs: { kept: true, value: scrubValue(call.rowArgs.value, redact) } }
+      : {}),
+  };
+}
+
+/** What Raw shows of a call's payload, scrubbed: the call's start and its result as received. */
+export const redactRaw = (raw: StepRaw, redact: Redact): StepRaw => ({
+  ...raw,
+  call: scrubValue(raw.call, redact),
+  result: scrubValue(raw.result, redact),
+});
+
+/** The engine's step as Raw reads it: the arguments' text it keeps, scrubbed. */
+export const redactStep = (step: Step, redact: Redact): Step =>
+  step.argsText
+    ? { ...step, argsText: { ...step.argsText, text: scrubText(step.argsText.text, redact) } }
+    : step;
+
+/**
+ * An action's row of the chat with its calls scrubbed, and its words and accessible name read
+ * from them, as the line reads them (`lineOf`, `foldLineOf`).
+ */
+export function scrubAction<
+  R extends { calls: readonly ActionCall[]; text: string; spoken: string },
+>(row: R, ctx: ReadingContext, redact: Redact): R {
+  const calls = row.calls.map((call) => redactCall(call, redact));
+  const line = calls.length === 1 ? lineOf(calls[0]!, ctx) : foldLineOf(calls, ctx);
+  return { ...row, calls, text: line.title, spoken: line.spoken };
+}
+
+// The line ----------------------------------------------------------------------------
 
 /** What shows at the right of a line. */
 export type ShownState =
@@ -46,7 +141,7 @@ export type ShownState =
   | { type: "elapsed"; since: number | null }
   | { type: "none" };
 
-/** A card's line, or a fold row's, in the engine's words, scrubbed. */
+/** A card's line, or a fold row's, in the engine's words. */
 export type ShownLine = {
   verb: string;
   object: string;
@@ -65,17 +160,17 @@ export type ShownLine = {
   spoken: string;
 };
 
-/** One call's line (7.2, 7.3): a single card's, or a row's in an opened fold. */
-export function callLine(call: ActionCall, ctx: ReadingContext, redact: Redact): ShownLine {
+/** One scrubbed call's line (7.2, 7.3): a single card's, or a row's in an opened fold. */
+export function callLine(call: ActionCall, ctx: ReadingContext): ShownLine {
   const line = lineOf(call, ctx);
   const s = line.state;
   const took = tookOf(call);
   return {
-    verb: redact(line.verb),
-    object: redact(line.object),
+    verb: line.verb,
+    object: line.object,
     icon: line.icon,
     working: isOpenOutcome(line.outcome) && line.outcome !== "waiting" && !line.leaves,
-    detail: redact(line.detail),
+    detail: line.detail,
     mono: line.mono,
     exit: line.exit,
     detailTone: null,
@@ -87,27 +182,23 @@ export function callLine(call: ActionCall, ctx: ReadingContext, redact: Redact):
         : s.type === "elapsed"
           ? { type: "elapsed", since: call.startedAt }
           : { type: "word", word: s.word, tone: s.tone ?? null },
-    spoken: redact(line.spoken),
+    spoken: line.spoken,
   };
 }
 
-/** A card's line: one call's, or a fold's of several (7.4). */
-export function cardLine(
-  calls: readonly ActionCall[],
-  ctx: ReadingContext,
-  redact: Redact,
-): ShownLine {
-  if (calls.length === 1) return callLine(calls[0]!, ctx, redact);
+/** A card's line: one scrubbed call's, or a fold's of several (7.4). */
+export function cardLine(calls: readonly ActionCall[], ctx: ReadingContext): ShownLine {
+  if (calls.length === 1) return callLine(calls[0]!, ctx);
   const fold = foldLineOf([...calls], ctx);
   const s = fold.state;
   const { STATE_WORDS } = actionWords;
   return {
-    verb: redact(fold.verb),
-    object: redact(fold.object),
+    verb: fold.verb,
+    object: fold.object,
     icon: fold.icon,
     working:
       s.type === "running" && fold.running !== null && !fold.running.leaves && fold.tone === null,
-    detail: redact(fold.detail),
+    detail: fold.detail,
     mono: false,
     exit: "",
     detailTone: fold.tone,
@@ -127,7 +218,7 @@ export function cardLine(
             : s.ms === null
               ? { type: "none" }
               : { type: "time", text: actionWords.tookWords(s.ms) },
-    spoken: redact(fold.spoken),
+    spoken: fold.spoken,
   };
 }
 
@@ -147,7 +238,9 @@ export function stateText(state: ShownState, now: number): string | null {
   }
 }
 
-/** An opened card's readable view (8.1 "Opened", 8.6), scrubbed. */
+// Opened ------------------------------------------------------------------------------
+
+/** An opened card's readable view (8.1 "Opened", 8.6). */
 export type ShownReadable = {
   rows: Array<{ label: string; value: string; mono: boolean }>;
   sentence: string | null;
@@ -171,36 +264,31 @@ export type ShownReadable = {
 };
 
 /**
- * What a card opens to, in the desktop's words (`readableOf`). `truncated` is the engine's step's
- * flag that the gateway cut the call's text, as the desktop's view reads it.
+ * What a scrubbed call opens to, in the desktop's words (`readableOf`). `truncated` is the
+ * engine's step's flag that the gateway cut the call's text, as the desktop's view reads it.
  */
 export function readableShown(
   call: ActionCall,
   ctx: ReadingContext,
   truncated: boolean,
-  redact: Redact,
 ): ShownReadable {
   const view = readableOf(call, ctx);
   const status = (value: string) =>
     value === "completed" || value === "in_progress" ? value : "pending";
   return {
-    rows: view.rows.map((row) => ({
-      label: redact(row.label),
-      value: redact(row.value),
-      mono: row.mono === true,
-    })),
-    sentence: view.sentence && redact(view.sentence),
-    note: view.note && redact(view.note),
-    links: view.links.map((link) => ({ title: redact(link.title), host: redact(link.host) })),
+    rows: view.rows.map((row) => ({ label: row.label, value: row.value, mono: row.mono === true })),
+    sentence: view.sentence,
+    note: view.note,
+    links: view.links.map((link) => ({ title: link.title, host: link.host })),
     plan: view.plan.map((step) => ({
-      step: redact(step.step),
+      step: step.step,
       status: status(step.status),
-      spoken: `${redact(step.step)}, ${status(step.status).replace("_", " ")}`,
+      spoken: `${step.step}, ${status(step.status).replace("_", " ")}`,
     })),
-    files: view.files.map((file) => redact(file.split("/").at(-1) ?? file)),
+    files: view.files.map((file) => file.split("/").at(-1) ?? file),
     block: view.block && {
       label: view.block.label,
-      text: redact(view.block.text),
+      text: view.block.text,
       error: view.block.error,
       live: view.block.live,
       truncated: truncated && !view.block.live,
@@ -220,26 +308,67 @@ export function resultToCopy(view: ShownReadable): { text: string; cut: boolean 
   return block && !block.live ? { text: block.text, cut: block.truncated } : null;
 }
 
-/** What "Copy list" puts on the clipboard: a fold's actions, each its singular line, one per line. */
-export function listToCopy(
-  calls: readonly ActionCall[],
-  ctx: ReadingContext,
-  redact: Redact,
-): string {
-  return calls.map((call) => redact(lineOf(call, ctx).title)).join("\n");
+/** What "Copy list" puts on the clipboard: a fold's scrubbed actions, each its singular line. */
+export function listToCopy(calls: readonly ActionCall[], ctx: ReadingContext): string {
+  return calls.map((call) => lineOf(call, ctx).title).join("\n");
 }
 
-/** A long block's first lines, until all of it is asked for (8.6), and the button's words. */
+/** One drawn text of a long block holds at most this many lines, and this many characters. */
+export const PIECE_LINES = 200;
+export const PIECE_CHARS = 8_000;
+
+/**
+ * A block's text in pieces of at most `PIECE_LINES` lines and `PIECE_CHARS` characters, each
+ * drawn as a text of its own: one very tall text draws blank on iOS. A line longer than a piece
+ * continues in the next.
+ */
+export function piecesOf(text: string): string[] {
+  const pieces: string[] = [];
+  let start = 0;
+  do {
+    let end = start;
+    let lines = 0;
+    while (end < text.length && lines < PIECE_LINES) {
+      const next = text.indexOf("\n", end);
+      const lineEnd = next === -1 ? text.length : next + 1;
+      if (lineEnd - start > PIECE_CHARS) {
+        // Full: the piece ends after its last whole line, or, with none, within the line.
+        if (lines === 0) end = start + PIECE_CHARS;
+        break;
+      }
+      end = lineEnd;
+      lines += 1;
+    }
+    // A piece that ends at a line break another piece follows leaves it out: that piece starts on
+    // a line of its own.
+    pieces.push(text.slice(start, end < text.length && text[end - 1] === "\n" ? end - 1 : end));
+    start = end;
+  } while (start < text.length);
+  return pieces;
+}
+
+/**
+ * How a block is drawn (8.6): a long one's first eight lines, until all of it is asked for, and
+ * the button's words; in full, in pieces (`piecesOf`), scrolling inside itself when it is long.
+ */
 export function blockShown(
   text: string,
   all: boolean,
-): { text: string; clipped: boolean; more: string | null } {
+): { pieces: string[]; clipped: boolean; scrolls: boolean; more: string | null } {
   const lines = countLines(text);
-  const clipped = !all && lines > CLIP_LINES;
+  const long = lines > CLIP_LINES;
+  if (long && !all) {
+    // The first eight lines, read without splitting the whole text, and never more than a piece.
+    let end = -1;
+    for (let line = 0; line < CLIP_LINES; line += 1) end = text.indexOf("\n", end + 1);
+    const head = text.slice(0, Math.min(end, PIECE_CHARS));
+    return { pieces: [head], clipped: true, scrolls: false, more: moreWords(all, lines) };
+  }
   return {
-    text: clipped ? text.split("\n").slice(0, CLIP_LINES).join("\n") : text,
-    clipped,
-    more: lines > CLIP_LINES ? moreWords(all, lines) : null,
+    pieces: piecesOf(text),
+    clipped: false,
+    scrolls: long || text.length > PIECE_CHARS,
+    more: long ? moreWords(all, lines) : null,
   };
 }
 
@@ -265,27 +394,24 @@ export type ShownRaw =
   | { state: "failed"; text: string; retry: () => void }
   | { state: "loaded"; parts: RawPart[] };
 
-/** What Raw shows of what the gateway sent, as the desktop's panel lays it out, scrubbed. */
+/**
+ * What Raw shows, as the desktop's panel lays it out, from the scrubbed call and payload
+ * (`rawContentOf` over `redactCall`, `redactRaw`, `redactStep`). The ids and times it adds of its
+ * own are scrubbed too.
+ */
 export function rawShown(raw: RawContent, redact: Redact): ShownRaw {
   if (raw.state === "loading") return { state: "loading", text: RAW_WORDS.loading };
   if (raw.state === "unavailable") return { state: "unavailable", text: redact(raw.reason) };
   if (raw.state === "failed") return { state: "failed", text: RAW_WORDS.failed, retry: raw.retry };
   const parts: RawPart[] = [];
   const block = (label: string, value: unknown, danger = false, truncated = false) =>
-    parts.push({
-      type: "block",
-      label: redact(label),
-      text: redact(formatJson(value)),
-      danger,
-      truncated,
-    });
+    parts.push({ type: "block", label, text: formatJson(value), danger, truncated });
   const missing = (label: string) => {
     for (const part of raw.missing ?? [])
-      if (part.label === label)
-        parts.push({ type: "missing", label: part.label, text: redact(part.text) });
+      if (part.label === label) parts.push({ type: "missing", label: part.label, text: part.text });
   };
-  for (const note of raw.notes ?? []) parts.push({ type: "note", text: redact(note) });
-  if (raw.tool) parts.push({ type: "tool", label: RAW_WORDS.tool, name: redact(raw.tool) });
+  for (const note of raw.notes ?? []) parts.push({ type: "note", text: note });
+  if (raw.tool) parts.push({ type: "tool", label: RAW_WORDS.tool, name: raw.tool });
   missing(RAW_WORDS.arguments);
   if (raw.args !== undefined) block(raw.argsLabel ?? RAW_WORDS.arguments, raw.args);
   if (raw.error) block(raw.resultLabel ?? RAW_WORDS.error, raw.error, true);
@@ -299,7 +425,7 @@ export function rawShown(raw: RawContent, redact: Redact): ShownRaw {
       parts.push({
         type: "values",
         label,
-        rows: rows.map((row) => ({ label: row.label, value: redact(row.value) })),
+        rows: rows.map((row) => ({ label: row.label, value: scrubText(row.value, redact) })),
       });
   };
   values(RAW_WORDS.timing, raw.timing);

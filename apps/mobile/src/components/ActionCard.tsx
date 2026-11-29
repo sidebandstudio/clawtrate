@@ -3,21 +3,27 @@
 // verb, the kind's icon and the object as one sentence over at most two lines, its detail under
 // it, and its state and a chevron at the right. Tapped, it opens in place to its readable view,
 // in the desktop's words, and tapped again it closes; a fold opens to its actions, each a row that
-// opens to its own. Raw, what the gateway sent, is the second tab: monospace and selectable,
-// scrubbed as the chat is, read whole from the gateway only once Raw shows and the call's payload
-// didn't come with the snapshot, as the desktop reads it. A running call shows its output as it
-// streams, from what the connection already receives. Long blocks show eight lines, then "Show
-// all", and say when the gateway cut them. What is open is kept in memory under the gateway's
+// opens to its own. Raw, what the gateway sent, is the second tab: monospace and selectable, read
+// whole from the gateway only once Raw shows and the call's payload didn't come with the snapshot,
+// as the desktop reads it, and kept for that step's result on the gateway the chat was opened on.
+// The call and its payload come scrubbed (`redactCall`, `redactRaw`). A running call shows its
+// output as it streams, from what the connection already receives. Long blocks show eight lines,
+// then "Show all", drawn in pieces, and say when the gateway cut them. What is open is kept in
+// memory under the gateway's
 // tool call ids (`view-state.ts`), so it stays open after scrolling, another task and a
 // reconnect. Touch and hold opens the message sheet's kind of sheet (`MessageActions`), headed by
 // the whole line: "Copy result" on a card, "Copy list" on a fold, which VoiceOver also has as a
 // custom action.
 
 import {
+  gatewayStamp,
   type ActionCall,
+  type ConnectionState,
+  type GatewayStamp,
   type ReadingContext,
   readingContextOf,
   type Step,
+  type StepRaw,
   type Transcript,
 } from "@clawtrate/core";
 import * as Clipboard from "expo-clipboard";
@@ -57,12 +63,15 @@ import {
   listToCopy,
   rawShown,
   readableShown,
+  redactRaw,
+  redactStep,
   resultToCopy,
   stateText,
   type ShownLine,
   type ShownRaw,
   type ShownReadable,
 } from "../presentation/action-details.ts";
+import { elsewhere } from "../presentation/composer.ts";
 import type { ShownRow } from "../presentation/outbox.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -78,50 +87,109 @@ export type ActionCards = RawEnv & { taskKey: string; ctx: ReadingContext };
 const NO_READS: ReadonlyMap<string, Read> = new Map();
 
 /**
+ * What a whole read is kept under: the task, the gateway the chat was opened on (`useOpenedOn`),
+ * the run, the step and which of its results it is (`correction`).
+ */
+const readKey = (taskKey: string, opened: GatewayStamp, runId: string, step: Step) =>
+  JSON.stringify([taskKey, opened.gatewayId, opened.target, runId, step.id, step.correction]);
+
+/**
  * The action cards' reading of one task: the gateway's map of tool names and the bot's
- * workspace, the engine's step for each call, and each whole read Raw asked for, kept as the
- * desktop keeps them (`raw-reads.ts`). A read is asked for only when Raw shows a call whose
- * payload didn't come with the snapshot; reads for a task left behind are dropped.
+ * workspace, the engine's step for each call, and each whole read Raw asked for, within the
+ * desktop's bounds (`raw-reads.ts`). A read is asked for only when Raw shows a call whose payload
+ * didn't come with the snapshot and nothing is kept for it yet, so one on its way isn't asked
+ * twice, and an answer isn't asked again. An answer is taken only while its key is still current
+ * and the connection is on the gateway the chat was opened on; one that isn't leaves nothing kept,
+ * so Raw asks again once it is. What Raw reads of the step and its payload is scrubbed
+ * (`redactStep`, `redactRaw`).
  */
 export function useActionCards(
   taskKey: string,
   transcript: Transcript | undefined,
+  connection: Pick<ConnectionState, "gatewayId" | "target">,
+  opened: GatewayStamp,
 ): ActionCards | null {
-  const { send } = useRuntime();
-  const [held, setHeld] = useState(() => ({ taskKey, reads: NO_READS }));
-  const current = useRef(taskKey);
-  useEffect(() => {
-    current.current = taskKey;
-  });
-  if (!transcript) return null;
-  const reads = held.taskKey === taskKey ? held.reads : NO_READS;
-  const read = (step: Step) => {
-    const put = (each: Read) => {
-      if (current.current !== taskKey) return;
-      setHeld((now) => ({
-        taskKey,
-        reads: withRead(now.taskKey === taskKey ? now.reads : NO_READS, step.id, each),
-      }));
-    };
-    put({ status: "loading" });
-    send({ type: "readStepRaw", key: taskKey, stepId: step.id }).then(
-      (answer) => put(readOf(answer, step.correction)),
-      () => put({ status: "failed" }),
-    );
-  };
-  // The engine's step for each call, by the gateway's tool call id.
-  const index = new Map<string, { step: Step; runId: string }>();
-  for (const run of transcript.runs)
+  const { send, redact } = useRuntime();
+  const [reads, setReads] = useState<ReadonlyMap<string, Read>>(NO_READS);
+  // Elsewhere, nothing of this chat's gateway is shown, asked or taken.
+  const here = !elsewhere(opened, gatewayStamp(connection));
+  // The engine's step for each call, by the gateway's tool call id, and what its read is kept under.
+  const index = new Map<string, { step: Step; runId: string; key: string }>();
+  for (const run of transcript?.runs ?? [])
     for (const step of run.steps)
       if (step.kind === "tool" && step.toolCallId)
-        index.set(step.toolCallId, { step, runId: run.id });
+        index.set(step.toolCallId, {
+          step,
+          runId: run.id,
+          key: readKey(taskKey, opened, run.id, step),
+        });
+  // The keys current now, for an answer that comes later, and the request each awaits.
+  const keys = here ? new Set([...index.values()].map((each) => each.key)) : new Set<string>();
+  const current = useRef<ReadonlySet<string>>(keys);
+  useEffect(() => {
+    current.current = keys;
+  });
+  const asked = useRef({ last: 0, awaited: new Map<string, number>() });
+  // Each payload scrubbed once, as long as it is kept.
+  const scrubbed = useRef(new WeakMap<StepRaw, StepRaw>());
+  if (!transcript) return null;
+  const read = (step: Step, key: string) => {
+    const request = (asked.current.last += 1);
+    asked.current.awaited.set(key, request);
+    setReads((now) => withRead(now, key, { status: "loading" }));
+    const answered = (each: Read) => {
+      // A later request for the same key takes this one's place.
+      if (asked.current.awaited.get(key) !== request) return;
+      asked.current.awaited.delete(key);
+      setReads((now) => {
+        if (current.current.has(key)) return withRead(now, key, each);
+        const next = new Map(now);
+        next.delete(key);
+        return next;
+      });
+    };
+    send({ type: "readStepRaw", key: taskKey, stepId: step.id }).then(
+      (answer) => answered(readOf(answer, step.correction)),
+      () => answered({ status: "failed" }),
+    );
+  };
+  const scrub = (raw: StepRaw) => {
+    const known = scrubbed.current.get(raw);
+    if (known) return known;
+    const clean = redactRaw(raw, redact);
+    scrubbed.current.set(raw, clean);
+    return clean;
+  };
   return {
     taskKey,
     sessionKey: transcript.sessionKey,
     ctx: readingContextOf(transcript),
-    stepOf: (callId) => index.get(callId),
-    rawState: (stepId) =>
-      stepRawState([...index.values()].find((each) => each.step.id === stepId)?.step, reads, read),
+    stepOf: (callId) => {
+      const found = index.get(callId);
+      return found && { step: redactStep(found.step, redact), runId: found.runId };
+    },
+    rawState: (stepId) => {
+      if (!here)
+        return {
+          state: "pending",
+          content: { state: "unavailable", reason: W.elsewhere },
+          load: () => {},
+        };
+      const found = [...index.values()].find((each) => each.step.id === stepId);
+      const kept = found && reads.get(found.key);
+      const state = stepRawState(
+        found?.step,
+        found && kept ? new Map([[found.step.id, kept]]) : NO_READS,
+        (step) => found && read(step, found.key),
+      );
+      // Asked for only when nothing is kept for this result on this gateway.
+      const load = () => {
+        if (found && !found.step.raw && kept === undefined) read(found.step, found.key);
+      };
+      return state.state === "available" && state.raw
+        ? { ...state, raw: scrub(state.raw), load }
+        : { ...state, load };
+    },
   };
 }
 
@@ -263,7 +331,6 @@ export function ActionCard({
   onDisclosureChange: (open: boolean) => void;
 }) {
   const { c } = useTheme();
-  const { redact } = useRuntime();
   const { taskKey, ctx } = cards;
   const calls = row.calls;
   const first = calls[0]!.id;
@@ -292,10 +359,9 @@ export function ActionCard({
     (single ? setCardOpen : setFoldOpen)(!open);
   };
 
-  const line = cardLine(calls, ctx, redact);
-  const stepOf = cards.stepOf;
+  const line = cardLine(calls, ctx);
   const result = single
-    ? resultToCopy(readableShown(calls[0]!, ctx, stepOf(first)?.step.truncated === true, redact))
+    ? resultToCopy(readableShown(calls[0]!, ctx, cards.stepOf(first)?.step.truncated === true))
     : null;
   const copyChoice = single
     ? result && {
@@ -305,7 +371,7 @@ export function ActionCard({
       }
     : {
         label: W.copyList,
-        act: () => void copy(listToCopy(calls, ctx, redact), copiedWords("list")),
+        act: () => void copy(listToCopy(calls, ctx), copiedWords("list")),
       };
   // How many times the conversation had scrolled when the finger went down.
   const heldAt = useRef<number | null>(null);
@@ -396,9 +462,8 @@ function FoldRow({
   onDisclosureChange: (open: boolean) => void;
 }) {
   const { c } = useTheme();
-  const { redact } = useRuntime();
   const [open, setOpen] = useView<boolean>(cards.taskKey, viewKeys.call(call.id), false);
-  const line = callLine(call, cards.ctx, redact);
+  const line = callLine(call, cards.ctx);
   return (
     <View testID="action-row-item" style={{ gap: S["space-2"] }}>
       <Pressable
@@ -433,14 +498,12 @@ function ActionDetail({ call, cards }: { call: ActionCall; cards: ActionCards })
   const { redact } = useRuntime();
   const [view, setView] = useView<string>(cards.taskKey, viewKeys.view(call.id), "readable");
   const raw = rawContentOf(call, cards);
-  // What the gateway sent is read, once, when Raw first shows, as the desktop reads it.
-  const loaded = useRef(false);
+  // While Raw shows and nothing is kept for it, it is asked for: never left loading.
+  const loading = view === "raw" && raw.content.state === "loading";
   const load = raw.load;
   useEffect(() => {
-    if (view !== "raw" || loaded.current) return;
-    loaded.current = true;
-    load();
-  }, [view, load]);
+    if (loading) load();
+  }, [loading, load]);
   const tab = (key: "readable" | "raw", label: string) => {
     const selected = view === key;
     return (
@@ -449,20 +512,23 @@ function ActionDetail({ call, cards }: { call: ActionCall; cards: ActionCards })
         accessibilityRole="tab"
         accessibilityLabel={label}
         accessibilityState={{ selected }}
-        hitSlop={4}
         onPress={() => setView(key)}
-        style={{
-          flex: 1,
-          minHeight: 36,
-          alignItems: "center",
-          justifyContent: "center",
-          borderRadius: S["radius-sm"] - 2,
-          backgroundColor: selected ? c["bg-raised"] : "transparent",
-        }}
+        // A 44-point target; the tab drawn in it is 36 points tall.
+        style={{ flex: 1, minHeight: TOUCH.taskRow, justifyContent: "center" }}
       >
-        <Txt size={S["text-sm"]} weight="medium" color={selected ? "text" : "text-muted"}>
-          {label}
-        </Txt>
+        <View
+          style={{
+            minHeight: 36,
+            alignItems: "center",
+            justifyContent: "center",
+            borderRadius: S["radius-sm"],
+            backgroundColor: selected ? c["bg-raised"] : c["bg-selected"],
+          }}
+        >
+          <Txt size={S["text-sm"]} weight="medium" color={selected ? "text" : "text-muted"}>
+            {label}
+          </Txt>
+        </View>
       </Pressable>
     );
   };
@@ -471,13 +537,7 @@ function ActionDetail({ call, cards }: { call: ActionCall; cards: ActionCards })
       <View
         accessibilityRole="tablist"
         accessibilityLabel={RAW_WORDS.views}
-        style={{
-          flexDirection: "row",
-          padding: 2,
-          gap: 2,
-          borderRadius: S["radius-sm"],
-          backgroundColor: c["bg-selected"],
-        }}
+        style={{ flexDirection: "row", gap: 2 }}
       >
         {tab("readable", RAW_WORDS.readable)}
         {tab("raw", RAW_WORDS.raw)}
@@ -486,12 +546,7 @@ function ActionDetail({ call, cards }: { call: ActionCall; cards: ActionCards })
         <RawPanel raw={rawShown(raw.content, redact)} />
       ) : (
         <ReadablePanel
-          view={readableShown(
-            call,
-            cards.ctx,
-            cards.stepOf(call.id)?.step.truncated === true,
-            redact,
-          )}
+          view={readableShown(call, cards.ctx, cards.stepOf(call.id)?.step.truncated === true)}
         />
       )}
     </View>
@@ -626,7 +681,12 @@ function RawPanel({ raw }: { raw: ShownRaw }) {
     return (
       <View testID="action-raw" style={{ gap: S["space-2"] }}>
         <Txt color="danger">{raw.text}</Txt>
-        <Button label={RAW_WORDS.tryAgain} onPress={raw.retry} testID="action-raw-retry" />
+        <Button
+          label={RAW_WORDS.tryAgain}
+          onPress={raw.retry}
+          testID="action-raw-retry"
+          style={{ minHeight: TOUCH.taskRow }}
+        />
       </View>
     );
   return (
@@ -686,8 +746,9 @@ function RawPanel({ raw }: { raw: ShownRaw }) {
 
 /**
  * A labelled block of text in monospace, selectable: eight whole lines of a long one, then "Show
- * all N lines"; shown in full, it scrolls inside itself up to 60% of the screen's height (8.6).
- * Nothing is drawn half-faded. A block the gateway cut says so under it.
+ * all N lines"; shown in full, drawn in pieces (`piecesOf`), it scrolls inside itself up to 60% of
+ * the screen's height when it is long (8.6). Nothing is drawn half-faded. A block the gateway cut
+ * says so under it.
  */
 function CodeBlock({
   testID,
@@ -707,16 +768,21 @@ function CodeBlock({
   const [all, setAll] = useState(false);
   const shown = blockShown(text, all);
   const body = (
-    <Txt
-      testID={testID}
-      size={S["text-sm"]}
-      color={danger ? "danger" : "text"}
-      selectable
-      style={{ fontFamily: FONTS.mono }}
-      {...(shown.clipped ? { numberOfLines: 8, ellipsizeMode: "clip" as const } : {})}
-    >
-      {shown.text}
-    </Txt>
+    <View testID={testID}>
+      {shown.pieces.map((piece, i) => (
+        <Txt
+          key={i}
+          testID={`${testID}-text`}
+          size={S["text-sm"]}
+          color={danger ? "danger" : "text"}
+          selectable
+          style={{ fontFamily: FONTS.mono }}
+          {...(shown.clipped ? { numberOfLines: 8, ellipsizeMode: "clip" as const } : {})}
+        >
+          {piece}
+        </Txt>
+      ))}
+    </View>
   );
   const box = {
     padding: 10,
@@ -728,7 +794,7 @@ function CodeBlock({
       <Txt size={S["text-sm"]} color="text-faint">
         {label}
       </Txt>
-      {all && shown.more !== null ? (
+      {shown.scrolls ? (
         <ScrollView
           style={{ ...box, flexGrow: 0, maxHeight: Math.round(height * 0.6) }}
           nestedScrollEnabled

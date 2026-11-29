@@ -53,11 +53,53 @@ export function truncatedWords(kind: "text" | "structured", text: string): strin
     : "Truncated by the gateway. The rest was not sent.";
 }
 
-/** A value as Raw shows it: a string as it is, anything else as formatted JSON. */
+/** Past this depth a value is shown as received, unindented: indenting it would only add spaces. */
+export const MAX_INDENT_DEPTH = 64;
+/** Past this length once indented, a value is shown unindented: indenting can multiply its size. */
+export const MAX_INDENTED_CHARS = 256 * 1024;
+
+/**
+ * How deep a compact JSON text nests, and how long `JSON.stringify(value, null, 2)` of it would
+ * be, read from the text alone, so an indented copy too long to show is never built.
+ */
+function indentedSize(compact: string): { depth: number; chars: number } {
+  let depth = 0;
+  let deepest = 0;
+  let chars = compact.length;
+  let quoted = false;
+  for (let i = 0; i < compact.length; i += 1) {
+    const ch = compact[i];
+    if (quoted) {
+      if (ch === "\\") i += 1;
+      else if (ch === '"') quoted = false;
+      continue;
+    }
+    if (ch === '"') quoted = true;
+    else if (ch === "[" || ch === "{") {
+      depth += 1;
+      deepest = Math.max(deepest, depth);
+      // A non-empty container puts each member, and its own end, on a line of its own.
+      const next = compact[i + 1];
+      if (next !== "]" && next !== "}") chars += 1 + 2 * depth + 1 + 2 * (depth - 1);
+    } else if (ch === "]" || ch === "}") depth -= 1;
+    else if (ch === ",") chars += 1 + 2 * depth;
+    else if (ch === ":") chars += 1;
+  }
+  return { depth: deepest, chars };
+}
+
+/**
+ * A value as Raw shows it: a string as it is, anything else as formatted JSON, unindented when it
+ * nests deeper than `MAX_INDENT_DEPTH` or would pass `MAX_INDENTED_CHARS` indented.
+ */
 export function formatJson(value: unknown): string {
   if (typeof value === "string") return value;
   try {
-    return JSON.stringify(value, null, 2) ?? String(value);
+    const compact = JSON.stringify(value);
+    if (compact === undefined) return String(value);
+    const size = indentedSize(compact);
+    if (size.depth > MAX_INDENT_DEPTH || size.chars > MAX_INDENTED_CHARS) return compact;
+    return JSON.stringify(value, null, 2);
   } catch {
     return String(value);
   }
