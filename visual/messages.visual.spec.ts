@@ -1056,6 +1056,35 @@ test.describe("message actions on a phone", () => {
     await expect(turn.getByTestId("message-actions")).toHaveCSS("pointer-events", "auto");
   });
 
+  test("F-066: a mouse still over a message once a touch and hold on it ends has its actions where a mouse has them", async ({
+    page,
+  }) => {
+    await open(page);
+    // Your message before Otto's progress bubble, which has no room beside it on a phone, its top
+    // 10 px under the header: a mouse's actions lie above it, and a finger's below it.
+    const message = page.locator('[data-message="row-3"]');
+    const bubble = message.locator(".msg > .bubble");
+    const header = (await page.locator(".conversation-header").boundingBox())!;
+    await topAt(bubble, header.y + header.height + 10);
+    await settle(page);
+    const actions = message.getByTestId("message-actions");
+    const box = (await bubble.boundingBox())!;
+    await page.mouse.move(box.x + 30, box.y + 20);
+    await expect.poll(() => shown(actions)).toBe(true);
+    const mouses = (await actions.boundingBox())!;
+    await holdOn(message);
+    await expect.poll(async () => (await actions.boundingBox())!.y).toBeGreaterThan(mouses.y);
+    // The mouse moves on within the message, and a finger taps elsewhere.
+    await page.mouse.move(box.x + 40, box.y + 24);
+    await page.locator(".conversation-header").dispatchEvent("pointerdown", {
+      pointerType: "touch",
+      isPrimary: true,
+    });
+    await expect(actions).not.toHaveAttribute("data-open", "true");
+    await expect.poll(() => shown(actions)).toBe(true);
+    await expect.poll(() => actions.boundingBox()).toEqual(mouses);
+  });
+
   test("F-066: a tap on a message leaves its actions hidden", async ({ page }) => {
     await open(page);
     const turn = answer(page);

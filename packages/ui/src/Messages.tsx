@@ -461,7 +461,10 @@ export function MessageActions({
 
   useEffect(() => {
     if (!held) {
+      if (!touched.current) return;
       touched.current = false;
+      // A mouse still over the message, or focus in the bar, keeps it shown: at its usual place.
+      if (bar.current && getComputedStyle(bar.current).pointerEvents !== "none") measure();
       return;
     }
     const onDown = (event: PointerEvent) => {
@@ -469,7 +472,7 @@ export function MessageActions({
     };
     document.addEventListener("pointerdown", onDown);
     return () => document.removeEventListener("pointerdown", onDown);
-  }, [held, turnRef]);
+  }, [held, turnRef, measure]);
 
   if (!env) return null;
   const messageId = message.messageId;
