@@ -66,7 +66,10 @@ type Shown = { showChannelChats: boolean; showGatewayBot: boolean };
 const OFF: Shown = { showChannelChats: false, showGatewayBot: false };
 
 /** Settings over the app's runtime, its switches as core reports them. */
-function settings(send: (command: BridgeCommand) => Promise<unknown>) {
+function settings(
+  send: (command: BridgeCommand) => Promise<unknown>,
+  connection = initialState.connection,
+) {
   const redact = (text: string) => text;
   const runtime = { send, redact, saves: createSwitchSaves(send, redact) } as unknown as Runtime;
   const sheet = (visible: boolean, shown: Shown) =>
@@ -74,7 +77,7 @@ function settings(send: (command: BridgeCommand) => Promise<unknown>) {
       RuntimeContext.Provider,
       { value: runtime },
       createElement(Settings, {
-        state: { connection: initialState.connection, ...shown },
+        state: { connection, ...shown },
         visible,
         onClose: () => {},
         onForget: () => {},
@@ -207,4 +210,42 @@ describe("Settings' device switches on iPhone", () => {
           1,
         );
       });
+});
+
+describe("Settings' access on iPhone", () => {
+  /** The host elements, as drawn, with this id. */
+  const drawn = (renderer: ReactTestRenderer, testID: string) =>
+    renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === testID);
+  const connected = {
+    ...initialState.connection,
+    status: "connected" as const,
+    gatewayUrl: "wss://gateway.example",
+    paired: true,
+  };
+
+  it("on a connection that reads, says so and asks for access only when Request access is tapped", () => {
+    const send = vi.fn((_command: BridgeCommand) => Promise.resolve());
+    const { renderer } = settings(send, {
+      ...connected,
+      scopes: ["operator.read"],
+      requestedScopes: ["operator.read"],
+    });
+    const [line] = drawn(renderer, "settings-access");
+    expect(line!.props.accessibilityLabel).toBe("Read-only. You can follow your bots' work here.");
+    expect(send).not.toHaveBeenCalled();
+    press(renderer, "settings-access-ask");
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: "requestAccess" });
+  });
+
+  it("on a connection that writes, shows no access line and nothing to ask", () => {
+    const writes = ["operator.read", "operator.write", "operator.approvals", "operator.questions"];
+    const { renderer } = settings(() => Promise.resolve(), {
+      ...connected,
+      scopes: writes,
+      requestedScopes: writes,
+      canWrite: true,
+    });
+    expect(drawn(renderer, "settings-access")).toEqual([]);
+    expect(drawn(renderer, "settings-access-ask")).toEqual([]);
+  });
 });

@@ -919,6 +919,13 @@ export type ClientOptions = {
    */
   readOnly?: boolean;
   /**
+   * Hold the connection to the interactive tier (`INTERACTIVE_SCOPES`) at most: a first pairing
+   * with full access asks for those four instead of the six, and admin, device access and full
+   * control are never asked for. The iOS app's: it sends, stops and answers, and changes nothing
+   * at the admin tier.
+   */
+  interactiveOnly?: boolean;
+  /**
    * Whether Clawtrate keeps its section in the bots' instructions current (guides.ts). Always,
    * in every shipped host; only checks of other features turn it off, so their gateways see no
    * file reads they don't count on.
@@ -3410,6 +3417,8 @@ export class ClawtrateClient {
   ): Promise<void> {
     if (this.options.readOnly)
       throw new Error("This host only reads; it does not ask for more access.");
+    if (this.options.interactiveOnly && tier !== "interactive")
+      throw new Error("This host asks for no admin or device access.");
     // A full pairing's grant is the gateway's limit, a narrower one too: nothing asks again,
     // whatever calls this (setup-effortless.md §2).
     if (this.holdsFullPairing()) throw new Error(FULL_PAIRING_LIMIT);
@@ -3477,6 +3486,8 @@ export class ClawtrateClient {
   async requestFullControl(binding: FullControlBinding): Promise<void> {
     if (this.options.readOnly)
       throw new Error("This host only reads; it does not ask for more access.");
+    if (this.options.interactiveOnly)
+      throw new Error("This host asks for no admin or device access.");
     if (!sameStamp(binding.stamp, gatewayStamp(this.state.connection)))
       throw new Error(CONNECTION_CHANGED);
     const generation = this.generation;
@@ -3586,7 +3597,8 @@ export class ClawtrateClient {
    */
   private offerFor(scopes: readonly string[]): "offer" | "settings" | null {
     const url = this.settings?.url;
-    if (!url || !this.fullAccess || !protectedGatewayUrl(url)) return null;
+    if (!url || !this.fullAccess || this.options.interactiveOnly || !protectedGatewayUrl(url))
+      return null;
     if (this.holdsFullPairing() || this.isSetup(url)) return null;
     // Only a device the gateway paired: a hello that left no saved token offers nothing.
     const deviceId = this.state.connection.deviceId;
@@ -13929,7 +13941,7 @@ export class ClawtrateClient {
     if (this.options.readOnly) return [...READ_SCOPES];
     if (!token)
       return this.fullAccess && this.fullEligible && this.firstPairingMayAskFull(url)
-        ? [...FULL_SCOPES]
+        ? [...(this.options.interactiveOnly ? INTERACTIVE_SCOPES : FULL_SCOPES)]
         : [...READ_SCOPES];
     // A full pairing's token is used for more than read only while full access holds.
     if (token.fullGrant && !this.fullAccess) return [...READ_SCOPES];

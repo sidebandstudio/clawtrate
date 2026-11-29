@@ -7,18 +7,15 @@
 // it handed over under the message that carried them (Save, F-115), each of
 // its actions as one quiet line in the engine's words, and what a running task
 // is doing follow. Jump to latest takes a reader who is not at the end there,
-// and where the composer will be is the read-only explanation. Nothing shown
+// and where the composer will be, until the connection writes, is the read-only
+// explanation with its request for access (`Access`). Nothing shown
 // carries a credential the gateway sent back. When the chat changes width
 // (iPhone Duo folding, unfolding or turning), the reader stays at the same
 // message (presentation/reading-place.ts). Beside the list with no task open,
 // the chat pane says so (`NoChat`).
 
 import type { Bot, ClawtrateState, Task } from "@clawtrate/core";
-import {
-  CONVERSATION_WORDS as W,
-  emptyBody,
-  readOnlyWords,
-} from "../presentation/conversation-words.ts";
+import { CONVERSATION_WORDS as W, emptyBody } from "../presentation/conversation-words.ts";
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import {
   finishesReturn,
@@ -35,7 +32,7 @@ import { BotFiles } from "../components/BotFiles.tsx";
 import { GatewayEvent } from "../components/GatewayEvent.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { SentFiles } from "../components/SentFiles.tsx";
-import { EyeIcon } from "../components/icons.tsx";
+import { Access } from "../components/Access.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Button, Dot, Txt } from "../components/ui.tsx";
 import { useRuntime } from "../runtime.ts";
@@ -287,39 +284,6 @@ function Empty({
   );
 }
 
-/** The read-only explanation, in the composer's place at the foot (visual-language.md, section 8). */
-function ReadOnly({ botName }: { botName: string }) {
-  const { c } = useTheme();
-  const { redact } = useRuntime();
-  const words = readOnlyWords(botName);
-  return (
-    <View
-      testID="read-only"
-      accessible
-      accessibilityLabel={redact(`${words.lead}${words.rest}`)}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: S["space-2"],
-        marginHorizontal: S["space-4"],
-        marginBottom: S["space-2"],
-        paddingHorizontal: S["space-4"],
-        paddingVertical: S["space-3"],
-        borderRadius: 24,
-        backgroundColor: c["bg-bubble"],
-      }}
-    >
-      <EyeIcon color={c["text-muted"]} />
-      <Txt size={S["text-sm"]} color="text-muted" style={{ flex: 1 }}>
-        <Txt size={S["text-sm"]} weight="medium">
-          {redact(words.lead)}
-        </Txt>
-        {redact(words.rest)}
-      </Txt>
-    </View>
-  );
-}
-
 /** Jump to latest (conversation.md, section 18): while a run goes on, its phrase; else the words. */
 function JumpToLatest({ phrase, onPress }: { phrase: string | null; onPress: () => void }) {
   const { c, scheme } = useTheme();
@@ -413,11 +377,17 @@ export function Chat({
     };
   }, [send, task.key]);
 
-  // What is on screen has been read.
+  // What is on screen has been read: on the gateway too, while the connection writes (F-022); core
+  // makes no read otherwise. After the opening's, one another device marked unread stays so.
   const ready = transcript?.status === "ready";
+  const readOnGateway = useRef(false);
   useEffect(() => {
-    if (ready) onRead(task);
-  }, [ready, task, onRead]);
+    if (!ready) return;
+    onRead(task);
+    if (readOnGateway.current && (task.unreadMarker ?? null) !== null) return;
+    readOnGateway.current = true;
+    void send({ type: "markTask", key: task.key, unread: false, opened: true }).catch(() => {});
+  }, [ready, task, onRead, send]);
 
   const reload = () => {
     void send({ type: "closeSession", key: task.key })
@@ -758,7 +728,12 @@ export function Chat({
           left={<BackButton label={redact(`Back to ${bot.name}'s tasks`)} onPress={onBack} />}
         />
       </View>
-      <ReadOnly botName={bot.name} />
+      <Access
+        connection={state.connection}
+        botName={bot.name}
+        testID="read-only"
+        style={{ marginHorizontal: S["space-4"], marginBottom: S["space-2"] }}
+      />
     </SafeAreaView>
   );
 }

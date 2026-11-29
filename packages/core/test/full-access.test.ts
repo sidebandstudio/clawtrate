@@ -17,7 +17,8 @@ import {
   validateGatewayUrl,
 } from "../src/gateway-url.ts";
 import type { KeyValueStore } from "../src/host.ts";
-import { FULL_SCOPES, READ_SCOPES } from "../src/scopes.ts";
+import { FULL_SCOPES, INTERACTIVE_SCOPES, READ_SCOPES } from "../src/scopes.ts";
+import { gatewayStamp } from "../src/types.ts";
 import { FakeGateway, helloOk, memoryStorage, testHost, tokenKey, until } from "./fake-gateway.ts";
 
 const URL = "wss://gateway.example:19950";
@@ -809,5 +810,68 @@ describe("full access, with no switch", () => {
     // Without full access, exactly read, as before.
     expect(setupGrant(hello("operator", [...READ_SCOPES]))).toBe("read");
     expect(setupGrant(hello("operator", [...FULL_SCOPES]))).toBe("other");
+  });
+});
+
+describe("a client held to the interactive tier (`interactiveOnly`, the iOS app's)", () => {
+  const HELD = { client: { interactiveOnly: true } };
+  const NO_MORE = "This host asks for no admin or device access.";
+
+  it("asks a first pairing at a protected address for the interactive tier alone, holds it, and asks for nothing more", async () => {
+    const gateway = grantingGateway();
+    const { client, storage } = fullClient(gateway, HELD);
+    await client.start();
+    await client.connect({ url: URL, token: SHARED });
+    await until(() => client.state.connection.status === "connected");
+    expect(connectAt(gateway, 0).scopes).toEqual([...INTERACTIVE_SCOPES]);
+    expect(stored(storage)).toMatchObject({
+      heldScopes: [...INTERACTIVE_SCOPES],
+      fullGrant: true,
+    });
+    expect(client.state.connection).toMatchObject({
+      canWrite: true,
+      canAdmin: false,
+      fullPairing: true,
+      fullOffer: null,
+    });
+    await expect(client.requestAccess("admin")).rejects.toThrow(NO_MORE);
+    await expect(client.requestAccess("pairing")).rejects.toThrow(NO_MORE);
+    await expect(
+      client.requestFullControl({
+        gatewayUrl: URL,
+        deviceId: "device-1",
+        stamp: gatewayStamp(client.state.connection),
+      }),
+    ).rejects.toThrow(NO_MORE);
+    expect(gateway.calls("device.scopes.requestUpgrade")).toEqual([]);
+    client.stop();
+  });
+
+  it("offers a read pairing no full control, and its request for access asks for the interactive tier", async () => {
+    const gateway = grantingGateway();
+    const storage = memoryStorage();
+    const earlier = fullClient(gateway, { storage, client: { readOnly: true } }).client;
+    await earlier.start();
+    await earlier.connect({ url: URL, token: SHARED });
+    await until(() => earlier.state.connection.status === "connected");
+    earlier.stop();
+    gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "up-1" });
+    gateway.handlers["device.scopes.waitUpgrade"] = () => new Promise(() => {});
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-a" });
+    const { client } = fullClient(gateway, { storage, ...HELD });
+    await client.start({ resume: true });
+    await until(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.gatewayId !== null,
+    );
+    expect(connectAt(gateway, -1).scopes).toEqual([...READ_SCOPES]);
+    expect(client.state.connection.fullOffer).toBeNull();
+    await client.requestAccess();
+    await until(() => client.state.connection.upgrade.status === "pending");
+    expect(gateway.calls("device.scopes.requestUpgrade")).toEqual([
+      { scopes: [...INTERACTIVE_SCOPES] },
+    ]);
+    client.stop();
   });
 });
