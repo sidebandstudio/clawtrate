@@ -9,7 +9,11 @@
 // accepts them, they are cancelled, or the task's history read from the gateway they were written
 // for no longer has them waiting (`hold`): if iOS ends the app first, they come back to their
 // field on the next launch in the order they were sent, never sent by themselves, marked as
-// maybe sent already (`returned`). Use another gateway forgets them all.
+// maybe sent already (`returned`). Files sent with them aren't kept (files live only while the
+// app runs, `attached.ts`): the draft says so instead (`lostFiles`), also for a message that was
+// files alone, until a message is sent from it or its field is emptied (also before the kept
+// drafts were read); a send refused brings the line back. Use another gateway forgets them all,
+// and a send still out then brings nothing back.
 // The kept drafts are one stored item, written again after each change, one write at a time, so
 // a later draft is never overwritten by an earlier one.
 
@@ -24,9 +28,12 @@ export const MAX_DRAFTS = 50;
 export type Held = {
   /** They became this message of this task. */
   sent(task: string, id: string): void;
-  /** Nothing went: they are no longer kept here. */
+  /** Nothing went: they are no longer kept here, and the draft's line about lost files is back. */
   release(): void;
-  /** A task creation core keeps a record of has them: it says what became of them. */
+  /**
+   * Nothing of them comes back to the draft: a task creation core keeps a record of has them and
+   * says what became of them, or the draft was forgotten or dropped since.
+   */
   tracked(): boolean;
 };
 
@@ -42,11 +49,24 @@ export type Drafts = {
   place(connection: Pick<ConnectionState, "gatewayId" | "target">, task: string): { key: string };
   /** The draft holds words sent before iOS ended the app, not known to have gone. */
   returned(key: string): boolean;
-  /** Keep words being sent from this draft; `bot` for a new task's first message. */
-  hold(key: string, text: string, bot?: string): Held;
-  /** Forget every draft and held word: the gateway is forgotten. */
-  forget(): void;
-  /** Called after each change to what `get` and `returned` give. */
+  /** Files were sent from this draft before iOS ended the app, not known to have gone, and not kept. */
+  lostFiles(key: string): boolean;
+  /**
+   * Keep words being sent from this draft; `bot` for a new task's first message, `files` the
+   * number of files sent with them.
+   */
+  hold(key: string, text: string, bot?: string, files?: number): Held;
+  /**
+   * A deleted task's draft (`draftKey`) and the words held from it go: none is sent or brought back
+   * on a later launch.
+   */
+  drop(key: string): void;
+  /**
+   * Forget every draft and held word: the gateway is forgotten. Settles once the store keeps none
+   * of them, and rejects when it couldn't delete them; called again, it tries again.
+   */
+  forget(): Promise<void>;
+  /** Called after each change to what `get`, `returned` and `lostFiles` give. */
   subscribe(listener: () => void): () => void;
   /** Settles once the drafts kept from an earlier launch have been read. */
   ready: Promise<void>;
@@ -72,13 +92,24 @@ export function draftKey(
   return `${connection.gatewayId ?? `${LOCAL}${connection.target}`}|${task}`;
 }
 
+/** The draft is a named gateway's: its gateway has said who it is. */
+export const named = (key: string) => !key.startsWith(LOCAL);
+
 const gatewayOf = (key: string) => key.slice(0, key.indexOf("|"));
 const taskOf = (key: string) => key.slice(key.indexOf("|") + 1);
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 const words = (value: unknown): value is string => typeof value === "string" && value !== "";
 
-type Kept = { drafts: Array<[string, string]>; held: Array<[string, string]>; returned: string[] };
+type Kept = {
+  drafts: Array<[string, string]>;
+  /** The draft's key, the words, and the number of files sent with them when there were any. */
+  held: Array<[string, string, number]>;
+  returned: string[];
+  lost: string[];
+};
+const fileCount = (value: unknown) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;
 
 function parse(value: string | null): Kept {
   try {
@@ -88,13 +119,18 @@ function parse(value: string | null): Kept {
       drafts: Object.entries(record(kept.drafts) ? kept.drafts : {}).filter(
         (entry): entry is [string, string] => words(entry[1]),
       ),
-      held: (Array.isArray(kept.held) ? kept.held : []).filter(
-        (each): each is [string, string] => Array.isArray(each) && words(each[0]) && words(each[1]),
+      held: (Array.isArray(kept.held) ? kept.held : []).flatMap((each): Kept["held"] =>
+        Array.isArray(each) &&
+        words(each[0]) &&
+        (words(each[1]) || (each[1] === "" && fileCount(each[2]) > 0))
+          ? [[each[0], each[1], fileCount(each[2])]]
+          : [],
       ),
       returned: (Array.isArray(kept.returned) ? kept.returned : []).filter(words),
+      lost: (Array.isArray(kept.lost) ? kept.lost : []).filter(words),
     };
   } catch {
-    return { drafts: [], held: [], returned: [] };
+    return { drafts: [], held: [], returned: [], lost: [] };
   }
 }
 
@@ -109,18 +145,27 @@ type Holding = {
   task: string | null;
   /** Core keeps a record of the creation. */
   recorded: boolean;
+  /** Files sent with the words. */
+  files: number;
+  /** Forget or Drop ended the draft they came from: nothing of them comes back. */
+  ended: boolean;
 };
 
 export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts {
   const drafts = new Map<string, string>();
   const local = new Map<string, string>();
   const returned = new Set<string>();
+  /** Drafts whose files went with a message iOS ended the app on: their files weren't kept. */
+  const lost = new Set<string>();
   let held: Holding[] = [];
   const listeners = new Set<() => void>();
   // Written before the kept drafts were read: these win over what was kept, an empty one too.
   const early = new Map<string, string>();
   let read = false;
   let forgotten = false;
+  // Drafts emptied, dropped or forgotten, counted: a refused send's line about lost files comes
+  // back only if none was since it was held.
+  let clears = 0;
   /** The gateway each task history shown was read from: the one named when it was first seen. */
   const loadedFrom = new WeakMap<object, string | null>();
   /** The gateway this launch last confirmed, and the connection target it was confirmed on. */
@@ -132,33 +177,47 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     for (const listener of listeners) listener();
   };
 
-  const write = () => {
-    if (!read || writing) {
-      again = true;
-      return;
-    }
+  // Whoever waits for the next write to land: true once the store has it, false when it failed.
+  let waiting: Array<(stored: boolean) => void> = [];
+  /** Write what is kept now, once any write on its way has landed; whether the store took it. */
+  const write = () =>
+    new Promise<boolean>((settle) => {
+      waiting.push(settle);
+      if (!read || writing) again = true;
+      else flush();
+    });
+  const flush = () => {
     again = false;
     writing = true;
+    const settling = waiting;
+    waiting = [];
     // Held words whose gateway hasn't named itself go once it has, under its name.
     const holding = held.filter((each) => !each.key.startsWith(LOCAL));
     const done =
-      drafts.size > 0 || holding.length > 0
+      drafts.size > 0 || holding.length > 0 || lost.size > 0
         ? store.set(
             DRAFTS_KEY,
             JSON.stringify({
               drafts: Object.fromEntries(drafts),
-              held: holding.map((each) => [each.key, each.text]),
+              // How many files went with them, never the files: those aren't kept.
+              held: holding.map((each) =>
+                each.files > 0 ? [each.key, each.text, each.files] : [each.key, each.text],
+              ),
               returned: [...returned],
+              ...(lost.size > 0 ? { lost: [...lost] } : {}),
             }),
           )
         : store.delete(DRAFTS_KEY);
+    const landed = (stored: boolean) => {
+      writing = false;
+      for (const settle of settling) settle(stored);
+      if (again) flush();
+    };
     // A draft that can't be kept still lives while the app runs.
-    void done
-      .catch(() => {})
-      .finally(() => {
-        writing = false;
-        if (again) write();
-      });
+    void done.then(
+      () => landed(true),
+      () => landed(false),
+    );
   };
 
   const put = (key: string, text: string) => {
@@ -181,6 +240,12 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
   };
 
   const get = (key: string) => (key.startsWith(LOCAL) ? local : drafts).get(key) ?? "";
+  /** At most `MAX_DRAFTS` of them, the oldest giving way. */
+  const loseFiles = (key: string) => {
+    lost.delete(key);
+    lost.add(key);
+    while (lost.size > MAX_DRAFTS) lost.delete(lost.values().next().value!);
+  };
   /** A change made here, which wins over what an earlier launch kept. */
   const assign = (key: string, text: string) => {
     if (!read) early.set(key, text);
@@ -194,13 +259,19 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       const kept = parse(forgotten ? null : value);
       for (const [key, text] of kept.drafts) put(key, text);
       for (const key of kept.returned) if (drafts.has(key)) returned.add(key);
-      for (const [key, text] of early) put(key, text);
+      for (const key of kept.lost) loseFiles(key);
+      // A draft emptied before this read ends its line about lost files, as it does after.
+      for (const [key, text] of early) {
+        put(key, text);
+        if (text === "") lost.delete(key);
+      }
       // Sent before iOS ended the app and not known to have gone: back ahead of the draft, in
-      // the order they were sent.
+      // the order they were sent, and their files said to be gone.
       const back = new Map<string, string[]>();
-      for (const [key, text] of kept.held) {
-        const texts = back.get(key) ?? [];
-        if (!texts.includes(text)) back.set(key, [...texts, text]);
+      // Each one, the same words sent twice included: equal words aren't the same send.
+      for (const [key, text, files] of kept.held) {
+        if (files > 0) loseFiles(key);
+        if (text !== "") back.set(key, [...(back.get(key) ?? []), text]);
       }
       for (const [key, texts] of back) {
         const now = get(key);
@@ -209,7 +280,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       }
       early.clear();
       read = true;
-      if (again || kept.held.length > 0) write();
+      if (again || kept.held.length > 0) void write();
       notify();
     });
 
@@ -274,7 +345,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         transcript?.status === "ready" && loadedFrom.get(transcript.items) === gatewayOf(each.key)
       );
     });
-    if (changed || moved || held.length !== before) write();
+    if (changed || moved || held.length !== before) void write();
     if (changed) notify();
   };
 
@@ -287,8 +358,13 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     get,
     set: (key, text) => {
       if (get(key) === text && read) return;
+      // Emptied: the line about files that weren't kept goes with the words it was about.
+      if (text === "") {
+        lost.delete(key);
+        clears += 1;
+      }
       assign(key, text);
-      if (!key.startsWith(LOCAL)) write();
+      if (!key.startsWith(LOCAL)) void write();
       notify();
     },
     place: (connection, task) => {
@@ -298,12 +374,24 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       return { key: draftKey({ gatewayId: shown, target: connection.target }, task) };
     },
     returned: (key) => returned.has(key),
-    hold: (key, text, bot) => {
-      const each: Holding = { key, text, bot: bot ?? null, id: null, task: null, recorded: false };
+    lostFiles: (key) => lost.has(key),
+    hold: (key, text, bot, files = 0) => {
+      const each: Holding = {
+        key,
+        text,
+        bot: bot ?? null,
+        id: null,
+        task: null,
+        recorded: false,
+        files,
+        ended: false,
+      };
       held.push(each);
-      // The draft goes in the same store change: no write keeps the words twice.
+      const lostAt = lost.delete(key) ? clears : null;
+      // The draft goes in the same store change, with how many files went: no write keeps the
+      // words twice, or the words without their files.
       assign(key, "");
-      write();
+      void write();
       notify();
       return {
         sent: (task, id) => {
@@ -311,22 +399,39 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
           each.id = id;
         },
         release: () => {
+          if (lostAt === clears && held.includes(each)) loseFiles(key);
           held = held.filter((other) => other !== each);
-          write();
+          void write();
         },
-        tracked: () => each.recorded && held.includes(each),
+        tracked: () => (each.recorded && held.includes(each)) || each.ended,
       };
+    },
+    drop: (key) => {
+      clears += 1;
+      assign(key, "");
+      lost.delete(key);
+      held = held.filter((each) => {
+        if (each.key === key) each.ended = true;
+        return each.key !== key;
+      });
+      void write();
+      notify();
     },
     forget: () => {
       forgotten = true;
+      clears += 1;
       confirmed = null;
       drafts.clear();
       local.clear();
       returned.clear();
+      lost.clear();
       early.clear();
+      for (const each of held) each.ended = true;
       held = [];
-      write();
       notify();
+      return write().then((stored) => {
+        if (!stored) throw new Error("The drafts could not be deleted from this iPhone.");
+      });
     },
     subscribe: (listener) => {
       listeners.add(listener);

@@ -4,6 +4,7 @@
 // hosts do, and act only through the session's validated commands.
 
 import {
+  AttachmentStore,
   batchSnapshots,
   ClawtrateClient,
   createBridgeSession,
@@ -15,11 +16,14 @@ import {
 } from "@clawtrate/core";
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 import type { ShownStamp } from "../../../packages/ui/src/stamp.ts";
+import { createAttached, type Attached } from "./attached.ts";
 import { historyStamps } from "./bot-files.ts";
 import { PHONE_CLIENT } from "./client-options.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
+import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
 import { createIosHost } from "./host/index.ts";
 import type { DevGatewayHint } from "./host/dev-gateway.ts";
+import type { Pickers } from "./host/pickers.ts";
 import type { ShareFile } from "./host/share.ts";
 import { READS_STORE } from "./reads-store.ts";
 import { hasRead } from "./reads.ts";
@@ -40,6 +44,12 @@ export type Runtime = {
   saves: SwitchSaves;
   /** Unsent drafts, per task on each gateway, kept across launches (`drafts.ts`). */
   drafts: Drafts;
+  /** The system's pickers for "+" (`host/pickers.ts`). */
+  pickers: Pickers;
+  /** Files chosen for each draft and not sent yet, kept while the app runs (`attached.ts`). */
+  attached: Attached;
+  /** Question cards' answers so far, kept while the app runs (`question-drafts.ts`). */
+  questions: QuestionDrafts;
 };
 
 let runtime: Runtime | null = null;
@@ -50,14 +60,17 @@ let runtime: Runtime | null = null;
  */
 export function startRuntime(): Runtime {
   if (runtime) return runtime;
-  const { host, devGateway, secrets, installedBefore, markInstalled, shareFile } = createIosHost();
+  const { host, devGateway, secrets, installedBefore, markInstalled, shareFile, pickers } =
+    createIosHost();
   // A gateway saved by an earlier install of the app is kept, not reopened: the
   // welcome screen offers it as a choice.
   const client = new ClawtrateClient(host, {
     ...PHONE_CLIENT,
     readQuietTail: (gatewayId, key) => hasRead(READS_STORE, gatewayId, key),
   });
-  const session = createBridgeSession(client);
+  // Files a message is about to take, read into core's store as it is sent (`attached.ts`).
+  const attachments = new AttachmentStore({ newId: host.randomId! });
+  const session = createBridgeSession(client, { attachments });
   // From before the first connect, so every read of a task's history is stamped.
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
   const send: Runtime["send"] = async (command) => {
@@ -75,6 +88,9 @@ export function startRuntime(): Runtime {
     shareFile,
     saves: createSwitchSaves(send, secrets.redact),
     drafts: createDrafts(host.storage, client.store),
+    pickers,
+    attached: createAttached(attachments, pickers),
+    questions: createQuestionDrafts(client.store),
   };
   void client.start({ resume: installedBefore ? true : "disconnected" }).catch((error: unknown) => {
     console.error(

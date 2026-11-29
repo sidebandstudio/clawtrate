@@ -1,7 +1,8 @@
 // The read-only line and its one request for more (`presentation/access.ts`): where the composer
-// goes in a chat, and in Settings. Nothing is shown once the connection writes. Asking is a
-// person's tap, beside the Connect screen's notice when the address is ws:// off this device, and
-// nothing here carries a credential this host holds.
+// goes in a chat, and in Settings. Nothing is shown once the connection writes. In a question card
+// this connection can't answer, the same line asks for answering (`need`). Asking is a person's
+// tap, beside the Connect screen's notice when the address is ws:// off this device, and nothing
+// here carries a credential this host holds.
 
 import type { ConnectionState } from "@clawtrate/core";
 import { View, type StyleProp, type ViewStyle } from "react-native";
@@ -10,6 +11,7 @@ import {
   accessWords,
   phoneAccess,
   shownCommand,
+  type Need,
 } from "../presentation/access.ts";
 import { CLEARTEXT_WORDS, isCleartext } from "../presentation/connect-words.ts";
 import { useRuntime } from "../runtime.ts";
@@ -20,12 +22,14 @@ import { Button, Txt } from "./ui.tsx";
 export function Access({
   connection,
   botName,
+  need = "write",
   testID,
   style,
   cleartextShown = false,
 }: {
   connection: ConnectionState;
   botName?: string;
+  need?: Need;
   testID: string;
   style?: StyleProp<ViewStyle>;
   /** The screen shows the cleartext notice already (Settings' connection card). */
@@ -33,12 +37,12 @@ export function Access({
 }) {
   const { c } = useTheme();
   const { send, redact } = useRuntime();
-  const words = accessWords(connection, botName);
+  const words = accessWords(connection, botName, need);
   if (!words) return null;
   const upgrade = connection.upgrade;
   // Offline, the request may be asked again when it connects: nothing promises how it ends.
-  const waiting = phoneAccess(connection) === "waiting" && connection.status === "connected";
-  const command = shownCommand(connection, redact);
+  const waiting = phoneAccess(connection, need) === "waiting" && connection.status === "connected";
+  const command = shownCommand(connection, redact, need);
   return (
     <View style={[{ gap: S["space-2"] }, style]}>
       <View
