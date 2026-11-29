@@ -44,9 +44,12 @@ export function NewTask({
   // The gateway this screen was opened on: its bot's new task goes only there.
   const opened = useOpenedOn(state.connection);
   const wait = sendWait(opened, state);
-  // Why the last Send again was refused, until the next.
-  const [refused, setRefused] = useState<string | null>(null);
+  // Why the last Send again was refused, and which creation's, until the next; it goes with that
+  // creation.
+  const [refusal, setRefusal] = useState<{ creationId: string; words: string } | null>(null);
   const creations = state.creations.filter((each) => each.botId === bot.id);
+  const refused =
+    refusal && creations.some((each) => each.id === refusal.creationId) ? refusal.words : null;
   const dismiss = (creationId: string) =>
     void send({ type: "dismissCreation", creationId }).catch(() => {});
   return (
@@ -57,7 +60,9 @@ export function NewTask({
       <View style={{ flex: 1 }}>
         <ScrollView
           testID="new-task"
+          // A drag puts the keyboard away; a tap on a creation's button acts at once.
           keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             paddingTop: PROTECTED_BAND,
             paddingHorizontal: S["space-4"],
@@ -87,10 +92,11 @@ export function NewTask({
                     dismiss(each.id);
                     return each.key && onCreated(each.key);
                   }
-                  setRefused(null);
+                  setRefusal(null);
                   void send({ type: "retryCreation", creationId: each.id }).then(
                     ({ key }) => onCreated(key),
-                    (error: unknown) => setRefused(refusalWords(error, redact)),
+                    (error: unknown) =>
+                      setRefusal({ creationId: each.id, words: refusalWords(error, redact) }),
                   );
                 }}
               />

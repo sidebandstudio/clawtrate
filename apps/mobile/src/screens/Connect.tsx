@@ -244,8 +244,8 @@ export function UseAnotherGateway({
     const forgotten = await forgetGateway(send, gatewayUrl, onForgotten, {
       // The words and the files written for it.
       forget: () => {
-        drafts.forget();
         attached.forget();
+        return drafts.forget();
       },
     });
     pending.current = false;

@@ -8,7 +8,7 @@
 
 import type { ReactNode } from "react";
 import { View } from "react-native";
-import type { OutgoingRow } from "../presentation/outbox.ts";
+import { outgoingLabel, type OutgoingRow } from "../presentation/outbox.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { SentText } from "./MessageActions.tsx";
 import { Button, Txt } from "./ui.tsx";
@@ -31,7 +31,7 @@ export function Outgoing<C extends string>({
         <View
           testID={row.accepted ? "outgoing-accepted" : "outgoing-waiting"}
           accessible
-          accessibilityLabel={`${row.text}, ${row.status}`}
+          accessibilityLabel={outgoingLabel(row)}
           style={{
             maxWidth: "78%",
             backgroundColor: row.accepted ? c["bubble-user"] : c["bg-bubble"],
@@ -47,7 +47,7 @@ export function Outgoing<C extends string>({
       {row.caption && (
         <Txt
           testID="outgoing-caption"
-          // Read with the message, when it has words.
+          // Read with the message (`outgoingLabel`), when it has words.
           accessibilityElementsHidden={words}
           size={S["text-sm"]}
           color={row.tone === "danger" ? "danger" : "text-faint"}
