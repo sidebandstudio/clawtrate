@@ -259,7 +259,7 @@ describe("opensInSafari", () => {
     await expect(opensInSafari(LINK, run.device)).resolves.toBe(1);
     expect(run.calls).toEqual(["tap open-link"]);
     expect(run.notices).toEqual([
-      "The link written as its address: Safari's GET came 3.5 s after the tap.",
+      "The link written as its address: Safari's GET was seen 1.5 s after the tap's steps ended, which took 2.0 s.",
     ]);
   });
 
@@ -274,7 +274,7 @@ describe("opensInSafari", () => {
     expect(run.notices[0]).toContain("Safari runs; the app is in front with the link in view; ");
     expect(run.notices[0]).toContain("So it is tapped once more, up to 120 s more.");
     expect(run.notices[1]).toBe(
-      "The link written as its address: Safari's GET came 3.0 s after the second tap.",
+      "The link written as its address: Safari's GET was seen 1.0 s after the second tap's steps ended, which took 2.0 s.",
     );
   });
 
@@ -290,7 +290,7 @@ describe("opensInSafari", () => {
       "So with Safari in front, it waits with no tap, up to 120 s more.",
     );
     expect(run.notices[1]).toMatch(
-      /Safari's GET came 1\d\d\.\d s after the tap, with Safari in front\.$/,
+      /Safari's GET was seen 1\d\d\.\d s after the tap's steps ended, which took 2\.0 s, with Safari in front\.$/,
     );
   });
 
@@ -439,7 +439,7 @@ describe("opensInSafari", () => {
     await expect(opensInSafari(LINK, run.device)).resolves.toBe(1);
     expect(run.calls).toEqual(["tap open-link", ...ASKED, "tap open-link-again"]);
     expect(run.notices[1]).toMatch(
-      /Safari's GET came \d+\.\d s after the tap\. The second tap's steps failed\.$/,
+      /Safari's GET was seen \d+\.\d s after the first tap's steps ended, which took 2\.0 s\. The second tap's steps failed\.$/,
     );
   });
 

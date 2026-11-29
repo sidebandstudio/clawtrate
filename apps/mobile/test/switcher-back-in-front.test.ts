@@ -248,6 +248,26 @@ const status = (domain: string, code: string, rest = "") =>
 const logSays = (words: string) => `The device's log says it ended with ${words}.`;
 const NO_RECORD = "The device's log holds no exit record for PID 4242 since it left.";
 
+/**
+ * What simctl printed on CI when the launch that brought the app back found no process (#1216),
+ * as a run that came to an exit of its own.
+ */
+const noProcessLaunch = (): SimctlResult => ({
+  status: 1,
+  stdout: "",
+  stderr:
+    "An error was encountered processing the command (domain=NSPOSIXErrorDomain, code=3):\n" +
+    `Simulator device failed to launch ${BUNDLE}.\nNo such process\n` +
+    "Underlying error (domain=NSPOSIXErrorDomain, code=3):\n" +
+    `\tApplication launch for '${BUNDLE}' did not return a process handle nor launch error.\n` +
+    "\tNo such process\n",
+});
+/** What the return checks say of that launch, and of the launch once more when it finds none. */
+const NO_PROCESS =
+  "found no process: simctl said the app's launch returned neither a process nor an error (NSPOSIXErrorDomain code 3).";
+const LAUNCH_NO_PROCESS = `The launch that brought it back ${NO_PROCESS}`;
+const AGAIN_NO_PROCESS = `Launching it once more ${NO_PROCESS}`;
+
 /** How the check failed, or null when it passed. */
 const failure = (done: Promise<void>) =>
   done.then(
@@ -591,6 +611,18 @@ describe("backInFront", () => {
     expect(notices.at(-1)).toBe(SHOWED);
   });
 
+  it("fails at once when the launch once more finds no process, in fixed words, and doesn't launch it a third time", async () => {
+    const home = maestro(false, true);
+    const device = simctl(processes(4242), noProcessLaunch());
+    const failed = await failure(check(home, device, reports()).done);
+    expect(failed).toBe(
+      [MISSED, `When Home didn't show, ${RUNNING}, and ${NO_CRASH}.`, AGAIN_NO_PROCESS].join("\n"),
+    );
+    expect(device.runs.map((args) => args[0])).toEqual(["spawn", "launch"]);
+    expect(home.names).toEqual(["back-in-front"]);
+    expect(failed).not.toContain(DEVICE);
+  });
+
   it("passes when Home shows after one more launch though its process when it left is unknown, and says so", async () => {
     const home = maestro(false, true);
     const device = behind();
@@ -857,6 +889,226 @@ describe("backWhereItWas", () => {
       await expect(passed).resolves.toBeUndefined();
     },
   );
+});
+
+// On #1163's run, the `simctl launch` that brought the app back found no process (#1216), and
+// `activate()` failed before the app switcher check could ask the device anything.
+describe("a return after the launch that brought the app back found no process", () => {
+  beforeEach(() => {
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", DEVICE);
+    vi.stubEnv("CLAWTRATE_IOS_BUNDLE", BUNDLE);
+    vi.useFakeTimers({ toFake: ["Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  const NOTICE = `notice: The launch that brought the app back ${NO_PROCESS}`;
+  /** Nothing of the device, the launch's arguments or simctl's own words is said. */
+  const quiet = (...said: Array<string | null>) => {
+    for (const each of said) {
+      expect(each).not.toContain(DEVICE);
+      expect(each).not.toMatch(/Underlying|No such process|failed to launch|simctl launch/);
+    }
+  };
+
+  /** The app switcher check after that launch, and each notice it gave. */
+  function inFront(
+    home: ReturnType<typeof maestro>,
+    device: ReturnType<typeof simctl>,
+    ...dirs: string[]
+  ) {
+    const notices: string[] = [];
+    const done = backInFront(home.wait, {
+      since: SINCE,
+      before: { pid: "4242" },
+      noProcess: true,
+      annotate: async (message, type) => notices.push(`${type}: ${message}`),
+      run: device.run,
+      reports: dirs,
+    });
+    return { done, notices };
+  }
+
+  /** One of F-063's returns after that launch. */
+  const where = (
+    name: string,
+    home: ReturnType<typeof maestro>,
+    device: ReturnType<typeof simctl>,
+    ...dirs: string[]
+  ) =>
+    backWhereItWas(name, home.wait, {
+      since: SINCE,
+      before: { pid: "4242" },
+      noProcess: true,
+      run: device.run,
+      reports: dirs,
+    });
+  const ENDED = `iOS ended the app while it was away, so "back-for-plain" can't find it where it was.`;
+
+  describe("the app switcher check", () => {
+    it("passes when the app is back by itself, says what the launch found, and asks the device nothing", async () => {
+      const home = maestro(true);
+      const device = simctl();
+      const { done, notices } = inFront(home, device, reports());
+      await expect(done).resolves.toBeUndefined();
+      expect(notices).toEqual([NOTICE]);
+      expect(device.runs).toEqual([]);
+      quiet(...notices);
+    });
+
+    it("launches a running app that stayed behind once more, as when Home doesn't show, and passes when Home shows then as the same process", async () => {
+      const home = maestro(false, true);
+      const device = simctl(processes(4242), answer(`${BUNDLE}: 4242\n`), processes(4242));
+      const { done, notices } = inFront(home, device, reports());
+      await expect(done).resolves.toBeUndefined();
+      expect(device.runs.map((args) => args[0])).toEqual(["spawn", "launch", "spawn"]);
+      expect(notices).toEqual([
+        NOTICE,
+        `notice: Home didn't show after the app was brought back: ${RUNNING}, and ${NO_CRASH}.`,
+        SHOWED,
+      ]);
+    });
+
+    it("fails as a relaunch when the process is new after one more launch, with why the log says it ended, and names the launch", async () => {
+      const home = maestro(false, true);
+      const device = simctl(
+        processes(4242),
+        answer(`${BUNDLE}: 5151\n`),
+        processes(5151),
+        deviceLog(launchd(4242, 2, 9)),
+      );
+      const { done, notices } = inFront(home, device, reports());
+      const failed = await failure(done);
+      expect(failed).toBe(
+        [
+          MISSED,
+          LAUNCH_NO_PROCESS,
+          `When Home didn't show, ${RUNNING}, and ${NO_CRASH}.`,
+          `After one more launch Home showed, but iOS had ended the app while it was away. ${NEW_PID} No crash report. ${logSays("domain signal (2), code 9")}`,
+        ].join("\n"),
+      );
+      quiet(failed, ...notices);
+    });
+
+    it("fails at once on the app's crash report, and names the launch", async () => {
+      const home = maestro(false, true);
+      const device = simctl(processes(4242));
+      const failed = await failure(
+        inFront(home, device, reports({ name: "Clawtrate.ips", text: report() })).done,
+      );
+      expect(failed).toBe(
+        [MISSED, LAUNCH_NO_PROCESS, `When Home didn't show, ${RUNNING}, and ${CRASHED}.`].join(
+          "\n",
+        ),
+      );
+      expect(device.runs).toHaveLength(1);
+    });
+
+    it("fails at once when the app has no process, and names the launch", async () => {
+      const home = maestro(false, true);
+      const device = simctl(processes());
+      const { done, notices } = inFront(home, device, reports());
+      expect(await failure(done)).toBe(
+        [
+          MISSED,
+          LAUNCH_NO_PROCESS,
+          `When Home didn't show, the app's process isn't running, and ${NO_CRASH}.`,
+        ].join("\n"),
+      );
+      expect(device.runs).toHaveLength(1);
+      expect(notices[0]).toBe(NOTICE);
+    });
+
+    it("fails at once when the launch once more finds no process too, names both, and doesn't launch it a third time", async () => {
+      const home = maestro(false, true);
+      const device = simctl(processes(4242), noProcessLaunch());
+      const { done, notices } = inFront(home, device, reports());
+      const failed = await failure(done);
+      expect(failed).toBe(
+        [
+          MISSED,
+          LAUNCH_NO_PROCESS,
+          `When Home didn't show, ${RUNNING}, and ${NO_CRASH}.`,
+          AGAIN_NO_PROCESS,
+        ].join("\n"),
+      );
+      expect(device.runs.map((args) => args[0])).toEqual(["spawn", "launch"]);
+      expect(home.names).toEqual(["back-in-front"]);
+      quiet(failed, ...notices);
+    });
+  });
+
+  describe("F-063's return", () => {
+    it("passes when the same process is back where it was by itself, and doesn't launch it again", async () => {
+      const home = maestro(true);
+      const device = simctl(processes(4242));
+      await expect(where("back-for-plain", home, device, reports())).resolves.toBeUndefined();
+      expect(home.names).toEqual(["back-for-plain"]);
+      expect(device.runs).toEqual([["spawn", DEVICE, "launchctl", "list"]]);
+    });
+
+    it("fails with Maestro's failure when the same process isn't where it was, names the launch, and doesn't launch it again", async () => {
+      const home = maestro(false);
+      const device = simctl(processes(4242));
+      const failed = await failure(where("back-for-plain", home, device, reports()));
+      expect(failed).toBe(
+        `Steps "back-for-plain" failed:\nAssert that id: home is visible... FAILED\n${LAUNCH_NO_PROCESS}`,
+      );
+      expect(device.runs).toHaveLength(1);
+      quiet(failed);
+    });
+
+    it("fails at once as a relaunch when the process is new, with why the log says it ended, and names the launch", async () => {
+      const home = maestro(true);
+      const device = simctl(processes(5151), deviceLog(launchd(4242, 20, 1001)));
+      const failed = await failure(where("back-for-plain", home, device, reports()));
+      expect(failed).toBe(
+        `${ENDED} ${NEW_PID} No crash report. ${logSays("domain watchdog (20), code 1001")}\n${LAUNCH_NO_PROCESS}`,
+      );
+      expect(device.runs).toEqual([["spawn", DEVICE, "launchctl", "list"], EXIT_LOG]);
+      expect(home.names).toEqual([]);
+      quiet(failed);
+    });
+
+    it("fails at once on the app's crash report, and names the launch", async () => {
+      const device = simctl(processes(5151));
+      const dir = reports({ name: "Clawtrate.ips", text: report() });
+      expect(await failure(where("back-for-plain", maestro(true), device, dir))).toBe(
+        `${ENDED} ${NEW_PID} It crashed since it left: ${CRASH_WORDS}.\n${LAUNCH_NO_PROCESS}`,
+      );
+      expect(device.runs).toHaveLength(1);
+    });
+
+    it("fails at once when the app has no process, with why the log says it ended, and names the launch", async () => {
+      const device = simctl(processes(), deviceLog(launchd(4242, 2, 9)));
+      expect(await failure(where("back-for-plain", maestro(true), device, reports()))).toBe(
+        `${ENDED} Its process was PID 4242 when it left and isn't running now. No crash report. ${logSays("domain signal (2), code 9")}\n${LAUNCH_NO_PROCESS}`,
+      );
+    });
+
+    it("names the launch, then the process list it couldn't read, after Maestro's failure", async () => {
+      const failed = await failure(
+        where("back-for-plain", maestro(false), simctl(stopped()), reports()),
+      );
+      expect(failed).toBe(
+        `Steps "back-for-plain" failed:\nAssert that id: home is visible... FAILED\n${LAUNCH_NO_PROCESS}\nWhether iOS ended the app while it was away isn't known: the device's process list couldn't be read once it was back (${UNREAD}).`,
+      );
+    });
+
+    it("launches nothing at either return after two launches that found no process, and each failure names only its own", async () => {
+      const device = simctl(processes(4242), processes(4242));
+      await expect(
+        where("back-for-plain", maestro(true), device, reports()),
+      ).resolves.toBeUndefined();
+      const failed = await failure(where("back-from-browser", maestro(false), device, reports()));
+      expect(failed).toBe(
+        `Steps "back-from-browser" failed:\nAssert that id: home is visible... FAILED\n${LAUNCH_NO_PROCESS}`,
+      );
+      expect(device.runs.map((args) => args[0])).toEqual(["spawn", "spawn"]);
+    });
+  });
 });
 
 // The stand-in is a shell script, and the Simulator checks run only on a Mac.
