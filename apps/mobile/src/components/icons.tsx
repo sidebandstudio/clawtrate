@@ -1,8 +1,10 @@
 // The app's line icons, the same drawings as the desktop's (`packages/ui/src/icons.tsx`):
 // a 16-unit grid and a 1.6 stroke with round ends.
 
+import type { ActionIcon } from "@clawtrate/core";
 import type { ReactNode } from "react";
 import Svg, { Circle, Path } from "react-native-svg";
+import { KIND_ICON_PATHS } from "../../../../packages/ui/src/actions/icon-paths.ts";
 import { ICON_PATHS } from "./icon-paths.ts";
 
 type IconProps = { color: string; size?: number };
@@ -38,5 +40,18 @@ export const EyeIcon = ({ color, size = 16 }: IconProps) => (
 export const StarIcon = ({ color, size = 16 }: IconProps) => (
   <Svg width={size} height={size} viewBox="0 0 16 16">
     <Path d={ICON_PATHS.star} fill={color} />
+  </Svg>
+);
+
+/** An action's kind, as the desktop's card draws it (`KindIcon`): a 1.4 stroke. */
+export const KindIcon = ({ icon, color, size = 16 }: IconProps & { icon: ActionIcon }) => (
+  <Svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+    <Path
+      d={KIND_ICON_PATHS[icon]}
+      stroke={color}
+      strokeWidth={1.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
   </Svg>
 );

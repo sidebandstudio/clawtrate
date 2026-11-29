@@ -2,7 +2,8 @@
 // centred stamps, your messages with the files they carried, the bot's with the
 // files it handed over under the row that carried them, and each
 // of the bot's actions as one line in the engine's own words (`lineOf`, `foldLineOf`, grouped by
-// `groupFeed` as the desktop groups them). Reasoning stays folded away, as the
+// `groupFeed` as the desktop groups them), with the calls it opens to (`ActionCard`), as this
+// connection sees them. Reasoning stays folded away, as the
 // design says; it is not drawn here. A run that is going on shows its streaming
 // text and says what it does in the status line's words, in the past tense
 // while the connection is lost or closed, and the history that lands when it
@@ -20,6 +21,7 @@ import {
   lineOf,
   readingContextOf,
   replyRow,
+  type ActionCall,
   type FeedEntry,
   type ChatFile,
   type ReplyReference,
@@ -61,7 +63,8 @@ export type ChatRow =
       text: string;
       /** The accessible name. */
       spoken: string;
-      tone: "danger" | null;
+      /** Its call, or a fold's calls in order: what it opens to. */
+      calls: readonly ActionCall[];
     }
   | {
       kind: "event";
@@ -84,6 +87,17 @@ export type ChatRow =
 
 /** How the connection stands, for what a run is said to be doing. */
 export type Link = { connected: boolean; closed: boolean };
+
+/**
+ * A call as this connection sees it: last seen while the connection is down, and a wait for
+ * approval in the read tier's words, as the chat's status line says it (`interactive: false`),
+ * since no approval card is drawn here.
+ */
+const seen = (call: ActionCall, link: Link): ActionCall => ({
+  ...call,
+  lastSeen: !link.connected,
+  readOnly: true,
+});
 
 /** A bubble's text, and the gateway's id of the row it came from: its files go under it. */
 type Ref = { text: string; messageId?: string | undefined };
@@ -267,26 +281,19 @@ export function chatRows(
           ...(group.ref.messageId ? { messageId: group.ref.messageId } : {}),
         });
       } else if (group.type === "action") {
-        const line = lineOf(group.call, ctx);
+        const call = seen(group.call, link);
+        const line = lineOf(call, ctx);
         turn.push({
           kind: "action",
           id: group.key,
           text: line.title,
           spoken: line.spoken,
-          tone: line.problem ? "danger" : null,
+          calls: [call],
         });
       } else if (group.type === "fold") {
-        const line = foldLineOf(
-          group.members.map((member) => member.call),
-          ctx,
-        );
-        turn.push({
-          kind: "action",
-          id: group.key,
-          text: line.title,
-          spoken: line.spoken,
-          tone: line.tone === "danger" ? "danger" : null,
-        });
+        const calls = group.members.map((member) => seen(member.call, link));
+        const line = foldLineOf(calls, ctx);
+        turn.push({ kind: "action", id: group.key, text: line.title, spoken: line.spoken, calls });
       }
     }
     rows.push(...placeFiles(item, turn, rowOf));

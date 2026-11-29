@@ -5,7 +5,8 @@
 // stamps, your messages and the bot's as bubbles, the files you sent under your
 // message (a picture is read once it is on screen), the bot's markdown, the files
 // it handed over under the message that carried them (Save, F-115), each of
-// its actions as one quiet line in the engine's words, and what a running task
+// its actions as a card in the engine's words that opens in place (`ActionCard`),
+// the reader's place held while it opens, and what a running task
 // is doing follow, with your messages core holds until history has them and
 // how a run you stopped ended (presentation/outbox.ts). Jump to latest takes a
 // reader who is not at the end there. At the foot, above the keyboard, is the
@@ -71,6 +72,12 @@ import {
 } from "../components/MessageActions.tsx";
 import { SentFiles } from "../components/SentFiles.tsx";
 import { Access } from "../components/Access.tsx";
+import {
+  ActionCard,
+  useActionCards,
+  type ActionCards,
+  type Column,
+} from "../components/ActionCard.tsx";
 import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Button, Dot, Txt } from "../components/ui.tsx";
@@ -143,6 +150,8 @@ function RowView({
   onScreen = false,
   files,
   actions,
+  cards,
+  column = { above: false, below: false },
   onEventDisclosureChange,
 }: {
   row: ShownRow;
@@ -153,7 +162,15 @@ function RowView({
   files?: { drawnOn: ShownStamp; canLoad: boolean } | undefined;
   /** What its message is held in (`useMessageActions`). */
   actions?: MessageEnv | null;
-  onEventDisclosureChange?: (key: string, open: boolean, toggleY: number | null) => void;
+  /** What an action's card reads (`useActionCards`), and the cards it sits between. */
+  cards?: ActionCards | null;
+  column?: Column;
+  onEventDisclosureChange?: (
+    key: string,
+    open: boolean,
+    toggleY: number | null,
+    positioned?: boolean,
+  ) => void;
 }) {
   const { c } = useTheme();
   switch (row.kind) {
@@ -256,17 +273,16 @@ function RowView({
         />
       ) : null;
     case "action":
-      return (
-        <Txt
-          testID="action-line"
-          accessibilityLabel={row.spoken}
-          size={S["text-sm"]}
-          color={row.tone === "danger" ? "danger" : "text-faint"}
-          style={{ paddingHorizontal: 14 }}
-        >
-          {row.text}
-        </Txt>
-      );
+      return cards ? (
+        <ActionCard
+          row={row}
+          cards={cards}
+          held={actions}
+          column={column}
+          // Opened, it holds the reader's place: nothing scrolls, and the end isn't followed.
+          onDisclosureChange={(open) => onEventDisclosureChange?.(rowKey(row), open, null, true)}
+        />
+      ) : null;
     case "note":
       return (
         <Txt
@@ -491,6 +507,7 @@ export function Chat({
     connection: state.connection,
     opened,
   });
+  const cards = useActionCards(task.key, transcript);
 
   // The strip's phase: after a drop it says what failed, and the chat doesn't repeat it.
   const phase = useSyncPhase(state, task.key);
@@ -587,13 +604,19 @@ export function Chat({
     );
   };
 
-  const eventDisclosureChanged = (key: string, open: boolean, toggleY: number | null) => {
+  /** Something opened or closed; `positioned` when it is to stay where it is, as a card does. */
+  const eventDisclosureChanged = (
+    key: string,
+    open: boolean,
+    toggleY: number | null,
+    positioned = false,
+  ) => {
     if (open) {
       // Whether the end can still be followed waits for the opened height (`showOpenedEvent`).
       openedEvent.current = {
         key,
         toggleY,
-        positioned: false,
+        positioned,
         following: following.current,
         newBelow: false,
       };
@@ -714,6 +737,7 @@ export function Chat({
         )}
         {rows.map((row, index) => {
           const previous = rows[index - 1];
+          const next = rows[index + 1];
           // 16 points when the sender changes, 4 within one sender.
           const changes =
             previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row);
@@ -729,6 +753,8 @@ export function Chat({
                 onScreen={onScreen.has(rowKey(row))}
                 files={files}
                 actions={actions.env}
+                cards={cards}
+                column={{ above: previous?.kind === "action", below: next?.kind === "action" }}
                 onEventDisclosureChange={eventDisclosureChanged}
               />
             </View>
