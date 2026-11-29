@@ -6,7 +6,10 @@
 //
 // The page hears of the deletion only after the send: what the host tells it is held while
 // another client deletes the task and the person sends, so the send meets the gateway with
-// nothing but the gateway's own check in its way. One preview host and device of its own, and a
+// nothing but the gateway's own check in its way. Released, the page gets the frames the host
+// wrote before it took the send first: the task out of the list with nothing waiting in it, so
+// the send itself has to keep the task on screen until its message shows. One preview host and
+// device of its own, and a
 // paired operator with read and write access that makes, deletes and archives the spec's tasks
 // as another device of the person's would, and removes them afterwards.
 import { expect, test, type Page } from "@playwright/test";
@@ -243,9 +246,7 @@ test("F-616: a message sent to a task deleted on another device starts nothing, 
   // words, and offers the choice; nothing is sent again, and no task was made.
   const row = page.getByTestId("shelf-row").filter({ hasText: later });
   await expect(row).toHaveAttribute("data-reason", "task-gone", { timeout: 30_000 });
-  await expect(row).toContainText(
-    "This task was deleted or started over, so this message wasn't sent.",
-  );
+  await expect(row).toContainText("This task was deleted, so this message wasn't sent.");
   await expect(row.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
   const start = row.getByRole("button", { name: "Start a new task with this message" });
   await expect(start).toBeVisible();
@@ -253,7 +254,8 @@ test("F-616: a message sent to a task deleted on another device starts nothing, 
   expect(await sessionOf(DELETED)).toBeNull();
   expect((await marlowTasks()).filter((key) => !before.includes(key))).toEqual([]);
 
-  // Only the press starts a task, with the words, and the page opens it.
+  // Only the press starts a task, with the words; the host moves the message, and the page stays
+  // where the person is.
   await start.click();
   let started: string[] = [];
   await expect
@@ -272,6 +274,8 @@ test("F-616: a message sent to a task deleted on another device starts nothing, 
   await expect(page.getByTestId("shelf-row").filter({ hasText: later })).toHaveCount(0, {
     timeout: 30_000,
   });
+  // The new task is in the list, and holds the words.
+  await openTask(started[0]!);
   await expect(page.locator('.msg[data-role="user"]').filter({ hasText: later })).toHaveCount(1, {
     timeout: 30_000,
   });
