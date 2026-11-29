@@ -4,7 +4,8 @@
 // its name and size, a small preview for a picture, and its Remove button; one over the
 // gateway's limit stays, on the danger fill, with the limit it is over, and the message's own
 // limit is a line under them (`presentation/attachments.ts`). A chosen file is never dropped
-// without a word: the camera off for the app, or a picker that didn't open, says so in one line.
+// without a word: the camera off for the app, a device with no camera, or a picker that didn't
+// open, says so in one line.
 
 import type { SendLimits } from "@clawtrate/core";
 import { useState, useSyncExternalStore } from "react";
@@ -49,6 +50,7 @@ export function useAttach(
     try {
       const picked = await pick[index]();
       if (picked.status === "camera-off") setSaid({ draft: to, line: W.cameraOff });
+      if (picked.status === "no-camera") setSaid({ draft: to, line: W.noCamera });
       if (picked.status === "picked") attached.add(to, picked.files);
     } catch {
       setSaid({ draft: to, line: couldNotOpen(MENU[index]!) });

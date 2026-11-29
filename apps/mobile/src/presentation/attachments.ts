@@ -21,6 +21,8 @@ export const ATTACH_WORDS = {
   cancel: "Cancel",
   /** Camera chosen, and iOS has the camera off for the app. */
   cameraOff: "Camera access is off for Clawtrate. Turn it on in Settings.",
+  /** Camera chosen on a device with no camera, such as the Simulator. */
+  noCamera: "This device has no camera. Choose Photos or Files instead.",
   /** A copy that couldn't be read as its message was sent. */
   unread: "Couldn't be read. Remove it and add it again.",
   /** A name or type the gateway can't be given (`validateAttachmentMeta`). */

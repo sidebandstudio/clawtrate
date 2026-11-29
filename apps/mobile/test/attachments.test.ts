@@ -57,6 +57,8 @@ const native = vi.hoisted(() => ({
   asked: [] as Array<[string, unknown]>,
   /** The camera's answer when it is asked for. */
   camera: { granted: true },
+  /** Whether the device has a camera (modules/clawtrate-camera). */
+  hasCamera: true,
   /** The sizes of the files the stand-in file system has. */
   sizes: new Map<string, number>(),
   /** What exists in the stand-in file system. */
@@ -107,18 +109,26 @@ vi.mock("../src/host/index.ts", () => ({
 // Expo's native modules, as the pickers use them: each call is noted, and the answers are the
 // test's own.
 vi.mock("expo-image-picker", () => ({
-  UIImagePickerPreferredAssetRepresentationMode: { Current: "current" },
+  UIImagePickerPreferredAssetRepresentationMode: { Current: "current", Compatible: "compatible" },
   launchImageLibraryAsync: async (options: unknown) => {
     native.asked.push(["launchImageLibraryAsync", options]);
+    // What the system hands over in its compatible form: a HEIC photo as JPEG, named for it.
     return {
       canceled: false,
       assets: [
         {
-          uri: "file:///cache/ImagePicker/A1.heic",
-          fileName: "IMG_0001.heic",
-          mimeType: "image/heic",
+          uri: "file:///cache/ImagePicker/A1.jpg",
+          fileName: "IMG_0001.jpg",
+          mimeType: "image/jpeg",
         },
         { uri: "file:///cache/ImagePicker/B2.mov", fileName: null, mimeType: undefined },
+        // A name that doesn't end as the copy handed over does, and one with no ending.
+        {
+          uri: "file:///cache/ImagePicker/E5.jpg",
+          fileName: "IMG_0003.HEIC",
+          mimeType: "image/jpeg",
+        },
+        { uri: "file:///cache/ImagePicker/F6.png", fileName: "Screenshot", mimeType: "image/png" },
       ],
     };
   },
@@ -221,6 +231,7 @@ beforeEach(() => {
   native.sheets = [];
   native.asked = [];
   native.camera = { granted: true };
+  native.hasCamera = true;
   native.sizes = new Map();
   native.exists = new Set();
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
@@ -569,13 +580,47 @@ describe('files from "+" in a task\'s composer (F-284)', () => {
     client.stop();
   });
 
-  it("F-284: Camera turned off for the app says what to do in one line, and adds nothing; a picker that fails says so", async () => {
+  it("F-284: a HEIC from Files goes as it is, as on the desktop: an image by its type, with its own name, bytes and limit", async () => {
+    const { client, gateway } = await openTask();
+    const drawn = await draw(client);
+    const scan = Uint8Array.from([0, 0, 0, 24, 102, 116, 121, 112, 104, 101, 105, 99]);
+    await choose(
+      drawn,
+      "files",
+      files(
+        chosen(drawn.pickers, "scan.heic", "image/heic", scan),
+        chosen(drawn.pickers, "large.heic", "image/heic", 7 * MIB),
+      ),
+    );
+    // An image's limit, as core and the desktop give any image/ type.
+    expect(chips(drawn)).toEqual([
+      "file: scan.heic, 1 KB",
+      "refused: large.heic, 7.0 MB. Images can be up to 6 MB.",
+    ]);
+    await press(all(drawn, "attached-remove")[1]!);
+    await press(one(drawn, "send"));
+    await settle(() => sends(gateway).length === 1);
+    expect(sends(gateway)[0]!.attachments).toEqual([
+      { type: "image", mimeType: "image/heic", fileName: "scan.heic", content: base64(scan) },
+    ]);
+    client.stop();
+  });
+
+  it("F-284: Camera turned off for the app, or no camera at all, says what to do in one line, and adds nothing; a picker that fails says so", async () => {
     const { client } = await openTask();
     const drawn = await draw(client);
     await choose(drawn, "camera", { status: "camera-off" });
     expect(texts(drawn, "attach-line")).toEqual([
       "Camera access is off for Clawtrate. Turn it on in Settings.",
     ]);
+    expect(chips(drawn)).toEqual([]);
+    // A device with no camera, such as the Simulator, and a camera picker that fails, each say so.
+    await choose(drawn, "camera", { status: "no-camera" });
+    expect(texts(drawn, "attach-line")).toEqual([
+      "This device has no camera. Choose Photos or Files instead.",
+    ]);
+    await choose(drawn, "camera", new Error("Missing camera or camera roll permission"));
+    expect(texts(drawn, "attach-line")).toEqual(["Couldn't open Camera."]);
     expect(chips(drawn)).toEqual([]);
     // The next pick starts afresh.
     await choose(drawn, "files", new Error("No view to present from"));
@@ -1077,10 +1122,20 @@ describe("files and the end of the app", () => {
 });
 
 describe("the system's pickers (host/pickers.ts)", () => {
-  it("F-284: Photos is the system picker, several in the order chosen, the original file copied, and asks for no access", async () => {
-    native.sizes.set("file:///cache/ImagePicker/A1.heic", 2_400_000);
+  /** modules/clawtrate-camera, as the test sets it. */
+  const device = {
+    available: async () => {
+      native.asked.push(["available", null]);
+      return native.hasCamera;
+    },
+  };
+
+  it("F-284: Photos is the system picker, several in the order chosen, in the system's compatible form and not made smaller, and asks for no access", async () => {
+    native.sizes.set("file:///cache/ImagePicker/A1.jpg", 2_400_000);
     native.sizes.set("file:///cache/ImagePicker/B2.mov", 9_000_000);
-    const picked = await createPickers().photos(3);
+    native.sizes.set("file:///cache/ImagePicker/E5.jpg", 1_900_000);
+    native.sizes.set("file:///cache/ImagePicker/F6.png", 600_000);
+    const picked = await createPickers(device).photos(3);
     expect(native.asked).toEqual([
       [
         "launchImageLibraryAsync",
@@ -1090,18 +1145,19 @@ describe("the system's pickers (host/pickers.ts)", () => {
           selectionLimit: 3,
           orderedSelection: true,
           quality: 1,
-          preferredAssetRepresentationMode: "current",
+          preferredAssetRepresentationMode: "compatible",
         },
       ],
     ]);
-    // Its own name and type, or the last part of the copy's address and the desktop's type.
+    // The name, type and size of the copy handed over: its picker's name ending as the copy does,
+    // or the last part of the copy's address and the desktop's type.
     expect(picked).toEqual({
       status: "picked",
       files: [
         {
-          uri: "file:///cache/ImagePicker/A1.heic",
-          name: "IMG_0001.heic",
-          mimeType: "image/heic",
+          uri: "file:///cache/ImagePicker/A1.jpg",
+          name: "IMG_0001.jpg",
+          mimeType: "image/jpeg",
           bytes: 2_400_000,
         },
         {
@@ -1110,19 +1166,35 @@ describe("the system's pickers (host/pickers.ts)", () => {
           mimeType: "application/octet-stream",
           bytes: 9_000_000,
         },
+        {
+          uri: "file:///cache/ImagePicker/E5.jpg",
+          name: "IMG_0003.jpg",
+          mimeType: "image/jpeg",
+          bytes: 1_900_000,
+        },
+        {
+          uri: "file:///cache/ImagePicker/F6.png",
+          name: "Screenshot.png",
+          mimeType: "image/png",
+          bytes: 600_000,
+        },
       ],
     });
     // No room left still offers one: 0 would be no limit at all.
-    await createPickers().photos(0);
+    await createPickers(device).photos(0);
     expect(native.asked[1]![1]).toMatchObject({ selectionLimit: 1 });
   });
 
-  it("F-284: Camera asks for the camera only once it is chosen, and opens nothing when the app may not use it", async () => {
-    const pickers = createPickers();
+  it("F-284: Camera asks for the camera only once it is chosen, takes a JPEG at 0.8, and opens nothing when the app may not use it", async () => {
+    const pickers = createPickers(device);
     expect(native.asked).toEqual([]);
     native.camera = { granted: false };
     expect(await pickers.camera()).toEqual({ status: "camera-off" });
-    expect(native.asked).toEqual([["requestCameraPermissionsAsync", null]]);
+    expect(native.asked).toEqual([
+      ["available", null],
+      ["requestCameraPermissionsAsync", null],
+    ]);
+    native.asked = [];
     native.camera = { granted: true };
     native.sizes.set("file:///cache/ImagePicker/C3.jpg", 1_200_000);
     expect(await pickers.camera()).toEqual({
@@ -1136,9 +1208,10 @@ describe("the system's pickers (host/pickers.ts)", () => {
         },
       ],
     });
-    expect(native.asked.slice(1)).toEqual([
+    expect(native.asked).toEqual([
+      ["available", null],
       ["requestCameraPermissionsAsync", null],
-      ["launchCameraAsync", { mediaTypes: ["images"], quality: 1 }],
+      ["launchCameraAsync", { mediaTypes: ["images"], quality: 0.8 }],
     ]);
     // Nothing anywhere asks for the photo library.
     await pickers.photos(1);
@@ -1146,8 +1219,14 @@ describe("the system's pickers (host/pickers.ts)", () => {
     expect(native.asked.map(([what]) => what)).not.toContain("requestMediaLibraryPermissionsAsync");
   });
 
+  it("F-284: Camera on a device with no camera, such as the Simulator, asks for nothing and opens nothing", async () => {
+    native.hasCamera = false;
+    expect(await createPickers(device).camera()).toEqual({ status: "no-camera" });
+    expect(native.asked).toEqual([["available", null]]);
+  });
+
   it("Files copies what is chosen into the app's cache; only the app's own copies are ever deleted, and an earlier launch's are swept", async () => {
-    const pickers = createPickers();
+    const pickers = createPickers(device);
     native.sizes.set("file:///cache/DocumentPicker/D4.pdf", 300_000);
     expect(await pickers.files()).toEqual({
       status: "picked",

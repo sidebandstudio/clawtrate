@@ -12,7 +12,7 @@ import { createHostFetch, type NativeFetch } from "./fetch.ts";
 import { createSocketFactory, type WebSocketConstructor } from "./socket.ts";
 import { createKeychainSigner } from "./signer.ts";
 import { createKeychainStore } from "./store.ts";
-import { createPickers, type Pickers } from "./pickers.ts";
+import { createPickers, type CameraCheck, type Pickers } from "./pickers.ts";
 import { createSecrets, learningStore, type Secrets } from "./secrets.ts";
 import { createSharing, type ShareFile, type SheetEnd, type ShareSystem } from "./share.ts";
 
@@ -92,7 +92,7 @@ export function createIosHost(): IosHost {
   // What a run closed with the sheet open, or a delete that failed, left: gone before anything else.
   sharing.sweep();
   // Files chosen in an earlier launch and not sent: they don't outlast it (`attached.ts`).
-  const pickers = createPickers();
+  const pickers = createPickers(requireNativeModule<CameraCheck>("ClawtrateCamera"));
   pickers.sweep();
   return {
     devGateway,

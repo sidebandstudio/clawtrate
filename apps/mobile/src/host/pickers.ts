@@ -1,9 +1,12 @@
 // The system's own pickers for "+" (F-284), from Expo's packages: Photos is the system photo
 // picker (PHPicker), which runs outside the app and needs no access to the library, so nothing
-// is asked; Camera asks for the camera, as iOS does the first time, only once Camera is chosen;
-// Files is the document picker. Each gives the app a copy in its cache, read only when the
-// message is sent and deleted once it no longer needs it (`attached.ts`). A picture goes as the
-// library keeps it, its original bytes copied, never re-encoded or made smaller.
+// is asked; Camera asks for the camera, as iOS does the first time, only once Camera is chosen,
+// on a device that has one (`modules/clawtrate-camera`); Files is the document picker. Each gives
+// the app a copy in its cache, read only when the message is sent and deleted once it no longer
+// needs it (`attached.ts`). Photos asks the system for its compatible form of each, so a HEIC
+// photo comes as the JPEG the system makes of it, which every bot can read; nothing else makes a
+// picture smaller. A camera photo is a JPEG at quality 0.8, so a 12-megapixel one fits the
+// gateway's picture limit. A file goes by the name, type and size of the copy handed over.
 
 import * as DocumentPicker from "expo-document-picker";
 import { Directory, File, Paths } from "expo-file-system";
@@ -12,9 +15,15 @@ import * as ImagePicker from "expo-image-picker";
 /** A file the person chose: the app's copy, with its name, type and size. */
 export type PickedFile = { uri: string; name: string; mimeType: string; bytes: number };
 
-/** What a picker gave: files, nothing (closed), or the camera is off for the app. */
+/** What a picker gave: files, nothing (closed), the camera off for the app, or no camera here. */
 export type Picked =
-  { status: "picked"; files: PickedFile[] } | { status: "cancelled" } | { status: "camera-off" };
+  | { status: "picked"; files: PickedFile[] }
+  | { status: "cancelled" }
+  | { status: "camera-off" }
+  | { status: "no-camera" };
+
+/** What modules/clawtrate-camera gives JavaScript: whether the device has a camera to open. */
+export type CameraCheck = { available(): Promise<boolean> };
 
 export type Pickers = {
   /** Pictures and videos from the library, at most `most` of them, in the order chosen. */
@@ -37,16 +46,31 @@ const COPIES = ["ImagePicker", "DocumentPicker"];
 /** The type a file goes as when its picker names none, as the desktop's. */
 const UNTYPED = "application/octet-stream";
 
-/** A copy's name: the one the picker gave, else the last part of its address. */
-const nameOf = (uri: string, given: string | null | undefined) =>
-  given || decodeURIComponent(uri.slice(uri.lastIndexOf("/") + 1)) || "file";
+/** A name's extension, without its dot; "" when it has none. */
+const extension = (name: string) => {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1) : "";
+};
+
+/**
+ * A copy's name: the one the picker gave, ending as the copy handed over does (a photo the system
+ * handed over as JPEG is `.jpg`), else the last part of the copy's address.
+ */
+function nameOf(uri: string, given: string | null | undefined): string {
+  const own = decodeURIComponent(uri.slice(uri.lastIndexOf("/") + 1));
+  if (!given) return own || "file";
+  const handed = extension(own);
+  const named = extension(given);
+  if (!handed || named.toLowerCase() === handed.toLowerCase()) return given;
+  return `${named ? given.slice(0, -named.length - 1) : given}.${handed}`;
+}
 
 /** A copy as chosen, its size read from the copy itself: the bytes that will go. */
 function picked(uri: string, name: string | null | undefined, mimeType: string | undefined) {
   return { uri, name: nameOf(uri, name), mimeType: mimeType || UNTYPED, bytes: new File(uri).size };
 }
 
-export function createPickers(): Pickers {
+export function createPickers(device: CameraCheck): Pickers {
   return {
     photos: async (most) => {
       const result = await ImagePicker.launchImageLibraryAsync({
@@ -55,10 +79,11 @@ export function createPickers(): Pickers {
         // 0 would be no limit.
         selectionLimit: Math.max(1, most),
         orderedSelection: true,
-        // The original file, copied as it is: no re-encoding, no smaller copy.
+        // The system's compatible form: JPEG for a HEIC photo. At quality 1 nothing is made
+        // smaller: a JPEG, a GIF or WebP comes as it is, a PNG drawn again as PNG.
         quality: 1,
         preferredAssetRepresentationMode:
-          ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
+          ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
       });
       if (result.canceled) return { status: "cancelled" };
       return {
@@ -67,10 +92,13 @@ export function createPickers(): Pickers {
       };
     },
     camera: async () => {
+      // With no camera, UIKit would end the app rather than open the picker: nothing is asked.
+      if (!(await device.available())) return { status: "no-camera" };
       // Asked only now that Camera was chosen; once refused, iOS asks no more and says so here.
       const access = await ImagePicker.requestCameraPermissionsAsync();
       if (!access.granted) return { status: "camera-off" };
-      const result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 1 });
+      // A JPEG at 0.8: a 12-megapixel photo stays within the gateway's picture limit.
+      const result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.8 });
       if (result.canceled) return { status: "cancelled" };
       return {
         status: "picked",
