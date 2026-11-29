@@ -121,20 +121,24 @@ describe("#1008: after a sign-in, a status that isn't ready yet is read again", 
     client.stop();
   });
 
-  it("a connection lost during the wait: nothing is read again", async () => {
-    const lost = deferred<void>();
-    const { client, fake, accounts, seen } = await keySignIn(
+  it("a connection lost during the wait ends the wait at once: nothing is read again", async () => {
+    const answered = deferred<void>();
+    const { client, fake, seen, saved } = await keySignIn(
       onMain(() => {
-        lost.resolve();
+        answered.resolve();
         return NOT_READY;
       }),
+      // The bound's waits come to 15 s here: the wait must end with the connection, not run out.
+      { readAgainMs: 1_000 },
     );
-    await lost.promise;
+    await answered.promise;
+    await sleep(50);
     fake.gateway.refuseConnections = true;
+    const lost = Date.now();
     fake.gateway.dropAll();
-    await until(() => accounts().signIn === null || client.state.connection.status !== "connected");
-    // Longer than every wait of the bound put together, at the test's waits.
-    await sleep(400);
+    await saved;
+    expect(Date.now() - lost).toBeLessThan(900);
+    await sleep(100);
     expect(seen.reads.filter((each) => each === "main")).toHaveLength(1);
     client.stop();
   });
