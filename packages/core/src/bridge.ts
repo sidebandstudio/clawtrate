@@ -560,8 +560,16 @@ export type BridgeCommand =
   | { type: "deleteTask"; key: string; stamp: GatewayStamp }
   /** A bot's archived tasks, read now. */
   | { type: "listArchived"; botId: string }
-  /** Change the rail's arrangement on the gateway; `base` is this device's, used when the gateway holds none. */
-  | { type: "changeSidebar"; change: SidebarChange; base: SidebarPrefs | null }
+  /**
+   * Change the rail's arrangement on the gateway; `base` is this device's, used when the gateway
+   * holds none. With `stamp` (where the arrangement was read), as for archiving.
+   */
+  | {
+      type: "changeSidebar";
+      change: SidebarChange;
+      base: SidebarPrefs | null;
+      stamp?: GatewayStamp;
+    }
   /**
    * The Computer tab (`computer.ts`). `computerShow` makes this viewer's pane
    * about one of its open tasks and answers the pane's id in
@@ -2189,6 +2197,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         change: sidebarChange(command.change),
         base:
           command.base === null || command.base === undefined ? null : parseSidebar(command.base),
+        ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
       };
     case "readUsage": {
       const period = command.period;
@@ -2937,7 +2946,10 @@ class ViewerSession implements BridgeSession {
       case "listArchived":
         return client.listArchived(command.botId);
       case "changeSidebar":
-        return client.changeSidebar(command.change, command.base, { owner });
+        return client.changeSidebar(command.change, command.base, {
+          owner,
+          ...(command.stamp === undefined ? {} : { stamp: command.stamp }),
+        });
       case "computerShow":
         client.computerShow(this.viewer, this.mine(command.key));
         return { viewer: this.viewer };

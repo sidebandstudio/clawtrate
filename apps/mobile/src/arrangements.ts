@@ -2,13 +2,16 @@
 // `users.prefs` answers `no_durable_identity` (a shared token), or on a read-only connection whose
 // gateway holds none yet, as the desktop keeps its own (`packages/ui/src/roster.ts`). Each is kept
 // under the gateway's identity, so one gateway's never shows on another, and nothing is kept before
-// the gateway has named itself. A change is core's (`applySidebarChange`), bounded as the gateway's
-// store bounds it. It is no credential, so it is kept in the phone's settings beside what it read
-// (`reads.ts`), for as many gateways; Use another gateway forgets them, as it forgets the drafts.
+// the gateway has named itself. A change is made as the desktop's own store makes it, and kept
+// before it shows, so one this phone couldn't keep says so. It is no credential, so it is kept in
+// the phone's settings beside what it read (`reads.ts`), for as many gateways; Use another gateway
+// forgets them, as it forgets the drafts.
 
 import {
   applySidebarChange,
+  MAX_SIDEBAR_BOTS,
   parseSidebar,
+  SidebarFullError,
   type SidebarChange,
   type SidebarPrefs,
 } from "@clawtrate/core";
@@ -17,13 +20,33 @@ import { MAX_READ_GATEWAYS, MAX_READ_KEY_CHARS, type ReadsStore } from "./reads.
 /** Where the arrangements are kept on this device. */
 export const ARRANGEMENTS_KEY = "clawtrate.arrangements";
 
+/** Why a change to this phone's own arrangement didn't happen: its settings didn't take it. */
+export const NOT_SAVED = "This iPhone couldn't save it.";
+
+/**
+ * A change to this phone's own, as the desktop's own store makes it (`applyLocal` in
+ * packages/ui/src/roster.ts): a hidden bot keeps its pin and its place, for Unhide. Otherwise
+ * core's, bounded as the gateway's store bounds it, and a Hide past that bound is refused rather
+ * than dropped.
+ */
+function applyOwnChange(prefs: SidebarPrefs, change: SidebarChange): SidebarPrefs {
+  if (change.op !== "hide") return applySidebarChange(prefs, change);
+  if (
+    change.hidden &&
+    !prefs.hidden.includes(change.botId) &&
+    prefs.hidden.length >= MAX_SIDEBAR_BOTS
+  )
+    throw new SidebarFullError(`At most ${MAX_SIDEBAR_BOTS} bots can be hidden.`);
+  return { ...applySidebarChange(prefs, change), pins: prefs.pins };
+}
+
 /** Each gateway's arrangement, and when it was last changed (this device's clock, only to order). */
 type Kept = Record<string, { usedAt: number; prefs: SidebarPrefs }>;
 
 export type Arrangements = {
   /** The arrangement kept for a gateway; null with none kept, or before the gateway is named. */
   get(gatewayId: string | null): SidebarPrefs | null;
-  /** Apply a change to a gateway's arrangement; throws, keeping nothing, when core refuses it. */
+  /** Apply a change to a gateway's arrangement; throws, changing nothing, if refused or not kept. */
   change(gatewayId: string, change: SidebarChange): void;
   /** Forget every gateway's arrangement. */
   forget(): void;
@@ -62,23 +85,31 @@ function newest(kept: Kept): Kept {
 export function createArrangements(store: ReadsStore, clock = Date.now): Arrangements {
   let kept = loadArrangements(store);
   const listeners = new Set<() => void>();
-  const save = (next: Kept) => {
+  const show = (next: Kept) => {
     kept = next;
-    try {
-      store.set(ARRANGEMENTS_KEY, JSON.stringify(kept));
-    } catch {
-      // Not kept past this launch; it still shows until then.
-    }
     for (const listener of listeners) listener();
   };
   return {
     get: (gatewayId) => (gatewayId === null ? null : (kept[gatewayId]?.prefs ?? null)),
     change: (gatewayId, change) => {
       if (!fits(gatewayId)) return;
-      const prefs = applySidebarChange(kept[gatewayId]?.prefs ?? parseSidebar({}), change);
-      save(newest({ ...kept, [gatewayId]: { usedAt: clock(), prefs } }));
+      const prefs = applyOwnChange(kept[gatewayId]?.prefs ?? parseSidebar({}), change);
+      const next = newest({ ...kept, [gatewayId]: { usedAt: clock(), prefs } });
+      try {
+        store.set(ARRANGEMENTS_KEY, JSON.stringify(next));
+      } catch {
+        throw new Error(NOT_SAVED);
+      }
+      show(next);
     },
-    forget: () => save({}),
+    forget: () => {
+      try {
+        store.set(ARRANGEMENTS_KEY, "{}");
+      } catch {
+        // Gone from this launch; the next forget or change writes over it.
+      }
+      show({});
+    },
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);

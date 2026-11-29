@@ -1622,7 +1622,7 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("F-014 F-027 F-244 F-399: on iPhone, swiping a bot's row shows Pin and Hide, and Pin makes it a tile; touching and holding the tile offers Unpin and Hide from sidebar, kept on this device where the gateway keeps no arrangement for it; Hide moves the bot into Hidden bots at the foot, and Unhide brings it back; a pin made on another device shows at once", async () => {
+  it("F-014 F-027 F-244 F-399: on iPhone, swiping a bot's row shows Pin and Hide, and Pin makes it a tile; touching and holding the tile offers Unpin and Hide from sidebar, kept on this device where the gateway keeps no arrangement for it; Hide moves the bot into Hidden bots at the foot, and Unhide brings it back to its tile; a pin made on another device shows at once", async () => {
     const row = { id: "bot-otto" };
     const tile = { id: "pin-otto" };
     await steps("pins-swipe", [
@@ -1655,12 +1655,17 @@ describe("the iOS app", () => {
       see(row),
     ]);
     await shoot("pins-hidden");
-    // Back as it was, for the checks after this one.
+    // Its pin kept, as the desktop's own arrangement keeps it; then back as it was, for the checks
+    // after this one.
     await steps("pins-unhidden", [
       tap({ id: "unhide-otto" }),
       waitGone({ id: "hidden-toggle" }, 10_000),
-      scrollTo(row, "UP"),
-      notSee(tile),
+      scrollTo(tile, "UP"),
+      { longPressOn: tile },
+      waitFor("Unpin", 10_000),
+      tap("Unpin"),
+      waitGone(tile, 10_000),
+      see(row),
     ]);
 
     // Pinned on another of the person's devices, which the check's own client plays: the gateway
@@ -1686,15 +1691,20 @@ describe("the iOS app", () => {
       });
       expect(answer.status).toBe("ok");
     };
-    await keep(arranged(["pip"], rev + 1), before);
+    let now: unknown = arranged(["pip"], rev + 1);
+    await keep(now, before);
     try {
       await steps("pins-other-device", [waitFor({ id: "pin-pip" }, 60_000), see(row)]);
       await shoot("pins-other-device");
+      // Nothing pinned again, on Home too.
+      await keep(arranged([], rev + 2), now);
+      now = arranged([], rev + 2);
+      await steps("pins-other-device-undone", [waitGone({ id: "pin-pip" }, 60_000)]);
     } finally {
-      // Nothing pinned again, on the gateway and on Home.
-      await keep(arranged([], rev + 2), arranged(["pip"], rev + 1));
+      // The gateway's record as it was before (none deletes it), so the next read-only session
+      // keeps its arrangement on the phone, as this one did.
+      await keep(before, now);
     }
-    await steps("pins-other-device-undone", [waitGone({ id: "pin-pip" }, 60_000)]);
   });
 
   it("on iPhone, Settings shows the gateway, this device and the read scope it holds, and the fonts' licenses; a reinstall offers the old gateway as a choice; Disconnect keeps the pairing until Reconnect, and Use another gateway forgets the gateway but keeps the device", async ({
