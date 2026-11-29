@@ -64,6 +64,7 @@ import {
   MAX_TRANSFER_BYTES,
 } from "./files.ts";
 import { MAX_ROUTINE_READS, MAX_ROUTINE_UPDATES } from "./routines.ts";
+import { MAX_NOT_RUN_FILE_EVIDENCE, MAX_NOT_RUN_FILE_MESSAGES } from "./not-run.ts";
 import { emptyActivity, MAX_QUEUE_ALIASES } from "./runs.ts";
 import {
   MAX_COMPUTER_PANES,
@@ -110,6 +111,7 @@ import {
   MAX_TRACKED_TASKS,
   MAX_UNROUTED,
   RUN,
+  OUTGOING,
   WORST_ROW_CHARS,
 } from "./state-bounds.ts";
 
@@ -297,10 +299,14 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     each: MAX_NAMED_ADDRESS_CHARS + 2 * MAX_GATEWAY_NAME_CHARS + N,
     row: "bookkeeping",
   },
+  // Outgoing messages written on a connection that hadn't named its gateway yet: by id, their task
+  // key and that connection's number. Only messages still in an outbox stay.
+  unnamedSends: { max: T * MAX_OUTBOX, each: 2 * ID + N, row: "bookkeeping" },
   // Files of outgoing messages: their content is `outboxFiles`; these are the names kept beside it.
   attachmentContent: {
     max: T * MAX_OUTBOX,
-    each: 3 * ID + MAX_ATTACHMENTS_PER_MESSAGE * 3 * MAX_FILE_NAME_CHARS,
+    // Its ids and, until its gateway is known, the connection it was sent on.
+    each: 4 * ID + N + MAX_ATTACHMENTS_PER_MESSAGE * 3 * MAX_FILE_NAME_CHARS,
     row: "outboxFiles",
   },
   "attachmentContent.*.files": {
@@ -308,6 +314,22 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     each: 3 * MAX_FILE_NAME_CHARS,
     row: null,
     opaque: "file content, counted in `outboxFiles`",
+  },
+  "notRunFiles.entries": {
+    max: MAX_NOT_RUN_FILE_MESSAGES,
+    each:
+      7 * ID +
+      2 * N +
+      worstCase(OUTGOING) +
+      MAX_ATTACHMENTS_PER_MESSAGE * (3 * MAX_FILE_NAME_CHARS + 4),
+    row: "notRunFiles",
+    opaque: "the original message and files; file content shares MAX_NOT_RUN_FILE_BYTES",
+  },
+  // That a run's message had files, kept without them: its key, task, bot and run.
+  "notRunFiles.hadFiles": {
+    max: MAX_NOT_RUN_FILE_EVIDENCE,
+    each: 6 * ID + SHORT,
+    row: "notRunFiles",
   },
   // Pictures of messages history holds, kept to show: their content is in `outboxFiles`'s budget.
   sentPictures: {
@@ -344,6 +366,11 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     row: "bookkeeping",
   },
   "skillVerdicts.*": { max: MAX_SKILL_VERDICTS, each: VERDICT_KEY + N, row: null },
+  // Each followed task's last history read, by key: the session it was read in and the
+  // connection's count, with the names and marks of its two fields and its place in the map.
+  historyReads: { max: T, each: 2 * ID + SHORT + 2 * N, row: "bookkeeping" },
+  // Each outgoing message's session and connection when it entered the outbox, by message id.
+  outboxOrigins: { max: T * MAX_OUTBOX, each: 2 * ID + SHORT + 2 * N, row: "bookkeeping" },
   // Tasks this client names, or waits to name from their first message with text, by key: the stage,
   // the session the task was created as, the gateway it was made on, the message it is named from
   // once the gateway accepts it, the ids of this client's messages there with no text, and of its
@@ -366,10 +393,11 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     opaque: "counted in `taskNames`",
   },
   // The title each task's first message makes, by task key, with the outgoing message it was
-  // made from until history holds it.
+  // made from until history holds it, the session it was made in and the connection's count: two
+  // Ns for the names and marks of its four fields and its place in the map.
   firstMessageTitles: {
     max: MAX_FIRST_MESSAGE_TITLES,
-    each: 2 * ID + 2 * MAX_TITLE_CHARS + N,
+    each: 3 * ID + 2 * MAX_TITLE_CHARS + SHORT + 2 * N,
     row: "bookkeeping",
   },
   // The store's listeners: a host's windows and web viewers.
@@ -454,6 +482,7 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     each: MAX_CHECKED_RUN_CHARS,
     row: "bookkeeping",
   },
+
   // Waiting devices (`device-approval.ts`): requests a pick here approved nothing for, requests
   // this host opened by itself, and requests seen without admin with when each notice ends. Each
   // is pruned to the listed requests, or by the time.
@@ -462,7 +491,7 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   // Requests seen sharing a code, kept while each waits; past the bound every request is blocked.
   "deviceApprovals.collided": { max: MAX_COLLIDED, each: ID, row: "bookkeeping" },
   // Requests a decision is under way for, or the gateway may have acted on, until they leave,
-  // each with the token of the decision that holds it.
+  // each with the token of the decision under way, or 0.
   "deviceApprovals.deciding": { max: MAX_DEVICE_REQUESTS, each: ID + N, row: "bookkeeping" },
   "deviceApprovals.noticed": { max: MAX_DEVICE_REQUESTS, each: ID + N, row: "bookkeeping" },
   "routines.updates": { max: MAX_ROUTINE_UPDATES, each: ID + N, row: "bookkeeping" },
@@ -508,6 +537,8 @@ export const CLIENT_NOT_WALKED: Record<string, string> = {
   "accounts.signInAbort": "a handle that ends the one sign-in request that waits",
   "routines.ctx": "the client's own functions, handed to the routines engine",
   "usage.ctx": "the client's own functions, handed to the usage engine",
+  "quietTails.ctx":
+    "the client's own functions, handed to the reads of tasks' last rows, which keep their results in the state",
   "botNames.ctx": "the client's own functions, handed to the bot names engine",
   "botNames.published":
     "the record of changes as last published, the same object the state holds (`botNameRecord`)",
@@ -537,6 +568,8 @@ export const CLIENT_PARTS: Record<string, string> = {
   machines: "MachinesEngine",
   waiting: "WaitingIndex",
   quietChecks: "QuietChecks",
+  quietTails: "QuietTailReads",
+  notRunFiles: "NotRunFiles",
   computer: "ComputerViews",
 };
 

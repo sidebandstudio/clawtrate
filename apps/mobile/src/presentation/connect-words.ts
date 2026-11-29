@@ -15,7 +15,7 @@ export const CONNECT_WORDS = {
   token: "Token, for the first pairing only",
   tokenLabel: "Gateway token, needed for the first pairing only",
   devGateway: "Use the development gateway",
-  hint: `${PRODUCT_NAME} works with an OpenClaw gateway you already run. It asks for read access only, and the token is used for the first pairing.`,
+  hint: `${PRODUCT_NAME} works with an OpenClaw gateway you already run. At a secure address (wss://) it asks once to read and send; at any other address it asks to read, and you can ask to send later. The token is used for the first pairing.`,
   missingAddress: {
     title: "Enter the gateway's address",
     message: "It looks like ws://host:port or wss://host.",
@@ -102,9 +102,12 @@ export function failureTitle(code: string | null | undefined): string {
   }
 }
 
-/** What a requested scope lets this device do, in plain words. */
+/** What a requested scope lets this device do, in plain words: the desktop's for the interactive tier. */
 const SCOPE_WORDS: Record<string, string> = {
   "operator.read": "Read bots, tasks and conversations",
+  "operator.write": "Send messages and stop runs",
+  "operator.approvals": "Decide what a bot asks to run",
+  "operator.questions": "Answer a bot's questions",
 };
 
 /** A requested scope in plain words; an unknown scope shows its id. */

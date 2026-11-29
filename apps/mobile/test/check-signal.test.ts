@@ -42,7 +42,19 @@ const io = vi.hoisted(() => {
       return "";
     }),
     spawn: vi.fn(),
-    spawnSync: vi.fn(() => ({ status: 0, stderr: "" })),
+    spawnSync: vi.fn((command?: string, args?: string[], _options?: object) => ({
+      status: 0,
+      // The time zone and locale both sides have (#945): the checks' Node, then the device's.
+      stdout:
+        command === process.execPath && args?.[0] === "-e"
+          ? '["UTC","en-US"]'
+          : args?.[1] === "getenv"
+            ? "UTC\n"
+            : args?.[4] === "read"
+              ? "en_US\n"
+              : "",
+      stderr: "",
+    })),
     writeFileSync: vi.fn((_path: string, _data: string) => {}),
     rmSync: vi.fn(),
   };
@@ -104,6 +116,40 @@ describe("the Simulator check stopped early", () => {
     ],
   ];
   const calls = () => io.spawnSync.mock.calls.map((call) => (call as unknown[]).slice(0, 2));
+  /** The device's locale, then both sides' time zone and locale, before the install (#945). */
+  const pin = [
+    [
+      "xcrun",
+      [
+        "simctl",
+        "spawn",
+        io.device,
+        "defaults",
+        "write",
+        "-globalDomain",
+        "AppleLocale",
+        "-string",
+        "en_US",
+      ],
+    ],
+    [
+      "xcrun",
+      [
+        "simctl",
+        "spawn",
+        io.device,
+        "defaults",
+        "write",
+        "-globalDomain",
+        "AppleLanguages",
+        "-array",
+        "en-US",
+      ],
+    ],
+    [process.execPath, ["-e", expect.any(String)]],
+    ["xcrun", ["simctl", "getenv", io.device, "TZ"]],
+    ["xcrun", ["simctl", "spawn", io.device, "defaults", "read", "-globalDomain", "AppleLocale"]],
+  ];
   let before: Record<"SIGINT" | "SIGTERM", ReturnType<typeof process.listeners>>;
   let exitCode: typeof process.exitCode;
 
@@ -130,19 +176,68 @@ describe("the Simulator check stopped early", () => {
       setImmediate(() => child.emit("exit", 0));
       return child;
     });
+    const logged = vi.spyOn(console, "log");
     expect(await main()).toBe(130);
+    // The install is timed apart from the appearance command.
+    expect(logged).toHaveBeenCalledWith(`simctl install ${io.device} took 0 s`);
+    logged.mockRestore();
     expect(io.spawn).not.toHaveBeenCalled();
-    const boot = io.execFileSync.mock.calls.findIndex(([, args]) => args[1] === "boot");
-    expect(boot).toBeGreaterThanOrEqual(0);
-    expect(io.spawnSync.mock.invocationCallOrder[0]).toBeGreaterThan(
-      io.execFileSync.mock.invocationCallOrder[boot]!,
-    );
     expect(calls()).toEqual([
+      ["xcrun", ["simctl", "boot", io.device]],
+      ["xcrun", ["simctl", "bootstatus", io.device, "-b"]],
+      ["xcrun", ["simctl", "ui", io.device, "appearance", "light"]],
+      ...pin,
+      ["xcrun", ["simctl", "install", io.device, "/check-signal/Clawtrate.app"]],
       gatewayCommand("start"),
       ["xcrun", ["simctl", "shutdown", io.device]],
       ["xcrun", ["simctl", "delete", io.device]],
       gatewayCommand("reset"),
     ]);
+    // Each setup step, the install among them, is killed outright at its limit, and so is each
+    // cleanup step: a hung simctl may ignore SIGTERM.
+    const steps = io.spawnSync.mock.calls.filter(([command]) => command === "xcrun");
+    expect(steps).toHaveLength(10);
+    for (const [, , options] of steps)
+      expect(options).toMatchObject({ timeout: expect.any(Number), killSignal: "SIGKILL" });
+    // The install's limit is its own, not what is left of the boot's budget.
+    expect(steps[7]![2]).toMatchObject({ timeout: 8 * 60_000 });
+  });
+
+  it("goes on with the device's deletion and the instance's reset when the cleanup's shutdown is stopped at its limit", async () => {
+    io.spawn.mockImplementation(() => {
+      const child = new EventEmitter();
+      setImmediate(() => child.emit("exit", 0));
+      return child;
+    });
+    const original = io.spawnSync.getMockImplementation()!;
+    const stoppedRun = {
+      status: null,
+      stdout: "",
+      stderr: "",
+      error: new Error("spawnSync xcrun ETIMEDOUT"),
+    };
+    io.spawnSync.mockImplementation((...call: unknown[]) =>
+      call[0] === "xcrun" && (call[1] as string[])[1] === "shutdown"
+        ? (stoppedRun as unknown as ReturnType<typeof original>)
+        : original(...(call as Parameters<typeof original>)),
+    );
+    const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      // The signal decides the run's own code, and a cleanup that failed makes the process's 1.
+      expect(await main()).toBe(130);
+      expect(process.exitCode).toBe(1);
+      expect(printed).toHaveBeenCalledWith(
+        `Could not shut down ${io.name}: spawnSync xcrun ETIMEDOUT`,
+      );
+      expect(calls().slice(-3)).toEqual([
+        ["xcrun", ["simctl", "shutdown", io.device]],
+        ["xcrun", ["simctl", "delete", io.device]],
+        gatewayCommand("reset"),
+      ]);
+    } finally {
+      io.spawnSync.mockImplementation(original);
+      printed.mockRestore();
+    }
   });
 
   it("recovers the named device when creation was interrupted before recording its identifier", async () => {
@@ -172,5 +267,38 @@ describe("the Simulator check stopped early", () => {
     await expect(main()).rejects.toThrow("Interrupted while creating the device");
     expect(calls()).toEqual([gatewayCommand("reset")]);
     expect(io.rmSync).not.toHaveBeenCalled();
+  });
+
+  it("says why the dev tool never ran when it can't be started, and that its start failed", async () => {
+    const original = io.spawnSync.getMockImplementation()!;
+    const spawnFailed = new Error(`spawnSync ${process.execPath} ENOENT`);
+    io.spawnSync.mockImplementation((...call: unknown[]) =>
+      call[0] === process.execPath && (call[1] as string[])[1] === "start"
+        ? ({ status: null, stderr: "", error: spawnFailed } as unknown as ReturnType<
+            typeof original
+          >)
+        : original(...(call as Parameters<typeof original>)),
+    );
+    const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(main()).rejects.toThrow(
+        new Error("pnpm dev-gateway start failed; its output above says which step."),
+      );
+      expect(printed).toHaveBeenCalledWith(`pnpm dev-gateway start: ${spawnFailed.message}`);
+      expect(calls()).toEqual([
+        ["xcrun", ["simctl", "boot", io.device]],
+        ["xcrun", ["simctl", "bootstatus", io.device, "-b"]],
+        ["xcrun", ["simctl", "ui", io.device, "appearance", "light"]],
+        ...pin,
+        ["xcrun", ["simctl", "install", io.device, "/check-signal/Clawtrate.app"]],
+        gatewayCommand("start"),
+        ["xcrun", ["simctl", "shutdown", io.device]],
+        ["xcrun", ["simctl", "delete", io.device]],
+        gatewayCommand("reset"),
+      ]);
+    } finally {
+      io.spawnSync.mockImplementation(original);
+      printed.mockRestore();
+    }
   });
 });
