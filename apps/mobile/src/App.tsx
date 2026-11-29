@@ -23,6 +23,7 @@ import {
   HOME,
   inShell,
   keptMismatch,
+  newTask,
   panesFor,
   settled,
   startedTask,
@@ -121,9 +122,7 @@ function Screens() {
         onBack={() => setRoute(HOME)}
         onOpenTask={(key) => setRoute({ name: "task", botId: bot.id, key })}
         onNewTask={
-          canWrite(state.connection)
-            ? () => setRoute({ name: "new", botId: bot.id, key: null })
-            : undefined
+          canWrite(state.connection) ? () => setRoute((now) => newTask(now, bot.id)) : undefined
         }
       />
     ) : show.list ? (
