@@ -136,7 +136,11 @@ function wordsFor(connection: ConnectionState, work: string, need: Need): Access
       lead: QUESTION_WORDS.readOnly,
       rest: "",
       action:
-        state === "reads" ? ACCESS_WORDS.request : connection.fullPairing ? null : ACCESS_WORDS.again,
+        state === "reads"
+          ? ACCESS_WORDS.request
+          : connection.fullPairing
+            ? null
+            : ACCESS_WORDS.again,
     };
   switch (state) {
     case "writes":
