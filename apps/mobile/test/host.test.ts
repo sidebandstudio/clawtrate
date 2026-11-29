@@ -283,6 +283,27 @@ describe("gateway actions when the iOS Keychain is unavailable", () => {
   );
 });
 
+describe("forgetting the gateway on iOS", () => {
+  it("says it failed when its drafts couldn't be deleted, and pressed again deletes them without disconnecting twice", async () => {
+    const send = vi.fn(async () => ({}));
+    const showAddress = vi.fn();
+    let deletes = 0;
+    const drafts = {
+      forget: vi.fn(async () => {
+        if ((deletes += 1) === 1) throw new Error("Keychain unavailable");
+      }),
+    };
+    await expect(forgetGateway(send, GATEWAY, showAddress, drafts)).resolves.toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(showAddress).not.toHaveBeenCalled();
+    // The disconnect stays done: the screen has no gateway left to disconnect.
+    await expect(forgetGateway(send, null, showAddress, drafts)).resolves.toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(drafts.forget).toHaveBeenCalledTimes(2);
+    expect(showAddress).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("the iOS host's store", () => {
   it("keeps every value core stores in the Keychain, one item per key, readable only on this device", async () => {
     const keychain = fakeKeychain();

@@ -58,6 +58,16 @@ export function settled(route: Route, state: ClawtrateState): Route {
 }
 
 /**
+ * New task for a bot: its empty chat; pressed again while that chat is open and no message has
+ * created its task yet, the same screen, so a creation it is making still opens its task there.
+ */
+export function newTask(now: Route, botId: string): Route {
+  return now.name === "new" && now.botId === botId && now.key === null
+    ? now
+    : { name: "new", botId, key: null };
+}
+
+/**
  * Where a task creation that ended goes: its chat, over the new task's screen it was asked
  * from only. One that ends later never replaces a screen the person has opened since.
  */

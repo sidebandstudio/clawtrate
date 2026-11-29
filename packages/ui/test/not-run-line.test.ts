@@ -633,6 +633,49 @@ describe("#686: a not-run line sits only under the message its run is known to h
     }
   });
 
+  it("#1175: a failed turn whose words only the previous gateway's history holds offers no Try again, and says why", () => {
+    const ctx = { raw: new RawTable(), sessionKey: KEY, now: T0 + 10_000 };
+    const rows = [userRow("run-a", "Back up the photos.", 1), failedRow("run-a", 2)];
+    const live = [
+      failed("provider down", { id: "run-a", messageId: "run-a", reportedStartAt: T0 + 1 }),
+    ];
+    const { runs } = mergeHistoryRuns(live, runsFromHistory(rows, null, ctx), ctx);
+    const transcript = {
+      ...emptyActivity,
+      sessionKey: KEY,
+      status: "ready",
+      items: mapHistory(rows),
+      runs,
+      error: null,
+      hasMore: false,
+    } as Transcript;
+    const run = runs.find((each) => each.id === "run-a")!;
+    const card = (shown: Run) =>
+      renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: {
+            getState: () => ({
+              ...initialState,
+              connection: { ...initialState.connection, status: "connected" },
+            }),
+          } as unknown as ClawtrateBridge,
+          children: createElement(RunEndingCard, {
+            run: shown,
+            bot: { id: "otto", name: "Otto" } as Bot,
+            transcript,
+            taskKey: KEY,
+          }),
+        }),
+      );
+    expect(endingOf(run)?.kind).toBe("failed");
+    expect(card(run)).toContain("Try again");
+    const replaced = card({ ...run, retryGatewayChanged: true });
+    expect(replaced).not.toContain("Try again");
+    expect(replaced).toContain(
+      "This message went to a different gateway, so it can&#x27;t be retried here.",
+    );
+  });
+
   it("a reply goes again as a reply only for a run known by its key", () => {
     const { transcript } = reloaded([userRow("run-a", "Back up the photos.", 1)]);
     const withParent = {

@@ -5,7 +5,7 @@
 // read is kept here, outside the state, for the open conversation only, at most
 // `MAX_WHOLE_ITEMS` items, and let go with the conversation.
 
-import { GATEWAY_CUT_NOTE, textBlockCut, type TranscriptItem } from "@clawtrate/core";
+import { GATEWAY_CUT_NOTE, type TranscriptItem } from "@clawtrate/core";
 import {
   createContext,
   useContext,
@@ -17,6 +17,10 @@ import {
 } from "react";
 import { useBridge } from "./bridge.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { cutOf, type CutRef } from "./message-words.ts";
+
+// A message's cut mark lives in `message-words.ts`, beside the message a Copy takes.
+export { cutOf, type CutRef };
 
 /** The words beside a message shown only in part. */
 export const CUT_WORDS = {
@@ -33,28 +37,8 @@ export const CUT_WORDS = {
   live: "Only the start shows until the reply ends.",
 } as const;
 
-/**
- * The cut mark of the text block at `index` of a history item (`textBlockCut`), for its bubble
- * and its actions; undefined when it is whole.
- */
-export function cutOf(item: TranscriptItem, index: number): CutRef | undefined {
-  if (!textBlockCut(item, index)) return undefined;
-  const block = item.blocks[index];
-  const messageId = block?.kind === "text" ? block.messageId : undefined;
-  const clipped = block?.kind === "text" && block.clipped === true;
-  return { itemId: item.id, ...(messageId ? { messageId } : {}), ...(clipped ? { clipped } : {}) };
-}
-
 /** Items a conversation keeps read whole, or failed, at once; one more lets the oldest go. */
 export const MAX_WHOLE_ITEMS = 8;
-
-/** A message drawn in part: the history item it is in, and its bubble's row, if it has one. */
-export type CutRef = {
-  itemId: string;
-  messageId?: string | undefined;
-  /** The gateway sent only the start of the shown text (`clipped`), its note at its end. */
-  clipped?: boolean | undefined;
-};
 
 type WholeRead =
   | { status: "reading" }

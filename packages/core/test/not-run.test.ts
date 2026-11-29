@@ -25,6 +25,7 @@ import {
 import {
   neverRan,
   neverStarted,
+  retryPlan,
   notRunCause,
   repeatedNotRun,
   NotRunFiles,
@@ -321,6 +322,38 @@ describe("a message the gateway fails before any run of it (#663)", () => {
       client.stop();
     });
   }
+
+  it("a read of the run in flight before the gateway fails its message leaves it one that never ran (#842)", async () => {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 - 60_000 }]);
+    const { client, transcript } = await openTask({ gateway });
+    const id = client.sendMessage(KEY, "hello");
+    await until(() => transcript().runs[0]?.bound === true);
+    const read = async (history: Row) => {
+      const before = gateway.calls("chat.history").length;
+      gateway.handlers["chat.history"] = () => ({ hasMore: false, ...history });
+      gateway.emit("session.message", { sessionKey: KEY });
+      await until(() => gateway.calls("chat.history").length > before);
+      await sleep(30);
+    };
+    // The gateway keeps a snapshot of the run, with its time, before it fails the message.
+    await read({
+      messages: [userRow(id)],
+      inFlightRun: { runId: id, status: "running", startedAt: T0, events: [] },
+    });
+    gateway.emit("chat", {
+      runId: id,
+      sessionKey: KEY,
+      seq: 1,
+      state: "error",
+      errorMessage:
+        "This saved login isn't available. Choose another login under Models in the OpenClaw app or run `openclaw configure`.",
+    });
+    await until(() => transcript().runs[0]?.state === "failed");
+    expect(neverRan(transcript().runs[0]!)).toBe(true);
+    await read({ messages: [userRow(id), beforeReplyRow(id)] });
+    expect(neverRan(transcript().runs[0]!)).toBe(true);
+    client.stop();
+  });
 
   it("says the gateway started no run when it accepted the message and then said nothing", async () => {
     const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 - 60_000 }]);
@@ -2195,6 +2228,11 @@ describe("F-480 #988: recovering a message that never ran", () => {
 
   it("files attached before a connection's identity was read are bound to that connection, never a later one", async () => {
     const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 - 60_000 }]);
+    // The conversation is read on a connection that can't say which gateway it is either, so no
+    // gateway is known for what is written in it (one that is: outbox.test.ts, #1175).
+    gateway.handlers["gateway.identity.get"] = () => {
+      throw new Error("unavailable");
+    };
     const { client, transcript } = await openTask({ gateway });
     try {
       // The next connection never says who it is.
@@ -2252,6 +2290,7 @@ describe("F-480 #988: recovering a message that never ran", () => {
 
   it("a file send waits for its connection's identity, then goes, and keeps its retry copy", async () => {
     const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 - 60_000 }]);
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway" });
     let identify: (() => void) | null = null;
     const { client, transcript } = await openTask({ gateway });
     try {
@@ -2980,3 +3019,176 @@ function transcriptRunId(client: {
 }) {
   return client.state.transcripts[KEY]!.runs.at(-1)!.id;
 }
+
+describe("#1175: a new attempt goes only to the gateway its message was written for", () => {
+  /** #825's line on a message refused for another gateway, or for one that never said which. */
+  const REFUSED =
+    "This message was written for another gateway, or one that hasn't said which it is, so it wasn't sent.";
+  const FILE = { type: "file", fileName: "a.txt", mimeType: "text/plain", content: "Zmlyc3Q=" };
+
+  /**
+   * A message that started on "first-gateway" and failed there before history held it, so its
+   * outbox row and any files stay; the address can then answer as another gateway.
+   */
+  async function failedAfterStart(files: boolean) {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
+    let gatewayId = "first-gateway";
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: gatewayId });
+    const opened = await openTask({ gateway });
+    const { client, transcript } = opened;
+    await until(() => client.state.connection.gatewayId === "first-gateway");
+    const id = client.sendMessage(KEY, "Read this.", files ? { attachments: [FILE] } : {});
+    await until(() => transcript().runs.find((run) => run.id === id)?.bound === true);
+    gateway.emit("agent", agentEvent(id, 1, "lifecycle", { phase: "start" }));
+    gateway.emit("chat", {
+      runId: id,
+      sessionKey: KEY,
+      seq: 2,
+      state: "error",
+      errorMessage: "provider down",
+    });
+    await until(() => transcript().runs.find((run) => run.id === id)?.state === "failed");
+    const answerAs = async (next: string) => {
+      gatewayId = next;
+      gateway.dropAll();
+      await until(() => client.state.connection.gatewayId === next, 3_000);
+    };
+    return { ...opened, id, answerAs };
+  }
+
+  it("Try again on a failed turn sends its words nowhere once another gateway answers at the same address, and once to its own when it is back", async () => {
+    const { client, gateway, transcript, id, answerAs } = await failedAfterStart(false);
+    try {
+      await answerAs("second-gateway");
+      const again = client.sendAgain(KEY, id);
+      const row = () => transcript().outbox.find((message) => message.id === again);
+      expect(row()?.gatewayId).toBe("first-gateway");
+      await until(() => row()?.status === "failed" || sendsOf(gateway, again).length > 0);
+      expect(sendsOf(gateway, again)).toEqual([]);
+      expect(row()?.error).toBe(REFUSED);
+      // Its own gateway is back: Send on its row goes there, once.
+      await answerAs("first-gateway");
+      client.retryMessage(KEY, again);
+      await until(() => sendsOf(gateway, again).length > 0);
+      await sleep(50);
+      expect(sendsOf(gateway, again)).toHaveLength(1);
+      expect(gateway.calls("chat.send")).toHaveLength(2);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("Try again with files after the gateway changed at the same address sends nothing and keeps them, and goes once with them when that gateway is back", async () => {
+    const { client, gateway, transcript, id, answerAs } = await failedAfterStart(true);
+    try {
+      await answerAs("second-gateway");
+      const again = client.sendAgain(KEY, id);
+      const row = () => transcript().outbox.find((message) => message.id === again);
+      await until(() => row()?.status === "not-sent" || sendsOf(gateway, again).length > 0);
+      expect(sendsOf(gateway, again)).toEqual([]);
+      expect(row()).toMatchObject({ notSentReason: "another-gateway", error: WRITTEN_FOR_ANOTHER });
+      await answerAs("first-gateway");
+      client.retryMessage(KEY, again);
+      await until(() => sendsOf(gateway, again).length > 0 || row()?.status === "failed");
+      await sleep(50);
+      expect(sendsOf(gateway, again)).toHaveLength(1);
+      expect(sendsOf(gateway, again)[0]?.attachments).toHaveLength(1);
+      expect(gateway.calls("chat.send")).toHaveLength(2);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("Try again on a steer refused for another gateway sends nothing there", async () => {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
+    let gatewayId = "first-gateway";
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: gatewayId });
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      await until(() => client.state.connection.gatewayId === "first-gateway");
+      gateway.emit("agent", agentEvent("active", 1, "lifecycle", { phase: "start" }));
+      await until(() => transcript().runs.some((run) => run.id === "active"));
+      gateway.refuseConnections = true;
+      gateway.dropAll();
+      await until(() => client.state.connection.status !== "connected");
+      // Written for the first gateway into its run; the address then answers as another.
+      const id = client.sendMessage(KEY, "And this.");
+      expect(transcript().outbox[0]).toMatchObject({ mode: "steer", gatewayId: "first-gateway" });
+      gatewayId = "second-gateway";
+      gateway.refuseConnections = false;
+      const row = (each: string) => transcript().outbox.find((message) => message.id === each);
+      await until(() => row(id)?.status === "failed", 4_000);
+      expect(row(id)?.error).toBe(REFUSED);
+      await until(() => client.state.connection.gatewayId === "second-gateway");
+      const again = client.sendAgain(KEY, id);
+      await until(() => row(again)?.status === "failed" || sendsOf(gateway, again).length > 0);
+      expect(row(again)?.error).toBe(REFUSED);
+      await sleep(50);
+      expect(gateway.calls("chat.send")).toEqual([]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("Try again offers no words read from one gateway's history once another answers at the same address", async () => {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
+    let gatewayId = "first-gateway";
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: gatewayId });
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      await until(() => client.state.connection.gatewayId === "first-gateway");
+      const id = client.sendMessage(KEY, "Read this.");
+      await until(() => transcript().runs.find((run) => run.id === id)?.bound === true);
+      gateway.emit("agent", agentEvent(id, 1, "lifecycle", { phase: "start" }));
+      gateway.handlers["chat.history"] = () => ({
+        messages: [userRow(id, "Read this.")],
+        hasMore: false,
+      });
+      gateway.emit("chat", {
+        runId: id,
+        sessionKey: KEY,
+        seq: 2,
+        state: "error",
+        errorMessage: "provider down",
+      });
+      await until(() => transcript().outbox.length === 0);
+      const run = () => transcript().runs.find((each) => each.id === id)!;
+      await until(() => run().state === "failed");
+      // Only history has its words now: Try again would send them as a new message.
+      expect(retryPlan(run(), transcript())).toMatchObject({ kind: "text", text: "Read this." });
+      // Another gateway answers at the same address, and its history is slow to come.
+      gateway.handlers["chat.history"] = () => new Promise(() => {});
+      gatewayId = "second-gateway";
+      gateway.dropAll();
+      await until(() => client.state.connection.gatewayId === "second-gateway", 3_000);
+      expect(run().retryGatewayChanged).toBe(true);
+      expect(retryPlan(run(), transcript())).toBeNull();
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("Try again on a message written before its gateway named itself is refused once that connection is gone", async () => {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
+    gateway.handlers["gateway.identity.get"] = () => {
+      throw new Error("unavailable");
+    };
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      gateway.emit("agent", agentEvent("active", 1, "lifecycle", { phase: "start" }));
+      await until(() => transcript().runs.some((run) => run.id === "active"));
+      const id = client.sendMessage(KEY, "And this.");
+      await until(() => transcript().outbox[0]?.status === "failed", 4_000);
+      expect(transcript().outbox[0]?.gatewayId).toBeUndefined();
+      gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "replacement" });
+      gateway.dropAll();
+      await until(() => client.state.connection.gatewayId === "replacement", 3_000);
+      expect(() => client.sendAgain(KEY, id)).toThrow(REFUSED);
+      expect(transcript().outbox).toHaveLength(1);
+      await sleep(50);
+      expect(gateway.calls("chat.send")).toEqual([]);
+    } finally {
+      client.stop();
+    }
+  });
+});
