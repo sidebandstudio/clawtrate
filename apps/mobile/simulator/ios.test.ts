@@ -25,6 +25,8 @@ import {
   READ_AGAIN_TRIES,
   DISCOVERY_NOT_READY,
   LIVE_UPDATES_NOT_STARTED,
+  parseSidebar,
+  SIDEBAR_PREF_KEY,
   type AvatarChoice,
 } from "@clawtrate/core";
 import {
@@ -147,7 +149,14 @@ import {
   type ReportLine,
   type Step,
 } from "./harness.ts";
-import { F017_RUN, f020Runs, startHeld, triedAgain, type HeldRun } from "./held-runs.ts";
+import {
+  F017_RUN,
+  f020Runs,
+  startHeld,
+  statusLineRun,
+  triedAgain,
+  type HeldRun,
+} from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
@@ -1620,6 +1629,91 @@ describe("the iOS app", () => {
     ]);
   });
 
+  it("F-014 F-027 F-244 F-399: on iPhone, swiping a bot's row shows Pin and Hide, and Pin makes it a tile; touching and holding the tile offers Unpin and Hide from sidebar, kept on this device where the gateway keeps no arrangement for it; Hide moves the bot into Hidden bots at the foot, and Unhide brings it back to its tile; a pin made on another device shows at once", async () => {
+    const row = { id: "bot-otto" };
+    const tile = { id: "pin-otto" };
+    await steps("pins-swipe", [
+      waitFor({ id: "home" }, 60_000),
+      scrollTo(row, "DOWN"),
+      { swipe: { from: row, direction: "LEFT" } },
+      waitFor({ id: "swipe-pin-otto", text: "Pin" }, 10_000),
+      see({ id: "swipe-hide-otto", text: "Hide" }),
+    ]);
+    await shoot("pins-swipe");
+    await steps("pins-pinned", [
+      tap({ id: "swipe-pin-otto" }),
+      waitFor(tile, 10_000),
+      notSee(row),
+      scrollTo(tile, "UP"),
+      { longPressOn: tile },
+      waitFor("Unpin", 10_000),
+      see("Hide from sidebar"),
+      see("This device only"),
+      // This session only reads: no New task.
+      notSee("New task"),
+    ]);
+    await shoot("pins-tile-sheet");
+    await steps("pins-hidden", [
+      tap("Hide from sidebar"),
+      waitGone(tile, 10_000),
+      scrollTo({ id: "hidden-toggle" }, "DOWN"),
+      tap({ id: "hidden-toggle" }),
+      waitFor({ id: "unhide-otto" }, 10_000),
+      see(row),
+    ]);
+    await shoot("pins-hidden");
+    // Its pin kept, as the desktop's own arrangement keeps it; then back as it was, for the checks
+    // after this one.
+    await steps("pins-unhidden", [
+      tap({ id: "unhide-otto" }),
+      waitGone({ id: "hidden-toggle" }, 10_000),
+      scrollTo(tile, "UP"),
+      { longPressOn: tile },
+      waitFor("Unpin", 10_000),
+      tap("Unpin"),
+      waitGone(tile, 10_000),
+      see(row),
+    ]);
+
+    // Pinned on another of the person's devices, which the check's own client plays: the gateway
+    // keeps it for them, and Home shows it at once.
+    const other = await operator("Clawtrate pins check", ["operator.read", "operator.write"]);
+    onTestFinished(() => other.close());
+    const held = await other.request<{ entries?: Record<string, unknown> }>("users.prefs.get", {
+      keys: [SIDEBAR_PREF_KEY],
+    });
+    const before = held.entries?.[SIDEBAR_PREF_KEY] ?? null;
+    const rev = before === null ? 0 : (parseSidebar(before).rev ?? 0);
+    const arranged = (pins: string[], at: number) => ({
+      pins,
+      sections: [],
+      hidden: [],
+      order: [],
+      rev: at,
+    });
+    const keep = async (value: unknown, expected: unknown) => {
+      const answer = await other.request<{ status?: string }>("users.prefs.set", {
+        entries: { [SIDEBAR_PREF_KEY]: value },
+        expectedEntries: { [SIDEBAR_PREF_KEY]: expected },
+      });
+      expect(answer.status).toBe("ok");
+    };
+    let now: unknown = arranged(["pip"], rev + 1);
+    await keep(now, before);
+    try {
+      await steps("pins-other-device", [waitFor({ id: "pin-pip" }, 60_000), see(row)]);
+      await shoot("pins-other-device");
+      // Nothing pinned again, on Home too.
+      await keep(arranged([], rev + 2), now);
+      now = arranged([], rev + 2);
+      await steps("pins-other-device-undone", [waitGone({ id: "pin-pip" }, 60_000)]);
+    } finally {
+      // The gateway's record as it was before (none deletes it), so the next read-only session
+      // keeps its arrangement on the phone, as this one did.
+      await keep(before, now);
+    }
+  });
+
   it("on iPhone, Settings shows the gateway, this device and the read scope it holds, and the fonts' licenses; a reinstall offers the old gateway as a choice; Disconnect keeps the pairing until Reconnect, and Use another gateway forgets the gateway but keeps the device", async ({
     annotate,
   }) => {
@@ -1644,6 +1738,9 @@ describe("the iOS app", () => {
     await shoot("settings");
     await steps("licenses", [
       scrollTo({ id: "licenses-open" }, "DOWN", SETTINGS_SCROLL_MS),
+      // The sheet's last row: Maestro calls it visible while it is still half below the sheet's
+      // edge, where a tap opens nothing. One more scroll goes to the end (#1275).
+      "scroll",
       tap({ id: "licenses-open" }),
       waitFor({ id: "licenses" }, 20_000),
       see("Figtree"),
@@ -3745,6 +3842,34 @@ describe("the iOS app", () => {
       tap({ id: "back" }),
       waitFor({ id: "home" }, 20_000),
     ]);
+  });
+
+  it("F-081 F-084 F-089: on iPhone, while a bot works the chat ends in the status line, the bot's avatar moving beside the phrase, and the line goes only as the run ends", async ({
+    annotate,
+  }) => {
+    const { key } = await gatewayTask("marlow", "Status line check");
+    // Its steps, while the run is held and after its release, are in held-runs.ts.
+    const run = statusLineRun(key);
+    const held = runOnGateway(run, "marlow", key, "#stream 20");
+    try {
+      await until("the check's run on the gateway", async () =>
+        (await sessions()).find((r) => r.key === key && (r.hasActiveRun || r.status === "running")),
+      );
+      await steps("status-line", run.held["status-line"]);
+      await shoot("status-line");
+      // The avatar moves and the light crosses the phrase: frames of the line differ.
+      const shown = await layout();
+      const look = await moves(shown.get("running")![0]!, shown.get("transcript")![0]!.x2);
+      void annotate(`The status line: ${lookWords(look)}`);
+      if (look.answer === "still")
+        throw new Error(stillWords(look, (await layout()).has("running-avatar-live")));
+      held.release();
+      await steps("status-line-ended", run.released["status-line-ended"]);
+      await held.ended(annotate);
+    } finally {
+      held.release();
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    }
   });
 });
 

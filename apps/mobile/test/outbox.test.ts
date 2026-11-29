@@ -231,7 +231,17 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
 describe("where your messages go among the chat's rows", () => {
   const history: ChatRow = { kind: "bot", id: "a-1", text: "Earlier answer" };
   const live: ChatRow = { kind: "bot", id: "live:run-1", text: "Writing…" };
-  const running: ChatRow = { kind: "running", id: "running", text: "Thinking", tone: "live" };
+  const running: ChatRow = {
+    kind: "running",
+    id: "running",
+    text: "Thinking",
+    name: "Otto",
+    tone: "live",
+    state: "thinking",
+    badge: null,
+    shimmer: true,
+    callId: null,
+  };
   const ids = (rows: ReturnType<typeof withOutgoing>) => rows.map((row) => row.id);
 
   it("each before the reply of the run it started, a steer after the reply it joined, those that wait last", () => {

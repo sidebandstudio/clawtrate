@@ -219,7 +219,7 @@ export function f020Runs(key: string, title: string) {
           waitFor({ id: "jump-to-latest", text: "Writing\\. Jump to latest" }, 60_000),
           tap({ id: "jump-to-latest" }),
           waitFor({ id: "running-text", text: "Writing" }, 30_000),
-          see({ id: "running-dot-live" }),
+          see({ id: "running-avatar-live" }),
         ],
         "disconnect-during-run": [
           tap({ id: "back" }),
@@ -239,15 +239,15 @@ export function f020Runs(key: string, title: string) {
           tap({ id: task }),
           // Reopened offline, nothing is loaded; the line still says what was last seen.
           waitFor({ id: "running-text", text: "Disconnected\\. Last seen .*" }, 30_000),
-          see({ id: "running-dot-off" }),
-          notSee({ id: "running-dot-live" }),
+          see({ id: "running-avatar-off" }),
+          notSee({ id: "running-avatar-live" }),
           see({ id: "status-strip-text", text: "Disconnected.*" }),
         ],
         "reconnect-during-run": [
           tap({ id: "status-strip-action", text: "Reconnect" }),
           waitGone({ id: "status-strip" }, 120_000),
           // The restored transcript puts the live indicator after the reply, below the fold.
-          scrollTo({ id: "running-dot-live" }, "DOWN"),
+          scrollTo({ id: "running-avatar-live" }, "DOWN"),
         ],
       },
       released: {
@@ -289,6 +289,43 @@ export function f020Runs(key: string, title: string) {
       },
     },
   } satisfies Record<string, HeldRun>;
+}
+
+/**
+ * The status line check's run in its task `key` (#55), held while the chat looks at the line, then
+ * released: the line goes only as the run ends, and the reply it wrote stays.
+ */
+export function statusLineRun(key: string) {
+  const task = `task-${lit(key)}`;
+  const reply = "Here is a long answer, streamed slowly\\..*";
+  return {
+    name: "the status line check's run",
+    looks: 1,
+    held: {
+      "status-line": [
+        waitFor({ id: "bot-marlow", text: "Marlow, working, .*" }, 90_000),
+        tap({ id: "bot-marlow" }),
+        waitFor({ id: task }, 30_000),
+        tap({ id: task }),
+        waitFor(reply, 90_000),
+        scrollTo({ id: "running" }, "DOWN"),
+        // The bot's avatar beside the phrase, one element by the desktop's name.
+        waitFor({ id: "running", text: "Marlow, thinking: Writing\\." }, 30_000),
+        see({ id: "running-text", text: "Writing" }),
+        see({ id: "running-avatar-live" }),
+      ],
+    },
+    released: {
+      "status-line-ended": [
+        waitGone({ id: "running" }, 240_000),
+        { scrollUntilVisible: { element: { text: reply }, direction: "UP", timeout: 60_000 } },
+        tap({ id: "back" }),
+        waitFor({ id: task }, 20_000),
+        tap({ id: "back" }),
+        waitFor({ id: "home" }, 20_000),
+      ],
+    },
+  } satisfies HeldRun;
 }
 
 /** Pip working on Home, as F-017 sees it before it looks at the avatar. */

@@ -32,6 +32,7 @@ import {
   type FakeGateway,
 } from "../../../packages/core/test/fake-gateway.ts";
 import { sentRow, solidPng } from "../../../packages/core/test/sent-attachments-rows.ts";
+import { createArrangements } from "../src/arrangements.ts";
 import { createAttached, type Attached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
@@ -1263,12 +1264,23 @@ describe("files follow their draft", () => {
     client.stop();
   });
 
-  it("Use another gateway forgets the words and the files written for it", async () => {
+  it("F-014 F-027: Use another gateway forgets the words and the files written for it, and how this phone arranged its bots", async () => {
     const pickers = fakePickers();
     const attached = createAttached(new AttachmentStore({ newId: () => "x" }), pickers);
     attached.add("gw|a", [chosen(pickers, "a.txt", "text/plain", 1)]);
     const drafts = { forget: vi.fn() };
-    const runtime = { send: async () => {}, drafts, attached } as unknown as Runtime;
+    const kept = new Map<string, string>();
+    const arrangements = createArrangements({
+      get: (key) => kept.get(key) ?? null,
+      set: (key, value) => void kept.set(key, value),
+    });
+    arrangements.change("gw", { op: "pin", botId: "otto", pinned: true });
+    const runtime = {
+      send: async () => {},
+      drafts,
+      attached,
+      arrangements,
+    } as unknown as Runtime;
     let renderer!: ReactTestRenderer;
     await act(async () => {
       renderer = create(
@@ -1293,6 +1305,10 @@ describe("files follow their draft", () => {
     expect(drafts.forget).toHaveBeenCalledTimes(1);
     expect(attached.get("gw|a")).toEqual([]);
     expect(pickers.removed).toEqual(["file:///cache/DocumentPicker/a.txt"]);
+    expect(arrangements.get("gw")).toBeNull();
+    expect(
+      createArrangements({ get: (key) => kept.get(key) ?? null, set: () => {} }).get("gw"),
+    ).toBeNull();
   });
 
   it("files of refused sends come back in the order chosen, also when two sends overlap", async () => {

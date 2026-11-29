@@ -18,6 +18,7 @@ import {
   CREATE_TASK_TOOL,
   START_TASK_TOOL,
   type ActionCall,
+  type Bot,
   type ReadingContext,
   activeRun,
   isActive,
@@ -148,12 +149,15 @@ export function statusLineFor(
     quiet?: boolean;
     /** "Show thinking" is on: the thinking shows under the phrase (7.11). */
     thinking?: boolean;
+    /** How this client reads a call before it words it: the iPhone scrubs its credentials. */
+    readCall?: (call: ActionCall) => ActionCall;
   },
 ): StatusLineView {
   let view: StatusLineView;
   // Read as the cards read it: with what the gateway said of the task's tools and workspace.
   const ctx: ReadingContext = { ...options.reading, ...readingContextOf(transcript) };
-  const call = phraseCallOf(run, ctx);
+  const found = phraseCallOf(run, ctx);
+  const call = found && options.readCall ? options.readCall(found) : found;
   if (run.state === "stopping") {
     view = {
       state: "idle",
@@ -240,6 +244,40 @@ export function statusLineFor(
     };
   }
   return view;
+}
+
+/**
+ * The status line's accessible name: the bot, its state and the phrase, and what a press does
+ * when it brings the running action's card into view (section 5).
+ */
+export function statusLineName(
+  bot: Pick<Bot, "name">,
+  view: Pick<StatusLineView, "state" | "phrase">,
+  shows: boolean,
+): string {
+  const words = view.state === "waiting" ? "waiting for you" : view.state;
+  if (shows) return `${bot.name}, ${words}: ${view.phrase}. Show the action.`;
+  return `${bot.name}, ${words}${view.phrase.toLowerCase() === words ? "" : `: ${view.phrase}`}.`;
+}
+
+/** The lifecycle words the announcer speaks for a run (section 2). */
+export function lifecycleWords(
+  bot: Pick<Bot, "name">,
+  run: Run | undefined,
+  last: Run | undefined,
+): string | null {
+  if (run) {
+    if (run.state === "stopping") return "Stopping";
+    if (run.state === "waiting" || run.pendingCards.length > 0)
+      return `${bot.name} is waiting for you`;
+    return `${bot.name} is working`;
+  }
+  // An ending nothing established is not announced as one.
+  if (!last || !last.outcomeKnown) return null;
+  if (last.state === "stopped") return "Stopped";
+  if (last.state === "completed") return `${bot.name} finished`;
+  if (last.state === "failed") return `${bot.name} couldn't finish`;
+  return null;
 }
 
 /** "0:42", "12:05", "1:04:09". */

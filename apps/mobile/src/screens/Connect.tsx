@@ -234,7 +234,7 @@ export function UseAnotherGateway({
   label?: string;
   testID?: string;
 }) {
-  const { send, drafts, attached } = useRuntime();
+  const { send, drafts, attached, arrangements } = useRuntime();
   const [status, setStatus] = useState<"idle" | "forgetting" | "failed">("idle");
   const pending = useRef(false);
   const forget = async () => {
@@ -242,9 +242,10 @@ export function UseAnotherGateway({
     pending.current = true;
     setStatus("forgetting");
     const forgotten = await forgetGateway(send, gatewayUrl, onForgotten, {
-      // The words and the files written for it.
+      // The words and the files written for it, and how this phone arranged its bots.
       forget: () => {
         attached.forget();
+        arrangements.forget();
         return drafts.forget();
       },
     });

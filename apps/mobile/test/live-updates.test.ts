@@ -462,7 +462,7 @@ describe("#652: a task whose live updates couldn't be started, on iPhone", () =>
     expect(byId(screen, "refresh-note")).toBeUndefined();
     expect(strings(screen).join(" ")).not.toContain(LIVE_UPDATES_NOT_STARTED);
     expect(stripFor(live, "none", KEY)).toBeNull();
-    // A run going on now is said in live words, with the live dot.
+    // A run going on now is said in live words, beside the avatar of a live connection.
     const running = withTask(
       connected(),
       transcript({
@@ -471,7 +471,7 @@ describe("#652: a task whose live updates couldn't be started, on iPhone", () =>
     );
     const runningScreen = draw(chat(running));
     expect(strings(byId(runningScreen, "running-text"))).toEqual([actionWords.PHRASES.thinking]);
-    expect(byId(runningScreen, "running-dot-live")).toBeDefined();
+    expect(byId(runningScreen, "running-avatar-live")).toBeDefined();
   });
 
   it("asks for a task that hasn't failed without naming a failure", () => {
