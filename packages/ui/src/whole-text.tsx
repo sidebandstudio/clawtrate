@@ -247,9 +247,8 @@ export function wholeOf(
     const all = joined(texts);
     return leftOut || all.text.startsWith(start.trimEnd()) ? all : null;
   }
-  const row = texts.filter(
-    (block) => shown.messageId === undefined || block.messageId === shown.messageId,
-  );
+  // The row's text blocks, as `cutOf` counts `part`: those with its id, or with none when it has none.
+  const row = texts.filter((block) => block.messageId === shown.messageId);
   if (leftOut) return row.length > 0 ? joined(row) : null;
   const found =
     shown.part === undefined

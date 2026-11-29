@@ -336,6 +336,31 @@ describe("a whole read gives the message by what it is (#1295)", () => {
     await expect(wholeMessageText(message, value)).rejects.toThrow(CUT_WORDS.gone);
   });
 
+  it("a cut part without a row id, after a part with one, reads as itself", async () => {
+    const own = `${"Words of the row the gateway named. ".repeat(10)}Its end.`;
+    const idless = `${"Words of a row without an id. ".repeat(600)}The idless end.`;
+    const shownText = idless.slice(0, 16_000);
+    const make = (second: string, cutSecond: boolean): TranscriptItem => ({
+      ...item("assistant", "", false),
+      blocks: [
+        { kind: "text", text: own, messageId: "row-assistant" },
+        { kind: "text", text: second },
+      ],
+      ...(cutSecond ? { cut: ["blocks[1].text"] } : {}),
+    });
+    const whole = make(idless, false);
+    const message = {
+      role: "assistant" as const,
+      text: shownText,
+      cut: cutOf(make(shownText, true), 1)!,
+    };
+    expect(message.cut).toEqual({ itemId: "assistant-1", part: 0 });
+    const html = drawn(message.text, message.cut, { status: "read", item: whole });
+    expect(html).toContain("The idless end.");
+    const { value } = reads(undefined, whole);
+    await expect(wholeMessageText(message, value)).resolves.toBe(idless);
+  });
+
   it("of two parts of one row that begin alike, the cut second one reads as the second", async () => {
     const opening = "The same long opening of both parts. ".repeat(440);
     const first = `${opening}The first part ends here.`;
