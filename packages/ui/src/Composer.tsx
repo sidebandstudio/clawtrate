@@ -1014,6 +1014,8 @@ export function Composer({
                               className="chip-preview"
                               src={file.preview}
                               alt=""
+                              // Its title is for the pointer; a screen reader reads the tile's words.
+                              aria-hidden="true"
                               title={`${file.name}, ${size(file.bytes)}`}
                               data-testid="chip-preview"
                             />

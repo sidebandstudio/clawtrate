@@ -185,11 +185,10 @@ test.describe("an attached picture's thumbnail", () => {
     await expect(shown.locator("b")).toHaveCount(0);
     await expect(preview).toHaveAttribute("alt", "");
     await expect(preview).toHaveAttribute("title", "harbour.png, 1 KB");
-    await expect(shown).toMatchAriaSnapshot(`
-      - listitem:
-        - text: harbour.png 1 KB
-        - button "Remove harbour.png"
-    `);
+    // Exactly the chip's words as before, once: the thumbnail adds none.
+    expect(await shown.ariaSnapshot()).toBe(
+      '- listitem:\n  - text: harbour.png 1 KB\n  - button "Remove harbour.png"',
+    );
     await page.evaluate(() => (window as unknown as { letHostTake: () => void }).letHostTake());
     await expect(shown).not.toHaveAttribute("aria-busy", "true");
     await expect(preview).toBeVisible();
