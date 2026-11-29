@@ -143,7 +143,7 @@ import {
   type ReportLine,
   type Step,
 } from "./harness.ts";
-import { F017_RUN, f020Runs, startHeld, type HeldRun } from "./held-runs.ts";
+import { F017_RUN, f020Runs, startHeld, triedAgain, type HeldRun } from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
@@ -1281,7 +1281,10 @@ describe("the iOS app", () => {
       home.get("home")![0]!.x2,
       (line) => void annotate(line),
     );
-    await steps("open-run", runs.first.held["open-run"]);
+    const opened = await steps("open-run", runs.first.held["open-run"]);
+    // Whether the first open needed Try again (#843), said in the run's report.
+    const retried = triedAgain(opened);
+    if (retried) await annotate(retried.message, retried.type);
     await shoot("running");
 
     // Disconnected by the person while the run goes on: the chat says so, in the off colour.
