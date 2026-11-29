@@ -1738,6 +1738,9 @@ describe("the iOS app", () => {
     await shoot("settings");
     await steps("licenses", [
       scrollTo({ id: "licenses-open" }, "DOWN", SETTINGS_SCROLL_MS),
+      // The sheet's last row: Maestro calls it visible while it is still half below the sheet's
+      // edge, where a tap opens nothing. One more scroll goes to the end (#1275).
+      "scroll",
       tap({ id: "licenses-open" }),
       waitFor({ id: "licenses" }, 20_000),
       see("Figtree"),
