@@ -10874,15 +10874,23 @@ export class ClawtrateClient {
         }
         this.handleHello(hello, generation);
       },
-      onConnectFailure: async (error, context) =>
-        this.handleConnectFailure(
+      onConnectFailure: async (error, context) => {
+        const outcome = this.handleConnectFailure(
           error,
           identity.deviceId,
           settings.url,
           tokenStore,
           generation,
           context.plan,
-        ),
+        );
+        // Nothing retries after a refusal that stops (another protocol, an ended pairing): no
+        // restart is waited for. An older connection's refusal says nothing about this one.
+        if (outcome.stop && generation === this.generation) {
+          clearTimeout(this.restartTimer);
+          if (this.state.connection.restart !== null) this.setConnection({ restart: null });
+        }
+        return outcome;
+      },
       resolveClose: (context) => {
         // A socket of a saved route that the host's proof refused: not retried (onClose).
         if (this.routeRefusal(settings.url)) return { retry: false, notify: true };
