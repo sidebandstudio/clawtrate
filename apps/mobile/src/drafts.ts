@@ -44,6 +44,8 @@ export type Drafts = {
     key: string;
     waits: boolean;
   };
+  /** The gateway a screen shows: the one connected, or while it says who it is again, the last confirmed. */
+  shown(connection: Pick<ConnectionState, "gatewayId" | "target">): string | null;
   /** The draft holds words sent before iOS ended the app, not known to have gone. */
   returned(key: string): boolean;
   /** Keep words being sent from this draft; `bot` for a new task's first message. */
@@ -273,6 +275,9 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     follow();
   }
 
+  const shown = (connection: Pick<ConnectionState, "gatewayId" | "target">) =>
+    connection.gatewayId ?? (confirmed?.target === connection.target ? confirmed.gatewayId : null);
+
   return {
     get,
     set: (key, text) => {
@@ -282,14 +287,13 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       notify();
     },
     place: (connection, task) => {
-      const shown =
-        connection.gatewayId ??
-        (confirmed?.target === connection.target ? confirmed.gatewayId : null);
+      const gatewayId = shown(connection);
       return {
-        key: draftKey({ gatewayId: shown, target: connection.target }, task),
-        waits: connection.gatewayId === null && shown !== null,
+        key: draftKey({ gatewayId, target: connection.target }, task),
+        waits: connection.gatewayId === null && gatewayId !== null,
       };
     },
+    shown,
     returned: (key) => returned.has(key),
     hold: (key, text, bot) => {
       const each: Holding = { key, text, bot: bot ?? null, id: null, task: null, recorded: false };

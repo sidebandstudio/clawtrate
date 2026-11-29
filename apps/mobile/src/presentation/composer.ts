@@ -1,8 +1,9 @@
 // The composer's words and sizes on iPhone (visual-language.md, sections 8 and 12;
 // conversation.md, section 15): the desktop's composer as `composerFor` reads a run, with the
-// iPhone's placeholder, "Ask <Bot>", and a field that grows to a limit at every text size. The
-// phone draws no question or approval yet, so where the desktop says "Answer above" it says to
-// answer on the computer. Pure, so the unit tests cover it.
+// iPhone's placeholder, "Ask <Bot>", and a field that grows to a limit at every text size. Where
+// the desktop says "Answer above", the phone says so too when it draws a question it can answer
+// there (`answersHere`); otherwise, an approval or a question it can't answer, it says to answer
+// on the computer. Pure, so the unit tests cover it.
 
 import { MAX_ERROR_JSON_CHARS, type Transcript } from "@clawtrate/core";
 import { composerFor, type ComposerView } from "../../../../packages/ui/src/live.ts";
@@ -32,11 +33,17 @@ export function composerView(
   transcript: Transcript | undefined,
   bot: string,
   connected: boolean,
+  answersHere = false,
 ): ComposerView {
   const view = composerFor(transcript, { bot, connected, chosen: null });
   if (view.placeholder === `Message ${bot}`) return { ...view, placeholder: `Ask ${bot}` };
   if (view.placeholder === `Answer above, or message ${bot}`)
-    return { ...view, placeholder: `Answer on your computer, or ask ${bot}` };
+    return {
+      ...view,
+      placeholder: answersHere
+        ? `Answer above, or ask ${bot}`
+        : `Answer on your computer, or ask ${bot}`,
+    };
   return view;
 }
 

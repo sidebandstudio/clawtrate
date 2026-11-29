@@ -4,11 +4,13 @@
 // waits for an answer, and the chat's running line then.
 
 import {
+  applyAgentEvent,
   askUserQuestionId,
   emptyActivity,
   initialState,
   mapHistory,
   newRun,
+  RawTable,
   type ClawtrateState,
   type ConnectionState,
   type OutgoingMessage,
@@ -20,9 +22,12 @@ import {
 import { describe, expect, it } from "vitest";
 import { homeModel, taskRows } from "../src/lists.ts";
 import { accessWords, phoneAccess, shownCommand } from "../src/presentation/access.ts";
-import { withOutgoing } from "../src/presentation/outbox.ts";
+import { composerView } from "../src/presentation/composer.ts";
+import { outgoingRow, spokenState, withOutgoing } from "../src/presentation/outbox.ts";
 import {
+  answersHere,
   cardToShow,
+  CLOSED_UNKNOWN,
   optionSpoken,
   redactCard,
   settledLines,
@@ -129,8 +134,12 @@ const said = (id: string, text: string, seq: number) => ({
 const shape = (rows: ChatShownRow[]) =>
   rows.map((row) => (row.kind === "question" ? `question:${row.id}` : row.kind));
 
-const rowsOf = (t: Transcript) =>
-  withQuestions(withOutgoing(chatRows(TASK, t, "Otto", 0, LINK), t, true, "Otto"), t);
+/** A connection that is sent questions, and one that isn't (read-only, or without the scope). */
+const ANSWERS = { canAnswer: true };
+const NOT_SENT = { canAnswer: false };
+
+const rowsOf = (t: Transcript, connection = ANSWERS) =>
+  withQuestions(withOutgoing(chatRows(TASK, t, "Otto", 0, LINK), t, true, "Otto"), t, connection);
 
 describe("where a question card goes among the chat's rows", () => {
   it("after the message that started its run, before the run's reply", () => {
@@ -193,7 +202,96 @@ describe("where a question card goes among the chat's rows", () => {
       "question:ask_1",
     ]);
     const plain = chatRows(TASK, transcript({ items }), "Otto", 0, LINK);
-    expect(withQuestions(plain, transcript({ items }))).toEqual(plain);
+    expect(withQuestions(plain, transcript({ items }), ANSWERS)).toEqual(plain);
+  });
+});
+
+/** A run of Otto's that has called ask_user, its question not sent to this connection. */
+function asking(status: "start" | "result" = "start") {
+  const events: Array<[string, Record<string, unknown>]> = [
+    ["lifecycle", { phase: "start" }],
+    [
+      "tool",
+      {
+        phase: "start",
+        name: "ask_user",
+        toolCallId: "call_ask",
+        args: { questions: [{ questionId: "route", question: "Which route should I plan?" }] },
+      },
+    ],
+  ];
+  if (status === "result")
+    events.push([
+      "tool",
+      {
+        phase: "result",
+        name: "ask_user",
+        toolCallId: "call_ask",
+        isError: false,
+        result: {
+          content: [{ type: "text", text: "Route: Lake loop" }],
+          details: { status: "answered" },
+        },
+      },
+    ]);
+  const raw = new RawTable();
+  let activity = transcript();
+  events.forEach(([stream, data], seq) => {
+    activity = {
+      ...activity,
+      ...applyAgentEvent(
+        activity,
+        { runId: RUN, seq, stream, ts: 1_000 + seq, sessionKey: KEY, data },
+        {
+          sessionKey: KEY,
+          now: 5_000,
+          raw,
+        },
+      ).activity,
+    };
+  });
+  return activity;
+}
+
+describe("a question the gateway doesn't send this connection (conversation.md 7.10)", () => {
+  it("while the call is open, its line takes the card's place, with the question from the call's arguments", () => {
+    const t = asking();
+    const rows = rowsOf(t, NOT_SENT);
+    expect(shape(rows)).toEqual(["asked", "running"]);
+    expect(rows[0]).toEqual({
+      kind: "asked",
+      id: "call_ask",
+      title: "Asking you a question",
+      question: "Which route should I plan?",
+    });
+  });
+
+  it("in place of the call's line where history already shows it", () => {
+    const t = {
+      ...asking(),
+      items: mapHistory([
+        user("u1", "Plan Saturday", 1),
+        {
+          role: "assistant",
+          content: [
+            { type: "toolCall", id: "call_ask", name: "ask_user", arguments: { questions: [] } },
+          ],
+          __openclaw: { id: "a1", seq: 2, runId: RUN },
+        },
+      ]),
+    };
+    expect(shape(rowsOf(t, ANSWERS))).toEqual(["user", "action", "running"]);
+    expect(shape(rowsOf(t, NOT_SENT))).toEqual(["user", "asked", "running"]);
+  });
+
+  it("not on a connection that is sent questions, nor once a card answers the call, nor once the call returned", () => {
+    expect(shape(rowsOf(asking(), ANSWERS))).toEqual(["running"]);
+    const carded = { ...asking(), questions: [card({ id: askUserQuestionId(RUN, "call_ask") })] };
+    expect(shape(rowsOf(carded, NOT_SENT))).toEqual([
+      `question:${carded.questions[0]!.id}`,
+      "running",
+    ]);
+    expect(shape(rowsOf(asking("result"), NOT_SENT))).not.toContain("asked");
   });
 });
 
@@ -244,7 +342,9 @@ describe("a folded card (F-113, F-302)", () => {
 
   it("says how it ended when nothing was answered, in the desktop's words", () => {
     const note = (status: QuestionCard["status"], state?: Run["state"]) =>
-      settledSpoken(settledLines(card({ status }), state ? { state } : undefined));
+      settledSpoken(
+        settledLines(card({ status }), state ? { state, outcomeKnown: true } : undefined),
+      );
     expect(note("dismissed")).toBe("Which route should I plan for Saturday? Dismissed.");
     expect(note("expired")).toBe(
       "Which route should I plan for Saturday? Expired without an answer.",
@@ -258,6 +358,19 @@ describe("a folded card (F-113, F-302)", () => {
     expect(note("closed", "failed")).toBe(
       "Which route should I plan for Saturday? Closed: the run failed.",
     );
+  });
+
+  it("closed without an end the gateway established, says how it ended isn't known", () => {
+    const closed = card({ status: "closed" });
+    const noteOf = (run?: { state: Run["state"]; outcomeKnown: boolean }) =>
+      settledLines(closed, run)[0]!.note;
+    // A lost reply or an answer elsewhere while offline: the run goes on, or nothing shows it.
+    expect(noteOf(undefined)).toBe(CLOSED_UNKNOWN);
+    expect(noteOf({ state: "running", outcomeKnown: false })).toBe(CLOSED_UNKNOWN);
+    // An end this client inferred isn't one the gateway established.
+    expect(noteOf({ state: "completed", outcomeKnown: false })).toBe(CLOSED_UNKNOWN);
+    expect(noteOf({ state: "completed", outcomeKnown: true })).toBe("Closed: the run ended");
+    expect(CLOSED_UNKNOWN).toBe("Closed: how it ended isn't known");
   });
 });
 
@@ -293,7 +406,61 @@ describe("what VoiceOver hears and what is scrubbed", () => {
     expect(shown.id).toBe(leaky.id);
     expect(shown.questions[0]!.id).toBe("route");
     expect(shown.questions[0]!.options[0]!.index).toBe(0);
-    expect(settledLines(shown, undefined)[0]!.answers).toEqual([{ letter: "A", text: "L •••" }]);
+    const lines = settledLines(leaky, undefined, redact);
+    expect(JSON.stringify(lines)).not.toContain(secret);
+    expect(lines[0]!.answers).toEqual([{ letter: "A", text: "L •••" }]);
+  });
+
+  it("an answer is matched to its option before anything is scrubbed, so the letter is the one chosen", () => {
+    const secret = "tok-123";
+    const redact = (text: string) => text.replaceAll(secret, "•••");
+    // Option A holds the credential; option B is its scrubbed spelling. B was chosen.
+    const twins = card({
+      status: "answered",
+      questions: [
+        {
+          ...card().questions[0]!,
+          options: [
+            { index: 0, label: `L ${secret}`, description: null, value: null },
+            { index: 1, label: "L •••", description: null, value: null },
+          ],
+        },
+      ],
+      answers: { route: ["L •••"] },
+    });
+    expect(settledLines(twins, undefined, redact)[0]!.answers).toEqual([
+      { letter: "B", text: "L •••" },
+    ]);
+  });
+});
+
+describe("what a message held by the question says (F-292)", () => {
+  it("to answer the question above while this phone can answer it, else on the computer", () => {
+    const asked = transcript({ runs: [run("waiting")], questions: [card()] });
+    expect(answersHere(asked, ANSWERS)).toBe(true);
+    expect(answersHere(asked, NOT_SENT)).toBe(false);
+    expect(answersHere(transcript({ questions: [card({ ordinary: false })] }), ANSWERS)).toBe(
+      false,
+    );
+    expect(answersHere(transcript({ questions: [card({ status: "answered" })] }), ANSWERS)).toBe(
+      false,
+    );
+    expect(answersHere(undefined, ANSWERS)).toBe(false);
+    const held = waiter("held");
+    expect(outgoingRow(held, true, true, true)).toMatchObject({
+      reason: "Answer the question above.",
+      status: "Held until you answer. Answer the question above.",
+    });
+    expect(spokenState(held, true, null, true)).toBe(
+      "Held until you answer. Answer the question above.",
+    );
+    expect(outgoingRow(held, true)).toMatchObject({
+      reason: "Answer it in Clawtrate on your computer.",
+    });
+    expect(composerView(asked, "Otto", true, true).placeholder).toBe("Answer above, or ask Otto");
+    expect(composerView(asked, "Otto", true).placeholder).toBe(
+      "Answer on your computer, or ask Otto",
+    );
   });
 });
 
@@ -338,6 +505,21 @@ describe("the access line for answering", () => {
     expect(shownCommand(waiting, (text) => text, "answer")).toBe("openclaw devices approve 1");
     expect(shownCommand(waiting, (text) => text)).toBeNull();
     expect(accessWords(connection({ canAnswer: true }), undefined, "answer")).toBeNull();
+  });
+
+  it("approved, and connected again having asked for answering without it, may ask again", () => {
+    const approved = (requestedScopes: string[]) =>
+      connection({
+        requestedScopes,
+        upgrade: { ...initialState.connection.upgrade, status: "approved" },
+      });
+    expect(phoneAccess(approved(["operator.read", "operator.write"]), "answer")).toBe("approved");
+    const less = approved(["operator.read", "operator.write", "operator.questions"]);
+    expect(phoneAccess(less, "answer")).toBe("granted-less");
+    expect(accessWords(less, undefined, "answer")).toMatchObject({
+      lead: "You can read this question but not answer it from this device.",
+      action: "Request again",
+    });
   });
 });
 

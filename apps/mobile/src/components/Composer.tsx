@@ -88,6 +88,7 @@ export function Composer({
   connected,
   connection,
   draft,
+  answersHere = false,
   autoFocus = false,
   onSent,
   onCreated,
@@ -101,6 +102,8 @@ export function Composer({
   connection: Pick<ConnectionState, "gatewayId" | "target">;
   /** The task its draft is kept for, or `new:<bot>`. */
   draft: string;
+  /** The chat draws a question this phone can answer: a held message says to answer it there. */
+  answersHere?: boolean;
   autoFocus?: boolean;
   /** A message went into the task's outbox. */
   onSent?: () => void;
@@ -123,13 +126,13 @@ export function Composer({
   const sending = useRef(false);
   // Where Send was pressed while the gateway said who it is again (`waits`).
   const asked = useRef<string | null>(null);
-  const view = composerView(transcript, bot.name, connected);
+  const view = composerView(transcript, bot.name, connected, answersHere);
   // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
   // task just created follows its first message.
   const told = useRef<Map<string, string> | null>(null);
   told.current ??= new Map(
     autoFocus
-      ? (transcript?.outbox ?? []).map((m) => [m.id, spokenState(m, connected, null)!])
+      ? (transcript?.outbox ?? []).map((m) => [m.id, spokenState(m, connected, null, answersHere)!])
       : [],
   );
   useEffect(() => {
@@ -138,6 +141,7 @@ export function Composer({
         transcript?.outbox.find((m) => m.id === id),
         connected,
         said,
+        answersHere,
       );
       if (now !== null && now !== said) say(now);
       if (now === null || now === OUTBOX_WORDS.sent) told.current!.delete(id);
@@ -187,7 +191,7 @@ export function Composer({
         held.sent(taskKey, messageId);
         const said =
           view.mode === "hold"
-            ? `${O.held}. ${O.answerElsewhere}`
+            ? `${O.held}. ${answersHere ? O.answerAbove : O.answerElsewhere}`
             : view.stopping
               ? O.queued
               : first;

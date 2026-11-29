@@ -20,7 +20,8 @@
 // the task settles. The note coming or going keeps the reader at the same message.
 // A bot's questions are cards among the rows (presentation/questions.ts); opening a
 // task that waits for an answer brings its card into view once, unless the reader
-// moved first, and a question that comes while the chat is open moves nothing.
+// moved first, and a question that comes while the chat is open moves nothing. A
+// card's own field that has the focus is kept above the keyboard.
 
 import {
   LIVE_UPDATES_NOT_STARTED,
@@ -62,7 +63,7 @@ import { GatewayEvent } from "../components/GatewayEvent.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { SentFiles } from "../components/SentFiles.tsx";
 import { Access } from "../components/Access.tsx";
-import { QuestionCard } from "../components/QuestionCard.tsx";
+import { AskedLine, QuestionCard, type FieldRow } from "../components/QuestionCard.tsx";
 import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Button, Dot, Txt } from "../components/ui.tsx";
@@ -75,7 +76,12 @@ import { failureInChat, refreshNoteShown, refreshNoteWords } from "../presentati
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { chatRows, runningWords } from "../transcript.ts";
 import { withOutgoing, type OutgoingRow, type ShownRow } from "../presentation/outbox.ts";
-import { cardToShow, withQuestions, type ChatShownRow } from "../presentation/questions.ts";
+import {
+  answersHere,
+  cardToShow,
+  withQuestions,
+  type ChatShownRow,
+} from "../presentation/questions.ts";
 
 /** A row's words with any credential this host holds scrubbed out. */
 function redactRow(row: ShownRow, redact: (text: string) => string): ShownRow {
@@ -468,6 +474,7 @@ export function Chat({
   );
 
   const items = transcript?.items.length ?? 0;
+  const here = answersHere(transcript, state.connection);
   const rows: ChatShownRow[] = transcript
     ? withQuestions(
         withOutgoing(
@@ -476,8 +483,10 @@ export function Chat({
           online,
           bot.name,
           canWrite(state.connection),
+          here,
         ).map((row) => redactRow(row, redact)),
         transcript,
+        state.connection,
       )
     : [];
   // The question opening brings into view: only when the task waited for an answer as it opened.
@@ -487,8 +496,7 @@ export function Chat({
   );
   const shownCard = transcript ? cardToShow(transcript) : null;
   const hasConversation =
-    items > 0 ||
-    rows.some((row) => row.kind === "bot" || row.kind === "outgoing" || row.kind === "question");
+    items > 0 || rows.some((row) => ["bot", "outgoing", "question", "asked"].includes(row.kind));
   const running = rows.find((row) => row.kind === "running");
   const note = refreshNoteShown(state, phase, failed) ? refreshNoteWords(failed) : null;
   // The note is above every row: when it comes, goes or changes, the rows move at the same width,
@@ -555,6 +563,26 @@ export function Chat({
       scroller.current?.scrollTo({ y, animated: false });
       scrollY.current = y;
     });
+  };
+  // A card's own-answer field with the focus: once the keyboard takes room, it stays above it.
+  const field = useRef<FieldRow | null>(null);
+  const revealField = () => {
+    const row = field.current;
+    const view = scroller.current;
+    if (!row || !view) return;
+    view.measureInWindow((_vx, viewY, _vw, viewHeight) =>
+      row.measureInWindow((_x, y, _w, height) => {
+        const below = y + height + S["space-2"] - (viewY + viewHeight);
+        if (below <= 0) return;
+        const to = scrollY.current + below;
+        scroller.current?.scrollTo({ y: to, animated: true });
+        scrollY.current = to;
+      }),
+    );
+  };
+  const fieldFocused = (row: FieldRow | null) => {
+    field.current = row;
+    revealField();
   };
   /** Mark the messages with files that are on screen now; a message once seen stays so. */
   const look = () => {
@@ -705,7 +733,9 @@ export function Chat({
           const changes =
             (previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row)) ||
             row.kind === "question" ||
-            previous?.kind === "question";
+            row.kind === "asked" ||
+            previous?.kind === "question" ||
+            previous?.kind === "asked";
           return (
             <View
               key={rowKey(row)}
@@ -719,7 +749,10 @@ export function Chat({
                   taskKey={task.key}
                   connection={state.connection}
                   run={transcript?.runs.find((run) => run.id === row.card.runId)}
+                  onFieldFocus={fieldFocused}
                 />
+              ) : row.kind === "asked" ? (
+                <AskedLine row={row} connection={state.connection} />
               ) : (
                 <RowView
                   row={row}
@@ -806,6 +839,7 @@ export function Chat({
             settle();
             look();
             bringIntoView();
+            revealField();
           }}
           onContentSizeChange={(contentWidth, height) => {
             setContentHeight(height);
@@ -880,6 +914,7 @@ export function Chat({
             connected={online}
             connection={state.connection}
             draft={task.key}
+            answersHere={here}
             autoFocus={autoFocus}
             onSent={toEnd}
           />

@@ -3,17 +3,27 @@
 // lines, and "Type your own answer"; one question with one answer is answered by tapping an
 // option or sending a typed answer, and several answers or several questions by "Send answer"
 // or "Send answers" at the foot, with how far the answers are. A choice shows at once and stays
-// while the answer goes. If the gateway refuses it or the connection is lost, the card says so
-// in the gateway's words and offers Try again, which sends the same answer or dismissal once
-// more; core sends nothing while one is on its way, and nothing for a question no longer open.
-// Settled, it folds to each title and what was answered, or how it ended, which VoiceOver reads
-// as one sentence. A record this app can't answer is shown readable. On a connection that can't
-// answer, the card shows in full without its controls, with the way to get access: the line at
-// the foot of the chat, or, while the connection writes, the same line here. Every word the
-// gateway sent is scrubbed of this host's credentials.
+// while the answer goes. What is chosen and typed, and the last press, are kept outside the card
+// (`question-drafts.ts`), so leaving the chat loses nothing. A press is bound to the gateway the
+// card was shown for and goes only there (`stamp`): while that gateway isn't connected, or is
+// saying who it is again, it waits, and it never goes to another. If the gateway refuses it or
+// the connection is lost, the card says so in the gateway's words and offers Try again, which
+// sends exactly what was pressed once more; core reads the gateway's list first when the last
+// reply was lost, so nothing is answered twice. Settled, it folds to each title and what was
+// answered, or how it ended, which VoiceOver reads as one sentence. A record this app can't answer
+// is shown readable. On a connection that can't answer, the card shows in full without its
+// controls, with the way to get access: the line at the foot of the chat, or, while the
+// connection writes, the same line here. Every word the gateway sent is scrubbed of this host's
+// credentials, after an answer is matched to its option.
 
-import type { ConnectionState, QuestionCard as Question, QuestionItem, Run } from "@clawtrate/core";
-import { useState, type ReactNode } from "react";
+import type {
+  ConnectionState,
+  GatewayStamp,
+  QuestionCard as Question,
+  QuestionItem,
+  Run,
+} from "@clawtrate/core";
+import { useEffect, useRef, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
 import { Pressable, TextInput, View } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { LETTERS } from "../../../../packages/ui/src/cards/model.ts";
@@ -35,15 +45,19 @@ import {
   sendWords,
   typedDraft,
   unanswerableTitle,
-  type Drafts,
 } from "../../../../packages/ui/src/cards/question-draft.ts";
+import { refusalWords } from "../presentation/composer.ts";
 import { CONVERSATION_WORDS } from "../presentation/conversation-words.ts";
+import { OUTBOX_WORDS } from "../presentation/outbox.ts";
 import {
+  ASKED_WORDS,
   optionSpoken,
   redactCard,
   settledLines,
   settledSpoken,
+  type AskedRow,
 } from "../presentation/questions.ts";
+import { questionKey, type QuestionAttempt } from "../question-drafts.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { Access } from "./Access.tsx";
@@ -54,26 +68,89 @@ import { Button, Txt } from "./ui.tsx";
 const OPTION_ROW = 52;
 const OWN_FIELD = 48;
 
+/** The own-answer field's row, which the chat keeps above the keyboard while it has the focus. */
+export type FieldRow = Pick<ComponentRef<typeof View>, "measureInWindow">;
+
 export function QuestionCard({
   card,
   botName,
   taskKey,
   connection,
   run,
+  onFieldFocus,
 }: {
   card: Question;
   botName: string;
   taskKey: string;
   connection: ConnectionState;
   /** The run that asked, for how a closed card says it ended. */
-  run: Pick<Run, "state"> | undefined;
+  run: Pick<Run, "state" | "outcomeKnown"> | undefined;
+  /** An own-answer field took the focus (its row), or gave it up (null). */
+  onFieldFocus?: ((row: FieldRow | null) => void) | undefined;
 }) {
-  const { redact } = useRuntime();
-  const shown = redactCard(card, redact);
+  const { redact, drafts, questions } = useRuntime();
+  // The gateway the card is shown for: its answer so far is that gateway's, and goes only there.
+  const gatewayId = drafts.shown(connection);
+  const key = questionKey(gatewayId ?? `#${connection.target}`, taskKey, card.id);
+  const settled = card.status !== "pending";
+  // Settled, what was chosen, typed and pressed for it goes.
+  useEffect(() => {
+    if (settled) questions.clear(key);
+  }, [settled, key, questions]);
   const name = redact(botName);
-  if (shown.status !== "pending") return <Folded card={shown} run={run} />;
+  if (settled) return <Folded card={card} run={run} />;
+  const shown = redactCard(card, redact);
   if (!shown.ordinary) return <Unanswerable card={shown} name={name} />;
-  return <Pending card={shown} name={name} taskKey={taskKey} connection={connection} />;
+  return (
+    <Pending
+      card={shown}
+      name={name}
+      taskKey={taskKey}
+      connection={connection}
+      entryKey={key}
+      stamp={{ gatewayId, target: connection.target }}
+      onFieldFocus={onFieldFocus}
+    />
+  );
+}
+
+/**
+ * An open ask-user call on a connection the gateway sends no questions (conversation.md 7.10):
+ * its line and the question from the call's arguments, read as one, and why it can't be answered
+ * here. On a read-only connection the way to more access is the line at the foot of the chat;
+ * on one that writes, the same line asks for answering here.
+ */
+export function AskedLine({ row, connection }: { row: AskedRow; connection: ConnectionState }) {
+  const { redact } = useRuntime();
+  const question = redact(row.question);
+  const writes = canWrite(connection);
+  return (
+    <Frame testID="question-asked">
+      <View
+        testID="question-asked-line"
+        accessible
+        accessibilityLabel={[row.title, question, writes ? "" : ASKED_WORDS.readOnly]
+          .filter((part) => part)
+          .join(". ")}
+        style={{ gap: S["space-2"] }}
+      >
+        <Txt size={S["text-md"]} color="text-muted">
+          {row.title}
+        </Txt>
+        {question !== "" && (
+          <Txt testID="question-asked-text" size={S["text-base"]}>
+            {question}
+          </Txt>
+        )}
+        {!writes && (
+          <Txt testID="question-asked-note" size={S["text-sm"]} color="text-muted">
+            {ASKED_WORDS.readOnly}
+          </Txt>
+        )}
+      </View>
+      {writes && <Access connection={connection} need="answer" testID="question-access" />}
+    </Frame>
+  );
 }
 
 function Frame({
@@ -131,9 +208,17 @@ function LetterTile({ letter, chosen = false }: { letter: string; chosen?: boole
   );
 }
 
-function Folded({ card, run }: { card: Question; run: Pick<Run, "state"> | undefined }) {
+/** The settled card, from the card as the gateway sent it: matched first, then scrubbed. */
+function Folded({
+  card,
+  run,
+}: {
+  card: Question;
+  run: Pick<Run, "state" | "outcomeKnown"> | undefined;
+}) {
   const { c } = useTheme();
-  const lines = settledLines(card, run);
+  const { redact } = useRuntime();
+  const lines = settledLines(card, run, redact);
   return (
     <Frame testID="question-folded" folded label={settledSpoken(lines)}>
       {lines.map((line) => (
@@ -203,48 +288,105 @@ function Pending({
   name,
   taskKey,
   connection,
+  entryKey: key,
+  stamp,
+  onFieldFocus,
 }: {
   card: Question;
   name: string;
   taskKey: string;
   connection: ConnectionState;
+  entryKey: string;
+  /** Where the card was shown: a press goes only to that gateway. */
+  stamp: GatewayStamp;
+  onFieldFocus?: ((row: FieldRow | null) => void) | undefined;
 }) {
-  const { send } = useRuntime();
+  const { send, redact, questions } = useRuntime();
   const { c } = useTheme();
   const items = card.questions;
   const several = items.length > 1;
   const instant = answersAtOnce(items);
-  const [drafts, setDrafts] = useState<Drafts>({});
-  // What the last press sent, which Try again sends once more.
-  const [tried, setTried] = useState<"answer" | "dismiss" | null>(null);
+  const entry = useSyncExternalStore(questions.subscribe, () => questions.get(key));
+  const drafts = entry.choices;
   const readOnly = readsOnly(connection.status === "connected", connection.canAnswer);
-  const busy = card.submitting;
+  const busy = card.submitting || entry.sending || entry.waiting;
+  // The gateway the card was shown for is connected and has said so: a press can go now.
+  const reachable =
+    connection.status === "connected" &&
+    stamp.gatewayId !== null &&
+    connection.gatewayId === stamp.gatewayId;
+  const fields = useRef(new Map<string, FieldRow | null>());
+  // A press from a card no longer in the chat does nothing.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
-  const answer = (next: Drafts = drafts) => {
-    if (busy || readOnly) return;
-    setTried("answer");
-    void send({
-      type: "answerQuestion",
-      key: taskKey,
-      questionId: card.id,
-      answers: answersOf(items, next),
-    }).catch(() => {});
+  /** The attempt goes to core, bound to where the card was shown; its outcome is this entry's. */
+  const dispatch = (attempt: QuestionAttempt) => {
+    questions.update(key, (now) => ({ ...now, waiting: false, sending: true, refused: null }));
+    const sent =
+      attempt.kind === "dismiss"
+        ? send({ type: "dismissQuestion", key: taskKey, questionId: card.id, stamp })
+        : send({
+            type: "answerQuestion",
+            key: taskKey,
+            questionId: card.id,
+            answers: attempt.answers,
+            stamp,
+          });
+    void sent.then(
+      () => questions.update(key, (now) => ({ ...now, sending: false })),
+      (error: unknown) =>
+        questions.update(key, (now) => ({ ...now, sending: false, refused: refusalWords(error) })),
+    );
   };
-  const dismiss = () => {
-    if (busy || readOnly) return;
-    setTried("dismiss");
-    void send({ type: "dismissQuestion", key: taskKey, questionId: card.id }).catch(() => {});
+  /**
+   * A press: what it sends is taken now, from the kept answer and not this render's copy, and
+   * goes at once, or once the gateway the card was shown for is back. Nothing else is taken
+   * while one waits or goes.
+   */
+  const go = (attempt: QuestionAttempt) => {
+    const now = questions.get(key);
+    if (!mounted.current || readOnly || card.submitting || now.sending || now.waiting) return;
+    questions.update(key, (was) => ({ ...was, attempt, refused: null, waiting: !reachable }));
+    if (reachable) dispatch(attempt);
   };
+  // A press that waits goes once the gateway it was shown for is connected and says so; while
+  // another is, this card is that gateway's and has an answer of its own.
+  useEffect(() => {
+    if (entry.waiting && entry.attempt && reachable && !card.submitting) dispatch(entry.attempt);
+  });
+
+  const answer = () =>
+    go({ kind: "answer", answers: answersOf(items, questions.get(key).choices) });
+  const dismiss = () => go({ kind: "dismiss" });
   const choose = (item: QuestionItem, index: number) => {
-    if (busy || readOnly) return;
-    const next = { ...drafts, [item.id]: chooseOption(item, draftOf(drafts, item.id), index) };
-    setDrafts(next);
-    if (instant) answer(next);
+    const now = questions.get(key);
+    if (!mounted.current || readOnly || card.submitting || now.sending || now.waiting) return;
+    const choices = {
+      ...now.choices,
+      [item.id]: chooseOption(item, draftOf(now.choices, item.id), index),
+    };
+    // Another answer is put together: Try again is for what was pressed, not for this.
+    questions.update(key, (was) => ({ ...was, choices, attempt: null, refused: null }));
+    if (instant) go({ kind: "answer", answers: answersOf(items, choices) });
   };
   const type = (item: QuestionItem, own: string) => {
-    if (busy) return;
-    setDrafts((current) => ({ ...current, [item.id]: typedDraft(own) }));
+    const now = questions.get(key);
+    if (card.submitting || now.sending || now.waiting) return;
+    questions.update(key, (was) => ({
+      ...was,
+      choices: { ...was.choices, [item.id]: typedDraft(own) },
+      attempt: null,
+      refused: null,
+    }));
   };
+  // Why the last press didn't go, while the answer is still the one pressed.
+  const failure = entry.attempt && !busy ? (entry.refused ?? card.error) : null;
 
   return (
     <Frame testID="question-card">
@@ -343,6 +485,10 @@ function Pending({
             </View>
             {item.allowsOther && !readOnly && (
               <View
+                testID="question-own-row"
+                ref={(row) => {
+                  fields.current.set(item.id, row);
+                }}
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
@@ -362,6 +508,8 @@ function Pending({
                   value={draft.own}
                   editable={!busy}
                   onChangeText={(text) => type(item, text)}
+                  onFocus={() => onFieldFocus?.(fields.current.get(item.id) ?? null)}
+                  onBlur={() => onFieldFocus?.(null)}
                   returnKeyType={instant ? "send" : "done"}
                   onSubmitEditing={() => {
                     if (instant && typed) answer();
@@ -383,7 +531,7 @@ function Pending({
                     accessibilityState={{ disabled: !typed || busy }}
                     disabled={!typed}
                     hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
-                    onPress={() => answer()}
+                    onPress={answer}
                     style={{
                       width: TOUCH.roundButton,
                       height: TOUCH.roundButton,
@@ -409,12 +557,19 @@ function Pending({
             {W.readOnly}
           </Txt>
         ))}
-      {instant && busy && (
-        <Txt testID="question-sending" size={S["text-sm"]} color="text-muted">
-          {sendWords(true, false)}
+      {entry.waiting ? (
+        <Txt testID="question-waiting" size={S["text-sm"]} color="text-muted">
+          {OUTBOX_WORDS.reconnect}
         </Txt>
+      ) : (
+        instant &&
+        busy && (
+          <Txt testID="question-sending" size={S["text-sm"]} color="text-muted">
+            {sendWords(true, false)}
+          </Txt>
+        )
       )}
-      {card.error !== null && !busy && (
+      {failure !== null && (
         <View
           testID="question-error"
           accessibilityRole="alert"
@@ -429,12 +584,15 @@ function Pending({
             <Txt size={S["text-sm"]} weight="strong">
               {W.couldNotSend}
             </Txt>
-            {` ${card.error}`}
+            {` ${redact(failure)}`}
           </Txt>
-          {tried !== null && !readOnly && (
+          {!readOnly && (
             <Button
               label={CONVERSATION_WORDS.tryAgain}
-              onPress={() => (tried === "dismiss" ? dismiss() : answer())}
+              onPress={() => {
+                const attempt = questions.get(key).attempt;
+                if (attempt) go(attempt);
+              }}
               testID="question-try-again"
             />
           )}
@@ -448,7 +606,7 @@ function Pending({
             large
             disabled={!readyToSend(items, drafts)}
             busy={busy}
-            onPress={() => answer()}
+            onPress={answer}
             testID="question-send"
           />
           <Txt
