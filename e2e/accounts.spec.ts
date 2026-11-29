@@ -766,10 +766,17 @@ test("F-474: a browser sign-in with the code pasted back lands where the screen 
   });
   const refused = await reads.stop();
   // Said only when known, and then true: another bot's refreshed view lists it as inherited.
+  // This check's own read can meet the same refusal: it is asked again until the gateway answers.
   if ((await landedSaid(settings, refused, /^Every bot can use it/)) !== "unknown")
-    expect(
-      (await view("otto", "acme"))?.profiles.find((p) => p.profileId === "acme:browse")?.source,
-    ).toBe("inherited");
+    await expect
+      .poll(
+        async () =>
+          (await view("otto", "acme").catch(() => undefined))?.profiles.find(
+            (p) => p.profileId === "acme:browse",
+          )?.source,
+        { timeout: 45_000, intervals: [1_000, 2_000, 4_000, 8_000] },
+      )
+      .toBe("inherited");
   // The pasted code went to the gateway; the host sent none of it back.
   expect(frames.some((frame) => frame.includes(answered.code))).toBe(false);
   await settings.getByRole("textbox", { name: "Label" }).fill("Browse");
