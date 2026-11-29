@@ -1174,8 +1174,7 @@ function MachineSection({
       reader.invalidate();
       setReadStatus("waiting");
     };
-    // `readNumbered` asks with the newest `ask`, which is listed.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // `ask` is listed: other nodes named are read again (`readNumbered` asks with the newest).
   }, [ask, online, reader, connectedAt]);
   // Times are read against when the facts were read.
   const now = facts?.readAt ?? 0;
