@@ -4,7 +4,6 @@
 // iPhone's search screen both read them from here.
 
 import type { Bot, ClawtrateState, MessageHit, MessageSearch, Transcript } from "@clawtrate/core";
-import { withoutSaidErrors } from "../live.ts";
 import { messageOf } from "../message-words.ts";
 import { plural, type IndexedLink } from "./match.ts";
 
@@ -361,11 +360,13 @@ export type OpeningOutcome =
 /**
  * A message opens only once its task's loaded history holds it (search.md §9), and only while
  * the task still holds the session the result came from. Null while the history is loading.
+ * `drawn` is what the conversation draws of the history: a message it leaves out never opens.
  */
 export function openingOutcome(
   state: Pick<ClawtrateState, "bots" | "tasksByBot" | "transcripts">,
   botName: (id: string) => string,
   open: OpeningHit,
+  drawn: (transcript: Transcript) => Transcript,
 ): OpeningOutcome | null {
   const transcript = state.transcripts[open.key];
   if (!transcript || transcript.status === "loading") return null;
@@ -377,10 +378,7 @@ export function openingOutcome(
       line: SEARCH_WORDS.loadFailed(transcript.error ?? "the gateway refused"),
     };
   // The history read for this hit's own task, holding the message: only then does it open.
-  if (
-    transcript.sessionKey === open.key &&
-    messageOf(withoutSaidErrors(transcript), open.messageId)
-  )
+  if (transcript.sessionKey === open.key && messageOf(drawn(transcript), open.messageId))
     return { status: "open" };
   const unheld = unheldLine(state, open.key, open.wasListed);
   if (unheld) return { status: "gone", line: unheld };
