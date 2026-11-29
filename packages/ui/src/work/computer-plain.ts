@@ -37,23 +37,33 @@ export function machineRows(facts: {
   };
 }
 
-/** What "Prepare it again" found, kept until the tab is next opened. */
+/**
+ * What "Prepare it again" found: a failure, with its reason, kept while the tab lives (the gateway
+ * gives the reason only to the prepare, and retires the desktop after it).
+ */
 export type PrepareTried = { reason: string | null };
 
 export type DesktopLine =
   | { kind: "unavailable"; detail: string | null }
-  | { kind: "prepare-failed"; detail: string | null };
+  | {
+      kind: "prepare-failed";
+      detail: string | null;
+      /** The tab has been opened again since: Prepare it again is offered again. */
+      again: boolean;
+    };
 
 /**
  * The gateway desktop's line. A desktop that isn't prepared and gives no reason is only idle (the
- * gateway retires it a minute after its last use): nothing is said. A failed prepare says so once,
- * with the reason the prepare gave, and offers nothing more.
+ * gateway retires it a minute after its last use): nothing is said, unless a prepare of it failed.
+ * A failed prepare says so with the reason the prepare gave; it offers nothing more until the tab
+ * is opened again (`again`), when it offers Prepare it again beside the same statement.
  */
 export function desktopLine(
   desktop: MachineFacts["desktop"],
   tried: PrepareTried | null,
+  again = false,
 ): DesktopLine | null {
-  if (tried) return { kind: "prepare-failed", detail: words.reasonDetail(tried.reason) };
+  if (tried) return { kind: "prepare-failed", detail: words.reasonDetail(tried.reason), again };
   if (!desktop || desktop.available || !desktop.error) return null;
   return { kind: "unavailable", detail: words.reasonDetail(desktop.error) };
 }

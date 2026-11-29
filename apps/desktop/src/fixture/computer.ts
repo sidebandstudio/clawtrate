@@ -15,6 +15,10 @@
 //             desktophold (as desktopfail, but the prepare answers only on releasePrepare(); reads
 //               meanwhile find it idle, and after desktopUp() they find it available)
 //             desktoprefused (the gateway's desktop isn't available, and the prepare is refused)
+//             desktopholdok (the prepare answers only on releasePrepare(), and works; reads
+//               meanwhile find the desktop not available, with a reason)
+//             (desktopfail and desktoprefused: as the gateway does, a read after a prepare finds the
+//               desktop not available with no reason)
 //             nopluginemptydesktop (no plugin, no action; the gateway's desktop isn't available)
 //             nopluginemptyfail (no plugin, no action; the first machine read fails as a whole)
 //             (complexlater: complexquestion with laterquestion's later answered card)
@@ -89,6 +93,7 @@ export const COMPUTER_STATES = [
   "desktopidle",
   "desktophold",
   "desktoprefused",
+  "desktopholdok",
   "nopluginemptydesktop",
   "nopluginemptyfail",
 ] as const;
@@ -453,6 +458,8 @@ export function computerFixture(
   let tabReads = 0;
   let shownTab = 0;
   let prepared = false;
+  /** A prepare was asked for: the gateway retires a desktop whose prepare failed, reason and all. */
+  let probed = false;
   let machineReads = 0;
   /** `desktophold`: the prepare still out, its answer waiting; and whether the desktop came up. */
   let heldPrepare: (() => void) | null = null;
@@ -824,9 +831,10 @@ export function computerFixture(
       if (mode === "machinefail" && machineReads > 1) throw new Error("The gateway didn't answer.");
       if ((mode === "machinefirstfail" || mode === "nopluginemptyfail") && machineReads === 1)
         throw new Error("The gateway didn't answer.");
+      if (probe) probed = true;
       if (probe && mode === "desktoprefused")
         throw new Error("The gateway refused to prepare its desktop.");
-      if (probe && mode === "desktophold") {
+      if (probe && (mode === "desktophold" || mode === "desktopholdok")) {
         preparing = true;
         const answer = facts(key, probe);
         return new Promise<typeof answer>((resolve) => {
@@ -838,6 +846,7 @@ export function computerFixture(
     },
     /** `desktophold`: the prepare that is out answers. */
     releasePrepare: () => {
+      if (mode === "desktopholdok") desktopUp = true;
       heldPrepare?.();
       heldPrepare = null;
     },
@@ -904,17 +913,26 @@ export function computerFixture(
                 : preparing
                   ? { available: false, error: null }
                   : { available: false, error: "No display is attached." }
-            : mode === "desktopfail" || mode === "desktoprefused" || mode === "nopluginemptydesktop"
-              ? {
-                  available: false,
-                  // What the prepare itself answered: a code, a reason, and a command to run.
-                  error: probe
-                    ? "DESKTOP_START_FAILED: The display didn't start in time. Run `desktop restart` to try again."
-                    : "No display is attached.",
-                }
-              : mode === "desktopidle"
-                ? { available: false, error: null }
-                : null,
+            : mode === "desktopholdok"
+              ? probe || desktopUp
+                ? { available: true, error: null }
+                : { available: false, error: "No display is attached." }
+              : mode === "desktopfail" ||
+                  mode === "desktoprefused" ||
+                  mode === "nopluginemptydesktop"
+                ? {
+                    available: false,
+                    // What the prepare itself answered: a code, a reason, and a command to run. A
+                    // read after a prepare finds the desktop retired, with no reason.
+                    error: probe
+                      ? "DESKTOP_START_FAILED: The display didn't start in time. Run `desktop restart` to try again."
+                      : probed
+                        ? null
+                        : "No display is attached.",
+                  }
+                : mode === "desktopidle"
+                  ? { available: false, error: null }
+                  : null,
       readAt: Date.now(),
     };
   }

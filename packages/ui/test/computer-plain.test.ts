@@ -80,12 +80,13 @@ describe("the gateway's desktop (F-150, #1243)", () => {
     ).toEqual({ kind: "unavailable", detail: "The desktop is busy." });
   });
 
-  it("after a failed prepare: says what it found, once, until the tab is next opened", () => {
+  it("after a failed prepare: says what it found, with no button until the tab is next opened", () => {
     const failed = prepareResult({ available: false, error: "The display didn't start." });
     expect(failed).toEqual({ reason: "The display didn't start." });
     expect(desktopLine({ available: false, error: null }, failed)).toEqual({
       kind: "prepare-failed",
       detail: "The display didn't start.",
+      again: false,
     });
     // A later plain read, with the reason gone, keeps what the prepare found.
     expect(afterRead(failed, { available: false, error: null }, true)).toBe(failed);
@@ -96,7 +97,24 @@ describe("the gateway's desktop (F-150, #1243)", () => {
       reason: "The desktop is busy.",
     });
     // A failed prepare with no reason still says it failed, with no "i".
-    expect(desktopLine(null, { reason: null })).toEqual({ kind: "prepare-failed", detail: null });
+    expect(desktopLine(null, { reason: null })).toEqual({
+      kind: "prepare-failed",
+      detail: null,
+      again: false,
+    });
+  });
+
+  it("F-150: opened again after a failed prepare, the gateway now silent about the reason, the statement stays and Prepare it again is offered", () => {
+    const failed = prepareResult({ available: false, error: "The display didn't start." });
+    // The gateway retired the desktop: a read on reopening has no reason.
+    const kept = afterRead(failed, { available: false, error: null }, true);
+    expect(desktopLine({ available: false, error: null }, kept, true)).toEqual({
+      kind: "prepare-failed",
+      detail: "The display didn't start.",
+      again: true,
+    });
+    // A desktop never tried, idle with no reason, still says nothing, opened again or not.
+    expect(desktopLine({ available: false, error: null }, null, true)).toBeNull();
   });
 
   it("F-150: a read begun while the prepare was out keeps its result, whatever it says", () => {

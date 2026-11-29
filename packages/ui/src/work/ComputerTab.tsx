@@ -1075,23 +1075,27 @@ function MachineSection({
       }),
     [bridge, taskKey, namedKey],
   );
-  // What "Prepare it again" found, until the tab is next opened, and whether one is out. Reads
-  // are numbered as they start: a kept failure is ended only by a read begun after the prepare
-  // answered.
+  // What "Prepare it again" found, and whether one is out. Reads are numbered as they start: a
+  // kept failure is ended only by a read begun after the prepare answered. The failure is kept
+  // while the tab lives, since the gateway gives its reason only to the prepare; each showing of
+  // the tab has its number, and a failure from an earlier showing offers Prepare it again.
   const [tried, setTried] = useState<PrepareTried | null>(null);
+  const [triedIn, setTriedIn] = useState(0);
+  const [showing, setShowing] = useState(0);
   const [preparing, setPreparing] = useState(false);
   const preparingNow = useRef(false);
   const started = useRef(0);
   const triedAt = useRef(0);
   const shownFor = useRef(0);
-  // Leaving the tab (or the connection) ends it: opened again, the tab offers Prepare again.
+  // Leaving the tab (or the connection) ends a prepare still out; a failure it found stays, and
+  // opened again, the tab offers Prepare it again beside it.
   useEffect(() => {
     if (!online) return;
     return () => {
       shownFor.current += 1;
       preparingNow.current = false;
       setPreparing(false);
-      setTried(null);
+      setShowing(shownFor.current);
     };
   }, [online]);
   const keep = useCallback((answer: MachineFacts, seq: number) => {
@@ -1141,11 +1145,14 @@ function MachineSection({
       if (shown !== shownFor.current) return;
       triedAt.current = started.current;
       setTried(result);
+      setTriedIn(shown);
       preparingNow.current = false;
       setPreparing(false);
-      // Its facts are the newest when nothing was asked since; otherwise the newer read's are.
+      // Its facts are the newest when nothing was asked since. A read begun while it was out may
+      // have found the desktop as it was before: a fresh read, begun now, says how it is.
       if (answer && seq === started.current)
         reader.read(() => Promise.resolve({ answer, seq }), false);
+      else if (answer) reader.read(readNumbered, false);
     };
     ask(true).then(
       (answer) => found(prepareResult(answer.desktop), answer),
@@ -1181,7 +1188,7 @@ function MachineSection({
     setting: setting ?? null,
     browser,
   });
-  const desktop = desktopLine(facts?.desktop ?? null, tried);
+  const desktop = desktopLine(facts?.desktop ?? null, tried, tried !== null && triedIn !== showing);
   // Without the plugin, a machine with nothing to report is no section at all; a read that failed
   // is something to report.
   const empty =
@@ -1314,7 +1321,7 @@ function MachineSection({
             }
             detail={desktop.detail}
           >
-            {desktop.kind === "unavailable" && (
+            {(desktop.kind === "unavailable" || desktop.again) && (
               <button
                 type="button"
                 className="button"

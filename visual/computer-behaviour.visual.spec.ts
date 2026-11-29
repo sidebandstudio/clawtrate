@@ -871,7 +871,7 @@ test.describe("the computer button, recovery and the machine", () => {
     );
   });
 
-  test("F-150: a prepare that fails says what it found, once, with its own reason, and isn't offered again until the tab is opened again", async ({
+  test("F-150: a prepare that fails says what it found, with its own reason, and is offered again beside it once the tab is opened again, the gateway now silent about the reason", async ({
     page,
   }) => {
     await openFixture(page, `${OTTO_COMPUTER}&computer=desktopfail`, "light");
@@ -888,15 +888,67 @@ test.describe("the computer button, recovery and the machine", () => {
     expect((await sentOf(page, "readMachine")).filter((each) => each.probe === true)).toHaveLength(
       1,
     );
-    // Opened again, the tab reads the desktop afresh and offers to prepare it again.
+    // Opened again: the gateway retired the desktop and gives no reason now, so the read on
+    // reopening finds it idle. The statement stays, and Prepare it again is offered beside it.
+    const plain = async () =>
+      (await sentOf(page, "readMachine")).filter((each) => each.probe === false).length;
+    const before = await plain();
     await page.getByRole("tab", { name: "Details" }).click();
     await page.getByRole("tab", { name: "Computer" }).click();
-    await expect(
-      computerPanel(page).getByTestId("computer-machine").getByRole("button", {
-        name: "Prepare it again",
-      }),
-    ).toBeVisible();
-    await expect(computerPanel(page).getByTestId("computer-prepare-failed")).toHaveCount(0);
+    await expect.poll(plain).toBeGreaterThan(before);
+    const again = computerPanel(page).getByTestId("computer-machine");
+    await expect(again.getByTestId("computer-prepare-failed").getByRole("alert")).toHaveText(
+      "Couldn't prepare the gateway's desktop. Prepare it again",
+    );
+    await expect(again.locator("#computer-desktop-prepare-failed-why")).toHaveText(
+      "The display didn't start in time.",
+    );
+    await again.getByRole("button", { name: "Prepare it again" }).click();
+    await expect
+      .poll(
+        async () =>
+          (await sentOf(page, "readMachine")).filter((each) => each.probe === true).length,
+      )
+      .toBe(2);
+    // Failed once more in this showing: no button again.
+    await expect(again.getByRole("button", { name: "Prepare it again" })).toHaveCount(0);
+  });
+
+  test("F-150: a prepare that works while a read is out ends the older unavailable line", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=desktopholdok`, "light");
+    const machine = computerPanel(page).getByTestId("computer-machine");
+    await machine.getByRole("button", { name: "Prepare it again" }).click();
+    await expect(machine.getByRole("button", { name: "Preparing…" })).toBeDisabled();
+    // A read made while the prepare is out (the connection's time changes, as on a reconnect),
+    // which finds the desktop as it was: not available.
+    const plain = async () =>
+      (await sentOf(page, "readMachine")).filter((each) => each.probe === false).length;
+    const before = await plain();
+    await page.evaluate(() => {
+      type S = { connection: { connectedAt: number | null } };
+      (
+        window as unknown as { clawtrateFixture: { setState(change: (s: S) => S): void } }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, connectedAt: (state.connection.connectedAt ?? 0) + 1 },
+      }));
+    });
+    await expect.poll(plain).toBeGreaterThan(before);
+    const after = await plain();
+    await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { releasePrepare(): void } }
+      ).clawtrateFixture.releasePrepare(),
+    );
+    // The prepare worked: a fresh read, begun after it, finds the desktop available.
+    await expect.poll(plain).toBeGreaterThan(after);
+    await expect(machine.getByTestId("computer-desktop")).toHaveCount(0);
+    await expect(machine.getByTestId("computer-prepare-failed")).toHaveCount(0);
+    await expect(machine.getByRole("button", { name: /Prepare it again|Preparing…/ })).toHaveCount(
+      0,
+    );
   });
 
   test("F-150: a prepare the gateway refuses says it couldn't prepare the desktop, with the refusal behind the i", async ({
