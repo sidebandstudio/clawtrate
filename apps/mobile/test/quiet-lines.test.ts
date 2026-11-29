@@ -166,6 +166,20 @@ describe("the iPhone's Home after a quiet line", () => {
     client.stop();
   });
 
+  it("F-560: the same when the chat is opened after the note and left, with no other event", async () => {
+    const gateway = replied();
+    const { client, store } = await onPhone(gateway);
+    const iphone = phone(client, store);
+    await noteArrives(gateway, client);
+    expect(iphone.home()).toEqual({ botUnread: true, preview: NOTE_LISTED, taskUnread: true });
+    await iphone.open();
+    expect(iphone.home()).toEqual({ botUnread: false, preview: REPLY, taskUnread: false });
+    iphone.leave();
+    await until(() => client.state.quietTails?.[KEY]?.end != null);
+    expect(iphone.home()).toEqual({ botUnread: false, preview: REPLY, taskUnread: false });
+    client.stop();
+  });
+
   it("F-560: the same when the note came while the app was closed, after a cold launch", async () => {
     const gateway = replied();
     const store = settings();
