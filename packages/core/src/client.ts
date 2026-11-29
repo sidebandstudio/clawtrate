@@ -29,6 +29,7 @@ import {
   GatewayBrowserDeviceAuthLifecycle,
   GatewayProtocolClient,
   GatewayProtocolRequestError,
+  GatewayProtocolRequestTimeoutError,
   PROTOCOL_VERSION,
   shouldPauseGatewayReconnect,
   type EventFrame,
@@ -381,6 +382,7 @@ import {
   MAX_RUN_TEXT_CHARS,
   MAX_STEPS_PER_TASK,
   MAX_TASK_LINE_CHARS,
+  MAX_TEXT_BLOCK_CHARS,
   MAX_TITLE_CHARS,
   MAX_TRACKED_TASKS as TRACKED_TASKS,
   MAX_UNROUTED,
@@ -823,6 +825,25 @@ export type FileReadOptions = { owner?: object; maxChars?: number };
 export const GATEWAY_HISTORY_TEXT_CHARS = 8_000;
 /** The most text per row a whole read asks `chat.history` for: the protocol's `maxChars` maximum. */
 export const MAX_HISTORY_READ_CHARS = 500_000;
+/**
+ * The text per row a task's history page asks `chat.history` for (#1257): as much as the state
+ * keeps of a message's words (`MAX_TEXT_BLOCK_CHARS`), so a reply up to it arrives whole. A tool's
+ * plain-text result keeps the gateway's default (`toolResultMaxChars`), as before.
+ */
+export const HISTORY_TEXT_CHARS = MAX_TEXT_BLOCK_CHARS;
+/** Why a whole read of a history item is not asked: no connection. */
+export const WHOLE_READ_NOT_CONNECTED = "Not connected to the gateway.";
+/**
+ * Why a whole read of a history item is not asked: the history shown was read on an earlier
+ * connection, which may have been another gateway's, and is being read again.
+ */
+export const WHOLE_READ_NOT_YET =
+  "This conversation is being read again since the connection changed. Try again in a moment.";
+/** Why a whole read's answer is not given: the connection it was asked on ended first. */
+export const WHOLE_READ_CONNECTION_CHANGED =
+  "The connection changed before the gateway answered. Try again.";
+/** Why a whole read's answer is not given: the gateway didn't answer in time. */
+export const WHOLE_READ_NO_ANSWER = "The gateway didn't answer in time.";
 /** Runs of one task whose streaming `chat` text is kept to build on the next delta. */
 export const MAX_STREAMS_PER_TASK = 2;
 /** Spawn links kept (`spawnedBy`), newest. */
@@ -7956,11 +7977,33 @@ export class ClawtrateClient {
   /**
    * A history item whole, as the gateway has it now, returned without being
    * kept: the way to read text cut to its bound (`TranscriptItem.cut`).
+   *
+   * Asked only on the connection the task's history shown was read on (`historyReads`), so only
+   * of the gateway its rows came from, and answered only while that connection lasts: a read
+   * the connection outlived is refused, never answered from what another connection read. One
+   * request, never asked again here: a failure is said in Clawtrate's words, and another read is
+   * the person's.
    */
   async readHistoryItem(key: string, itemId: string): Promise<TranscriptItem | null> {
     if (!this.state.transcripts[key]) return null;
-    // The length needed is not known here: the most the gateway gives. An item it still cut says so.
-    const history = await this.readHistoryWhole(key, MAX_HISTORY_READ_CHARS);
+    const epoch = this.epoch;
+    const target = this.target;
+    const connected = () => this.state.connection.status === "connected";
+    const current = () => this.epoch === epoch && this.target === target && connected();
+    if (!connected()) throw new Error(WHOLE_READ_NOT_CONNECTED);
+    if (this.historyReads.get(key)?.epoch !== epoch) throw new Error(WHOLE_READ_NOT_YET);
+    let history: RawRecord | null;
+    try {
+      // The length needed is not known here: the most the gateway gives. An item it still cut says so.
+      history = await this.readHistoryWhole(key, MAX_HISTORY_READ_CHARS);
+    } catch (error) {
+      if (!current()) throw new Error(WHOLE_READ_CONNECTION_CHANGED);
+      if (error instanceof GatewayProtocolRequestTimeoutError) throw new Error(WHOLE_READ_NO_ANSWER);
+      if (error instanceof GatewayProtocolRequestError)
+        throw new Error(`The gateway answered: ${error.message}`);
+      throw error;
+    }
+    if (!current()) throw new Error(WHOLE_READ_CONNECTION_CHANGED);
     return (
       mapHistory(history?.messages, {
         startedAt: startedTaskSince(history),
@@ -12522,6 +12565,8 @@ export class ClawtrateClient {
           const raw = await this.request("chat.history", {
             sessionKey: key,
             limit: HISTORY_LIMIT,
+            maxChars: HISTORY_TEXT_CHARS,
+            toolResultMaxChars: GATEWAY_HISTORY_TEXT_CHARS,
           });
           return { asked, askedOutbox, held, history: asRecord(raw) };
         },

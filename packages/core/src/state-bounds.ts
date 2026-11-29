@@ -90,6 +90,7 @@ import {
   flagged,
   id,
   json,
+  jsonTextLength,
   list,
   map,
   MAX_CUT_PATHS,
@@ -237,8 +238,19 @@ export const MAX_ATTEMPT_ERROR_CHARS = 1_024;
 export const MAX_INLINE_RAW_CHARS = 2_048;
 /** A run's streaming reply text as displayed; the transcript holds it whole. */
 export const MAX_RUN_TEXT_CHARS = 16_384;
-/** Each text, reasoning or tool block of a history item; `readHistoryItem` reads it whole. */
+/**
+ * Each reasoning or tool block of a history item, and a text beside a tool call (`Preamble`);
+ * `readHistoryItem` reads an item whole.
+ */
 export const MAX_BLOCK_CHARS = 2_048;
+/**
+ * Each text block of a history item: the words of a person's message or a bot's reply, which a
+ * person reads whole. As much as the live reply keeps (`MAX_RUN_TEXT_CHARS`), so a reply does not
+ * lose its end when history's row takes the live one's place (#1257). The gateway sends 8,000
+ * characters of a row's text unless asked for more; a longer text is cut here, marked in `cut`,
+ * and `readHistoryItem` reads it whole.
+ */
+export const MAX_TEXT_BLOCK_CHARS = MAX_RUN_TEXT_CHARS;
 /** An inter-session message's text. */
 export const MAX_INTER_SESSION_CHARS = 2_048;
 /** A tool call's arguments and result as an item of the history page shows them; the step holds more. */
@@ -311,7 +323,7 @@ export function attachmentsCut(item: { cut?: string[] }): boolean {
 }
 /**
  * A person's message whose words may not be whole (#726): the gateway cut its row (`truncated`),
- * a text block was cut to `MAX_BLOCK_CHARS`, or a full list of cut paths may have let that one go.
+ * a text block was cut to `MAX_TEXT_BLOCK_CHARS`, or a full list of cut paths may have let that one go.
  */
 export function wordsCut(item: { truncated?: boolean; cut?: string[] }): boolean {
   const cut = item.cut ?? [];
@@ -320,6 +332,22 @@ export function wordsCut(item: { truncated?: boolean; cut?: string[] }): boolean
     cut.length >= MAX_CUT_PATHS ||
     cut.some((path) => path.startsWith("blocks"))
   );
+}
+/**
+ * Whether the text block at `index` of a history item shows only its start (#1257): the state cut
+ * it to `MAX_TEXT_BLOCK_CHARS`, or a full list of cut paths may have let its path go and the text
+ * is as long as the bound allows. `readHistoryItem` reads the item whole.
+ */
+export function textBlockCut(
+  item: { cut?: string[]; blocks: readonly TranscriptBlock[] },
+  index: number,
+): boolean {
+  const block = item.blocks[index];
+  if (block?.kind !== "text") return false;
+  const cut = item.cut ?? [];
+  if (cut.includes(`blocks[${index}].text`)) return true;
+  // A cut text is within a surrogate pair or an escape (at most 6) of its bound.
+  return cut.length >= MAX_CUT_PATHS && jsonTextLength(block.text) > MAX_TEXT_BLOCK_CHARS - 6;
 }
 /** Inter-session messages kept per task, newest. */
 export const MAX_INTER_SESSION = 64;
@@ -659,7 +687,7 @@ const toolResult = object<ToolResult>()({
 const block = union<TranscriptBlock, "kind">("kind")({
   text: object<Extract<TranscriptBlock, { kind: "text" }>>()({
     kind: ENUM,
-    text: text(MAX_BLOCK_CHARS),
+    text: text(MAX_TEXT_BLOCK_CHARS),
     messageId: ID,
     replyToId: ID,
     gatewayRow: FLAG,
