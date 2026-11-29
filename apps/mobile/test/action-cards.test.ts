@@ -1110,5 +1110,6 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     expect(raw(1)).toContain(name(1));
     expect(raw(2)).toContain("Couldn't load what the gateway sent.");
     client.stop();
-  });
+    // 25 cards opened one by one: a second alone, several on a loaded machine.
+  }, 30_000);
 });
