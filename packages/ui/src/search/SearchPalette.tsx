@@ -30,6 +30,7 @@ import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { gatewayLabel, rowTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
+import { withoutSaidErrors } from "../live.ts";
 import { messageOf } from "../Messages.tsx";
 import { SETTINGS_SECTIONS, type SettingsSection } from "../Settings.tsx";
 import { findIn, indexLinks, plural } from "./match.ts";
@@ -614,7 +615,10 @@ export function SearchPalette({
         return;
       }
       // The history read for this hit's own task, holding the message: only then does it open.
-      if (transcript.sessionKey === open.key && messageOf(transcript, open.hit.messageId)) {
+      if (
+        transcript.sessionKey === open.key &&
+        messageOf(withoutSaidErrors(transcript), open.hit.messageId)
+      ) {
         if (opened.current === open.key) opened.current = null;
         onOpen({
           kind: "message",
