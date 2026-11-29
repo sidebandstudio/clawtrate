@@ -3192,3 +3192,48 @@ describe("#1175: a new attempt goes only to the gateway its message was written 
     }
   });
 });
+
+describe("a not-run retry the gateway says was stopped before it ran (#1299)", () => {
+  it("takes no new key, which every device shares: Failed, in Clawtrate's words, and nothing more is sent", async () => {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 - 60_000 }]);
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway" });
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      const id = client.sendMessage(KEY, "Read this.");
+      await until(() => transcript().runs[0]?.bound === true);
+      gateway.handlers["chat.history"] = () => ({
+        messages: [userRow(id, "Read this.")],
+        inFlightRun: { runId: id },
+        hasMore: false,
+      });
+      gateway.emit("session.message", { sessionKey: KEY, messageSeq: 1 });
+      await until(() => transcript().outbox.length === 0);
+      gateway.emit("chat", {
+        runId: id,
+        sessionKey: KEY,
+        seq: 1,
+        state: "error",
+        errorMessage: "Backend unavailable.",
+      });
+      await until(() => transcript().runs[0]?.state === "failed");
+      // OpenClaw 2026.11.12's answer to a send under a key whose input was stopped before it ran.
+      gateway.handlers["chat.send"] = () => {
+        throw new GatewayError({
+          code: "INVALID_REQUEST",
+          message: "Chat input was stopped before it ran. Use a new message ID to send again.",
+          details: { reason: "chat-input-cancelled", endCause: "user-stop" },
+        });
+      };
+      const next = client.retryNotRun(KEY, id);
+      await until(() => transcript().outbox.find((each) => each.id === next)?.status === "failed");
+      await sleep(50);
+      expect(gateway.calls("chat.send")).toHaveLength(2);
+      expect(transcript().outbox.map((each) => each.id)).toEqual([next]);
+      expect(transcript().outbox[0]!.error).toBe(
+        "The gateway withdrew this retry and won't take it again. Send the message as a new one.",
+      );
+    } finally {
+      client.stop();
+    }
+  });
+});
