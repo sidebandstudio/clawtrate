@@ -15,6 +15,7 @@
 // the same bubble, with the excerpt the composer already shows.
 
 import {
+  GATEWAY_CUT_NOTE,
   gatewayStamp,
   sameStamp,
   WHOLE_READ_TASK_CHANGED,
@@ -54,6 +55,7 @@ import {
   wholeMessageText,
 } from "../../../../packages/ui/src/message-words.ts";
 import { elsewhere, refusalWords } from "../presentation/composer.ts";
+import { GATEWAY_APPEARANCE } from "../presentation/gateway-state.ts";
 import { createLast, useCurrent } from "../presentation/kept.ts";
 import {
   MESSAGE_ACTION_WORDS as W,
@@ -121,6 +123,7 @@ type ReadResult = { text: string; failure?: string };
 type MessageRead = {
   visit: object;
   current: () => boolean;
+  shownStart: () => string;
   read: () => Promise<ReadResult | null>;
 };
 type Selection = {
@@ -158,7 +161,7 @@ export function useMessageActions({
   opened: GatewayStamp;
   covered: boolean;
 }) {
-  const { client, drafts, redact, send } = useRuntime();
+  const { client, drafts, redact, redactExcerpt, send } = useRuntime();
   const { scheme } = useTheme();
   const scrolls = useRef(0);
   // Where the chat is now, for a sheet whose choice comes later; whether it is still here; and
@@ -250,6 +253,11 @@ export function useMessageActions({
     const message = at.transcript && messageOf(at.transcript, messageId, bubbleKey);
     if (!message?.cut) return null;
     const cut = message.cut;
+    const shownStart = () => {
+      const marker = cut.clipped && bubbleText.endsWith(GATEWAY_CUT_NOTE) ? GATEWAY_CUT_NOTE : "";
+      const text = bubbleText.slice(0, bubbleText.length - marker.length);
+      return shownSource(redactExcerpt(text) + marker, redact);
+    };
     const matches = (transcript: Transcript | undefined) => {
       if (transcript === undefined || transcript.sessionId !== at.transcript?.sessionId)
         return false;
@@ -280,6 +288,7 @@ export function useMessageActions({
     return {
       visit: at.visit,
       current,
+      shownStart,
       read: async () => {
         if (!current()) return null;
         try {
@@ -290,7 +299,7 @@ export function useMessageActions({
         } catch (error: unknown) {
           const reason = error instanceof Error ? error.message : String(error);
           if (!current() || reason === WHOLE_READ_TASK_CHANGED) return null;
-          return { text: shownSource(bubbleText, redact), failure: refusalWords(reason, redact) };
+          return { text: shownStart(), failure: refusalWords(reason, redact) };
         }
       },
     };
@@ -299,7 +308,11 @@ export function useMessageActions({
   const copy = async (messageId: string, text: string, bubbleKey?: string) => {
     const whole = prepareRead(messageId, text, bubbleKey);
     if (!whole) return copyAndSay(shownSource(text, redact));
-    if (copyInFlight.current === whole.visit || !whole.current()) return;
+    if (copyInFlight.current === whole.visit) return;
+    if (!whole.current()) {
+      if (connection.gatewayId === null && !left && !covered) say(GATEWAY_APPEARANCE.idle.label);
+      return;
+    }
     copyInFlight.current = whole.visit;
     setCopying(whole.visit);
     say(W.reading);
@@ -316,7 +329,7 @@ export function useMessageActions({
             label: W.copyShown,
             writes: false,
             act: () => {
-              if (whole.current()) void copyAndSay(shownSource(text, redact), W.copiedShown);
+              if (whole.current()) void copyAndSay(whole.shownStart(), W.copiedShown);
             },
           },
         ]);

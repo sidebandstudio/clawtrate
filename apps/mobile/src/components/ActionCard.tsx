@@ -561,7 +561,7 @@ export function ActionCard({
           return () => void (cards.lines.get(first) === node && cards.lines.delete(first));
         }}
         accessibilityRole="button"
-        accessibilityLabel={row.spoken}
+        accessibilityLabel={open && line.uncut !== undefined ? undefined : row.spoken}
         accessibilityState={{ expanded: open }}
         accessibilityValue={open ? undefined : { text: W.collapsed }}
         accessibilityActions={copyChoice ? [{ name: "copy", label: copyChoice.label }] : []}
@@ -626,7 +626,7 @@ function FoldRow({
       <Pressable
         testID="action-row"
         accessibilityRole="button"
-        accessibilityLabel={line.spoken}
+        accessibilityLabel={open && line.uncut !== undefined ? undefined : line.spoken}
         accessibilityState={{ expanded: open }}
         accessibilityValue={open ? undefined : { text: W.collapsed }}
         onPress={() => {

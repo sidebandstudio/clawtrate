@@ -379,7 +379,7 @@ const settle = (check: () => boolean) => act(() => until(check));
 /** The line of the card, or fold, VoiceOver reads starting with these words. */
 const card = (drawn: Drawn, words: string) => {
   const found = all(drawn, "action-line").filter((node) =>
-    (node.props.accessibilityLabel as string).startsWith(words),
+    (node.props.accessibilityLabel as string | undefined)?.startsWith(words),
   );
   expect(found, words).toHaveLength(1);
   return found[0]!;
@@ -606,22 +606,30 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     client.stop();
   });
 
-  it("F-293: opening a failed action in a fold shows the whole scrubbed reason", async () => {
+  it("F-293: opening a failed action shows the whole scrubbed reason and lets VoiceOver read it", async () => {
     const reason = `${"The operation could not finish. ".repeat(5)}Details: ${SECRET}.`;
     const rows = HISTORY.map((row) =>
-      "toolCallId" in row && row.toolCallId === "c3"
-        ? result("c3", "read", 6, reason, { isError: true })
+      "toolCallId" in row && (row.toolCallId === "c1" || row.toolCallId === "c3")
+        ? { ...row, content: [{ type: "text", text: reason }], isError: true }
         : row,
     );
     const { client, task } = await opened({ rows: () => rows });
     const drawn = await draw(client, { task });
     try {
+      const single = card(drawn, "Couldn't read space.md");
+      expect(single.props.accessibilityLabel).toContain("…");
+      await press(single);
+      expect(textOf(one(drawn, "action-detail", single))).toBe(redact(reason));
+      expect(single.props.accessibilityLabel).toBeUndefined();
+
       await press(card(drawn, "Read 1 file"));
       const row = all(drawn, "action-row", one(drawn, "action-rows"))[1]!;
       const detail = () => one(drawn, "action-detail", row);
       expect(textOf(detail())).toMatch(/…$/);
       expect(detail().props.numberOfLines).toBe(1);
+      expect(row.props.accessibilityLabel).toContain("…");
       await press(row);
+      expect(row.props.accessibilityLabel).toBeUndefined();
       expect(textOf(detail())).toBe(redact(reason));
       expect(detail().props.numberOfLines).toBeUndefined();
     } finally {

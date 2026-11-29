@@ -41,7 +41,7 @@ import { createAttached } from "../src/attached.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, draftKey, type Drafts } from "../src/drafts.ts";
-import { REDACTED } from "../src/host/secrets.ts";
+import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { HeldMessage, type MessageEnv } from "../src/components/MessageActions.tsx";
 import { Chat } from "../src/screens/Chat.tsx";
@@ -136,6 +136,7 @@ vi.mock("../src/host/index.ts", () => ({
 
 /** A credential the gateway echoes back: it is never shown, nor copied. */
 const SECRET = "device-token-7f3a9c2e";
+const EXCERPT_TOKEN = "synthetic-fixture-token-for-excerpt-tests-only";
 const AT = 1_800_000_000_000;
 const BOT = {
   id: "otto",
@@ -271,13 +272,17 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
   const store = new AttachmentStore({ newId: () => `file-${(ids += 1)}` });
   const session = createBridgeSession(client, { attachments: store });
   const commands: BridgeCommand[] = [];
+  const secrets = createSecrets();
+  for (const token of [SECRET, EXCERPT_TOKEN])
+    secrets.learn("connection", JSON.stringify({ token }));
   const runtime = {
     client,
     send: (command: BridgeCommand) => {
       commands.push(command);
       return session.apply(command);
     },
-    redact: (text: string) => text.replaceAll(SECRET, REDACTED),
+    redact: secrets.redact,
+    redactExcerpt: secrets.excerpt,
     // Where each task history shown was read, as the app's runtime keeps it.
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts,
@@ -509,6 +514,58 @@ describe("F-243: a shortened message on iPhone", () => {
     await settle(() => native.copied.length > 0);
     expect(native.copied).toEqual([START]);
     expect(native.announced).toEqual(["Reading…", failure, "Copied part of the message"]);
+  });
+
+  it("F-243: scrubs a credential split before the gateway marker from both partial text actions", async () => {
+    const tokenStart = EXCERPT_TOKEN.slice(0, -10);
+    const words = `${"a".repeat(8_000 - tokenStart.length - 1)} `;
+    const clipped = longRow(`${words}${tokenStart}${GATEWAY_CUT_NOTE}`, "assistant", true);
+    const uncut = {
+      ...longRow(`Uncut text ending in ${tokenStart}`),
+      __openclaw: { id: "uncut", seq: 2 },
+    };
+    const { drawn, read, reads, requested } = await longMessage("assistant", [clipped, uncut]);
+    const [shortened, full] = all(drawn, "turn-bot");
+
+    await hold(drawn, full!);
+    await choose("Copy");
+    expect(native.copied).toEqual([`Uncut text ending in ${tokenStart}`]);
+    expect(reads()).toEqual([]);
+
+    await hold(drawn, shortened!);
+    await choose("Copy");
+    await requested();
+    await act(async () => {
+      read.resolve({ messages: [clipped, uncut] });
+      await read.promise;
+    });
+    await choose("Copy shown text");
+    const expected = `${words}${REDACTED}${GATEWAY_CUT_NOTE}`;
+    expect(native.copied[1] === expected, "clipboard scrubs the split credential").toBe(true);
+
+    await hold(drawn, shortened!);
+    await choose("Select Text");
+    expect(textOf(one(drawn, "select-partial"))).toContain(
+      "Only the start of this message is shown.",
+    );
+    expect(
+      one(drawn, "select-text-field").props.value === expected,
+      "selection scrubs the split credential",
+    ).toBe(true);
+    await press(one(drawn, "select-copy"));
+    expect(native.copied[2] === expected, "selection copies the scrubbed start").toBe(true);
+  });
+
+  it("F-243: Copy says Not connected while the gateway is still identifying itself", async () => {
+    const { drawn, reads } = await longMessage();
+    await hold(drawn, theirs(drawn));
+    await drawn.update({
+      state: (state) => ({ ...state, connection: { ...state.connection, gatewayId: null } }),
+    });
+    await choose("Copy");
+    expect(native.announced).toEqual(["Not connected"]);
+    expect(native.copied).toEqual([]);
+    expect(reads()).toEqual([]);
   });
 
   it.each([
