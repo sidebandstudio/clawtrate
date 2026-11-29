@@ -382,6 +382,7 @@ import {
   MAX_PENDING_APPROVAL_COUNT,
   MAX_REACTIONS_PER_MESSAGE,
   MAX_RUN_TEXT_CHARS,
+  MAX_STEERS_PER_RUN,
   MAX_STEPS_PER_TASK,
   MAX_TASK_LINE_CHARS,
   MAX_TITLE_CHARS,
@@ -603,6 +604,8 @@ export const MAX_TRACKED_TASKS = TRACKED_TASKS;
 export const MAX_NAMED_TASKS = 32;
 /** Messages with no text one empty task may have from this client before it gives up naming it. */
 export const MAX_TEXTLESS_SENDS = 4;
+/** Ends and steers of runs this client saw, kept after their task is let go (`endsSeen`). */
+export const MAX_ENDS_SEEN = 32;
 
 /** A session id from the gateway, kept when it is within the id bound. */
 function sessionOf(value: unknown): string | null {
@@ -1817,6 +1820,13 @@ export class ClawtrateClient {
   /** Tasks whose runs' `agent.wait` check is on its way, and the runs each last checked. */
   private readonly endChecking = new Set<string>();
   private readonly endChecked = new Map<string, string>();
+  /**
+   * Runs of tasks this client has let go whose completion it saw (`outcomeKnown`), or that it saw
+   * take steers in (`Run.steers`), by task and run id, for the rest of the session. History keeps
+   * no row of a silent answer, so it can tell neither; a task opened again here takes them back
+   * (#1244). At most `MAX_ENDS_SEEN`, the oldest let go first.
+   */
+  private readonly endsSeen = new Map<string, { completed: boolean; steers: string[] }>();
   private readonly expiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /**
    * Runs of sessions no viewer has open, kept small, so a bot-to-bot card can
@@ -3375,7 +3385,36 @@ export class ClawtrateClient {
     return this.openSessions.has(key) || this.retained.has(key);
   }
 
+  /** Keep what this client saw of a finished run's end and steers, as its task is let go. */
+  private keepEndSeen(key: string, run: Run): void {
+    if (!isTerminal(run.state)) return;
+    const completed = run.state === "completed" && run.outcomeKnown;
+    const steers = (run.steers ?? []).slice(-MAX_STEERS_PER_RUN);
+    if (!completed && steers.length === 0) return;
+    const id = `${key}\u0000${run.id}`;
+    this.endsSeen.delete(id);
+    this.endsSeen.set(id, { completed, steers });
+    for (const oldest of this.endsSeen.keys()) {
+      if (this.endsSeen.size <= MAX_ENDS_SEEN) break;
+      this.endsSeen.delete(oldest);
+    }
+  }
+
+  /** A run history rebuilt, with what this client saw of its end and its steers (`endsSeen`). */
+  private withEndSeen(key: string, run: Run): Run {
+    const seen = this.endsSeen.get(`${key}\u0000${run.id}`);
+    if (!seen) return run;
+    return {
+      ...run,
+      ...(seen.steers.length > 0 && run.steers === undefined ? { steers: seen.steers } : {}),
+      ...(seen.completed && run.state === "completed" && !run.outcomeKnown
+        ? { outcomeKnown: true }
+        : {}),
+    };
+  }
+
   private releaseTask(key: string): void {
+    for (const run of this.state.transcripts[key]?.runs ?? []) this.keepEndSeen(key, run);
     this.retained.delete(key);
     this.incarnations.delete(key);
     this.endChecked.delete(key);
@@ -12843,7 +12882,12 @@ export class ClawtrateClient {
         this.state.transcripts[key]?.queueAliases ?? {},
       );
       const current = this.state.transcripts[key] ?? this.emptyTranscript(key);
-      const merge = mergeHistoryRuns(current.runs, fromHistory, ctx, busy);
+      const merge = mergeHistoryRuns(
+        current.runs,
+        fromHistory.map((run) => this.withEndSeen(key, run)),
+        ctx,
+        busy,
+      );
       for (const stepId of merge.fromHistory) {
         const payload = scratch.get(key, stepId);
         if (payload) this.raw.set(key, stepId, payload);

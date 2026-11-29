@@ -286,12 +286,21 @@ describe("F-616: a message the bot took and never answered (#1244)", () => {
     task.client.stop();
   });
 
-  it("after a reload: the same client keeps the line; a fresh one, with history alone, cannot tell", async () => {
+  it("after a reload: the same client keeps the line for the session; a fresh one, with history alone, cannot tell", async () => {
     const task = await steered("silent", silentRows);
     const steerItem = () => task.transcript().items.find((i) => i.idempotencyKey === task.steer)!;
     const loaded = task.transcript().loadedAt;
     task.client.reloadSession(KEY);
     await until(() => task.transcript().loadedAt !== loaded);
+    expect(unansweredMessage(task.run(), task.transcript())).toBe(steerItem().id);
+    // The task let go and opened again (another task opened, the window reloaded): rebuilt from
+    // history, with what this client saw of the run kept for the session.
+    task.client.closeSession(KEY);
+    await until(() => task.client.state.transcripts[KEY] === undefined);
+    task.client.openSession(KEY);
+    await until(() => task.transcript()?.status === "ready");
+    expect(task.run().steers).toEqual([task.steer]);
+    expect(isSteerRow(steerItem(), task.transcript())).toBe(true);
     expect(unansweredMessage(task.run(), task.transcript())).toBe(steerItem().id);
     // Another device: history's last row of the run stops for a tool, so how the run ended is not
     // known, and no row of the run follows the steer.

@@ -41,6 +41,7 @@ import {
   MAX_APPROVAL_OUTCOMES,
   MAX_APPROVAL_READERS,
   MAX_DEFERRED_STOPS,
+  MAX_ENDS_SEEN,
   MAX_NAMED_TASKS,
   MAX_TEXTLESS_SENDS,
   MAX_FIRST_MESSAGE_TITLES,
@@ -105,6 +106,7 @@ import {
   MAX_PENDING_APPROVAL_COUNT,
   MAX_RUN_LIST,
   MAX_RUN_TEXT_CHARS,
+  MAX_STEERS_PER_RUN,
   MAX_STEPS_PER_TASK,
   MAX_TITLE_CHARS,
   MAX_TRACKED_TASKS,
@@ -175,6 +177,19 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   // A task's `agent.wait` check in flight, and the ids of the active runs it last checked.
   endChecking: { max: T, each: ID, row: "bookkeeping" },
   endChecked: { max: T, each: ID + MAX_RUN_LIST * (ID + 1), row: "bookkeeping" },
+  // Runs of tasks let go whose completion or steers this client saw: task and run ids, the flag,
+  // and the steers' ids (#1244).
+  endsSeen: {
+    max: MAX_ENDS_SEEN,
+    each: 2 * ID + N + MAX_STEERS_PER_RUN * (ID + 1),
+    row: "bookkeeping",
+  },
+  "endsSeen.*.steers": {
+    max: MAX_STEERS_PER_RUN,
+    each: ID + 1,
+    row: null,
+    opaque: "counted in `endsSeen`",
+  },
   // Computer Stops whose first abort waits for the gateway to name the run: task and run ids, and
   // the task's opening that asked (an empty object); gone once sent, settled or withdrawn.
   unsentStops: { max: T * MAX_RUN_LIST, each: 2 * ID + 1, row: "bookkeeping" },
