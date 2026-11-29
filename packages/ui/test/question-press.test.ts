@@ -7,14 +7,15 @@ import { createBridgeSession, type BridgeCommand, type ClawtrateClient } from "@
 import { describe, expect, it } from "vitest";
 import { KEY, openTask, questionRecord } from "../../core/test/client-harness.ts";
 import { deferred, until, type FakeGateway } from "../../core/test/fake-gateway.ts";
-import { pressQuestion } from "../src/cards/question-press.ts";
+import { mayDispatch } from "../src/cards/model.ts";
+import { failureWords, pressQuestion } from "../src/cards/question-press.ts";
 import { shownStamp } from "../src/stamp.ts";
 
 const ASK = "ask_1";
 const ANOTHER_GATEWAY = "This change was made for another gateway, so nothing was sent.";
 
 /** A task whose run asks, on a gateway that lists what is open and takes one answer for each. */
-async function asked() {
+async function asked(options: { canAnswer?: boolean } = {}) {
   const opened = await openTask();
   const { gateway, client } = opened;
   const open = new Map<string, unknown>([[ASK, questionRecord(ASK, "run-1")]]);
@@ -27,31 +28,38 @@ async function asked() {
   gateway.emit("question.requested", questionRecord(ASK, "run-1"));
   await until(() => opened.transcript().questions[0]?.status === "pending");
   await until(() => client.state.connection.gatewayId === "gateway-test");
-  // The desktop's view of it: the bridge the card's presses go through.
+  // The desktop's view of it: the bridge the stamp's wait reads, and the card environment's
+  // `invoke`, which sends nothing this connection may not answer (`mayDispatch`).
   const session = createBridgeSession(client);
   await session.apply({ type: "openSession", key: KEY });
   const commands: BridgeCommand[] = [];
-  const host = {
+  const bridge = {
     getState: () => client.state,
     subscribe: (listener: (state: ClawtrateClient["state"]) => void) =>
       client.store.subscribe(() => listener(client.state)),
-    invoke: (command: BridgeCommand) => {
-      commands.push(command);
-      return session.apply(command);
-    },
+  };
+  const connection = () => ({
+    ...client.state.connection,
+    canAnswer: options.canAnswer ?? client.state.connection.canAnswer,
+  });
+  const invoke = (command: BridgeCommand) => {
+    if (!mayDispatch(command, connection()))
+      return Promise.reject(new Error("This connection may not do that."));
+    commands.push(command);
+    return session.apply(command);
   };
   const card = () => opened.transcript().questions[0]!;
   // The card as drawn now.
   const shown = shownStamp(client.state.connection);
   const answer = () =>
-    pressQuestion(host, shown, {
+    pressQuestion(bridge, invoke, shown, {
       type: "answerQuestion",
       key: KEY,
       questionId: ASK,
       answers: { color: ["Teal"] },
     });
   const dismiss = () =>
-    pressQuestion(host, shown, { type: "dismissQuestion", key: KEY, questionId: ASK });
+    pressQuestion(bridge, invoke, shown, { type: "dismissQuestion", key: KEY, questionId: ASK });
   return { ...opened, open, card, commands, answer, dismiss };
 }
 
@@ -172,5 +180,29 @@ describe("the desktop's question card answers only the gateway it was drawn on (
     expect(gateway.calls("question.resolve")).toEqual([{ id: ASK, cancel: true }]);
     expect(card()).toMatchObject({ status: "dismissed", error: null });
     client.stop();
+  });
+
+  it("on a connection that may not answer, neither an answer nor a dismissal is sent", async () => {
+    const { client, gateway, card, commands, answer, dismiss } = await asked({ canAnswer: false });
+    expect(await answer()).toBe("This connection may not do that.");
+    expect(await dismiss()).toBe("This connection may not do that.");
+    expect(commands).toEqual([]);
+    expect(gateway.calls("question.resolve")).toEqual([]);
+    expect(card()).toMatchObject({ status: "pending", submitting: false, error: null });
+    client.stop();
+  });
+
+  it("the card's line says what core recorded first, and a refusal only until the card's words change", () => {
+    // Refused at once, not recorded: the card's words are what they were at the press.
+    expect(failureWords({ words: ANOTHER_GATEWAY, over: null }, null)).toBe(ANOTHER_GATEWAY);
+    expect(failureWords({ words: ANOTHER_GATEWAY, over: "Try later" }, "Try later")).toBe(
+      ANOTHER_GATEWAY,
+    );
+    // Recorded on the card as well as thrown: the card's words.
+    expect(failureWords({ words: "Error: Try later", over: null }, "Try later")).toBe("Try later");
+    // The card's words changed since: the newer words, not the old refusal.
+    expect(failureWords({ words: ANOTHER_GATEWAY, over: null }, "Gone")).toBe("Gone");
+    expect(failureWords({ words: ANOTHER_GATEWAY, over: "Try later" }, null)).toBeNull();
+    expect(failureWords(null, "Try later")).toBe("Try later");
   });
 });

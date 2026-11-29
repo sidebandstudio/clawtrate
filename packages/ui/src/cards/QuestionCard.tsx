@@ -37,7 +37,7 @@ import {
   unanswerableTitle,
   type Drafts,
 } from "./question-draft.ts";
-import { pressQuestion, type QuestionPress } from "./question-press.ts";
+import { failureWords, pressQuestion, type QuestionPress, type Refusal } from "./question-press.ts";
 import { settlingRaw } from "./raw.ts";
 import { useBridge } from "../bridge.tsx";
 import { shownStamp } from "../stamp.ts";
@@ -202,8 +202,8 @@ function PendingQuestion({
   // Where the card was drawn: a press goes stamped with it, never with the connection at the press.
   const [shown] = useState(() => shownStamp(env.connection));
   const [pressing, setPressing] = useState(false);
-  // Why the last press wasn't taken, in core's words; core records only some on the card.
-  const [refused, setRefused] = useState<string | null>(null);
+  // Why the last press wasn't taken, when core refused it without recording it on the card.
+  const [refused, setRefused] = useState<Refusal | null>(null);
   const busy = card.submitting || pressing;
 
   const ready = readyToSend(items, drafts);
@@ -212,8 +212,10 @@ function PendingQuestion({
     if (busy) return;
     setPressing(true);
     setRefused(null);
-    void pressQuestion(bridge, shown, command).then((reason) => {
-      setRefused(reason);
+    const over = card.error;
+    // Sent through the card's own `invoke`, which sends nothing this connection may not answer.
+    void pressQuestion(bridge, env.invoke, shown, command).then((reason) => {
+      setRefused(reason === null ? null : { words: reason, over });
       setPressing(false);
     });
   };
@@ -227,7 +229,7 @@ function PendingQuestion({
     });
 
   const dismiss = () => press({ type: "dismissQuestion", key: env.taskKey, questionId: card.id });
-  const failure = refused ?? card.error;
+  const failure = failureWords(refused, card.error);
 
   const choose = (item: QuestionItem, index: number) => {
     if (busy || readOnly) return;
