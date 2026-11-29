@@ -6,6 +6,7 @@ import {
   foldLineOf,
   initialState,
   lineOf,
+  MAX_TEXT_BLOCK_CHARS,
   type Bot,
   type ClawtrateState,
   type Task,
@@ -620,7 +621,12 @@ describe("the iPhone chat's rows", () => {
       role: "assistant",
       timestamp: at,
       model: null,
-      blocks: [{ kind: "text", text: `${"word ".repeat(500)}Last sentence.` }],
+      blocks: [
+        {
+          kind: "text",
+          text: `${"word ".repeat(Math.ceil(MAX_TEXT_BLOCK_CHARS / 5) + 1)}Last sentence.`,
+        },
+      ],
     };
     const bounded = enforceState({
       ...initialState,
@@ -661,7 +667,10 @@ describe("the iPhone chat's rows", () => {
       timestamp: at,
       model: null,
       blocks: [
-        { kind: "text", text: `${"word ".repeat(500)}Missing tail of first block.` },
+        {
+          kind: "text",
+          text: `${"word ".repeat(Math.ceil(MAX_TEXT_BLOCK_CHARS / 5) + 1)}Missing tail of first block.`,
+        },
         { kind: "text", text: "Final block is whole." },
       ],
     };
