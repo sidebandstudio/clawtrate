@@ -332,6 +332,29 @@ describe("Resend on a message the gateway asks to send the same again (#1299)", 
     task.done();
   });
 
+  it("sent again as a steer into a run and asked to send the same again, a Stop of that run withdraws it once by its id", async () => {
+    const task = await sentOnce([refuse(STILL_QUEUED)]);
+    task.gateway.handlers["chat.abort"] = (params) => {
+      const { runId } = params as { runId: string };
+      return { ok: true, aborted: true, runIds: [runId] };
+    };
+    // Run R is going, as history says too, while the reads look for the message.
+    task.historyAnswers(() => ({ messages: [], inFlightRun: { runId: "run-r" }, hasMore: false }));
+    task.gateway.emit("agent", agentEvent("run-r", 1, "lifecycle", { phase: "start" }));
+    await until(() => task.transcript().runs.some((run) => run.id === "run-r"));
+    task.client.retryMessage(KEY, task.id);
+    expect(task.transcript().outbox[0]!.mode).toBe("steer");
+    await until(() => task.sends().length === 2);
+    await until(() => task.transcript().outbox[0]?.status === "unconfirmed");
+    await task.client.stopRun(KEY, "run-r");
+    await until(() => task.gateway.calls("chat.abort").length >= 2);
+    await sleep(100);
+    const aborts = task.gateway.calls("chat.abort") as Array<{ runId: string }>;
+    expect(aborts.filter((each) => each.runId === task.id)).toHaveLength(1);
+    expect(task.transcript().outbox[0]).toMatchObject({ status: "not-sent", steer: "withdrawn" });
+    task.done();
+  });
+
   it("a refused re-read never shows the task's error", async () => {
     const task = await sentOnce([refuse(STILL_QUEUED)]);
     const before = task.reads();

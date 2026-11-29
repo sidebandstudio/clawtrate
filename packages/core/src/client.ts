@@ -6231,7 +6231,8 @@ export class ClawtrateClient {
         message.mode === "steer" &&
         (message.runId === runId || transcript.steerAliases[message.id] === runId) &&
         message.leftAt !== null &&
-        ["sending", "sent", "checking", "unknown"].includes(message.status) &&
+        // Unconfirmed too: a resend the gateway asked to send again stays so while it holds it.
+        ["sending", "sent", "checking", "unknown", "unconfirmed"].includes(message.status) &&
         message.steer === undefined,
     );
     await Promise.all(
