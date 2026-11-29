@@ -295,6 +295,8 @@ import {
   settleQuestionsOfEndedRuns,
   settleVanishedRuns,
   settleQuietEnds,
+  endsRead,
+  markEndsUnread,
   quietPending,
   quietToRead,
   retainActivity,
@@ -12486,6 +12488,10 @@ export class ClawtrateClient {
     // Quiet ends this read may settle: those that ended before it was asked (#680), and those an
     // earlier read failed for (#767).
     const quietBefore = quietToRead(this.state.transcripts[key]?.runs ?? []);
+    // Live ends this read was asked after: it holds the rows the gateway wrote of those runs (#912).
+    const endsBefore = new Set(
+      (this.state.transcripts[key]?.runs ?? []).filter((run) => run.endUnread).map((run) => run.id),
+    );
     // The task's live events come only through its subscription: asked again like the reads.
     // A subscription that failed for good stays failed through later history reads, and each of
     // them tries it again; only one that succeeds clears it.
@@ -12586,21 +12592,24 @@ export class ClawtrateClient {
           .filter((message) => message.status === "sending" || message.status === "awaiting-access")
           .map((message) => message.id),
       );
-      const runs = settleQuietEnds(
-        settleUnboundStops(
-          settleVanishedRuns(merge.runs, activeBefore, historyIds, inFlightId, ctx, busy),
-          inFlightId,
-          historyIds,
-          awaitingAnswer,
-          ctx,
+      const runs = endsRead(
+        settleQuietEnds(
+          settleUnboundStops(
+            settleVanishedRuns(merge.runs, activeBefore, historyIds, inFlightId, ctx, busy),
+            inFlightId,
+            historyIds,
+            awaitingAnswer,
+            ctx,
+          ),
+          // Only what the read holds whole: the others are read on (`settleQuietLater`).
+          coveredRuns(
+            history,
+            quietBefore,
+            (id) => startOf(merge.runs, id),
+            this.state.transcripts[key]?.queueAliases ?? {},
+          ),
         ),
-        // Only what the read holds whole: the others are read on (`settleQuietLater`).
-        coveredRuns(
-          history,
-          quietBefore,
-          (id) => startOf(merge.runs, id),
-          this.state.transcripts[key]?.queueAliases ?? {},
-        ),
+        endsBefore,
       );
       // A Stop asked before the gateway named its run: the run in flight under the send's id
       // is that run, named now, and is stopped; so is one settled earlier with no known outcome.
@@ -12793,9 +12802,13 @@ export class ClawtrateClient {
     // Only tasks this client follows keep a stream baseline: the text, never the message.
     const projected = this.streams.project(payload);
     const text = payload.state === "delta" ? projected : null;
-    this.updateActivity(key, (activity, ctx) => applyChatEvent(activity, payload, text, ctx));
     // final, aborted or error: the durable transcript now owns the text.
-    if (payload.state !== "delta" && payload.state !== "status") this.scheduleHistory(key);
+    const ends = payload.state !== "delta" && payload.state !== "status";
+    this.updateActivity(key, (activity, ctx) => {
+      const next = applyChatEvent(activity, payload, text, ctx);
+      return ends ? markEndsUnread(activity, next) : next;
+    });
+    if (ends) this.scheduleHistory(key);
   }
 
   /** Agent events carry the session key on the wire; fall back to the open task that knows the run. */
@@ -12833,14 +12846,18 @@ export class ClawtrateClient {
       this.updateForeign(key, (activity, ctx) => applyAgentEvent(activity, payload, ctx).activity);
       return;
     }
-    this.updateActivity(key, (activity, ctx) => applyAgentEvent(activity, payload, ctx).activity);
     const phase = asRecord(payload.data)?.phase;
+    const ends = payload.stream === "lifecycle" && (phase === "end" || phase === "error");
+    this.updateActivity(key, (activity, ctx) => {
+      const next = applyAgentEvent(activity, payload, ctx).activity;
+      return ends ? markEndsUnread(activity, next) : next;
+    });
     // A run of an open task starting: its bot's IDENTITY.md as the run finds it (`runStarted`).
     if (payload.stream === "lifecycle" && phase === "start" && this.openSessions.has(key)) {
       const botId = botIdFromSessionKey(key);
       if (botId) void this.botNames.runStarted(botId, payload.runId);
     }
-    if (payload.stream === "lifecycle" && (phase === "end" || phase === "error")) {
+    if (ends) {
       this.scheduleHistory(key);
       // Only while a viewer has the task open: a task kept for its unsettled work reads nothing.
       const botId = botIdFromSessionKey(key);

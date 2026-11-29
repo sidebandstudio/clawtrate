@@ -462,6 +462,7 @@ export const RUN: Bound = flagged<Run>()({
   textEarlier: FLAG,
   followed: object<NonNullable<Run["followed"]>>()({ call: ID, items: NUMBER }),
   textAfter: object<NonNullable<Run["textAfter"]>>()({ call: ID }),
+  endUnread: FLAG,
   textComplete: FLAG,
   steps: list(MAX_STEPS_PER_TASK, STEP, { pool: "steps" }),
   pendingCards: list(MAX_PENDING_CARDS, pendingCard),

@@ -511,6 +511,12 @@ export type Run = {
    * (`replyRow`). Absent otherwise.
    */
   textAfter?: { call: string | null };
+  /**
+   * A live end of the run (`chat` final, aborted or error, `lifecycle` end or error) came, and no
+   * history read asked since has landed: the rows the gateway wrote of it may not be read yet, so
+   * its reply is drawn from the engine (`replyAwaited`, #912). Each such end schedules that read.
+   */
+  endUnread?: true;
   /** True once the gateway reported the reply complete. */
   textComplete: boolean;
   steps: Step[];
@@ -3250,21 +3256,24 @@ export function replyRow(
 }
 
 /**
- * A completed run whose reply history doesn't hold yet: the place `replyRow` knows its row by is
- * still empty. The gateway writes that row when the message ends, before the run's end, and the
- * app reads history after it, so the read that lands next fills that place. Until it does, the
- * reply is drawn from the run, and it never leaves the screen (#912). Anything history holds at
- * that place, the reply's row or another, ends the wait, so a row `replyRow` refuses never keeps
- * the run drawn. False where the reply isn't tied to a place (`Run.textAfter`).
+ * A run a live event ended whose reply history may not hold yet (`Run.endUnread`), the place its
+ * row comes in still empty: right after the call the reply followed (`Run.textAfter`), or after
+ * the run's last call, or after the person's message when it made none. The gateway writes that
+ * row when the message ends, before the run's end, so the read asked after the end fills that
+ * place. Until it lands the reply is drawn from the run, stopped, failed or completed, and it never
+ * leaves the screen (#912). Anything history holds at that place, the reply's row or another, ends
+ * the wait, so a row history already draws is never drawn twice.
  */
 export function replyAwaited(run: Run, items: readonly TranscriptItem[]): boolean {
-  const after = run.textAfter;
-  if (run.state !== "completed" || !after || !run.text.trim() || textPlaced(run)) return false;
+  if (!run.endUnread || !run.text.trim() || textPlaced(run)) return false;
+  const call = run.textAfter
+    ? run.textAfter.call
+    : (run.steps.findLast((step) => step.kind === "tool" && step.toolCallId)?.toolCallId ?? null);
   const last = items.length - 1;
-  if (after.call !== null) {
+  if (call !== null) {
     for (let i = 0; i <= last; i++) {
       const blocks = items[i]!.blocks;
-      const at = blocks.findIndex((b) => b.kind === "tool-call" && b.callId === after.call);
+      const at = blocks.findIndex((b) => b.kind === "tool-call" && b.callId === call);
       if (at === -1) continue;
       return (
         i === last &&
@@ -3273,10 +3282,35 @@ export function replyAwaited(run: Run, items: readonly TranscriptItem[]): boolea
           .some((b) => b.kind === "tool-call" || (b.kind === "text" && b.text.trim()))
       );
     }
-  } else if (run.anchorKeyed !== true) return false;
-  // Nothing of the reply's message is read yet: nothing may stand after the person's message.
+    // The call's own row isn't read yet, so neither is the reply's after it.
+    return true;
+  }
   const anchor = items.findIndex((each) => each.id === run.anchorItemId);
-  return anchor !== -1 && anchor === last;
+  return anchor === -1 || anchor === last;
+}
+
+/** `Run.endUnread` on each run that the live event taking `before` to `after` ended. */
+export function markEndsUnread(before: TaskActivity, after: TaskActivity): TaskActivity {
+  if (after.runs === before.runs) return after;
+  let changed = false;
+  const runs = after.runs.map((run) => {
+    if (run.endUnread || !isTerminal(run.state)) return run;
+    const was = findRun(before, run.id);
+    if (was && isTerminal(was.state)) return run;
+    changed = true;
+    return { ...run, endUnread: true as const };
+  });
+  return changed ? { ...after, runs } : after;
+}
+
+/** A history read asked after these runs' live ends landed: it holds what the gateway wrote of them. */
+export function endsRead(runs: Run[], asked: ReadonlySet<string>): Run[] {
+  if (asked.size === 0) return runs;
+  return runs.map((run) => {
+    if (!run.endUnread || !asked.has(run.id)) return run;
+    const { endUnread: _read, ...rest } = run;
+    return rest;
+  });
 }
 
 /** Text beside a tool call: its updates replace its text in place; `end` ends it. */
