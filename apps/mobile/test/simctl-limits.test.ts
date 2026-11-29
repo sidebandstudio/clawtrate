@@ -3,8 +3,9 @@
 // The checks meet a hang only by chance, so the rule's cases are proven here, with a real program
 // that never answers and with a stand-in for `xcrun simctl`.
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  activate,
   APP_LOG_TOTAL_MS,
   appLog,
   quit,
@@ -377,5 +378,76 @@ describe("a change to the device", () => {
     const simctl = standIn(answer(""));
     simctlOnce(args, simctl.run);
     expect(simctl.limits).toEqual([limit]);
+  });
+});
+
+describe("the launch that brings the app back (#1216)", () => {
+  beforeEach(() => {
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    vi.stubEnv("CLAWTRATE_IOS_BUNDLE", "com.example.app");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  /** What simctl printed on CI when that launch found no process, with these changed. */
+  const noProcess = ({
+    domain = "NSPOSIXErrorDomain",
+    code = 3,
+    under = 3,
+    app = "com.example.app",
+  } = {}) =>
+    `An error was encountered processing the command (domain=${domain}, code=${code}):\n` +
+    `Simulator device failed to launch ${app}.\nNo such process\n` +
+    `Underlying error (domain=NSPOSIXErrorDomain, code=${under}):\n` +
+    `\tApplication launch for '${app}' did not return a process handle nor launch error.\n` +
+    "\tNo such process\n";
+  const NO_PROCESS = noProcess();
+  const LAUNCH = ["launch", "booted", "com.example.app"];
+
+  it("hands a launch that found no process to the return check that follows, and runs it once", () => {
+    const simctl = standIn(failure(NO_PROCESS), answer(""));
+    expect(activate({ checked: true, run: simctl.run })).toBe(true);
+    expect(simctl.runs).toEqual([LAUNCH]);
+    expect(simctl.limits).toEqual([2 * 60_000]);
+  });
+
+  it("hands nothing on from a launch that worked", () => {
+    const simctl = standIn(answer("com.example.app: 4242\n"));
+    expect(activate({ checked: true, run: simctl.run })).toBe(false);
+  });
+
+  it.each([
+    ["another code", noProcess({ code: 60 })],
+    ["another code underneath", noProcess({ under: 1 })],
+    ["another domain", noProcess({ domain: "FBSOpenApplicationServiceErrorDomain" })],
+    ["another app's launch", noProcess({ app: "com.example.other" })],
+    [
+      "its code without its words",
+      "An error was encountered processing the command (domain=NSPOSIXErrorDomain, code=3):\nNo such process\n",
+    ],
+  ])("fails at once on %s, as on any other launch error", (_, stderr) => {
+    const simctl = standIn(failure(stderr), answer(""));
+    expect(() => activate({ checked: true, run: simctl.run })).toThrow(
+      new Error(`simctl launch booted com.example.app: ${stderr}`),
+    );
+    expect(simctl.runs).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "our limit stopped",
+      () => ({ ...stopped(), stderr: NO_PROCESS }),
+      "stopped after 120 s with no answer",
+    ],
+    ["a signal ended", () => killed(NO_PROCESS), "ended by SIGKILL"],
+  ])("fails at once on its words from a run %s", (_, result, why) => {
+    expect(() => activate({ checked: true, run: standIn(result()).run })).toThrow(
+      new Error(`simctl launch booted com.example.app: ${why}\n${NO_PROCESS}`),
+    );
+  });
+
+  it("fails at once on it where no return check follows: activate() alone, and simctlOnce, which launch() and openSystemSettings() run", () => {
+    const error = new Error(`simctl launch booted com.example.app: ${NO_PROCESS}`);
+    expect(() => activate({ run: standIn(failure(NO_PROCESS)).run })).toThrow(error);
+    expect(() => simctlOnce(LAUNCH, standIn(failure(NO_PROCESS)).run)).toThrow(error);
   });
 });

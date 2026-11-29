@@ -1,7 +1,7 @@
 // What a wait in the Simulator checks says when it runs out (#1218).
 
 import { describe, expect, it } from "vitest";
-import { nameAndTime, until } from "../simulator/harness.ts";
+import { until, whereAre } from "../simulator/harness.ts";
 
 const box = (y1: number, y2: number) => [{ x1: 24, y1, x2: 300, y2, text: "" }];
 
@@ -28,17 +28,21 @@ describe("until", () => {
   });
 });
 
-describe("nameAndTime", () => {
-  it("says where a bot's name and time are, or that one isn't on screen", () => {
+describe("whereAre", () => {
+  it("says where two elements are, or that one isn't on screen", () => {
     const at = new Map([
       ["bot-name-otto", box(640, 714)],
       ["bot-time-otto", box(880, 931)],
       ["bot-name-pip", box(300, 374)],
     ]);
-    expect(nameAndTime(at, "otto")).toBe(
+    expect(whereAre(at, "bot-name-otto", "bot-time-otto")).toBe(
       "bot-name-otto from 640 to 714 and bot-time-otto from 880 to 931",
     );
-    expect(nameAndTime(at, "pip")).toBe("bot-name-pip from 300 to 374 and no bot-time-pip");
-    expect(nameAndTime(new Map(), "otto")).toBe("no bot-name-otto and no bot-time-otto");
+    expect(whereAre(at, "bot-name-pip", "bot-time-pip")).toBe(
+      "bot-name-pip from 300 to 374 and no bot-time-pip",
+    );
+    expect(whereAre(new Map(), "bot-name-otto", "bot-time-otto")).toBe(
+      "no bot-name-otto and no bot-time-otto",
+    );
   });
 });

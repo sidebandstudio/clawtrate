@@ -8,6 +8,7 @@ import { isUtf8 } from "node:buffer";
 import { execFile, execFileSync, spawnSync, type ChildProcess } from "node:child_process";
 import {
   closeSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -33,13 +34,17 @@ import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket, WebSocketServer } from "ws";
-import { INBOUND_MEDIA_ROUTE } from "@clawtrate/core";
+import { INBOUND_MEDIA_ROUTE, PICTURE_FETCH_MS } from "@clawtrate/core";
 import { callGateway, openInstance, openOperator } from "../../../tools/dev-gateway/src/cli.ts";
 import { IOS_STREAM_HOLD_FILE, parseJsonOutput } from "../../../tools/dev-gateway/src/env.ts";
 import type { OperatorSession } from "../../../tools/dev-gateway/src/operator.ts";
 import { decodePng } from "../../../tools/brand/src/png.ts";
 import { clockTime } from "../../../packages/ui/src/format.ts";
-import { PICTURE_REASONS, SENT_PICTURE_LINES } from "../src/presentation/sent-files.ts";
+import {
+  PICTURE_REASONS,
+  pictureLogLine,
+  SENT_PICTURE_LINES,
+} from "../src/presentation/sent-files.ts";
 
 const run = promisify(execFile);
 const REPO = join(import.meta.dirname, "../../..");
@@ -536,13 +541,17 @@ export async function layout(): Promise<
   return found;
 }
 
-/** Where `at` has a bot's name and its time on Home, for a failure's message (#1218). */
-export function nameAndTime(at: Awaited<ReturnType<typeof layout>>, bot: string): string {
+/** Where `at` has two elements, for a failure's message (#1218, #1238). */
+export function whereAre(
+  at: Awaited<ReturnType<typeof layout>>,
+  first: string,
+  second: string,
+): string {
   const where = (id: string) => {
     const box = at.get(id)?.[0];
     return box ? `${id} from ${box.y1} to ${box.y2}` : `no ${id}`;
   };
-  return `${where(`bot-name-${bot}`)} and ${where(`bot-time-${bot}`)}`;
+  return `${where(first)} and ${where(second)}`;
 }
 
 /**
@@ -887,12 +896,35 @@ export function launch(options: {
 }
 
 /**
+ * Whether a launch that came to an exit of its own found no process (#1216): the Simulator's
+ * launch service got neither a process nor an error back for the app, and said so as ESRCH,
+ * `(domain=NSPOSIXErrorDomain, code=3)`. Every domain and code it names must be that one.
+ */
+function foundNoProcess(result: SimctlResult): boolean {
+  if (!exited(result) || result.status === 0) return false;
+  const rest = result.stderr.replace(/domain=NSPOSIXErrorDomain, code=3\b/g, "");
+  const words = `Application launch for '${env.bundle}' did not return a process handle nor launch error.`;
+  return rest !== result.stderr && !/\b(?:domain|code)=/.test(rest) && rest.includes(words);
+}
+
+/**
  * Bring the app back to the front, as tapping it again would. A running app
  * only comes forward. One that is no longer running starts with what `launch`
- * gave it, so it can still reach the Simulator probe.
+ * gave it, so it can still reach the Simulator probe. A launch that fails
+ * fails at once, except one that found no process when a return check follows
+ * (`checked`): true is returned, for `backInFront` or `backWhereItWas` to ask
+ * the device where the app is, and to say it.
  */
-export function activate() {
-  simctl("launch", env.device, env.bundle, ...launchArgs);
+export function activate({
+  checked = false,
+  run = xcrunSimctl,
+}: { checked?: boolean; run?: SimctlRunner } = {}): boolean {
+  const args = ["launch", env.device, env.bundle, ...launchArgs];
+  const limit = simctlLimit(args);
+  const result = run(args, limit);
+  if (checked && foundNoProcess(result)) return true;
+  simctlOutput(args, result, limit);
+  return false;
 }
 
 /** Put the app in the background without starting a Maestro flow. */
@@ -1280,6 +1312,10 @@ function findings(
   return { running, crash, said: `${state}, and ${said}` };
 }
 
+/** What a launch that found no process said (#1216), in fixed words: no device, path or argument. */
+const NO_PROCESS =
+  "found no process: simctl said the app's launch returned neither a process nor an error (NSPOSIXErrorDomain code 3)";
+
 /**
  * Wait for the app to come back to the front after `activate()` (#1100), with `wait`: Maestro's
  * steps that wait for Home, under the name given. When Home doesn't show, the device is asked
@@ -1289,16 +1325,20 @@ function findings(
  * waited for again, and a second miss fails. Even when Home shows then, a crash written since
  * fails it, and so does a process other than the one it had `before` it left (#1109). Anything
  * else fails at once. A read that fails is named instead, and never hides Maestro's own failure.
+ * When the launch `activate()` made found no process (`noProcess`, #1216), a notice says so, and so
+ * does any failure. The launch once more is still the only one, and one that finds no process fails.
  */
 export async function backInFront(
   wait: (name: string) => Promise<unknown>,
   {
     since,
     before: leftAs,
+    noProcess = false,
     annotate,
     run = xcrunSimctl,
     reports = CRASH_REPORTS,
   }: Left & {
+    noProcess?: boolean;
     annotate: (message: string, type: "notice") => Promise<unknown>;
     run?: SimctlRunner;
     reports?: string[];
@@ -1309,9 +1349,11 @@ export async function backInFront(
       () => null,
       (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
     );
+  const launched = noProcess ? [`The launch that brought it back ${NO_PROCESS}.`] : [];
   const fail = (failure: Error, ...lines: string[]) =>
-    new Error([failure.message, ...lines].join("\n"), { cause: failure });
+    new Error([failure.message, ...launched, ...lines].join("\n"), { cause: failure });
 
+  if (noProcess) await annotate(`The launch that brought the app back ${NO_PROCESS}.`, "notice");
   const first = await missed("back-in-front");
   if (!first) return;
   const before = findings(run, reports, since);
@@ -1319,12 +1361,13 @@ export async function backInFront(
   const found = `When Home didn't show, ${before.said}.`;
   if (before.crash || !before.running) throw fail(first, found);
 
-  const args = ["launch", env.device, env.bundle, ...launchArgs];
+  let again: boolean;
   try {
-    simctlOnce(args, run);
+    again = activate({ checked: true, run });
   } catch (error) {
     throw fail(first, found, `Launching it once more failed: ${(error as Error).message.trim()}`);
   }
+  if (again) throw fail(first, found, `Launching it once more ${NO_PROCESS}.`);
   const second = await missed("back-in-front-again");
   if (!second) {
     // The process is read before the crash reports, as in `findings`, so a report written during
@@ -1364,6 +1407,9 @@ export async function backInFront(
  * device's log says its process ended (#1213). It isn't launched again, since the check is that its
  * screen survives, and a relaunch can't show that. The same process is left to `wait`, whose
  * failure is the check's. A process list that couldn't be read is named after that failure.
+ * When the launch `activate()` made found no process (`noProcess`, #1216), each failure says so too.
+ * It isn't launched again then either: the same process is where it was if it came forward, and
+ * `wait` shows whether it did.
  */
 export async function backWhereItWas(
   name: string,
@@ -1371,26 +1417,28 @@ export async function backWhereItWas(
   {
     since,
     before,
+    noProcess = false,
     run = xcrunSimctl,
     reports = CRASH_REPORTS,
-  }: Left & { run?: SimctlRunner; reports?: string[] },
+  }: Left & { noProcess?: boolean; run?: SimctlRunner; reports?: string[] },
 ): Promise<void> {
+  const launched = noProcess ? `\nThe launch that brought it back ${NO_PROCESS}.` : "";
   const compared = continuity(before, appProcess(run));
   if (compared && "ended" in compared) {
     const why = endedWhy(crashState(reports, since), compared.left, since, run);
     throw new Error(
-      `iOS ended the app while it was away, so "${name}" can't find it where it was. ${compared.ended} ${why}`,
+      `iOS ended the app while it was away, so "${name}" can't find it where it was. ${compared.ended} ${why}${launched}`,
     );
   }
   try {
     await wait(name);
   } catch (error) {
-    if (!compared) throw error;
+    if (!compared && !noProcess) throw error;
     const failed = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `${failed}\nWhether iOS ended the app while it was away isn't known: ${compared.unknown}.`,
-      { cause: error },
-    );
+    const unknown = compared
+      ? `\nWhether iOS ended the app while it was away isn't known: ${compared.unknown}.`
+      : "";
+    throw new Error(`${failed}${launched}${unknown}`, { cause: error });
   }
 }
 
@@ -1449,45 +1497,71 @@ export function infoPlist(key: string): string {
 }
 
 /**
+ * The newest app-switcher snapshot under `root`. iOS replaces its snapshots as the app leaves the
+ * front, so one listed can have gone by the time it is read (#1235): it is skipped.
+ */
+export function newestSnapshot(root: string): { path: string; time: number } | undefined {
+  const found: Array<{ path: string; time: number }> = [];
+  const walk = (dir: string) => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.name.endsWith(".ktx")) {
+        const time = statSync(path, { throwIfNoEntry: false })?.mtimeMs;
+        if (time !== undefined) found.push({ path, time });
+      }
+    }
+  };
+  walk(root);
+  return found.sort((a, b) => b.time - a.time)[0];
+}
+
+/**
  * The newest app-switcher snapshot iOS saved in the app's container, as pixels,
  * once one newer than `after` exists, waited for `ms` at most. iOS writes it as
- * the app leaves the front.
+ * the app leaves the front. One that goes before it is converted is looked for again.
  */
 export async function switcherSnapshot(after: number, ms = 60_000) {
   const container = simctlRead(["get_app_container", env.device, env.bundle, "data"]).trim();
   const root = join(container, "Library/SplashBoard/Snapshots");
-  const newest = () => {
-    const found: Array<{ path: string; time: number }> = [];
-    const walk = (dir: string) => {
-      let entries: Dirent[];
-      try {
-        entries = readdirSync(dir, { withFileTypes: true });
-      } catch {
-        return;
-      }
-      for (const entry of entries) {
-        const path = join(dir, entry.name);
-        if (entry.isDirectory()) walk(path);
-        else if (entry.name.endsWith(".ktx")) found.push({ path, time: statSync(path).mtimeMs });
-      }
-    };
-    walk(root);
-    return found.sort((a, b) => b.time - a.time)[0];
-  };
+  const png = join(OUTPUT, "switcher.png");
   const snapshot = await until(
     "the switcher's snapshot",
     async () => {
-      const latest = newest();
-      return latest && latest.time > after ? latest : null;
+      const latest = newestSnapshot(root);
+      return latest && latest.time > after && snapshotAsPng(latest.path, png) ? latest : null;
     },
     ms,
   );
-  const png = join(OUTPUT, "switcher.png");
-  const converted = spawnSync("sips", ["-s", "format", "png", snapshot.path, "--out", png], {
+  return { ...decodePng(readFileSync(png)), savedAt: snapshot.time };
+}
+
+/**
+ * Write a snapshot as a PNG, from a copy iOS can't replace. False when the snapshot has gone; any
+ * other failure throws. `sips` ends well having written nothing for a file it can't read, so the
+ * PNG of an earlier snapshot is removed first and this one must be there.
+ */
+export function snapshotAsPng(path: string, png: string): boolean {
+  const copy = `${png}.ktx`;
+  try {
+    copyFileSync(path, copy);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  rmSync(png, { force: true });
+  const converted = spawnSync("sips", ["-s", "format", "png", copy, "--out", png], {
     encoding: "utf8",
   });
-  if (converted.status !== 0) throw new Error(`Could not read the snapshot: ${converted.stderr}`);
-  return { ...decodePng(readFileSync(png)), savedAt: snapshot.time };
+  if (converted.status !== 0 || !existsSync(png))
+    throw new Error(`Could not read the snapshot: ${converted.stderr}`);
+  return true;
 }
 
 /**
@@ -1501,15 +1575,109 @@ export function frame(): { width: number; data: Uint8Array; pointsWide: number |
   return { width: image.width, data: image.data, pointsWide: shown?.width ?? null };
 }
 
+// How `moves` tells motion from stillness (#500). Every creature's working pose loops every
+// WORKING_LOOP_MS and never holds a pose (`AVATAR_MOTIONS`), so a frame looks like the first only
+// when it lands at about the same point of the loop, or its mirror. By Marlow's bob alone, 4 px at
+// the iPhone's 3x, where a quarter pixel changes an edge's pixels by more than MOTION_TOLERANCE,
+// that is about one frame in seven. A frame is a whole-screen screenshot, decoded here. On a hosted
+// runner the first of a look took 8 to 19 s and each one after it 3 to 13 s, so the eight seconds
+// `moves` used to look could compare only one frame with the first.
+
+/** A creature's working pose repeats this often, in milliseconds. */
+export const WORKING_LOOP_MS = 600;
+/** More than this in any channel of any pixel of the region is motion. */
+export const MOTION_TOLERANCE = 24;
 /**
- * Whether a region of the screen changes from frame to frame: frames are taken
- * until one differs from the first within the region, or eight seconds pass.
- * `region` is in points, and `pointsWide` is the screen's width in points.
+ * The frames after the first that must all look like it before `moves` says still. Six, each at
+ * its own point of the loop, all do so by chance about once in 25,000 looks, by the bob alone.
+ */
+export const MOVES_FRAMES = 6;
+/**
+ * How long `moves` looks at the least after its first frame before it says still, as it did
+ * before: thirteen loops, so a hitch in the app shorter than this isn't taken for a still avatar.
+ */
+export const MOVES_MIN_MS = 8_000;
+/**
+ * When `moves` stops however few frames it has, counted from before its first frame, a frame past
+ * it at most: after a first frame of 19 s, frames of 13 s each still reach MOVES_FRAMES.
+ */
+export const MOVES_LIMIT_MS = 120_000;
+
+/**
+ * What `moves` has seen: how long its first frame took, the frames it compared with that one, by
+ * how long after the first began, the largest difference in any channel of any pixel, and its
+ * answer once it has one.
+ */
+export type Look = {
+  firstMs: number;
+  frames: number;
+  ms: number;
+  largest: number;
+  answer: "moved" | "still" | undefined;
+};
+
+/**
+ * `look` with one more frame, `next`, taken by `ms` after `first` began: "moved" once a frame
+ * differs from the first by more than MOTION_TOLERANCE, "still" once MOVES_FRAMES frames over
+ * MOVES_MIN_MS after the first was taken, or any number by MOVES_LIMIT_MS, all look like it, and
+ * no answer before.
+ */
+export function lookAgain(
+  look: Look,
+  first: readonly number[],
+  next: readonly number[],
+  ms: number,
+): Look {
+  let difference = 0;
+  for (let i = 0; i < first.length; i += 1)
+    difference = Math.max(difference, Math.abs(next[i]! - first[i]!));
+  const frames = look.frames + 1;
+  const still =
+    (frames >= MOVES_FRAMES && ms - look.firstMs >= MOVES_MIN_MS) || ms >= MOVES_LIMIT_MS;
+  return {
+    firstMs: look.firstMs,
+    frames,
+    ms,
+    largest: Math.max(look.largest, difference),
+    answer: difference > MOTION_TOLERANCE ? "moved" : still ? "still" : undefined,
+  };
+}
+
+/** A look as the run's notice gives it, pass or fail: how long a frame takes on this machine (#500). */
+export function lookWords(look: Look): string {
+  return (
+    `The avatar ${look.answer === "moved" ? "moved" : "stood still"}: ${look.frames + 1} frames ` +
+    `over ${(look.ms / 1000).toFixed(1)} s, the first in ${(look.firstMs / 1000).toFixed(1)} s, ` +
+    `the largest difference ${look.largest}.`
+  );
+}
+
+/**
+ * Why `moves` saw no motion, with none of the pictures: the frames it took and over how long, the
+ * largest difference it saw, and whether the avatar was still working on screen afterwards. A run
+ * that ended takes the avatar out of its working pose, into poses that mostly hold still.
+ */
+export function stillWords(look: Look, working: boolean): string {
+  return (
+    `The avatar did not move: ${look.frames + 1} frames over ${(look.ms / 1000).toFixed(1)} s, ` +
+    `none of the ${look.frames} after the first more than ${MOTION_TOLERANCE} from it in any ` +
+    `channel (the largest difference was ${look.largest}). ` +
+    (working
+      ? "It was still avatar-working on screen afterwards."
+      : "It was no longer avatar-working on screen afterwards: the bot had stopped working.")
+  );
+}
+
+/**
+ * Whether a region of the screen changes from frame to frame, as `lookAgain` says. Before each
+ * frame after the first it waits a random part of WORKING_LOOP_MS, so each lands at its own point
+ * of the loop whatever a frame takes on this machine. `region` is in points, and `pointsWide` is
+ * the screen's width in points.
  */
 export async function moves(
   region: { x1: number; y1: number; x2: number; y2: number },
   pointsWide: number,
-): Promise<boolean> {
+): Promise<Look> {
   const crop = ({ width, data, pointsWide: shown }: ReturnType<typeof frame>) => {
     // As in `screen`: a side safe area can keep every element narrower than the display.
     const scale = width / (shown ?? pointsWide);
@@ -1521,13 +1689,15 @@ export async function moves(
       }
     return out;
   };
+  const started = Date.now();
   const first = crop(frame());
-  const end = Date.now() + 8_000;
-  while (Date.now() < end) {
-    const next = crop(frame());
-    if (next.some((value, i) => Math.abs(value - first[i]!) > 24)) return true;
+  const firstMs = Date.now() - started;
+  let look: Look = { firstMs, frames: 0, ms: firstMs, largest: 0, answer: undefined };
+  while (!look.answer) {
+    await new Promise((resolve) => setTimeout(resolve, Math.random() * WORKING_LOOP_MS));
+    look = lookAgain(look, first, crop(frame()), Date.now() - started);
   }
-  return false;
+  return look;
 }
 
 /** A message the gateway adds to a task as the bot's, with no run (`chat.inject`). */
@@ -2668,6 +2838,215 @@ export async function pictureFailure(
     console.log("F-557: what explains the failure couldn't be gathered; Maestro's failure stands.");
     return error;
   }
+}
+
+/**
+ * How long F-557 waits for its picture at the protected address, or for its line saying it didn't
+ * load: the app's own limit for the read (`PICTURE_FETCH_MS`), and as long again for a loaded
+ * runner's pace (#878).
+ */
+export const PICTURE_WAIT_MS = 2 * PICTURE_FETCH_MS;
+/** F-557's tap on Try again under its picture that didn't load, as Maestro's output names it. */
+export const PICTURE_TRY_AGAIN = "Tap Try again under the picture, once";
+/** The wait after it, where a second failure fails F-557. */
+export const PICTURE_AGAIN = "The picture loads after Try again; a second failure ends here";
+
+/**
+ * F-557's steps for its picture at the protected address once the task is open, by patterns of
+ * the rows' text: `shown`, the picture's; `failed`, its line saying it didn't load; `moved`, the
+ * redirected picture's line. `first` waits for the picture or its line, then needs the picture
+ * and moved's line. `again` is a person's next try: one tap on the Try again that only a picture
+ * that didn't load shows, as long a wait again, and moved's line, which `first` didn't reach.
+ */
+export function farPictureSteps(shown: string, failed: string, moved: string) {
+  const row = (text: string) => ({ id: "sent-picture", text });
+  return {
+    first: [
+      waitFor(row(`(?:${shown}|${failed})`), PICTURE_WAIT_MS),
+      see(row(shown)),
+      see(row(moved)),
+    ],
+    again: [
+      { tapOn: { id: "sent-picture-retry", label: PICTURE_TRY_AGAIN } },
+      {
+        extendedWaitUntil: { visible: row(shown), timeout: PICTURE_WAIT_MS, label: PICTURE_AGAIN },
+      },
+      see(row(moved)),
+    ],
+  };
+}
+
+/**
+ * Each way the front's `asked` requests break F-557's rules, in fixed words: they are exactly
+ * `routes` (`frontRoute`), in any order, each a GET with no cookie, though each answer set one.
+ * Each ticket request carries `issued`, the token the gateway gave this device, in its one
+ * Authorization field, each bytes request none, and no address holds the token.
+ */
+function readProblems(
+  asked: readonly FrontRequest[],
+  issued: string | null,
+  routes: readonly string[],
+): string[] {
+  const got = asked.map((request) => frontRoute(request.url)).sort();
+  const want = [...routes].sort();
+  const token = issued !== null && issued.length > 8 ? issued : null;
+  const holds = (request: FrontRequest) =>
+    request.url.includes(token!) ||
+    [...new URL(request.url, "https://front").searchParams].some(
+      ([name, value]) => name.includes(token!) || value.includes(token!),
+    );
+  const is = (request: FrontRequest, kind: string) => frontRoute(request.url).startsWith(kind);
+  return [
+    got.join() !== want.join() && `it was asked for ${got.join(", ") || "nothing"}`,
+    asked.some((request) => request.method !== "GET") && "a request wasn't a GET",
+    asked.some((request) => request.cookie !== undefined) && "a request carried a cookie",
+    token === null && "the gateway gave this device no token there",
+    asked.some(
+      (request) =>
+        is(request, "ticket") &&
+        (request.authorizations !== 1 || request.authorization !== `Bearer ${token}`),
+    ) && "a ticket request didn't carry the device's token in its one Authorization field",
+    asked.some((request) => is(request, "media") && request.authorizations !== 0) &&
+      "a bytes request carried an Authorization field",
+    token !== null && asked.some(holds) && "an address held the token",
+  ].filter((problem): problem is string => typeof problem === "string");
+}
+
+/**
+ * Whether the gateway was only slow to answer `request`: its connection to the app closed with no
+ * answer (the app gave up at `PICTURE_FETCH_MS`; an answer of the front's own always has one), the
+ * connection to the gateway not failed, and the gateway's answer, if it has come since, a 200.
+ */
+const gatewaySlow = (request: FrontRequest) =>
+  request.ended === "closed" &&
+  request.status === undefined &&
+  !request.gateway?.failed &&
+  (request.gateway?.status ?? 200) === 200;
+
+/**
+ * How much of the app's limit (`PICTURE_FETCH_MS`) a read whose ticket the gateway answered with a
+ * 200 may leave unused, by the front's clock, and still earn F-557 a tap on Try again: a tenth,
+ * 3 s. The front sees less than the limit: the app's time starts before its ticket request
+ * reaches the front, and its abort can stop a bytes request before the front sees it. In the one
+ * CI capture of that shape, 29.3 s passed from the ticket to the bytes' close (#878). More would
+ * let in a read the app gave up on for another reason, with time it didn't use.
+ */
+export const PICTURE_LEFT_MS = PICTURE_FETCH_MS / 10;
+
+/**
+ * Whether shot's first read, `read` (its requests in order), failed for a slow gateway alone, in
+ * the shapes CI has shown, where `PICTURE_FETCH_MS` covers the ticket and the bytes together:
+ * - its ticket alone, which the gateway was only slow to answer (`gatewaySlow`);
+ * - its ticket, which the gateway answered with a 200, then no request for the bytes, or one the
+ *   gateway was only slow to answer, the two using up all but `PICTURE_LEFT_MS` of the limit
+ *   from the ticket's arrival to the end: the bytes request's close, or the ticket's answer.
+ */
+function slowGateway(read: readonly FrontRequest[]): boolean {
+  const [ticket, bytes, ...more] = read;
+  if (!ticket || more.length > 0 || frontRoute(ticket.url) !== "ticket for shot") return false;
+  if (!bytes && gatewaySlow(ticket)) return true;
+  const end = bytes ? bytes.at + (bytes.ms ?? 0) : ticket.at + (ticket.ms ?? 0);
+  return (
+    ticket.ended === "sent" &&
+    ticket.gateway?.status === 200 &&
+    (!bytes || (frontRoute(bytes.url) === "media for shot" && gatewaySlow(bytes))) &&
+    end - ticket.at >= PICTURE_FETCH_MS - PICTURE_LEFT_MS
+  );
+}
+
+/**
+ * The requests of shot's first read that earn F-557 one tap on Try again (#878), from the front's
+ * `asked` requests once its first steps at the protected address failed, or null: a read the
+ * gateway was only slow to answer (`slowGateway`), with moved's ticket the only other request,
+ * and the rules for the token and cookies kept (`readProblems`). So a ticket or bytes request the
+ * front answered itself, an answer the gateway gave other than a 200, a connection to it that
+ * failed, a read that ended with time left, a second bytes request, and a cookie or token where
+ * none may be fail at once. The app's reason is checked once the picture shows
+ * (`triedPictureAgain`): its log is slow to read.
+ */
+export function slowRead(
+  asked: readonly FrontRequest[],
+  issued: string | null,
+): FrontRequest[] | null {
+  const read = asked.filter((request) => frontRoute(request.url).endsWith(" for shot"));
+  const routes = ["ticket for moved", ...read.map((request) => frontRoute(request.url))];
+  return slowGateway(read) && readProblems(asked, issued, routes).length === 0 ? read : null;
+}
+
+/**
+ * Each way the front's `asked` requests break F-557's rules once its picture showed, in fixed
+ * words (`readProblems`): moved's ticket, shot's ticket and shot's bytes, each asked once. After
+ * a tap on Try again for `slow` (`slowRead`), also each request of `slow`: one more ticket, and
+ * the closed bytes request when there was one. `slow` must be shot's first requests, and still a
+ * read the gateway was only slow to answer. The read that showed the picture asked for its ticket
+ * and then its bytes.
+ */
+export function farReadProblems(
+  asked: readonly FrontRequest[],
+  issued: string | null,
+  slow: readonly FrontRequest[] | null,
+): string[] {
+  const problems = readProblems(asked, issued, [
+    "ticket for moved",
+    "ticket for shot",
+    "media for shot",
+    ...(slow ?? []).map((request) => frontRoute(request.url)),
+  ]);
+  const shot = asked.filter((request) => frontRoute(request.url).endsWith(" for shot"));
+  if (slow && (slow.some((request, index) => shot[index] !== request) || !slowGateway(slow)))
+    problems.push("shot's first read isn't one the gateway was only slow to answer");
+  const shown = shot.slice(slow?.length ?? 0).map((request) => frontRoute(request.url));
+  if (problems.length === 0 && shown.join() !== "ticket for shot,media for shot")
+    problems.push("shot's ticket wasn't asked for before its bytes");
+  return problems;
+}
+
+/**
+ * F-557's read of its picture at the protected address, by `run` (`steps`): `first`, from the
+ * open task to the picture. When those steps fail and the front's requests say the gateway was
+ * only slow to answer the picture's read (`slowRead`), `again`, one tap on Try again as a person
+ * takes it (`farPictureSteps`), where a second failure fails. Resolves with that read's requests
+ * when it tapped, or null. Any other failure is thrown as it was, with no tap.
+ */
+export async function readPictureFar(
+  run: (name: string, commands: Step[]) => Promise<string>,
+  front: Pick<Front, "requests" | "issued">,
+  first: Step[],
+  again: Step[],
+): Promise<FrontRequest[] | null> {
+  try {
+    await run("picture-far", first);
+    return null;
+  } catch (error) {
+    const slow = slowRead(front.requests, front.issued());
+    if (!slow) throw error;
+    await run("picture-far-again", again);
+    return slow;
+  }
+}
+
+/** The app's record for a picture whose read ran past `PICTURE_FETCH_MS`. */
+const TOO_SLOW = pictureLogLine({ status: "failed", reason: "too-slow" });
+
+/**
+ * The run's notice for F-557's picture at the protected address, loaded after one tap on Try
+ * again for `slow` (`readPictureFar`): that it tapped, and the front's line for each request of
+ * that read, its time and the gateway's (`describeFrontRequests`), which names no address, path
+ * or token. `reasons` are the app's since the steps began (`pictureReasons`): the tap was earned
+ * only if the app gave up for the time alone, so none, or any other, is thrown.
+ */
+export function triedPictureAgain(
+  slow: readonly FrontRequest[],
+  reasons: readonly string[],
+): ReportLine {
+  if (reasons.length === 0 || reasons.some((reason) => reason !== TOO_SLOW))
+    throw new Error(
+      `F-557: the picture loaded after one tap on Try again, but the app's reason for its first failure wasn't ${TOO_SLOW}: ${reasons.join(", ") || "(none in the app's log)"}`,
+    );
+  return {
+    message: `F-557: the picture at the protected address didn't load in time, and one tap on Try again loaded it. The slow ${slow.length === 1 ? "request" : "requests"}: ${describeFrontRequests(slow).split("\n").join("; then ")}`,
+    type: "notice",
+  };
 }
 
 /** This Mac's own address on its network, never loopback: en0's, or the first there is. */

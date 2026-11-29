@@ -13,7 +13,7 @@ import { Avatar } from "../components/Avatar.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { BackButton, Top } from "../components/Top.tsx";
 import { Txt, UnreadDot } from "../components/ui.tsx";
-import { TASKS_FAILED, taskRows } from "../lists.ts";
+import { TASKS_FAILED, taskRows, unreadSeenOnPhone } from "../lists.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
@@ -38,7 +38,13 @@ export function BotTasks({
   const { c } = useTheme();
   const { redact } = useRuntime();
   const current = state.connection.status === "connected" && state.discovery.status === "ready";
-  const rows = taskRows(state.tasksByBot[bot.id] ?? [], seen, now, current);
+  const rows = taskRows(
+    state.tasksByBot[bot.id] ?? [],
+    seen,
+    now,
+    current,
+    unreadSeenOnPhone(state, seen),
+  );
   const stack = stacked(useWindowDimensions().fontScale);
   return (
     <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
