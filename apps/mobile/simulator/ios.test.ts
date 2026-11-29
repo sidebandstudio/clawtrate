@@ -57,7 +57,6 @@ import { WebSocket, WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
 import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
-import { COMPOSER_WORDS } from "../src/presentation/composer.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
 import { LINK_WORDS } from "../src/markdown.ts";
@@ -89,7 +88,6 @@ import {
   lit,
   measuredWindows,
   moves,
-  nameAndTime,
   near,
   notSee,
   openSystemSettings,
@@ -131,6 +129,7 @@ import {
   viewerFailure,
   waitFor,
   waitGone,
+  whereAre,
   workspaceFor,
   type FrontRequest,
   type RelayFrame,
@@ -737,10 +736,11 @@ describe("the iOS app", () => {
     const left = leaving();
     await steps("to-home-screen", [{ pressKey: "home" }]);
     expectSwitcherCover(await switcherSnapshot(left.since));
-    activate();
+    const noProcess = activate({ checked: true });
     // When Home doesn't show, the device is asked why, and a running app is launched once more.
     await backInFront((name) => steps(name, [waitFor({ id: "home" }, 30_000)]), {
       ...left,
+      noProcess,
       annotate,
     });
   });
@@ -1183,11 +1183,11 @@ describe("the iOS app", () => {
     );
     expect(running(SAFARI)).toBe(true);
     expect(getsFor("/notes")).toEqual(withoutCredentials("/notes"));
-    activate();
+    const plainNoProcess = activate({ checked: true });
     await backWhereItWas(
       "back-for-plain",
       (name) => steps(name, [waitFor({ id: "transcript" }, 30_000), see(browserText)]),
-      leftForNotes,
+      { ...leftForNotes, noProcess: plainNoProcess },
     );
     // An address written as itself opens at once the same way.
     const leftForCheck = leaving();
@@ -1201,7 +1201,7 @@ describe("the iOS app", () => {
     );
     expect(getsFor("/clawtrate-link-check")).toEqual(withoutCredentials("/clawtrate-link-check"));
     // Back from the browser, the app is where it was.
-    activate();
+    const browserNoProcess = activate({ checked: true });
     await backWhereItWas(
       "back-from-browser",
       (name) =>
@@ -1214,7 +1214,7 @@ describe("the iOS app", () => {
           tap({ id: "back" }),
           waitFor({ id: "home" }, 20_000),
         ]),
-      leftForCheck,
+      { ...leftForCheck, noProcess: browserNoProcess },
     );
     // A GET that came after the check moved on, from a tap that took late, carried nothing either.
     expect(getsFor("/notes")).toEqual(withoutCredentials("/notes"));
@@ -1341,7 +1341,7 @@ describe("the iOS app", () => {
       await until(what, async () => {
         const at = await layout();
         reads += 1;
-        seen = nameAndTime(at, "otto");
+        seen = whereAre(at, "bot-name-otto", "bot-time-otto");
         const name = at.get("bot-name-otto")?.[0];
         const time = at.get("bot-time-otto")?.[0];
         return name && time && time.y1 >= name.y2 - 1 ? true : null;
@@ -2195,10 +2195,17 @@ describe("the iOS app", () => {
       textSize("accessibility-extra-extra-extra-large");
       // At the largest size each long text wraps: taller than two lines of its control.
       await steps("long-tasks-largest", [
-        scrollTo({ id: `task-title-${lit(DISK)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        // The time is a line of its own under the title: the title alone in view can leave it below
+        // the fold (#1238). The title in view in part is enough to read it.
+        scrollTo({ id: `task-time-${lit(DISK)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
       ]);
-      await until("the task rows at the largest size", async () => {
+      let reads = 0;
+      let seen = "";
+      const what = () => `the task rows at the largest size: read ${reads} times, last ${seen}`;
+      await until(what, async () => {
         const at = await layout();
+        reads += 1;
+        seen = whereAre(at, `task-title-${DISK}`, `task-time-${DISK}`);
         const title = at.get(`task-title-${DISK}`)?.[0];
         const time = at.get(`task-time-${DISK}`)?.[0];
         return title && time && time.y1 >= title.y2 - 1 ? true : null;
@@ -2867,7 +2874,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-068 F-073 F-097 F-106: on iPhone, paired with write, a message typed in a task's chat is sent, shows once and gets the bot's reply, a draft stays with its task, and Stop stops a run going on, saying Stopping first and then that it stopped", async () => {
+  it("F-068 F-073 F-097 F-106: on iPhone, paired with write, a message typed in a task's chat is sent, shows once and gets the bot's reply, a draft stays with its task, and Stop stops a run going on and says that it stopped", async () => {
     const { key } = await gatewayTask("marlow", "Composer check");
     const hello = "Hello from the iPhone check";
     const draft = "A draft kept for later";
@@ -2908,7 +2915,8 @@ describe("the iOS app", () => {
         waitFor({ id: "send" }, 10_000),
         tap({ id: "send" }),
         waitFor({ text: lit(hello) }, 30_000),
-        waitFor({ id: "turn-bot", text: `${lit(NO_REPLY_WRITTEN)}.*` }, 180_000),
+        // The reply's words are on the bubble's child, not on `turn-bot` itself.
+        waitFor({ text: `${lit(NO_REPLY_WRITTEN)}.*` }, 180_000),
         waitGone({ id: "outgoing" }, 60_000),
         notSee({ id: "send" }),
       ]);
@@ -2932,7 +2940,9 @@ describe("the iOS app", () => {
         waitFor({ id: "composer-field", text: lit(draft) }, 20_000),
       ]);
 
-      // Stop: beside Send while the run goes on; pressed, Stopping at once, then that it stopped.
+      // Stop: beside Send while the run goes on; pressed, the run stops and the chat says so.
+      // "Stopping…" lasts only as long as the gateway's abort, too short to wait for here; the
+      // unit tests see it (composer.test.ts, F-097).
       const unhold = holdStreamCompletion(key);
       onTestFinished(unhold);
       await steps("composer-run", [
@@ -2944,8 +2954,8 @@ describe("the iOS app", () => {
       await shoot("composer-running");
       await steps("composer-stop", [
         tap({ id: "stop" }),
-        waitFor({ id: "stopping", text: lit(COMPOSER_WORDS.stopping) }, 10_000),
-        waitFor({ id: "stop-note", text: "Stopped.*Completed actions are not undone\\." }, 120_000),
+        waitFor({ text: "Stopped.*Completed actions are not undone\\." }, 120_000),
+        waitFor({ id: "stop-note" }),
         notSee({ id: "stop" }),
         notSee({ id: "stopping" }),
       ]);

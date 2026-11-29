@@ -12,6 +12,7 @@ export * from "./openclaw-update.ts";
 export * from "./runs.ts";
 export * from "./not-run.ts";
 export { failedByRow } from "./quiet-end.ts";
+export { MAX_QUIET_TAIL_READS, QUIET_TAIL_CHARS, QUIET_TAIL_ROWS } from "./quiet-tails.ts";
 export * from "./approvals.ts";
 export * from "./approval-refusals.ts";
 export * from "./cards.ts";

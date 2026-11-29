@@ -68,6 +68,8 @@ vi.mock("../src/components/icons.tsx", () => ({
   EyeIcon: "EyeIcon",
   SettingsIcon: "SettingsIcon",
 }));
+// Its reads on the gateway are checked in access.test.ts.
+vi.mock("../src/gateway-read.ts", () => ({ useGatewayRead: () => {} }));
 vi.mock("../src/runtime.ts", () => ({ useRuntime: () => ({ readOn: () => null, redact }) }));
 vi.mock("../src/theme/index.ts", async (load) => {
   const theme = await load<typeof ThemeModule>();

@@ -66,6 +66,7 @@ import { QuestionCard } from "../components/QuestionCard.tsx";
 import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Button, Dot, Txt } from "../components/ui.tsx";
+import { useGatewayRead } from "../gateway-read.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { canLoadFiles } from "../presentation/bot-files.ts";
@@ -73,8 +74,7 @@ import { rowsOnScreen } from "../presentation/sent-files.ts";
 import { failureInChat, refreshNoteShown, refreshNoteWords } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { chatRows, runningWords } from "../transcript.ts";
-import { draftKey } from "../drafts.ts";
-import { withOutgoing, type ShownRow } from "../presentation/outbox.ts";
+import { withOutgoing, type OutgoingRow, type ShownRow } from "../presentation/outbox.ts";
 import { cardToShow, withQuestions, type ChatShownRow } from "../presentation/questions.ts";
 
 /** A row's words with any credential this host holds scrubbed out. */
@@ -115,6 +115,19 @@ type OpenedEvent = {
   following: boolean;
   newBelow: boolean;
 };
+
+/** Your message in the outbox, with core's commands under it. */
+function MessageOut({ row, taskKey }: { row: OutgoingRow; taskKey: string }) {
+  const { send } = useRuntime();
+  return (
+    <Outgoing
+      row={row}
+      onAction={(command) =>
+        void send({ type: command, key: taskKey, messageId: row.id }).catch(() => {})
+      }
+    />
+  );
+}
 
 function RowView({
   row,
@@ -177,7 +190,7 @@ function RowView({
       );
     }
     case "outgoing":
-      return <Outgoing row={row} taskKey={taskKey} />;
+      return <MessageOut row={row} taskKey={taskKey} />;
     case "ending":
       return (
         <Txt
@@ -432,17 +445,12 @@ export function Chat({
     };
   }, [send, task.key]);
 
-  // What is on screen has been read: on the gateway too, while the connection writes (F-022); core
-  // makes no read otherwise. After the opening's, one another device marked unread stays so.
+  // What is on screen has been read: on the gateway too, once the connection writes (F-022).
   const ready = transcript?.status === "ready";
-  const readOnGateway = useRef(false);
   useEffect(() => {
-    if (!ready) return;
-    onRead(task);
-    if (readOnGateway.current && (task.unreadMarker ?? null) !== null) return;
-    readOnGateway.current = true;
-    void send({ type: "markTask", key: task.key, unread: false, opened: true }).catch(() => {});
-  }, [ready, task, onRead, send]);
+    if (ready) onRead(task);
+  }, [ready, task, onRead]);
+  useGatewayRead(state.connection, task, ready, send);
 
   // The strip's phase: after a drop it says what failed, and the chat doesn't repeat it.
   const phase = useSyncPhase(state, task.key);
@@ -467,6 +475,7 @@ export function Chat({
           transcript,
           online,
           bot.name,
+          canWrite(state.connection),
         ).map((row) => redactRow(row, redact)),
         transcript,
       )
@@ -869,7 +878,8 @@ export function Chat({
             taskKey={task.key}
             transcript={transcript}
             connected={online}
-            draftKey={draftKey(state.connection, task.key)}
+            connection={state.connection}
+            draft={task.key}
             autoFocus={autoFocus}
             onSent={toEnd}
           />

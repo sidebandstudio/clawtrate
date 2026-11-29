@@ -3,6 +3,7 @@
   // Native's types change Node's globals, so they stay out of tsconfig.node.json (#1144).
   "extends": "./tsconfig.json",
   "include": [
+    "test/access.test.ts",
     "test/gateway-event.test.ts",
     "test/settings.test.ts",
     "test/composer.test.ts",

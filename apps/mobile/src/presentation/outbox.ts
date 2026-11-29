@@ -3,11 +3,19 @@
 // the raised fill until the gateway accepts it and in your colour then, with a line under it
 // while its delivery needs saying; once history holds it, core takes it out of the outbox as the
 // history row comes in, so it shows exactly once. Messages that wait (queued, held, not sent
-// after a Stop) come last, where the desktop's shelf is. The words are the desktop's
-// (packages/ui/src/LiveTurn.tsx, Composer.tsx's ShelfRow, live.ts). Pure, so the unit tests
-// cover it.
+// after a Stop) come last, where the desktop's shelf is. A new task's first message shows the
+// same way while core creates the task (`creationRow`). VoiceOver hears each message's own state
+// as it changes (`spokenState`). Where the connection doesn't write, only the buttons that take
+// a message away stay. The words are the desktop's (packages/ui/src/LiveTurn.tsx, Composer.tsx's
+// ShelfRow, live.ts). Pure, so the unit tests cover it.
 
-import { activeRun, isTerminal, type OutgoingMessage, type Transcript } from "@clawtrate/core";
+import {
+  activeRun,
+  isTerminal,
+  type OutgoingMessage,
+  type TaskCreation,
+  type Transcript,
+} from "@clawtrate/core";
 import {
   couldNotStart,
   endingOf,
@@ -16,24 +24,28 @@ import {
 } from "../../../../packages/ui/src/live.ts";
 import type { ChatRow } from "../transcript.ts";
 
-/** A button under a message: its words and core's command for it. */
-export type OutgoingAction = {
-  label: string;
-  command: "retryMessage" | "deleteMessage" | "cancelQueued";
-};
+/** Core's commands for a message in the outbox. */
+export type MessageCommand = "retryMessage" | "deleteMessage" | "cancelQueued";
+/** What a new task's first message offers while core creates the task, and once it has. */
+export type CreationCommand = "retryCreation" | "dismissCreation" | "openTask" | "showTasks";
 
-export type OutgoingRow = {
+/** A button under a message: its words and what it does. */
+export type OutgoingAction<C extends string = MessageCommand> = { label: string; command: C };
+
+export type OutgoingRow<C extends string = MessageCommand> = {
   kind: "outgoing";
   id: string;
   text: string;
   /** The gateway accepted it: it takes your colour. */
   accepted: boolean;
+  /** Its state in words, as VoiceOver says it: "Sending", "Sent" and the like. */
+  status: string;
   /** The line under it, when its delivery needs saying. */
   caption: string | null;
-  /** Why, in the gateway's words, when it said. */
+  /** Why, in the gateway's words, when it said; or where a question it waits on is answered. */
   reason: string | null;
   tone: "danger" | null;
-  actions: OutgoingAction[];
+  actions: Array<OutgoingAction<C>>;
 };
 
 /** How a run this device stopped ended, as one quiet line. */
@@ -42,6 +54,8 @@ export type EndingRow = { kind: "ending"; id: string; text: string };
 export type ShownRow = ChatRow | OutgoingRow | EndingRow;
 
 export const OUTBOX_WORDS = {
+  sending: "Sending",
+  sent: "Sent",
   reconnect: "Sends when reconnected",
   checking: "No answer from the gateway yet. Checking whether it was sent…",
   unknown: "Not known whether the gateway received it",
@@ -51,8 +65,13 @@ export const OUTBOX_WORDS = {
   notSent: "Not sent",
   queued: "Queued",
   held: "Held until you answer",
+  /** The phone draws no question: where one is answered. */
+  answerElsewhere: "Answer it in Clawtrate on your computer.",
   steer: "Steer",
   steerAsked: "Steer requested",
+  checkingTask: "No answer from the gateway yet. Checking whether the task was created…",
+  unknownTask: "Not known whether the task was created",
+  started: "Started as a new task",
 } as const;
 
 const RESEND: OutgoingAction[] = [
@@ -60,13 +79,32 @@ const RESEND: OutgoingAction[] = [
   { label: "Delete", command: "deleteMessage" },
 ];
 
-/** One message of the outbox as the chat draws it. */
-export function outgoingRow(message: OutgoingMessage, connected: boolean): OutgoingRow {
+/** One message of the outbox as the chat draws it; `writes` false keeps only what takes it away. */
+export function outgoingRow(
+  message: OutgoingMessage,
+  connected: boolean,
+  writes = true,
+): OutgoingRow {
+  const row = drawnRow(message, connected);
+  const W = OUTBOX_WORDS;
+  return {
+    ...row,
+    status: row.accepted
+      ? W.sent
+      : message.status === "held"
+        ? `${W.held}. ${W.answerElsewhere}`
+        : (row.caption ?? W.sending),
+    actions: writes ? row.actions : row.actions.filter((a) => a.command !== "retryMessage"),
+  };
+}
+
+function drawnRow(message: OutgoingMessage, connected: boolean): OutgoingRow {
   const row: OutgoingRow = {
     kind: "outgoing",
     id: message.id,
     text: message.text,
     accepted: message.status === "sent" || message.status === "unconfirmed",
+    status: "",
     caption: null,
     reason: null,
     tone: null,
@@ -89,7 +127,7 @@ export function outgoingRow(message: OutgoingMessage, connected: boolean): Outgo
         : row;
     case "awaiting-access":
     case "sending":
-      return connected ? row : { ...row, caption: W.reconnect };
+      return { ...row, caption: connected ? W.sending : W.reconnect };
     case "checking":
       return { ...row, caption: W.checking };
     case "unknown":
@@ -112,14 +150,83 @@ export function outgoingRow(message: OutgoingMessage, connected: boolean): Outgo
         ],
       };
     case "queued":
+      return { ...row, caption: W.queued, actions: [{ label: "Cancel", command: "cancelQueued" }] };
     case "held":
       return {
         ...row,
-        caption: message.status === "held" ? W.held : W.queued,
+        caption: W.held,
+        reason: W.answerElsewhere,
         actions: [{ label: "Cancel", command: "cancelQueued" }],
       };
     default:
       return row;
+  }
+}
+
+/**
+ * What VoiceOver says next of a message you sent: its state each time it changes, "Sent" once
+ * the gateway accepted it or history holds it; null once you took it away.
+ */
+export function spokenState(
+  message: OutgoingMessage | undefined,
+  connected: boolean,
+  said: string | null,
+): string | null {
+  if (message) return outgoingRow(message, connected).status;
+  const W = OUTBOX_WORDS;
+  // Gone on its way: history holds it. Gone otherwise: removed or cancelled.
+  return said === W.sending || said === W.reconnect || said === W.checking ? W.sent : null;
+}
+
+/**
+ * A new task's first message while core creates the task (`TaskCreation`): on its way, being
+ * checked, refused (Send again under the same key, where the connection writes, or Dismiss), not
+ * known (core's warning about a second task, the task list, or Dismiss), or created later than
+ * its answer (Open).
+ */
+export function creationRow(
+  creation: TaskCreation,
+  connected: boolean,
+  writes: boolean,
+): OutgoingRow<CreationCommand> {
+  const W = OUTBOX_WORDS;
+  const said = (status: string, more: Partial<OutgoingRow<CreationCommand>> = {}) => ({
+    kind: "outgoing" as const,
+    id: creation.id,
+    text: creation.text,
+    accepted: false,
+    status,
+    caption: status,
+    reason: null,
+    tone: null,
+    actions: [],
+    ...more,
+  });
+  const dismiss = { label: "Dismiss", command: "dismissCreation" } as const;
+  switch (creation.status) {
+    case "creating":
+      return said(connected ? W.sending : W.reconnect);
+    case "checking":
+      return said(W.checkingTask);
+    case "failed":
+      return said(W.notStarted, {
+        reason: creation.error,
+        tone: "danger",
+        actions: [
+          ...(writes ? [{ label: "Send again", command: "retryCreation" } as const] : []),
+          dismiss,
+        ],
+      });
+    case "unknown":
+      return said(W.unknownTask, {
+        reason: creation.error,
+        actions: [{ label: "Show tasks", command: "showTasks" }, dismiss],
+      });
+    case "created":
+      return said(W.started, {
+        accepted: true,
+        actions: [{ label: "Open", command: "openTask" }, dismiss],
+      });
   }
 }
 
@@ -159,11 +266,12 @@ export function withOutgoing(
   transcript: Transcript,
   connected: boolean,
   bot: string,
+  writes = true,
 ): ShownRow[] {
   const active = activeRun(transcript);
   const bubbles = outgoingBubbles(transcript);
   const steers = bubbles.filter((m) => m.mode === "steer" && active && m.runId === active.id);
-  const row = (message: OutgoingMessage) => outgoingRow(message, connected);
+  const row = (message: OutgoingMessage) => outgoingRow(message, connected, writes);
   const running = rows.findIndex((each) => each.kind === "running");
   const end = running < 0 ? rows.length : running;
   const live = rows.findIndex((each) => each.id.startsWith("live:"));
