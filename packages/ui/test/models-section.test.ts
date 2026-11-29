@@ -301,6 +301,8 @@ describe("F-569: Settings › Models", () => {
       "These backups can&#x27;t be changed here: OpenClaw&#x27;s settings include another file.",
     );
     expect(file).toContain('aria-label="About where these backups come from"');
+    // Closed, the "i" is its label alone: the name is read only once the card is open.
+    expect(file).not.toContain('aria-describedby="models-backups-from"');
     expect(file).toContain(
       '<p class="info-tip-card" id="models-backups-from" role="note" hidden="">Included file: backups.json5</p>',
     );
@@ -315,6 +317,11 @@ describe("F-569: Settings › Models", () => {
     expect(variable).toContain(">Variable: BACKUP_LIST</p>");
     expect(variable).not.toContain(">Remove<");
     expect(variable).not.toContain('aria-label="Add a backup model"');
+    // An included file with no plain name to say: the line alone, no "i".
+    const unnamed = shown({ kind: "file", from: null });
+    expect(unnamed).toContain("OpenClaw&#x27;s settings include another file.");
+    expect(unnamed).not.toContain("models-backups-from");
+    expect(unnamed).not.toContain(">Remove<");
     const other = shown({ kind: "other", from: null });
     expect(other).toContain(
       "These backups can&#x27;t be changed here: OpenClaw&#x27;s settings don&#x27;t write them as a list.",

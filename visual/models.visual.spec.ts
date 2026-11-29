@@ -81,6 +81,29 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   }
 }
 
+test.describe("Settings › Models at phone width", () => {
+  test.use(
+    contextFor(
+      SIZES.find((each) => each.phone)!,
+      "dark",
+    ),
+  );
+
+  test("an included file's long name wraps inside its card, no wider than the screen", async ({
+    page,
+  }) => {
+    await openFixture(page, `${ADMIN}&models=indirectlong`, "dark");
+    await models(page);
+    await page.getByRole("button", { name: "About where these backups come from" }).click();
+    const card = page.locator("#models-backups-from");
+    await expect(card).toBeVisible();
+    await expect(card).toContainText(`Included file: ${"b".repeat(74)}.json5`);
+    const width = await card.evaluate((element) => element.getBoundingClientRect().width);
+    const screen = await page.evaluate(() => document.documentElement.clientWidth);
+    expect(width).toBeLessThanOrEqual(screen);
+  });
+});
+
 test.describe("Settings › Models in the fixture", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
 
