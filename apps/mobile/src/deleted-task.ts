@@ -17,8 +17,9 @@ export function forgetDeletedTask(
     attached: { drop(draft: string): void };
   },
   place: string,
-): void {
-  kept.drafts.drop(place);
+): Promise<void> {
   kept.questions.drop(place);
   kept.attached.drop(place);
+  // Settles once the store keeps none of its draft; rejects when it couldn't let it go.
+  return kept.drafts.drop(place);
 }

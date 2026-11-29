@@ -53,7 +53,7 @@ import {
 import { forgetDeletedTask } from "../deleted-task.ts";
 import { draftKey } from "../drafts.ts";
 import { useOpenedOn } from "../gateway-read.ts";
-import { COMPOSER_WORDS, refusalWords, sendWait } from "../presentation/composer.ts";
+import { COMPOSER_WORDS, elsewhere, refusalWords, sendWait } from "../presentation/composer.ts";
 import {
   archivedSheet,
   archivedTaskActions,
@@ -124,7 +124,7 @@ export function useTaskActions({
   openKey: string | null;
   onTaskGone: (key: string) => void;
 }) {
-  const { send, redact, drafts, questions, attached } = useRuntime();
+  const { send, redact, drafts, questions, attached, client } = useRuntime();
   const { scheme } = useTheme();
   const writes = canWrite(state.connection);
   // The gateway this list was opened on: its sheets act there and nowhere else.
@@ -303,6 +303,8 @@ export function useTaskActions({
     const listed = listedNow();
     if (replacedSince(held, listed)) return;
     const open = latest.current.openKey === held.key;
+    // The list may have gone since, and the key opened on another gateway: that chat stays.
+    if (elsewhere(at, gatewayStamp(client.store.get().connection))) return;
     latest.current.onTaskGone(held.key);
     if (open && words) tell({ text: words, tone: "info" });
     if (!leavesNoTask(listed, held.key)) return;
@@ -348,24 +350,36 @@ export function useTaskActions({
     };
     if (isActive(task)) return askStop();
     // The task may have started working since its row was drawn: the engine sends nothing then,
-    // and the person gets the same question as for a task that was already working.
+    // and the person gets the same question as for a task that was already working, unless a
+    // newer sheet or question came meanwhile, or the list went: then the line says it.
+    const ticket = asked.current;
     void run(TASK_FAILED.archive(task.title), async () => {
       try {
         await act(false, heldListed(task));
       } catch (failure) {
-        if (failure instanceof Error && failure.message.includes(ACTIVE_RUN_MESSAGE)) askStop();
+        const current = mounted.current && ticket === asked.current;
+        if (current && failure instanceof Error && failure.message.includes(ACTIVE_RUN_MESSAGE))
+          askStop();
         else throw failure;
       }
     });
   };
 
-  /** Restore names no gateway of its own: it goes only while the list is on the one it was read on. */
+  /**
+   * Restore names no gateway of its own: it goes only while the list is on the one it was read on.
+   * From the line right after an archive, an Archived read that doesn't list the task yet says
+   * nothing against it; one that lists another session there does.
+   */
   const restore = (
     task: { key: string; title: string; archivedAt?: number | null },
     held: HeldTask,
     at: GatewayStamp,
+    archivedHere = false,
   ) => {
-    const why = changed(at, held);
+    const read = archivedRead.current;
+    const unread = archivedHere && !read?.some((each) => each.key === held.key);
+    const why =
+      notHere(at) ?? (sameTask(held, listedNow(), unread ? null : read) ? null : W.taskChanged);
     if (why) return tell({ text: why, tone: "danger" });
     void run(TASK_FAILED.restore(task.title), async () => {
       await send({ type: "restoreTask", key: task.key, stamp: at });
@@ -402,7 +416,14 @@ export function useTaskActions({
           if (replacedSince(held, listedNow())) return;
           // Its draft, the words held from it, its question cards' answers and its chosen files,
           // on the gateway it was deleted from, go with it.
-          forgetDeletedTask({ drafts, questions, attached }, draftKey(at, task.key));
+          const kept = { drafts, questions, attached };
+          const place = draftKey(at, task.key);
+          await forgetDeletedTask(kept, place).catch(async () => {
+            tell({ text: W.draftKept(task.title), tone: "danger" });
+            await forgetDeletedTask(kept, place).catch(() =>
+              tell({ text: W.draftKeptAgain(task.title), tone: "danger" }),
+            );
+          });
           if (listed) await afterRemoval(held, at, TASK_SAID.deleted(task.title));
           else goneFromArchive(task);
         }),
@@ -478,7 +499,7 @@ export function useTaskActions({
     notice: notice && (
       <TaskNotice
         notice={notice}
-        onRestore={({ task, held, at }) => restore(task, held, at)}
+        onRestore={({ task, held, at }) => restore(task, held, at, true)}
         onDismiss={() => setNotice(null)}
       />
     ),

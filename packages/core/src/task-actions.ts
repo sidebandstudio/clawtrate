@@ -83,6 +83,12 @@ export type ArchivedList = { tasks: ArchivedTask[]; more: boolean };
 /** What an archive refused because the task is working says; it crosses the bridge as a message. */
 export const ACTIVE_RUN_MESSAGE = "This task is still working. Stop it first.";
 
+/**
+ * What a Delete refused after its archive step went through says first: the task is archived
+ * now, and where to try again. It crosses the bridge as a message.
+ */
+export const ARCHIVED_NOT_DELETED = "It is archived now: delete it from Archived to try again.";
+
 export class ActiveRunError extends Error {
   constructor() {
     super(ACTIVE_RUN_MESSAGE);
@@ -448,6 +454,15 @@ export async function deleteTask(ctx: TaskActionContext, key: string): Promise<v
   if (!row) return;
   if (isActive(row)) row = await stopAndSettle(ctx, key);
   const sessionId = sessionIdOf(row, key);
-  if (row.archived !== true) await call(ctx, "sessions.patch", archiveParams(key, sessionId, true));
-  await call(ctx, "sessions.delete", deleteParams(key, sessionId));
+  if (row.archived === true)
+    return void (await call(ctx, "sessions.delete", deleteParams(key, sessionId)));
+  await call(ctx, "sessions.patch", archiveParams(key, sessionId, true));
+  try {
+    await call(ctx, "sessions.delete", deleteParams(key, sessionId));
+  } catch (error) {
+    throw new Error(
+      `${ARCHIVED_NOT_DELETED} ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
 }

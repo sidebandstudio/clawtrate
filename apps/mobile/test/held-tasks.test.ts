@@ -7,6 +7,8 @@
 // (`useGatewayRead`), as on iPhone Duo unfolded.
 
 import {
+  ACTIVE_RUN_MESSAGE,
+  ARCHIVED_NOT_DELETED,
   AttachmentStore,
   createBridgeSession,
   type BridgeCommand,
@@ -37,6 +39,7 @@ import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { DARK } from "../src/theme/tokens.ts";
+import { TASK_ACTION_WORDS } from "../src/presentation/task-actions.ts";
 
 type Sheet = {
   options: {
@@ -888,6 +891,125 @@ describe("Delete (F-278)", () => {
       "Mark as unread",
       "Cancel",
     ]);
+    client.stop();
+  });
+});
+
+describe("what a removal leaves, and what it says (#1282)", () => {
+  it("F-278: a Delete that lands once another gateway is named closes no chat of that one", async () => {
+    const { client, gateway, id } = await phone();
+    // The drafts kept from the last launch are read late: the deletion waits for them.
+    const read = deferred<void>();
+    const storage = memoryStorage();
+    const drafts = createDrafts(
+      {
+        ...storage,
+        get: async (key) => {
+          await read.promise;
+          return storage.get(key);
+        },
+      },
+      client.store,
+    );
+    const drawn = await draw(client, { openKey: DISK }, drafts);
+    await choose((await hold(drawn, DISK))!, "Delete…");
+    await answer("Delete");
+    await settle(() => gateway.calls("sessions.delete").length === 1);
+    // Meanwhile another gateway answers at the address, where the same key may be open.
+    id.value = "gateway-b";
+    gateway.dropAll();
+    await settle(() => client.state.connection.gatewayId === "gateway-b");
+    await act(async () => read.resolve());
+    await act(() => sleep(20));
+    expect(drawn.gone).toEqual([]);
+    client.stop();
+  });
+
+  it("F-278: a Delete the gateway refuses after the archive step says the task is archived now and where to try again", async () => {
+    const { client, gateway } = await phone();
+    gateway.handlers["sessions.delete"] = () => {
+      throw new GatewayError({ code: "UNAVAILABLE", message: "busy" });
+    };
+    const drawn = await draw(client);
+    await choose((await hold(drawn, DISK))!, "Delete…");
+    await answer("Delete");
+    await settle(() => native.announced.some((said) => said.includes(ARCHIVED_NOT_DELETED)));
+    expect(notice(drawn)).toBe(`Couldn't delete Disk space. ${ARCHIVED_NOT_DELETED} busy`);
+    client.stop();
+  });
+
+  it("F-277: Restore from the line right after an archive goes, though the open Archived group was read before it", async () => {
+    const { client, gateway } = await phone([
+      DISK_ROW,
+      { ...BACKUPS_ROW, archived: true, archivedAt: 5 },
+    ]);
+    const list = gateway.handlers["sessions.list"]!;
+    let later: Promise<unknown> | null = null;
+    gateway.handlers["sessions.list"] = (params) =>
+      (params as { archived?: boolean }).archived && later ? later : list(params);
+    const drawn = await draw(client, {
+      answer: (command, result) => (command.type === "archiveTask" ? { stoppedRun: true } : result),
+    });
+    await press(one(drawn, "archived-toggle"));
+    await settle(() => all(drawn, `archived-task-${BACKUPS}`).length === 1);
+    // The group's next read doesn't come before Restore is pressed.
+    later = new Promise(() => {});
+    await choose((await hold(drawn, DISK))!, "Archive");
+    await settle(() => all(drawn, "task-notice-restore").length === 1);
+    await press(one(drawn, "task-notice-restore"));
+    await settle(() => all(drawn, `task-${DISK}`).length === 1);
+    expect(gateway.calls("sessions.patch").at(-1)).toEqual({
+      key: DISK,
+      archived: false,
+      expectedSessionId: "s-disk",
+    });
+    client.stop();
+  });
+
+  it("F-277: an archive refused late because its task works opens no question over a newer one: the line says it", async () => {
+    const { client, gateway, rows } = await phone();
+    const described = deferred<unknown>();
+    const describeRow = gateway.handlers["sessions.describe"]!;
+    gateway.handlers["sessions.describe"] = (params) =>
+      (params as { key: string }).key === DISK && gateway.calls("sessions.patch").length === 0
+        ? described.promise
+        : describeRow(params);
+    const drawn = await draw(client);
+    await choose((await hold(drawn, DISK))!, "Archive");
+    await choose((await hold(drawn, BACKUPS))!, "Delete…");
+    expect(native.alerts).toHaveLength(1);
+    described.resolve({ session: { ...rows.get(DISK)!, hasActiveRun: true } });
+    await settle(() => native.announced.some((said) => said.includes(ACTIVE_RUN_MESSAGE)));
+    expect(native.alerts).toHaveLength(1);
+    expect(notice(drawn)).toBe(`Couldn't archive Disk space. ${ACTIVE_RUN_MESSAGE}`);
+    // The newer question still acts.
+    await answer("Delete");
+    await settle(() => gateway.calls("sessions.delete").length === 1);
+    client.stop();
+  });
+
+  it("F-278: a deleted task's draft whose store write fails is said and tried again", async () => {
+    const { client } = await phone();
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage, client.store);
+    await drafts.ready;
+    drafts.set(draftKey(client.state.connection, DISK), "Half a thought");
+    await act(() => sleep(10));
+    let tries = 0;
+    storage.set = async () => {
+      tries += 1;
+      throw new Error("Keychain unavailable");
+    };
+    storage.delete = async () => {
+      tries += 1;
+      throw new Error("Keychain unavailable");
+    };
+    const drawn = await draw(client, {}, drafts);
+    await choose((await hold(drawn, DISK))!, "Delete…");
+    await answer("Delete");
+    await settle(() => tries === 2);
+    await act(() => sleep(10));
+    expect(notice(drawn)).toBe(TASK_ACTION_WORDS.draftKeptAgain("Disk space"));
     client.stop();
   });
 });
