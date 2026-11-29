@@ -24,7 +24,8 @@
 // The reply each send was pressed with is kept with it in memory only, while it is held, so Edit
 // puts back exactly what Send was pressed with (`pressed`).
 // The kept drafts are one stored item, written again after each change, one write at a time, so
-// a later draft is never overwritten by an earlier one.
+// a later draft is never overwritten by an earlier one. It keeps them in the order they changed,
+// words and chips alike, and a launch reads them back in it before `MAX_DRAFTS` applies.
 
 import type { ClawtrateState, ConnectionState, KeyValueStore, MenuRow } from "@clawtrate/core";
 import type { ReplyTarget } from "./presentation/message-actions.ts";
@@ -193,8 +194,9 @@ function parse(value: string | null): Kept {
     const kept: unknown = value === null ? null : JSON.parse(value);
     if (!record(kept)) throw new Error("not drafts");
     return {
+      // A draft that is a chip alone is kept with no words, in its place.
       drafts: Object.entries(record(kept.drafts) ? kept.drafts : {}).filter(
-        (entry): entry is [string, string] => words(entry[1]),
+        (entry): entry is [string, string] => words(entry[1]) || entry[1] === "",
       ),
       held: (Array.isArray(kept.held) ? kept.held : []).flatMap((each): Kept["held"] => {
         if (!Array.isArray(each) || !words(each[0])) return [];
@@ -253,7 +255,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
   /** Named drafts by key, the oldest change first: words and chip are kept and give way as one. */
   const order = new Set<string>();
   /** Chips chosen or taken away before the kept drafts were read: these win over what was kept. */
-  const earlyChips = new Set<string>();
+  const earlyChips = new Map<string, MenuRow | null>();
   let held: Holding[] = [];
   const listeners = new Set<() => void>();
   // Written before the kept drafts were read: these win over what was kept, an empty one too.
@@ -295,7 +297,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         ? store.set(
             DRAFTS_KEY,
             JSON.stringify({
-              drafts: Object.fromEntries(drafts),
+              // Every draft, oldest change first, as it gives way here: a chip alone, no words.
+              drafts: Object.fromEntries([...order].map((key) => [key, drafts.get(key) ?? ""])),
               ...(chips.size > 0 ? { chips: Object.fromEntries(chips) } : {}),
               // How many files went with them, never the files: those aren't kept.
               held: holding.map((each) =>
@@ -363,7 +366,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
   };
   /** A chip chosen or taken away here, which wins over what an earlier launch kept. */
   const assignChip = (key: string, chip: MenuRow | null) => {
-    if (!read) earlyChips.add(key);
+    if (!read) earlyChips.set(key, chip);
     putChip(key, chip);
   };
   /** At most `MAX_DRAFTS` of them, the oldest giving way. */
@@ -383,20 +386,21 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     .catch(() => null)
     .then((value) => {
       const kept = parse(forgotten ? null : value);
+      // The chips first, then every draft in the order kept, before the bound applies: a chip
+      // alone keeps its place. One kept with no place, by an earlier version, follows them.
+      for (const [key, chip] of kept.chips) if (!earlyChips.has(key)) chips.set(key, chip);
       for (const [key, text] of kept.drafts) put(key, text);
-      for (const [key, chip] of kept.chips)
-        if (!earlyChips.has(key)) {
-          chips.set(key, chip);
-          if (!order.has(key)) touch(key);
-        }
+      for (const [key] of kept.chips) if (chips.has(key) && !order.has(key)) touch(key);
       for (const key of kept.returned) if (order.has(key)) returned.add(key);
       for (const key of kept.lost) loseFiles(key);
-      earlyChips.clear();
-      // A draft emptied before this read ends its line about lost files, as it does after.
+      // What was changed here before this read is the newest, words and chips alike, also where
+      // what was kept pushed it out. A draft emptied ends its line about lost files, as after.
       for (const [key, text] of early) {
         put(key, text);
         if (text === "") lost.delete(key);
       }
+      for (const [key, chip] of earlyChips) putChip(key, chip);
+      earlyChips.clear();
       // Sent before iOS ended the app and not known to have gone: back ahead of the draft, in
       // the order they were sent, the first with its chip (`returnedDraft`), and their files
       // said to be gone.

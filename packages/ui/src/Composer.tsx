@@ -299,8 +299,15 @@ export function Composer({
         });
         return;
       }
-      // "Stop now" typed during a run is Stop, as the button is: it is not sent as words.
-      if (how !== "new-task" && runId !== null && files.length === 0 && isStopNow(text)) {
+      // "Stop now" typed during a run is Stop, as the button is: it is not sent as words. With
+      // files or behind a chip, it is a message.
+      if (
+        how !== "new-task" &&
+        runId !== null &&
+        files.length === 0 &&
+        tokens.length === 0 &&
+        isStopNow(text)
+      ) {
         if (!view.stoppable) {
           // No one current turn is established here: the words stay, and nothing is sent.
           onNotice({

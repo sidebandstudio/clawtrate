@@ -355,11 +355,12 @@ export function Composer({
   };
 
   // "Stop now" typed during a run is Stop, as the button is: it is not sent as words. Written as
-  // a reply, or with files, it is a message.
+  // a reply, with files or behind a chip, it is a message.
   const stopNow =
     taskKey !== null &&
     !replyTo &&
     attach.count === 0 &&
+    chip === null &&
     !!currentRun(transcript) &&
     isStopNow(text);
   /** Send, as it says now, or as `as` says: an idle sheet's Send is a Send. */

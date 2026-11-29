@@ -793,7 +793,7 @@ describe("a chip in the draft (F-073)", () => {
     client.stop();
   });
 
-  it("typed as Stop now during a run, still stops and keeps the chip, as on the desktop", async () => {
+  it("with Stop now typed behind it during a run, goes as the chip's message, and the run goes on, as on the desktop", async () => {
     const { client, gateway, transcript } = await openTask();
     const drawn = await draw(client);
     await typeAt(drawn, "Start");
@@ -802,9 +802,11 @@ describe("a chip in the draft (F-073)", () => {
     act(() => drawn.drafts.setChip(draftKey(client.state.connection, KEY), WEATHER));
     await typeAt(drawn, "Stop now");
     await press(one(drawn, "send"));
-    await act(() => until(() => gateway.calls("chat.abort").length === 1));
-    expect(sentTexts(gateway)).toEqual(["Start"]);
-    expect(chip(drawn)).toBe("Bot skill, /weather");
+    await act(() => until(() => transcript().outbox[1]?.status === "sent"));
+    expect(sentTexts(gateway)).toEqual(["Start", "/weather Stop now"]);
+    expect(gateway.calls("chat.abort")).toEqual([]);
+    expect(transcript().runs.at(-1)?.state).toBe("running");
+    expect(chip(drawn)).toBeNull();
     client.stop();
   });
   /** The gateway's status command as the "/" menu lists it. */
@@ -912,8 +914,9 @@ describe("a chip in the draft (F-073)", () => {
     await flush();
     writes.length = 0;
     await choose(drawn, SLASH_ROWS[1]!);
-    expect(writes[0]).toMatchObject({ drafts: {}, chips: { [key]: { insert: "/weather" } } });
-    expect(writes[0]!.drafts).toEqual({});
+    expect(writes[0]).toMatchObject({ chips: { [key]: { insert: "/weather" } } });
+    // The draft is the chip alone, kept in its place with no words.
+    expect(writes[0]!.drafts).toEqual({ [key]: "" });
     client.stop();
   });
 
@@ -926,6 +929,45 @@ describe("a chip in the draft (F-073)", () => {
     drafts.set("g|old", "for Boston", WEATHER);
     for (let each = 0; each < MAX_DRAFTS; each++) drafts.setChip(`g|chip-${each}`, STATUS);
     expect([drafts.get("g|old"), drafts.chip("g|old")]).toEqual(["", null]);
+  });
+
+  /** Drafts written to the store, once every write on its way has landed. */
+  const landed = () => act(() => sleep(20));
+
+  it("taken away, moves its draft to the newest in what is kept as in memory: after a launch, the oldest still gives way first", async () => {
+    const storage = memoryStorage();
+    const first = createDrafts(storage);
+    await first.ready;
+    first.set("g|old", "for Boston", WEATHER);
+    for (let each = 1; each < MAX_DRAFTS; each++) first.set(`g|words-${each}`, "newer");
+    first.setChip("g|old", null);
+    await landed();
+    const second = createDrafts(storage);
+    await second.ready;
+    second.set("g|newest", "one more");
+    expect(second.get("g|old")).toBe("for Boston");
+    expect(second.get("g|words-1")).toBe("");
+  });
+
+  it("chosen before the kept drafts were read, comes back with its words though what was kept fills the drafts; one chosen and taken away stays away", async () => {
+    const storage = memoryStorage();
+    const first = createDrafts(storage);
+    await first.ready;
+    for (let each = 1; each < MAX_DRAFTS; each++) first.set(`g|kept-${each}`, "kept");
+    first.set("g|taken", "kept", STATUS);
+    await landed();
+    const second = createDrafts(storage);
+    second.set("g|early", "for Boston", WEATHER);
+    second.setChip("g|taken", WEATHER);
+    second.setChip("g|taken", null);
+    await second.ready;
+    expect([second.get("g|early"), second.chip("g|early")?.insert]).toEqual([
+      "for Boston",
+      WEATHER.insert,
+    ]);
+    expect([second.get("g|taken"), second.chip("g|taken")]).toEqual(["kept", null]);
+    // One more than the most kept: the oldest of what was kept gave way.
+    expect(second.get("g|kept-1")).toBe("");
   });
 });
 
