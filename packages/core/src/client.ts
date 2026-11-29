@@ -3212,7 +3212,8 @@ export class ClawtrateClient {
     for (const stop of this.stopWaiters) stop();
     this.close();
     this.target += 1;
-    this.setConnection({ target: this.target });
+    // `close` ended the restart's timer: a restart left without it would never read as late.
+    this.setConnection({ target: this.target, restart: null });
   }
 
   /** Open a transcript. Calls are counted; the last matching close releases it. */

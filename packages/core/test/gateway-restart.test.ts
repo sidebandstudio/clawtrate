@@ -112,6 +112,14 @@ describe("F-614: what ends a restart before its hello", () => {
     client.stop();
   });
 
+  it("F-614: stopping the client during a restart ends the restart", async () => {
+    const { client, gateway } = await connected();
+    gateway.emit("shutdown", RESTARTING);
+    await until(() => client.state.connection.restart === "restarting");
+    client.stop();
+    expect(client.state.connection.restart).toBeNull();
+  });
+
   it("F-614: a gateway back from its restart that asks for pairing, or refuses this device, ends the restart", async () => {
     const refusals = [
       [
