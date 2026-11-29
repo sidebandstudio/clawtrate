@@ -50,6 +50,7 @@ vi.mock("react-native", () => ({
   Text: "Text",
   View: "View",
   ScrollView: "ScrollView",
+  KeyboardAvoidingView: "KeyboardAvoidingView",
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
@@ -66,6 +67,11 @@ vi.mock("../src/components/icons.tsx", () => ({
   ChevronIcon: "ChevronIcon",
   EyeIcon: "EyeIcon",
   SettingsIcon: "SettingsIcon",
+}));
+// Its reads on the gateway are checked in access.test.ts.
+vi.mock("../src/gateway-read.ts", async () => ({
+  useGatewayRead: () => {},
+  useOpenedOn: (await import("@clawtrate/core")).gatewayStamp,
 }));
 vi.mock("../src/runtime.ts", () => ({ useRuntime: () => ({ readOn: () => null, redact }) }));
 vi.mock("../src/theme/index.ts", async (load) => {

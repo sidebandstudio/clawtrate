@@ -14,6 +14,8 @@ import {
 } from "../src/presentation/gateway-state.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Settings } from "../src/screens/Settings.tsx";
+import { Access } from "../src/components/Access.tsx";
+import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
 import { createSwitchSaves } from "../src/switch-saves.ts";
 
 vi.mock("react-native", async () => {
@@ -66,7 +68,10 @@ type Shown = { showChannelChats: boolean; showGatewayBot: boolean };
 const OFF: Shown = { showChannelChats: false, showGatewayBot: false };
 
 /** Settings over the app's runtime, its switches as core reports them. */
-function settings(send: (command: BridgeCommand) => Promise<unknown>) {
+function settings(
+  send: (command: BridgeCommand) => Promise<unknown>,
+  connection = initialState.connection,
+) {
   const redact = (text: string) => text;
   const runtime = { send, redact, saves: createSwitchSaves(send, redact) } as unknown as Runtime;
   const sheet = (visible: boolean, shown: Shown) =>
@@ -74,7 +79,7 @@ function settings(send: (command: BridgeCommand) => Promise<unknown>) {
       RuntimeContext.Provider,
       { value: runtime },
       createElement(Settings, {
-        state: { connection: initialState.connection, ...shown },
+        state: { connection, ...shown },
         visible,
         onClose: () => {},
         onForget: () => {},
@@ -207,4 +212,141 @@ describe("Settings' device switches on iPhone", () => {
           1,
         );
       });
+
+  for (const setting of DEVICE_SWITCHES)
+    it(`${FLOW[setting.id]}: "${setting.label}" tapped again after its save and before core reports it shows the second choice, not the first save's`, async () => {
+      const second = Promise.withResolvers<void>();
+      const send = vi
+        .fn((_command: BridgeCommand) => second.promise)
+        .mockReturnValueOnce(Promise.resolve());
+      const { renderer, show } = settings(send);
+      await flip(renderer, setting.label, true);
+      expect(theSwitch(renderer, setting.label).props).toMatchObject({
+        value: true,
+        disabled: false,
+      });
+      // Both taps fall inside one snapshot batch: core reports the first only after the second.
+      await flip(renderer, setting.label, false);
+      expect(send).toHaveBeenLastCalledWith({ type: setting.command, on: false });
+      show(true, { ...OFF, [setting.stateKey]: true });
+      expect(theSwitch(renderer, setting.label).props).toMatchObject({
+        value: false,
+        disabled: true,
+      });
+
+      await act(async () => second.resolve());
+      show(true, OFF);
+      expect(theSwitch(renderer, setting.label).props).toMatchObject({
+        value: false,
+        disabled: false,
+      });
+    });
+});
+
+describe("Settings' access on iPhone", () => {
+  /** The host elements, as drawn, with this id. */
+  const drawn = (renderer: ReactTestRenderer, testID: string) =>
+    renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === testID);
+  const connected = {
+    ...initialState.connection,
+    status: "connected" as const,
+    gatewayUrl: "wss://gateway.example",
+    paired: true,
+  };
+
+  it("on a connection that reads, says so and asks for access only when Request access is tapped", () => {
+    const send = vi.fn((_command: BridgeCommand) => Promise.resolve());
+    const { renderer } = settings(send, {
+      ...connected,
+      scopes: ["operator.read"],
+      requestedScopes: ["operator.read"],
+    });
+    const [line] = drawn(renderer, "settings-access");
+    expect(line!.props.accessibilityLabel).toBe("Read-only. You can follow your bots' work here.");
+    expect(send).not.toHaveBeenCalled();
+    press(renderer, "settings-access-ask");
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: "requestAccess" });
+  });
+
+  it("on a connection that writes, shows no access line and nothing to ask", () => {
+    const writes = ["operator.read", "operator.write", "operator.approvals", "operator.questions"];
+    const { renderer } = settings(() => Promise.resolve(), {
+      ...connected,
+      scopes: writes,
+      requestedScopes: writes,
+      canWrite: true,
+    });
+    expect(drawn(renderer, "settings-access")).toEqual([]);
+    expect(drawn(renderer, "settings-access-ask")).toEqual([]);
+  });
+});
+
+describe("the access line, rendered", () => {
+  const reads = (gatewayUrl: string, status: "connected" | "reconnecting" = "connected") => ({
+    ...initialState.connection,
+    status,
+    gatewayUrl,
+    paired: true,
+    scopes: ["operator.read"],
+    requestedScopes: ["operator.read"],
+  });
+  function line(connection: typeof initialState.connection, cleartextShown = false) {
+    const runtime = { send: () => Promise.resolve(), redact: (text: string) => text };
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(
+        createElement(
+          RuntimeContext.Provider,
+          { value: runtime as unknown as Runtime },
+          createElement(Access, { connection, testID: "read-only", cleartextShown }),
+        ),
+      );
+    });
+    return drawn(renderer, "read-only-cleartext");
+  }
+  const drawn = (renderer: ReactTestRenderer, testID: string) =>
+    renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === testID);
+
+  it("says a waiting request changes by itself only while connected: offline it may be asked again", () => {
+    const waiting = (status: "connected" | "reconnecting") => {
+      const connection = {
+        ...reads("wss://gateway.example", status),
+        upgrade: {
+          ...initialState.connection.upgrade,
+          status: "pending" as const,
+          requestId: "up-1234567890",
+          approveCommand: "openclaw devices approve up-1234567890",
+        },
+      };
+      const runtime = { send: () => Promise.resolve(), redact: (text: string) => text };
+      let renderer!: ReactTestRenderer;
+      act(() => {
+        renderer = create(
+          createElement(
+            RuntimeContext.Provider,
+            { value: runtime as unknown as Runtime },
+            createElement(Access, { connection, testID: "read-only" }),
+          ),
+        );
+      });
+      return {
+        wait: drawn(renderer, "read-only-wait").length,
+        command: drawn(renderer, "read-only-command").length,
+      };
+    };
+    expect(waiting("connected")).toEqual({ wait: 1, command: 1 });
+    expect(waiting("reconnecting")).toEqual({ wait: 0, command: 0 });
+  });
+
+  it("has the Connect screen's notice beside Request access, off this device only, and only where the screen shows none", () => {
+    const [notice] = line(reads("ws://gateway.local:18789"));
+    expect(notice!.props.accessibilityLabel).toBe(
+      `${CLEARTEXT_WORDS.title}. ${CLEARTEXT_WORDS.body}`,
+    );
+    expect(line(reads("ws://gateway.local:18789"), true)).toEqual([]);
+    expect(line(reads("ws://127.0.0.1:18789"))).toEqual([]);
+    expect(line(reads("wss://gateway.example"))).toEqual([]);
+    // Offline there is nothing to ask, so nothing to warn about.
+    expect(line(reads("ws://gateway.local:18789", "reconnecting"))).toEqual([]);
+  });
 });

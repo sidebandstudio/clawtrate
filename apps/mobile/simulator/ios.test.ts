@@ -17,6 +17,7 @@ import {
   defaultAvatar,
   firstChoice,
   INBOUND_MEDIA_ROUTE,
+  INTERACTIVE_SCOPES,
   pictureWithChoice,
   plainPreview,
   READ_AGAIN_TRIES,
@@ -39,6 +40,7 @@ import {
   CONNECT_WORDS,
   pairingLede,
   PRODUCT_NAME,
+  scopeWords,
   SLOGAN,
 } from "../src/presentation/connect-words.ts";
 import { ENSEMBLE } from "../src/presentation/ensemble.ts";
@@ -54,6 +56,7 @@ import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.
 import { WebSocket, WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
+import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
 import { LINK_WORDS } from "../src/markdown.ts";
@@ -75,17 +78,19 @@ import {
   displays,
   echoingGateway,
   env,
+  farPictureSteps,
+  farReadProblems,
   gatewayCall,
   holdStreamCompletion,
   infoPlist,
   inject,
   launch,
   layout,
+  lookWords,
   leaving,
   lit,
   measuredWindows,
   moves,
-  nameAndTime,
   near,
   notSee,
   openSystemSettings,
@@ -94,11 +99,13 @@ import {
   relay,
   pasteboard,
   pictureFailure,
+  pictureReasons,
   setPasteboard,
   protectedFront,
   protocolFiveGateway,
   Proxy,
   quit,
+  readPictureFar,
   reconnecting,
   reduceMotion,
   reinstall,
@@ -114,6 +121,7 @@ import {
   shoot,
   stampPattern,
   steps,
+  stillWords,
   switcherSnapshot,
   tap,
   tapsTaken,
@@ -122,11 +130,13 @@ import {
   textSize,
   timedAppLog,
   transcriptLinkTap,
+  triedPictureAgain,
   typeInto,
   until,
   viewerFailure,
   waitFor,
   waitGone,
+  whereAre,
   workspaceFor,
   type FrontRequest,
   type RelayFrame,
@@ -211,6 +221,33 @@ function runOnGateway(run: HeldRun, botId: string, key: string, message: string)
   return startHeld(run, start, unhold);
 }
 
+/** `bot`'s working avatar on Home, if `shown` has one: an `avatar-working` in the bot's row. */
+function workingAvatar(shown: Awaited<ReturnType<typeof layout>>, bot: string) {
+  const row = shown.get(`bot-${bot}`)?.[0];
+  return (
+    row &&
+    shown
+      .get("avatar-working")
+      ?.find((b) => b.y1 >= row.y1 - 4 && b.y2 <= row.y2 + 4 && b.x1 >= row.x1)
+  );
+}
+
+/**
+ * Fails unless `bot`'s avatar moves in `region` (`moves`). A look that saw no motion says what it
+ * saw and whether the avatar was still working on screen afterwards (#500). Each look is noted.
+ */
+async function expectMoving(
+  bot: string,
+  region: { x1: number; y1: number; x2: number; y2: number },
+  pointsWide: number,
+  note: (line: string) => void,
+) {
+  const look = await moves(region, pointsWide);
+  note(lookWords(look));
+  if (look.answer === "still")
+    throw new Error(stillWords(look, workingAvatar(await layout(), bot) !== undefined));
+}
+
 /**
  * Whether the row of creatures stands at the foot of a connection screen:
  * their colours fill the bottom band of the screen. They are decoration,
@@ -228,6 +265,8 @@ async function creaturesAtFoot(screenId: string): Promise<boolean> {
 }
 
 const hostOf = (url: string) => url.replace(/^ws:\/\//, "");
+/** What a first pairing at a protected address asks for: the interactive tier, in its order. */
+const INTERACTIVE = [...INTERACTIVE_SCOPES];
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /**
  * How long a scroll in a chat's transcript may take (#570). What it looks for can be several
@@ -731,10 +770,11 @@ describe("the iOS app", () => {
     const left = leaving();
     await steps("to-home-screen", [{ pressKey: "home" }]);
     expectSwitcherCover(await switcherSnapshot(left.since));
-    activate();
+    const noProcess = activate({ checked: true });
     // When Home doesn't show, the device is asked why, and a running app is launched once more.
     await backInFront((name) => steps(name, [waitFor({ id: "home" }, 30_000)]), {
       ...left,
+      noProcess,
       annotate,
     });
   });
@@ -1177,11 +1217,11 @@ describe("the iOS app", () => {
     );
     expect(running(SAFARI)).toBe(true);
     expect(getsFor("/notes")).toEqual(withoutCredentials("/notes"));
-    activate();
+    const plainNoProcess = activate({ checked: true });
     await backWhereItWas(
       "back-for-plain",
       (name) => steps(name, [waitFor({ id: "transcript" }, 30_000), see(browserText)]),
-      leftForNotes,
+      { ...leftForNotes, noProcess: plainNoProcess },
     );
     // An address written as itself opens at once the same way.
     const leftForCheck = leaving();
@@ -1195,7 +1235,7 @@ describe("the iOS app", () => {
     );
     expect(getsFor("/clawtrate-link-check")).toEqual(withoutCredentials("/clawtrate-link-check"));
     // Back from the browser, the app is where it was.
-    activate();
+    const browserNoProcess = activate({ checked: true });
     await backWhereItWas(
       "back-from-browser",
       (name) =>
@@ -1208,7 +1248,7 @@ describe("the iOS app", () => {
           tap({ id: "back" }),
           waitFor({ id: "home" }, 20_000),
         ]),
-      leftForCheck,
+      { ...leftForCheck, noProcess: browserNoProcess },
     );
     // A GET that came after the check moved on, from a tap that took late, carried nothing either.
     expect(getsFor("/notes")).toEqual(withoutCredentials("/notes"));
@@ -1235,11 +1275,12 @@ describe("the iOS app", () => {
     await steps("working", runs.first.held.working);
     // The working avatar moves: frames of its place on screen differ.
     const home = await layout();
-    const row = home.get("bot-marlow")![0]!;
-    const avatar = home
-      .get("avatar-working")!
-      .find((b) => b.y1 >= row.y1 - 4 && b.y2 <= row.y2 + 4 && b.x1 >= row.x1)!;
-    expect(await moves(avatar, home.get("home")![0]!.x2)).toBe(true);
+    await expectMoving(
+      "marlow",
+      workingAvatar(home, "marlow")!,
+      home.get("home")![0]!.x2,
+      (line) => void annotate(line),
+    );
     await steps("open-run", runs.first.held["open-run"]);
     await shoot("running");
 
@@ -1335,7 +1376,7 @@ describe("the iOS app", () => {
       await until(what, async () => {
         const at = await layout();
         reads += 1;
-        seen = nameAndTime(at, "otto");
+        seen = whereAre(at, "bot-name-otto", "bot-time-otto");
         const name = at.get("bot-name-otto")?.[0];
         const time = at.get("bot-time-otto")?.[0];
         return name && time && time.y1 >= name.y2 - 1 ? true : null;
@@ -2189,10 +2230,17 @@ describe("the iOS app", () => {
       textSize("accessibility-extra-extra-extra-large");
       // At the largest size each long text wraps: taller than two lines of its control.
       await steps("long-tasks-largest", [
-        scrollTo({ id: `task-title-${lit(DISK)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        // The time is a line of its own under the title: the title alone in view can leave it below
+        // the fold (#1238). The title in view in part is enough to read it.
+        scrollTo({ id: `task-time-${lit(DISK)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
       ]);
-      await until("the task rows at the largest size", async () => {
+      let reads = 0;
+      let seen = "";
+      const what = () => `the task rows at the largest size: read ${reads} times, last ${seen}`;
+      await until(what, async () => {
         const at = await layout();
+        reads += 1;
+        seen = whereAre(at, `task-title-${DISK}`, `task-time-${DISK}`);
         const title = at.get(`task-title-${DISK}`)?.[0];
         const time = at.get(`task-time-${DISK}`)?.[0];
         return title && time && time.y1 >= title.y2 - 1 ? true : null;
@@ -2384,12 +2432,14 @@ describe("the iOS app", () => {
         return { shown, wide, region: { x1: left, y1: top, x2: left + side, y2: top + side } };
       };
       const moving = await working("avatar-moving");
-      expect(await moves(moving.region, moving.wide)).toBe(true);
+      await expectMoving("pip", moving.region, moving.wide, (line) => void annotate(line));
       reduceMotion(true);
       onTestFinished(() => reduceMotion(false));
       launch({ devGateway: avatarGateway.url });
       const still = await working("avatar-still");
-      expect(await moves(still.region, still.wide)).toBe(false);
+      const look = await moves(still.region, still.wide);
+      void annotate(lookWords(look));
+      expect(look.answer).toBe("still");
       expectPaint(still.shown, screen(still.wide), "pip", lantern, [[30.6, 10.2, AVATAR_BALL]]);
       run.release();
       await run.ended(annotate);
@@ -2446,8 +2496,8 @@ describe("the iOS app", () => {
         const text = JSON.stringify(history.messages ?? []);
         return text.includes("media://inbound/shot") && text.includes("media://inbound/moved");
       });
-      const lineFor = (name: string) =>
-        `${lit(name)}, \\d+ KB\\. ${lit(SENT_PICTURE_LINES["cannot-load"])}`;
+      const lineFor = (name: string, line: string = SENT_PICTURE_LINES["cannot-load"]) =>
+        `${lit(name)}, \\d+ KB\\. ${lit(line)}`;
       const openTask = (name: string): Step[] => [
         waitFor({ id: "bot-pip" }, 120_000),
         tap({ id: "bot-pip" }),
@@ -2503,12 +2553,21 @@ describe("the iOS app", () => {
       ]);
       devGateway("approve");
       const farSince = Date.now();
+      // The picture, or its line saying it didn't load once the app's 30 s for the read have
+      // passed; then, when the gateway was only slow to answer it, one tap on Try again (#878).
+      const far = farPictureSteps(
+        lit(alt),
+        lineFor("shot.png", SENT_PICTURE_LINES.failed),
+        lineFor("moved.png"),
+      );
+      let slow: FrontRequest[] | null;
       try {
-        await steps("picture-far", [
-          ...openTask(lineFor("moved.png")),
-          waitFor({ id: "sent-picture", text: lit(alt) }, 60_000),
-          see({ id: "sent-picture", text: lineFor("moved.png") }),
-        ]);
+        slow = await readPictureFar(
+          steps,
+          front,
+          [...openTask(lineFor("moved.png")), ...far.first],
+          far.again,
+        );
       } catch (error) {
         // What the front was asked and answered, the gateway's side and its log's lines then, and
         // the app's reason, each read in a minute at most; Maestro's failure is the one that stands.
@@ -2526,6 +2585,11 @@ describe("the iOS app", () => {
           bound,
         );
       }
+      // After a tap on Try again, the app's reason must be too-slow, read only now because its log
+      // is slow to read.
+      const since = Math.ceil((Date.now() - farSince) / 1000) + 30;
+      const tried =
+        slow && triedPictureAgain(slow, pictureReasons(appLog(since, APP_LOG_TOTAL_MS)));
       await shoot("sent-picture-protected");
       // The exact picture sent, drawn from the bytes the gateway gave.
       const at = await layout();
@@ -2534,41 +2598,13 @@ describe("the iOS app", () => {
       expect(near(pixel((box.x1 + box.x2) / 2, (box.y1 + box.y2) / 2), SHOT_RGB, 10)).toBe(true);
 
       // The gateway was asked only on its media route, by GET, with no cookie, although each
-      // answer set one. The ticket requests carry this device's token in their one header, the
-      // bytes request none, and no address carries it. The redirect was not followed.
-      const asked = front.requests;
-      expect(asked.every((request) => request.method === "GET" && media(request.url))).toBe(true);
-      expect(asked.map((request) => request.cookie)).toEqual(asked.map(() => undefined));
-      const ticketFor = (name: string) =>
-        asked.filter((request) => {
-          const query = new URL(request.url, "https://front").searchParams;
-          return (
-            query.get("meta") === "1" && query.get("source")!.startsWith(`media://inbound/${name}`)
-          );
-        });
-      const bytes = asked.filter(
-        (request) => new URL(request.url, "https://front").searchParams.get("meta") !== "1",
-      );
-      expect(ticketFor("shot")).toHaveLength(1);
-      expect(ticketFor("moved")).toHaveLength(1);
-      expect(bytes).toHaveLength(1);
-      expect(bytes[0]!.url).toContain(encodeURIComponent("media://inbound/shot"));
-      // Each ticket request, the redirected one too, carries one Authorization field with the
-      // token the gateway issued this device; the bytes request carries none. The token is
-      // compared here and never printed, and no address holds it, raw or decoded.
-      const issued = front.issued();
-      expect(issued !== null && issued.length > 8).toBe(true);
-      const tickets = [...ticketFor("shot"), ...ticketFor("moved")];
-      expect(tickets.map((request) => request.authorizations)).toEqual([1, 1]);
-      expect(tickets.every((request) => request.authorization === `Bearer ${issued}`)).toBe(true);
-      expect(bytes[0]!.authorizations).toBe(0);
-      const holds = (request: FrontRequest) =>
-        request.url.includes(issued!) ||
-        [...new URL(request.url, "https://front").searchParams].some(
-          ([name, value]) => name.includes(issued!) || value.includes(issued!),
-        );
-      expect(asked.some(holds)).toBe(false);
-      expect(asked.some((request) => request.url.startsWith("/elsewhere"))).toBe(false);
+      // answer set one: moved's ticket, and shot's ticket and bytes, each once, and after a tap on
+      // Try again the first read's requests too. The ticket requests, the redirected one too, carry
+      // this device's token in their one header, the bytes request none, and no address carries
+      // it. The redirect was not followed. The token is compared, never printed.
+      expect(farReadProblems(front.requests, front.issued(), slow)).toEqual([]);
+      // The run's report says it tapped, with the slow read's lines.
+      if (tried) await annotate(tried.message, tried.type);
 
       // A tap opens it larger, as on the desktop, and Close brings the chat back. On CI a tap now
       // and then didn't open it, with the picture loaded and wholly on screen (#1106), so the check
@@ -2797,6 +2833,160 @@ describe("the iOS app", () => {
       await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
         () => {},
       );
+    }
+  });
+
+  it("F-002: on iPhone, a first pairing at a protected address asks once for what sending needs and nothing at the admin tier, lists those scopes, and once approved holds them: Settings asks for nothing more, and a task's chat has no read-only line", async () => {
+    const own = await gatewayTask("pip", "Write check");
+    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
+    try {
+      front = await protectedFront(Number(new URL(env.gateway).port));
+      launch({ fresh: true, devGateway: front.url });
+      await steps("write-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      const request = await until("the app's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      // One request: the interactive tier, in its order, and neither admin nor device access.
+      expect(request.scopes).toEqual(INTERACTIVE);
+      await steps("write-pairing", [
+        ...INTERACTIVE.map((scope) =>
+          scrollTo({ id: `scope-${lit(scope)}`, text: lit(scopeWords(scope)) }, "DOWN"),
+        ),
+        notSee({ id: "scope-operator.admin" }),
+        notSee({ id: "scope-operator.pairing" }),
+        notSee({ id: "scopes-differ" }),
+      ]);
+      await shoot("pairing-write");
+      devGateway("approve");
+      await steps("write-home", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "bot-pip" }, 60_000),
+      ]);
+      const paired = (await devices()).paired.find((d) => d.deviceId === request.deviceId);
+      expect(paired?.scopes).toEqual(INTERACTIVE);
+      await steps("write-settings", [
+        tap({ id: "settings-button" }),
+        waitFor({ id: "settings" }, 20_000),
+        see({ id: "granted-scopes", text: lit(INTERACTIVE.join(", ")) }),
+        notSee({ id: "settings-access" }),
+        notSee({ id: "settings-access-ask" }),
+        tap({ id: "settings-close" }),
+        waitGone({ id: "settings" }, 20_000),
+      ]);
+      await steps("write-chat", [
+        tap({ id: "bot-pip" }),
+        waitFor({ id: `task-${lit(own.key)}` }, 60_000),
+        tap({ id: `task-${lit(own.key)}` }),
+        waitFor({ id: "transcript" }, 30_000),
+        notSee({ id: "read-only" }),
+        notSee({ id: "read-only-ask" }),
+      ]);
+      await shoot("chat-write");
+      // Holding what it asked for, the app asked the gateway's owner for nothing more.
+      expect((await devices()).pending.filter((r) => r.deviceId === request.deviceId)).toEqual([]);
+    } finally {
+      await front?.close();
+      await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
+        () => {},
+      );
+    }
+  });
+
+  it("F-068 F-073 F-097 F-106: on iPhone, paired with write, a message typed in a task's chat is sent, shows once and gets the bot's reply, a draft stays with its task, and Stop stops a run going on and says that it stopped", async () => {
+    const { key } = await gatewayTask("marlow", "Composer check");
+    const hello = "Hello from the iPhone check";
+    const draft = "A draft kept for later";
+    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
+    try {
+      // Paired with write at a protected address of its own, as F-002 pairs.
+      front = await protectedFront(Number(new URL(env.gateway).port));
+      launch({ fresh: true, devGateway: front.url });
+      await steps("composer-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the app's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      await steps("composer-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "bot-marlow" }, 60_000),
+        tap({ id: "bot-marlow" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "transcript" }, 20_000),
+      ]);
+      await steps("composer-ready", [
+        waitFor({ id: "composer-field" }, 120_000),
+        notSee({ id: "read-only" }),
+        notSee({ id: "send" }),
+      ]);
+      await shoot("composer-empty");
+
+      // Sent: it shows at once, then once as history holds it, and the bot answers.
+      await steps("composer-send", [
+        typeInto("composer-field", hello),
+        waitFor({ id: "send" }, 10_000),
+        tap({ id: "send" }),
+        waitFor({ text: lit(hello) }, 30_000),
+        // The reply's words are on the bubble's child, not on `turn-bot` itself.
+        waitFor({ text: `${lit(NO_REPLY_WRITTEN)}.*` }, 180_000),
+        waitGone({ id: "outgoing" }, 60_000),
+        notSee({ id: "send" }),
+      ]);
+      const history = await gatewayCall<{ messages?: Array<{ role?: string }> }>("chat.history", {
+        sessionKey: key,
+        limit: 40,
+      });
+      expect(
+        (history.messages ?? []).filter(
+          (m) => m.role === "user" && JSON.stringify(m).includes(hello),
+        ),
+      ).toHaveLength(1);
+      await shoot("composer-replied");
+
+      // A draft stays with its task: Back and in again, it is still in the field.
+      await steps("composer-draft", [
+        typeInto("composer-field", draft),
+        tap({ id: "back", text: "Back to Marlow's tasks" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "composer-field", text: lit(draft) }, 20_000),
+      ]);
+
+      // Stop: beside Send while the run goes on; pressed, the run stops and the chat says so.
+      // "Stopping…" lasts only as long as the gateway's abort, too short to wait for here; the
+      // unit tests see it (composer.test.ts, F-097).
+      const unhold = holdStreamCompletion(key);
+      onTestFinished(unhold);
+      await steps("composer-run", [
+        typeInto("composer-field", "#stream 20"),
+        tap({ id: "send" }),
+        waitFor({ id: "stop", text: "Stop Marlow" }, 120_000),
+        waitFor({ id: "running" }, 60_000),
+      ]);
+      await shoot("composer-running");
+      await steps("composer-stop", [
+        tap({ id: "stop" }),
+        waitFor({ text: "Stopped.*Completed actions are not undone\\." }, 120_000),
+        waitFor({ id: "stop-note" }),
+        notSee({ id: "stop" }),
+        notSee({ id: "stopping" }),
+      ]);
+      unhold();
+      await shoot("composer-stopped");
+    } finally {
+      await front?.close();
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
     }
   });
 });

@@ -240,7 +240,7 @@ describe("gateway actions when the iOS Keychain is unavailable", () => {
   });
 
   it.each(["pairing", "connected"] as const)(
-    "keeps the %s gateway until forgetting it succeeds",
+    "keeps the %s gateway, and its drafts, until forgetting it succeeds",
     async (status) => {
       const keychain = fakeKeychain();
       const storage = createKeychainStore(keychain, ACCESSIBLE);
@@ -257,17 +257,21 @@ describe("gateway actions when the iOS Keychain is unavailable", () => {
         const saved = await storage.get("connection");
         expect(saved).not.toBeNull();
 
-        const attempt = forgetGateway(send, GATEWAY, showAddress);
+        // Its drafts go with it, and stay with a gateway that stays.
+        const drafts = { forget: vi.fn() };
+        const attempt = forgetGateway(send, GATEWAY, showAddress, drafts);
         await until(() => remove.mock.calls.length > 0);
         expect(showAddress).not.toHaveBeenCalled();
         deletion.reject(new Error("Keychain unavailable"));
         await expect(attempt).resolves.toBe(false);
         expect(showAddress).not.toHaveBeenCalled();
+        expect(drafts.forget).not.toHaveBeenCalled();
         expect(await storage.get("connection")).toBe(saved);
         expect(client.state.connection).toMatchObject({ status, gatewayUrl: GATEWAY });
 
-        await expect(forgetGateway(send, GATEWAY, showAddress)).resolves.toBe(true);
+        await expect(forgetGateway(send, GATEWAY, showAddress, drafts)).resolves.toBe(true);
         expect(showAddress).toHaveBeenCalledTimes(1);
+        expect(drafts.forget).toHaveBeenCalledTimes(1);
         expect(await storage.get("connection")).toBeNull();
         expect(client.state.connection.gatewayUrl).toBeNull();
       } finally {
