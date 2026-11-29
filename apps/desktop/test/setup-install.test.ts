@@ -2455,46 +2455,50 @@ describe.skipIf(
     expect(await installer(stand).running()).toBe(true);
   });
 
-  it("F-502: a lock that can't be read on this computer's own disk holds while anything of the attempt changed lately, nested or staged", async () => {
-    const stand = await make();
-    await quitAfterOnboarding(stand);
-    const alive = await holder(stand);
-    chmodSync(lockOf(stand), 0o000);
-    try {
-      const then = new Date(Date.now() - LEGACY_QUIET_MS - 60_000);
-      ageAll([dirname(stand.place.programDir), stand.place.stateDir], then);
-      // A change deep inside the program folder, its parents' times unchanged.
-      const nested = (readdirSync(stand.place.programDir, { recursive: true }) as string[]).find(
-        (name) =>
-          name.split(sep).length >= 3 &&
-          lstatSync(join(stand.place.programDir, name)).isFile() &&
-          // No link on the way: it is the program folder's own, and moves with it.
-          realpathSync(join(stand.place.programDir, name)) ===
-            join(realpathSync(stand.place.programDir), name),
-      );
-      if (!nested) throw new Error("no nested file in the program folder");
-      const deep = join(stand.place.programDir, nested);
-      const now = new Date();
-      utimesSync(deep, now, now);
-      // Without the wider check: the top-level times are all old, and it is offered.
-      expect(await installer(stand).running()).toBe(true);
-      utimesSync(deep, then, then);
-      expect(await installer(stand).running()).toBe(false);
-      // The program folder staged for removal, and something in it changed lately.
-      const bundle = join(
-        dirname(stand.place.programDir),
-        ".openclaw-removing",
-        "Unfinished OpenClaw setup",
-      );
-      mkdirSync(bundle, { recursive: true });
-      renameSync(stand.place.programDir, join(bundle, "Program"));
-      utimesSync(join(bundle, "Program", nested), now, now);
-      expect(await installer(stand).running()).toBe(true);
-    } finally {
-      chmodSync(lockOf(stand), 0o600);
-      await alive.stop();
-    }
-  });
+  // Root opens a file whatever its mode: the lock can't be made unreadable to it.
+  it.skipIf(process.getuid?.() === 0)(
+    "F-502: a lock that can't be read on this computer's own disk holds while anything of the attempt changed lately, nested or staged",
+    async () => {
+      const stand = await make();
+      await quitAfterOnboarding(stand);
+      const alive = await holder(stand);
+      chmodSync(lockOf(stand), 0o000);
+      try {
+        const then = new Date(Date.now() - LEGACY_QUIET_MS - 60_000);
+        ageAll([dirname(stand.place.programDir), stand.place.stateDir], then);
+        // A change deep inside the program folder, its parents' times unchanged.
+        const nested = (readdirSync(stand.place.programDir, { recursive: true }) as string[]).find(
+          (name) =>
+            name.split(sep).length >= 3 &&
+            lstatSync(join(stand.place.programDir, name)).isFile() &&
+            // No link on the way: it is the program folder's own, and moves with it.
+            realpathSync(join(stand.place.programDir, name)) ===
+              join(realpathSync(stand.place.programDir), name),
+        );
+        if (!nested) throw new Error("no nested file in the program folder");
+        const deep = join(stand.place.programDir, nested);
+        const now = new Date();
+        utimesSync(deep, now, now);
+        // Without the wider check: the top-level times are all old, and it is offered.
+        expect(await installer(stand).running()).toBe(true);
+        utimesSync(deep, then, then);
+        expect(await installer(stand).running()).toBe(false);
+        // The program folder staged for removal, and something in it changed lately.
+        const bundle = join(
+          dirname(stand.place.programDir),
+          ".openclaw-removing",
+          "Unfinished OpenClaw setup",
+        );
+        mkdirSync(bundle, { recursive: true });
+        renameSync(stand.place.programDir, join(bundle, "Program"));
+        utimesSync(join(bundle, "Program", nested), now, now);
+        expect(await installer(stand).running()).toBe(true);
+      } finally {
+        chmodSync(lockOf(stand), 0o600);
+        await alive.stop();
+      }
+    },
+  );
 
   it("F-505: a removal moves nothing while a program of the attempt holds the lock: no folder is staged or sent to the Trash", async () => {
     const stand = await make();
