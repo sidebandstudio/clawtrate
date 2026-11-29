@@ -24,6 +24,7 @@ import {
   FIELD_LINES,
   fieldMaxHeight,
   refusalWords,
+  sendWait,
 } from "../src/presentation/composer.ts";
 import {
   creationRow,
@@ -134,14 +135,17 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
       "Held until you answer. Answer it in Clawtrate on your computer.",
     );
     // What it says next: its state while the outbox has it.
-    expect(spokenState(message("checking"), true, "Sending")).toBe(
+    expect(spokenState(message("checking"), true, "Sending", true)).toBe(
       "No answer from the gateway yet. Checking whether it was sent…",
     );
     // Gone on its way: history holds it. Gone after it failed or waited: you took it away.
     for (const was of ["Sending", "Sends when reconnected"])
-      expect(spokenState(undefined, true, was)).toBe("Sent");
+      expect(spokenState(undefined, true, was, true)).toBe("Sent");
     for (const was of ["Failed to send", "Queued", "Not sent"])
-      expect(spokenState(undefined, true, was)).toBeNull();
+      expect(spokenState(undefined, true, was, true)).toBeNull();
+    // Gone while the task's history isn't loaded from its gateway: nothing is said yet.
+    for (const was of ["Sending", "Sends when reconnected"])
+      expect(spokenState(undefined, true, was, false)).toBe(was);
   });
 
   it("where the connection doesn't write, keeps only what takes a message away", () => {
@@ -263,18 +267,64 @@ describe("a new task's first message while core creates the task (F-282)", () =>
 });
 
 describe("a refusal's words (F-075)", () => {
+  const same = (text: string) => text;
+
   it("are cut as core cuts a failed message's reason, never inside a character", () => {
-    expect(refusalWords(new Error("No room for tasks"))).toBe("No room for tasks");
-    expect(refusalWords("plain")).toBe("plain");
-    const long = refusalWords(new Error("x".repeat(5_000)));
+    expect(refusalWords(new Error("No room for tasks"), same)).toBe("No room for tasks");
+    expect(refusalWords("plain", same)).toBe("plain");
+    const long = refusalWords(new Error("x".repeat(5_000)), same);
     expect(JSON.stringify(long).length).toBe(MAX_ERROR_JSON_CHARS);
-    const emoji = refusalWords(new Error("😀".repeat(2_000)));
+    const emoji = refusalWords(new Error("😀".repeat(2_000)), same);
     expect(JSON.stringify(emoji).length).toBeLessThanOrEqual(MAX_ERROR_JSON_CHARS);
     expect(emoji).toBe("😀".repeat(emoji.length / 2));
     // An escaped character counts as JSON writes it.
-    const quoted = refusalWords(new Error('"'.repeat(2_000)));
+    const quoted = refusalWords(new Error('"'.repeat(2_000)), same);
     expect(JSON.stringify(quoted).length).toBeLessThanOrEqual(MAX_ERROR_JSON_CHARS);
     expect(quoted.length).toBe((MAX_ERROR_JSON_CHARS - 2) / 2);
+  });
+
+  it("are scrubbed before they are cut, so a credential across the cut shows none of itself", () => {
+    const token = "device-token-7f3a9c2e";
+    const scrub = (text: string) => text.replaceAll(token, "•••");
+    const words = refusalWords(
+      new Error(`${"x".repeat(MAX_ERROR_JSON_CHARS - 12)}${token} ${"more ".repeat(20)}`),
+      scrub,
+    );
+    expect(words).not.toContain(token.slice(0, 6));
+    expect(words).toContain("•••");
+    expect(JSON.stringify(words).length).toBeLessThanOrEqual(MAX_ERROR_JSON_CHARS);
+  });
+});
+
+describe("where Send goes", () => {
+  const T = 7;
+  const stamp = (gatewayId: string | null, target = T) => ({ gatewayId, target });
+  const at = (
+    gatewayId: string | null,
+    listed: string | null = gatewayId,
+    status: ClawtrateState["connection"]["status"] = "connected",
+  ) => ({
+    connection: { ...initialState.connection, status, gatewayId, target: T },
+    discovery: {
+      ...initialState.discovery,
+      tasksRead: listed === null ? null : { gatewayId: listed, target: T, connectedAt: 1 },
+    },
+  });
+
+  it("only to the gateway the screen was opened on, once its list came from it; else it says why it waits", () => {
+    expect(sendWait(stamp("gw-1"), at("gw-1"))).toBeNull();
+    // Another gateway named itself at the same address, or another connection is up.
+    expect(sendWait(stamp("gw-1"), at("gw-2"))).toBe("elsewhere");
+    expect(sendWait(stamp("gw-1", T + 1), at("gw-1"))).toBe("elsewhere");
+    // The list shown came from another gateway, or from this one before it named itself.
+    expect(sendWait(stamp("gw-2"), at("gw-2", "gw-1"))).toBe("waiting");
+    expect(sendWait(stamp("gw-1"), at("gw-1", null))).toBe("waiting");
+    // Connected, and the gateway hasn't said who it is: Retry asks again.
+    expect(sendWait(stamp("gw-1"), at(null, "gw-1"))).toBe("naming");
+    expect(sendWait(stamp(null), at(null, null))).toBe("naming");
+    // Offline, once named: what is written goes to core's outbox.
+    expect(sendWait(stamp("gw-1"), at("gw-1", "gw-1", "reconnecting"))).toBeNull();
+    expect(sendWait(stamp(null), at(null, null, "reconnecting"))).toBe("waiting");
   });
 });
 
@@ -541,15 +591,13 @@ describe("drafts (F-073)", () => {
     const drafts = createDrafts(storage, state);
     await drafts.ready;
     const unnamed = draftKey(state.get().connection, KEY);
+    // Words sent meanwhile are kept once it has named itself, under its name.
+    drafts.hold(unnamed, "Sent while it said who it is").sent(KEY, "m-1");
+    state.change(outbox(message("sending", { id: "m-1" })));
     drafts.set(unnamed, "Typed while it said who it is");
     await sleep(0);
     expect(drafts.get(unnamed)).toBe("Typed while it said who it is");
     // Never written: another gateway at the address could open it.
-    expect(storage.data.has(DRAFTS_KEY)).toBe(false);
-    // Words sent meanwhile are kept once it has named itself, under its name.
-    drafts.hold(unnamed, "Sent while it said who it is").sent(KEY, "m-1");
-    state.change(outbox(message("sending", { id: "m-1" })));
-    await sleep(0);
     expect(storage.data.has(DRAFTS_KEY)).toBe(false);
     // Named: they are that gateway's, after what it kept.
     drafts.set(A, "Kept");
@@ -674,29 +722,95 @@ describe("drafts (F-073)", () => {
     expect(refused.tracked()).toBe(false);
   });
 
+  it("hand sent words over in one store change: no write keeps them as both the draft and held", async () => {
+    const storage = memoryStorage();
+    const writes: string[] = [];
+    const drafts = createDrafts({
+      ...storage,
+      set: async (key, value) => {
+        writes.push(value);
+        await storage.set(key, value);
+      },
+    });
+    await drafts.ready;
+    drafts.set(A, "Check the disk");
+    await sleep(0);
+    drafts.hold(A, "Check the disk");
+    expect(drafts.get(A)).toBe("");
+    await sleep(0);
+    expect(writes.map((value) => JSON.parse(value) as unknown)).toEqual([
+      { drafts: { [A]: "Check the disk" }, held: [], returned: [] },
+      { drafts: {}, held: [[A, "Check the disk"]], returned: [] },
+    ]);
+  });
+
+  it("let a held copy go once the gateway accepts it or it is cancelled, and when it is gone only where the task's history came from its gateway", async () => {
+    const storage = memoryStorage();
+    const state = core();
+    const drafts = createDrafts(storage, state);
+    await drafts.ready;
+    const keep = () => stored(storage)?.held ?? [];
+    drafts.hold(A, "Queued then cancelled").sent(KEY, "m-1");
+    state.change(outbox(message("queued", { id: "m-1" })));
+    await sleep(0);
+    expect(keep()).toEqual([[A, "Queued then cancelled"]]);
+    state.change(outbox(message("cancelled", { id: "m-1" })));
+    await sleep(0);
+    expect(keep()).toEqual([]);
+    // Gone while the task's history isn't loaded, or was loaded before the gateway named itself:
+    // that proves nothing, and the copy stays.
+    drafts.hold(A, "On its way").sent(KEY, "m-2");
+    state.change(outbox(message("sending", { id: "m-2" })));
+    state.change((s) => ({ ...s, transcripts: {} }));
+    state.change((s) => ({
+      ...s,
+      transcripts: { [KEY]: transcript({ status: "loading", items: [] }) },
+    }));
+    state.change((s) => ({ ...s, connection: { ...s.connection, gatewayId: null } }));
+    state.change((s) => ({ ...s, transcripts: { [KEY]: transcript({ items: [] }) } }));
+    state.change((s) => ({ ...s, connection: { ...s.connection, gatewayId: "gw-1" } }));
+    await sleep(0);
+    expect(keep()).toEqual([[A, "On its way"]]);
+    // Loaded from its gateway, with no such message: history holds it.
+    state.change((s) => ({ ...s, transcripts: { [KEY]: transcript({ items: [] }) } }));
+    await sleep(0);
+    expect(keep()).toEqual([]);
+  });
+
+  it("bring two unsettled messages of one task back in the order they were sent, ahead of the draft", async () => {
+    const kept = memoryStorage({
+      [DRAFTS_KEY]: JSON.stringify({
+        drafts: { [A]: "typed since" },
+        held: [
+          [A, "First"],
+          [A, "Second"],
+        ],
+        returned: [],
+      }),
+    });
+    const drafts = createDrafts(kept);
+    await drafts.ready;
+    expect(drafts.get(A)).toBe("First\nSecond\ntyped since");
+    expect(drafts.returned(A)).toBe(true);
+  });
+
   it("while a connection says who its gateway is again, are still the gateway's it last confirmed in this launch", () => {
     const state = core(null, 1);
     const drafts = createDrafts(memoryStorage(), state);
     const unnamed = { gatewayId: null, target: 1 };
-    // Before the first confirmation: the connection's own, and Send doesn't wait.
-    expect(drafts.place(unnamed, KEY)).toEqual({ key: `#1|${KEY}`, waits: false });
+    // Before the first confirmation: the connection's own.
+    expect(drafts.place(unnamed, KEY)).toEqual({ key: `#1|${KEY}` });
     state.change((s) => ({ ...s, connection: { ...s.connection, gatewayId: "gw-1" } }));
-    expect(drafts.place(state.get().connection, KEY)).toEqual({ key: A, waits: false });
-    // Saying who it is again: the confirmed gateway's, and Send waits.
-    expect(drafts.place(unnamed, KEY)).toEqual({ key: A, waits: true });
+    expect(drafts.place(state.get().connection, KEY)).toEqual({ key: A });
+    // Saying who it is again: the confirmed gateway's.
+    expect(drafts.place(unnamed, KEY)).toEqual({ key: A });
     // Back as another: that one's, at once.
-    expect(drafts.place({ gatewayId: "gw-2", target: 1 }, KEY)).toEqual({
-      key: `gw-2|${KEY}`,
-      waits: false,
-    });
+    expect(drafts.place({ gatewayId: "gw-2", target: 1 }, KEY)).toEqual({ key: `gw-2|${KEY}` });
     // Another connection (a Connect, a Disconnect, a switch) starts unconfirmed.
-    expect(drafts.place({ gatewayId: null, target: 2 }, KEY)).toEqual({
-      key: `#2|${KEY}`,
-      waits: false,
-    });
+    expect(drafts.place({ gatewayId: null, target: 2 }, KEY)).toEqual({ key: `#2|${KEY}` });
     // So does one after Use another gateway.
     drafts.forget();
-    expect(drafts.place(unnamed, KEY)).toEqual({ key: `#1|${KEY}`, waits: false });
+    expect(drafts.place(unnamed, KEY)).toEqual({ key: `#1|${KEY}` });
   });
 
   it("are all forgotten with the gateway, also before the kept ones are read", async () => {
