@@ -11,6 +11,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { historyEnding } from "../src/Conversation.tsx";
 import { endingPlace, steersOutside } from "../src/live.ts";
 
 const NOW = 1_800_000_000_000;
@@ -117,5 +118,81 @@ describe("F-616: a run's ending comes after every message sent into it (#1244)",
     expect(unansweredMessage(t.runs[0]!, t)).toBe("u2:2");
     const pending = transcript(finished("completed", ["steer-1"]), false, [steer]);
     expect(unansweredMessage(pending.runs[0]!, pending)).toBeNull();
+  });
+});
+
+describe("F-616: where the ending goes, and what it speaks for (#1244, review)", () => {
+  it("a failed run whose steer is still a bubble: its ending in the foot, and its error row not drawn twice", () => {
+    const run = finished("failed", ["steer-1"]);
+    const failed = { ...run, error: { message: "The model gave up.", kind: null } };
+    const t: Transcript = {
+      ...transcript(failed, false, [steer]),
+      items: mapHistory([
+        rows(false)[0]!,
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "The model gave up." }],
+          stopReason: "error",
+          __openclaw: { id: "e1", runId: "run-1" },
+        },
+      ]),
+    };
+    const ending = historyEnding(failed, t);
+    expect(ending.foot.map((message) => message.id)).toEqual(["steer-1"]);
+    expect(ending.cut).toEqual({ kind: "echo", itemId: "e1:1" });
+  });
+
+  it("a steer that became a run of its own is not drawn above the earlier run's ending", () => {
+    const own = newRun("steer-1", { state: "running", origin: "gateway", bound: true }, NOW);
+    const t: Transcript = {
+      ...transcript(finished("failed"), false, [{ ...steer, steer: undefined }]),
+      steerAliases: {},
+    };
+    t.runs = [...t.runs, own];
+    expect(steersOutside(t.runs[0]!, t)).toEqual([]);
+    // Still the run's while it is its alias: the frame left and the gateway hasn't said yet.
+    const pending = transcript(finished("failed"), false, [{ ...steer, steer: undefined }]);
+    expect(steersOutside(pending.runs[0]!, pending).map((message) => message.id)).toEqual([
+      "steer-1",
+    ]);
+  });
+
+  it("a message keyed to a run of its own, between two rows of the earlier run: the earlier ending stays above it", () => {
+    const items = mapHistory([
+      { role: "user", content: "One.", __openclaw: { id: "u1", idempotencyKey: "run-1" } },
+      {
+        role: "assistant",
+        content: [{ type: "toolCall", id: "c1", name: "read", arguments: {} }],
+        stopReason: "toolUse",
+        __openclaw: { id: "a1", runId: "run-1" },
+      },
+      { role: "user", content: "Two.", __openclaw: { id: "u2", idempotencyKey: "run-2" } },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "One's answer." }],
+        stopReason: "stop",
+        __openclaw: { id: "a2", runId: "run-1" },
+      },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "Two's answer." }],
+        stopReason: "stop",
+        __openclaw: { id: "a3", runId: "run-2" },
+      },
+    ]);
+    const one = finished("completed");
+    const two = newRun(
+      "run-2",
+      {
+        state: "completed",
+        origin: "history",
+        bound: true,
+        anchorItemId: "u2:2",
+        anchorKeyed: true,
+      },
+      NOW,
+    );
+    const t: Transcript = { ...transcript(one, false), items, runs: [one, two], steerAliases: {} };
+    expect(endingPlace(one, t)).toBe("u2:2");
   });
 });

@@ -4,6 +4,7 @@ import type {
   ConnectionState,
   DiscoveryState,
   HostInfo,
+  OutgoingMessage,
   Run,
   Task,
   Transcript,
@@ -141,6 +142,19 @@ function Turn({
       {incomplete && <IncompleteCaption />}
     </div>
   );
+}
+
+/**
+ * Where a finished run that history holds draws its ending (#1244): before the item `at` (null:
+ * last), or in the foot under the steers of it history doesn't hold yet (`foot`, non-empty); and,
+ * either way, the row of it the ending speaks for (`cutRow`).
+ */
+export function historyEnding(
+  run: Run,
+  transcript: Transcript,
+): { at: string | null; foot: OutgoingMessage[]; cut: ReturnType<typeof cutRow> } {
+  const at = endingPlace(run, transcript);
+  return { at, foot: steersOutside(run, transcript), cut: cutRow(run, transcript.items, at) };
 }
 
 /**
@@ -773,12 +787,10 @@ function buildLive(bot: Bot, task: Task, transcript: Transcript, options: LiveOp
     if (footRuns.includes(run) || run.anchorItemId === null) continue;
     // A finished run that history holds: its ending sits under its turn, after every message
     // sent into it (#1244).
-    const at = endingPlace(run, transcript);
-    // Its rows' error echo and cut reply, wherever its ending is drawn.
-    const cut = cutRow(run, transcript.items, at);
+    const { at, foot: outside, cut } = historyEnding(run, transcript);
     if (cut?.kind === "echo") echoes.add(cut.itemId);
     else if (cut?.kind === "incomplete") incomplete.add(cut.itemId);
-    if (steersOutside(run, transcript).length > 0) {
+    if (outside.length > 0) {
       afterSteers.push(run);
       continue;
     }
