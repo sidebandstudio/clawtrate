@@ -5,9 +5,11 @@
 // is pressed. While core creates it, the message shows with what became of it
 // (`creationRow`): refused, Send again under the same key or Dismiss; not known, core's warning
 // and the task list; created after its answer was lost, Open. Created at once, the new task's
-// chat takes this one's place, unless the person has since gone elsewhere.
+// chat takes this one's place, unless the person has since gone elsewhere. Send and Send again go
+// only to the gateway this screen was opened on (`sendWait`), and a Send again refused says why.
 
 import type { Bot, ClawtrateState } from "@clawtrate/core";
+import { useState } from "react";
 import { KeyboardAvoidingView, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
@@ -17,7 +19,8 @@ import { Composer } from "../components/Composer.tsx";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Txt } from "../components/ui.tsx";
-import { newTaskBody } from "../presentation/composer.ts";
+import { useOpenedOn } from "../gateway-read.ts";
+import { COMPOSER_WORDS, newTaskBody, refusalWords, sendWait } from "../presentation/composer.ts";
 import { CONVERSATION_WORDS } from "../presentation/conversation-words.ts";
 import { creationRow } from "../presentation/outbox.ts";
 import { useRuntime } from "../runtime.ts";
@@ -38,6 +41,11 @@ export function NewTask({
   const { send, redact } = useRuntime();
   const writes = canWrite(state.connection);
   const connected = state.connection.status === "connected";
+  // The gateway this screen was opened on: its bot's new task goes only there.
+  const opened = useOpenedOn(state.connection);
+  const wait = sendWait(opened, state);
+  // Why the last Send again was refused, until the next.
+  const [refused, setRefused] = useState<string | null>(null);
   const creations = state.creations.filter((each) => each.botId === bot.id);
   const dismiss = (creationId: string) =>
     void send({ type: "dismissCreation", creationId }).catch(() => {});
@@ -67,7 +75,7 @@ export function NewTask({
             </Txt>
           </View>
           {creations.map((each) => {
-            const row = creationRow(each, connected, writes);
+            const row = creationRow(each, connected, writes && wait === null);
             return (
               <Outgoing
                 key={each.id}
@@ -79,13 +87,33 @@ export function NewTask({
                     dismiss(each.id);
                     return each.key && onCreated(each.key);
                   }
-                  void send({ type: "retryCreation", creationId: each.id })
-                    .then(({ key }) => onCreated(key))
-                    .catch(() => {});
+                  setRefused(null);
+                  void send({ type: "retryCreation", creationId: each.id }).then(
+                    ({ key }) => onCreated(key),
+                    (error: unknown) => setRefused(refusalWords(error, redact)),
+                  );
                 }}
               />
             );
           })}
+          {refused !== null && (
+            <View
+              testID="new-task-refused"
+              accessibilityRole="alert"
+              style={{
+                backgroundColor: c["danger-soft"],
+                borderRadius: S["radius-md"],
+                padding: S["space-3"],
+              }}
+            >
+              <Txt size={S["text-sm"]} weight="medium">
+                {COMPOSER_WORDS.notStarted}
+              </Txt>
+              <Txt size={S["text-sm"]} color="text-muted">
+                {refused}
+              </Txt>
+            </View>
+          )}
         </ScrollView>
         <Top
           overlay
@@ -103,6 +131,8 @@ export function NewTask({
             transcript={undefined}
             connected={connected}
             connection={state.connection}
+            opened={opened}
+            wait={wait}
             draft={`new:${bot.id}`}
             autoFocus
             onCreated={onCreated}

@@ -33,6 +33,8 @@ import {
 } from "../../../packages/core/test/fake-gateway.ts";
 import { sentRow, solidPng } from "../../../packages/core/test/sent-attachments-rows.ts";
 import { createAttached } from "../src/attached.ts";
+import { historyStamps } from "../src/bot-files.ts";
+import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { createPickers, type Picked, type PickedFile, type Pickers } from "../src/host/pickers.ts";
 import { REDACTED } from "../src/host/secrets.ts";
@@ -98,7 +100,10 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<object>()),
   StatusStrip: "StatusStrip",
 }));
-vi.mock("../src/gateway-read.ts", () => ({ useGatewayRead: () => {} }));
+vi.mock("../src/gateway-read.ts", async (load) => ({
+  ...(await load<typeof GatewayReadModule>()),
+  useGatewayRead: () => {},
+}));
 vi.mock("expo-clipboard", () => ({}));
 vi.mock("../src/host/index.ts", () => ({
   APP_VERSION: "0.1.0",
@@ -341,7 +346,7 @@ async function draw(
       return refused ? Promise.reject(refused) : session.apply(command);
     },
     redact: (text: string) => text.replaceAll(SECRET, REDACTED),
-    readOn: () => null,
+    readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts,
     pickers,
     attached: createAttached(store, pickers),
@@ -964,7 +969,7 @@ describe("files follow their draft", () => {
     client.stop();
   });
 
-  it("another gateway shows none of them, and its message carries none", async () => {
+  it("another gateway shows none of them, and nothing goes there or, once back, by itself", async () => {
     const { client, gateway } = await openTask();
     const drawn = await draw(client);
     await choose(drawn, "files", files(chosen(drawn.pickers, "a.txt", "text/plain", NOTES)));
@@ -976,11 +981,12 @@ describe("files follow their draft", () => {
     expect(chips(drawn)).toEqual([]);
     await type(drawn, "Just words");
     await press(one(drawn, "send"));
-    await settle(() => sends(gateway).length === 1);
-    expect(sends(gateway)[0]!.attachments).toBeUndefined();
-    expect(drawn.pickers.reads).toEqual([]);
+    expect(all(drawn, "composer-waits")).toHaveLength(1);
     await drawn.update({});
+    await act(() => sleep(30));
     expect(chips(drawn)).toEqual(["file: a.txt, 1 KB"]);
+    expect(sends(gateway)).toEqual([]);
+    expect(drawn.pickers.reads).toEqual([]);
     client.stop();
   });
 

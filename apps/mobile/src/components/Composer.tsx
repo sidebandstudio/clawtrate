@@ -9,14 +9,17 @@
 // maybe sent. Focus stays in the field after a send, for VoiceOver too, and VoiceOver hears each
 // message's own state as it changes: Sending, Sends when reconnected, Sent. A new task's first
 // message, once core keeps a record of its creation, says what became of it in the new task's
-// chat (`NewTask`). In a task, "+" adds files (`Attach.tsx`), which go with the words, and Send
-// stays disabled, saying why, while one can't go. "@" and "/", dictation and the send menu are
-// not here yet.
+// chat (`NewTask`). Send goes only to the gateway the screen was opened on, once its list came
+// from it (`sendWait`); pressed before then, it says it waits, and sends the words it was pressed
+// for once it may, or nothing if they have changed. In a task, "+" adds files (`Attach.tsx`),
+// which go with the words, and Send stays disabled, saying why, while one can't go. "@" and "/",
+// dictation and the send menu are not here yet.
 
 import {
   isStopNow,
   type Bot,
   type ConnectionState,
+  type GatewayStamp,
   type Run,
   type Transcript,
 } from "@clawtrate/core";
@@ -35,6 +38,7 @@ import {
   composerView,
   fieldMaxHeight,
   refusalWords,
+  type SendWait,
 } from "../presentation/composer.ts";
 import { ATTACH_WORDS } from "../presentation/attachments.ts";
 import { OUTBOX_WORDS, spokenState } from "../presentation/outbox.ts";
@@ -43,7 +47,7 @@ import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { AttachButton, AttachedFiles, useAttach } from "./Attach.tsx";
 import { ArrowUpIcon } from "./icons.tsx";
-import { Txt } from "./ui.tsx";
+import { Button, Txt } from "./ui.tsx";
 
 /** A round control in the bar: 40 points, its hit area 44. */
 function Round({
@@ -97,6 +101,8 @@ export function Composer({
   transcript,
   connected,
   connection,
+  opened,
+  wait,
   draft,
   autoFocus = false,
   onSent,
@@ -109,6 +115,10 @@ export function Composer({
   connected: boolean;
   /** The connection: whose gateway its draft belongs to (`Drafts.place`), and what it may send. */
   connection: Pick<ConnectionState, "gatewayId" | "target" | "sendLimits">;
+  /** The gateway the screen was opened on (`useOpenedOn`): the one its messages go to. */
+  opened: GatewayStamp;
+  /** Why Send waits, or null when it goes (`sendWait`). */
+  wait: SendWait | null;
   /** The task its draft is kept for, or `new:<bot>`. */
   draft: string;
   autoFocus?: boolean;
@@ -117,12 +127,12 @@ export function Composer({
   /** The first message created this task. */
   onCreated?: (key: string) => void;
 }) {
-  const { send, redact, drafts, attached } = useRuntime();
+  const { send, redact, readOn, drafts, attached } = useRuntime();
   const { c, scheme } = useTheme();
   const { fontScale, height } = useWindowDimensions();
   const field = useRef<ComponentRef<typeof TextInput>>(null);
-  // Where its draft is; while the gateway says who it is again, Send waits (`waits`).
-  const { key: draftKey, waits } = drafts.place(connection, draft);
+  // Where its draft is (`Drafts.place`).
+  const { key: draftKey } = drafts.place(connection, draft);
   // The draft of where the composer is, read in the render that draws it (`drafts.ts`).
   const text = useSyncExternalStore(drafts.subscribe, () => drafts.get(draftKey));
   const returned = useSyncExternalStore(drafts.subscribe, () => drafts.returned(draftKey));
@@ -132,9 +142,23 @@ export function Composer({
   const [notice, setNotice] = useState<{ title: string; reason: string } | null>(null);
   // One send at a time: while one is handed over, another press does nothing.
   const sending = useRef(false);
-  // Where Send was pressed while the gateway said who it is again (`waits`).
-  const asked = useRef<string | null>(null);
+  // A Send pressed while it waits (`wait`): where, and the words it was pressed for. Once the
+  // wait ends the tap is released, while rendering, and sent from an effect (`sentFor`).
+  type Asked = { key: string; text: string };
+  const [asked, setAsked] = useState<Asked | null>(null);
+  const [released, setReleased] = useState<Asked | null>(null);
+  if (asked !== null && wait === null) {
+    setAsked(null);
+    setReleased(asked);
+    setNotice(null);
+  }
+  const sentFor = useRef<Asked | null>(null);
   const view = composerView(transcript, bot.name, connected);
+  // The task's history, as shown, was read from the gateway its messages go to.
+  const historyRead =
+    transcript?.status === "ready" &&
+    opened.gatewayId !== null &&
+    readOn(transcript.items).gatewayId === opened.gatewayId;
   // The files chosen for this draft, against the gateway's limits; a new task takes none.
   const attach = useAttach(
     draftKey,
@@ -142,12 +166,13 @@ export function Composer({
     connection.sendLimits,
   );
   const hasContent = text.trim() !== "" || attach.count > 0;
+  const attaches = taskKey !== null;
   // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
   // task just created follows its first message.
   const told = useRef<Map<string, string> | null>(null);
   told.current ??= new Map(
     autoFocus
-      ? (transcript?.outbox ?? []).map((m) => [m.id, spokenState(m, connected, null)!])
+      ? (transcript?.outbox ?? []).map((m) => [m.id, spokenState(m, connected, null, false)!])
       : [],
   );
   useEffect(() => {
@@ -156,6 +181,7 @@ export function Composer({
         transcript?.outbox.find((m) => m.id === id),
         connected,
         said,
+        historyRead,
       );
       if (now !== null && now !== said) say(now);
       if (now === null || now === OUTBOX_WORDS.sent) told.current!.delete(id);
@@ -168,10 +194,10 @@ export function Composer({
     say(W.stopSaid);
   };
 
-  const submit = async () => {
+  const submit = () => {
     if (!hasContent || sending.current || attach.view.sendReason !== null) return;
-    if (waits) {
-      asked.current = draftKey;
+    if (wait !== null) {
+      setAsked({ key: draftKey, text });
       return;
     }
     setNotice(null);
@@ -185,12 +211,16 @@ export function Composer({
       stop(view.stoppable);
       return;
     }
+    void deliver(text);
+  };
+
+  /** Hand the words to core: nothing else on screen changes until core answers. */
+  const deliver = async (words: string) => {
     sending.current = true;
-    const words = text;
     const where = draftKey;
-    // Kept until the gateway accepts what they become, so iOS ending the app loses none.
+    // Kept until the gateway accepts what they become, so iOS ending the app loses none; the
+    // field empties, and how many files went with them is kept, in the same change.
     const held = drafts.hold(where, words, taskKey ? undefined : bot.id, attach.count);
-    setText("");
     const O = OUTBOX_WORDS;
     const first = !connected ? O.reconnect : O.sending;
     try {
@@ -222,7 +252,7 @@ export function Composer({
         drafts.set(where, now.trim() ? `${words}\n${now}` : words);
         setNotice({
           title: taskKey ? W.notSent : W.notStarted,
-          reason: redact(refusalWords(error)),
+          reason: refusalWords(error, redact),
         });
       }
     } finally {
@@ -233,20 +263,36 @@ export function Composer({
     if (field.current) AccessibilityInfo.sendAccessibilityEvent(field.current, "focus");
   };
 
-  // Send pressed while the gateway says who it is again: once it has, the words go if it is the
-  // gateway they were shown for, and stay with that gateway's draft if it is another (core binds a
-  // message written meanwhile to whichever gateway the connection names).
+  // A Send pressed while it waited: once Send goes, the words it was pressed for go, where they
+  // were pressed; changed meanwhile, or another gateway's, nothing goes and Send is pressed again.
+  // A waiting "Stop now" is not sent as words, nor taken as Stop: it is pressed again.
   useEffect(() => {
-    if (waits || asked.current === null) return;
-    const shown = asked.current;
-    asked.current = null;
-    if (shown === draftKey) void submit();
+    if (released === null || sentFor.current === released) return;
+    sentFor.current = released;
+    const stopNow =
+      taskKey !== null && attach.count === 0 && !!currentRun(transcript) && isStopNow(text);
+    const same = released.key === draftKey && released.text === text;
+    if (same && !sending.current && !stopNow) void deliver(text);
   });
 
   return (
     <View
       style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-2"], gap: S["space-2"] }}
     >
+      {asked && wait && (
+        <View testID="composer-waits" style={{ gap: S["space-2"] }}>
+          <Txt size={S["text-sm"]} color="text-muted">
+            {W[wait]}
+          </Txt>
+          {wait === "naming" && (
+            <Button
+              testID="composer-retry"
+              label={W.retry}
+              onPress={() => void send({ type: "retry" }).catch(() => {})}
+            />
+          )}
+        </View>
+      )}
       {returned && (
         <Txt testID="composer-returned" size={S["text-sm"]} color="text-muted">
           {W.returned}
@@ -286,13 +332,13 @@ export function Composer({
           borderWidth: 1,
           borderColor: focused ? c["accent-line"] : c["border-strong"],
           backgroundColor: c["bg-raised"],
-          paddingLeft: taskKey ? 3 : S["space-4"],
+          paddingLeft: attaches ? 3 : S["space-4"],
           paddingRight: 3,
           paddingVertical: 3,
           gap: S["space-1"],
         }}
       >
-        {taskKey && <AttachButton onPress={attach.open} />}
+        {attaches && <AttachButton onPress={attach.open} />}
         <TextInput
           ref={field}
           testID="composer-field"
@@ -345,7 +391,7 @@ export function Composer({
             label={sendName(view.mode)}
             fill="bg-inverse"
             disabled={attach.view.sendReason}
-            onPress={() => void submit()}
+            onPress={submit}
           >
             <ArrowUpIcon
               color={c[attach.view.sendReason === null ? "text-inverse" : "text-faint"]}
