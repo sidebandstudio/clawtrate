@@ -36,6 +36,10 @@ import { ProviderLogo } from "./logos/ProviderLogo.tsx";
 import { FIRST_TILES, providerTiles, type ProviderTile } from "./provider-tiles.ts";
 import { accountName, flowWords, providerName, recoveredSignInAccount } from "./words.ts";
 
+/** An id for a sign-in this screen starts: the gateway's sign-in carries it back (`request`). */
+const requestId = () =>
+  `clawtrate-${Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+
 /** A label step left before Done, kept until the app quits so it comes back (section 6). */
 const LABEL_KEPT = "connect-label";
 /** `found`: the account a read showed after a sign-in that wasn't confirmed. */
@@ -66,7 +70,8 @@ type Where =
   | { view: "provider"; tile: string }
   /** `tile`: the provider whose methods it was chosen from, where Back goes. */
   | { view: "flow"; method: string; tile?: string }
-  | { view: "label"; account: string; byKey: boolean; found?: boolean }
+  /** `foreign`: another screen's sign-in added it; first setup doesn't choose it for the person. */
+  | { view: "label"; account: string; byKey: boolean; found?: boolean; foreign?: boolean }
   | { view: "same"; provider: string }
   /** A key the gateway took whose account the read after it didn't show. */
   | { view: "key-check"; provider: string; known: string[] };
@@ -90,6 +95,8 @@ export function useConnect({
   skipLabel = false,
   waitingForGateway = false,
   onRetryGateway,
+  ownSignIn,
+  onBegin,
 }: {
   from: "create" | "settings";
   draftName: string | null;
@@ -111,6 +118,10 @@ export function useConnect({
   /** First setup keeps the same sign-in open while its gateway reconnects. */
   waitingForGateway?: boolean;
   onRetryGateway?: () => void;
+  /** First setup: the sign-in it started, the only ended one it takes up on opening. */
+  ownSignIn?: string | null;
+  /** A sign-in (or a key that goes through one) starts here, sent with this id. */
+  onBegin?: (request: string) => void;
 }): ConnectView {
   const bridge = useBridge();
   const admin = connection.canAdmin;
@@ -123,14 +134,23 @@ export function useConnect({
     onDone(account);
   };
   const signIn = accounts.signIn;
+  // First setup takes a result only from the sign-in it started (the id it sent, `request`).
+  // Another screen's may be shown here, but the account it adds is the person's to name.
+  const owns = (each: SignInState | null) =>
+    ownSignIn === undefined || (!!each && each.request !== undefined && each.request === ownSignIn);
   const [where, setWhereState] = useState<Where>(() => {
     if (startWith && connection.canAdmin) return { view: "flow", method: startWith };
-    // First setup opens again on an ending that leaves the account to the person.
+    // First setup opens again on an ending of its own sign-in that leaves the account to the
+    // person; one under way is shown whoever started it.
     const unsure =
       (signIn?.stage === "failed" && signIn.unsure) ||
       signIn?.stage === "unconfirmed" ||
       signIn?.stage === "unverified";
-    if (signIn && (isSignInActive(signIn) || (skipLabel && (signIn.stage === "ended" || unsure))))
+    if (
+      signIn &&
+      (isSignInActive(signIn) ||
+        (skipLabel && (signIn.stage === "ended" || unsure) && owns(signIn)))
+    )
       return { view: "flow", method: signIn.method };
     const kept = skipLabel ? null : keptLabel(accounts);
     return kept ? { view: "label", ...kept } : { view: "methods" };
@@ -157,6 +177,11 @@ export function useConnect({
   // A label save that answers after Connect has gone with its bot finishes nothing: the sign-in it
   // would dismiss may be another bot's by then (#781).
   const mounted = useRef(true);
+  // The caller's start hook, current at each start without making `begin` change with it.
+  const onBeginRef = useRef(onBegin);
+  useLayoutEffect(() => {
+    onBeginRef.current = onBegin;
+  });
   const openedSetup = useRef<string | null>(null);
   const visibleSetup = useRef<string | null>(null);
   const visibleSignIn = useRef<string | null>(null);
@@ -198,14 +223,21 @@ export function useConnect({
     if (where.view === "flow" && signIn && signIn.method === where.method && result) {
       const added = result.added[0];
       if (stage === "connected" && added)
-        setWhere({ view: "label", account: added, byKey: signIn.byKey });
+        setWhere({
+          view: "label",
+          account: added,
+          byKey: signIn.byKey,
+          ...(owns(signIn) ? {} : { foreign: true }),
+        });
       else if (stage === "refreshed") setWhere({ view: "same", provider: signIn.provider });
     }
   }
-  const recovered = where.view === "flow" ? recoveredSignInAccount(signIn, where.method) : null;
+  const recovered =
+    where.view === "flow" && owns(signIn) ? recoveredSignInAccount(signIn, where.method) : null;
   useEffect(() => {
     if (!skipLabel || waitingForGateway) return;
-    if (where.view === "label") finish(where.account);
+    // Another screen's result is not chosen for the person: setup goes on with none chosen.
+    if (where.view === "label") finish(where.foreign ? null : where.account);
     else if (recovered) finish(recovered);
     // Finish a particular sign-in once, even if the parent rerenders with the same label step.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -229,11 +261,9 @@ export function useConnect({
     async (id: string) => {
       await bridge.send({ type: "dismissSignIn" }).catch(() => {});
       if (!mounted.current) return;
-      const signInId =
-        id === SETUP_TOKEN_METHOD
-          ? `clawtrate-${Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("")}`
-          : null;
-      if (signInId) openedSetup.current = signInId;
+      const signInId = id === SETUP_TOKEN_METHOD || onBeginRef.current ? requestId() : null;
+      if (signInId && id === SETUP_TOKEN_METHOD) openedSetup.current = signInId;
+      if (signInId) onBeginRef.current?.(signInId);
       await bridge
         .send({
           type: "startSignIn",
@@ -474,12 +504,16 @@ export function useConnect({
       setSaving(true);
       try {
         if (kp?.method) setWhere({ view: "flow", method: kp.method });
+        // A key that goes through a sign-in carries the id too, as a started sign-in does.
+        const signInId = kp?.method && onBegin ? requestId() : null;
+        if (signInId) onBegin?.(signInId);
         const { profileId } = await bridge.invoke({
           type: "saveApiKey",
           provider: keyProvider,
           key,
           botId: forBot,
           stamp: await screenStamp(bridge, openedOn),
+          ...(signInId === null ? {} : { signInId }),
         });
         if (!kp?.method) {
           // Saved only when the read after it shows the account; otherwise it says so.
@@ -1406,7 +1440,15 @@ export function useConnect({
         data-size="lg"
         disabled={!current.result || several}
         onClick={() =>
-          added ? setWhere({ view: "label", account: added, byKey: current.byKey }) : finish(null)
+          // Another screen's account, as on its connected ending: first setup doesn't choose it.
+          added
+            ? setWhere({
+                view: "label",
+                account: added,
+                byKey: current.byKey,
+                ...(owns(current) ? {} : { foreign: true }),
+              })
+            : finish(null)
         }
       >
         Continue

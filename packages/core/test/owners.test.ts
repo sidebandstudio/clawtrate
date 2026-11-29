@@ -59,6 +59,8 @@ const WALKED = new Set([
   "MachinesEngine",
   "WaitingIndex",
   "QuietChecks",
+  "QuietTailReads",
+  "NotRunFiles",
   "ComputerViews",
 ]);
 /**

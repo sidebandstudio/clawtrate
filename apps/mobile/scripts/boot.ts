@@ -1,17 +1,23 @@
 // Booting the checks' Simulator device, and keeping it booted until its first command has run
 // (#1077). On a hosted runner `simctl bootstatus -b` once said the device was already booted, and
-// the next command found it shut down. So that first command is watched for CoreSimulator's
-// "Shutdown" error. When it finds the device shut down, the device is booted once more, once per
-// run, and the command is run once more; a device that still is not booted fails the run with
-// every state it was found in. The device's state is not read before the command: the device can
-// shut down just after a read that found it booted, and the only state a second boot recovers
-// from is `Shutdown`, which the command finds too. A wait that its limit stopped means a boot that
+// the next command found it shut down; another time it found it shutting down (#1226). So that
+// first command is watched for CoreSimulator's "Shutdown" and "Shutting Down" errors. When it
+// finds the device shut down, the device is booted once more, once per run, and the command is run
+// once more. One found shutting down is first waited for until it has shut down, within a
+// shutdown's limit. A device that still is not booted fails the run with every state it was found
+// in. The device's state is not read before the command: the device can shut down just after a
+// read that found it booted, and the only states a second boot recovers from are `Shutdown` and
+// `Shutting Down`, which the command finds too. A wait that its limit stopped means a boot that
 // stuck, so it spends the same one boot more: the device is shut down, booted and waited for again.
 // Every step has a time limit, and a run that did not end by itself is never an answer. The
 // command gives the same result however often it runs, so it runs once more when its limit
 // stopped it, once per run. Any other stop, or a second one, fails the run, naming every step that
 // was stopped. The whole boot also has a budget, and each step's limit is cut to the time left in
 // it; a boot that runs out of it fails the same way.
+//
+// Installing the app comes after the boot, outside its budget, with a limit of its own (#1085).
+// `simctl install` once crashed in CoreSimulator before the install began, so that one crash runs
+// it once more.
 
 /**
  * How one `xcrun simctl` run ended. `error` is set when it did not run to its end: `ETIMEDOUT`
@@ -63,11 +69,15 @@ function limit(args: string[]): number {
  * above boots for 7 min 30 s, waits 6 minutes until the wait is stopped, shuts down for
  * 3 min 37 s, boots and waits for 7 min 34 s, and runs the appearance command for 3 min 47 s:
  * 28 min 28 s. Thirty leaves 1 min 32 s to spare, and the recovery would still fit if the
- * appearance command took all of main's 4 min 47 s for it and the install (29 min 28 s). A boot
- * more that also has a stopped appearance command may not fit at these figures, and then fails
- * saying the budget ran out.
+ * appearance command took all of main's 4 min 47 s for it and the install (29 min 28 s). One from
+ * a device found shutting down, whose wait takes as long as that shutdown, takes
+ * 7:34 + 3:47 + 3:37 + 7:34 + 3:47 = 26 min 19 s. A boot more that also has a stopped appearance
+ * command may not fit at these figures, and then fails saying the budget ran out.
  */
 const BUDGET_MS = 30 * 60_000;
+
+/** How long the wait for a device that is shutting down pauses before it asks again. */
+const PAUSE_MS = 5_000;
 
 /** Whether its time limit stopped this run, whatever its status. */
 function stopped(result: SimctlResult): boolean {
@@ -122,8 +132,8 @@ function printed(args: string[], stdout: string): string {
   return ` after printing "${lines.length > 300 ? `…${lines.slice(-299)}` : lines}"`;
 }
 
-/** Runs one step within its limit; `undefined` when its whole limit stopped it. */
-type Attempt = (args: string[]) => SimctlResult | undefined;
+/** Runs one step within its limit, or `most` if less; `undefined` when that limit stopped it. */
+type Attempt = (args: string[], most?: number) => SimctlResult | undefined;
 
 /**
  * Runs one step of `bootDevice` within its limit. A stop fails the run, except that with `again` a
@@ -166,17 +176,22 @@ function waitForBoot(udid: string, run: Attempt, log: (line: string) => void): b
   return true;
 }
 
-/** Whether a command failed because CoreSimulator found the device shut down. */
-function foundShutDown(result: SimctlResult): boolean {
-  return result.status !== 0 && /Unable to lookup in current state: Shutdown\b/.test(result.stderr);
+/**
+ * The state CoreSimulator found the device in when a command failed because it was shut down,
+ * `Shutdown`, or on its way there, `Shutting Down`.
+ */
+function foundShutDown(result: SimctlResult): string | undefined {
+  if (result.status === 0) return undefined;
+  return /Unable to lookup in current state: (Shutdown|Shutting Down)\b/.exec(result.stderr)?.[1];
 }
 
 /**
  * Boot the device, wait for it, and run `command`, the first one that uses it, which must give the
  * same result however often it runs. If the wait is stopped at its limit, shut the device down,
  * boot it once more and wait again before running `command`. If `command` finds the device shut
- * down, boot it once more, wait, and run `command` once more. A run has one boot more, for
- * whichever of these comes first; a device that still is not booted, or a second wait that is
+ * down, boot it once more, wait, and run `command` once more; if it finds it shutting down, first
+ * wait until it has shut down. A run has one boot more, for whichever of these comes first; a
+ * device that still is not booted, one that does not reach `Shutdown`, or a second wait that is
  * stopped, fails with every state and stop. `command` stopped at its limit runs once
  * more, once per run; a boot or a shutdown stopped at its limit, or `command` stopped twice, fails
  * with every stop. Each step runs within its own limit or the time left in the boot's budget,
@@ -190,6 +205,10 @@ export function bootDevice(
   log: (line: string) => void = console.log,
   // Monotonic, so a change of the system clock can't move the budget, in whole milliseconds.
   now: () => number = () => Math.floor(performance.now()),
+  // Blocks, as each step does.
+  pause: (ms: number) => void = (ms) => {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  },
 ): void {
   const deadline = now() + BUDGET_MS;
   const seen: string[] = [];
@@ -202,11 +221,12 @@ export function bootDevice(
   };
   const noAnswer = () => failure(`CoreSimulator did not answer for the Simulator device ${udid}`);
   const notBooted = () => failure(`The Simulator device ${udid} is not booted`);
+  const notShutDown = () => failure(`The Simulator device ${udid} did not reach Shutdown`);
   const outOfTime = () =>
     failure(
       `The ${BUDGET_MS / 60_000}-minute budget for booting the Simulator device ${udid} ran out`,
     );
-  const runStep: Attempt = (args) => {
+  const runStep: Attempt = (args, most = limit(args)) => {
     const simctl = `simctl ${args.join(" ")}`;
     const started = now();
     const left = deadline - started;
@@ -214,7 +234,7 @@ export function bootDevice(
       seen.push(`no time was left for ${simctl}`);
       throw outOfTime();
     }
-    const limitMs = Math.min(limit(args), left);
+    const limitMs = Math.min(most, left);
     const result = attempt(run, args, limitMs);
     if (!stopped(result)) {
       log(`${simctl} took ${Math.round((now() - started) / 1000)} s`);
@@ -224,7 +244,7 @@ export function bootDevice(
       `${simctl} stopped after ${Math.round(limitMs / 1000)} s with no answer` +
         printed(args, result.stdout),
     );
-    if (left <= limit(args)) throw outOfTime();
+    if (left <= most) throw outOfTime();
     return undefined;
   };
   let mayRunAgain = true;
@@ -235,6 +255,36 @@ export function bootDevice(
     mayRunAgain = false;
     log(`${seen.at(-1)}; running it once more…`);
     return step(args);
+  };
+  /**
+   * Wait until a device found shutting down has reached `Shutdown`, within a shutdown's limit and
+   * the time left. In CoreSimulator a device goes on from "Shutting Down" to `Shutdown` in one task
+   * on the device's own queue, and a shutdown asked meanwhile runs on that queue after it, so it
+   * should find the device shut down, which counts, as one that shuts it down does. One that still
+   * finds it shutting down is asked again after a pause. One stopped at its limit is no answer.
+   */
+  const waitForShutdown = () => {
+    const args = ["shutdown", udid];
+    const started = now();
+    const until = started + limit(args);
+    for (let asked = 0; ; asked++) {
+      // A pause can overrun on a loaded machine. Past the budget, `runStep` says so itself.
+      const left = until - now();
+      if (left <= 0 && until < deadline) throw notShutDown();
+      const result = runStep(args, left);
+      if (!result) throw notShutDown();
+      if (result.status === 0 || /current state: Shutdown\b/.test(result.stderr)) return;
+      if (!/current state: Shutting Down\b/.test(result.stderr)) output(args, result);
+      // One note for all the answers that it is still shutting down.
+      if (asked > 0) seen.pop();
+      seen.push(
+        `simctl ${args.join(" ")} found it still shutting down after ` +
+          `${Math.round((now() - started) / 1000)} s`,
+      );
+      if (Math.min(until, deadline) - now() <= PAUSE_MS)
+        throw until < deadline ? notShutDown() : outOfTime();
+      pause(PAUSE_MS);
+    }
   };
 
   // At most twice: the second time round is the one boot more.
@@ -252,17 +302,23 @@ export function bootDevice(
       return false;
     }
     const result = step(command, true);
-    if (!foundShutDown(result)) {
+    const state = foundShutDown(result);
+    if (!state) {
       output(command, result);
       return true;
     }
+    const shuttingDown = state === "Shutting Down";
     seen.push(
-      `simctl ${command.join(" ")} found it shut down after ` +
-        (rebooted ? "booting once more" : "its boot"),
+      `simctl ${command.join(" ")} found it ${shuttingDown ? "shutting down" : "shut down"} ` +
+        `after ${rebooted ? "booting once more" : "its boot"}`,
     );
     if (rebooted) throw notBooted();
     rebooted = true;
-    log(`The device ${udid} is not booted (${seen.at(-1)}); booting it once more…`);
+    log(
+      `The device ${udid} is not booted (${seen.at(-1)}); ` +
+        `${shuttingDown ? "waiting for it to shut down and " : ""}booting it once more…`,
+    );
+    if (shuttingDown) waitForShutdown();
     return false;
   };
   try {
@@ -274,5 +330,83 @@ export function bootDevice(
     throw new Error(`${error.message.replace(/\.$/, "")}, after ${seen.join(", then ")}.`, {
       cause: error,
     });
+  }
+}
+
+/**
+ * How long one install may take before it is killed. Since #1080 timed it on its own,
+ * `simctl install` took 23 to 113 s in 8 iPhone jobs (runs 46173634919 and 46180648381), and the
+ * log's timestamps give 22 to 89 s in run 46161865658. Before that it was timed only together with
+ * the appearance command, which took 66 to 227 s alone in those 8 jobs: the two took 25 s to
+ * 6 min 58 s in 579 iPhone jobs on 27 and 28 November, 3 min 4 s at the median. Eight minutes is
+ * longer than the slowest of those, so it would have stopped none of their installs, and over four
+ * times the longest install timed on its own. With its one more run after a crash, the install
+ * holds the job for at most 16 minutes; on main it had no limit.
+ */
+const INSTALL_MS = 8 * 60_000;
+
+/**
+ * The crash in #1085. `simctl` itself ended on this uncaught exception while it opened the default
+ * device set: the stack had `-[SimDeviceSet addDevicePairAsync:]`, from a "device pair added" notice
+ * with no pair in it, under `-[SimServiceContext defaultDeviceSetWithError:]`. `simctl` finds the
+ * device it installs on in that set, so the install had not begun. Only these two fixed parts are
+ * quoted: the rest of what the crash printed holds paths.
+ */
+const CRASH = {
+  exception: "NSInternalInconsistencyException",
+  reason: "Invalid parameter not satisfying: devicePair",
+};
+
+/** Whether a run that ended by itself is that crash: an exit status, or SIGABRT, with its text. */
+function crashed(result: SimctlResult): boolean {
+  const failed = result.signal ? result.signal === "SIGABRT" : result.status !== 0;
+  return failed && result.stderr.includes(CRASH.exception) && result.stderr.includes(CRASH.reason);
+}
+
+/**
+ * Install the app at `app` on the device, each run within its limit, and log how long each run that
+ * ended by itself took. A run that ends with the crash in #1085 runs once more: it crashed before
+ * the install began, and installing the same build again gives the same result as installing it
+ * once. A run stopped at its limit, one that never started or that another signal ended, any other
+ * failure, or a second crash fails with everything seen. A crash's note quotes only the exception's
+ * name and reason, never what it printed or the app's path.
+ */
+export function installApp(
+  udid: string,
+  app: string,
+  run: SimctlRun,
+  log: (line: string) => void = console.log,
+  now: () => number = () => Math.floor(performance.now()),
+): void {
+  const args = ["install", udid, app];
+  const simctl = `simctl install ${udid}`;
+  const seen: string[] = [];
+  /** `what` failed, after what was seen before it. */
+  const failure = (what: string) =>
+    new Error(seen.length ? `${what.replace(/\.$/, "")}, after ${seen.join(", then ")}.` : what);
+  for (let runs = 1; ; runs++) {
+    const started = now();
+    const result = run(args, INSTALL_MS);
+    if (stopped(result)) {
+      seen.push(`${simctl} stopped after ${INSTALL_MS / 1000} s with no answer`);
+      throw new Error(
+        `CoreSimulator did not answer for the Simulator device ${udid}: ${seen.join(", then ")}.`,
+      );
+    }
+    if (result.error) throw failure(`${simctl}: ${result.error.message}`);
+    log(`${simctl} took ${Math.round((now() - started) / 1000)} s`);
+    if (crashed(result)) {
+      seen.push(`${simctl} crashed with ${CRASH.exception}, "${CRASH.reason}"`);
+      if (runs === 2)
+        throw new Error(
+          `The app could not be installed on the Simulator device ${udid}: ${seen.join(", then ")}.`,
+        );
+      log(`${seen.at(-1)}; running it once more…`);
+      continue;
+    }
+    if (result.signal) throw failure(`${simctl}: ended by ${result.signal}`);
+    // Any other failure says what `output` says for the boot's steps.
+    if (result.status !== 0) throw failure(`simctl ${args.join(" ")}: ${result.stderr.trim()}`);
+    return;
   }
 }
