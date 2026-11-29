@@ -258,13 +258,14 @@ const BACKUPS_ROW: Row = { key: BACKUPS, sessionId: "s-backups", label: "Backups
 /** A phone paired with write (or only read) and Otto's tasks listed, the gateway named. */
 async function phone(
   rows: Row[] = [DISK_ROW, BACKUPS_ROW],
-  options: { read?: boolean; id?: { value: string } } = {},
+  options: { read?: boolean; id?: { value: string }; requestTimeoutMs?: number } = {},
 ) {
   const made = tasksGateway(rows, options.id);
   const { client } = await openTask({
     gateway: made.gateway,
     key: rows[0]?.key ?? DISK,
     ...(options.read ? { held: READ_SCOPES } : {}),
+    ...(options.requestTimeoutMs ? { client: { requestTimeoutMs: options.requestTimeoutMs } } : {}),
   });
   clients.push(client);
   await until(
@@ -940,10 +941,11 @@ describe("what a removal leaves, and what it says (#1282)", () => {
   });
 
   it("F-278: a Delete applied whose answer was lost is a Delete: the gateway's row is gone", async () => {
-    const { client, gateway, rows } = await phone();
+    const { client, gateway, rows } = await phone(undefined, { requestTimeoutMs: 1_000 });
+    // Applied, and its answer never comes.
     gateway.handlers["sessions.delete"] = (params) => {
       rows.delete((params as { key: string }).key);
-      throw new GatewayError({ code: "UNAVAILABLE", message: "connection lost" });
+      return new Promise(() => {});
     };
     const drawn = await draw(client);
     await choose((await hold(drawn, DISK))!, "Delete…");

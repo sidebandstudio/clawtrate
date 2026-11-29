@@ -29,7 +29,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import * as Clipboard from "expo-clipboard";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import {
   AccessibilityInfo,
   Pressable,
@@ -105,6 +105,8 @@ export type ActionCards = Omit<RawEnv, "rawState"> & {
   ask: (stepId: string, panel: RawPanel) => void;
   /** The panel no longer shows Raw: a read waiting its turn for it alone goes unasked. */
   release: (panel: RawPanel) => void;
+  /** Each card's line VoiceOver stands on, by its first call's id, while drawn. */
+  lines: Map<string, ComponentRef<typeof View>>;
 };
 
 /** A whole read asked for: what it is kept under, and whether its answer came too late to take. */
@@ -184,6 +186,7 @@ export function useActionCards(
   const whileOpen = useRef(new WeakSet<Read>());
   // Each payload scrubbed once for the credentials known now, as long as it is kept.
   const [scrubbed] = useState(() => createKept<StepRaw, StepRaw>());
+  const [lines] = useState(() => new Map<string, ComponentRef<typeof View>>());
   const [last] = useState(() => createLast<object>());
   const drawn = last(
     [transcript?.sessionKey, opened.gatewayId, opened.target, reads, pending, here],
@@ -271,6 +274,7 @@ export function useActionCards(
               if (each === panel) early.current.delete(stepId);
           },
           taskKey,
+          lines,
           sessionKey: transcript.sessionKey,
           ctx: readingContextOf(transcript),
           stepOf: (callId) => {
@@ -549,6 +553,11 @@ export function ActionCard({
     >
       <Pressable
         testID="action-line"
+        ref={(node) => {
+          if (!node) return;
+          cards.lines.set(first, node);
+          return () => void (cards.lines.get(first) === node && cards.lines.delete(first));
+        }}
         accessibilityRole="button"
         accessibilityLabel={row.spoken}
         accessibilityState={{ expanded: open }}

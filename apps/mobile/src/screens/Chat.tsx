@@ -1011,24 +1011,39 @@ export function Chat({
     setAtEnd(end);
   };
 
-  // The key of the card a tap on the status line brings into view, as last drawn, and its row.
+  // The key of the card a tap on the status line brings into view, as last drawn, and the line
+  // VoiceOver stands on in it, by its first call's id (`ActionCards.lines`).
   const shownTarget = useRef<string | null>(null);
+  const shownLine = useRef<{ cards: ActionCards | null; first: string | null }>({
+    cards: null,
+    first: null,
+  });
   useLayoutEffect(() => {
     shownTarget.current = lineTarget;
-  }, [lineTarget]);
-  const lineCard = useRef<ComponentRef<typeof View> | null>(null);
+    shownLine.current = {
+      cards,
+      first: runningCard?.kind === "action" ? runningCard.calls[0]!.id : null,
+    };
+  });
+  // VoiceOver goes to the card's line once the reveal has brought it into view.
+  const focusOnReveal = useRef(false);
+  const focusLine = () => {
+    focusOnReveal.current = false;
+    const { cards, first } = shownLine.current;
+    const line = first === null ? undefined : cards?.lines.get(first);
+    const node = line ? findNodeHandle(line) : null;
+    if (typeof node === "number") AccessibilityInfo.setAccessibilityFocus(node);
+  };
   /**
    * A tap on the status line: its action's card comes into view by the smallest scroll, and isn't
-   * opened (7.8); VoiceOver goes to it. The reader is no longer following the end. Made once, so
-   * the line is drawn again only when whether it has a card to bring changes; it reads the chat
-   * as now.
+   * opened (7.8); VoiceOver goes to its line once it is in view. The reader is no longer following
+   * the end. Made once, so the line is drawn again only when whether it has a card to bring
+   * changes; it reads the chat as now.
    */
   const [onShowRunning] = useState(() => () => {
     const target = shownTarget.current;
     const box = target === null ? undefined : boxes.current.get(target);
     if (!box) return;
-    const node = lineCard.current === null ? null : findNodeHandle(lineCard.current);
-    if (typeof node === "number") AccessibilityInfo.setAccessibilityFocus(node);
     const { view, content } = extent.current;
     const y = scrollToShow(
       { y: bodyTop.current + box.y, height: box.height },
@@ -1037,7 +1052,8 @@ export function Chat({
       content,
       PROTECTED_BAND + S["space-2"],
     );
-    if (y === null) return;
+    if (y === null) return focusLine();
+    focusOnReveal.current = true;
     openedEvent.current = null;
     following.current = false;
     heading.current = false;
@@ -1155,13 +1171,7 @@ export function Chat({
           return (
             <View
               key={rowKey(row)}
-              ref={
-                ringed === rowKey(row)
-                  ? setRingRow
-                  : rowKey(row) === lineTarget
-                    ? lineCard
-                    : undefined
-              }
+              ref={ringed === rowKey(row) ? setRingRow : undefined}
               style={{ marginTop: changes ? 12 : 0 }}
               onLayout={(event) => measure(rowKey(row), event)}
             >
@@ -1268,9 +1278,11 @@ export function Chat({
             const end = left < (held?.newBelow ? 1 : NEAR_END);
             if (held?.newBelow ? end : !end && held?.positioned) openedEvent.current = null;
             if (end) heading.current = false;
-            // The reveal settles where it was going.
-            if (revealing.current !== null && Math.abs(contentOffset.y - revealing.current) < 1)
+            // The reveal settles where it was going, and VoiceOver goes to the card it brought.
+            if (revealing.current !== null && Math.abs(contentOffset.y - revealing.current) < 1) {
               revealing.current = null;
+              if (focusOnReveal.current) focusLine();
+            }
             following.current =
               (end || heading.current) &&
               openedEvent.current === null &&
@@ -1283,12 +1295,14 @@ export function Chat({
           onMomentumScrollEnd={() => {
             heading.current = false;
             revealing.current = null;
+            if (focusOnReveal.current) focusLine();
           }}
           onScrollBeginDrag={() => {
             // A drag on the way to the end stops the following now, not at the next scroll event.
             if (heading.current) following.current = false;
             heading.current = false;
             revealing.current = null;
+            focusOnReveal.current = false;
             openedEvent.current = null;
             bringCard.current = false;
             drags.current += 1;

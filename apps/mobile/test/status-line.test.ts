@@ -202,7 +202,7 @@ const HISTORY = [
 ];
 
 const createNodeMock = (element: ReactElement) => {
-  if (element.type === "View") {
+  if (element.type === "View" || element.type === "Pressable") {
     const handle = native.views.size + 1;
     native.views.set(handle, element as { props: Record<string, unknown> });
     return { handle };
@@ -410,22 +410,22 @@ describe("#55: the status line while a bot works", () => {
       { y: 60 + 500 - PROTECTED_BAND - S["space-2"], animated: true },
     ]);
     expect(all(renderer, "action-body")).toHaveLength(0);
-    // VoiceOver goes to the card's row.
-    const focusedRow = () => {
-      const drawn = native.views.get(native.focused.at(-1)!)?.props.children as {
-        props?: { row?: { kind: string } };
-      };
-      return drawn?.props?.row?.kind;
-    };
+    // VoiceOver goes to the card's line, the element it stands on, once the reveal brings it in.
+    const focusedOn = () => native.views.get(native.focused.at(-1)!)?.props;
+    expect(native.focused).toEqual([]);
+    await scrollEvent(renderer, native.scrolledTo[0]!.y);
     expect(native.focused).toHaveLength(1);
-    expect(focusedRow()).toBe("action");
-    // In view already: nothing moves, and VoiceOver goes there too.
+    expect(focusedOn()).toMatchObject({
+      testID: "action-line",
+      accessibilityLabel: one(renderer, "action-line").props.accessibilityLabel,
+    });
+    // In view already: nothing moves, and VoiceOver goes there at once.
     await lay(renderer, 400, { "action-card": 500 });
     native.scrolledTo = [];
     await act(async () => one(renderer, "running").props.onPress());
     expect(native.scrolledTo).toEqual([]);
     expect(native.focused).toHaveLength(2);
-    expect(focusedRow()).toBe("action");
+    expect(focusedOn()?.testID).toBe("action-line");
     client.stop();
   });
 
