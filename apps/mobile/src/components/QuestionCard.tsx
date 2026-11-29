@@ -312,7 +312,7 @@ function Pending({
   onFieldFocus?: ((row: FieldRow | null) => void) | undefined;
 }) {
   const { send, redact, questions } = useRuntime();
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
   const items = card.questions;
   const several = items.length > 1;
   const instant = answersAtOnce(items);
@@ -533,6 +533,7 @@ function Pending({
                   accessibilityLabel={ownAnswerName(several, number)}
                   placeholder={W.ownAnswer}
                   placeholderTextColor={c["text-muted"]}
+                  keyboardAppearance={scheme}
                   value={draft.own}
                   editable={!busy}
                   onChangeText={(text) => type(item, text)}

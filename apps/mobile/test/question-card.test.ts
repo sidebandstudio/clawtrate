@@ -6,6 +6,7 @@
 // Simulator checks do.
 
 import {
+  AttachmentStore,
   createBridgeSession,
   type BridgeCommand,
   type ClawtrateClient,
@@ -27,6 +28,7 @@ import {
 import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
 import { READ_SCOPE, WRITE_SCOPE } from "../../../packages/core/src/scopes.ts";
 import { historyStamps } from "../src/bot-files.ts";
+import { createAttached } from "../src/attached.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { PROTECTED_BAND } from "../src/components/Top.tsx";
@@ -191,6 +193,7 @@ function runtimeOf(client: ClawtrateClient) {
   const commands: BridgeCommand[] = [];
   const refusals: Error[] = [];
   const runtime = {
+    client,
     send: (command: BridgeCommand) => {
       commands.push(command);
       const refused = command.type === "answerQuestion" ? refusals.shift() : undefined;
@@ -200,6 +203,11 @@ function runtimeOf(client: ClawtrateClient) {
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts: createDrafts(memoryStorage(), client.store),
     questions: createQuestionDrafts(client.store),
+    // Files have checks of their own (attachments.test.ts).
+    attached: createAttached(new AttachmentStore({ newId: () => "file" }), {
+      read: async () => "",
+      remove: () => {},
+    }),
   } as unknown as Runtime;
   return { runtime, commands, refuse: (error: Error) => refusals.push(error) };
 }

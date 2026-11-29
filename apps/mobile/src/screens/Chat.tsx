@@ -99,7 +99,12 @@ import {
 /** A row's words with any credential this host holds scrubbed out. */
 function redactRow(row: ShownRow, redact: (text: string) => string): ShownRow {
   if (row.kind === "outgoing")
-    return { ...row, text: redact(row.text), reason: row.reason && redact(row.reason) };
+    return {
+      ...row,
+      text: redact(row.text),
+      reason: row.reason && redact(row.reason),
+      files: row.files.map((file) => ({ ...file, fileName: redact(file.fileName) })),
+    };
   if (row.kind === "action") return { ...row, text: redact(row.text), spoken: redact(row.spoken) };
   if (row.kind === "user")
     return {
@@ -135,12 +140,25 @@ type OpenedEvent = {
   newBelow: boolean;
 };
 
-/** Your message in the outbox, with core's commands under it. */
-function MessageOut({ row, taskKey }: { row: OutgoingRow; taskKey: string }) {
+/** Your message in the outbox, with its files and core's commands under it. */
+function MessageOut({
+  row,
+  taskKey,
+  onScreen,
+}: {
+  row: OutgoingRow;
+  taskKey: string;
+  onScreen: boolean;
+}) {
   const { send } = useRuntime();
   return (
     <Outgoing
       row={row}
+      files={
+        row.files.length > 0 && (
+          <SentFiles taskKey={taskKey} messageKey={row.id} files={row.files} onScreen={onScreen} />
+        )
+      }
       onAction={(command) =>
         void send({ type: command, key: taskKey, messageId: row.id }).catch(() => {})
       }
@@ -224,7 +242,7 @@ function RowView({
       return (
         <>
           <OutboxQuote env={actions} messageId={row.id} />
-          <MessageOut row={row} taskKey={taskKey} />
+          <MessageOut row={row} taskKey={taskKey} onScreen={onScreen} />
         </>
       );
     case "ending":
@@ -635,7 +653,11 @@ export function Chat({
     const { view } = extent.current;
     if (view === 0) return;
     const withFiles = new Set(
-      rows.flatMap((row) => (row.kind === "user" && row.files.length > 0 ? [rowKey(row)] : [])),
+      rows.flatMap((row) =>
+        (row.kind === "user" || row.kind === "outgoing") && row.files.length > 0
+          ? [rowKey(row)]
+          : [],
+      ),
     );
     const visible = rowsOnScreen(
       laidOut().filter((box) => withFiles.has(box.key)),

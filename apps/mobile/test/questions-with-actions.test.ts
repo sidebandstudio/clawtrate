@@ -2,9 +2,17 @@
 // chat, its composer, the card and the message actions over the real core client and bridge
 // session, against the in-memory gateway, as held-messages.test.ts and question-card.test.ts draw
 // each. A hold on a message above the card, a reply while the question is open, a Send with a
-// reply waiting beside a press in the card, and the card's field with the reply bar showing.
+// reply waiting beside a press in the card, and the card's field with the reply bar showing. And
+// files from "+" with them (attachments.test.ts has the files' own checks): with a reply, held
+// while the question is open, and in a Send that waits with words, reply and files.
 
-import { createBridgeSession, type BridgeCommand, type ClawtrateClient } from "@clawtrate/core";
+import {
+  AttachmentStore,
+  createBridgeSession,
+  toBase64,
+  type BridgeCommand,
+  type ClawtrateClient,
+} from "@clawtrate/core";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,9 +22,17 @@ import {
   KEY,
   openTask,
 } from "../../../packages/core/test/client-harness.ts";
-import { deferred, memoryStorage, sleep, until } from "../../../packages/core/test/fake-gateway.ts";
+import {
+  deferred,
+  memoryStorage,
+  sleep,
+  until,
+  type FakeGateway,
+} from "../../../packages/core/test/fake-gateway.ts";
 import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
+import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
+import type { Picked, Pickers } from "../src/host/pickers.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts } from "../src/drafts.ts";
@@ -181,12 +197,31 @@ const createNodeMock = (element: ReactElement) =>
         ? measured(() => native.field)
         : null;
 
-type Drawn = { renderer: ReactTestRenderer; commands: BridgeCommand[] };
+type Drawn = { renderer: ReactTestRenderer; commands: BridgeCommand[]; pickers: { next: Picked } };
+
+/** The system's pickers: Files gives what the test sets, and a copy reads as its content. */
+const NOTES = Uint8Array.from("Trail map notes\n", (char) => char.charCodeAt(0));
+const NOTES_URI = "file:///cache/DocumentPicker/notes.txt";
+function fakePickers() {
+  const pickers = {
+    next: { status: "cancelled" } as Picked,
+    files: async () => pickers.next,
+    photos: async () => pickers.next,
+    camera: async () => pickers.next,
+    read: async () => toBase64(NOTES),
+    remove: () => {},
+    sweep: () => {},
+  };
+  return pickers;
+}
 
 async function draw(client: ClawtrateClient): Promise<Drawn> {
-  const session = createBridgeSession(client);
+  const store = new AttachmentStore({ newId: () => "held-file" });
+  const session = createBridgeSession(client, { attachments: store });
+  const pickers = fakePickers();
   const commands: BridgeCommand[] = [];
   const runtime = {
+    client,
     send: (command: BridgeCommand) => {
       commands.push(command);
       return session.apply(command);
@@ -195,6 +230,8 @@ async function draw(client: ClawtrateClient): Promise<Drawn> {
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts: createDrafts(memoryStorage(), client.store),
     questions: createQuestionDrafts(client.store),
+    pickers: pickers as Pickers,
+    attached: createAttached(store, pickers),
   } as unknown as Runtime;
   function Live() {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
@@ -218,7 +255,7 @@ async function draw(client: ClawtrateClient): Promise<Drawn> {
       { createNodeMock },
     );
   });
-  return { renderer, commands };
+  return { renderer, commands, pickers };
 }
 
 function textOf(node: ReactTestInstance | string): string {
@@ -244,6 +281,42 @@ async function holdAndChoose(bubble: ReactTestInstance, label: string) {
   expect(index, label).toBeGreaterThanOrEqual(0);
   await act(async () => last.choose(index));
 }
+/** Choose a file with "+" → Files. */
+async function attachNotes(drawn: Drawn) {
+  drawn.pickers.next = {
+    status: "picked",
+    files: [{ uri: NOTES_URI, name: "notes.txt", mimeType: "text/plain", bytes: NOTES.length }],
+  };
+  await press(one(drawn, "attach"));
+  await act(async () => {
+    native.sheets.at(-1)!.choose(2);
+    await sleep(0);
+  });
+}
+const NOTES_SENT = [
+  { type: "file", mimeType: "text/plain", fileName: "notes.txt", content: toBase64(NOTES) },
+];
+/** A task whose history has your message and the bot's, and no question. */
+async function plain() {
+  const gateway = grantingGateway();
+  gateway.handlers["chat.history"] = () => ({ messages: HISTORY, hasMore: false });
+  return { ...(await openTask({ gateway })), gateway };
+}
+/** The connection drops and comes back, and says who its gateway is once the test answers. */
+async function reconnecting(client: ClawtrateClient, gateway: FakeGateway) {
+  const named = deferred<void>();
+  gateway.handlers["gateway.identity.get"] = async () => {
+    await named.promise;
+    return { deviceId: "gateway-test" };
+  };
+  gateway.dropAll();
+  await settle(
+    () =>
+      client.state.connection.status === "connected" && client.state.connection.gatewayId === null,
+  );
+  return named.resolve;
+}
+
 /** The order of the bubbles and the card down the chat. */
 const order = (drawn: Drawn) =>
   drawn.renderer.root
@@ -362,6 +435,81 @@ describe("a question card and touch and hold in one chat (#57, #54)", () => {
       animated: true,
     });
     expect(all(drawn, "reply-bar")).toHaveLength(1);
+    client.stop();
+  });
+});
+
+describe("files with a reply and a question (#54, #57)", () => {
+  it("files go with a reply: one message with the reply's id, the words and the files, drawn with the reply's quote and the files under it", async () => {
+    const { client, gateway } = await plain();
+    gateway.handlers["chat.send"] = () => new Promise(() => {});
+    const drawn = await draw(client);
+    await holdAndChoose(one(drawn, "turn-bot"), "Reply");
+    await act(async () => one(drawn, "composer-field").props.onChangeText("Here are my notes"));
+    await attachNotes(drawn);
+    await press(one(drawn, "send"));
+    await settle(() => gateway.calls("chat.send").length === 1);
+    expect(gateway.calls("chat.send")[0]).toMatchObject({
+      message: "Here are my notes",
+      replyToId: "b1",
+      attachments: NOTES_SENT,
+    });
+    // The chat's row of your message: its quote, its words, then its files.
+    let row = one(drawn, "outgoing");
+    while (!row.props.onLayout) row = row.parent!;
+    const parts = row.findAll(
+      (node) =>
+        node.props.testID === "reply-quote" ||
+        node.props.testID === "outgoing-waiting" ||
+        node.type === ("SentFiles" as never),
+    );
+    expect(parts.map((node) => (node.props.testID as string) ?? "files")).toEqual([
+      "reply-quote",
+      "outgoing-waiting",
+      "files",
+    ]);
+    client.stop();
+  });
+
+  it("files while the question is open are held with the message, which says to answer above, and go with it once the card is answered", async () => {
+    const { client, gateway, transcript } = await asked();
+    const drawn = await draw(client);
+    await act(async () => one(drawn, "composer-field").props.onChangeText("Take these too"));
+    await attachNotes(drawn);
+    await press(one(drawn, "send"));
+    await settle(() => transcript().outbox[0]?.status === "held");
+    expect(all(drawn, "outgoing-reason").map(textOf)).toEqual(["Answer the question above."]);
+    expect(
+      one(drawn, "outgoing").findAll((node) => node.type === ("SentFiles" as never)),
+    ).toHaveLength(1);
+    expect(gateway.calls("chat.send")).toEqual([]);
+    await press(one(drawn, "question-option-B"));
+    await settle(() => gateway.calls("chat.send").length === 1);
+    expect(gateway.calls("chat.send")[0]).toMatchObject({
+      message: "Take these too",
+      attachments: NOTES_SENT,
+    });
+    client.stop();
+  });
+
+  it("a Send that waits for the gateway to say who it is goes with its words, its reply and its files, once it has", async () => {
+    const { client, gateway } = await plain();
+    gateway.handlers["chat.send"] = () => new Promise(() => {});
+    const drawn = await draw(client);
+    await holdAndChoose(one(drawn, "turn-bot"), "Reply");
+    await act(async () => one(drawn, "composer-field").props.onChangeText("Waited for"));
+    await attachNotes(drawn);
+    const named = await reconnecting(client, gateway);
+    await press(one(drawn, "send"));
+    expect(textOf(one(drawn, "composer-waits"))).toContain(COMPOSER_WORDS.naming);
+    expect(gateway.calls("chat.send")).toEqual([]);
+    named();
+    await settle(() => gateway.calls("chat.send").length === 1);
+    expect(gateway.calls("chat.send")[0]).toMatchObject({
+      message: "Waited for",
+      replyToId: "b1",
+      attachments: NOTES_SENT,
+    });
     client.stop();
   });
 });

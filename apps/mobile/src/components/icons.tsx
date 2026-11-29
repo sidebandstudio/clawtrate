@@ -22,6 +22,7 @@ export const CheckIcon = (props: IconProps) => <Line d={ICON_PATHS.check} {...pr
 export const CloseIcon = (props: IconProps) => <Line d={ICON_PATHS.close} {...props} />;
 export const FileIcon = (props: IconProps) => <Line d={ICON_PATHS.file} {...props} />;
 export const ArrowUpIcon = (props: IconProps) => <Line d={ICON_PATHS.arrowUp} {...props} />;
+export const PlusIcon = (props: IconProps) => <Line d={ICON_PATHS.plus} {...props} />;
 
 export const SettingsIcon = ({ color, size = 16 }: IconProps) => (
   <Line d={ICON_PATHS.settings} color={color} size={size}>

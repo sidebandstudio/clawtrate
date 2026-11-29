@@ -7,6 +7,7 @@
 // place, and putting one away never closes the other's.
 
 import {
+  AttachmentStore,
   createBridgeSession,
   gatewayStamp,
   type BridgeCommand,
@@ -28,10 +29,12 @@ import {
   until,
 } from "../../../packages/core/test/fake-gateway.ts";
 import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
+import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, draftKey } from "../src/drafts.ts";
+import type { Picked, Pickers } from "../src/host/pickers.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { createQuestionDrafts, questionKey } from "../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
@@ -265,7 +268,18 @@ type Drawn = {
 
 /** The list and, beside it, the open task's chat, which goes when the list says its task went. */
 async function draw(client: ClawtrateClient): Promise<Drawn> {
-  const session = createBridgeSession(client);
+  const store = new AttachmentStore({ newId: () => "file" });
+  const session = createBridgeSession(client, { attachments: store });
+  // The system's pickers, which nothing here opens.
+  const cancelled = async (): Promise<Picked> => ({ status: "cancelled" });
+  const pickers = {
+    files: cancelled,
+    photos: cancelled,
+    camera: cancelled,
+    read: async () => "",
+    remove: () => {},
+    sweep: () => {},
+  } as unknown as Pickers;
   const runtime = {
     client,
     send: (command: BridgeCommand) => session.apply(command),
@@ -273,6 +287,8 @@ async function draw(client: ClawtrateClient): Promise<Drawn> {
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts: createDrafts(memoryStorage(), client.store),
     questions: createQuestionDrafts(client.store),
+    pickers,
+    attached: createAttached(store, pickers),
   } as unknown as Runtime;
   let close: () => void = () => {};
   function Live() {

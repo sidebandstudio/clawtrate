@@ -11,4 +11,5 @@ export const ICON_PATHS = {
   close: "m4 4 8 8M12 4l-8 8",
   file: "M4 2.75h5.25L12 5.5v7.75H4V2.75ZM9 2.75V5.5h3",
   arrowUp: "M8 12.75V3.5M4.25 7.25 8 3.5l3.75 3.75",
+  plus: "M8 3v10M3 8h10",
 } as const;
