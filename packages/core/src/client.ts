@@ -5975,6 +5975,8 @@ export class ClawtrateClient {
     const earlier = message?.earlierDelivery;
     if (!message || !earlier) return;
     const attempt = message.leftAt;
+    // Taken before the store's listeners are told: one of them may stop the client.
+    const generation = this.generation;
     this.updateActivity(key, (activity) =>
       dropUnboundRunUnlessStopping(
         updateMessage(activity, messageId, {
@@ -5985,14 +5987,13 @@ export class ClawtrateClient {
         messageId,
       ),
     );
-    const generation = this.generation;
     const still = () => {
       const now = this.outgoing(key, messageId);
       return now?.status === earlier && now.leftAt === attempt;
     };
     void this.readAgain(
       async () => {
-        if (!still()) return false;
+        if (generation !== this.generation || !still()) return false;
         const load = this.loads.get(key);
         await (load ? load.done : this.loadTranscript(key, false, null, 0));
         return still();

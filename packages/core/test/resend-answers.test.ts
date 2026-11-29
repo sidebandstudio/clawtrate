@@ -357,6 +357,29 @@ describe("Resend on a message the gateway asks to send the same again (#1299)", 
     task.done();
   });
 
+  it("a client stopped by a listener as the row is kept as it was reads nothing more, and the task shows no error", async () => {
+    const task = await sentOnce([refuse(STILL_QUEUED)]);
+    const before = task.reads();
+    let armed = false;
+    let stopped = false;
+    const watch = task.client.store.subscribe(() => {
+      const status = task.transcript().outbox[0]?.status;
+      if (status === "sending") armed = true;
+      if (armed && !stopped && status === "unconfirmed") {
+        stopped = true;
+        task.client.stop();
+      }
+    });
+    task.client.retryMessage(KEY, task.id);
+    await until(() => stopped);
+    await sleep(200);
+    watch();
+    expect(task.reads()).toBe(before);
+    expect(task.transcript().status).not.toBe("error");
+    expect(task.transcript().error).toBeNull();
+    task.done();
+  });
+
   it("a refused re-read never shows the task's error", async () => {
     const task = await sentOnce([refuse(STILL_QUEUED)]);
     const before = task.reads();
