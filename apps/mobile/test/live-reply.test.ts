@@ -265,7 +265,15 @@ describe("#952: a reply cut by this app's bounds", () => {
     const long = `${"Line by line, every log. ".repeat(120)}The end.`;
     const frames = [...start, ...text("s:0", long)];
     const before = rowsOf(transcriptOf(frames, [user]));
-    const held = transcriptOf(frames, [user, row("a-2", 2, [words(long)])]);
+    // The gateway clipped history's row (an older OpenClaw, or a lower `maxChars`): its block
+    // holds only the start of the words, and is marked cut, while the live reply came whole.
+    const clipped = transcriptOf(frames, [user, row("a-2", 2, [words(long.slice(0, 2_000))])]);
+    const held: Transcript = {
+      ...clipped,
+      items: clipped.items.map((item, index) =>
+        index === 1 ? { ...item, cut: ["blocks[0].text"] } : item,
+      ),
+    };
     expect(held.items[1]!.cut).toEqual(["blocks[0].text"]);
     const after = rowsOf(held);
     expect(after.find((each) => each.kind === "bot")).toEqual({
