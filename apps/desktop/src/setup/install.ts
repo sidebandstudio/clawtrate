@@ -199,7 +199,7 @@ export const NODE_CHECK =
 
 /**
  * The checked installer's functions the install's copy replaces whole
- * (OpenClaw 2026.11.11, `install-cli.sh`), each from its `name() {` line to
+ * (OpenClaw 2026.11.12, `install-cli.sh`), each from its `name() {` line to
  * its closing `}` line, by the SHA-256 of that text: a function of another
  * text is never changed, and the installer doesn't run.
  */

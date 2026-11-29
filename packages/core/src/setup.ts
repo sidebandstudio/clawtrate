@@ -197,7 +197,7 @@ export type SetupPhase =
   | "install-failed";
 
 /** The pinned OpenClaw release used by the desktop installer. */
-export const INSTALL_OPENCLAW_VERSION = "2026.11.11";
+export const INSTALL_OPENCLAW_VERSION = "2026.11.12";
 
 /** The pinned Node.js that setup installs beside OpenClaw. */
 export const INSTALL_NODE_VERSION = "24.22.1";
