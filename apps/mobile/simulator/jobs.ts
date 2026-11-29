@@ -4,8 +4,14 @@
 // boots and seeds on its own, then runs its checks in the file's order. The lists balance the
 // checks by how long each took on GitHub's runner. Checks registered only on one device form
 // (the iPhone Duo's) stay out of the lists: CI's jobs run on an iPhone, where they don't exist.
+// VERSION_SENSITIVE marks the checks whose behaviour depends on the OpenClaw version.
 //
-//   node apps/mobile/simulator/jobs.ts <job>   prints that job's Vitest --testNamePattern
+//   node apps/mobile/simulator/jobs.ts <job>            prints that job's Vitest --testNamePattern
+//   node apps/mobile/simulator/jobs.ts check <start>    prints the pattern for the one check whose
+//                                                       title starts with <start>, or fails
+
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 
 /** The describe block the checks are in: Vitest matches a pattern against "<block> > <title>". */
 export const SUITE = "the iOS app";
@@ -24,11 +30,14 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, the app switcher covers Settings", // 4 (3 to 6)
     "F-427:", // 5 (3 to 8)
     "on iPhone, a dropped connection", // 6 (3 to 14)
+    "F-068 F-073 F-097 F-106:", // new, not timed yet
   ],
   [
     "F-015 F-017 F-019 F-562:", // 7 (6 to 10), with the job's pairing
+    "F-562:", // 2, on one run
     "F-063 F-065:", // 26 (17 to 42), waits ten minutes after its first message for a stamp
     "F-020 F-323:", // 16 (9 to 20)
+    "F-002:", // new, not timed yet
   ],
   [
     "on iPhone at the largest text size", // 12 (7 to 15), with the job's pairing
@@ -62,12 +71,54 @@ export const OWN_START: readonly string[] = [
   "F-017:",
   "F-557:", // pairs at a loopback address and at a protected one of its own
   "F-115:", // pairs at a protected address of its own
+  "F-002:", // pairs with write at a protected address of its own
+  "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
 export const FOLLOWS: Readonly<Record<string, string>> = {
   [PAIRING]: "F-001 F-009 F-263:",
 };
+
+/**
+ * A check whose behaviour depends on the OpenClaw version it runs on: its title's start as JOBS
+ * names it, or, for a parity row with no Simulator check yet, `check: null` and the row.
+ */
+export type VersionSensitive = {
+  /** The versions it behaves differently on, from the pinned 2026.10.6. */
+  versions: string;
+  /** Why, from the code or the docs it names. */
+  why: string;
+} & ({ check: string } | { check: null; row: string });
+
+/**
+ * The checks whose behaviour depends on the OpenClaw version (#1115), so a run on another version
+ * (docs/development/ios.md) is read by what each should have done there. A check not listed
+ * should do the same on every version the development gateway runs.
+ */
+export const VERSION_SENSITIVE: readonly VersionSensitive[] = [
+  {
+    check: "F-015 F-017 F-019 F-562:",
+    versions: "2026.11.10 and later",
+    why: "Home leaves out agents.list's defaultId, which 2026.11.10 answers from other code (main-bot-onboarding.md §14); #960 asks for this check on each version",
+  },
+  {
+    check: "F-017:",
+    versions: "2026.11.10 and later",
+    why: "its F-562 steps show agents.list's defaultId alone, then leave it out, as the check above does",
+  },
+  {
+    check: "F-115:",
+    versions: "2026.11.10 and later",
+    why: "Save reads the file through artifacts.download, whose ticket is signed (v1.) on 2026.10.6 and a grant naming the connection on 2026.11.10 (packages/core/src/pictures.ts)",
+  },
+  {
+    check: null,
+    row: "F-568",
+    versions: "2026.11.10 and later",
+    why: "no Simulator check yet: only a gateway that reports 2026.11.10 or later sends an event's text (writesEvents in packages/core/src/client.ts), so on 2026.10.6 Chat shows the system line alone; apps/mobile/test/gateway-event.test.ts covers it",
+  },
+];
 
 const names = (entry: string, title: string) => title.startsWith(entry);
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -122,6 +173,49 @@ export function unlisted(titles: readonly string[], jobs = JOBS): string[] {
   return titles.filter((title) => !jobs.flat().some((entry) => names(entry, title)));
 }
 
+/** The parity ids a check's title starts with: `F-015 F-017:` gives F-015 and F-017. */
+const rowsOf = (title: string) => /^((?:F-\d+ )*F-\d+):/.exec(title)?.[1]?.split(" ") ?? [];
+
+/**
+ * What is wrong with VERSION_SENSITIVE, given the titles of the checks: an entry that names no
+ * check, or more than one, or a check no job's list names, a check or a row named twice, or a row
+ * said to have no check that has one.
+ */
+export function versionProblems(
+  titles: readonly string[],
+  list = VERSION_SENSITIVE,
+  jobs = JOBS,
+): string[] {
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of list) {
+    if (entry.check === null) {
+      const found = titles.find((title) => rowsOf(title).includes(entry.row));
+      if (found)
+        problems.push(
+          `VERSION_SENSITIVE says ${entry.row} has no check, but "${found.slice(0, 60)}…" is one: name it`,
+        );
+      if (seen.has(entry.row)) problems.push(`VERSION_SENSITIVE names ${entry.row} twice`);
+      seen.add(entry.row);
+      continue;
+    }
+    const found = titles.filter((title) => names(entry.check, title));
+    if (found.length === 0)
+      problems.push(`VERSION_SENSITIVE names "${entry.check}", which starts no check`);
+    if (found.length > 1)
+      problems.push(
+        `VERSION_SENSITIVE names "${entry.check}", which starts ${found.length} checks`,
+      );
+    const [title] = found;
+    if (found.length !== 1 || !title) continue;
+    if (seen.has(title)) problems.push(`VERSION_SENSITIVE names "${entry.check}" twice`);
+    seen.add(title);
+    if (!jobs.flat().some((job) => names(job, title)))
+      problems.push(`VERSION_SENSITIVE names "${entry.check}", which no job's list names`);
+  }
+  return problems;
+}
+
 /** Vitest's --testNamePattern for job `job` (from 1): its own checks, or for the last job every
  * check no other job names, which takes in the checks no list names. */
 export function jobPattern(job: number, jobs = JOBS): string {
@@ -136,4 +230,45 @@ export function jobPattern(job: number, jobs = JOBS): string {
   return others.length === 0 ? start : `${start}(?!${any(others)})`;
 }
 
-if (import.meta.main) console.log(jobPattern(Number(process.argv[2])));
+/**
+ * Vitest's --testNamePattern for the one check whose title starts with `start`, for a run started
+ * by hand (#1198). As in jobPattern, `start` matches only itself, right after the suite. A check
+ * that starts where another leaves the app (FOLLOWS) runs after that one, as in its job. It throws
+ * unless `start` starts exactly one of `titles`.
+ */
+export function checkPattern(start: string, titles: readonly string[], follows = FOLLOWS): string {
+  const found = titles.filter((title) => names(start, title));
+  if (found.length === 0) throw new Error(`"${start}" starts no iOS check's title`);
+  if (found.length > 1)
+    throw new Error(
+      `"${start}" starts ${found.length} iOS checks' titles: ${found.map((title) => `"${title.slice(0, 60)}…"`).join(", ")}`,
+    );
+  const after = Object.entries(follows).find(([later]) => names(later, found[0]!))?.[1];
+  const entries = after === undefined ? [start] : [after, start];
+  return `^${escape(SUITE)} > (?:${entries.map(escape).join("|")})`;
+}
+
+/** The checks' titles as Vitest collects them here for this device form, running none of them. */
+function titles(): string[] {
+  const listing = execFileSync(
+    join(import.meta.dirname, "../../../node_modules/.bin/vitest"),
+    ["list", "--json", "--staticParse=false", "--root", import.meta.dirname],
+    { cwd: import.meta.dirname, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  const block = `${SUITE} > `;
+  return (JSON.parse(listing) as { name: string }[])
+    .filter((test) => test.name.startsWith(block))
+    .map((test) => test.name.slice(block.length));
+}
+
+if (import.meta.main) {
+  const [first, start] = process.argv.slice(2);
+  if (first !== "check") console.log(jobPattern(Number(first)));
+  else
+    try {
+      console.log(checkPattern(start ?? "", titles()));
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : error);
+      process.exitCode = 1;
+    }
+}

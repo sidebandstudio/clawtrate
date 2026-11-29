@@ -23,7 +23,8 @@ export type SentPictureShown =
  * words, which can carry a ticket, a token, an address or a path. The log ships in the app.
  */
 export const PICTURE_REASONS = [
-  // Core's own fixed reasons (`sent-pictures.ts` reads them from its words).
+  // Core's own fixed reasons (`sent-pictures.ts` reads them from its words, and
+  // `gateway-answered` from the status core read from the gateway's answer).
   "busy",
   "not-connected",
   "connection-changed",
