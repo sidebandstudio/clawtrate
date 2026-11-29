@@ -144,17 +144,20 @@ describe("the Simulator check stopped early", () => {
       ["xcrun", ["simctl", "boot", io.device]],
       ["xcrun", ["simctl", "bootstatus", io.device, "-b"]],
       ["xcrun", ["simctl", "ui", io.device, "appearance", "light"]],
+      ["xcrun", ["simctl", "install", io.device, "/check-signal/Clawtrate.app"]],
       gatewayCommand("start"),
       ["xcrun", ["simctl", "shutdown", io.device]],
       ["xcrun", ["simctl", "delete", io.device]],
       gatewayCommand("reset"),
     ]);
-    // Each setup step is killed outright at its limit, and so is each cleanup step: a hung simctl
-    // may ignore SIGTERM.
+    // Each setup step, the install among them, is killed outright at its limit, and so is each
+    // cleanup step: a hung simctl may ignore SIGTERM.
     const steps = io.spawnSync.mock.calls.filter(([command]) => command === "xcrun");
-    expect(steps).toHaveLength(5);
+    expect(steps).toHaveLength(6);
     for (const [, , options] of steps)
       expect(options).toMatchObject({ timeout: expect.any(Number), killSignal: "SIGKILL" });
+    // The install's limit is its own, not what is left of the boot's budget.
+    expect(steps[3]![2]).toMatchObject({ timeout: 8 * 60_000 });
   });
 
   it("goes on with the device's deletion and the instance's reset when the cleanup's shutdown is stopped at its limit", async () => {
@@ -243,6 +246,7 @@ describe("the Simulator check stopped early", () => {
         ["xcrun", ["simctl", "boot", io.device]],
         ["xcrun", ["simctl", "bootstatus", io.device, "-b"]],
         ["xcrun", ["simctl", "ui", io.device, "appearance", "light"]],
+        ["xcrun", ["simctl", "install", io.device, "/check-signal/Clawtrate.app"]],
         gatewayCommand("start"),
         ["xcrun", ["simctl", "shutdown", io.device]],
         ["xcrun", ["simctl", "delete", io.device]],
