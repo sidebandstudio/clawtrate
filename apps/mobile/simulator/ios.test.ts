@@ -127,7 +127,7 @@ import {
   type ReportLine,
   type Step,
 } from "./harness.ts";
-import { F017_RUN, f020Runs, startHeld, type HeldRun } from "./held-runs.ts";
+import { F017_RUN, f020Runs, startHeld, triedAgain, type HeldRun } from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
 import { coverWhileBlocked } from "./switcher-block.ts";
@@ -1167,7 +1167,10 @@ describe("the iOS app", () => {
       .get("avatar-working")!
       .find((b) => b.y1 >= row.y1 - 4 && b.y2 <= row.y2 + 4 && b.x1 >= row.x1)!;
     expect(await moves(avatar, home.get("home")![0]!.x2)).toBe(true);
-    await steps("open-run", runs.first.held["open-run"]);
+    const opened = await steps("open-run", runs.first.held["open-run"]);
+    // Whether the first open needed Try again (#843), said in the run's report.
+    const retried = triedAgain(opened);
+    if (retried) await annotate(retried.message, retried.type);
     await shoot("running");
 
     // Disconnected by the person while the run goes on: the chat says so, in the off colour.

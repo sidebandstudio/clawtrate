@@ -5,7 +5,18 @@
 // Maestro limits of those flows. The flows are built here too, so the checks run the same steps
 // their unit test (test/held-runs.test.ts) adds up.
 
-import { lit, notSee, scrollTo, see, tap, waitFor, waitGone, type Step } from "./harness.ts";
+import { CONVERSATION_WORDS } from "../src/presentation/conversation-words.ts";
+import {
+  lit,
+  notSee,
+  scrollTo,
+  see,
+  tap,
+  waitFor,
+  waitGone,
+  type ReportLine,
+  type Step,
+} from "./harness.ts";
 
 /** How long Maestro 2.12.1 looks for a command's element when the command names no limit. */
 export const MAESTRO_LOOKUP_MS = 17_000;
@@ -121,6 +132,59 @@ export function startHeld(
   };
 }
 
+/**
+ * How long F-020's first open waits for the task to load, or to say it couldn't (#843): the app
+ * gives the gateway 60 s to answer `chat.history`, then says it could not load the task. After a
+ * tap on Try again, the next load gets as long.
+ */
+export const LOAD_WAIT_MS = 90_000;
+/** The flow that taps Try again when the task couldn't load, as Maestro's output names it. */
+export const TRY_AGAIN_FLOW = "Try again when the task could not load";
+/** The tap on Try again in that flow. */
+export const TRY_AGAIN_TAP = "Tap Try again, once";
+/** The wait after it, where a second failure to load fails the steps. */
+export const LOADED_AGAIN = "The task loads after Try again; a second failure ends here";
+
+/**
+ * Wait until the open task shows `shown` or says it could not load. On that failure, tap Try
+ * again once and wait for `shown` (#843). A second failure fails the steps there. The steps find
+ * Try again by its id alone, which it keeps whether it reads "Try again" or "Retrying…", and wait
+ * only for `shown` after the tap, whether the chat shows it loading or keeps its failure meanwhile.
+ */
+export function loadOrTryAgain(shown: string): Step[] {
+  return [
+    waitFor(`(?:${shown}|${lit(CONVERSATION_WORDS.loadFailed)})`, LOAD_WAIT_MS),
+    {
+      runFlow: {
+        when: { visible: { id: "chat-try-again" } },
+        commands: [
+          { tapOn: { id: "chat-try-again", label: TRY_AGAIN_TAP } },
+          { extendedWaitUntil: { visible: shown, timeout: LOAD_WAIT_MS, label: LOADED_AGAIN } },
+        ],
+        label: TRY_AGAIN_FLOW,
+      },
+    },
+  ];
+}
+
+/**
+ * The run's notice when `loadOrTryAgain`'s steps, which passed with `output`, tapped Try again;
+ * null when the task loaded at once. When Maestro's output says neither, a warning says so.
+ */
+export function triedAgain(output: string): ReportLine | null {
+  if (output.includes(`${TRY_AGAIN_FLOW}... SKIPPED`)) return null;
+  if (output.includes(`${TRY_AGAIN_TAP}... COMPLETED`))
+    return {
+      message:
+        "F-020's first open: the task could not load in time, and one tap on Try again loaded it",
+      type: "notice",
+    };
+  return {
+    message: "Maestro's output didn't say whether F-020's first open needed Try again",
+    type: "warning",
+  };
+}
+
 /** F-020's two runs in its task `key`, titled `title`: the second is held while the app quits. */
 export function f020Runs(key: string, title: string) {
   const task = `task-${lit(key)}`;
@@ -141,6 +205,8 @@ export function f020Runs(key: string, title: string) {
           tap({ id: task }),
           // The task opens at its start, the streaming reply already longer than the
           // screen: its text is there, and Jump to latest carries the run's phrase.
+          // A gateway slow to send the task's history makes it say it could not load.
+          ...loadOrTryAgain("Here is a long answer, streamed slowly\\..*"),
           waitFor("Here is a long answer, streamed slowly\\..*", 60_000),
           // Text streams with no tool call: the bot is writing, not thinking.
           waitFor({ id: "jump-to-latest", text: "Writing\\. Jump to latest" }, 60_000),
