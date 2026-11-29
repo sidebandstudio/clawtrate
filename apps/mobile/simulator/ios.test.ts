@@ -3569,7 +3569,8 @@ describe("the iOS app", () => {
       tap({ id: "back" }),
       waitFor({ id: "bot-tasks-otto" }, 20_000),
       tap({ id: `task-${lit(key)}` }),
-      waitFor({ id: "turn-bot" }, 60_000),
+      // The open card fills the screen, with the bot's words below it.
+      waitFor({ id: "action-line", text: read }, 60_000),
       scrollTo({ text: "call_otto_read_1" }, "DOWN", TRANSCRIPT_SCROLL_MS),
       see({ id: "action-raw" }),
     ]);

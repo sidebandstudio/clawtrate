@@ -765,6 +765,38 @@ describe("drafts (F-073)", () => {
     expect(refused.tracked()).toBe(false);
   });
 
+  it("bring back a new task's first message whose creation core dropped before it asked the gateway, and nothing of a forgotten or dropped draft", async () => {
+    const state = core();
+    const drafts = createDrafts(memoryStorage(), state);
+    await drafts.ready;
+    const slot = draftKey(state.get().connection, "new:otto");
+    const asked: TaskCreation = {
+      id: "c-1",
+      botId: "otto",
+      text: "Start a report",
+      label: null,
+      status: "creating",
+      createdAt: 1,
+      error: null,
+      key: null,
+      gatewayBootId: null,
+      gatewayId: null,
+    };
+    // Core makes the creation, then drops it before asking the gateway: its words come back.
+    const held = drafts.hold(slot, "Start a report", "otto");
+    state.change((s) => ({ ...s, creations: [asked] }));
+    expect(held.tracked()).toBe(true);
+    state.change((s) => ({ ...s, creations: [] }));
+    expect(held.tracked()).toBe(false);
+    // Dropped or forgotten meanwhile: nothing comes back.
+    const dropped = drafts.hold(slot, "Start a report", "otto");
+    drafts.drop(slot);
+    expect(dropped.tracked()).toBe(true);
+    const forgotten = drafts.hold(slot, "Start a report", "otto");
+    void drafts.forget();
+    expect(forgotten.tracked()).toBe(true);
+  });
+
   it("hand sent words over in one store change: no write keeps them as both the draft and held", async () => {
     const storage = memoryStorage();
     const writes: string[] = [];

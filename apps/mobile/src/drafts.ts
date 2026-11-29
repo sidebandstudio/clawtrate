@@ -147,6 +147,8 @@ type Holding = {
   recorded: boolean;
   /** Files sent with the words. */
   files: number;
+  /** Forget or Drop ended the draft they came from: nothing of them comes back. */
+  ended: boolean;
 };
 
 export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts {
@@ -382,6 +384,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         task: null,
         recorded: false,
         files,
+        ended: false,
       };
       held.push(each);
       const lostAt = lost.delete(key) ? clears : null;
@@ -400,14 +403,17 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
           held = held.filter((other) => other !== each);
           void write();
         },
-        tracked: () => each.recorded || !held.includes(each),
+        tracked: () => (each.recorded && held.includes(each)) || each.ended,
       };
     },
     drop: (key) => {
       clears += 1;
       assign(key, "");
       lost.delete(key);
-      held = held.filter((each) => each.key !== key);
+      held = held.filter((each) => {
+        if (each.key === key) each.ended = true;
+        return each.key !== key;
+      });
       void write();
       notify();
     },
@@ -420,6 +426,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       returned.clear();
       lost.clear();
       early.clear();
+      for (const each of held) each.ended = true;
       held = [];
       notify();
       return write().then((stored) => {
