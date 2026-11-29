@@ -1,8 +1,6 @@
 import {
   fileRefusal,
-  isShownPictureType,
   isStopNow,
-  MAX_PICTURE_BYTES,
   sendRefusal,
   type SendShape,
   type AttachmentInfo,
@@ -37,6 +35,7 @@ import {
   type SendMode,
 } from "./live.ts";
 import { Menu, type MenuEntry } from "./Menu.tsx";
+import { drawable, previewOf } from "./picture-preview.ts";
 
 /** The gateway's limits, checked as files are added (conversation.md, section 15). */
 const MIB = 1024 * 1024;
@@ -112,54 +111,6 @@ type Attached = {
   /** Its thumbnail is being made: the tile holds its place until it is drawn. */
   drawing: boolean;
 };
-
-/** A thumbnail's side in pixels: twice the tile's 56 CSS pixels, sharp on a dense screen. */
-const PREVIEW_PX = 112;
-
-/**
- * Whether a file gets a thumbnail: a picture the conversation draws once sent
- * (`isShownPictureType`), no larger than it draws (`MAX_PICTURE_BYTES`). Any other file is a chip.
- */
-const drawable = (file: File, mimeType: string) =>
-  isShownPictureType(mimeType) &&
-  file.size <= MAX_PICTURE_BYTES &&
-  typeof createImageBitmap === "function";
-
-/**
- * A picture's thumbnail, made on this device from the file itself: nothing is read or sent to make
- * it. The browser decodes the file off the main thread (`createImageBitmap`); its middle square,
- * scaled to `PREVIEW_PX`, is drawn once, and only that small picture is kept, as a `data:` WebP (a
- * PNG where the browser can't write WebP) the page's policy allows. Each bitmap is closed as soon
- * as it is drawn. A picture that can't be decoded rejects, and stays a chip.
- */
-async function previewOf(file: File): Promise<string | null> {
-  const whole = await createImageBitmap(file);
-  let square: ImageBitmap;
-  try {
-    const side = Math.min(whole.width, whole.height);
-    square = await createImageBitmap(
-      whole,
-      Math.floor((whole.width - side) / 2),
-      Math.floor((whole.height - side) / 2),
-      side,
-      side,
-      { resizeWidth: PREVIEW_PX, resizeHeight: PREVIEW_PX, resizeQuality: "medium" },
-    );
-  } finally {
-    whole.close();
-  }
-  try {
-    const canvas = document.createElement("canvas");
-    canvas.width = PREVIEW_PX;
-    canvas.height = PREVIEW_PX;
-    const context = canvas.getContext("2d");
-    if (!context) return null;
-    context.drawImage(square, 0, 0);
-    return canvas.toDataURL("image/webp", 0.85);
-  } finally {
-    square.close();
-  }
-}
 
 /** A file the gateway would refuse, said before anything is sent (the engine's `fileRefusal`). */
 export function refusalFor(
@@ -350,6 +301,10 @@ export function Composer({
   const refused = files.some((file) => refusalOf(file) !== null) || tooMuch;
   // A file the limits admit is on its way to the host until the host holds it.
   const pending = (file: Attached) => !file.info && refusalOf(file) === null;
+  // A picture is a tile: its thumbnail, with its name and size read, not printed. One refused says
+  // why, so it stays a chip, as does one that can't be drawn.
+  const asTile = (file: Attached) =>
+    (file.preview !== null || file.drawing) && refusalOf(file) === null;
   const uploading = files.some(pending);
   const hasContent = text.trim().length > 0 || files.length > 0 || tokens.length > 0;
   const canSend = hasContent && !refused && !uploading;
@@ -684,7 +639,7 @@ export function Composer({
       info: null,
       error: null,
       preview: null,
-      drawing: drawable(file, file.type || "application/octet-stream"),
+      drawing: drawable(file),
     }));
     setFiles((current) => [...current, ...added]);
     // A picture's thumbnail joins its tile when it is drawn; a tile removed or sent by then, or a
@@ -995,61 +950,56 @@ export function Composer({
           {files.length > 0 && (
             <div className="attachments">
               <ul className="chips">
-                {files.map((file) => {
-                  // A picture is a tile: its thumbnail, with its name and size read, not printed.
-                  // One refused says why, so it stays a chip, as does one that can't be drawn.
-                  const tile = (file.preview !== null || file.drawing) && refusalOf(file) === null;
-                  return (
-                    <li
-                      key={file.key}
-                      className="chip"
-                      data-tone={refusalOf(file) ? "danger" : undefined}
-                      data-preview={tile ? "" : undefined}
-                      aria-busy={pending(file) || undefined}
+                {files.map((file) => (
+                  <li
+                    key={file.key}
+                    className="chip"
+                    data-tone={refusalOf(file) ? "danger" : undefined}
+                    data-preview={asTile(file) ? "" : undefined}
+                    aria-busy={pending(file) || undefined}
+                  >
+                    {asTile(file) ? (
+                      <>
+                        {file.preview ? (
+                          <img
+                            className="chip-preview"
+                            src={file.preview}
+                            alt=""
+                            // Its title is for the pointer; a screen reader reads the tile's words.
+                            aria-hidden="true"
+                            title={`${file.name}, ${size(file.bytes)}`}
+                            data-testid="chip-preview"
+                          />
+                        ) : (
+                          <span className="chip-preview" data-testid="chip-drawing" />
+                        )}
+                        <span className="visually-hidden">{`${file.name} ${size(file.bytes)}`}</span>
+                      </>
+                    ) : (
+                      <>
+                        <FileIcon />
+                        <b>{file.name}</b>
+                        <span>{refusalOf(file) ?? size(file.bytes)}</span>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className="chip-remove"
+                      aria-label={`Remove ${file.name}`}
+                      onClick={() => {
+                        // What the host holds for it is free again at once.
+                        if (file.info)
+                          void bridge.send({
+                            type: "releaseAttachments",
+                            attachmentIds: [file.info.id],
+                          });
+                        setFiles((current) => current.filter((each) => each.key !== file.key));
+                      }}
                     >
-                      {tile ? (
-                        <>
-                          {file.preview ? (
-                            <img
-                              className="chip-preview"
-                              src={file.preview}
-                              alt=""
-                              // Its title is for the pointer; a screen reader reads the tile's words.
-                              aria-hidden="true"
-                              title={`${file.name}, ${size(file.bytes)}`}
-                              data-testid="chip-preview"
-                            />
-                          ) : (
-                            <span className="chip-preview" data-testid="chip-drawing" />
-                          )}
-                          <span className="visually-hidden">{`${file.name} ${size(file.bytes)}`}</span>
-                        </>
-                      ) : (
-                        <>
-                          <FileIcon />
-                          <b>{file.name}</b>
-                          <span>{refusalOf(file) ?? size(file.bytes)}</span>
-                        </>
-                      )}
-                      <button
-                        type="button"
-                        className="chip-remove"
-                        aria-label={`Remove ${file.name}`}
-                        onClick={() => {
-                          // What the host holds for it is free again at once.
-                          if (file.info)
-                            void bridge.send({
-                              type: "releaseAttachments",
-                              attachmentIds: [file.info.id],
-                            });
-                          setFiles((current) => current.filter((each) => each.key !== file.key));
-                        }}
-                      >
-                        <CloseIcon />
-                      </button>
-                    </li>
-                  );
-                })}
+                      <CloseIcon />
+                    </button>
+                  </li>
+                ))}
               </ul>
               {tooMuch && <p className="attachments-note">{refusalReason}</p>}
             </div>
