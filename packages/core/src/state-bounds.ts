@@ -1364,6 +1364,7 @@ const signIn = object<SignInState>()({
   known: list(MAX_ACCOUNTS, ID),
   cancelUnknown: FLAG,
   unsure: FLAG,
+  request: ID,
 });
 const botCreation = object<BotCreationState>()({
   name: NAME,

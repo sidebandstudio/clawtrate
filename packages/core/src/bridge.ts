@@ -389,7 +389,15 @@ export type BridgeCommand =
   | { type: "chooseSignInAccount"; profileId: string }
   /** An API key the person typed. Sent once to the gateway and kept nowhere. */
   /** `stamp` is where Connect was opened: a key goes only to that gateway. */
-  | { type: "saveApiKey"; provider: string; key: string; botId: string | null; stamp: GatewayStamp }
+  /** `signInId`: the screen's own id, carried by the key's sign-in when one runs (`request`). */
+  | {
+      type: "saveApiKey";
+      provider: string;
+      key: string;
+      botId: string | null;
+      stamp: GatewayStamp;
+      signInId?: string;
+    }
   | { type: "setAccountLabel"; profileId: string; label: string }
   /** `stamp` is where the confirmation was opened: another gateway can have the same profile id. */
   | { type: "disconnectAccount"; profileId: string; stamp: GatewayStamp }
@@ -1616,6 +1624,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: secretText(command.key),
         botId: command.botId === null || command.botId === undefined ? null : botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
+        ...(command.signInId === undefined ? {} : { signInId: id(command.signInId, "sign-in") }),
       };
     case "chooseSignInAccount":
       return { type: "chooseSignInAccount", profileId: profileId(command.profileId) };
@@ -2559,7 +2568,13 @@ class ViewerSession implements BridgeSession {
       case "chooseSignInAccount":
         return client.chooseSignInAccount(command.profileId);
       case "saveApiKey":
-        return client.saveApiKey(command.provider, command.key, command.botId, command.stamp);
+        return client.saveApiKey(
+          command.provider,
+          command.key,
+          command.botId,
+          command.stamp,
+          command.signInId,
+        );
       case "setAccountLabel":
         return client.setAccountLabel(command.profileId, command.label);
       case "disconnectAccount":
