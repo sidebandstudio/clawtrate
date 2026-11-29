@@ -11,6 +11,8 @@ import { join } from "node:path";
 import {
   AVATAR_BALL,
   AVATAR_COLORS,
+  contentText,
+  MAX_STEP_BODY_CHARS,
   SHELLFOLK_CREAM,
   avatarScene,
   avatarVariation,
@@ -1065,7 +1067,8 @@ describe("the iOS app", () => {
       waitGone({ id: "status-strip" }, 120_000),
       tap({ id: "jump-to-latest" }),
       waitGone({ id: "jump-to-latest" }, 20_000),
-      scrollTo({ text: "Read AGENTS\\.md.*", id: "action-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+      // The card's line is a container; its words are its accessible name.
+      scrollTo({ text: "Read AGENTS\\.md.*" }, "UP", TRANSCRIPT_SCROLL_MS),
       tap({ id: "back" }),
       waitFor({ id: "bot-tasks-otto" }, 20_000),
       tap({ id: "back" }),
@@ -3309,6 +3312,95 @@ describe("the iOS app", () => {
       await front?.close();
       await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
     }
+  });
+
+  it("F-091 F-093 F-293 F-429 F-430 F-431: on iPhone, an action is a card the column's width that opens where it was tapped to its readable view, with Raw a tab further, stays open after leaving the task and coming back, and touch and hold copies exactly the result it shows", async () => {
+    const key = "agent:otto:disk-space";
+    // The seeded task's read of Otto's own instructions, as its card's line starts.
+    const read = "Read AGENTS\\.md.*";
+    type Row = { role?: string; toolCallId?: string; content?: unknown };
+    // What the gateway's history holds of the read's result: what the card shows and copies.
+    const received = await until("the read's result in history", async () => {
+      const rows =
+        (await gatewayCall<{ messages?: Row[] }>("chat.history", { sessionKey: key, limit: 40 }))
+          .messages ?? [];
+      const row = rows.find((m) => m.role === "toolResult" && m.toolCallId === "call_otto_read_1");
+      return row ? contentText(row.content) : undefined;
+    });
+    // Short enough that the card holds all of it, so what it copies is all of it.
+    expect(received.length).toBeGreaterThan(0);
+    expect(received.length).toBeLessThan(MAX_STEP_BODY_CHARS);
+    const readLine = async () =>
+      (await layout()).get("action-line")?.find((box) => /^Read AGENTS\.md/.test(box.text));
+    await steps("action-card", [
+      tap({ id: "bot-otto" }),
+      waitFor({ id: "bot-tasks-otto" }, 20_000),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor({ id: "turn-bot" }, 60_000),
+      scrollTo({ text: read }, "DOWN", TRANSCRIPT_SCROLL_MS),
+      notSee({ id: "action-readable" }),
+    ]);
+    await shoot("action-closed");
+    const at = await layout();
+    const view = at.get("transcript")![0]!;
+    const closed = (await readLine())!;
+    // F-430: a card the column's width, never less than a touch target tall.
+    expect(closed.y2 - closed.y1).toBeGreaterThanOrEqual(TOUCH.taskRow);
+    expect(closed.x1).toBeLessThan(view.x1 + 24);
+    expect(closed.x2).toBeGreaterThan(view.x2 - 24);
+
+    // F-293: a tap opens it in place, and the line stays where it was tapped.
+    await steps("action-open", [tap({ text: read })]);
+    const open = (await readLine())!;
+    expect(Math.abs(open.y1 - closed.y1)).toBeLessThanOrEqual(1);
+    await steps("action-readable", [
+      scrollTo({ id: "action-result" }, "DOWN"),
+      see({ id: "action-readable" }),
+    ]);
+    await shoot("action-open");
+
+    // F-093: Raw, what the gateway sent, with the call's ids.
+    await steps("action-raw", [
+      scrollTo({ id: "action-tab-raw" }, "UP"),
+      tap({ id: "action-tab-raw" }),
+      waitFor({ id: "action-raw" }, 10_000),
+      scrollTo({ text: "call_otto_read_1" }, "DOWN"),
+      see({ text: "Identifiers" }),
+    ]);
+    await shoot("action-raw");
+
+    // F-429: leaving the task and coming back, it is still open, on Raw.
+    await steps("action-kept", [
+      tap({ id: "back" }),
+      waitFor({ id: "bot-tasks-otto" }, 20_000),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor({ id: "turn-bot" }, 60_000),
+      scrollTo({ text: "call_otto_read_1" }, "DOWN", TRANSCRIPT_SCROLL_MS),
+      see({ id: "action-raw" }),
+    ]);
+
+    // F-431: touch and hold offers Copy result, which copies exactly the result. A placeholder,
+    // read back first, makes a Copy that did nothing fail the check.
+    setPasteboard("Clawtrate action check: before Copy result");
+    expect(pasteboard()).toBe("Clawtrate action check: before Copy result");
+    await steps("action-hold", [
+      scrollTo({ text: read }, "UP", TRANSCRIPT_SCROLL_MS),
+      { longPressOn: { text: read } },
+      waitFor("Copy result", 10_000),
+    ]);
+    await shoot("action-hold");
+    await steps("action-copied", [
+      tap("Copy result"),
+      waitGone("Copy result", 10_000),
+      see({ id: "transcript" }),
+    ]);
+    expect(pasteboard()).toBe(received);
+    await steps("action-home", [
+      tap({ id: "back" }),
+      waitFor({ id: "bot-tasks-otto" }, 20_000),
+      tap({ id: "back" }),
+      waitFor({ id: "home" }, 20_000),
+    ]);
   });
 });
 
