@@ -9,19 +9,15 @@
 // is doing follow, with your messages core holds until history has them and
 // how a run you stopped ended (presentation/outbox.ts). Jump to latest takes a
 // reader who is not at the end there. At the foot, above the keyboard, is the
-// composer where the connection writes, and else the read-only explanation with
-// the one button that asks for sending. Nothing shown
+// composer where the connection writes, and until then the read-only
+// explanation with its request for access (`Access`). Nothing shown
 // carries a credential the gateway sent back. When the chat changes width
 // (iPhone Duo folding, unfolding or turning), the reader stays at the same
 // message (presentation/reading-place.ts). Beside the list with no task open,
 // the chat pane says so (`NoChat`).
 
 import type { Bot, ClawtrateState, Task } from "@clawtrate/core";
-import {
-  CONVERSATION_WORDS as W,
-  emptyBody,
-  readOnlyWords,
-} from "../presentation/conversation-words.ts";
+import { CONVERSATION_WORDS as W, emptyBody } from "../presentation/conversation-words.ts";
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import {
   finishesReturn,
@@ -42,12 +38,12 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { BotFiles } from "../components/BotFiles.tsx";
-import { AskToSend, Composer } from "../components/Composer.tsx";
+import { Composer } from "../components/Composer.tsx";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { GatewayEvent } from "../components/GatewayEvent.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { SentFiles } from "../components/SentFiles.tsx";
-import { EyeIcon } from "../components/icons.tsx";
+import { Access } from "../components/Access.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Button, Dot, Txt } from "../components/ui.tsx";
 import { useRuntime } from "../runtime.ts";
@@ -58,7 +54,6 @@ import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { chatRows, runningWords } from "../transcript.ts";
 import { draftKey } from "../drafts.ts";
 import { withOutgoing, type ShownRow } from "../presentation/outbox.ts";
-import { READ_ONLY } from "../read-only.ts";
 
 /** A row's words with any credential this host holds scrubbed out. */
 function redactRow(row: ShownRow, redact: (text: string) => string): ShownRow {
@@ -319,39 +314,6 @@ function Empty({
   );
 }
 
-/** The read-only explanation, in the composer's place at the foot (visual-language.md, section 8). */
-function ReadOnly({ botName }: { botName: string }) {
-  const { c } = useTheme();
-  const { redact } = useRuntime();
-  const words = readOnlyWords(botName);
-  return (
-    <View
-      testID="read-only"
-      accessible
-      accessibilityLabel={redact(`${words.lead}${words.rest}`)}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: S["space-2"],
-        marginHorizontal: S["space-4"],
-        marginBottom: S["space-2"],
-        paddingHorizontal: S["space-4"],
-        paddingVertical: S["space-3"],
-        borderRadius: 24,
-        backgroundColor: c["bg-bubble"],
-      }}
-    >
-      <EyeIcon color={c["text-muted"]} />
-      <Txt size={S["text-sm"]} color="text-muted" style={{ flex: 1 }}>
-        <Txt size={S["text-sm"]} weight="medium">
-          {redact(words.lead)}
-        </Txt>
-        {redact(words.rest)}
-      </Txt>
-    </View>
-  );
-}
-
 /** Jump to latest (conversation.md, section 18): while a run goes on, its phrase; else the words. */
 function JumpToLatest({ phrase, onPress }: { phrase: string | null; onPress: () => void }) {
   const { c, scheme } = useTheme();
@@ -448,11 +410,17 @@ export function Chat({
     };
   }, [send, task.key]);
 
-  // What is on screen has been read.
+  // What is on screen has been read: on the gateway too, while the connection writes (F-022); core
+  // makes no read otherwise. After the opening's, one another device marked unread stays so.
   const ready = transcript?.status === "ready";
+  const readOnGateway = useRef(false);
   useEffect(() => {
-    if (ready) onRead(task);
-  }, [ready, task, onRead]);
+    if (!ready) return;
+    onRead(task);
+    if (readOnGateway.current && (task.unreadMarker ?? null) !== null) return;
+    readOnGateway.current = true;
+    void send({ type: "markTask", key: task.key, unread: false, opened: true }).catch(() => {});
+  }, [ready, task, onRead, send]);
 
   const reload = () => {
     void send({ type: "closeSession", key: task.key })
@@ -804,7 +772,7 @@ export function Chat({
         />
       </View>
       <KeyboardAvoidingView behavior="padding">
-        {canWrite(state.connection, { readOnly: READ_ONLY }) ? (
+        {canWrite(state.connection) ? (
           <Composer
             bot={bot}
             taskKey={task.key}
@@ -815,10 +783,12 @@ export function Chat({
             onSent={toEnd}
           />
         ) : (
-          <>
-            <ReadOnly botName={bot.name} />
-            {!READ_ONLY && online && <AskToSend upgrade={state.connection.upgrade} />}
-          </>
+          <Access
+            connection={state.connection}
+            botName={bot.name}
+            testID="read-only"
+            style={{ marginHorizontal: S["space-4"], marginBottom: S["space-2"] }}
+          />
         )}
       </KeyboardAvoidingView>
     </SafeAreaView>

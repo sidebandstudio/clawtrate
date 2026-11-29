@@ -9,7 +9,6 @@ import {
   type OutgoingMessage,
   type OutgoingStatus,
   type Run,
-  type ScopeUpgradeState,
   type Task,
   type Transcript,
 } from "@clawtrate/core";
@@ -17,12 +16,7 @@ import { describe, expect, it } from "vitest";
 import { deferred, memoryStorage, sleep } from "../../../packages/core/test/fake-gateway.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, MAX_DRAFTS } from "../src/drafts.ts";
 import { back, current, panesFor, startedTask } from "../src/navigation.ts";
-import {
-  askWords,
-  composerView,
-  FIELD_LINES,
-  fieldMaxHeight,
-} from "../src/presentation/composer.ts";
+import { composerView, FIELD_LINES, fieldMaxHeight } from "../src/presentation/composer.ts";
 import {
   endingRow,
   outgoingRow,
@@ -216,35 +210,6 @@ describe("the composer's words and size", () => {
     expect(fieldMaxHeight(3.12, 200)).toBeCloseTo(line * 3.12);
     for (const scale of [0.82, 1, 1.35, 2, 3.12])
       expect(fieldMaxHeight(scale, 844)).toBeLessThanOrEqual(Math.max(line * scale, 844 * 0.3));
-  });
-
-  it("the one button that asks for sending says how the ask stands, in no words about approval", () => {
-    const words = (status: ScopeUpgradeState["status"], error: string | null = null) =>
-      askWords({ ...initialState.connection.upgrade, status, error });
-    expect(words("idle")).toEqual({
-      label: "Turn on sending",
-      line: null,
-      busy: false,
-      disabled: false,
-    });
-    expect(words("requesting")).toMatchObject({ busy: true, disabled: true });
-    expect(words("pending")).toMatchObject({ disabled: true, line: expect.any(String) });
-    expect(words("rejected")).toMatchObject({ label: "Ask again", disabled: false });
-    expect(words("expired")).toMatchObject({ label: "Ask again" });
-    expect(words("error", "The gateway is busy.")).toMatchObject({
-      label: "Ask again",
-      line: "The gateway is busy.",
-    });
-    for (const status of [
-      "idle",
-      "requesting",
-      "pending",
-      "approved",
-      "rejected",
-      "expired",
-      "error",
-    ] as const)
-      expect(JSON.stringify(words(status))).not.toMatch(/approv|permission/i);
   });
 });
 

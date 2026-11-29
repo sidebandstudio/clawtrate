@@ -7,31 +7,17 @@
 // (`drafts.ts`). Focus stays in the field after a send, for VoiceOver too, and VoiceOver hears
 // what became of the message. Attachments, "@" and "/", dictation and the send menu are not
 // here yet.
-//
-// Where the connection only reads, `AskToSend` is the one button that asks the gateway for
-// sending (core's `requestAccess`).
 
-import {
-  isStopNow,
-  type Bot,
-  type Run,
-  type ScopeUpgradeState,
-  type Transcript,
-} from "@clawtrate/core";
+import { isStopNow, type Bot, type Run, type Transcript } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { AccessibilityInfo, Pressable, TextInput, useWindowDimensions, View } from "react-native";
 import { currentRun, sendName } from "../../../../packages/ui/src/live.ts";
-import {
-  askWords,
-  COMPOSER_WORDS as W,
-  composerView,
-  fieldMaxHeight,
-} from "../presentation/composer.ts";
+import { COMPOSER_WORDS as W, composerView, fieldMaxHeight } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { ArrowUpIcon } from "./icons.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Txt } from "./ui.tsx";
 
 /** A round control in the bar: 40 points, its hit area 44. */
 function Round({
@@ -272,39 +258,6 @@ export function Composer({
           </Round>
         )}
       </View>
-    </View>
-  );
-}
-
-/** In a read-only chat's foot, under the read-only line: one button that asks for sending. */
-export function AskToSend({ upgrade }: { upgrade: ScopeUpgradeState }) {
-  const { send, redact } = useRuntime();
-  const [failed, setFailed] = useState<string | null>(null);
-  const words = askWords(upgrade);
-  const line = failed ?? words.line;
-  return (
-    <View
-      testID="ask-to-send"
-      style={{ marginHorizontal: S["space-4"], marginBottom: S["space-2"], gap: S["space-2"] }}
-    >
-      {line && (
-        <Txt testID="ask-to-send-line" size={S["text-sm"]} color="text-muted">
-          {redact(line)}
-        </Txt>
-      )}
-      <Button
-        testID="ask-to-send-button"
-        label={words.label}
-        busy={words.busy}
-        disabled={words.disabled}
-        style={{ minHeight: TOUCH.taskRow }}
-        onPress={() => {
-          setFailed(null);
-          void send({ type: "requestAccess" }).catch((error: unknown) =>
-            setFailed(error instanceof Error ? error.message : String(error)),
-          );
-        }}
-      />
     </View>
   );
 }

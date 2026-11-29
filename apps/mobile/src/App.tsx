@@ -29,7 +29,6 @@ import {
 } from "./navigation.ts";
 import { panes } from "./presentation/panes.ts";
 import { keptAfterOpening } from "./lists.ts";
-import { READ_ONLY } from "./read-only.ts";
 import { RuntimeContext, startRuntime, useClawtrateState } from "./runtime.ts";
 import { useSwitcherProbe } from "./switcher-probe.ts";
 import { ThemeContext, themeFor, useTheme } from "./theme/index.ts";
@@ -118,7 +117,7 @@ function Screens() {
         onBack={() => setRoute(HOME)}
         onOpenTask={(key) => setRoute({ name: "task", botId: bot.id, key })}
         onNewTask={
-          canWrite(state.connection, { readOnly: READ_ONLY })
+          canWrite(state.connection)
             ? () => setRoute({ name: "new", botId: bot.id, key: null })
             : undefined
         }

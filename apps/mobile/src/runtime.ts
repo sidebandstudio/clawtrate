@@ -16,11 +16,11 @@ import {
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 import type { ShownStamp } from "../../../packages/ui/src/stamp.ts";
 import { historyStamps } from "./bot-files.ts";
+import { PHONE_CLIENT } from "./client-options.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
 import { createIosHost } from "./host/index.ts";
 import type { DevGatewayHint } from "./host/dev-gateway.ts";
 import type { ShareFile } from "./host/share.ts";
-import { READ_ONLY } from "./read-only.ts";
 import { createSwitchSaves, type SwitchSaves } from "./switch-saves.ts";
 
 export type Runtime = {
@@ -43,15 +43,15 @@ export type Runtime = {
 let runtime: Runtime | null = null;
 
 /**
- * The app's one client. While this build is read-only (`READ_ONLY`), it pins
- * the client to `operator.read` and never asks for more (`readOnly`).
+ * The app's one client, with the phone's options (`PHONE_CLIENT`): it asks for the
+ * interactive tier at most, at a first pairing or when the person asks for it.
  */
 export function startRuntime(): Runtime {
   if (runtime) return runtime;
   const { host, devGateway, secrets, installedBefore, markInstalled, shareFile } = createIosHost();
   // A gateway saved by an earlier install of the app is kept, not reopened: the
   // welcome screen offers it as a choice.
-  const client = new ClawtrateClient(host, { readOnly: READ_ONLY });
+  const client = new ClawtrateClient(host, PHONE_CLIENT);
   const session = createBridgeSession(client);
   // From before the first connect, so every read of a task's history is stamped.
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });

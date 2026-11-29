@@ -24,6 +24,7 @@ import {
   type FakeGateway,
 } from "../../../packages/core/test/fake-gateway.ts";
 import { READ_SCOPES } from "../../../packages/core/src/scopes.ts";
+import { PHONE_CLIENT } from "../src/client-options.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { fieldMaxHeight } from "../src/presentation/composer.ts";
@@ -38,7 +39,6 @@ const native = vi.hoisted(() => ({
   announced: [] as string[],
   focused: [] as unknown[],
 }));
-const build = vi.hoisted(() => ({ READ_ONLY: false }));
 
 vi.mock("react-native", () => ({
   View: "View",
@@ -62,7 +62,6 @@ vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/Strip.tsx", () => ({ StatusStrip: "StatusStrip" }));
-vi.mock("../src/read-only.ts", () => build);
 vi.mock("../src/host/index.ts", () => ({
   createIosHost: () => {
     throw new Error("the unit tests start no iOS host");
@@ -98,7 +97,6 @@ beforeEach(() => {
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
   native.announced = [];
   native.focused = [];
-  build.READ_ONLY = false;
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -664,31 +662,27 @@ describe("a new task (F-282)", () => {
 });
 
 describe("a connection that only reads", () => {
-  it("keeps the read-only line in the composer's place, with one button that asks for sending and says how it stands", async () => {
-    const { client, gateway } = await openTask({ held: READ_SCOPES });
+  it("keeps the read-only line and its request in the composer's place, and once the gateway grants sending, the composer takes it", async () => {
+    const { client, gateway } = await openTask({ held: READ_SCOPES, client: PHONE_CLIENT });
+    const granted = deferred<unknown>();
     gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "up-1" });
-    gateway.handlers["device.scopes.waitUpgrade"] = () => new Promise(() => {});
+    gateway.handlers["device.scopes.waitUpgrade"] = () => granted.promise;
     const drawn = await draw(client);
     expect(all(drawn, "composer")).toHaveLength(0);
     expect(all(drawn, "read-only")).toHaveLength(1);
-    expect(buttons(drawn, "Turn on sending")).toHaveLength(1);
-    await press(one(drawn, "ask-to-send-button"));
-    expect(drawn.commands.at(-1)).toEqual({ type: "requestAccess" });
+    await press(one(drawn, "read-only-ask"));
+    expect(drawn.commands).toContainEqual({ type: "requestAccess" });
     await settle(() => client.state.connection.upgrade.status === "pending");
-    expect(texts(drawn, "ask-to-send-line")).toEqual(["Asked. Sending turns on here by itself."]);
-    expect(one(drawn, "ask-to-send-button").props.disabled).toBe(true);
-    // No words about approvals or permissions in what it adds.
-    expect(textOf(one(drawn, "ask-to-send"))).not.toMatch(/approv|permission/i);
-    client.stop();
-  });
-
-  it("in a build pinned to reading, the line stands alone", async () => {
-    build.READ_ONLY = true;
-    const { client } = await openTask();
-    const drawn = await draw(client);
     expect(all(drawn, "composer")).toHaveLength(0);
-    expect(all(drawn, "read-only")).toHaveLength(1);
-    expect(all(drawn, "ask-to-send")).toHaveLength(0);
+    granted.resolve({
+      status: "approved",
+      requestId: "up-1",
+      deviceToken: "rotated",
+      scopes: ["operator.read", "operator.write"],
+    });
+    await settle(() => client.state.connection.canWrite);
+    expect(all(drawn, "read-only")).toHaveLength(0);
+    expect(field(drawn).props.placeholder).toBe("Ask Otto");
     client.stop();
   });
 });

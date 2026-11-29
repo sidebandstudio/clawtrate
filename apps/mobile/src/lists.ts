@@ -9,6 +9,7 @@ import {
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
+import { gatewayOwnsUnread } from "./presentation/access.ts";
 import { arrange, fromSidebar, type RosterPrefs } from "./presentation/arrangement.ts";
 import {
   botLabel,
@@ -68,11 +69,19 @@ function rowTask(task: Task, current: boolean): Task {
   return task;
 }
 
+/**
+ * What this phone read, for unread: nothing on a connection that writes, where the gateway's
+ * marks alone count, as the desktop's (`gatewayOwnsUnread`); else its own memory.
+ */
+export function unreadSeenOnPhone(state: ClawtrateState, seen: SeenMap): SeenMap {
+  return gatewayOwnsUnread(state.connection) ? {} : seen;
+}
+
 export function botRow(state: ClawtrateState, bot: Bot, seen: SeenMap, now: number): BotRow {
   const known = state.tasksByBot[bot.id];
   const current = state.connection.status === "connected" && state.discovery.status === "ready";
   const tasks = (known ?? []).map((task) => rowTask(task, current));
-  const summary = summarize(tasks, seen, null);
+  const summary = summarize(tasks, seen, null, unreadSeenOnPhone(state, seen));
   // No list yet, and none to come until discovery is ready: no count to claim.
   const unknown = known === undefined && state.discovery.status !== "ready";
   return {
@@ -151,12 +160,21 @@ export type TaskRow = {
   spoken: string;
 };
 
-/** A bot's task rows, newest activity first, as the engine orders them. */
-export function taskRows(tasks: Task[], seen: SeenMap, now: number, current = true): TaskRow[] {
+/**
+ * A bot's task rows, newest activity first, as the engine orders them. `unreadSeen` is what this
+ * phone read, for unread (`unreadSeenOnPhone`).
+ */
+export function taskRows(
+  tasks: Task[],
+  seen: SeenMap,
+  now: number,
+  current = true,
+  unreadSeen: SeenMap = seen,
+): TaskRow[] {
   return tasks.map((task) => {
     const shown = rowTask(task, current);
     const state = taskState(shown, seen, null);
-    const unread = isUnread(task, seen);
+    const unread = isUnread(task, unreadSeen);
     return {
       task,
       title: task.title,

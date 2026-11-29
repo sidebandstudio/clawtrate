@@ -3,7 +3,7 @@
 // iPhone's placeholder, "Ask <Bot>", and a field that grows to a limit at every text size. Pure,
 // so the unit tests cover it.
 
-import type { ScopeUpgradeState, Transcript } from "@clawtrate/core";
+import type { Transcript } from "@clawtrate/core";
 import { composerFor, type ComposerView } from "../../../../packages/ui/src/live.ts";
 import { TOUCH } from "../theme/tokens.ts";
 
@@ -47,34 +47,4 @@ export const FIELD_SHARE = 0.3;
 export function fieldMaxHeight(fontScale: number, windowHeight: number): number {
   const line = Math.round(TOUCH.bodyText * 1.4) * fontScale;
   return Math.max(line, Math.min(line * FIELD_LINES, windowHeight * FIELD_SHARE));
-}
-
-/**
- * The one button in a read-only chat's foot that asks the gateway for sending (core's
- * `requestAccess`), and the line above it, from `connection.upgrade`.
- */
-export function askWords(upgrade: ScopeUpgradeState): {
-  label: string;
-  line: string | null;
-  busy: boolean;
-  disabled: boolean;
-} {
-  const ask = { label: "Turn on sending", line: null, busy: false, disabled: false };
-  const again = { ...ask, label: "Ask again" };
-  switch (upgrade.status) {
-    case "requesting":
-      return { ...ask, label: "Asking the gateway…", busy: true, disabled: true };
-    case "pending":
-      return { ...ask, line: "Asked. Sending turns on here by itself.", disabled: true };
-    case "approved":
-      return { ...ask, line: "Connecting again…", disabled: true };
-    case "rejected":
-      return { ...again, line: "The gateway said no. This device can still read." };
-    case "expired":
-      return { ...again, line: "The ask ran out." };
-    case "error":
-      return { ...again, line: upgrade.error ?? "Couldn't ask the gateway." };
-    default:
-      return ask;
-  }
 }
