@@ -52,6 +52,9 @@ export type QuietTailContext = {
 type Wanted = { task: Task; gatewayId: string };
 
 /** One read at a time, at most `MAX_QUIET_TAIL_READS` on a connection, newest tasks first. */
+/** How long a tail read waits for the bot's skill changes before its end is not known. */
+const SKILL_LIST_WAIT_MS = 2_000;
+
 export class QuietTailReads {
   private readonly ctx: QuietTailContext;
   private reading = false;
@@ -155,13 +158,23 @@ export class QuietTailReads {
       const noted =
         Array.isArray(history?.messages) &&
         history.messages.some((row) => skillNoteOf(row, marked, () => true));
+      let waited: ReturnType<typeof setTimeout> | undefined;
       const reviews =
         bot && noted
           ? reviewNotes(
-              await this.ctx.request("skills.workshop.changes", {
-                agentId: bot,
-                limit: MAX_SKILL_CHANGES,
-              }),
+              await Promise.race([
+                this.ctx.request("skills.workshop.changes", {
+                  agentId: bot,
+                  limit: MAX_SKILL_CHANGES,
+                }),
+                // A slow list would hold every other task's tail behind this one: not known.
+                new Promise<never>((_, reject) => {
+                  waited = setTimeout(
+                    () => reject(new Error(`No answer in ${SKILL_LIST_WAIT_MS} ms.`)),
+                    SKILL_LIST_WAIT_MS,
+                  );
+                }),
+              ]).finally(() => clearTimeout(waited)),
               task.key,
             )
           : new Map<string, string>();

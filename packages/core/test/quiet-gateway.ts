@@ -100,9 +100,9 @@ export class QuietGateway {
   holdTails: Promise<void> | null = null;
   /**
    * The bot's skill changes (`skills.workshop.changes`): by default the review's change that
-   * wrote the note, `[]` for none, or `"refused"`.
+   * wrote the note, `[]` for none, `"refused"`, or `"slow"` for a list that never answers.
    */
-  skillChanges: unknown[] | "refused" = [
+  skillChanges: unknown[] | "refused" | "slow" = [
     {
       agentId: "pip",
       skillName: "trail-check",
@@ -135,6 +135,7 @@ export class QuietGateway {
     fake.handlers["sessions.subscribe"] = () => ({ subscribed: true, list: list() });
     fake.handlers["gateway.identity.get"] = () => ({ deviceId: identity });
     fake.handlers["skills.workshop.changes"] = () => {
+      if (this.skillChanges === "slow") return new Promise(() => {});
       if (this.skillChanges === "refused")
         throw new GatewayError({
           code: "INVALID_REQUEST",

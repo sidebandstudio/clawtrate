@@ -350,6 +350,20 @@ describe("the iPhone's Home after a quiet line", () => {
     }
   });
 
+  it("F-560: a note whose list doesn't answer in time is unread", async () => {
+    const gateway = replied();
+    gateway.skillChanges = "slow";
+    const { client, store } = await onPhone(gateway);
+    const iphone = phone(client, store);
+    await iphone.open();
+    iphone.leave();
+    await noteArrives(gateway, client);
+    await until(() => client.state.quietTails?.[KEY] !== undefined);
+    expect(iphone.home()).toEqual({ botUnread: true, preview: NOTE_LISTED, taskUnread: true });
+    client.stop();
+    // It waits out the list's two seconds.
+  }, 15_000);
+
   it("F-560: an ordinary reply after the note, a note the gateway doesn't mark, and a reply not read before the note are unread", async () => {
     const gateway = replied();
     const { client, store } = await onPhone(gateway);
