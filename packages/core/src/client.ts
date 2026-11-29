@@ -7278,7 +7278,7 @@ export class ClawtrateClient {
       if (generation !== this.generation)
         throw new Error("The gateway changed while the list was read.");
       // The bots the sidebar lists (F-562).
-      return mentionRows(listedBots(this.state), routines);
+      return mentionRows(listedBots(this.state), routines, (text) => this.scrub(text));
     }
     const agentId = botIdFromSessionKey(key);
     const [skills, metadata, library] = await Promise.all([
@@ -7290,7 +7290,7 @@ export class ClawtrateClient {
     if (skills === null && metadata === null && library === null)
       throw new Error("The gateway did not list them.");
     const canAttach = !this.options.readOnly && this.state.connection.canWrite;
-    return slashRows(skills, metadata, library, canAttach);
+    return slashRows(skills, metadata, library, canAttach, (text) => this.scrub(text));
   }
 
   /**

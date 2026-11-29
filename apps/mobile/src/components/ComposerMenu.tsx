@@ -4,8 +4,9 @@
 // changes; only the latest answer, for the task and gateway it was asked for, is drawn. It
 // scrolls within a quarter of the window, its rows 44 points at least, wrapping at every text
 // size. Choosing a row keeps the keyboard up (`keyboardShouldPersistTaps`). VoiceOver hears how
-// many match as that changes and at the top of the list. The chip is one element, read with its
-// tag, with Remove as its action.
+// many match as that changes and at the top of the list. What a row shows and says is scrubbed
+// of any credential this device holds before rows are matched (`shownRows`), and the row chosen
+// is the scrubbed one. The chip is one element, read with its tag, with Remove as its action.
 
 import type { MenuRow } from "@clawtrate/core";
 import { useEffect, useState } from "react";
@@ -105,8 +106,9 @@ export function ComposerMenu({
   onRetry: () => void;
 }) {
   const { c } = useTheme();
+  const { redact } = useRuntime();
   const { height } = useWindowDimensions();
-  const listed = rows === null ? null : shownRows(rows, query);
+  const listed = rows === null ? null : shownRows(rows, query, redact);
   const count = error === null && listed !== null ? listed.length : null;
   // VoiceOver hears how many match each time that changes, the field keeping the focus.
   useEffect(() => {
@@ -197,7 +199,10 @@ export function ComposerMenu({
   );
 }
 
-/** The skill or command chosen from "/": sent in front of the words, one element for VoiceOver. */
+/**
+ * The skill or command chosen from "/": sent in front of the words, one element for VoiceOver.
+ * `chip` is as shown, scrubbed (`scrubbedRow`).
+ */
 export function TokenChip({ chip, onRemove }: { chip: MenuRow; onRemove: () => void }) {
   const { c } = useTheme();
   return (
