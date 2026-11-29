@@ -3183,7 +3183,8 @@ describe("the iOS app", () => {
     // Touch and hold the bot's message: the system's sheet with what applies.
     const holdAnswer = (name: string, choice: string) =>
       steps(name, [
-        scrollTo({ text: lit(answer) }, "UP", TRANSCRIPT_SCROLL_MS),
+        // The title above it: the message itself counts as in view under the header's band.
+        scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
         still,
         { longPressOn: { text: lit(answer) } },
         waitFor("Select Text", 10_000),
