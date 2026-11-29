@@ -41,6 +41,7 @@ export const OUTCOMES = [
   "no-install-button",
   "no-app-data",
   "fixture-failed",
+  "account-save-failed",
   "reconnect-not-observed",
   "account-saved-after-reconnect",
   "sheet-gateway-unavailable",
@@ -127,6 +128,21 @@ export const FIXTURE_NOTES = [
 ] as const;
 export type FixtureNote = (typeof FIXTURE_NOTES)[number];
 
+/** Why the fixture's account save failed, by a fixed id. Its own words stay on the runner. */
+export const SAVE_FAILURES = [
+  "gateway-owns-state",
+  "owner-unavailable",
+  "store-busy",
+  "timed-out",
+  "not-started",
+  "other",
+] as const;
+export type SaveFailure = (typeof SAVE_FAILURES)[number];
+/** The public result lists this many of the fixture's save attempts at most. */
+const LISTED_SAVE_TRIES = 24;
+/** The signals a save attempt is named by. Any other is "other". */
+const SAVE_SIGNALS = ["SIGTERM", "SIGKILL", "SIGINT", "SIGHUP", "SIGABRT", "SIGSEGV"] as const;
+
 const SCREENSHOTS = /^0[1-6]-[a-z]+(?:-[a-z]+)*\.png$/;
 const VERSION = /^\d{4}\.\d{1,2}\.\d{1,2}$/;
 const RELEASE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$/;
@@ -178,6 +194,23 @@ export type RawResult = {
     secondsAvailable: number;
   } | null;
   accountProbe: { checkingScreenObserved: boolean; scriptedResponses: number } | null;
+  /** The fixture's account save (`account-save.ts`): its attempts, and the gateway's process. */
+  accountSave: {
+    saved: boolean;
+    attempts: number;
+    totalMs: number | null;
+    status: number | null;
+    signal: string | null;
+    ms: number | null;
+    failure: string | null;
+    leadMs: number | null;
+    tries: { startedAt: number; endedAt: number | null; failure: string | null }[];
+    gatewayProcess: {
+      oldLastSeenAt: number | null;
+      newFirstSeenAt: number | null;
+      samples: number;
+    } | null;
+  } | null;
   accountTiming: Record<string, number | boolean | null>;
   pressCounts: Record<string, number>;
   accessibility: { rereads: number; recovered: number; lostRead?: string | null };
@@ -330,6 +363,30 @@ export function publicResult(raw: RawResult) {
       checkingScreenObserved: raw.accountProbe.checkingScreenObserved === true,
       scriptedResponses: number(raw.accountProbe.scriptedResponses),
     },
+    accountSave: raw.accountSave && {
+      saved: raw.accountSave.saved === true,
+      attempts: number(raw.accountSave.attempts) ?? 0,
+      totalMs: number(raw.accountSave.totalMs),
+      status: number(raw.accountSave.status),
+      signal:
+        raw.accountSave.signal == null ? null : pick(raw.accountSave.signal, SAVE_SIGNALS, "other"),
+      ms: number(raw.accountSave.ms),
+      failure:
+        raw.accountSave.failure == null
+          ? null
+          : pick(raw.accountSave.failure, SAVE_FAILURES, "other"),
+      leadMs: number(raw.accountSave.leadMs),
+      tries: raw.accountSave.tries.slice(0, LISTED_SAVE_TRIES).map((entry) => ({
+        startedAt: number(entry.startedAt),
+        endedAt: number(entry.endedAt),
+        failure: entry.failure == null ? null : pick(entry.failure, SAVE_FAILURES, "other"),
+      })),
+      gatewayProcess: raw.accountSave.gatewayProcess && {
+        oldLastSeenAt: number(raw.accountSave.gatewayProcess.oldLastSeenAt),
+        newFirstSeenAt: number(raw.accountSave.gatewayProcess.newFirstSeenAt),
+        samples: number(raw.accountSave.gatewayProcess.samples) ?? 0,
+      },
+    },
     accountTiming: Object.fromEntries(
       [
         "configAt",
@@ -415,6 +472,8 @@ const ANYWHERE = new Set<string>([
   ...SCREEN_IDS,
   ...PRESSES.map(([id]) => id),
   ...FIXTURE_NOTES,
+  ...SAVE_FAILURES,
+  ...SAVE_SIGNALS,
   ...FORBIDDEN_KINDS,
   ...STEPS,
   ...FAILURES,
@@ -463,9 +522,15 @@ const BY_KEY: Record<string, RegExp> = {
   homeMode: /^[0-7]{3}$/,
 };
 
+/** The longest list each key may hold. */
+const LIST_LIMITS: Record<string, number> = { tries: LISTED_SAVE_TRIES };
+
 /** Throws on any string in the result that is neither a known id nor shaped as its key allows. */
 export function assertPublic<T>(result: T): T {
   const walk = (value: unknown, key: string, path: string) => {
+    if (Array.isArray(value) && value.length > (LIST_LIMITS[key] ?? Infinity)) {
+      throw new Error(`The public result has too long a list at ${path}.`);
+    }
     if (typeof value === "string") {
       const ok =
         ANYWHERE.has(value) ||
