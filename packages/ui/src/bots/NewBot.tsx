@@ -3,11 +3,18 @@
 // dialog. What was entered is kept until the app quits, through a sign-in
 // and a request for access; Create clears it.
 
-import type { AccountsState, Bot, ConnectionState, HostInfo } from "@clawtrate/core";
+import type {
+  AccountsState,
+  Bot,
+  ConnectionState,
+  GatewayAccount,
+  HostInfo,
+} from "@clawtrate/core";
 import { firstChoice } from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, CloseIcon, LockIcon, PlusIcon } from "../icons.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AccountChoices, GATEWAY_CHOICE, gatewayLine } from "./AccountChoices.tsx";
 import { AvatarPicker, PicturePreview, pictureFor, type PictureDraft } from "./AvatarPicker.tsx";
 import { Connect } from "./Connect.tsx";
@@ -16,12 +23,18 @@ import { AdminBar, GrantedBar, Note, useAnnouncer, useGranted } from "./parts.ts
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { recall, remember } from "./memory.ts";
 import {
+  accountName,
   defaultAccount,
   defaultRef,
   effortFor,
+  FIRST_BOT_RECONNECT_WAIT_MS,
+  FIRST_BOT_REREAD_MS,
+  FIRST_BOT_REREAD_SLOW_MS,
   firstEffort,
+  firstBotModel,
   firstModel,
   providerName,
+  recoveredSignInAccount,
 } from "./words.ts";
 
 type Draft = {
@@ -49,12 +62,41 @@ const freshDraft = (): Draft => ({
 /** Kept until the app quits: closing the dialog does not lose what was entered. */
 type Kept = { draft: Draft; step: "look" | "account" | "connect" };
 const KEPT = "new-bot";
+const FIRST_KEPT = "first-bot";
+/** The ids first setup sent with the sign-ins it started, the last one last: only those are its own. */
+const FIRST_SIGN_IN = "first-bot-sign-in";
+/** The sign-ins first setup keeps track of, of each kind: a few, the latest. */
+const MAX_UNSURE = 8;
+/**
+ * A sign-in whose account is the person's to name: one that ended unsure or not confirmed, or one
+ * another screen started. Its provider and the accounts there before it.
+ */
+type UnsureSignIn = { id: string; provider: string; known: readonly string[] };
+
+type FirstDraft = {
+  target: number;
+  url: string | null;
+  gatewayId: string | null;
+  name: string;
+  account: string | null;
+  unsure?: readonly UnsureSignIn[];
+};
+
+function firstDraftFor(connection: ConnectionState): FirstDraft | null {
+  const kept = recall<FirstDraft>(FIRST_KEPT);
+  return kept?.target === connection.target &&
+    kept.url === connection.gatewayUrl &&
+    kept.gatewayId === connection.gatewayId
+    ? kept
+    : null;
+}
 
 export function NewBot({
   accounts,
   bots,
   connection,
   info,
+  first = false,
   onClose,
   onCreated,
 }: {
@@ -62,17 +104,35 @@ export function NewBot({
   bots: readonly Bot[];
   connection: ConnectionState;
   info: HostInfo;
+  first?: boolean;
   onClose: () => void;
-  onCreated: (botId: string) => void;
+  onCreated: (botId: string, taskKey?: string) => void;
 }) {
   const bridge = useBridge();
-  const [draft, setDraftState] = useState<Draft>(() => recall<Kept>(KEPT)?.draft ?? freshDraft());
+  const [draft, setDraftState] = useState<Draft>(() =>
+    first
+      ? { ...freshDraft(), name: firstDraftFor(connection)?.name ?? "Juniper" }
+      : (recall<Kept>(KEPT)?.draft ?? freshDraft()),
+  );
   const [step, setStepState] = useState<"look" | "account" | "connect">(
     () => recall<Kept>(KEPT)?.step ?? "look",
   );
   const [announcer, announce] = useAnnouncer();
   const [pictureFailed, setPictureFailed] = useState(false);
   const [pictureBusy, setPictureBusy] = useState(false);
+  const [firstConnect, setFirstConnect] = useState<boolean | null>(null);
+  const [connectReadAt, setConnectReadAt] = useState(connection.connectedAt);
+  // An account setup moved on to by itself, not one the person picked: it is named in full.
+  const [foundForThem, setFoundForThem] = useState(false);
+  const [signedIn, setSignedIn] = useState<string | null>(
+    () => (first ? firstDraftFor(connection)?.account : null) ?? null,
+  );
+  // The sign-ins that ended unsure or not confirmed: an account one may have saved is the
+  // person's to name, never chosen for them, through Back, a reopened sheet or a choice gone.
+  const [unsure, setUnsure] = useState<readonly UnsureSignIn[]>(
+    () => (first ? firstDraftFor(connection)?.unsure : null) ?? [],
+  );
+  const [firstRequestFailed, setFirstRequestFailed] = useState(false);
   // This opening of the dialog: whether it still stands, the gateway it was opened on, the draft
   // as it is now, and whether a Create is being prepared or sent.
   const open = useRef(true);
@@ -121,15 +181,28 @@ export function NewBot({
   const granted = useGranted(connection);
   const admin = connection.canAdmin;
   const [now] = useState(() => Date.now());
+  const keepFirstDraft = (name: string, account: string | null, kept = unsureNow) => {
+    remember(FIRST_KEPT, {
+      target,
+      url: gateway,
+      gatewayId: openedOn,
+      name,
+      account,
+      ...(kept.length > 0 ? { unsure: kept } : {}),
+    });
+  };
+  const chooseFirstAccount = (account: string) => {
+    setSignedIn(account);
+    keepFirstDraft(draft.name, account);
+  };
   const setDraft = (change: (draft: Draft) => Draft) =>
     setDraftState((was) => {
       const next = change(was);
-      remember(KEPT, { draft: next, step: recall<Kept>(KEPT)?.step ?? step });
+      if (first) keepFirstDraft(next.name, signedIn);
+      else remember(KEPT, { draft: next, step: recall<Kept>(KEPT)?.step ?? step });
       return next;
     });
-  const setStep = (next: "look" | "account" | "connect") => {
-    remember(KEPT, { draft, step: next });
-    setStepState(next);
+  const focusStep = () => {
     // The new step's first field or heading takes focus in the next frame, but only if nothing
     // else has taken it since the step changed: a person who tabs or clicks in at once keeps
     // their place. The button that changed the step going away moves no focus, so it doesn't count.
@@ -148,25 +221,332 @@ export function NewBot({
       )?.focus();
     });
   };
+  const setStep = (next: "look" | "account" | "connect") => {
+    remember(KEPT, { draft, step: next });
+    setStepState(next);
+    focusStep();
+  };
 
   // The accounts are read when the dialog opens.
+  const refresh = () => void bridge.send({ type: "refreshAccounts" }).catch(() => {});
+  const firstConnectionRead = first ? connection.connectedAt : null;
+  const firstGatewayRead = first ? connection.gatewayId : null;
   useEffect(() => {
     void bridge.send({ type: "refreshAccounts" }).catch(() => {});
-  }, [bridge]);
+  }, [bridge, firstConnectionRead, firstGatewayRead]);
+
+  const ready =
+    accounts.status === "ready" &&
+    accounts.modelsStatus === "ready" &&
+    accounts.readOn?.gatewayId === openedOn &&
+    accounts.readOn?.target === target &&
+    accounts.readOn?.connectedAt === connection.connectedAt;
+  const candidates =
+    first && ready
+      ? accounts.accounts.filter((account) => firstBotModel(accounts, account.id))
+      : [];
+  // The sign-in this sheet started, by the id it sent with it (kept through closing the sheet).
+  // Only its ending may choose the account here, never one begun on another screen.
+  const [ownSignIns, setOwnSignIns] = useState<readonly string[]>(
+    () => recall<readonly string[]>(FIRST_SIGN_IN) ?? [],
+  );
+  const ownSignIn = ownSignIns.at(-1) ?? null;
+  const beginOwnSignIn = (request: string) => {
+    const next = [...ownSignIns, request].slice(-MAX_UNSURE);
+    remember(FIRST_SIGN_IN, next);
+    setOwnSignIns(next);
+  };
+  // A sign-in that ended unsure or not confirmed: the account it may have saved is the person's
+  // to name, so setup opens again on that ending instead of going on with the account.
+  const signInUnsure =
+    !!accounts.signIn &&
+    ((accounts.signIn.stage === "failed" && accounts.signIn.unsure) ||
+      accounts.signIn.stage === "unconfirmed" ||
+      accounts.signIn.stage === "unverified");
+  // Another screen's sign-in (not one this sheet sent): what it adds is the person's to name too.
+  const foreignSignIn =
+    !!accounts.signIn &&
+    (accounts.signIn.request === undefined || !ownSignIns.includes(accounts.signIn.request));
+  // Built once for this render: a choice cleared below is saved with it, in the same write.
+  const unsureNow =
+    first &&
+    (signInUnsure || foreignSignIn) &&
+    !unsure.some((each) => each.id === accounts.signIn!.id)
+      ? [
+          ...unsure,
+          {
+            id: accounts.signIn!.id,
+            provider: accounts.signIn!.provider,
+            known: accounts.signIn!.known,
+          },
+        ].slice(-MAX_UNSURE)
+      : unsure;
+  if (unsureNow !== unsure) {
+    setUnsure(unsureNow);
+    keepFirstDraft(draft.name, signedIn, unsureNow);
+  }
+  // Asked of what this render knows: the sign-in recorded just above counts at once, even when
+  // its first snapshot already shows it ended with its account.
+  const leftUnsure = (account: GatewayAccount) =>
+    unsureNow.some(
+      (each) => each.provider === account.provider && !each.known.includes(account.id),
+    );
+  // With several usable accounts and none chosen or confirmed, the person chooses: Create never
+  // sends its real request through an account picked for them unseen. One goes straight on,
+  // unless an unsure sign-in may have saved it.
+  const onlyChoice =
+    first && ready && (signedIn !== null || candidates.length <= 1)
+      ? firstBotModel(accounts, signedIn)
+      : null;
+  const firstChoice =
+    onlyChoice && signedIn === null && leftUnsure(onlyChoice.account) ? null : onlyChoice;
+  const nameIt = signedIn === null && (candidates.length > 1 || candidates.some(leftUnsure));
+  // A Create whose answer was lost stays with the account it was made with until it settles: its
+  // retry sends that account's plan, so the sheet shows that account and nothing swaps it.
+  const attempt =
+    first && accounts.creation?.status === "failed" && accounts.creation.uncertain
+      ? (accounts.creation.accountChecked ?? null)
+      : null;
+  if (attempt !== null && signedIn !== attempt) {
+    setSignedIn(attempt);
+    keepFirstDraft(draft.name, attempt);
+  }
+  const keptAccount = accounts.accounts.find(
+    (account) =>
+      account.keptBy !== null &&
+      (signedIn === null || account.id === signedIn) &&
+      bots.some((bot) => bot.id === account.keptBy),
+  );
+  // The accounts with a model when the provider tiles opened: one found since moves setup on.
+  const [knownAtConnect, setKnownAtConnect] = useState<readonly string[]>([]);
+  // The connection whose first reads after a reconnect found nothing usable: read again on it.
+  const [rereadOn, setRereadOn] = useState<number | null>(null);
+  // A settled sign-in setup moved on from, let go once.
+  const [usedSignIns, setUsedSignIns] = useState(0);
+  useEffect(() => {
+    if (usedSignIns > 0) void bridge.send({ type: "dismissSignIn" }).catch(() => {});
+  }, [bridge, usedSignIns]);
+  // A sign-in of this sheet's still under way, or one whose own ending decides what comes next,
+  // is the sign-in's to finish. One that ended, failed, expired or was cancelled holds nothing;
+  // one that failed unsure is the person's to name, never an account chosen for them.
+  const signInSettled =
+    !accounts.signIn ||
+    accounts.signIn.stage === "ended" ||
+    (accounts.signIn.stage === "failed" && !accounts.signIn.unsure) ||
+    accounts.signIn.stage === "expired" ||
+    accounts.signIn.stage === "cancelled";
+  // The sheet's own sign-in, not yet settled: its ending may still choose the account.
+  const ownPending = !!accounts.signIn && !foreignSignIn && !signInSettled;
+  // The account the sheet's own sign-in confirmed when it ended, among those that can run a model.
+  const ended =
+    accounts.signIn &&
+    accounts.signIn.stage === "ended" &&
+    accounts.signIn.request !== undefined &&
+    accounts.signIn.request === ownSignIn
+      ? accounts.signIn
+      : null;
+  const recovered = ended ? recoveredSignInAccount(ended, ended.method) : null;
+  const confirmed = candidates.some((account) => account.id === recovered) ? recovered : null;
+  // One rule for every complete read on this connection, the first and each later one, on the
+  // tiles and past them: a saved choice that can no longer run a model gives way to the accounts
+  // that still can, offered as for a choice never made (one, unless a sign-in left it to the
+  // person to name; else the chooser), and setup leaves the tiles for them. Empty and failed
+  // reads keep it, and so do a Create under way and one whose answer was lost. A sign-in of the
+  // sheet's that hasn't settled keeps it too, in every state: setup shows that sign-in, whose
+  // ending decides. One that ended with a confirmed account gives way to that account.
+  const creating =
+    preparing ||
+    accounts.creation?.status === "creating" ||
+    accounts.creation?.status === "checking";
+  const gone =
+    first &&
+    ready &&
+    canSubmitHere &&
+    admin &&
+    attempt === null &&
+    !creating &&
+    (firstConnect !== true || signInSettled) &&
+    signedIn !== null &&
+    firstChoice === null &&
+    candidates.length > 0;
+  if (gone && ownPending) {
+    if (firstConnect !== true) {
+      setConnectReadAt(connection.connectedAt);
+      setKnownAtConnect(candidates.map((account) => account.id));
+      setFirstConnect(true);
+    }
+  } else if (gone && confirmed) {
+    chooseFirstAccount(confirmed);
+    setFoundForThem(true);
+    setUsedSignIns((count) => count + 1);
+    if (firstConnect !== false) setFirstConnect(false);
+  } else if (gone) {
+    setSignedIn(null);
+    keepFirstDraft(draft.name, null, unsureNow);
+    // Found for them: named in full where it is offered.
+    setFoundForThem(true);
+    if (firstConnect !== false) {
+      setConnectReadAt(connection.connectedAt);
+      setKnownAtConnect(candidates.map((account) => account.id));
+      setFirstConnect(false);
+    }
+  } else if (first && firstConnect === null && ready && canSubmitHere && admin) {
+    setConnectReadAt(connection.connectedAt);
+    setKnownAtConnect(candidates.map((account) => account.id));
+    setFirstConnect(
+      attempt === null &&
+        // The sheet's own sign-in's ending is shown again on the tiles; another screen's isn't,
+        // and the account it may have saved is offered to be named instead.
+        ((signInUnsure && !foreignSignIn && signedIn === null) ||
+          (firstChoice === null && candidates.length <= 1 && !keptAccount && !nameIt)),
+    );
+  }
+  const returning = firstConnect === true && connectReadAt !== connection.connectedAt;
+  const accountReadFailed = accounts.status === "error" || accounts.modelsStatus === "error";
+  // How the last finished read ended: a read under way after a failed one keeps the waiting line
+  // (and its Try again) instead of showing the tiles while it loads.
+  const [lastReadFailed, setLastReadFailed] = useState(false);
+  if (accountReadFailed !== lastReadFailed && (accountReadFailed || ready))
+    setLastReadFailed(accountReadFailed);
+  // A failed read is read again by itself: on the tiles after a reconnect (shown as the wait), and
+  // past them, where the account chosen is waiting for a read that works.
+  if (
+    first &&
+    (returning || firstConnect === false) &&
+    canSubmitHere &&
+    admin &&
+    accountReadFailed
+  ) {
+    if (rereadOn !== connection.connectedAt) setRereadOn(connection.connectedAt);
+  }
+  // Every complete read on the current connection is looked at, not only the first after a
+  // reconnect. The account this sheet's own sign-in confirmed wins, over an earlier choice too.
+  // Else an account chosen earlier is taken up again once it has a model it lacked when the tiles
+  // opened, or on a returned connection; with none chosen, an account with a model that wasn't
+  // there when the tiles opened moves setup on. What is new decides whether setup leaves the
+  // tiles; all the accounts that can run a model decide whether the person chooses: one is used,
+  // several are offered with none chosen.
+  if (
+    first &&
+    firstConnect === true &&
+    !gone &&
+    attempt === null &&
+    ready &&
+    canSubmitHere &&
+    admin &&
+    signInSettled
+  ) {
+    if (returning) setConnectReadAt(connection.connectedAt);
+    const fresh = candidates.filter((account) => !knownAtConnect.includes(account.id));
+    const moveOn = confirmed
+      ? true
+      : signedIn
+        ? firstChoice !== null && (returning || !knownAtConnect.includes(signedIn))
+        : fresh.length > 0;
+    if (moveOn) {
+      // A read alone never chooses for a bot already made: its Finish takes only an account the
+      // person names, so the one found stays in the Account list.
+      if (confirmed) chooseFirstAccount(confirmed);
+      else if (
+        signedIn === null &&
+        candidates.length === 1 &&
+        !leftUnsure(candidates[0]!) &&
+        accounts.creation?.status !== "partial"
+      )
+        chooseFirstAccount(candidates[0]!.id);
+      if (confirmed || signedIn === null) setFoundForThem(true);
+      // The settled sign-in is used up here, so Connect another account starts afresh instead of
+      // restoring it and choosing the same account again.
+      if (accounts.signIn) setUsedSignIns((count) => count + 1);
+      setFirstConnect(false);
+    } else if (returning && rereadOn !== connection.connectedAt) {
+      setRereadOn(connection.connectedAt);
+    }
+  }
+  // An uncertain Create whose account the gateway doesn't list now waits for it, reading again on
+  // the same rhythm (it keeps that account: the retry sends its plan).
+  const attemptWaits = first && attempt !== null && firstChoice === null && canSubmitHere && admin;
+  if (attemptWaits && rereadOn !== connection.connectedAt) setRereadOn(connection.connectedAt);
+  const rereading =
+    first &&
+    (firstConnect === true || (firstConnect === false && lastReadFailed) || attemptWaits) &&
+    rereadOn !== null &&
+    rereadOn === connection.connectedAt &&
+    canSubmitHere;
+  useEffect(() => {
+    if (!rereading) return;
+    // Often while the reconnect wait lasts, then now and then for as long as the tiles stay up.
+    let timer = setInterval(refresh, FIRST_BOT_REREAD_MS);
+    const slow = setTimeout(() => {
+      clearInterval(timer);
+      timer = setInterval(refresh, FIRST_BOT_REREAD_SLOW_MS);
+    }, FIRST_BOT_RECONNECT_WAIT_MS);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(slow);
+    };
+    // One schedule per returned connection.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rereading, rereadOn]);
+  const showFirstConnect =
+    first &&
+    firstConnect === true &&
+    connection.gatewayUrl === gateway &&
+    connection.target === target &&
+    (connection.gatewayId === null || connection.gatewayId === openedOn) &&
+    (admin || connection.status !== "connected");
+  const waitingForGateway =
+    first &&
+    connection.target === target &&
+    (showFirstConnect
+      ? !canSubmitHere ||
+        (returning && !ready && !accountReadFailed) ||
+        (rereading && lastReadFailed)
+      : connection.status === "reconnecting" ||
+        connection.status === "connecting" ||
+        connection.status === "error");
+  const [waitAttempt, setWaitAttempt] = useState(0);
+  const [waitExpired, setWaitExpired] = useState(false);
+  const [wasWaiting, setWasWaiting] = useState(waitingForGateway);
+  if (wasWaiting !== waitingForGateway) {
+    setWasWaiting(waitingForGateway);
+    setWaitExpired(false);
+  }
+  useEffect(() => {
+    if (!waitingForGateway) return;
+    const timer = setTimeout(() => setWaitExpired(true), FIRST_BOT_RECONNECT_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [waitingForGateway, waitAttempt]);
+  const retryGateway = () => {
+    setWaitExpired(false);
+    setWaitAttempt((attempt) => attempt + 1);
+    if (canSubmitHere) refresh();
+    else void bridge.send({ type: "retry" }).catch(() => {});
+  };
+  const openFirstConnect = () => {
+    setConnectReadAt(connection.connectedAt);
+    setKnownAtConnect(candidates.map((account) => account.id));
+    setRereadOn(null);
+    setFirstConnect(true);
+  };
 
   // The gateway's default model names an account: it is chosen at first (section 4).
   const named = defaultAccount(accounts);
   const shared = accounts.accounts.filter((a) => a.keptBy === null);
-  const name = draft.name.trim() || "New bot";
+  const creation = accounts.creation;
+  const name =
+    first && creation?.status === "failed" && creation.uncertain
+      ? creation.name
+      : draft.name.trim() || (first ? "Juniper" : "New bot");
   const gw = defaultRef(accounts);
   const providerOf = (value: string | null) =>
     value === GATEWAY_CHOICE
       ? (gw?.provider ?? null)
       : (accounts.accounts.find((a) => a.id === value)?.provider ?? null);
-  const provider = providerOf(draft.account);
+  const provider = first ? (firstChoice?.account.provider ?? null) : providerOf(draft.account);
   // "View more" for this dialog, and the effort resolved once from the model's row: what Effort
   // shows and what Create sends.
-  const list = useModelList(provider ?? "", connection, step === "account");
+  const list = useModelList(provider ?? "", connection, !first && step === "account");
   const shownEffort = effortFor(rowFor(accounts, provider, draft.model, list), draft.effort);
 
   // The model chosen at first for an account (section 4); null until its provider's rows arrive.
@@ -204,7 +584,13 @@ export function NewBot({
 
   // Once, when the accounts arrive and nothing is chosen yet.
   const [autoChosen, setAutoChosen] = useState(false);
-  if (!autoChosen && draft.account === null && named && shared.some((a) => a.id === named)) {
+  if (
+    !first &&
+    !autoChosen &&
+    draft.account === null &&
+    named &&
+    shared.some((a) => a.id === named)
+  ) {
     setAutoChosen(true);
     choose(named);
   }
@@ -214,15 +600,40 @@ export function NewBot({
   const listedChoice =
     draft.account === GATEWAY_CHOICE ||
     (accounts.status === "ready" && shared.some((a) => a.id === draft.account));
-  const creation = accounts.creation;
   const busy = creation?.status === "creating" || creation?.status === "checking";
+  const [existingBotError, setExistingBotError] = useState(false);
+  const startExistingConversation = async (botId: string) => {
+    if (pending.current || !stands()) return;
+    pending.current = true;
+    setPreparing(true);
+    setExistingBotError(false);
+    try {
+      const { key } = await bridge.invoke({ type: "newMainTask", botId });
+      if (stands()) onCreated(botId, key);
+    } catch {
+      if (stands()) setExistingBotError(true);
+    } finally {
+      pending.current = false;
+      // As Create does: an answer that came while the gateway was away still frees the button.
+      if (open.current) setPreparing(false);
+    }
+  };
   const create = async () => {
-    if (!draft.account || !listedChoice || !provider || !draft.model || busy) return;
+    const sent = first
+      ? {
+          ...draft,
+          name,
+          account: firstChoice?.account.id ?? null,
+          model: firstChoice?.model ?? null,
+          effort: provider ? firstEffort(accounts, provider, firstChoice?.model ?? null) : null,
+        }
+      : { ...draft, effort: shownEffort };
+    if (!sent.account || !(first || listedChoice) || !provider || !sent.model || busy) return;
     // One Create at a time, for this opening of the dialog and the gateway it was opened on.
     if (pending.current) return;
     pending.current = true;
     setPreparing(true);
-    const sent = { ...draft, effort: shownEffort };
+    setFirstRequestFailed(false);
     try {
       // A picture the person chose must be drawn to be sent; if it can't be, nothing is created.
       const avatar = sent.picture
@@ -237,7 +648,8 @@ export function NewBot({
         return;
       }
       setPictureFailed(false);
-      announce("Creating the bot");
+      if (first && firstChoice) chooseFirstAccount(firstChoice.account.id);
+      announce(first ? "Checking this account…" : "Creating the bot");
       await send(sent, avatar);
     } finally {
       pending.current = false;
@@ -255,27 +667,32 @@ export function NewBot({
         provider,
         model: sent.model,
         effort: sent.effort,
+        ...(first ? { verifyAccountModel: true } : {}),
         // The host refuses it unless this is still the gateway, and the target, it names.
         stamp: { gatewayId: now$.current.gatewayId, target },
       });
       // An answer for an opening that has gone, from a gateway or connection since replaced, or for
       // a draft changed since, closes, clears and selects nothing.
       if (!stands()) return;
-      remember(KEPT, null);
+      if (!first) remember(KEPT, null);
       // The bot exists; what did not land is said here, and finished by its id.
       if (missing.length > 0) {
         announce(`Created ${name}, not finished`);
         return;
       }
+      if (first) remember(FIRST_KEPT, null);
       announce(`Created ${name}`);
       void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
       onCreated(botId);
     } catch {
-      if (stands()) announce("Could not create the bot");
+      if (stands()) {
+        if (first) setFirstRequestFailed(true);
+        announce("Could not create the bot");
+      }
     }
   };
   const partial = creation?.status === "partial" ? creation : null;
-  const finish = async () => {
+  const finish = async (account?: string) => {
     // Bound as Create is: this opening, on the gateway it was opened on.
     if (!partial?.botId || finishing || !stands()) return;
     setFinishing(true);
@@ -283,10 +700,12 @@ export function NewBot({
       const { botId, missing } = await bridge.invoke({
         type: "finishBot",
         botId: partial.botId,
+        ...(account ? { account } : {}),
         // The host refuses it unless this is still the gateway, and the target, it names.
         stamp: { gatewayId: now$.current.gatewayId, target },
       });
       if (!stands() || missing.length > 0) return;
+      if (first) remember(FIRST_KEPT, null);
       announce(`Created ${partial.name}`);
       void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
       onCreated(botId);
@@ -317,7 +736,272 @@ export function NewBot({
     </button>
   );
 
-  if (step === "look") {
+  if (first && !showFirstConnect) {
+    // A read under way after a failed one keeps the failure shown while it loads.
+    const failed = accountReadFailed || (rereading && lastReadFailed && !ready);
+    const signedInAccount = accounts.accounts.find((account) => account.id === signedIn);
+    const legacyCheck =
+      partial?.missing.includes("account-model") && !partial.missing.includes("task");
+    const checking = creation?.accountCheck === "checking";
+    // About the account Create would use now, even when setup found it rather than kept it.
+    const problem =
+      creation?.status === "failed" &&
+      creation.accountChecked === (firstChoice?.account.id ?? signedIn)
+        ? creation.accountCheck
+        : null;
+    // Finish after a check left to it. The account the catalogue refused (`accountChecked`) needs
+    // another, which the person names in the list; after a read that didn't complete, Finish
+    // checks the same account again. Either way only an account the person named is sent, never
+    // one the sheet came to by itself.
+    const refused = legacyCheck ? (partial?.accountChecked ?? null) : null;
+    const named = signedIn !== null && firstChoice !== null ? signedIn : null;
+    const replacement = refused !== null && named !== null && named !== refused;
+    const canRecover = legacyCheck || problem === "unusable" || problem === "unchecked";
+    // Every saved account with a model to choose from, not a toggle between two: a usable third
+    // account stays in reach after the first two fail.
+    // It stays while the failed check stands, so choosing another account keeps the list (and focus).
+    const checkFailed =
+      creation?.status === "failed" &&
+      (creation.accountCheck === "unusable" || creation.accountCheck === "unchecked");
+    // One Account list: the one that asks the person to name an account gives way to a partial
+    // creation's note below, so this one is left out only where that list is really shown.
+    const choices =
+      !(nameIt && !partial) &&
+      (legacyCheck || checkFailed) &&
+      candidates.some((account) => account.id !== signedIn) &&
+      ready &&
+      canSubmitHere &&
+      admin &&
+      !busy &&
+      !preparing;
+    const retry = (
+      <button type="button" className="button" onClick={refresh}>
+        Try again
+      </button>
+    );
+    head = (
+      <header className="b-head">
+        <h2 id="create-title" tabIndex={-1}>
+          Make your first bot
+        </h2>
+        {close}
+      </header>
+    );
+    body = (
+      <>
+        {partial ? (
+          <Note tone="warn" testId="create-partial">
+            <p>
+              {refused !== null && !replacement
+                ? `${partial.name} was created. Clawtrate couldn’t confirm a model for this account. Choose another account to finish setup.`
+                : `${partial.name} was created. Choose Finish to complete its setup.`}
+            </p>
+          </Note>
+        ) : !canSubmitHere || !admin ? (
+          <p role="status">
+            {waitingForGateway && waitExpired
+              ? "Your gateway hasn’t reconnected. Try again to finish setup."
+              : connection.status !== "connected" && connection.target === target
+                ? "Waiting for your gateway to reconnect. Setup will continue when it returns."
+                : "Reconnect to this gateway with full control to finish setting up."}
+          </p>
+        ) : failed ? (
+          <Note tone="warn">
+            <p>Couldn’t load this gateway’s accounts and models.</p>
+            {retry}
+          </Note>
+        ) : !ready ? (
+          <p role="status">Checking which models your gateway can use…</p>
+        ) : nameIt ? (
+          <label className="b-field">
+            Account
+            <select
+              className="input"
+              value=""
+              onChange={(event) => chooseFirstAccount(event.target.value)}
+            >
+              <option value="" disabled>
+                Choose an account
+              </option>
+              {candidates.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {accountName(account, accounts)}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : firstChoice ? (
+          <>
+            <label className="b-field">
+              Name
+              <input
+                className="input"
+                autoComplete="off"
+                maxLength={40}
+                placeholder="Juniper"
+                value={creation?.uncertain ? creation.name : draft.name}
+                disabled={busy || preparing || creation?.uncertain}
+                onChange={(event) => setDraft((was) => ({ ...was, name: event.target.value }))}
+              />
+            </label>
+            <p className="b-hint">
+              Uses{" "}
+              {foundForThem ||
+              attempt !== null ||
+              accounts.accounts.filter(
+                (account) => account.provider === firstChoice.account.provider,
+              ).length > 1
+                ? accountName(firstChoice.account, accounts)
+                : providerName(firstChoice.account.provider)}
+              . <InfoTip id="first-bot-account-check" about="checking this account" />
+            </p>
+            <InfoCard id="first-bot-account-check">
+              When you press Create bot, Clawtrate asks your gateway to send one short test message
+              through this account to check that it can run the model. It is a real request: your
+              provider may bill it or count it against your account’s allowance, and a failed test
+              can be noted on the account.
+            </InfoCard>
+          </>
+        ) : (
+          <Note tone="warn">
+            <p>
+              {keptAccount && !accounts.mainShared
+                ? "This gateway keeps the sign-in for its own bot. You can use it with that bot."
+                : attempt !== null
+                  ? "Your gateway doesn’t list the account this bot was being created with right now. Clawtrate checks again by itself."
+                  : signedInAccount
+                    ? `Your gateway has no ${providerName(signedInAccount.provider)} model this bot can use. Connect another account.`
+                    : "No account is ready to use. Connect an account to continue."}
+            </p>
+          </Note>
+        )}
+        {checking && <p role="status">Checking this account…</p>}
+        {(problem === "unusable" || problem === "unchecked") && (
+          <Note tone="warn" testId="first-account-check">
+            <p>
+              {problem === "unusable"
+                ? "This account can’t run a model here."
+                : "Clawtrate couldn’t check this account."}
+            </p>
+          </Note>
+        )}
+        {choices && (
+          <label className="b-field">
+            Account
+            <select
+              className="input"
+              value={signedIn ?? ""}
+              onChange={(event) => chooseFirstAccount(event.target.value)}
+            >
+              {signedIn === null && (
+                <option value="" disabled>
+                  Choose an account
+                </option>
+              )}
+              {candidates.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {accountName(account, accounts)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {creation?.status === "failed" && !creation.accountCheck && (
+          <Note tone="danger" testId="create-failed">
+            <p>
+              {creation.uncertain
+                ? "The gateway didn’t confirm whether it made your bot. Create bot checks before trying again."
+                : `The gateway couldn’t create your bot. ${creation.error ?? ""} Try again or connect another account.`}
+            </p>
+          </Note>
+        )}
+        {firstRequestFailed && !creation && (
+          <Note tone="danger">
+            <p>
+              Clawtrate couldn’t confirm that the bot was created. Check the bot list before trying
+              again.
+            </p>
+          </Note>
+        )}
+        {existingBotError && <p role="alert">Couldn’t open a conversation. Try again.</p>}
+      </>
+    );
+    foot = (
+      <>
+        {waitingForGateway && waitExpired && (
+          <button type="button" className="button" onClick={retryGateway}>
+            Try again
+          </button>
+        )}
+        {partial && (refused === null || replacement) && (
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            disabled={!canSubmitHere || !admin || finishing}
+            onClick={() => void finish(legacyCheck ? (named ?? undefined) : undefined)}
+          >
+            {finishing ? "Finishing…" : `Finish ${partial.name}`}
+          </button>
+        )}
+        {!partial &&
+          !firstChoice &&
+          keptAccount?.keptBy &&
+          !accounts.mainShared &&
+          canSubmitHere &&
+          admin && (
+            <button
+              type="button"
+              className="button"
+              disabled={preparing}
+              onClick={() => void startExistingConversation(keptAccount.keptBy!)}
+            >
+              Start a conversation with this bot
+            </button>
+          )}
+        {!partial && firstChoice && problem !== "unusable" && (
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            data-size="lg"
+            disabled={busy || preparing || !canSubmitHere || !admin}
+            onClick={() => void create()}
+            data-testid="create"
+          >
+            {checking
+              ? "Checking…"
+              : busy || preparing
+                ? "Creating…"
+                : problem === "unchecked"
+                  ? "Try again"
+                  : "Create bot"}
+          </button>
+        )}
+        {ready &&
+          canSubmitHere &&
+          admin &&
+          !busy &&
+          !preparing &&
+          attempt === null &&
+          (canRecover ||
+            (!partial &&
+              (!firstChoice || (creation?.status === "failed" && !creation.uncertain)))) && (
+            <button
+              type="button"
+              className="button"
+              data-variant={firstChoice ? "quiet" : "primary"}
+              onClick={() => {
+                if (!partial) void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
+                openFirstConnect();
+              }}
+            >
+              {signedIn || firstChoice ? "Connect another account" : "Connect an account"}
+            </button>
+          )}
+      </>
+    );
+  } else if (!first && step === "look") {
     head = (
       <header className="b-head">
         <h2 id="create-title" tabIndex={-1}>
@@ -368,7 +1052,7 @@ export function NewBot({
         {pictureBusy ? "Reading the picture…" : "Next"}
       </button>
     );
-  } else if (step === "account") {
+  } else if (!first && step === "account") {
     head = (
       <header className="b-head">
         {back("Back to the picture", () => setStep("look"))}
@@ -635,17 +1319,33 @@ export function NewBot({
           connection={connection}
           info={info}
           announce={announce}
+          skipLabel={first}
+          waitingForGateway={waitingForGateway}
+          {...(first && waitExpired ? { onRetryGateway: retryGateway } : {})}
+          {...(first
+            ? {
+                ownSignIn,
+                onBegin: beginOwnSignIn,
+              }
+            : {})}
           onDone={(account) => {
+            if (first) {
+              if (account) chooseFirstAccount(account);
+              setFoundForThem(false);
+              setFirstConnect(false);
+              focusStep();
+              return;
+            }
             if (account && accounts.accounts.some((a) => a.id === account && a.keptBy === null))
               choose(account);
             setStep("account");
           }}
-          onLeave={() => setStep("account")}
+          onLeave={first ? onClose : () => setStep("account")}
         >
           {(view) => (
             <div className="b-sheet">
               <header className="b-head">
-                {back(view.backLabel, view.onBack)}
+                {view.onBack !== onClose && back(view.backLabel, view.onBack)}
                 <h2 id="create-title" tabIndex={-1}>
                   {view.title}
                 </h2>

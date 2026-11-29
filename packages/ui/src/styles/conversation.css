@@ -437,6 +437,15 @@ div.status-line:hover {
   background: var(--bg-selected);
 }
 
+/* The gateway-wide action can wrap on narrow conversations. */
+.turn-error .turn-error-recovery {
+  height: auto;
+  min-height: 30px;
+  max-width: 100%;
+  padding-block: 5px;
+  white-space: normal;
+}
+
 .turn-error .icon-button {
   width: 26px;
   height: 26px;
@@ -622,6 +631,12 @@ div.status-line:hover {
 
 .shelf-text b {
   font-weight: var(--weight-medium);
+}
+
+/* A message held for its files says why in full: the reason wraps instead of being cut. */
+.shelf-row[data-reason] .shelf-text {
+  white-space: normal;
+  line-height: 1.45;
 }
 
 .shelf-text span {
@@ -1456,6 +1471,25 @@ button.reaction {
   position: relative;
 }
 
+/* Far enough apart that each button's 44 px area is its own, with 2 px between them. */
+[data-input="touch"] .msg-actions {
+  gap: 18px;
+}
+
+/* A pill's 44 px area reaches 10 px past its top and bottom: a wrapped row starts 2 px past it,
+   and a replies link or a reply's quote under the pills, whose own areas reach 13 px up, past
+   that. */
+[data-input="touch"] .reactions {
+  row-gap: 22px;
+  margin-bottom: 24px;
+}
+
+/* No narrower than its 44 px area, so a narrow glyph's pill keeps 4 px from the next one's. */
+[data-input="touch"] .reaction {
+  justify-content: center;
+  min-width: 44px;
+}
+
 [data-input="touch"] .msg-actions .icon-button::after,
 [data-input="touch"] .reaction::after,
 [data-input="touch"] .reply-quote::after,
@@ -1648,40 +1682,39 @@ button.reaction {
   background: color-mix(in srgb, var(--bg) 92%, var(--text));
 }
 
-/* A bot's new name, waiting for the person (F-552). */
-.name-card {
-  align-items: flex-start;
+/* A name a bot took, applied with Undo (F-552). */
+.name-line {
+  align-items: center;
 }
 
-.name-card-words {
-  display: flex;
+.name-line .name-line-words {
   flex: 1 1 260px;
-  flex-direction: column;
-  gap: 2px;
   min-width: 0;
-}
-
-.name-card .name-card-words p {
-  flex: none;
-}
-
-.name-card .name-card-title {
-  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-.name-card .name-card-line {
-  color: var(--text-muted);
+.name-line-actions {
+  display: flex;
+  gap: 4px;
+  align-items: center;
 }
 
-.name-card .name-card-error {
-  color: var(--danger);
+/* A bot's recent name changes, in its settings. */
+.name-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.name-card-actions {
+.name-changes li {
   display: flex;
   gap: 8px;
-  align-self: center;
+  align-items: center;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
 }
 
 /* A drawn picture is a button that opens it larger (F-117). */

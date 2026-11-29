@@ -15,8 +15,8 @@
 
 import { spawn } from "node:child_process";
 import { constants, lstatSync, realpathSync } from "node:fs";
-import { lstat, open, type FileHandle } from "node:fs/promises";
-import { isAbsolute, normalize, resolve } from "node:path";
+import { lstat, open, opendir, type FileHandle } from "node:fs/promises";
+import { isAbsolute, join, normalize, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import {
   REFUSALS,
@@ -35,8 +35,45 @@ import {
 import { accountHome, packagedApp, personsLaunch, SetupRefusedError } from "./world.ts";
 
 export const SETTINGS_LIMIT = 1024 * 1024;
-/** The helper's deadline, and the parse worker's. */
+/** The helper's deadline, and the parse worker's first. */
 export const READ_DEADLINE_MS = 2_000;
+/**
+ * A parse whose worker gave no answer (still starting at its deadline on a busy computer, or
+ * ended before it answered) says nothing about the settings: it is started again this many
+ * times, each with `PARSE_GROWTH` times the last one's time, before the look says it couldn't finish. Settings
+ * the worker answered it can't use are said at once. At the usual deadline: 2 + 4 + 8 s of
+ * deadlines, and up to `WORKER_EXIT_MS` before each try for the last worker to exit.
+ */
+export const PARSE_RETRIES = 2;
+/** How many times the last attempt's time each next attempt of a parse gets. */
+export const PARSE_GROWTH = 2;
+/**
+ * How long a parse waits, before its worker starts, for the last worker this reader ended to
+ * have exited, that of an earlier read too: two workers at once would make a busy computer
+ * busier. A worker ended this way stops at its next instruction; one that hasn't exited by then
+ * ends the read as unfinished, with no worker started.
+ */
+export const WORKER_EXIT_MS = 2_000;
+
+/**
+ * The last parse worker this reader ended, until it has exited. Every read, a later and
+ * separate one too, waits for it before starting a worker of its own.
+ */
+let leaving: Promise<void> | null = null;
+
+/** Whether the last worker ended has exited, waiting up to `WORKER_EXIT_MS` for it. */
+async function lastExited(): Promise<boolean> {
+  const last = leaving;
+  if (!last) return true;
+  let wait: ReturnType<typeof setTimeout> | undefined;
+  const exited = await Promise.race([
+    last.then(() => true),
+    new Promise<boolean>((stalled) => (wait = setTimeout(() => stalled(false), WORKER_EXIT_MS))),
+  ]);
+  clearTimeout(wait);
+  if (exited && leaving === last) leaving = null;
+  return exited;
+}
 const WORKER_LIMITS = { maxOldGenerationSizeMb: 32, maxYoungGenerationSizeMb: 8, stackSizeMb: 4 };
 /** All the helper may write: "ok <device> <inode>\n" and at most the limit, or one refusal line. */
 const HELPER_OUTPUT_LIMIT = SETTINGS_LIMIT + 45;
@@ -123,6 +160,13 @@ export type ReaderOptions = {
   /** The parse worker's module (settings-parse.ts, or its bundled copy). */
   worker: URL;
   deadlineMs?: number;
+  retryHelperTimeout?: () => boolean;
+  /** The host's log: a parse read again says so, with fixed words, its attempt and its time only. */
+  log?: (line: string) => void;
+  /** Only this profile's settings, as Connect reads the one the look chose. */
+  only?: SettingsProfile;
+  /** Whether the caller has moved on: no further attempt starts then. */
+  cancelled?: () => boolean;
 };
 
 const refused = (why: (typeof UNSAFE_WHY)[number]): Refusal => ({
@@ -222,24 +266,129 @@ export async function readLocalSettings(
   options: ReaderOptions,
 ): Promise<{ profile: SettingsProfile; outcome: SettingsOutcome }[]> {
   const results = [];
+  // A worker that didn't exit in time stops the whole read: no other worker starts beside it.
+  const workers = { stalled: false };
   for (const { profile, folder } of SETTINGS_PROFILES) {
-    const outcome = await readProfile(options, profile, folder);
+    if (options.only && profile !== options.only) continue;
+    const outcome = await readProfile(options, profile, folder, workers);
     const absent = outcome.kind === "refused" && outcome.reason === "absent";
     if (profile === "default" || !absent) results.push({ profile, outcome });
   }
   return results;
 }
 
+/** The CLI's profile-name rule and the canonical suffix it uses for a named profile. */
+const NAMED_PROFILE_FOLDER = /^\.openclaw-([a-z0-9][a-z0-9_-]{0,63})$/i;
+const PROFILE_SCAN_LIMIT = 2_048;
+
+/** Detect other profiles by metadata only. Never read their settings or probe their ports. */
+export async function findOtherLocalProfile(
+  options: Pick<ReaderOptions, "home" | "sandboxed">,
+): Promise<{ profile: string | null; complete: boolean }> {
+  const { home, sandboxed } = options;
+  const incomplete = { profile: null, complete: false };
+  const checked = guardHome(home, sandboxed);
+  const held = await holdHome(home, checked);
+  if (!("handle" in held)) return incomplete;
+  try {
+    const homeIdentity = await held.handle.stat({ bigint: true });
+    const dir = await opendir(home);
+    try {
+      const currentHome = await lstat(home, { bigint: true });
+      if (!currentHome.isDirectory() || !sameFolder(homeIdentity, currentHome)) return incomplete;
+      for (let index = 0; index < PROFILE_SCAN_LIMIT; index += 1) {
+        const entry = await dir.read();
+        if (!entry) return { profile: null, complete: true };
+        const name = NAMED_PROFILE_FOLDER.exec(entry.name)?.[1];
+        if (
+          !name ||
+          name.toLowerCase() === "default" ||
+          name === "clawtrate" ||
+          !entry.isDirectory()
+        )
+          continue;
+
+        const path = join(home, entry.name);
+        const folder = await lstat(path);
+        if (
+          !folder.isDirectory() ||
+          folder.uid !== process.geteuid?.() ||
+          (folder.mode & 0o022) !== 0
+        )
+          continue;
+        const settings = await lstat(join(path, SETTINGS_FILE)).catch(
+          (error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+            throw error;
+          },
+        );
+        if (settings?.isFile() && settings.uid === folder.uid)
+          return { profile: name, complete: true };
+      }
+      return incomplete;
+    } finally {
+      await dir.close();
+    }
+  } catch {
+    return incomplete;
+  } finally {
+    await held.handle.close();
+  }
+}
+
 async function readProfile(
   options: ReaderOptions,
   profile: SettingsProfile,
   folder: string,
+  workers: { stalled: boolean },
 ): Promise<SettingsOutcome> {
   const opened = await openSettingsFile({ ...options, folder, file: SETTINGS_FILE });
   if (opened.kind === "refused") return opened;
   const text = opened.bytes.toString("utf8");
   opened.bytes.fill(0);
-  const parsed = await parseInWorker(text, profile, options.worker, options.deadlineMs);
+  const deadlineMs = options.deadlineMs ?? READ_DEADLINE_MS;
+  const attempts = PARSE_RETRIES + 1;
+  let parsed: Parsed = { kind: "refused", reason: "unreadable", why: "worker" };
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    // Just before each worker starts: none once the caller has moved on, or once one stalled.
+    if (options.cancelled?.() || workers.stalled) break;
+    // The last worker ended, this read's or an earlier one's, has exited first: one that
+    // hasn't in time ends this read as unfinished, with no worker started.
+    if (attempt === 1 && !(await lastExited())) {
+      workers.stalled = true;
+      break;
+    }
+    if (options.cancelled?.()) break;
+    const started = Date.now();
+    const answer = await parseWorker(
+      text,
+      profile,
+      options.worker,
+      deadlineMs * PARSE_GROWTH ** (attempt - 1),
+    );
+    parsed = answer.parsed;
+    if (!answer.noAnswer) {
+      // Answered at once: its worker's exit is waited for only before another starts.
+      if (attempt > 1)
+        options.log?.(
+          `[setup] settings read: attempt ${attempt} answered in ${Date.now() - started} ms`,
+        );
+      break;
+    }
+    // A look or Connect that was left starts nothing more.
+    if (options.cancelled?.()) break;
+    // The next attempt only once this one's worker has exited; after the last, no wait.
+    const exited = attempt === attempts || (await lastExited());
+    if (!exited) workers.stalled = true;
+    const ms = Date.now() - started;
+    const last = attempt === attempts || !exited;
+    options.log?.(
+      last
+        ? `[setup] settings read: attempt ${attempt} of ${attempts} gave no answer (${answer.noAnswer}) in ${ms} ms; giving up`
+        : `[setup] settings read: attempt ${attempt} of ${attempts} gave no answer (${answer.noAnswer}) in ${ms} ms; reading again`,
+    );
+    if (last) break;
+  }
   if (parsed.kind !== "found") return parsed;
   return {
     kind: "found",
@@ -269,6 +418,7 @@ export async function openSettingsFile(options: {
   helper: string | null;
   sandboxed: boolean;
   deadlineMs?: number;
+  retryHelperTimeout?: () => boolean;
 }): Promise<Opened> {
   const { home, folder, file, platform } = options;
   // No local proof on any other system: nothing is looked up, resolved or opened there.
@@ -288,6 +438,7 @@ export async function openSettingsFile(options: {
           // ordinary home rule.
           [checked ? "read-private" : "read", folder, file],
           options.deadlineMs,
+          options.retryHelperTimeout,
         )
       : await readThroughProc(held.handle, folder, file);
   } finally {
@@ -345,8 +496,16 @@ async function readWithHelper(
   home: FileHandle,
   args: string[],
   deadlineMs = READ_DEADLINE_MS,
+  retryHelperTimeout?: () => boolean,
 ): Promise<Opened> {
-  const output = await runHelper(helper, home, args, HELPER_OUTPUT_LIMIT, deadlineMs);
+  const output = await runHelper(
+    helper,
+    home,
+    args,
+    HELPER_OUTPUT_LIMIT,
+    deadlineMs,
+    retryHelperTimeout,
+  );
   if (!output) return refused("helper");
   try {
     return helperAnswer(output);
@@ -360,19 +519,37 @@ async function readWithHelper(
  * no input: its whole output, or null for a missing helper, a timeout, a
  * failed exit, or more than `limit` bytes.
  */
-export function runHelper(
+export async function runHelper(
   helper: string,
   home: FileHandle,
   args: string[],
   limit: number,
   deadlineMs = READ_DEADLINE_MS,
+  retryTimeout?: () => boolean,
 ): Promise<Buffer | null> {
-  return new Promise<Buffer | null>((done) => {
+  for (;;) {
+    const output = await runHelperOnce(helper, home, args, limit, deadlineMs);
+    if (output !== HELPER_TIMEOUT) return output;
+    if (!retryTimeout?.()) return null;
+  }
+}
+
+const HELPER_TIMEOUT = Symbol("helper timeout");
+type HelperOutput = Buffer | null | typeof HELPER_TIMEOUT;
+
+function runHelperOnce(
+  helper: string,
+  home: FileHandle,
+  args: string[],
+  limit: number,
+  deadlineMs: number,
+): Promise<HelperOutput> {
+  return new Promise<HelperOutput>((done) => {
     const chunks: Buffer[] = [];
     let size = 0;
     let settled = false;
     let child: ReturnType<typeof spawn>;
-    const settle = (result: Buffer | null) => {
+    const settle = (result: HelperOutput) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -382,7 +559,7 @@ export function runHelper(
       done(result);
     };
     // Its own deadline: a descendant holding the pipe open can't delay the answer.
-    const timer = setTimeout(() => settle(null), deadlineMs);
+    const timer = setTimeout(() => settle(HELPER_TIMEOUT), deadlineMs);
     try {
       child = spawn(helper, args, {
         env: { PATH: "/usr/bin:/bin" },
@@ -535,27 +712,54 @@ async function readThroughProc(home: FileHandle, folder: string, file: string): 
   }
 }
 
+/** Why a parse worker gave no answer, in the host's log: each a fixed word. */
+type NoAnswer = "deadline" | "crash" | "resource limit" | "unusable answer";
+
 /** The lexer, `json5` and the rules, in a worker with resource limits and a deadline. */
-export function parseInWorker(
+export async function parseInWorker(
   text: string,
   profile: SettingsProfile,
   worker: URL,
   deadlineMs = READ_DEADLINE_MS,
 ): Promise<Parsed> {
+  return (await parseWorker(text, profile, worker, deadlineMs)).parsed;
+}
+
+/**
+ * `parseInWorker`, with why the worker gave no answer when it gave none, resolved as soon as it
+ * answered or its deadline passed. The worker is ended then, and kept as `leaving` until it
+ * has exited.
+ */
+function parseWorker(
+  text: string,
+  profile: SettingsProfile,
+  worker: URL,
+  deadlineMs: number,
+): Promise<{ parsed: Parsed; noAnswer?: NoAnswer }> {
   const failed = { kind: "refused", reason: "unreadable", why: "worker" } as const;
   if (Buffer.byteLength(text, "utf8") > SETTINGS_LIMIT)
-    return Promise.resolve({ kind: "refused", reason: "unreadable", why: "large" });
+    return Promise.resolve({ parsed: { kind: "refused", reason: "unreadable", why: "large" } });
   return new Promise((done) => {
     let settled = false;
     let thread: Worker | undefined;
-    const finish = (result: Parsed) => {
+    const finish = (parsed: Parsed | null, noAnswer: NoAnswer) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      void thread?.terminate();
-      done(result);
+      const answer = parsed ? { parsed } : { parsed: failed, noAnswer };
+      if (thread) {
+        const ended = thread;
+        leaving = new Promise<void>((gone) => {
+          ended.once("exit", () => gone());
+          void ended.terminate().then(
+            () => gone(),
+            () => gone(),
+          );
+        });
+      }
+      done(answer);
     };
-    const timer = setTimeout(() => finish(failed), deadlineMs);
+    const timer = setTimeout(() => finish(null, "deadline"), deadlineMs);
     try {
       thread = new Worker(worker, {
         workerData: { text, profile },
@@ -566,12 +770,16 @@ export function parseInWorker(
         stderr: true,
       });
     } catch {
-      finish(failed);
+      finish(null, "crash");
       return;
     }
-    thread.once("message", (message: unknown) => finish(validExtracted(message) ?? failed));
-    thread.once("error", () => finish(failed));
-    thread.once("exit", () => finish(failed));
+    thread.once("message", (message: unknown) =>
+      finish(validExtracted(message), "unusable answer"),
+    );
+    thread.once("error", (error: NodeJS.ErrnoException) =>
+      finish(null, error?.code === "ERR_WORKER_OUT_OF_MEMORY" ? "resource limit" : "crash"),
+    );
+    thread.once("exit", () => finish(null, "crash"));
   });
 }
 
