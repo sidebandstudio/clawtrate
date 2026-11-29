@@ -350,23 +350,40 @@ export function Composer({
     field.current?.focus();
   };
 
-  // The run's own lifecycle says "Stopping" once core has it stopping (`useRunAnnouncement`).
-  const stop = (run: Run) => {
-    if (taskKey) void send({ type: "stopRun", key: taskKey, runId: run.id }).catch(() => {});
-  };
-
   // The notices above the composer: a Stop the gateway refused, until dismissed, then the
-  // composer's own.
-  const [dismissedStops, setDismissedStops] = useState<ReadonlySet<string>>(() => new Set());
+  // composer's own. A refusal dismissed is kept by its run, and a Stop asked of that run again
+  // lets it go, so the same refusal once more is said again.
+  const [dismissedStops, setDismissedStops] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  );
+  const letGo = (runId: string) =>
+    setDismissedStops((was) => {
+      if (!was.has(runId)) return was;
+      const next = new Map(was);
+      next.delete(runId);
+      return next;
+    });
+  // Try again only for the run Stop stops now, on the gateway the chat was opened on.
+  const stoppable = wait === null ? (view.stoppable?.id ?? null) : null;
   const notices: Notice[] = [
-    ...stopNotices(transcript, bot.name, dismissedStops),
+    ...stopNotices(transcript, bot.name, dismissedStops, stoppable),
     ...(notice ? [{ id: "composer", ...notice }] : []),
   ];
   const dismiss = (shown: readonly Notice[]) => {
     if (shown.some((each) => each.stop === undefined)) setNotice(null);
     const stops = shown.filter((each) => each.stop !== undefined);
     if (stops.length > 0)
-      setDismissedStops((was) => new Set([...was, ...stops.map((each) => each.id)]));
+      setDismissedStops(
+        (was) =>
+          new Map([...was, ...stops.map((each) => [each.stop!, each.reason ?? ""] as const)]),
+      );
+  };
+
+  // The run's own lifecycle says "Stopping" once core has it stopping (`useRunAnnouncement`).
+  const stop = (run: Run) => {
+    if (!taskKey) return;
+    letGo(run.id);
+    void send({ type: "stopRun", key: taskKey, runId: run.id }).catch(() => {});
   };
   // A Stop asked again, once per press, where the chat was opened and with write held.
   const asking = useRef(false);
@@ -378,6 +395,7 @@ export function Composer({
     if (!canWrite(state.connection))
       return setNotice({ title: W.stopNow, reason: TASK_ACTION_WORDS.connectionChanged });
     asking.current = true;
+    letGo(runId);
     void send({ type: "stopRun", key: taskKey, runId })
       .catch(() => {})
       .finally(() => {
@@ -728,7 +746,7 @@ export function Composer({
                     </Txt>
                   )}
                 </View>
-                {each.stop !== undefined && (
+                {each.again && (
                   <Button
                     testID="stop-notice-retry"
                     label={NOTICE_WORDS.tryAgain}

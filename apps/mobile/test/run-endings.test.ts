@@ -223,11 +223,12 @@ async function sentOwn(client: ClawtrateClient, gateway: FakeGateway, t: () => T
 }
 
 /** A message of this device's, whose run did a command that failed, began a reply, and failed. */
-async function failedOwn(reason = REASON) {
+async function failedOwn(reason = REASON, first: Frame[] = []) {
   const task = await opened();
   const id = await sentOwn(task.client, task.gateway, task.transcript);
   frames(task.gateway, id, [
     ...start,
+    ...first,
     ...failedCall("c1"),
     ...said(PARTIAL),
     ...failedAt(13_000, reason),
@@ -236,6 +237,21 @@ async function failedOwn(reason = REASON) {
     runId: id,
     sessionKey: KEY,
     seq: 9,
+    state: "error",
+    errorMessage: reason,
+  });
+  await until(() => task.transcript().runs[0]?.state === "failed");
+  return { ...task, id };
+}
+
+/** A message of this device's that the gateway failed before any run of it started. */
+async function notRunOwn(reason: string) {
+  const task = await opened();
+  const id = await sentOwn(task.client, task.gateway, task.transcript);
+  task.gateway.emit("chat", {
+    runId: id,
+    sessionKey: KEY,
+    seq: 1,
     state: "error",
     errorMessage: reason,
   });
@@ -507,15 +523,34 @@ describe("#55: how a run ended, in the chat's rows", () => {
   it("F-103: a Stop the gateway refused is a notice until it is dismissed", () => {
     const refused = ended("running", { stopError: "The gateway is busy." });
     const t = blank({ runs: [refused] });
-    expect(stopNotices(t, "Otto", new Set())).toEqual([
-      {
-        id: "run-s:The gateway is busy.",
-        title: "Couldn't stop Otto.",
-        reason: "The gateway is busy.",
-        stop: "run-s",
-      },
+    const notice = {
+      id: "run-s:The gateway is busy.",
+      title: "Couldn't stop Otto.",
+      reason: "The gateway is busy.",
+      stop: "run-s",
+    };
+    // Try again while it is the run Stop stops here; then only Dismiss.
+    expect(stopNotices(t, "Otto", new Map(), "run-s")).toEqual([{ ...notice, again: true }]);
+    expect(stopNotices(t, "Otto", new Map(), null)).toEqual([notice]);
+    expect(stopNotices(t, "Otto", new Map([["run-s", "The gateway is busy."]]), null)).toEqual([]);
+    // Another refusal of the same run is said, though an earlier one was dismissed.
+    expect(stopNotices(t, "Otto", new Map([["run-s", "Try later."]]), null)).toEqual([notice]);
+  });
+
+  it("F-102: a failure no message anchors that history's last row already says is drawn once, as that row", async () => {
+    // The gateway's row of the failure names its run; no row of the person's is keyed to it.
+    const { client, transcript } = await opened([
+      person("u-1", 1, ASK),
+      reply("a-2", 2, "run-h", [words(REASON)], "error"),
     ]);
-    expect(stopNotices(t, "Otto", new Set(["run-s:The gateway is busy."]))).toEqual([]);
+    try {
+      expect(transcript().runs[0]).toMatchObject({ state: "failed", anchorItemId: null });
+      const rows = shown(transcript());
+      expect(rows.map((row) => row.kind)).toEqual(["user", "bot"]);
+      expect(rows.filter((row) => JSON.stringify(row).includes(REASON))).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
   });
 });
 
@@ -661,6 +696,22 @@ describe("#55: the failed turn's card, pressed", () => {
     }
   });
 
+  it("F-102: the gateway's own words behind Details lose a credential's piece where core cut them", async () => {
+    // Core keeps 300 characters of them: the credential lands across that cut.
+    const { client } = await notRunOwn(`${"x".repeat(290)}${SECRET} and more after it.`);
+    try {
+      const drawn = await draw(client);
+      const toggle = one(drawn, "turn-error-raw-toggle");
+      expect(textOf(toggle)).toBe("Details");
+      await press(toggle);
+      const details = textOf(one(drawn, "turn-error-raw"));
+      expect(details).toContain(REDACTED);
+      expect(details).not.toContain(SECRET.slice(0, 6));
+    } finally {
+      client.stop();
+    }
+  });
+
   it("F-301: Copy request ID copies exactly the id Raw shows, and Raw shows what the gateway sent, scrubbed", async () => {
     const { client, transcript } = await failedOwn(`${REASON} Key ${SECRET}.`);
     try {
@@ -792,6 +843,21 @@ describe("#55: the failed turn's card, pressed", () => {
       client.stop();
     }
   });
+
+  it("F-090: the model the run line's record shows is scrubbed of a credential", async () => {
+    const { client } = await failedOwn(REASON, [
+      ["lifecycle", { phase: "model", model: `acme/${SECRET}` }],
+    ]);
+    try {
+      const drawn = await draw(client);
+      await press(one(drawn, "run-line"));
+      const record = textOf(one(drawn, "run-record"));
+      expect(record).toContain(`acme/${REDACTED}`);
+      expect(record).not.toContain(SECRET);
+    } finally {
+      client.stop();
+    }
+  });
 });
 
 describe("#56: the notices above the composer", () => {
@@ -827,12 +893,53 @@ describe("#56: the notices above the composer", () => {
       await press(one(drawn, "stop"));
       await act(() => until(() => transcript().runs.at(-1)?.stopError !== null));
       await act(async () => frames(gateway, "run-2", endedAt(6_000), 2));
+      // Ended, its notice stays, with no Try again: core would drop the press.
+      expect(all(drawn, "stop-notice")).toHaveLength(1);
+      expect(all(drawn, "stop-notice-retry")).toHaveLength(0);
       await act(async () => frames(gateway, "run-3", start, 1));
       await act(() => until(() => all(drawn, "stop").length === 1));
       await press(one(drawn, "stop"));
       await act(() => until(() => all(drawn, "stop-notice").length === 2));
+      // Only the run Stop stops now offers Try again.
+      expect(all(drawn, "stop-notice-retry")).toHaveLength(1);
       await press(one(drawn, "notices-clear"));
       expect(all(drawn, "notices")).toHaveLength(0);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-103: a Stop refused again with the same words, after its notice was dismissed, says so again", async () => {
+    const { client, gateway, transcript } = await opened([person("u-1", 1, ASK)]);
+    try {
+      gateway.handlers["chat.abort"] = () => {
+        throw new GatewayError({ code: "UNAVAILABLE", message: "The gateway is busy." });
+      };
+      const drawn = await draw(client);
+      await act(async () => frames(gateway, "run-1", start));
+      await act(() => until(() => all(drawn, "stop").length === 1));
+      await press(one(drawn, "stop"));
+      await act(() => until(() => all(drawn, "stop-notice").length === 1));
+      await press(one(drawn, "notice-dismiss"));
+      expect(all(drawn, "stop-notice")).toHaveLength(0);
+      // Stop again, refused in the same words.
+      await press(one(drawn, "stop"));
+      await act(() => until(() => transcript().runs[0]?.stopError !== null));
+      expect(textOf(one(drawn, "stop-notice"))).toContain("The gateway is busy.");
+      // Dismissed again; a Stop the app asks elsewhere (as archiving does) is refused in other
+      // words, then its Try again in the first ones.
+      await press(one(drawn, "notice-dismiss"));
+      gateway.handlers["chat.abort"] = () => {
+        throw new GatewayError({ code: "UNAVAILABLE", message: "Try later." });
+      };
+      await act(() => client.stopRun(KEY, "run-1"));
+      await act(() => until(() => all(drawn, "stop-notice").length === 1));
+      gateway.handlers["chat.abort"] = () => {
+        throw new GatewayError({ code: "UNAVAILABLE", message: "The gateway is busy." });
+      };
+      await press(one(drawn, "stop-notice-retry"));
+      await act(() => until(() => transcript().runs[0]?.stopError === "The gateway is busy."));
+      expect(textOf(one(drawn, "stop-notice"))).toContain("The gateway is busy.");
     } finally {
       client.stop();
     }

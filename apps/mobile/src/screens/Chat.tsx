@@ -156,7 +156,17 @@ function redactRow(
       title: redact(row.title),
       reason: refusalWords(row.reason, excerpt),
       notes: redact(row.notes),
-      details: row.details && redact(row.details),
+      // Core cut the gateway's words to their bound first, so a piece of one may end them too.
+      details: row.details && excerpt(row.details),
+    };
+  // The model is the gateway's text, and the record shows it.
+  if (row.kind === "run-line")
+    return {
+      ...row,
+      head: redact(row.head),
+      problems: redact(row.problems),
+      text: redact(row.text),
+      model: row.model && redact(row.model),
     };
   return { ...row, text: redact(row.text) };
 }

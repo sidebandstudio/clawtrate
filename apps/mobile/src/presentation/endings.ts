@@ -24,6 +24,7 @@ import {
 } from "@clawtrate/core";
 import {
   botOfSession,
+  echoesError,
   endedReply,
   endingOf,
   heldByEngine,
@@ -315,6 +316,12 @@ export type EndPlaces = {
   echoes: Set<string>;
   /** History items that end a reply a stop or a failure cut off. */
   incomplete: Set<string>;
+  /**
+   * Failed runs at the foot that no message anchors whose card is left out: history's last row of
+   * the bot's says the error already. The phone's history items don't say which run wrote them,
+   * so that row can't be taken for the run's own and left to the card, as an anchored run's is.
+   */
+  cardless: Set<string>;
 };
 
 /** Each run's place, kept while the run and history stay the same. */
@@ -334,7 +341,15 @@ export function endPlaces(transcript: Transcript): EndPlaces {
     before: new Map(),
     echoes: new Set(),
     incomplete: new Set(),
+    cardless: new Set(),
   };
+  // History's last row of the bot's with text: what a failure no message anchors may repeat.
+  const lastSaid = transcript.items.findLast(
+    (item) =>
+      item.role === "assistant" &&
+      item.runless !== true &&
+      item.blocks.some((block) => block.kind === "text" && block.text.trim()),
+  );
   for (const run of transcript.runs) {
     const place = keptPlaces(
       run,
@@ -356,6 +371,13 @@ export function endPlaces(transcript: Transcript): EndPlaces {
     if (place === null) continue;
     if ("foot" in place) {
       places.foot.push(run);
+      if (
+        run.state === "failed" &&
+        run.anchorItemId === null &&
+        lastSaid !== undefined &&
+        echoesError(lastSaid, run)
+      )
+        places.cardless.add(run.id);
       continue;
     }
     places.before.set(place.next, [...(places.before.get(place.next) ?? []), run]);
@@ -388,23 +410,34 @@ export type Notice = {
   id: string;
   title: string;
   reason: string | null;
-  /** The run whose Stop the gateway refused: Try again asks again. */
+  /** The run whose Stop the gateway refused. */
   stop?: string;
+  /** Try again is offered: that run is the one Stop stops here now. */
+  again?: true;
 };
 
 /**
- * The notices a refused Stop leaves (section 16, "The stop request fails"), each until it is
- * dismissed: "Couldn't stop Otto." with the gateway's reason and Try again.
+ * The notices a refused Stop leaves (section 16, "The stop request fails"): "Couldn't stop Otto."
+ * with the gateway's reason, until it is dismissed (`dismissed`: the refusal dismissed, by run),
+ * and Try again while that run is the one Stop stops here (`stoppable`).
  */
 export function stopNotices(
   transcript: Transcript | undefined,
   bot: string,
-  dismissed: ReadonlySet<string>,
+  dismissed: ReadonlyMap<string, string>,
+  stoppable: string | null,
 ): Notice[] {
-  return (transcript?.runs ?? []).flatMap((run) => {
-    const id = `${run.id}:${run.stopError}`;
-    return run.stopError && !dismissed.has(id)
-      ? [{ id, title: `Couldn't stop ${bot}.`, reason: run.stopError, stop: run.id }]
-      : [];
-  });
+  return (transcript?.runs ?? []).flatMap((run) =>
+    run.stopError && dismissed.get(run.id) !== run.stopError
+      ? [
+          {
+            id: `${run.id}:${run.stopError}`,
+            title: `Couldn't stop ${bot}.`,
+            reason: run.stopError,
+            stop: run.id,
+            ...(run.id === stoppable ? { again: true as const } : {}),
+          },
+        ]
+      : [],
+  );
 }
