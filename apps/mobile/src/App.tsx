@@ -1,10 +1,11 @@
 // The app: the connection screens until the gateway's bots have loaded, then
-// Home, a bot's task list and a task's chat, with Settings as a sheet. The
-// shell stays up through every reconnect once it has something to show. One
-// screen shows at a time, except on iPhone Duo unfolded, where the list and
-// the chat share the window (presentation/panes.ts).
+// Home, a bot's task list and a task's chat or a new one, with Settings as a
+// sheet. The shell stays up through every reconnect once it has something to
+// show. One screen shows at a time, except on iPhone Duo unfolded, where the
+// list and the chat share the window (presentation/panes.ts).
 
 import type { ConnectionError } from "@clawtrate/core";
+import { canWrite } from "../../../packages/ui/src/access.ts";
 import { useEffect, useState } from "react";
 import { StatusBar, StyleSheet, useColorScheme, View, type ViewStyle } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -12,15 +13,19 @@ import { BotTasks } from "./screens/BotTasks.tsx";
 import { Chat, NoChat } from "./screens/Chat.tsx";
 import { Address, Pairing, Protocol, Setup, Welcome } from "./screens/Connect.tsx";
 import { Home } from "./screens/Home.tsx";
+import { NewTask } from "./screens/NewTask.tsx";
 import { Settings } from "./screens/Settings.tsx";
 import {
   back,
   connectView,
+  created,
   current,
   HOME,
   inShell,
   keptMismatch,
   panesFor,
+  settled,
+  startedTask,
   type Route,
 } from "./navigation.ts";
 import { panes } from "./presentation/panes.ts";
@@ -84,12 +89,17 @@ function Screens() {
     }
   }
 
+  const keep = settled(route, state);
+  if (keep !== route) setRoute(keep);
   const found = current(route, state);
   const bot = found.name === "home" ? undefined : state.bots.find((b) => b.id === found.botId);
   const task =
     found.name === "task"
       ? (state.tasksByBot[found.botId] ?? []).find((t) => t.key === found.key)
-      : undefined;
+      : // Created here and not listed yet (`current`): its chat shows it until the list has it.
+        found.name === "new" && found.key
+        ? startedTask(found.botId, found.key)
+        : undefined;
   // A task the list has not sent yet shows its bot's tasks until it arrives.
   const shown = found.name === "task" && !task ? back(found) : found;
   const layout = panes(shape);
@@ -110,6 +120,11 @@ function Screens() {
         openKey={show.chat === "task" && shown.name === "task" ? shown.key : null}
         onBack={() => setRoute(HOME)}
         onOpenTask={(key) => setRoute({ name: "task", botId: bot.id, key })}
+        onNewTask={
+          canWrite(state.connection)
+            ? () => setRoute({ name: "new", botId: bot.id, key: null })
+            : undefined
+        }
       />
     ) : show.list ? (
       <Home
@@ -125,7 +140,15 @@ function Screens() {
       />
     ) : null;
   const chat =
-    show.chat === "task" && shown.name === "task" && bot && task ? (
+    show.chat === "task" && shown.name === "new" && !shown.key && bot ? (
+      <NewTask
+        key={`new:${bot.id}`}
+        state={state}
+        bot={bot}
+        onBack={() => setRoute(back(shown))}
+        onCreated={(key) => setRoute(created(route, key))}
+      />
+    ) : show.chat === "task" && (shown.name === "task" || shown.name === "new") && bot && task ? (
       // Keyed by task: another task beside the list opens at its own start, while
       // folding or unfolding with the same task keeps its view.
       <Chat
@@ -136,6 +159,7 @@ function Screens() {
         now={now}
         onBack={() => setRoute(back(shown))}
         onRead={onRead}
+        autoFocus={shown.name === "new"}
       />
     ) : show.chat ? (
       <NoChat />

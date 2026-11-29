@@ -22,7 +22,7 @@ import {
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore } from "react";
 import { create } from "react-test-renderer";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   deferred,
   FakeGateway,
@@ -775,6 +775,76 @@ describe("unread on iPhone", () => {
     await sleep(50);
     appGoes("active");
     await until(() => reads() === 2);
+    chat.close();
+    client.stop();
+  });
+
+  /** A phone with the task's chat open, its opening read held until `land`. */
+  async function readHeld() {
+    const opened = await withTask(PROTECTED);
+    const first = deferred<unknown>();
+    let patches = 0;
+    // Each later read answers after a turn of the clock, as a socket does.
+    opened.gateway.handlers["sessions.patch"] = () =>
+      (patches += 1) === 1 ? first.promise : sleep(1).then(() => ({ ok: true }));
+    const { client, session, reads } = opened;
+    await client.start();
+    await client.connect({ url: PROTECTED, token: SHARED });
+    await listed(client);
+    await session.apply({ type: "openSession", key: task.key });
+    const chat = openChat(client, session, task.key);
+    onTestFinished(() => {
+      chat.close();
+      client.stop();
+    });
+    await until(() => reads() === 1);
+    const shown = () => client.state.tasksByBot.otto?.find((each) => each.key === task.key);
+    return { ...opened, shown, land: () => first.resolve({ ok: true }) };
+  }
+
+  it("a reply that lands while the opening's read is out, unread throughout with no marker, is read once that read settles", async () => {
+    const { reads, change, shown, land } = await readHeld();
+    change({ updatedAt: 3, unread: true });
+    await until(() => shown()?.updatedAt === 3);
+    await sleep(50);
+    // Nothing the read depends on changed: one read until the first lands.
+    expect(reads()).toBe(1);
+    land();
+    await until(() => reads() === 2);
+    await sleep(100);
+    expect(reads()).toBe(2);
+  });
+
+  it("a refresh while the opening's read is out that brings nothing newer sends nothing more", async () => {
+    const { reads, change, shown, land } = await readHeld();
+    change({ updatedAt: 1, unread: true, label: "Renamed meanwhile" });
+    await until(() => shown()?.title === "Renamed meanwhile");
+    land();
+    await sleep(150);
+    expect(reads()).toBe(1);
+  });
+
+  it("a chat opened before the gateway names itself reads its task there once it has", async () => {
+    const { gateway, reads, client, session } = await withTask(PROTECTED);
+    await client.start();
+    await client.connect({ url: PROTECTED, token: SHARED });
+    await listed(client);
+    // A reconnect whose gateway hasn't said who it is yet.
+    const named = deferred<unknown>();
+    gateway.handlers["gateway.identity.get"] = () => named.promise;
+    gateway.dropAll();
+    await until(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.gatewayId === null,
+    );
+    await session.apply({ type: "openSession", key: task.key });
+    const chat = openChat(client, session, task.key);
+    await until(() => client.state.transcripts[task.key]?.status === "ready");
+    await sleep(50);
+    expect(reads()).toBe(0);
+    named.resolve({ deviceId: "gateway-1" });
+    await until(() => reads() === 1);
     chat.close();
     client.stop();
   });

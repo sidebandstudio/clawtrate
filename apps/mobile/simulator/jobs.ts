@@ -30,6 +30,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, the app switcher covers Settings", // 4 (3 to 6)
     "F-427:", // 5 (3 to 8)
     "on iPhone, a dropped connection", // 6 (3 to 14)
+    "F-068 F-073 F-097 F-106:", // new, not timed yet
   ],
   [
     "F-015 F-017 F-019 F-562:", // 7 (6 to 10), with the job's pairing
@@ -71,6 +72,7 @@ export const OWN_START: readonly string[] = [
   "F-557:", // pairs at a loopback address and at a protected one of its own
   "F-115:", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own
+  "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */
