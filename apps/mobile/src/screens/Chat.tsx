@@ -506,6 +506,9 @@ export function Chat({
   // A task opens at its start, its title in view; the reader follows the end
   // once they reach it, as section 18 has it.
   const following = useRef(false);
+  // A scroll to the end made here is on its way: the places it passes don't end the following, so
+  // what comes in meanwhile is followed too. The reader's own drag ends it.
+  const heading = useRef(false);
   const openedEvent = useRef<OpenedEvent | null>(null);
   // An event was closed: once the content shrinks, a reader left at the end follows it.
   const closedEvent = useRef(false);
@@ -749,6 +752,7 @@ export function Chat({
         newBelow: false,
       };
       following.current = false;
+      heading.current = false;
       returning.current = null;
     } else {
       if (openedEvent.current?.key === key) openedEvent.current = null;
@@ -914,6 +918,7 @@ export function Chat({
   const toEnd = () => {
     openedEvent.current = null;
     following.current = true;
+    heading.current = !atEnd;
     returning.current = nextReturning(returning.current, { kind: "reader-scrolled" });
     scroller.current?.scrollToEnd({ animated: true });
   };
@@ -950,13 +955,18 @@ export function Chat({
             // scroll event from before expansion can still report the old end.
             const end = left < (held?.newBelow ? 1 : NEAR_END);
             if (held?.newBelow ? end : !end && held?.positioned) openedEvent.current = null;
-            following.current = end && openedEvent.current === null;
+            if (end) heading.current = false;
+            following.current = (end || heading.current) && openedEvent.current === null;
             setAtEnd(end);
             scrollY.current = contentOffset.y;
             place.current = keptPlace(returning.current, place.current, laidOut(), scrollY.current);
             look();
           }}
+          onMomentumScrollEnd={() => {
+            heading.current = false;
+          }}
           onScrollBeginDrag={() => {
+            heading.current = false;
             openedEvent.current = null;
             bringCard.current = false;
             drags.current += 1;
