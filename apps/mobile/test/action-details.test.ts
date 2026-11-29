@@ -12,7 +12,7 @@ import {
   type StepRaw,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { REDACTED } from "../src/host/secrets.ts";
+import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { rawContentOf } from "../../../packages/ui/src/actions/raw-content.ts";
 import { viewKeys } from "../../../packages/ui/src/actions/view-state.ts";
 import {
@@ -116,6 +116,19 @@ describe("a call scrubbed once, before anything reads it, on iPhone", () => {
     expect(clean.id).toBe(given.id);
     expect(clean.args.query).toBe(REDACTED);
     expect(scrubValue({ [SECRET]: 1 }, redact)).toEqual({ [REDACTED]: 1 });
+  });
+
+  it("scrubs a credential escaped once in a string past the depth where Raw writes JSON text, before writing it (#1269)", () => {
+    const secrets = createSecrets();
+    const token = 'zqx"vjk';
+    secrets.learn("connection", JSON.stringify({ token }));
+    // A string holding JSON text: the credential in it is escaped once, then again when written.
+    const inner = JSON.stringify({ password: token });
+    const deep = (depth: number): unknown => (depth === 0 ? { note: inner } : [deep(depth - 1)]);
+    const shown = JSON.stringify(scrubValue(deep(70), secrets.redact));
+    expect(shown).toContain(REDACTED);
+    expect(shown).not.toContain("zqx");
+    expect(shown).not.toContain("vjk");
   });
 
   it("scrubs a credential the line would cut short before the line cuts it", () => {
@@ -399,6 +412,11 @@ describe("a payload that can't freeze the chat on iPhone", () => {
     const lineOf200 = "y".repeat(199);
     const long = Array.from({ length: 100 }, () => lineOf200).join("\n");
     for (const piece of piecesOf(long)) expect(piece.length).toBeLessThanOrEqual(PIECE_CHARS);
+    // A character at the boundary goes whole to the next piece, in the preview too.
+    const emoji = `${"a".repeat(PIECE_CHARS - 1)}😀b`;
+    expect(piecesOf(emoji)).toEqual(["a".repeat(PIECE_CHARS - 1), "😀b"]);
+    const lead = `${emoji}\n${"line\n".repeat(12)}`;
+    expect(blockShown(lead, false).pieces).toEqual(["a".repeat(PIECE_CHARS - 1)]);
     expect(piecesOf(long).join("\n")).toBe(long);
     expect(piecesOf("")).toEqual([""]);
     // One piece is the text exactly, its final line break with it.

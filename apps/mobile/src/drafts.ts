@@ -60,7 +60,7 @@ export type Drafts = {
    * A deleted task's draft (`draftKey`) and the words held from it go: none is sent or brought back
    * on a later launch.
    */
-  drop(key: string): void;
+  drop(key: string): Promise<void>;
   /**
    * Forget every draft and held word: the gateway is forgotten. Settles once the store keeps none
    * of them, and rejects when it couldn't delete them; called again, it tries again.
@@ -414,8 +414,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         if (each.key === key) each.ended = true;
         return each.key !== key;
       });
-      void write();
       notify();
+      return write().then((stored) => {
+        if (!stored) throw new Error("The draft could not be removed from this iPhone.");
+      });
     },
     forget: () => {
       forgotten = true;

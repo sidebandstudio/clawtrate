@@ -51,6 +51,7 @@ import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { Forgotten, type Chip } from "../attached.ts";
 import { named } from "../drafts.ts";
+import type { ReplyTarget } from "../presentation/message-actions.ts";
 import { AttachButton, AttachedFiles, useAttach } from "./Attach.tsx";
 import { ArrowUpIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
@@ -113,6 +114,7 @@ export function Composer({
   answersHere = false,
   autoFocus = false,
   replyToId = null,
+  quote = null,
   onSent,
   onCreated,
 }: {
@@ -135,7 +137,9 @@ export function Composer({
   /** The message the next one sent replies to (`MessageActions`); the field takes the focus. */
   replyToId?: string | null;
   /** A message went into the task's outbox, replying to this message or to none. */
-  onSent?: (replyToId: string | null) => void;
+  onSent?: (replyToId: string | null, messageId: string, quote: ReplyTarget | null) => void;
+  /** What a reply's line in the outbox says it answers, kept from the press (`MessageActions`). */
+  quote?: ReplyTarget | null;
   /** The first message created this task. */
   onCreated?: (key: string) => void;
 }) {
@@ -161,6 +165,7 @@ export function Composer({
     key: string;
     text: string;
     replyTo: string | null;
+    quote: ReplyTarget | null;
     files: readonly Chip[];
     stopNow: boolean;
   };
@@ -237,7 +242,7 @@ export function Composer({
   const submit = () => {
     if (!hasContent || sending.current || attach.view.sendReason !== null) return;
     if (wait !== null) {
-      setAsked({ key: draftKey, text, replyTo, files: attach.chips, stopNow });
+      setAsked({ key: draftKey, text, replyTo, quote, files: attach.chips, stopNow });
       return;
     }
     setNotice(null);
@@ -250,14 +255,14 @@ export function Composer({
       stop(view.stoppable);
       return;
     }
-    void deliver(text, replyTo);
+    void deliver(text, replyTo, quote);
   };
 
   /**
    * Hand the words to core, as the reply they were pressed as or none: nothing else on screen
    * changes until core answers.
    */
-  const deliver = async (words: string, replyTo: string | null) => {
+  const deliver = async (words: string, replyTo: string | null, chosen: ReplyTarget | null) => {
     sending.current = true;
     const where = draftKey;
     // Kept until the gateway accepts what they become, so iOS ending the app loses none; the
@@ -292,7 +297,7 @@ export function Composer({
               : first;
         say(said);
         told.current!.set(messageId, said);
-        onSent?.(replyTo);
+        onSent?.(replyTo, messageId, replyTo ? chosen : null);
       } else {
         say(first);
         const { key } = await send({ type: "createTask", botId: bot.id, text: words, label: null });
@@ -330,13 +335,14 @@ export function Composer({
       released.key === draftKey &&
       released.text === text &&
       released.replyTo === replyTo &&
+      released.quote === quote &&
       released.files === attach.chips &&
       attach.view.sendReason === null &&
       !sending.current &&
       !released.stopNow &&
       !stopNow
     )
-      void deliver(text, replyTo);
+      void deliver(text, replyTo, quote);
   });
 
   return (

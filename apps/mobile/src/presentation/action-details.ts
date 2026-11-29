@@ -69,12 +69,13 @@ export function scrubText(text: string, redact: Redact): string {
 
 /**
  * A value the gateway sent with every key and every string in it scrubbed (`scrubText`), at any
- * depth: past `MAX_INDENT_DEPTH` levels, the rest as its JSON text, scrubbed.
+ * depth: past `MAX_INDENT_DEPTH` levels, the rest as its JSON text, its keys and strings
+ * scrubbed before it is written, since JSON escapes again what a string already escapes.
  */
 export function scrubValue(value: unknown, redact: Redact, depth = 0): unknown {
   if (typeof value === "string") return scrubText(value, redact);
   if (value === null || typeof value !== "object") return value;
-  if (depth > MAX_INDENT_DEPTH) return scrubText(formatJson(value), redact);
+  if (depth > MAX_INDENT_DEPTH) return scrubText(formatJson(scrubbedDeep(value, redact)), redact);
   if (Array.isArray(value)) return value.map((each) => scrubValue(each, redact, depth + 1));
   return Object.fromEntries(
     Object.entries(value as Record<string, unknown>).map(([key, each]) => [
@@ -82,6 +83,23 @@ export function scrubValue(value: unknown, redact: Redact, depth = 0): unknown {
       scrubValue(each, redact, depth + 1),
     ]),
   );
+}
+
+/** Every key and string of a value scrubbed, however deep, by JSON's own walk of it. */
+function scrubbedDeep(value: unknown, redact: Redact): unknown {
+  try {
+    return JSON.parse(
+      JSON.stringify(value, (_key, each: unknown) => {
+        if (typeof each === "string") return scrubText(each, redact);
+        if (each === null || typeof each !== "object" || Array.isArray(each)) return each;
+        return Object.fromEntries(
+          Object.entries(each).map(([key, inner]) => [scrubText(key, redact), inner]),
+        );
+      }),
+    );
+  } catch {
+    return value;
+  }
 }
 
 /**
@@ -320,10 +338,16 @@ export function listToCopy(calls: readonly ActionCall[], ctx: ReadingContext): s
 export const PIECE_LINES = 200;
 export const PIECE_CHARS = 8_000;
 
+/** Where to cut `text` at `at`, or one before, so no character's surrogate pair is split. */
+function whole(text: string, at: number): number {
+  const before = text.charCodeAt(at - 1);
+  return at > 0 && at < text.length && before >= 0xd800 && before <= 0xdbff ? at - 1 : at;
+}
+
 /**
  * A block's text in pieces of at most `PIECE_LINES` lines and `PIECE_CHARS` characters, each
  * drawn as a text of its own: one very tall text draws blank on iOS. A line longer than a piece
- * continues in the next.
+ * continues in the next, a character that a cut would split whole in the next.
  */
 export function piecesOf(text: string): string[] {
   const pieces: string[] = [];
@@ -336,7 +360,7 @@ export function piecesOf(text: string): string[] {
       const lineEnd = next === -1 ? text.length : next + 1;
       if (lineEnd - start > PIECE_CHARS) {
         // Full: the piece ends after its last whole line, or, with none, within the line.
-        if (lines === 0) end = start + PIECE_CHARS;
+        if (lines === 0) end = whole(text, start + PIECE_CHARS);
         break;
       }
       end = lineEnd;
@@ -364,7 +388,7 @@ export function blockShown(
     // The first eight lines, read without splitting the whole text, and never more than a piece.
     let end = -1;
     for (let line = 0; line < CLIP_LINES; line += 1) end = text.indexOf("\n", end + 1);
-    const head = text.slice(0, Math.min(end, PIECE_CHARS));
+    const head = text.slice(0, whole(text, Math.min(end, PIECE_CHARS)));
     return { pieces: [head], clipped: true, scrolls: false, more: moreWords(all, lines) };
   }
   return {

@@ -88,8 +88,10 @@ import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Button, Dot, Txt } from "../components/ui.tsx";
 import { useGatewayRead, useOpenedOn } from "../gateway-read.ts";
+import { generationOf } from "../host/secrets.ts";
 import { scrubAction } from "../presentation/action-details.ts";
 import { sendWait } from "../presentation/composer.ts";
+import { createDrawn, createKept } from "../presentation/kept.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { canLoadFiles } from "../presentation/bot-files.ts";
@@ -180,6 +182,49 @@ function MessageOut({
   );
 }
 
+type DisclosureChange = (
+  key: string,
+  open: boolean,
+  toggleY: number | null,
+  positioned?: boolean,
+) => void;
+
+/**
+ * Something opened or closed; `positioned` when it is to stay where it is, as a card does. Made
+ * once, from the chat's refs alone: a row kept from draw to draw holds nothing else of the chat.
+ */
+function useDisclosureChange(at: {
+  openedEvent: { current: OpenedEvent | null };
+  following: { current: boolean };
+  heading: { current: boolean };
+  returning: { current: Returning };
+  closedEvent: { current: boolean };
+}): DisclosureChange {
+  const [change] = useState(() => disclosureChange(at));
+  return change;
+}
+
+function disclosureChange(at: Parameters<typeof useDisclosureChange>[0]): DisclosureChange {
+  return (key, open, toggleY, positioned = false) => {
+    if (open) {
+      // Whether the end can still be followed waits for the opened height (`showOpenedEvent`).
+      at.openedEvent.current = {
+        key,
+        toggleY,
+        positioned,
+        following: at.following.current,
+        newBelow: false,
+      };
+      at.following.current = false;
+      at.heading.current = false;
+      at.returning.current = null;
+    } else {
+      if (at.openedEvent.current?.key === key) at.openedEvent.current = null;
+      at.closedEvent.current = true;
+    }
+  };
+}
+
 function RowView({
   row,
   taskKey = "",
@@ -255,16 +300,35 @@ function RowView({
             {bubble}
           </>
         );
+      const sent = (
+        <SentFiles
+          taskKey={taskKey}
+          messageKey={row.messageKey}
+          files={row.files}
+          onScreen={onScreen}
+        />
+      );
       return (
         <View style={{ gap: 6 }}>
           {quote}
           {bubble}
-          <SentFiles
-            taskKey={taskKey}
-            messageKey={row.messageKey}
-            files={row.files}
-            onScreen={onScreen}
-          />
+          {bubble ? (
+            sent
+          ) : (
+            // Files alone are held as the message: a reply names them.
+            <HeldMessage
+              env={actions}
+              messageId={row.messageId}
+              text=""
+              quote={row.files.map((file) => file.fileName).join(", ")}
+              parts
+              side="user"
+              testID="turn-user-files"
+              style={{ alignSelf: "stretch" }}
+            >
+              {sent}
+            </HeldMessage>
+          )}
         </View>
       );
     }
@@ -495,6 +559,11 @@ export function Chat({
   const { send, redact, readOn } = useRuntime();
   const { c } = useTheme();
   const transcript = state.transcripts[task.key];
+  // Each row scrubbed once for the credentials known now, and each row as last drawn: a draw
+  // while a reply streams scrubs and draws again only what changed (`presentation/kept.ts`).
+  const [scrubbed] = useState(() => createKept<ShownRow, ShownRow>());
+  const [drawn] = useState(() => createDrawn<ReactNode>());
+  const generation = generationOf(redact);
   // A bot's files are read only from the gateway whose history drew them (`historyStamps`).
   const files = transcript
     ? { drawnOn: readOn(transcript.items), canLoad: canLoadFiles(state.connection.gatewayUrl) }
@@ -528,10 +597,16 @@ export function Chat({
   // The messages with files that have been on screen: their pictures are read.
   const [onScreen, setOnScreen] = useState<ReadonlySet<string>>(() => new Set());
 
-  // The task is open while its chat is on screen.
+  // The task is open while its chat is on screen; what reads it waits until it is (`taskOpen`).
+  const [taskOpen, setTaskOpen] = useState(false);
   useEffect(() => {
-    void send({ type: "openSession", key: task.key }).catch(() => {});
+    let here = true;
+    void send({ type: "openSession", key: task.key }).then(
+      () => here && setTaskOpen(true),
+      () => {},
+    );
     return () => {
+      here = false;
       void send({ type: "closeSession", key: task.key }).catch(() => {});
     };
   }, [send, task.key]);
@@ -554,7 +629,7 @@ export function Chat({
     connection: state.connection,
     opened,
   });
-  const cards = useActionCards(task.key, transcript, state.connection, opened);
+  const cards = useActionCards(task.key, transcript, state.connection, opened, taskOpen);
 
   // The strip's phase: after a drop it says what failed, and the chat doesn't repeat it.
   const phase = useSyncPhase(state, task.key);
@@ -572,7 +647,7 @@ export function Chat({
   );
 
   const items = transcript?.items.length ?? 0;
-  const here = answersHere(transcript, state.connection);
+  const here = answersHere(transcript, state.connection, opened);
   const rows: ChatShownRow[] = transcript
     ? withQuestions(
         withOutgoing(
@@ -582,7 +657,7 @@ export function Chat({
           bot.name,
           canWrite(state.connection) && wait === null,
           here,
-        ).map((row) => redactRow(row, redact, cards?.ctx)),
+        ).map((row) => scrubbed(row, generation, [], () => redactRow(row, redact, cards?.ctx))),
         transcript,
         state.connection,
       )
@@ -735,30 +810,13 @@ export function Chat({
     );
   };
 
-  /** Something opened or closed; `positioned` when it is to stay where it is, as a card does. */
-  const eventDisclosureChanged = (
-    key: string,
-    open: boolean,
-    toggleY: number | null,
-    positioned = false,
-  ) => {
-    if (open) {
-      // Whether the end can still be followed waits for the opened height (`showOpenedEvent`).
-      openedEvent.current = {
-        key,
-        toggleY,
-        positioned,
-        following: following.current,
-        newBelow: false,
-      };
-      following.current = false;
-      heading.current = false;
-      returning.current = null;
-    } else {
-      if (openedEvent.current?.key === key) openedEvent.current = null;
-      closedEvent.current = true;
-    }
-  };
+  const eventDisclosureChanged = useDisclosureChange({
+    openedEvent,
+    following,
+    heading,
+    returning,
+    closedEvent,
+  });
 
   const showOpenedEvent = (opened: OpenedEvent) => {
     if (openedEvent.current !== opened || opened.positioned) return;
@@ -786,6 +844,8 @@ export function Chat({
     setAtEnd(end);
   };
 
+  // Each draw keeps only the rows it draws: one with none lets go of every row.
+  const draw = drawn();
   let body: ReactNode;
   if (!online && !hasConversation) {
     // Nothing loaded to show; what the task was last seen doing is still said.
@@ -870,6 +930,8 @@ export function Chat({
         {rows.map((row, index) => {
           const previous = rows[index - 1];
           const next = rows[index + 1];
+          const above = previous?.kind === "action";
+          const below = next?.kind === "action";
           // 16 points when the sender changes or a card comes or ends, 4 within one sender.
           const changes =
             (previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row)) ||
@@ -897,16 +959,36 @@ export function Chat({
               ) : row.kind === "asked" ? (
                 <AskedLine row={row} connection={state.connection} />
               ) : (
-                <RowView
-                  row={row}
-                  taskKey={task.key}
-                  onScreen={onScreen.has(rowKey(row))}
-                  files={files}
-                  actions={actions.env}
-                  cards={cards}
-                  column={{ above: previous?.kind === "action", below: next?.kind === "action" }}
-                  onEventDisclosureChange={eventDisclosureChanged}
-                />
+                // Drawn again only when it or what it draws from changed (`MessageEnv.drawn`,
+                // `ActionCards.drawn`), or a credential was learned since. A message in the outbox
+                // is a new row each draw, so it is drawn every time. What a row acts in reads the
+                // chat now (`useCurrent`), so a kept row holds nothing of an earlier draw.
+                draw(
+                  rowKey(row),
+                  row,
+                  [
+                    task.key,
+                    generation,
+                    onScreen.has(rowKey(row)),
+                    files?.drawnOn,
+                    files?.canLoad,
+                    row.kind === "action" ? cards?.drawn : actions.env?.drawn,
+                    above,
+                    below,
+                  ],
+                  () => (
+                    <RowView
+                      row={row}
+                      taskKey={task.key}
+                      onScreen={onScreen.has(rowKey(row))}
+                      files={files}
+                      actions={actions.env}
+                      cards={cards}
+                      column={{ above, below }}
+                      onEventDisclosureChange={eventDisclosureChanged}
+                    />
+                  ),
+                )
               )}
             </View>
           );
@@ -1078,9 +1160,11 @@ export function Chat({
             answersHere={here}
             autoFocus={autoFocus}
             replyToId={actions.replying?.messageId ?? null}
-            onSent={(replied) => {
+            quote={actions.replying}
+            onSent={(replied, messageId, chosen) => {
               toEnd();
               if (replied) actions.clearReply(replied);
+              if (chosen) actions.sent(messageId, chosen);
             }}
           />
         ) : (
