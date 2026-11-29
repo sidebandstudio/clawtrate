@@ -259,13 +259,13 @@ class ConfirmationEnded extends Error {
  * A confirmation's read the gateway didn't answer before the bound: taken as one that isn't
  * ready (#1253), so it settles as "Signed in, not confirmed" with Clawtrate's words.
  */
-const NO_ANSWER_IN_TIME = {
+const noAnswerInTime = () => ({
   providers: [],
   unavailable: {
     code: "CLAWTRATE_NO_ANSWER_IN_TIME",
     message: "The gateway didn't answer in time.",
   },
-};
+});
 
 /** The reads that confirm a sign-in, and what ends them (`beginConfirmation`). */
 type Confirmation = {
@@ -2176,7 +2176,7 @@ export class AccountsEngine {
                       { timeoutMs: Math.max(1, confirmation.left()) },
                     )
                     .catch((error: unknown) => {
-                      if (owned() && confirmation.left() <= 0) return NO_ANSWER_IN_TIME;
+                      if (owned() && confirmation.left() <= 0) return noAnswerInTime();
                       throw error;
                     })
                 : Promise.reject(new ConfirmationEnded()),
