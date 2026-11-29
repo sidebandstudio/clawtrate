@@ -524,16 +524,57 @@ export function Composer({
             each.label === null,
         );
       if (refused) void send({ type: "dismissCreation", creationId: refused.id }).catch(() => {});
-      // Not asked of the gateway: back first in the field. Refused, they already are; still being
-      // checked, or forgotten or dropped since, nothing comes back now.
-      if (!held.tracked()) held.back();
-      setNotice({ title: M.notStarted, reason: refusalWords(error, redact) });
+      // Not asked of the gateway: back first in the field. Refused, they already are.
+      if (!held.tracked()) {
+        held.back();
+        setNotice({ title: M.notStarted, reason: refusalWords(error, redact) });
+      } else {
+        // Its answer didn't come: core checks whether it was made, and the words wait with it, so
+        // the line says where they are until it knows (`checking`). Forgotten or dropped since,
+        // there is no creation to wait for, and nothing to say.
+        const pending = client.store
+          .get()
+          .creations.find(
+            (each) => each.botId === bot.id && each.text === body.trim() && each.label === null,
+          );
+        if (pending) {
+          setNotice({ title: M.notSure, reason: M.checking });
+          setChecking({ id: pending.id, replied });
+        }
+      }
     } finally {
       sending.current = false;
     }
     field.current?.focus();
     if (field.current) AccessibilityInfo.sendAccessibilityEvent(field.current, "focus");
   };
+
+  // A new task whose answer didn't come: once core knows, made, the line goes, VoiceOver hears it
+  // started and the reply it was pressed with clears; refused, the words are back in the field and
+  // the line says why, and its record goes; not established, the line gives core's warning.
+  const [checking, setChecking] = useState<{ id: string; replied: string | null } | null>(null);
+  useEffect(() => {
+    if (checking === null) return;
+    const settle = () => {
+      const creation = client.store.get().creations.find((each) => each.id === checking.id);
+      if (creation?.status === "checking" || creation?.status === "creating") return;
+      setChecking(null);
+      if (creation?.status === "failed") {
+        void send({ type: "dismissCreation", creationId: creation.id }).catch(() => {});
+        setNotice({ title: M.notStarted, reason: refusalWords(creation.error ?? "", redact) });
+      } else if (creation?.status === "unknown") {
+        setNotice({ title: M.notSure, reason: refusalWords(creation.error ?? "", redact) });
+      } else {
+        setNotice(null);
+        if (creation?.status === "created") {
+          say(M.started);
+          onStarted?.(checking.replied);
+        }
+      }
+    };
+    settle();
+    return client.store.subscribe(settle);
+  }, [checking, client, send, redact, onStarted]);
 
   // The send menu (conversation.md, section 15): a task's alone, since a new task's first message
   // is what makes it. Its sheet is this composer's own, and goes with it.

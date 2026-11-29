@@ -644,8 +644,9 @@ describe("F-282: Start as new task", () => {
 
 describe("F-282: Start as new task whose answer doesn't come", () => {
   const SLOW = { requestTimeoutMs: 120, creationCheckMs: 40 };
+  const CHECKING = `${SEND_MENU_WORDS.notSure}${SEND_MENU_WORDS.checking}`;
 
-  it("keeps its words with the creation while core checks it, so Send has nothing to send here, and the task, once made, has them once", async () => {
+  it("keeps its words with the creation while core checks it, and says it isn't known yet and where they are; made, the task has them once and the line goes", async () => {
     const { client, gateway, transcript } = await plain(SLOW);
     const made = deferred<unknown>();
     gateway.handlers["sessions.create"] = () => made.promise;
@@ -657,8 +658,11 @@ describe("F-282: Start as new task whose answer doesn't come", () => {
     await act(() => sleep(20));
     expect(field(drawn).props.value).toBe("");
     expect(all(drawn, "send")).toHaveLength(0);
-    expect(texts(drawn, "composer-notice")[0]).toContain(SEND_MENU_WORDS.notStarted);
+    expect(texts(drawn, "composer-notice")).toEqual([CHECKING]);
+    expect(native.announced).not.toContain(SEND_MENU_WORDS.started);
     await act(async () => made.resolve({ ok: true, key: FRESH, sessionId: "s-1" }));
+    await settle(() => all(drawn, "composer-notice").length === 0);
+    expect(native.announced).toContain(SEND_MENU_WORDS.started);
     await settle(() => gateway.calls("chat.send").length === 1);
     expect(gateway.calls("chat.send")[0]).toMatchObject({
       sessionKey: FRESH,
@@ -670,7 +674,7 @@ describe("F-282: Start as new task whose answer doesn't come", () => {
     client.stop();
   });
 
-  it("brings its words and chip back once core finds it refused for certain", async () => {
+  it("refused for certain once core has checked, brings its words and chip back, says why, and lets the refusal go", async () => {
     const { client, gateway } = await plain(SLOW);
     let asks = 0;
     gateway.handlers["sessions.create"] = () => {
@@ -685,8 +689,10 @@ describe("F-282: Start as new task whose answer doesn't come", () => {
     await choose("Start as new task");
     await settle(() => client.state.creations[0]?.status === "checking");
     expect(field(drawn).props.value).toBe("");
-    await settle(() => client.state.creations[0]?.status === "failed");
+    expect(texts(drawn, "composer-notice")).toEqual([CHECKING]);
     await settle(() => field(drawn).props.value === "Rain on Sunday?");
+    await settle(() => client.state.creations.length === 0);
+    expect(texts(drawn, "composer-notice")).toEqual([`${SEND_MENU_WORDS.notStarted}No room`]);
     expect(one(drawn, "token-chip").props.accessibilityLabel).toContain("/weather");
     expect(gateway.calls("chat.send")).toEqual([]);
     client.stop();

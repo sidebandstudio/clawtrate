@@ -28,6 +28,9 @@ export const SEND_MENU_WORDS = {
   newTask: "Start as new task",
   noFiles: "A new task can't take files yet. Send them in this task, or remove them first.",
   notStarted: "Couldn't start a new task.",
+  /** Its answer didn't come, and core is still checking whether it was made. */
+  notSure: "Not sure the new task started.",
+  checking: "Clawtrate is still checking. If it wasn't made, your words come back here.",
   started: "Started as a new task",
   cancel: "Cancel",
 } as const;
