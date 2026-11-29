@@ -1288,6 +1288,7 @@ describe("nothing a person presses does nothing without saying so", () => {
     });
     await choose((await hold(drawn, DISK))!, "Archive");
     await settle(() => all(drawn, "task-notice-restore").length === 1);
+    expect(one(drawn, "task-notice-restore").props.accessibilityLabel).toBe("Restore Disk space");
     await press(one(drawn, "task-notice-restore"));
     await settle(() => all(drawn, `task-${DISK}`).length === 1);
     expect(gateway.calls("sessions.patch").at(-1)).toEqual({

@@ -560,6 +560,7 @@ function TaskNotice({
   onDismiss: () => void;
 }) {
   const { c } = useTheme();
+  const { redact } = useRuntime();
   return (
     <View
       testID="task-notice"
@@ -587,7 +588,7 @@ function TaskNotice({
         <Button
           testID="task-notice-restore"
           label={ARCHIVED_RESTORE}
-          spoken={notice.text}
+          spoken={`${ARCHIVED_RESTORE} ${redact(notice.restore.task.title)}`}
           style={{ minHeight: TOUCH.taskRow }}
           onPress={() => onRestore(notice.restore!)}
         />
