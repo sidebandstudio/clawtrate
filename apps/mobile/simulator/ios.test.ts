@@ -76,6 +76,7 @@ import {
   inject,
   launch,
   layout,
+  lookWords,
   leaving,
   lit,
   measuredWindows,
@@ -215,14 +216,16 @@ function workingAvatar(shown: Awaited<ReturnType<typeof layout>>, bot: string) {
 
 /**
  * Fails unless `bot`'s avatar moves in `region` (`moves`). A look that saw no motion says what it
- * saw and whether the avatar was still working on screen afterwards (#500).
+ * saw and whether the avatar was still working on screen afterwards (#500). Each look is noted.
  */
 async function expectMoving(
   bot: string,
   region: { x1: number; y1: number; x2: number; y2: number },
   pointsWide: number,
+  note: (line: string) => void,
 ) {
   const look = await moves(region, pointsWide);
+  note(lookWords(look));
   if (look.answer === "still")
     throw new Error(stillWords(look, workingAvatar(await layout(), bot) !== undefined));
 }
@@ -1167,7 +1170,12 @@ describe("the iOS app", () => {
     await steps("working", runs.first.held.working);
     // The working avatar moves: frames of its place on screen differ.
     const home = await layout();
-    await expectMoving("marlow", workingAvatar(home, "marlow")!, home.get("home")![0]!.x2);
+    await expectMoving(
+      "marlow",
+      workingAvatar(home, "marlow")!,
+      home.get("home")![0]!.x2,
+      (line) => void annotate(line),
+    );
     await steps("open-run", runs.first.held["open-run"]);
     await shoot("running");
 
@@ -2076,12 +2084,14 @@ describe("the iOS app", () => {
         return { shown, wide, region: { x1: left, y1: top, x2: left + side, y2: top + side } };
       };
       const moving = await working("avatar-moving");
-      await expectMoving("pip", moving.region, moving.wide);
+      await expectMoving("pip", moving.region, moving.wide, (line) => void annotate(line));
       reduceMotion(true);
       onTestFinished(() => reduceMotion(false));
       launch({ devGateway: avatarGateway.url });
       const still = await working("avatar-still");
-      expect((await moves(still.region, still.wide)).answer).toBe("still");
+      const look = await moves(still.region, still.wide);
+      void annotate(lookWords(look));
+      expect(look.answer).toBe("still");
       expectPaint(still.shown, screen(still.wide), "pip", lantern, [[30.6, 10.2, AVATAR_BALL]]);
       run.release();
       await run.ended(annotate);

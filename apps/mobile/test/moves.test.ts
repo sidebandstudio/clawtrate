@@ -17,6 +17,7 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   lookAgain,
+  lookWords,
   MOTION_TOLERANCE,
   MOVES_FRAMES,
   MOVES_LIMIT_MS,
@@ -131,6 +132,18 @@ describe("lookAgain", () => {
       expect(end.ms).toBeLessThan(due + each);
     },
   );
+});
+
+describe("lookWords", () => {
+  it("says the answer, the frames, how long they and the first took, and the largest difference", () => {
+    const look: Look = { firstMs: 4_210, frames: 2, ms: 11_960, largest: 187, answer: "moved" };
+    expect(lookWords(look)).toBe(
+      "The avatar moved: 3 frames over 12.0 s, the first in 4.2 s, the largest difference 187.",
+    );
+    expect(lookWords({ ...look, largest: 3, answer: "still" })).toBe(
+      "The avatar stood still: 3 frames over 12.0 s, the first in 4.2 s, the largest difference 3.",
+    );
+  });
 });
 
 describe("stillWords", () => {

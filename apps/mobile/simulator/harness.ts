@@ -1329,6 +1329,15 @@ export function lookAgain(
   };
 }
 
+/** A look as the run's notice gives it, pass or fail: how long a frame takes on this machine (#500). */
+export function lookWords(look: Look): string {
+  return (
+    `The avatar ${look.answer === "moved" ? "moved" : "stood still"}: ${look.frames + 1} frames ` +
+    `over ${(look.ms / 1000).toFixed(1)} s, the first in ${(look.firstMs / 1000).toFixed(1)} s, ` +
+    `the largest difference ${look.largest}.`
+  );
+}
+
 /**
  * Why `moves` saw no motion, with none of the pictures: the frames it took and over how long, the
  * largest difference it saw, and whether the avatar was still working on screen afterwards. A run
