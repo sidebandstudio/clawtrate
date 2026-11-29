@@ -2260,7 +2260,7 @@ describe("the iOS app", () => {
         lineFor("shot.png", SENT_PICTURE_LINES.failed),
         lineFor("moved.png"),
       );
-      let slow: FrontRequest | null;
+      let slow: FrontRequest[] | null;
       try {
         slow = await readPictureFar(
           steps,
@@ -2286,7 +2286,7 @@ describe("the iOS app", () => {
         );
       }
       // After a tap on Try again, the app's reason must be too-slow, read only now because its log
-      // is slow to read; the run's report then says it tapped, with the slow request's line.
+      // is slow to read; the run's report then says it tapped, with the slow read's lines.
       if (slow) {
         const since = Math.ceil((Date.now() - farSince) / 1000) + 30;
         const tried = triedPictureAgain(slow, pictureReasons(appLog(since, APP_LOG_TOTAL_MS)));
@@ -2300,8 +2300,8 @@ describe("the iOS app", () => {
       expect(near(pixel((box.x1 + box.x2) / 2, (box.y1 + box.y2) / 2), SHOT_RGB, 10)).toBe(true);
 
       // The gateway was asked only on its media route, by GET, with no cookie, although each
-      // answer set one: moved's ticket, and shot's ticket and bytes, each once, and shot's ticket
-      // once more after a tap on Try again. The ticket requests, the redirected one too, carry
+      // answer set one: moved's ticket, and shot's ticket and bytes, each once, and after a tap on
+      // Try again the first read's requests too. The ticket requests, the redirected one too, carry
       // this device's token in their one header, the bytes request none, and no address carries
       // it. The redirect was not followed. The token is compared, never printed.
       expect(farReadProblems(front.requests, front.issued(), slow)).toEqual([]);

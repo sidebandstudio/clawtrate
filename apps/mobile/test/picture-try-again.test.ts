@@ -1,7 +1,7 @@
 // F-557's picture at the protected address when the gateway is slow to answer its read (#878). The
-// app gives a picture's read 30 s, then says it didn't load, with Try again. The check taps it once
-// when the protected front's requests say the gateway was only slow, and a second failure fails;
-// anything else fails at once. On CI the picture almost always loads at once, so the other paths
+// app gives a picture's read 30 s, its ticket and its bytes together, then says it didn't load,
+// with Try again. The check taps it once when the protected front's requests say the gateway was
+// only slow, and a second failure fails; anything else fails at once. On CI the picture almost always loads at once, so the other paths
 // are proven here, against a stand-in for the Maestro commands F-557's steps use, for the task's
 // two picture rows they look at, and for the front's record of what the app asked.
 
@@ -12,10 +12,11 @@ import {
   farReadProblems,
   lit,
   PICTURE_AGAIN,
+  PICTURE_LEFT_MS,
   PICTURE_TRY_AGAIN,
   PICTURE_WAIT_MS,
   readPictureFar,
-  slowTicket,
+  slowRead,
   triedPictureAgain,
   type FrontRequest,
   type Step,
@@ -74,6 +75,13 @@ const slow = (at: number, more: Partial<FrontRequest> = {}) =>
     ...more,
   });
 
+/** Shot's ticket from `at`, which the gateway answered 200 after `ms`. */
+const late = (at: number, ms: number) =>
+  ticket(SHOT, { at, status: 200, ms, ended: "sent", gateway: { status: 200, ms } });
+/** A request for shot's bytes from `at`, which the app closed after `ms`, the front sending none. */
+const cut = (at: number, ms: number, gateway: NonNullable<FrontRequest["gateway"]> = {}) =>
+  bytes({ at, ms, ended: "closed", gateway });
+
 /**
  * One read of shot's picture by the app: how long after it begins it settles, what its row shows
  * then, and what the front keeps of the requests it made, from when it began.
@@ -86,6 +94,15 @@ type Read = {
 const LOADS: Read = { ms: 2_000, shows: "picture", asks: loaded };
 /** The app gives up at its 30 s, and the gateway answers 200 after 59 s. */
 const TOO_SLOW: Read = { ms: PICTURE_FETCH_MS + 1_380, shows: "failed", asks: (at) => [slow(at)] };
+/**
+ * As on CI: the gateway's 200 to the ticket came after 28.8 s, and the app closed its request for
+ * the bytes 79 ms after it began, the gateway's 200 to it coming 1 s after that.
+ */
+const LATE_TICKET: Read = {
+  ms: 29_279,
+  shows: "failed",
+  asks: (at) => [late(at, 28_775), cut(at + 29_200, 79, { status: 200, ms: 1_023 })],
+};
 
 /**
  * Run F-557's steps as Maestro does, on a clock, against the task's two picture rows and the
@@ -202,10 +219,53 @@ describe("F-557: a picture the gateway is slow to read back at the protected add
       expect(app.taps()).toBe(1);
       // The line shows at the app's limit; the picture is looked for once, then Try again.
       expect(app.clock()).toBe(TOO_SLOW.ms + MAESTRO_LOOKUP_MS + LOADS.ms);
-      expect(tapped).toBe(app.front.requests[1]);
+      expect(tapped).toHaveLength(1);
+      expect(tapped![0]).toBe(app.front.requests[1]);
       expect(farReadProblems(app.front.requests, TOKEN, tapped)).toEqual([]);
     },
   );
+
+  it.each<[string, Read]>([
+    ["its bytes request closed 79 ms after it began, as on CI", LATE_TICKET],
+    [
+      "its bytes request closed, the gateway not yet answering it",
+      { ...LATE_TICKET, asks: (at) => [late(at, 28_775), cut(at + 29_200, 79)] },
+    ],
+    [
+      "no bytes request, the 200 coming 1.5 s before the app's limit",
+      { ms: 28_500, shows: "failed", asks: (at) => [late(at, 28_500)] },
+    ],
+    [
+      "a quick 200, then a bytes request the gateway held to the app's limit",
+      { ms: PICTURE_FETCH_MS, shows: "failed", asks: (at) => [late(at, 40), cut(at + 50, 29_950)] },
+    ],
+  ])(
+    "F-557: a ticket the gateway answered 200, then the app's limit spent (%s), gets one tap on Try again, and the picture then shows",
+    async (_, first) => {
+      const app = phone([first, LOADS]);
+      const tapped = await readOn(app);
+      expect(app.runs).toEqual(["picture-far", "picture-far-again"]);
+      expect(app.taps()).toBe(1);
+      // The first read's own requests, after moved's ticket, the same ones the front keeps.
+      const read = app.front.requests.slice(1, 1 + first.asks(0).length);
+      expect(tapped).toHaveLength(read.length);
+      expect(tapped!.every((request, index) => request === read[index])).toBe(true);
+      expect(farReadProblems(app.front.requests, TOKEN, tapped)).toEqual([]);
+    },
+  );
+
+  it("F-557: a ticket the gateway answered 200 earns the tap only when its read, with the bytes request or without, left at most PICTURE_LEFT_MS of the app's limit by the front's clock", () => {
+    const spent = PICTURE_FETCH_MS - PICTURE_LEFT_MS;
+    for (const [used, earns] of [
+      [spent, true],
+      [spent - 1, false],
+    ] as const) {
+      const withBytes = [late(1_000, 20_000), cut(1_000 + used - 100, 100)];
+      const without = [late(1_000, used)];
+      for (const read of [withBytes, without])
+        expect(slowRead([moved(), ...read], TOKEN)).toEqual(earns ? read : null);
+    }
+  });
 
   it("F-557: a second failure fails at the wait after the one tap, though a third read would load", async () => {
     const app = phone([TOO_SLOW, TOO_SLOW, LOADS]);
@@ -230,7 +290,7 @@ describe("F-557: a picture the gateway is slow to read back at the protected add
     const waits = JSON.stringify([...STEPS.first, ...STEPS.again]).match(/"timeout":\d+/g);
     expect(waits).toEqual([`"timeout":${PICTURE_WAIT_MS}`, `"timeout":${PICTURE_WAIT_MS}`]);
     const app = phone([TOO_SLOW, { ...LOADS, ms: PICTURE_WAIT_MS - 1_000 }]);
-    expect(await readOn(app)).toBe(app.front.requests[1]);
+    expect(await readOn(app)).toEqual([app.front.requests[1]]);
   });
 
   /** A first read no tap is earned for, which settles at once: its row, and what the front kept. */
@@ -276,14 +336,84 @@ describe("F-557: a picture the gateway is slow to read back at the protected add
       { ...TOO_SLOW, asks: (at) => [ticket(SHOT, { at, gateway: {} })] },
     ],
     [
-      "the bytes were slow, not the ticket",
+      "the ticket's 200 came with time left, and no bytes request",
+      { ms: 20_000, shows: "failed", asks: (at) => [late(at, 20_000)] },
+    ],
+    [
+      "the bytes request closed with time left",
+      once("failed", (at) => [late(at, 40), cut(at + 50, 79)]),
+    ],
+    [
+      "the ticket's late 200 was the front's own",
       {
-        ...TOO_SLOW,
+        ...LATE_TICKET,
         asks: (at) => [
-          loaded(at)[0]!,
-          bytes({ at: at + 50, ms: PICTURE_FETCH_MS, ended: "closed", gateway: {} }),
+          ticket(SHOT, { at, status: 200, ms: 28_775, ended: "sent" }),
+          cut(at + 29_200, 79),
         ],
       },
+    ],
+    [
+      "the gateway answered the ticket 503 late",
+      {
+        ...LATE_TICKET,
+        asks: (at) => [
+          ticket(SHOT, { at, status: 503, ms: 28_775, ended: "sent", gateway: { status: 503 } }),
+        ],
+      },
+    ],
+    [
+      "the gateway answered the bytes 503",
+      {
+        ...LATE_TICKET,
+        asks: (at) => [
+          late(at, 28_775),
+          bytes({ at: at + 29_200, status: 503, ms: 79, ended: "sent", gateway: { status: 503 } }),
+        ],
+      },
+    ],
+    [
+      "the gateway answered the bytes 503 after the app gave up",
+      {
+        ...LATE_TICKET,
+        asks: (at) => [late(at, 28_775), cut(at + 29_200, 79, { status: 503, ms: 1_023 })],
+      },
+    ],
+    [
+      "the connection to the gateway failed for the bytes",
+      {
+        ...LATE_TICKET,
+        asks: (at) => [late(at, 28_775), cut(at + 29_200, 79, { failed: true, ms: 10 })],
+      },
+    ],
+    [
+      "the front refused the bytes itself",
+      {
+        ...LATE_TICKET,
+        asks: (at) => [
+          late(at, 28_775),
+          bytes({ at: at + 29_200, status: 403, ms: 2, ended: "sent" }),
+        ],
+      },
+    ],
+    [
+      "a second bytes request came",
+      {
+        ...LATE_TICKET,
+        asks: (at) => [late(at, 28_775), cut(at + 29_000, 79), cut(at + 29_200, 79)],
+      },
+    ],
+    [
+      "a bytes request came with no ticket before it",
+      { ...TOO_SLOW, asks: (at) => [cut(at, PICTURE_FETCH_MS + 1_380)] },
+    ],
+    [
+      "another request for shot came after a ticket the app gave up on",
+      { ...TOO_SLOW, asks: (at) => [slow(at), cut(at + 31_400, 79)] },
+    ],
+    [
+      "a second ticket request came in place of the bytes",
+      { ...LATE_TICKET, asks: (at) => [late(at, 28_775), slow(at + 29_200, { ms: 79 })] },
     ],
     ["the app asked nothing", once("failed", () => [])],
     ["the slow ticket carried a cookie", slowWith(() => ({ cookie: "clawtrate-front=1" }))],
@@ -313,21 +443,33 @@ describe("F-557: a picture the gateway is slow to read back at the protected add
     expect(failed!.message).toMatch(/^Steps "picture-far" failed:/);
     expect(app.runs).toEqual(["picture-far"]);
     expect(app.taps()).toBe(0);
-    expect(slowTicket(app.front.requests, TOKEN)).toBeNull();
+    expect(slowRead(app.front.requests, TOKEN)).toBeNull();
   });
 
   it("F-557: the run's report says it tapped, with the slow request's time and the gateway's, and nothing of an address, a path or a token", () => {
-    const tried = triedPictureAgain(slow(497_500), [TOO_SLOW_RECORD]);
+    const tried = triedPictureAgain([slow(497_500)], [TOO_SLOW_RECORD]);
     expect(tried).toEqual({
       message:
         "F-557: the picture at the protected address didn't load in time, and one tap on Try again loaded it. The slow request: +497.5 s GET ticket for shot -> no answer: closed after 31380 ms; the gateway answered 200 after 59305 ms",
       type: "notice",
     });
-    expect(triedPictureAgain(slow(0, { gateway: {} }), [TOO_SLOW_RECORD]).message).toMatch(
+    expect(triedPictureAgain([slow(0, { gateway: {} })], [TOO_SLOW_RECORD]).message).toMatch(
       / -> no answer: closed after 31380 ms; the gateway hadn't answered yet$/,
     );
-    for (const secret of [TOKEN, SESSION, "0b1c2d3e", "sessionKey", "/", "?", "%", "__openclaw__"])
-      expect(tried.message).not.toContain(secret);
+    // The late 200 to the ticket, and its bytes request, as on CI: both lines, in order.
+    const both = triedPictureAgain(
+      [late(432_200, 28_775), cut(461_400, 79, { status: 200, ms: 1_023 })],
+      [TOO_SLOW_RECORD],
+    );
+    expect(both.message).toBe(
+      "F-557: the picture at the protected address didn't load in time, and one tap on Try again loaded it. The slow requests: +432.2 s GET ticket for shot -> 200 in 28775 ms; then +461.4 s GET media for shot -> no answer: closed after 79 ms; the gateway answered 200 after 1023 ms",
+    );
+    expect(triedPictureAgain([late(0, 28_500)], [TOO_SLOW_RECORD]).message).toMatch(
+      /\. The slow request: \+0\.0 s GET ticket for shot -> 200 in 28500 ms$/,
+    );
+    const secrets = [TOKEN, SESSION, "0b1c2d3e", "sessionKey", "mediaTicket", "v1.", "/", "?", "%"];
+    for (const secret of [...secrets, "__openclaw__"])
+      for (const message of [tried.message, both.message]) expect(message).not.toContain(secret);
   });
 
   it("F-557: the tap stands only when the app gave up for the time alone, as its log says once the picture shows", () => {
@@ -337,32 +479,47 @@ describe("F-557: a picture the gateway is slow to read back at the protected add
       [TOO_SLOW_RECORD, "[picture] reason=unreachable"],
       ["[picture] reason=gateway-answered status=503"],
     ])
-      expect(() => triedPictureAgain(slow(0), reasons)).toThrow(
+      expect(() => triedPictureAgain([slow(0)], reasons)).toThrow(
         `F-557: the picture loaded after one tap on Try again, but the app's reason for its first failure wasn't ${TOO_SLOW_RECORD}: ${reasons.join(", ") || "(none in the app's log)"}`,
       );
-    expect(triedPictureAgain(slow(0), [TOO_SLOW_RECORD, TOO_SLOW_RECORD]).type).toBe("notice");
+    expect(triedPictureAgain([slow(0)], [TOO_SLOW_RECORD, TOO_SLOW_RECORD]).type).toBe("notice");
   });
 });
 
 describe("F-557: the requests the protected front was asked, with a tap on Try again and without", () => {
   const plain = () => [moved(), ...loaded(100)];
   const retried = () => {
-    const first = slow(100);
-    return { first, asked: [moved(), first, ...loaded(50_000)] };
+    const first = [slow(100)];
+    return { first, asked: [moved(), ...first, ...loaded(50_000)] };
+  };
+  /** As `retried`, after a late 200 to the ticket and a bytes request the app closed. */
+  const retriedLate = () => {
+    const first = [late(100, 28_775), cut(29_300, 79)];
+    return { first, asked: [moved(), ...first, ...loaded(50_000)] };
   };
 
-  it("F-557: each request is counted, the ticket after the tap exactly once more", () => {
+  it("F-557: each request is counted: after the tap, one more ticket, and the closed bytes request in that shape alone", () => {
     expect(farReadProblems(plain(), TOKEN, null)).toEqual([]);
     const { first, asked: all } = retried();
     expect(farReadProblems(all, TOKEN, first)).toEqual([]);
+    const lateRead = retriedLate();
+    expect(farReadProblems(lateRead.asked, TOKEN, lateRead.first)).toEqual([]);
     // A tap left uncounted, and a tap counted that wasn't made.
     expect(farReadProblems(all, TOKEN, null)).toEqual([
       "it was asked for media for shot, ticket for moved, ticket for shot, ticket for shot",
     ]);
     const without = plain();
-    expect(farReadProblems(without, TOKEN, without[1]!)).toEqual([
+    expect(farReadProblems(without, TOKEN, [without[1]!])).toEqual([
       "it was asked for media for shot, ticket for moved, ticket for shot",
-      "shot's first ticket isn't one the gateway was only slow to answer",
+      "shot's first read isn't one the gateway was only slow to answer",
+    ]);
+    // The closed bytes request left uncounted, and counted where there was none.
+    expect(farReadProblems(lateRead.asked, TOKEN, [lateRead.first[0]!])).toEqual([
+      "it was asked for media for shot, media for shot, ticket for moved, ticket for shot, ticket for shot",
+    ]);
+    expect(farReadProblems(all, TOKEN, [...first, cut(29_300, 79)])).toEqual([
+      "it was asked for media for shot, ticket for moved, ticket for shot, ticket for shot",
+      "shot's first read isn't one the gateway was only slow to answer",
     ]);
   });
 
@@ -377,24 +534,36 @@ describe("F-557: the requests the protected front was asked, with a tap on Try a
       expect(farReadProblems([...plain(), extras()[index]!], TOKEN, null)).toEqual([
         expect.stringMatching(/^it was asked for /),
       ]);
-      const { first, asked: all } = retried();
-      expect(farReadProblems([...all, extras()[index]!], TOKEN, first)).toEqual([
-        expect.stringMatching(/^it was asked for /),
-      ]);
+      for (const { first, asked: all } of [retried(), retriedLate()])
+        expect(farReadProblems([...all, extras()[index]!], TOKEN, first)).toEqual([
+          expect.stringMatching(/^it was asked for /),
+        ]);
     }
   });
 
-  it("F-557: the ticket the tap followed is shot's first, and one the gateway was only slow to answer, even later", () => {
+  it("F-557: the read the tap followed is shot's first requests, and one the gateway was only slow to answer, even later", () => {
     const later = retried();
-    later.first.gateway = { status: 503, ms: 60_000 };
-    expect(farReadProblems(later.asked, TOKEN, later.first)).toEqual([
-      "shot's first ticket isn't one the gateway was only slow to answer",
-    ]);
+    later.first[0]!.gateway = { status: 503, ms: 60_000 };
+    const lateBytes = retriedLate();
+    lateBytes.first[1]!.gateway = { status: 503, ms: 1_023 };
+    for (const { first, asked: all } of [later, lateBytes])
+      expect(farReadProblems(all, TOKEN, first)).toEqual([
+        "shot's first read isn't one the gateway was only slow to answer",
+      ]);
     const second = retried();
     const [movedTicket, first, again, shotBytes] = second.asked;
     expect(
       farReadProblems([movedTicket!, again!, first!, shotBytes!], TOKEN, second.first),
-    ).toEqual(["shot's first ticket isn't one the gateway was only slow to answer"]);
+    ).toEqual(["shot's first read isn't one the gateway was only slow to answer"]);
+    const third = retriedLate();
+    const [, ticketFirst, bytesFirst, ticketAgain, bytesAgain] = third.asked;
+    expect(
+      farReadProblems(
+        [third.asked[0]!, ticketFirst!, ticketAgain!, bytesFirst!, bytesAgain!],
+        TOKEN,
+        third.first,
+      ),
+    ).toEqual(["shot's first read isn't one the gateway was only slow to answer"]);
   });
 
   it.each<[string, (all: FrontRequest[]) => void, string]>([
@@ -432,9 +601,10 @@ describe("F-557: the requests the protected front was asked, with a tap on Try a
     const without = plain();
     spoil(without);
     expect(farReadProblems(without, TOKEN, null)).toEqual([problem]);
-    const { first, asked: all } = retried();
-    spoil(all);
-    expect(farReadProblems(all, TOKEN, first)).toEqual([problem]);
+    for (const { first, asked: all } of [retried(), retriedLate()]) {
+      spoil(all);
+      expect(farReadProblems(all, TOKEN, first)).toEqual([problem]);
+    }
   });
 
   it("F-557: no token from the gateway fails", () => {
