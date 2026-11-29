@@ -496,6 +496,8 @@ export function Composer({
     picker && menuRows?.trigger === picker.trigger && menuRows.rows
       ? menuRows.rows
           .filter((row) => {
+            // While Undo takes a skill off, nothing is attached: its late answer would undo that too.
+            if (row.attach && detaching !== null) return false;
             const query = picker.query.toLowerCase();
             return (
               !query ||
@@ -612,6 +614,8 @@ export function Composer({
   };
   const detach = () => {
     if (!attached || attached.phase !== "ready" || detaching !== null || !connected) return;
+    // A message with its chip is on its way: a refusal puts the chip back, which must still run.
+    if (submitting.current) return;
     const { skillId, insert } = attached;
     setDetaching(insert);
     void bridge.invoke({ type: "detachLibrarySkill", key: taskKey, skillId }).then(
