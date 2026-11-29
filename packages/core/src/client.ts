@@ -1977,12 +1977,13 @@ export class ClawtrateClient {
   private readonly sentSources = new Map<string, Map<string, string>>();
   /**
    * Each followed task's last history read: the session it was read in, when known, the
-   * connection (`epoch`) and, once that connection names it, the gateway. Only such a read of the
-   * row's session titles a task (`settleFirstMessage`).
+   * connection (`epoch`) and, once that connection names it, the gateway; `rereading` while a
+   * title has asked for it again in the row's session. Only such a read of the row's session,
+   * not being read again, titles a task (`settleFirstMessage`).
    */
   private readonly historyReads = new Map<
     string,
-    { session: string | null; epoch: number; gatewayId: string | null }
+    { session: string | null; epoch: number; gatewayId: string | null; rereading?: true }
   >();
   /**
    * Each outgoing message's session and connection (`epoch`) when it entered the outbox, by
@@ -4171,17 +4172,14 @@ export class ClawtrateClient {
       ...(transcript.sessionId !== undefined ? { sessionId: transcript.sessionId } : {}),
     };
     this.noteFirstSend(key, message);
-    // Written after a reconnect, before it named its gateway, in a conversation an earlier
-    // connection read from a gateway it named: it is for that one, files and all. Read on this
-    // connection, or on one never named, it takes the name this connection gives.
+    // Written in a conversation an earlier connection read from a gateway it named, which no read
+    // on this connection has replaced yet: it is for that one, files and all, whatever this
+    // connection is or names. Read on this connection, or on one never named, it takes the name
+    // this connection gives. Words and files Edit gave back are sent from that same screen.
     const read = this.historyReads.get(key);
     const onScreen =
-      !retry &&
-      writtenFor === undefined &&
-      this.state.connection.status === "connected" &&
-      this.state.connection.gatewayId === null &&
-      read?.epoch !== this.epoch
-        ? (read?.gatewayId ?? undefined)
+      !retry && writtenFor === undefined && read !== undefined && read.epoch !== this.epoch
+        ? (read.gatewayId ?? undefined)
         : undefined;
     writtenFor ??= onScreen;
     if (attachments.length > 0) {
@@ -5559,6 +5557,14 @@ export class ClawtrateClient {
           // Files attached for another gateway stay here, and the message waits for it.
           if (!message.retryGatewayId && errorMessage(error) === ANOTHER_GATEWAY)
             this.parkNotSent(key, messageId, "another-gateway", WRITTEN_FOR_ANOTHER_GATEWAY);
+          // The connection ended during the check, the host still pointed where it was: no
+          // gateway was named against it, so it waits for the next connection, as above.
+          else if (
+            errorMessage(error) !== ANOTHER_GATEWAY &&
+            this.epoch !== epoch &&
+            this.target === retryStamp.target
+          )
+            continue;
           else this.failDelivery(key, messageId, error, false);
           return;
         }
@@ -10027,10 +10033,20 @@ export class ClawtrateClient {
 
   /** The task was archived or deleted: its queued messages never run (F-420). */
   private cancelAllQueued(key: string): void {
+    // Only this connection's gateway can have archived or deleted it: a message written for
+    // another gateway at the same address waits for that one, its files kept. Before the
+    // connection names itself, only what was written on it unnamed is its own.
+    const here = this.state.connection.gatewayId;
+    const ours = (id: string) => {
+      const written = this.outgoing(key, id)?.gatewayId;
+      return written === undefined
+        ? this.unnamedSends.get(id)?.epoch === this.epoch
+        : written === here;
+    };
     this.updateActivity(key, (activity) => {
       let next = activity;
       for (const run of activity.runs) {
-        if (run.state !== "queued") continue;
+        if (run.state !== "queued" || !ours(run.id)) continue;
         this.dropAttachments(run.id);
         this.outboxOrigins.delete(run.id);
         this.unnamedSends.delete(run.id);
@@ -11987,7 +12003,7 @@ export class ClawtrateClient {
     const row = sessionOfRow(this.rows.get(capId(key, MAX_ID_CHARS)));
     if (row !== null) return row;
     const read = this.historyReads.get(key);
-    return read?.epoch === this.epoch ? read.session : null;
+    return read?.epoch === this.epoch && !read.rereading ? read.session : null;
   }
 
   /**
@@ -12036,14 +12052,16 @@ export class ClawtrateClient {
     if (transcript?.status !== "ready" || transcript.hasMore) return false;
     const read = this.historyReads.get(key);
     const row = sessionOfRow(this.rows.get(id));
-    if (read?.epoch !== this.epoch || otherSession(read.session, row)) return false;
+    if (read?.epoch !== this.epoch || read.rereading || otherSession(read.session, row))
+      return false;
     const kept = this.firstMessageTitles.get(id);
     // Search can open a task by its key before its row is known, so the read may be another
     // session's; a new task's row or creation names its session before history answers.
     if (read.session === null && (row ?? kept?.session ?? null) !== null) {
       // Read again in the session the row now names.
+      // It stays the conversation on screen, and its gateway what is written there, until then.
       if (row !== null) {
-        this.historyReads.delete(key);
+        read.rereading = true;
         void this.loadTranscript(key, false, null);
       }
       return false;
