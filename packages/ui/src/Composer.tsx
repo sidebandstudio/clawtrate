@@ -650,22 +650,26 @@ export function Composer({
   // Pictures are drawn one at a time, in the order they are listed: a decode at full size can be
   // large. The next is taken whenever the list changes and none is being drawn, so a picture whose
   // send was refused is drawn again when it comes back; one removed, sent or left takes nothing.
-  const drawingOne = useRef(false);
+  // `drawn` counts thumbnails, in the same update as each: one being drawn waits for the count it
+  // will bring, so a render from before its thumbnail arrived never takes the same picture again.
+  const [drawn, setDrawn] = useState(0);
+  const drawingOne = useRef<{ count: number } | null>(null);
   useEffect(() => {
-    if (drawingOne.current) return;
+    if (drawingOne.current && drawn < drawingOne.current.count) return;
+    drawingOne.current = null;
     const next = files.find((each) => each.drawing);
     if (!next?.drawing) return;
-    drawingOne.current = true;
     const { key } = next;
+    drawingOne.current = { count: drawn + 1 };
     void previewOf(next.drawing)
       .catch(() => null)
       .then((preview) => {
-        drawingOne.current = false;
+        setDrawn((count) => count + 1);
         setFiles((current) =>
           current.map((each) => (each.key === key ? { ...each, preview, drawing: null } : each)),
         );
       });
-  }, [files]);
+  }, [files, drawn]);
 
   // The host takes a file once the gateway's limits admit it: at once when it is chosen, or
   // after a reconnect brings a policy that does.
