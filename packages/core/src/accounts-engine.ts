@@ -2061,8 +2061,9 @@ export class AccountsEngine {
    * The confirmation of sign-in `id`, begun on `began`'s connection (#1008): `owned()` holds while
    * it still belongs to that sign-in, connection and gateway and hasn't been stopped; `race` ends
    * an await at once when it is stopped; `waits` ends its reads' waits then, or when
-   * `ACCOUNT_STATUS_WAIT_MS` has passed since it began, the gateway's own hints included. `end()`
-   * leaves no timer or listener.
+   * `ACCOUNT_STATUS_WAIT_MS` has passed since it began, the gateway's own hints included. The bound
+   * covers the two reads; what comes after them takes its ordinary request time. `end()` leaves
+   * no timer or listener.
    */
   private beginConfirmation(id: string, began: ReadStamp): Confirmation {
     const { ctx } = this;
@@ -2154,7 +2155,9 @@ export class AccountsEngine {
     // after its save. Each read goes out only while it still belongs to this sign-in on this
     // connection and gateway, one after the other; one the gateway answers as not ready, or
     // refuses with no reason (its account catalogue replaced under the read, OpenClaw 2026.11.10
-    // and later), is asked again. All of it within `ACCOUNT_STATUS_WAIT_MS`.
+    // and later), is asked again. The two reads, their attempts and waits fit in
+    // `ACCOUNT_STATUS_WAIT_MS`; recording the account's kind and the lock checks after them take
+    // their ordinary request time, as before.
     const confirmation = this.beginConfirmation(id, stamp);
     const { owned, race } = confirmation;
     try {
@@ -2163,29 +2166,34 @@ export class AccountsEngine {
       // a failed Check now: a press begun before it sends nothing after it.
       const read = async (agentId: string) => {
         if (!owned()) throw new ConfirmationEnded();
-        const { seq, out } = this.statusRead(ctx, [agentId], () =>
-          ctx.readAgain(
-            () =>
-              owned()
-                ? // Each read has the time left, not a request's own 60 s: one the gateway never
-                  // answers (a gateway restarting) ends with the bound, as a read not ready (#1253).
-                  ctx
-                    .request(
-                      "models.authStatus",
-                      { ...(ctx.bots().length > 0 ? { agentId } : {}), refresh: true },
-                      { timeoutMs: Math.max(1, confirmation.left()) },
-                    )
-                    .catch((error: unknown) => {
-                      if (owned() && confirmation.left() <= 0) return noAnswerInTime();
-                      throw error;
-                    })
-                : Promise.reject(new ConfirmationEnded()),
-            owned,
-            {
-              notReady: (answer) => unavailableReason(answer) !== null,
-              stop: confirmation.waits,
-            },
-          ),
+        // Each attempt is its own read, numbered and stamped as it is sent: a press begun before
+        // an attempt sends nothing after it (Unlock's guard), and a failure is said at the newest.
+        let seq = 0;
+        const out = ctx.readAgain(
+          () => {
+            if (!owned()) return Promise.reject(new ConfirmationEnded());
+            const attempt = this.statusRead(ctx, [agentId], () =>
+              // Each attempt has the time left, not a request's own 60 s: one the gateway never
+              // answers (a gateway restarting) ends with the bound, as a read not ready (#1253).
+              ctx
+                .request(
+                  "models.authStatus",
+                  { ...(ctx.bots().length > 0 ? { agentId } : {}), refresh: true },
+                  { timeoutMs: Math.max(1, confirmation.left()) },
+                )
+                .catch((error: unknown) => {
+                  if (owned() && confirmation.left() <= 0) return noAnswerInTime();
+                  throw error;
+                }),
+            );
+            seq = attempt.seq;
+            return attempt.out;
+          },
+          owned,
+          {
+            notReady: (answer) => unavailableReason(answer) !== null,
+            stop: confirmation.waits,
+          },
         );
         let view: BotView;
         try {

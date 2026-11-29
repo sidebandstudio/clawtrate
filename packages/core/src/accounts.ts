@@ -44,13 +44,16 @@ export const MAX_LOCK_CHECKS = 32;
 /** Bots whose `models.authStatus` is read at once. */
 export const ACCOUNT_READ_CONCURRENCY = 4;
 /**
- * How long the reads that confirm a sign-in may take, in all, while the gateway answers that the
- * account status isn't ready yet (#1008): OpenClaw rebuilds its account catalogue after an account
- * changes, and 2026.11.10 and later refuse a refreshed read whose catalogue was replaced under it.
- * The reads are asked again 1, 2, 4 and 8 seconds apart, or as the gateway asks, within it; then
- * the sign-in says "Signed in, not confirmed".
+ * How long the two reads that confirm a sign-in may take, their attempts and waits together,
+ * while the gateway answers that the account status isn't ready yet (#1008): OpenClaw rebuilds
+ * its account catalogue after an account changes, and 2026.11.10 and later refuse a refreshed read
+ * whose catalogue was replaced under it. A read is asked again 1, 2, 4 and 8 seconds apart, or as
+ * the gateway asks: 15 seconds of waits. The 5 seconds above them are for the attempts themselves,
+ * so the fourth is sent and can be answered (in the traces a read answered in 0.1 to 0.3 s). Then
+ * the sign-in says "Signed in, not confirmed". Recording the account and the lock checks after the
+ * reads are not in it: they take their ordinary request time.
  */
-export const ACCOUNT_STATUS_WAIT_MS = 15_000;
+export const ACCOUNT_STATUS_WAIT_MS = 20_000;
 /** A label: trimmed, 1 to 32 characters (bots.md section 22). */
 export const MAX_LABEL_CHARS = 32;
 /**

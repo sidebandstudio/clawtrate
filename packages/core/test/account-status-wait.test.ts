@@ -57,7 +57,8 @@ type Fake = Awaited<ReturnType<typeof accountsClient>>["fake"];
 /**
  * A client whose sign-in, once the gateway has answered its last step, has its status reads
  * answered by `script` until it has its result. `log` lists what the gateway saw in order: the
- * save's answer (`saved`), then each status read's bot; `most` is how many reads were out at once.
+ * save's answer (`saved`), then each status read's bot; a read sent while the sign-in was still
+ * under way, before that answer, is logged too (`early:<bot>`). `most` is how many were out at once.
  */
 async function confirming(
   script: Script,
@@ -78,7 +79,11 @@ async function confirming(
   };
   fake.gateway.handlers["models.authStatus"] = async (params) => {
     const { agentId } = params as { agentId: string };
-    if (!seen.saved || accounts().signIn?.result != null) return status(params);
+    if (!seen.saved) {
+      if (accounts().signIn?.result === null) seen.log.push(`early:${agentId}`);
+      return status(params);
+    }
+    if (accounts().signIn?.result != null) return status(params);
     const n = reads(agentId);
     seen.log.push(agentId);
     seen.out += 1;
@@ -149,11 +154,11 @@ describe("#1008: the reads that confirm a sign-in ask again while the status isn
     client.stop();
   });
 
-  it("a gateway's hint that would pass the bound is cut to it", async () => {
+  it("a gateway's hint is waited for, and one that would pass the bound is cut to it", async () => {
     const { client, accounts, seen, reads, start } = await confirming(
       onMain(() => new GatewayError(HINTED)),
-      // The waits are the gateway's: 8 s each, so the second would end past the 15 s.
-      { readAgainMs: 8_000, later: true },
+      // The client's own first wait, 1 s, is below the gateway's 8 s.
+      { readAgainMs: 1_000, later: true },
     );
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     void start();
@@ -163,10 +168,26 @@ describe("#1008: the reads that confirm a sign-in ask again while the status isn
       if (!first && reads("main") === 1) first = Date.now();
     }
     expect(accounts().signIn).toMatchObject({ stage: "unverified", result: { readFailed: true } });
-    // One read at once and one 8 s later; the next wait would end at 16 s, past the bound.
-    expect(reads("main")).toBe(2);
+    // At 0, 8 and 16 s, each after the gateway's 8 s; the next would come at 24 s, past the bound.
+    expect(reads("main")).toBe(3);
     expect(Date.now() - first).toBeLessThanOrEqual(ACCOUNT_STATUS_WAIT_MS + 500);
     expect(seen.log.filter((each) => each !== "saved" && each !== "main")).toEqual([]);
+    vi.useRealTimers();
+    client.stop();
+  });
+
+  it("at the default waits, the fourth time it is asked again is sent and can confirm", async () => {
+    const { client, accounts, reads, start } = await confirming(
+      onMain((n) => (n < 4 ? NOT_READY : "ready")),
+      // The client's own waits, 1, 2, 4 and 8 s, not a test's shortened ones.
+      { readAgainMs: 1_000, later: true },
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    void start();
+    for (let step = 0; step < 400 && accounts().signIn?.result == null; step += 1)
+      await vi.advanceTimersByTimeAsync(100);
+    expect(accounts().signIn).toMatchObject({ stage: "connected", result: { readFailed: false } });
+    expect(reads("main")).toBe(5);
     vi.useRealTimers();
     client.stop();
   });
@@ -343,6 +364,14 @@ async function engineConfirming(
   const status = real.fake.gateway.handlers["models.authStatus"]!;
   const config = real.fake.gateway.handlers["config.get"]!;
   let state = JSON.parse(JSON.stringify(real.client.state.accounts)) as AccountsState;
+  // A new engine numbers its reads afresh: nothing it reads carries the first engine's numbers.
+  state = {
+    ...state,
+    bindings: state.bindings.map((b) => ({
+      ...b,
+      evidence: { ...b.evidence, readSeq: null, attemptSeq: null, startedSeq: null },
+    })),
+  };
   const bots = real.client.state.accounts.bindings.map((b) => ({
     id: b.botId,
     name: b.botId,
@@ -511,4 +540,69 @@ describe("#1253: a confirmation's read the gateway never answers ends with the b
     expect(vi.getTimerCount()).toBe(0);
     vi.useRealTimers();
   });
+});
+
+describe("#1008: each attempt of a confirmation is its own read", () => {
+  it("a retry is stamped when it is sent, so a press begun before it sees it (Unlock's guard)", async () => {
+    const waiting = deferred<void>();
+    let otto = (): { startedSeq: number | null } => ({ startedSeq: null });
+    let retried: number | null = null;
+    const { engine, state } = await engineConfirming((agentId, n) => {
+      // otto's reads: the confirmation's first, the press's, then the confirmation's retry.
+      if (agentId !== "otto" || n === 1 || n > 2) return "ready";
+      if (n === 0) {
+        waiting.resolve();
+        return "not-ready";
+      }
+      // The retry, read just after it was sent: its stamp, before anything else reads otto.
+      return Promise.resolve().then(() => {
+        retried = otto().startedSeq;
+      });
+    });
+    otto = () => state().bindings.find((b) => b.botId === "otto")!.evidence;
+    const confirmed = engine.recheckSignIn();
+    await waiting.promise;
+    const first = otto().startedSeq!;
+    // A read of otto begun while the confirmation waits to ask again, as Unlock's own read is.
+    await engine.checkLock("otto");
+    const pressed = otto().startedSeq!;
+    expect(pressed).toBeGreaterThan(first);
+    await confirmed;
+    // The retry went out after it under a later number: the guard's "a read sent after mine".
+    expect(retried).toBeGreaterThan(pressed);
+  });
+});
+
+describe("#1008: what ends a confirmation ends it while its request is silent", () => {
+  it("Cancel during a silent lock check: it ends at once", async () => {
+    const silent = new Promise<void>(() => {});
+    // otto's second read is the first lock check's; the gateway never answers it.
+    const { client, accounts, reads } = await confirming((agentId, n) =>
+      agentId === "otto" && n === 1 ? silent : "ready",
+    );
+    await until(() => reads("otto") === 2);
+    const pressed = Date.now();
+    await client.cancelSignIn();
+    await until(() => accounts().signIn?.result != null);
+    expect(Date.now() - pressed).toBeLessThan(500);
+    expect(accounts().signIn?.stage).toBe("unverified");
+    client.stop();
+  });
+
+  for (const how of ["onClose", "reset"] as const)
+    it(`the engine's own ${how} during a silent read: it ends at once`, async () => {
+      const out = deferred<void>();
+      const silent = new Promise<void>(() => {});
+      const { engine, sent } = await engineConfirming((agentId) => {
+        if (agentId !== "main") return "ready";
+        out.resolve();
+        return silent;
+      });
+      const confirmed = engine.recheckSignIn();
+      await out.promise;
+      engine[how]();
+      const ended = await Promise.race([confirmed.then(() => true), sleep(300).then(() => false)]);
+      expect(ended).toBe(true);
+      expect(sent).toEqual(["main"]);
+    });
 });
