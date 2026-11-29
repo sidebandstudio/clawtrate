@@ -1545,6 +1545,37 @@ describe("a failure rebuilt from history without details", () => {
   });
 });
 
+describe("a failure's reason longer than its line holds (#1296)", () => {
+  const long = `The page couldn't be opened because ${"the profile it was given ".repeat(4)}was locked by another window.`;
+
+  it("ends the line with an ellipsis and keeps the reason whole beside it", () => {
+    const l = lineOf(
+      call("browser", { action: "open" }, { isError: true, text: long, details: { error: long } }),
+    );
+    expect(l.detail).toHaveLength(120);
+    expect(l.detail.endsWith("…")).toBe(true);
+    expect(long.startsWith(l.detail.slice(0, -1))).toBe(true);
+    expect(l.uncut).toBe(long);
+  });
+
+  it("a reason the line holds is the line, with nothing kept beside it", () => {
+    const l = lineOf(
+      call("browser", { action: "open" }, { isError: true, text: "No display is attached." }),
+    );
+    expect(l.detail).toBe("No display is attached.");
+    expect(l.uncut).toBeUndefined();
+  });
+
+  it("with Show commands off, the whole reason names no command either", () => {
+    const said = `${long} (Command exited with code 1)`;
+    const l = lineOf(call("exec", { command: "make" }, { isError: true, text: said }), {
+      quiet: true,
+    });
+    expect(l.uncut!.startsWith(long)).toBe(true);
+    expect(l.uncut).not.toContain("exited with code");
+  });
+});
+
 describe("the gateway's name map for tool servers", () => {
   it("knows a tool-server call from its start, folds it by server and tool, and lets the result overrule it", () => {
     const ctx = {

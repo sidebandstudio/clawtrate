@@ -29,8 +29,15 @@ import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.
 import { ShelfRow } from "./Composer.tsx";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
-import { Markdown } from "./Markdown.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
+import {
+  CUT_WORDS,
+  CutMarkdown,
+  CutNotice,
+  cutOf,
+  useWholeReadsContext,
+  wholeMessageText,
+} from "./whole-text.tsx";
 import {
   itemText,
   messageOf,
@@ -39,11 +46,13 @@ import {
   reactionRefused,
   reactionSaid,
   replyQuoteWords,
+  userCut,
+  type CutRef,
   type MessageRef,
 } from "./message-words.ts";
 
 // The words and the message a Copy takes live in `message-words.ts`, which the phone reads too.
-export { itemText, messageOf, REACTIONS, type MessageRef };
+export { itemText, messageOf, REACTIONS, userCut, type MessageRef };
 
 /** How long a touch on a message is held before its actions show. */
 const LONG_PRESS_MS = 500;
@@ -237,6 +246,7 @@ export function MessageActions({
   const turnRef = unitRef;
   const role = message.role;
   const env = useMessages();
+  const reads = useWholeReadsContext();
   const bridge = useBridge();
   const [menu, setMenu] = useState<null | "react" | "more">(null);
   const [place, setPlace] = useState<Placement | null>(null);
@@ -561,6 +571,13 @@ export function MessageActions({
   const copy = async (text: string, what: string) => {
     env.announce((await copyText(text)) === "copied" ? `Copied ${what}` : "Couldn't copy.");
   };
+  // A message drawn in part is read whole first; one that can't be is said, and nothing is copied.
+  const copyWhole = () =>
+    wholeMessageText(message, reads).then(
+      (text) => copy(text, "text"),
+      (error: unknown) =>
+        env.announce(`${CUT_WORDS.copyFailed} ${error instanceof Error ? error.message : error}`),
+    );
   const moreEntries: MenuEntry[] = [
     {
       kind: "item",
@@ -568,7 +585,7 @@ export function MessageActions({
       onSelect: () => {
         setMenu(null);
         moreRef.current?.focus();
-        void copy(message.text, "text");
+        void copyWhole();
       },
     },
     {
@@ -728,14 +745,25 @@ const accepted = (message: OutgoingMessage) =>
  * names the message. Only what the gateway has counts as a reply (`count`).
  */
 export function repliesTo(transcript: Transcript, messageId: string) {
-  const history: Array<{ key: string; role: "user" | "assistant"; text: string }> = [];
+  // Each with its cut mark (#1257): a reply drawn in part says so in the thread too.
+  const history: Array<{
+    key: string;
+    role: "user" | "assistant";
+    text: string;
+    cut?: CutRef | undefined;
+  }> = [];
   for (const item of transcript.items) {
     if (item.role === "user" && item.replyTo?.id === messageId)
-      history.push({ key: item.id, role: "user", text: itemText(item) });
+      history.push({ key: item.id, role: "user", text: itemText(item), cut: userCut(item) });
     if (item.role !== "assistant") continue;
     item.blocks.forEach((block, index) => {
       if (block.kind === "text" && block.replyToId === messageId)
-        history.push({ key: `${item.id}:${index}`, role: "assistant", text: block.text });
+        history.push({
+          key: `${item.id}:${index}`,
+          role: "assistant",
+          text: block.text,
+          cut: cutOf(item, index),
+        });
     });
   }
   const pending = transcript.outbox.filter(
@@ -868,6 +896,13 @@ export function ThreadView({ messageId, onClose }: { messageId: string; onClose:
     if (!watched || !announce) return;
     reconcileReplyReceipts(sent.current, watched).forEach(() => announce("Reply sent"));
   }, [watched, announce, added]);
+  const reads = useWholeReadsContext();
+  const rootCut = watched ? messageOf(watched, messageId)?.cut : undefined;
+  // Replying to a message drawn in part reads it whole first, once: a failure is said under it.
+  useEffect(() => {
+    if (rootCut && reads && reads.get(rootCut.itemId) === undefined)
+      void reads.read(rootCut.itemId).catch(() => {});
+  }, [rootCut?.itemId]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!env) return null;
   const transcript = env.transcript;
   const root = messageOf(transcript, messageId);
@@ -898,14 +933,21 @@ export function ThreadView({ messageId, onClose }: { messageId: string; onClose:
       setError(failure instanceof Error ? failure.message : String(failure));
     }
   };
-  const line = (item: { role: string; text: string; author?: string }, key: string) => (
-    <div className="thread-msg" data-role={item.role} key={key} data-testid="thread-message">
-      <p className="thread-author">{item.author ?? (item.role === "user" ? "You" : env.botName)}</p>
-      <div className="bubble">
-        <Markdown text={item.text} />
+  const line = (
+    item: { role: string; text: string; author?: string; cut?: CutRef | undefined },
+    key: string,
+  ) => {
+    const role = item.role === "user" ? "user" : "assistant";
+    return (
+      <div className="thread-msg" data-role={item.role} key={key} data-testid="thread-message">
+        <p className="thread-author">{item.author ?? (role === "user" ? "You" : env.botName)}</p>
+        <div className="bubble">
+          <CutMarkdown text={item.text} cut={item.cut} role={role} />
+        </div>
+        <CutNotice text={item.text} cut={item.cut} role={role} />
       </div>
-    </div>
-  );
+    );
+  };
   const act = (action: () => unknown) => {
     const result = action();
     if (result instanceof Promise) result.catch(() => {});
