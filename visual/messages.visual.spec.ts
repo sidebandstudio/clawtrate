@@ -165,7 +165,7 @@ async function holdOn(
  */
 async function addMessages(
   page: Page,
-  add: Array<{ id: string; role: "user" | "assistant"; text: string }>,
+  add: Array<{ id: string; role: "user" | "assistant"; text: string; replyTo?: string }>,
 ): Promise<void> {
   await page.evaluate((add) => {
     const fixture = (
@@ -177,7 +177,7 @@ async function addMessages(
       const task = "agent:otto:disk-space";
       const transcript = state.transcripts[task]!;
       const at = transcript.items.at(-1)!.timestamp ?? 0;
-      const items = add.map(({ id, role, text }, index) => ({
+      const items = add.map(({ id, role, text, replyTo }, index) => ({
         id: `${id}:1`,
         role,
         timestamp: at + 60_000 * (index + 1),
@@ -186,6 +186,8 @@ async function addMessages(
         ],
         model: null,
         messageId: id,
+        // A reply, as the gateway marks one: by the id of the message it answers.
+        ...(replyTo ? { replyTo: { id: replyTo, text: "Earlier words.", sender: "Otto" } } : {}),
       }));
       return {
         ...state,
@@ -227,15 +229,9 @@ const onScreen = (page: Page) =>
     };
   });
 
-/**
- * The page at twice its size, as a pinch zoom leaves it, showing its top and one side. The page
- * scale is set through the browser, since a headless one takes no pinch; then a point at that
- * side's edge, brought into view, moves what shows over to it.
- */
-async function pinchZoom(page: Page, side: "left" | "right"): Promise<void> {
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
-  await page.evaluate((side) => {
+/** What a zoomed page shows, moved to its top and one side: a point at that edge, brought into view. */
+const panTo = (page: Page, side: "left" | "right") =>
+  page.evaluate((side) => {
     const mark = document.createElement("div");
     const style = { position: "fixed", top: "0", [side]: "0", width: "1px", height: "1px" };
     Object.assign(mark.style, style);
@@ -243,8 +239,82 @@ async function pinchZoom(page: Page, side: "left" | "right"): Promise<void> {
     mark.scrollIntoView({ block: "nearest", inline: "nearest" });
     mark.remove();
   }, side);
+
+/**
+ * The page at twice its size, as a pinch zoom leaves it, showing its top and one side. The page
+ * scale is set through the browser, since a headless one takes no pinch.
+ */
+async function pinchZoom(page: Page, side: "left" | "right"): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+  await panTo(page, side);
   await expect.poll(() => page.evaluate(() => window.visualViewport!.scale)).toBe(2);
 }
+
+/**
+ * What keeps a bar's buttons from a finger: each point of a button's 44 px area that another
+ * control takes, and each area that reaches past what shows on the screen.
+ */
+async function outOfReach(page: Page, buttons: Locator): Promise<string[]> {
+  const shows = await onScreen(page);
+  const lost: string[] = [];
+  for (const button of await buttons.all()) {
+    lost.push(...(await unreached(button)));
+    const area = await touchSquare(button);
+    if (
+      area.left < shows.left ||
+      area.right > shows.right ||
+      area.top < shows.top ||
+      area.bottom > shows.bottom
+    )
+      lost.push(`${await button.getAttribute("aria-label")} past what shows`);
+  }
+  return lost;
+}
+
+/** Where the transcript's text shows whole: past the fade its mask draws under the header or strip. */
+const fadeEnd = (page: Page) =>
+  page.getByTestId("transcript").evaluate((el) => {
+    const stops = [...getComputedStyle(el).maskImage.matchAll(/([\d.]+)px/g)];
+    return el.getBoundingClientRect().top + Number(stops.at(-1)![1]);
+  });
+
+/** The gateway out of reach: the status strip shows, with Retry, and write access stays. */
+const loseConnection = (page: Page) =>
+  page.evaluate(() => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+      }
+    ).clawtrateFixture;
+    fixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, status: "error" },
+    }));
+  });
+
+/** Record each element whose style the page reads from here on. */
+const recordStyleReads = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as { styled: Element[] };
+    const read = window.getComputedStyle;
+    w.styled = [];
+    window.getComputedStyle = (el, pseudo) => (w.styled.push(el), read.call(window, el, pseudo));
+  });
+
+/** The recorded controls whose style was read, and the text of those more than 44 px off the view. */
+const styleReadsFar = (page: Page) =>
+  page.evaluate(() => {
+    const view = document.querySelector(".transcript")!.getBoundingClientRect();
+    const controls = (window as unknown as { styled: Element[] }).styled.filter((el) =>
+      el.matches("a[href], button, input, select, summary, textarea"),
+    );
+    const far = controls.filter((el) => {
+      const box = el.getBoundingClientRect();
+      return box.bottom < view.top - 44 || box.top > view.bottom + 44;
+    });
+    return { controls: controls.length, far: far.map((el) => el.textContent) };
+  });
 
 /** Four reactions, each a pill of its own. */
 const FOUR: MessageReaction[] = ["👍", "❤️", "🎉", "👀"].map((emoji) => ({
@@ -1349,14 +1419,33 @@ for (const width of [320, 390]) {
         await holdOn(message, bubble, { x, y: 20 });
         const buttons = message.getByTestId("message-actions").getByRole("button");
         await expect(buttons).toHaveCount(3);
-        for (const button of await buttons.all()) {
-          expect(await unreached(button)).toEqual([]);
-          const area = await touchSquare(button);
-          expect(area.left).toBeGreaterThanOrEqual(shows.left);
-          expect(area.right).toBeLessThanOrEqual(shows.right);
-          expect(area.top).toBeGreaterThanOrEqual(shows.top);
-          expect(area.bottom).toBeLessThanOrEqual(shows.bottom);
-        }
+        expect(await outOfReach(page, buttons)).toEqual([]);
+      });
+
+      test(`F-066: when the screen is zoomed 2× and then panned while a held message ${whose} shows its actions, they move within what shows, each button with its 44 px hit area`, async ({
+        page,
+      }) => {
+        await open(page);
+        const row = role === "user" ? "row-3" : "row-4-1";
+        const message = page.locator(`[data-message="${row}"]`);
+        const bubble = message.locator(".msg > .bubble");
+        await topAt(bubble, 200);
+        await settle(page);
+        await holdOn(message);
+        const actions = message.getByTestId("message-actions");
+        const buttons = actions.getByRole("button");
+        await expect(buttons).toHaveCount(3);
+        expect(await outOfReach(page, buttons)).toEqual([]);
+        // Zoomed in on the bubble's side, then panned to the page's other half, where part of the
+        // bubble still shows.
+        await pinchZoom(page, role === "user" ? "right" : "left");
+        await expect.poll(() => outOfReach(page, buttons)).toEqual([]);
+        await panTo(page, role === "user" ? "left" : "right");
+        await expect
+          .poll(() => page.evaluate(() => window.visualViewport!.offsetLeft))
+          .toBe(role === "user" ? 0 : width / 2);
+        await expect.poll(() => outOfReach(page, buttons)).toEqual([]);
+        await expect(actions).toHaveAttribute("data-open", "true");
       });
 
       test(`F-066 F-283: a held message ${whose} just under the header keeps its actions off its four reaction pills, each button and pill with its 44 px hit area`, async ({
@@ -1432,18 +1521,7 @@ for (const width of [320, 390]) {
       }) => {
         await open(page);
         await shortThenLong(page);
-        // The gateway can't be reached: the strip shows, with Retry, and write access stays.
-        await page.evaluate(() => {
-          const fixture = (
-            window as unknown as {
-              clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
-            }
-          ).clawtrateFixture;
-          fixture.setState((state) => ({
-            ...state,
-            connection: { ...state.connection, status: "error" },
-          }));
-        });
+        await loseConnection(page);
         const strip = page.getByTestId("status-strip");
         const retry = strip.getByRole("button", { name: "Retry now" });
         await expect(retry).toBeVisible();
@@ -1460,14 +1538,45 @@ for (const width of [320, 390]) {
         for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
         expect(await unreached(retry)).toEqual([]);
         // And where they show: past the fade the transcript's mask draws under the strip.
-        const shown = await page.getByTestId("transcript").evaluate((el) => {
-          const stops = [...getComputedStyle(el).maskImage.matchAll(/([\d.]+)px/g)];
-          return el.getBoundingClientRect().top + Number(stops.at(-1)![1]);
-        });
+        const shown = await fadeEnd(page);
         for (const button of await buttons.all()) {
           const box = (await button.boundingBox())!;
           expect(box.y + box.height / 2 - 22).toBeGreaterThanOrEqual(shown);
         }
+      });
+
+      test(`F-066: when the connection drops while a short held message ${whose} just under the header shows its actions, they move past the status strip's fade and off Retry, each button and Retry with its 44 px hit area`, async ({
+        page,
+      }) => {
+        await open(page);
+        await shortThenLong(page);
+        const message = page.locator('[data-message="row-short"]');
+        const header = (await page.locator(".conversation-header").boundingBox())!;
+        await topAt(message.locator(".msg > .bubble"), header.y + header.height + 10);
+        await settle(page);
+        const strip = page.getByTestId("status-strip");
+        await expect(strip).toHaveCount(0);
+        await holdOn(message);
+        const actions = message.getByTestId("message-actions");
+        const buttons = actions.getByRole("button");
+        await expect(buttons).toHaveCount(3);
+        for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
+        const before = await fadeEnd(page);
+        // The drop, while they show: the strip comes over the top of the transcript, whose mask
+        // fades further down while its box keeps its size.
+        await loseConnection(page);
+        const retry = strip.getByRole("button", { name: "Retry now" });
+        await expect(retry).toBeVisible();
+        const shown = await fadeEnd(page);
+        expect(shown).toBeGreaterThan(before);
+        await expect(actions).toHaveAttribute("data-open", "true");
+        for (const button of await buttons.all()) {
+          await expect
+            .poll(async () => (await touchSquare(button)).top)
+            .toBeGreaterThanOrEqual(shown);
+          expect(await unreached(button)).toEqual([]);
+        }
+        expect(await unreached(retry)).toEqual([]);
       });
     }
 
@@ -1566,29 +1675,39 @@ for (const width of [320, 390]) {
       const message = page.locator('[data-message="row-link-110"]');
       await message.evaluate((el) => el.scrollIntoView({ block: "center" }));
       await settle(page);
-      // Each element whose style the page reads from here on.
-      await page.evaluate(() => {
-        const w = window as unknown as { styled: Element[] };
-        const read = window.getComputedStyle;
-        w.styled = [];
-        window.getComputedStyle = (el, pseudo) => (
-          w.styled.push(el),
-          read.call(window, el, pseudo)
-        );
-      });
+      await recordStyleReads(page);
       await holdOn(message);
       await expect(message.getByTestId("message-actions").getByRole("button")).toHaveCount(3);
-      const read = await page.evaluate(() => {
-        const view = document.querySelector(".transcript")!.getBoundingClientRect();
-        const controls = (window as unknown as { styled: Element[] }).styled.filter((el) =>
-          el.matches("a[href], button, input, select, summary, textarea"),
-        );
-        const far = controls.filter((el) => {
-          const box = el.getBoundingClientRect();
-          return box.bottom < view.top - 44 || box.top > view.bottom + 44;
-        });
-        return { controls: controls.length, far: far.map((el) => el.textContent) };
-      });
+      const read = await styleReadsFar(page);
+      expect(read.controls).toBeGreaterThan(0);
+      expect(read.far).toEqual([]);
+    });
+
+    test("F-066 F-283: holding the top of a long message reads the style of none of its reactions or its replies link far below the transcript's view", async ({
+      page,
+    }) => {
+      await open(page);
+      await addMessages(page, [
+        { id: "row-tall", role: "assistant", text: longText },
+        { id: "row-tall-reply", role: "user", text: "About that.", replyTo: "row-tall" },
+      ]);
+      await react(page, { "row-tall": FOUR });
+      const message = page.locator('[data-message="row-tall"]');
+      await expect(message.getByTestId("reaction")).toHaveCount(4);
+      await expect(message.getByTestId("replies-link")).toHaveCount(1);
+      const header = (await page.locator(".conversation-header").boundingBox())!;
+      await topAt(message.locator(".msg > .bubble"), header.y + header.height + 100);
+      await settle(page);
+      // Its reactions and replies link, under the bubble, lie more than 44 px below the view.
+      const view = (await page.getByTestId("transcript").boundingBox())!;
+      const under = (await message.getByTestId("reactions").boundingBox())!;
+      expect(under.y).toBeGreaterThan(view.y + view.height + 44);
+      await recordStyleReads(page);
+      await holdOn(message);
+      const buttons = message.getByTestId("message-actions").getByRole("button");
+      await expect(buttons).toHaveCount(3);
+      for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
+      const read = await styleReadsFar(page);
       expect(read.controls).toBeGreaterThan(0);
       expect(read.far).toEqual([]);
     });

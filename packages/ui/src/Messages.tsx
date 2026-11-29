@@ -328,12 +328,16 @@ export function MessageActions({
         : [];
     const nudged = Math.min(last, Math.max(first, top));
     const above = top - height - 4;
-    // Under the bubble: its reactions and replies link, as far as a touch on them reaches.
+    // Under the bubble: its reactions and replies link, as far as a touch on them reaches. As in
+    // takenIn, only one whose touch area can reach where the transcript shows has its style read.
     let under = box.bottom;
-    if (scroller)
-      for (const each of turn.querySelectorAll(CONTROLS))
-        if (!toolbar.contains(each) && each.getBoundingClientRect().top >= box.bottom)
-          under = Math.max(under, touchArea(each).bottom);
+    if (shown)
+      for (const each of turn.querySelectorAll(CONTROLS)) {
+        const at = each.getBoundingClientRect();
+        if (toolbar.contains(each) || at.top < box.bottom || !meets(at, shown, TOUCH_REACH))
+          continue;
+        under = Math.max(under, touchArea(each).bottom);
+      }
     const lowest = under - turnBox.top + reach + (scroller ? 2 : 0);
     const places = [
       ...(room
@@ -378,22 +382,31 @@ export function MessageActions({
   }, [turnRef, measure]);
 
   // A finger's bar is placed again when what is drawn over the transcript comes, goes or changes
-  // size, as Jump to latest does when a reply comes, and when the transcript's view does.
+  // size: Jump to latest when a reply comes, and the status strip, which widens the transcript's
+  // mask without resizing it, when the connection drops. Also when the transcript's view changes
+  // size, and when a pinch zoom moves or resizes what shows on the screen.
   useEffect(() => {
-    const over = held ? turnRef.current?.closest(".transcript")?.parentElement : null;
-    if (!over) return;
+    const transcript = held ? turnRef.current?.closest(".transcript") : null;
+    const wrap = transcript?.parentElement;
+    if (!transcript || !wrap) return;
+    const parents = new Set([wrap, transcript.closest(".conversation") ?? wrap]);
     const resized = new ResizeObserver(() => measure());
     // Each one is measured once when watched, so one that comes places the bar again.
     const watch = () => {
       resized.disconnect();
-      for (const each of over.children) resized.observe(each);
+      for (const parent of parents) for (const each of parent.children) resized.observe(each);
     };
     const changed = new MutationObserver(watch);
-    changed.observe(over, { childList: true });
+    for (const parent of parents) changed.observe(parent, { childList: true });
     watch();
+    const screen = window.visualViewport;
+    screen?.addEventListener("scroll", measure);
+    screen?.addEventListener("resize", measure);
     return () => {
       changed.disconnect();
       resized.disconnect();
+      screen?.removeEventListener("scroll", measure);
+      screen?.removeEventListener("resize", measure);
     };
   }, [held, turnRef, measure]);
 
