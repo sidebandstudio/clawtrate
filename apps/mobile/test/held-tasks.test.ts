@@ -1077,6 +1077,80 @@ describe("what a removal leaves, and what it says (#1282)", () => {
     expect(storage.data.has(DRAFTS_KEY)).toBe(false);
     client.stop();
   });
+
+  /** Disk space deleted while the store lets go of nothing: the line offers Try again. */
+  async function draftKept(drawnWith: Parameters<typeof draw>[1] = {}) {
+    const made = await phone();
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage, made.client.store);
+    await drafts.ready;
+    const disk = draftKey(made.client.state.connection, DISK);
+    drafts.set(disk, "Half a thought");
+    await act(() => sleep(10));
+    const [set, remove] = [storage.set.bind(storage), storage.delete.bind(storage)];
+    const store = { write: (): Promise<void> => Promise.reject(new Error("Keychain unavailable")) };
+    storage.set = (key, value) => store.write().then(() => set(key, value));
+    storage.delete = (key) => store.write().then(() => remove(key));
+    const drawn = await draw(made.client, drawnWith, drafts);
+    await choose((await hold(drawn, DISK))!, "Delete…");
+    await answer("Delete");
+    await settle(() => all(drawn, "task-notice-retry").length === 1);
+    expect(notice(drawn)).toBe(TASK_ACTION_WORDS.draftKeptAgain("Disk space"));
+    return { ...made, drawn, drafts, disk, store };
+  }
+
+  it("F-278: Try again after the key was made again leaves the new session's draft, and its line goes", async () => {
+    const { client, gateway, rows, drawn, drafts, disk, store } = await draftKept();
+    const again: Row = { ...DISK_ROW, agentId: "otto", sessionId: "s-again", updatedAt: 50 };
+    rows.set(DISK, again);
+    gateway.emit("sessions.changed", { ...again, sessionKey: DISK });
+    await settle(
+      () => client.state.tasksByBot.otto?.find((t) => t.key === DISK)?.sessionId === "s-again",
+    );
+    store.write = async () => {};
+    drafts.set(disk, "Words for the new task");
+    await press(one(drawn, "task-notice-retry"));
+    await act(() => sleep(10));
+    expect(drafts.get(disk)).toBe("Words for the new task");
+    expect(all(drawn, "task-notice")).toHaveLength(0);
+    client.stop();
+  });
+
+  it("F-278: Try again once the app is behind other apps clears nothing and can be pressed again", async () => {
+    const { client, drawn, drafts, disk, store } = await draftKept();
+    store.write = async () => {};
+    drafts.set(disk, "Words since");
+    native.appState = "background";
+    await press(one(drawn, "task-notice-retry"));
+    await act(() => sleep(10));
+    expect(drafts.get(disk)).toBe("Words since");
+    expect(notice(drawn)).toBe(TASK_ACTION_WORDS.connectionChanged);
+    native.appState = "active";
+    await press(one(drawn, "task-notice-retry"));
+    await act(() => sleep(10));
+    expect(drafts.get(disk)).toBe("");
+    expect(all(drawn, "task-notice")).toHaveLength(0);
+    client.stop();
+  });
+
+  it("F-278: a Try again that settles late leaves a newer line, whether it cleared the draft or not", async () => {
+    for (const cleared of [true, false]) {
+      const { client, drawn, store } = await draftKept({
+        answer: (command, result) =>
+          command.type === "archiveTask" ? { stoppedRun: true } : result,
+      });
+      const wrote = deferred<void>();
+      store.write = () => wrote.promise;
+      await press(one(drawn, "task-notice-retry"));
+      await choose((await hold(drawn, BACKUPS))!, "Archive");
+      await settle(() => all(drawn, "task-notice-restore").length === 1);
+      if (cleared) wrote.resolve();
+      else wrote.reject(new Error("Keychain unavailable"));
+      await act(() => sleep(10));
+      expect(all(drawn, "task-notice-restore")).toHaveLength(1);
+      client.stop();
+    }
+  });
 });
 
 describe("bound to the gateway and task it was opened for", () => {

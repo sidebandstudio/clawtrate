@@ -25,6 +25,8 @@ import {
   READ_AGAIN_TRIES,
   DISCOVERY_NOT_READY,
   LIVE_UPDATES_NOT_STARTED,
+  parseSidebar,
+  SIDEBAR_PREF_KEY,
   type AvatarChoice,
 } from "@clawtrate/core";
 import {
@@ -1625,6 +1627,91 @@ describe("the iOS app", () => {
       ...settings(true, false),
       ...hidden,
     ]);
+  });
+
+  it("F-014 F-027 F-244 F-399: on iPhone, swiping a bot's row shows Pin and Hide, and Pin makes it a tile; touching and holding the tile offers Unpin and Hide from sidebar, kept on this device where the gateway keeps no arrangement for it; Hide moves the bot into Hidden bots at the foot, and Unhide brings it back to its tile; a pin made on another device shows at once", async () => {
+    const row = { id: "bot-otto" };
+    const tile = { id: "pin-otto" };
+    await steps("pins-swipe", [
+      waitFor({ id: "home" }, 60_000),
+      scrollTo(row, "DOWN"),
+      { swipe: { from: row, direction: "LEFT" } },
+      waitFor({ id: "swipe-pin-otto", text: "Pin" }, 10_000),
+      see({ id: "swipe-hide-otto", text: "Hide" }),
+    ]);
+    await shoot("pins-swipe");
+    await steps("pins-pinned", [
+      tap({ id: "swipe-pin-otto" }),
+      waitFor(tile, 10_000),
+      notSee(row),
+      scrollTo(tile, "UP"),
+      { longPressOn: tile },
+      waitFor("Unpin", 10_000),
+      see("Hide from sidebar"),
+      see("This device only"),
+      // This session only reads: no New task.
+      notSee("New task"),
+    ]);
+    await shoot("pins-tile-sheet");
+    await steps("pins-hidden", [
+      tap("Hide from sidebar"),
+      waitGone(tile, 10_000),
+      scrollTo({ id: "hidden-toggle" }, "DOWN"),
+      tap({ id: "hidden-toggle" }),
+      waitFor({ id: "unhide-otto" }, 10_000),
+      see(row),
+    ]);
+    await shoot("pins-hidden");
+    // Its pin kept, as the desktop's own arrangement keeps it; then back as it was, for the checks
+    // after this one.
+    await steps("pins-unhidden", [
+      tap({ id: "unhide-otto" }),
+      waitGone({ id: "hidden-toggle" }, 10_000),
+      scrollTo(tile, "UP"),
+      { longPressOn: tile },
+      waitFor("Unpin", 10_000),
+      tap("Unpin"),
+      waitGone(tile, 10_000),
+      see(row),
+    ]);
+
+    // Pinned on another of the person's devices, which the check's own client plays: the gateway
+    // keeps it for them, and Home shows it at once.
+    const other = await operator("Clawtrate pins check", ["operator.read", "operator.write"]);
+    onTestFinished(() => other.close());
+    const held = await other.request<{ entries?: Record<string, unknown> }>("users.prefs.get", {
+      keys: [SIDEBAR_PREF_KEY],
+    });
+    const before = held.entries?.[SIDEBAR_PREF_KEY] ?? null;
+    const rev = before === null ? 0 : (parseSidebar(before).rev ?? 0);
+    const arranged = (pins: string[], at: number) => ({
+      pins,
+      sections: [],
+      hidden: [],
+      order: [],
+      rev: at,
+    });
+    const keep = async (value: unknown, expected: unknown) => {
+      const answer = await other.request<{ status?: string }>("users.prefs.set", {
+        entries: { [SIDEBAR_PREF_KEY]: value },
+        expectedEntries: { [SIDEBAR_PREF_KEY]: expected },
+      });
+      expect(answer.status).toBe("ok");
+    };
+    let now: unknown = arranged(["pip"], rev + 1);
+    await keep(now, before);
+    try {
+      await steps("pins-other-device", [waitFor({ id: "pin-pip" }, 60_000), see(row)]);
+      await shoot("pins-other-device");
+      // Nothing pinned again, on Home too.
+      await keep(arranged([], rev + 2), now);
+      now = arranged([], rev + 2);
+      await steps("pins-other-device-undone", [waitGone({ id: "pin-pip" }, 60_000)]);
+    } finally {
+      // The gateway's record as it was before (none deletes it), so the next read-only session
+      // keeps its arrangement on the phone, as this one did.
+      await keep(before, now);
+    }
   });
 
   it("on iPhone, Settings shows the gateway, this device and the read scope it holds, and the fonts' licenses; a reinstall offers the old gateway as a choice; Disconnect keeps the pairing until Reconnect, and Use another gateway forgets the gateway but keeps the device", async ({
