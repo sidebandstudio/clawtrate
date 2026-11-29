@@ -1568,15 +1568,109 @@ export function frame(): { width: number; data: Uint8Array; pointsWide: number |
   return { width: image.width, data: image.data, pointsWide: shown?.width ?? null };
 }
 
+// How `moves` tells motion from stillness (#500). Every creature's working pose loops every
+// WORKING_LOOP_MS and never holds a pose (`AVATAR_MOTIONS`), so a frame looks like the first only
+// when it lands at about the same point of the loop, or its mirror. By Marlow's bob alone, 4 px at
+// the iPhone's 3x, where a quarter pixel changes an edge's pixels by more than MOTION_TOLERANCE,
+// that is about one frame in seven. A frame is a whole-screen screenshot, decoded here. On a hosted
+// runner the first of a look took 8 to 19 s and each one after it 3 to 13 s, so the eight seconds
+// `moves` used to look could compare only one frame with the first.
+
+/** A creature's working pose repeats this often, in milliseconds. */
+export const WORKING_LOOP_MS = 600;
+/** More than this in any channel of any pixel of the region is motion. */
+export const MOTION_TOLERANCE = 24;
 /**
- * Whether a region of the screen changes from frame to frame: frames are taken
- * until one differs from the first within the region, or eight seconds pass.
- * `region` is in points, and `pointsWide` is the screen's width in points.
+ * The frames after the first that must all look like it before `moves` says still. Six, each at
+ * its own point of the loop, all do so by chance about once in 25,000 looks, by the bob alone.
+ */
+export const MOVES_FRAMES = 6;
+/**
+ * How long `moves` looks at the least after its first frame before it says still, as it did
+ * before: thirteen loops, so a hitch in the app shorter than this isn't taken for a still avatar.
+ */
+export const MOVES_MIN_MS = 8_000;
+/**
+ * When `moves` stops however few frames it has, counted from before its first frame, a frame past
+ * it at most: after a first frame of 19 s, frames of 13 s each still reach MOVES_FRAMES.
+ */
+export const MOVES_LIMIT_MS = 120_000;
+
+/**
+ * What `moves` has seen: how long its first frame took, the frames it compared with that one, by
+ * how long after the first began, the largest difference in any channel of any pixel, and its
+ * answer once it has one.
+ */
+export type Look = {
+  firstMs: number;
+  frames: number;
+  ms: number;
+  largest: number;
+  answer: "moved" | "still" | undefined;
+};
+
+/**
+ * `look` with one more frame, `next`, taken by `ms` after `first` began: "moved" once a frame
+ * differs from the first by more than MOTION_TOLERANCE, "still" once MOVES_FRAMES frames over
+ * MOVES_MIN_MS after the first was taken, or any number by MOVES_LIMIT_MS, all look like it, and
+ * no answer before.
+ */
+export function lookAgain(
+  look: Look,
+  first: readonly number[],
+  next: readonly number[],
+  ms: number,
+): Look {
+  let difference = 0;
+  for (let i = 0; i < first.length; i += 1)
+    difference = Math.max(difference, Math.abs(next[i]! - first[i]!));
+  const frames = look.frames + 1;
+  const still =
+    (frames >= MOVES_FRAMES && ms - look.firstMs >= MOVES_MIN_MS) || ms >= MOVES_LIMIT_MS;
+  return {
+    firstMs: look.firstMs,
+    frames,
+    ms,
+    largest: Math.max(look.largest, difference),
+    answer: difference > MOTION_TOLERANCE ? "moved" : still ? "still" : undefined,
+  };
+}
+
+/** A look as the run's notice gives it, pass or fail: how long a frame takes on this machine (#500). */
+export function lookWords(look: Look): string {
+  return (
+    `The avatar ${look.answer === "moved" ? "moved" : "stood still"}: ${look.frames + 1} frames ` +
+    `over ${(look.ms / 1000).toFixed(1)} s, the first in ${(look.firstMs / 1000).toFixed(1)} s, ` +
+    `the largest difference ${look.largest}.`
+  );
+}
+
+/**
+ * Why `moves` saw no motion, with none of the pictures: the frames it took and over how long, the
+ * largest difference it saw, and whether the avatar was still working on screen afterwards. A run
+ * that ended takes the avatar out of its working pose, into poses that mostly hold still.
+ */
+export function stillWords(look: Look, working: boolean): string {
+  return (
+    `The avatar did not move: ${look.frames + 1} frames over ${(look.ms / 1000).toFixed(1)} s, ` +
+    `none of the ${look.frames} after the first more than ${MOTION_TOLERANCE} from it in any ` +
+    `channel (the largest difference was ${look.largest}). ` +
+    (working
+      ? "It was still avatar-working on screen afterwards."
+      : "It was no longer avatar-working on screen afterwards: the bot had stopped working.")
+  );
+}
+
+/**
+ * Whether a region of the screen changes from frame to frame, as `lookAgain` says. Before each
+ * frame after the first it waits a random part of WORKING_LOOP_MS, so each lands at its own point
+ * of the loop whatever a frame takes on this machine. `region` is in points, and `pointsWide` is
+ * the screen's width in points.
  */
 export async function moves(
   region: { x1: number; y1: number; x2: number; y2: number },
   pointsWide: number,
-): Promise<boolean> {
+): Promise<Look> {
   const crop = ({ width, data, pointsWide: shown }: ReturnType<typeof frame>) => {
     // As in `screen`: a side safe area can keep every element narrower than the display.
     const scale = width / (shown ?? pointsWide);
@@ -1588,13 +1682,15 @@ export async function moves(
       }
     return out;
   };
+  const started = Date.now();
   const first = crop(frame());
-  const end = Date.now() + 8_000;
-  while (Date.now() < end) {
-    const next = crop(frame());
-    if (next.some((value, i) => Math.abs(value - first[i]!) > 24)) return true;
+  const firstMs = Date.now() - started;
+  let look: Look = { firstMs, frames: 0, ms: firstMs, largest: 0, answer: undefined };
+  while (!look.answer) {
+    await new Promise((resolve) => setTimeout(resolve, Math.random() * WORKING_LOOP_MS));
+    look = lookAgain(look, first, crop(frame()), Date.now() - started);
   }
-  return false;
+  return look;
 }
 
 /** A message the gateway adds to a task as the bot's, with no run (`chat.inject`). */
