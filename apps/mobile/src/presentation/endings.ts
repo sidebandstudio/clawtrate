@@ -24,10 +24,10 @@ import {
 } from "@clawtrate/core";
 import {
   botOfSession,
-  echoesError,
   endedReply,
   endingOf,
   heldByEngine,
+  saidErrorRow,
   steersMayRun,
   stoppedWithLines,
   turnErrorOf,
@@ -312,16 +312,13 @@ export type EndPlaces = {
   foot: Run[];
   /** The other runs, by the person's message their ending goes before (null: history's end). */
   before: Map<string | null, Run[]>;
-  /** History items that only repeat a failed run's error, which its card says. */
+  /**
+   * History items a failed run's card says: the run's own error row as core marks it, wherever
+   * the card is drawn (`saidErrorRow`), and an anchored run's last row that only repeats its error.
+   */
   echoes: Set<string>;
   /** History items that end a reply a stop or a failure cut off. */
   incomplete: Set<string>;
-  /**
-   * Failed runs at the foot that no message anchors whose card is left out: history's last row of
-   * the bot's says the error already. The phone's history items don't say which run wrote them,
-   * so that row can't be taken for the run's own and left to the card, as an anchored run's is.
-   */
-  cardless: Set<string>;
 };
 
 /** Each run's place, kept while the run and history stay the same. */
@@ -341,16 +338,11 @@ export function endPlaces(transcript: Transcript): EndPlaces {
     before: new Map(),
     echoes: new Set(),
     incomplete: new Set(),
-    cardless: new Set(),
   };
-  // History's last row of the bot's with text: what a failure no message anchors may repeat.
-  const lastSaid = transcript.items.findLast(
-    (item) =>
-      item.role === "assistant" &&
-      item.runless !== true &&
-      item.blocks.some((block) => block.kind === "text" && block.text.trim()),
-  );
   for (const run of transcript.runs) {
+    // Wherever the run's card is drawn, as the desktop's `buildLive` leaves it (#818).
+    const said = saidErrorRow(run);
+    if (said) places.echoes.add(said);
     const place = keptPlaces(
       run,
       null,
@@ -371,13 +363,6 @@ export function endPlaces(transcript: Transcript): EndPlaces {
     if (place === null) continue;
     if ("foot" in place) {
       places.foot.push(run);
-      if (
-        run.state === "failed" &&
-        run.anchorItemId === null &&
-        lastSaid !== undefined &&
-        echoesError(lastSaid, run)
-      )
-        places.cardless.add(run.id);
       continue;
     }
     places.before.set(place.next, [...(places.before.get(place.next) ?? []), run]);
