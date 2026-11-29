@@ -246,6 +246,12 @@ const LARGEST_TEXT_SCROLL_MS = 180_000;
  * local pace. A scroll stops once its row is in view, so a passing check takes no longer.
  */
 const SETTINGS_SCROLL_MS = 120_000;
+/**
+ * How long iOS's share sheet may take to fill in, and each part of its header after it. On a loaded
+ * runner it took most of a minute (#963), and once its empty frame was up for over a minute with
+ * nothing drawn in it (#1201). So it gets three times the minute it had.
+ */
+const SHARE_SHEET_MS = 180_000;
 
 function expectSwitcherCover({
   data,
@@ -2420,20 +2426,25 @@ describe("the iOS app", () => {
 
       // Save: the sheet opens with no question first, for the file the app wrote of its own.
       // Its header names the file and its exact size, as iOS reads it from the file the app wrote.
+      const savedAt = Date.now();
       await steps("file-sheet", [
         tap(save),
-        waitFor("Save to Files", 60_000),
+        waitFor("Save to Files", SHARE_SHEET_MS),
         // The header's name and size are iOS's own caption, filled in after the sheet is up:
         // waited for, as the size below is, never assumed at once. As long as the sheet: on a
         // loaded runner the sheet took most of its minute and the name came after 20 s (#963).
-        waitFor("reviews-draft", 60_000),
+        waitFor("reviews-draft", SHARE_SHEET_MS),
         // While the sheet is open the row says nothing: no failure, no outcome yet.
         notSee({ id: "bot-file-note" }),
         // iOS reads the size from the file once it has the sheet up: given a moment, never
         // assumed at once.
-        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), 60_000),
+        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), SHARE_SHEET_MS),
         notSee({ id: "bot-file-note" }),
       ]);
+      await annotate(
+        `F-115: Save, and the share sheet with its name and size, took ${Math.round((Date.now() - savedAt) / 1000)} s, Maestro's start included`,
+        "notice",
+      );
       await shoot("bot-files-share-sheet");
       expect(containerHits([inPdf])[0]).toBeGreaterThan(0);
       // One folder of the share step's own, holding the file the sheet offers.
@@ -2474,8 +2485,8 @@ describe("the iOS app", () => {
       // folder is gone too: nothing waits for an answer that doesn't come.
       await steps("file-sheet-again", [
         tap(save),
-        waitFor("Save to Files", 60_000),
-        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), 60_000),
+        waitFor("Save to Files", SHARE_SHEET_MS),
+        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), SHARE_SHEET_MS),
         notSee({ id: "bot-file-note" }),
       ]);
       const [again, ...more] = sharedFolders();
