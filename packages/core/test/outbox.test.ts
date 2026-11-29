@@ -882,9 +882,9 @@ describe("reconciling sent messages with history (F-075, F-107)", () => {
     ]);
   });
 
-  it("matches a created task's first message by the run its sessions.create answer named, but never a steer by the run it joined", () => {
-    // sessions.create's idempotency key is the creation's own; the run it starts has another
-    // id, and the user row is recorded under that run: `${runId}:user`.
+  it("matches a created task's first message by its own key, never by a run id a send's answer named, nor a steer by the run it joined", () => {
+    // The first message follows sessions.create by chat.send under the creation's own key (#747):
+    // its row is keyed `${id}:user`. A run id another answer named is not its identity.
     const created = message("creation-1", { messageSeq: 1, runId: "00f9fc21-run" });
     const steer = message("steer-1", { mode: "steer", runId: "joined-run" });
     const activity: TaskActivity = { ...emptyActivity, outbox: [created, steer] };
@@ -901,7 +901,16 @@ describe("reconciling sent messages with history (F-075, F-107)", () => {
         __openclaw: { id: "u2", seq: 2, idempotencyKey: "joined-run:user" },
       },
     ];
-    expect(reconcileOutbox(activity, rows).outbox.map((m) => m.id)).toEqual(["steer-1"]);
+    expect(reconcileOutbox(activity, rows).outbox.map((m) => m.id)).toEqual([
+      "creation-1",
+      "steer-1",
+    ]);
+    const own = {
+      role: "user",
+      content: "hi",
+      __openclaw: { id: "u3", seq: 3, idempotencyKey: "creation-1:user" },
+    };
+    expect(reconcileOutbox(activity, [...rows, own]).outbox.map((m) => m.id)).toEqual(["steer-1"]);
   });
 
   it("F-075 F-107: matches the user row the gateway keys as the send's key with :user appended", () => {

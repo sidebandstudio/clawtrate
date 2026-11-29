@@ -2,5 +2,10 @@
   // The unit tests that render the app's components, checked with the app's own settings: React
   // Native's types change Node's globals, so they stay out of tsconfig.node.json (#1144).
   "extends": "./tsconfig.json",
-  "include": ["test/gateway-event.test.ts", "src/env.d.ts"]
+  "include": [
+    "test/access.test.ts",
+    "test/gateway-event.test.ts",
+    "test/settings.test.ts",
+    "src/env.d.ts"
+  ]
 }

@@ -184,6 +184,21 @@ function completionId(messages: ChatMessage[]): string {
   return `chatcmpl-scripted-${messages.length}`;
 }
 
+/**
+ * How long the scripted model keeps a stream open while an iOS check holds it (`streamHoldFile`).
+ * It must be the longer of two limits, this one and the longest a check can hold a run: a model
+ * that ends the stream first ends the run while the check still holds it, and the check fails at
+ * a step that expects the run held (#1164). A check holds a run at most until the run's
+ * `--timeout`, its limit on the gateway, which `runLimit` in apps/mobile/simulator/held-runs.ts
+ * derives from the check's steps. This is the longest `--timeout`, F-020's first run's 2447 s
+ * (its flows' limits while held and after release, and a margin for each flow's start, its look at
+ * an avatar, the run's own time with the wait for the gateway to report it, and one driver start), and 5 minutes more,
+ * so the run's limit and the CLI's wait, 30 s after it, both come first.
+ * apps/mobile/test/held-runs.test.ts checks that it covers every held run's `--timeout`.
+ * A stream no check releases still ends when it runs out, and its run with it, as before.
+ */
+export const STREAM_HOLD_LIMIT_MS = (2447 + 5 * 60) * 1000;
+
 function heldSession(path: string): string | null {
   try {
     return readFileSync(path, "utf8");
@@ -277,7 +292,7 @@ async function streamSteps(
       reply.leave();
     }
   }
-  const deadline = Date.now() + 15 * 60_000;
+  const deadline = Date.now() + STREAM_HOLD_LIMIT_MS;
   while (!res.destroyed && held?.()) {
     if (Date.now() >= deadline) {
       res.destroy(new Error("The iOS check did not release the scripted stream"));
