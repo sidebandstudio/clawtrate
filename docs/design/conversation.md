@@ -1117,6 +1117,8 @@ Any other question record is shown readable and not answerable: a card titled "O
 
 Pending or resolved, the card ends with "Raw": the question event, and the answer event once there is one.
 
+**An answer goes only to the gateway the card was drawn on.** An answer or a dismissal carries that gateway's stamp. After a reconnect to another gateway at the same address nothing is sent, and the card says "**Couldn't send.** This change was made for another gateway, so nothing was sent." Pressed again after a send failed, it first reads the gateway's open questions: one no longer listed closes and nothing more is sent, so nothing is answered twice.
+
 **A message typed in the composer while a question is pending is not the answer.** It is held and sent into the run once the question is answered or dismissed (section 15).
 
 **Keyboard.**
