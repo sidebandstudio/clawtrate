@@ -550,7 +550,8 @@ export type BridgeCommand =
    * listed the task: a restored copy has the same keys, so nothing goes anywhere else.
    */
   | { type: "archiveTask"; key: string; stop: boolean; stamp: GatewayStamp }
-  | { type: "restoreTask"; key: string }
+  /** Restore an archived task; with `stamp` (where the list was read), as for archiving. */
+  | { type: "restoreTask"; key: string; stamp?: GatewayStamp }
   /** Delete a task and its transcript, stopping an active run first. `stamp` as for archiving. */
   | { type: "deleteTask"; key: string; stamp: GatewayStamp }
   /** A bot's archived tasks, read now. */
@@ -2109,7 +2110,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     case "restoreTask":
-      return { type: command.type, key: sessionKey(command.key) };
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
+      };
     case "computerShow":
       return { type: "computerShow", key: sessionKey(command.key) };
     case "computerLeave":
@@ -2897,7 +2902,10 @@ class ViewerSession implements BridgeSession {
       case "archiveTask":
         return client.archiveTask(command.key, { stop: command.stop, owner, stamp: command.stamp });
       case "restoreTask":
-        return client.restoreTask(command.key, { owner });
+        return client.restoreTask(command.key, {
+          owner,
+          ...(command.stamp === undefined ? {} : { stamp: command.stamp }),
+        });
       case "deleteTask":
         return client.deleteTask(command.key, { owner, stamp: command.stamp });
       case "listArchived":

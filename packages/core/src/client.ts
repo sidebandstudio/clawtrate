@@ -13615,8 +13615,12 @@ export class ClawtrateClient {
     });
   }
 
-  async restoreTask(key: string, options: { owner?: object } = {}): Promise<void> {
-    await restoreTask(this.actionContext(options.owner ?? null), key);
+  /** With `stamp`, as for `archiveTask`. */
+  async restoreTask(
+    key: string,
+    options: { owner?: object; stamp?: GatewayStamp } = {},
+  ): Promise<void> {
+    await restoreTask(await this.settleTaskWrite(options.owner ?? null, options.stamp), key);
   }
 
   /** With `stamp`, as for `archiveTask`. */
