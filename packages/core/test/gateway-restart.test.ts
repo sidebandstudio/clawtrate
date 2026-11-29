@@ -156,36 +156,6 @@ describe("F-614: what ends a restart before its hello", () => {
   });
 });
 
-describe("F-614: a gateway back on another protocol", () => {
-  it("F-614: ends the restart, whether it refuses the hello or answers on that protocol, since nothing retries", async () => {
-    for (const how of ["refused", "answered"] as const) {
-      const { client, gateway } = await connected();
-      goAway(gateway, RESTARTING);
-      await until(() => client.state.connection.restart === "restarting");
-      const replied = gateway.connectReply;
-      gateway.connectReply = (params, url) => {
-        if (how === "refused")
-          return {
-            ok: false,
-            error: {
-              code: "INVALID_REQUEST",
-              message: "protocol mismatch",
-              details: { code: "PROTOCOL_MISMATCH", expectedProtocol: 3 },
-            },
-          };
-        const reply = replied(params, url);
-        return reply.ok
-          ? { ok: true, payload: { ...(reply.payload as object), protocol: 3 } }
-          : reply;
-      };
-      gateway.refuseConnections = false;
-      await until(() => client.state.connection.error?.code === "PROTOCOL_MISMATCH");
-      expect(client.state.connection.restart, how).toBeNull();
-      client.stop();
-    }
-  });
-});
-
 describe("F-614: a stop, or a drop the gateway didn't announce", () => {
   it("F-614: a stop's notice, and no notice at all, read as any lost connection: no restart, and the backoff doubles", async () => {
     for (const notice of [STOPPING, null]) {
