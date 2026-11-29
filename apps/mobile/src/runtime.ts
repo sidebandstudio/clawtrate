@@ -21,6 +21,7 @@ import { createAttached, type Attached } from "./attached.ts";
 import { historyStamps } from "./bot-files.ts";
 import { PHONE_CLIENT } from "./client-options.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
+import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
 import { createIosHost } from "./host/index.ts";
 import type { DevGatewayHint } from "./host/dev-gateway.ts";
@@ -76,8 +77,10 @@ export function startRuntime(): Runtime {
   const session = createBridgeSession(client, { attachments });
   // From before the first connect, so every read of a task's history is stamped.
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
+  // A chat and Search can hold one task at once (`holds.ts`).
+  const apply = countedHolds((command) => session.apply(command));
   const send: Runtime["send"] = async (command) => {
-    const result = await session.apply(command);
+    const result = await apply(command);
     if (command.type === "connect" || command.type === "retry") markInstalled();
     return result;
   };

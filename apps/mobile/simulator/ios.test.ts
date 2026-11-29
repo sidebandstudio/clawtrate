@@ -1014,6 +1014,44 @@ describe("the iOS app", () => {
     ]);
   });
 
+  it("on iPhone, Search opens from Home's top right with its field ready, asks the gateway once typing pauses, opens a message's chat, and Back returns to the same results; Cancel empties it", async () => {
+    // The person's message in the seeded disk task, as VoiceOver reads its row.
+    const message = {
+      id: "search-option-message:.*",
+      text: "Message in Disk almost full on the media box, from a user, .*: Yes, clear the transcode cache\\.",
+    };
+    await steps("search-find", [
+      waitFor({ id: "home" }),
+      tap({ id: "search-button", text: "Search" }),
+      waitFor({ id: "search-field" }, 20_000),
+      see({ id: "search-scope-all", text: "All" }),
+      typeInto("search-field", "transcode"),
+      waitFor(message, 30_000),
+      // Bots asks the gateway nothing and shows no message; All shows it again.
+      tap({ id: "search-scope-bots" }),
+      notSee(message),
+      tap({ id: "search-scope-all" }),
+      waitFor(message, 20_000),
+    ]);
+    await shoot("search-results");
+    await steps("search-open-and-back", [
+      tap(message),
+      waitFor({ id: "transcript" }, 30_000),
+      see({ id: "title-pill", text: "Otto" }),
+      tap({ id: "back", text: "Back to Search" }),
+      waitFor(message, 20_000),
+      see({ id: "search-field", text: "transcode" }),
+      tap({ id: "search-cancel" }),
+      waitFor({ id: "home" }, 20_000),
+      tap({ id: "search-button" }),
+      waitFor({ id: "search-field" }, 20_000),
+      notSee(message),
+      still,
+      tap({ id: "search-cancel" }),
+      waitFor({ id: "home" }, 20_000),
+    ]);
+  });
+
   it("F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and each action as one line in the engine's words", async ({
     annotate,
   }) => {

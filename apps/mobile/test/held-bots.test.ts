@@ -248,6 +248,7 @@ async function draw(
       onOpenBot: () => {},
       onNewTask: (botId: string) => void newTasks.push(botId),
       onSettings: () => {},
+      onSearch: () => {},
     });
   }
   let renderer!: ReactTestRenderer;

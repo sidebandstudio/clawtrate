@@ -18,7 +18,7 @@ import { useBotActions } from "../components/BotActions.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { SwipeRow } from "../components/SwipeRow.tsx";
 import type { HeldRow } from "../components/TaskActions.tsx";
-import { SettingsButton, Top } from "../components/Top.tsx";
+import { SearchButton, SettingsButton, Top } from "../components/Top.tsx";
 import { Button, Txt, UnreadDot } from "../components/ui.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { homeModel, type BotRow } from "../lists.ts";
@@ -205,6 +205,7 @@ export function Home({
   onOpenBot,
   onNewTask,
   onSettings,
+  onSearch,
 }: {
   state: ClawtrateState;
   seen: SeenMap;
@@ -215,6 +216,8 @@ export function Home({
   /** A held bot's New task: its new task's chat. */
   onNewTask: (botId: string) => void;
   onSettings: () => void;
+  /** The round button at the top right: Search, pushed over Home. */
+  onSearch: () => void;
 }) {
   const { send, redact } = useRuntime();
   const { c } = useTheme();
@@ -277,6 +280,7 @@ export function Home({
         state={state}
         taskKey={null}
         left={<SettingsButton state={state} onPress={onSettings} />}
+        right={<SearchButton onPress={onSearch} />}
       />
       {/* A refused change, where it is seen however far Home is scrolled. */}
       {actions.notice && <View style={{ paddingHorizontal: S["space-2"] }}>{actions.notice}</View>}

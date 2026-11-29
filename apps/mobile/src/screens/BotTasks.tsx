@@ -31,6 +31,7 @@ export function BotTasks({
   onOpenTask,
   onNewTask,
   onTaskGone = () => {},
+  backLabel = TASK_WORDS.back,
 }: {
   state: ClawtrateState;
   bot: Bot;
@@ -44,6 +45,8 @@ export function BotTasks({
   onNewTask?: (() => void) | undefined;
   /** This phone archived or deleted the task whose chat is open: back to the list. */
   onTaskGone?: (key: string) => void;
+  /** Where Back goes, in words: Search while it is in the stack. */
+  backLabel?: string;
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
@@ -59,11 +62,7 @@ export function BotTasks({
   const actions = useTaskActions({ state, bot, now, openKey, onTaskGone });
   return (
     <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
-      <Top
-        state={state}
-        taskKey={null}
-        left={<BackButton label={TASK_WORDS.back} onPress={onBack} />}
-      />
+      <Top state={state} taskKey={null} left={<BackButton label={backLabel} onPress={onBack} />} />
       <ScrollView
         testID={`bot-tasks-${redact(bot.id)}`}
         accessibilityLabel={redact(`${bot.name}'s tasks`)}

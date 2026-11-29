@@ -48,11 +48,15 @@ import {
   keptPlace,
   nextReturning,
   returnOffset,
+  revealOffset,
   type ReadingPlace,
   type Returning,
   type RowBox,
 } from "../presentation/reading-place.ts";
 import {
+  AccessibilityInfo,
+  Animated,
+  findNodeHandle,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
@@ -63,6 +67,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { BotFiles } from "../components/BotFiles.tsx";
 import { Composer } from "../components/Composer.tsx";
+import { useReduceMotion } from "../components/reduce-motion.ts";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { GatewayEvent } from "../components/GatewayEvent.tsx";
 import { Markdown } from "../components/Markdown.tsx";
@@ -225,6 +230,53 @@ function disclosureChange(at: Parameters<typeof useDisclosureChange>[0]): Disclo
   };
 }
 
+/**
+ * The ring on a message opened from Search (search.md §9): 2 points of `--accent-line` that fade
+ * after 2 seconds, or with Reduce Motion stay until the reader scrolls. A mark, never text.
+ */
+function Ring({ reduce, done }: { reduce: boolean; done: () => void }) {
+  const { c } = useTheme();
+  const [opacity] = useState(() => new Animated.Value(1));
+  // The chat draws again often while a reply streams: only Reduce Motion changing restarts the fade.
+  const faded = useRef(done);
+  useEffect(() => {
+    faded.current = done;
+  });
+  useEffect(() => {
+    if (reduce) return;
+    const fade = Animated.timing(opacity, {
+      toValue: 0,
+      delay: RING_MS,
+      duration: 200,
+      useNativeDriver: true,
+    });
+    fade.start(({ finished }) => {
+      if (finished) faded.current();
+    });
+    return () => fade.stop();
+  }, [reduce, opacity]);
+  return (
+    <Animated.View
+      testID="message-ring"
+      pointerEvents="none"
+      style={{
+        position: "absolute",
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        borderRadius: S["radius-lg"],
+        borderWidth: 2,
+        borderColor: c["accent-line"],
+        opacity,
+      }}
+    />
+  );
+}
+
+/** How long a message opened from Search keeps its ring before it fades. */
+export const RING_MS = 2_000;
+
 function RowView({
   row,
   taskKey = "",
@@ -234,6 +286,7 @@ function RowView({
   cards,
   column = { above: false, below: false },
   onEventDisclosureChange,
+  ring,
 }: {
   row: ShownRow;
   taskKey?: string;
@@ -252,8 +305,11 @@ function RowView({
     toggleY: number | null,
     positioned?: boolean,
   ) => void;
+  /** The message opened from Search: its bubble's ring, and how long it stays (`Ring`). */
+  ring?: { reduce: boolean; done: () => void } | undefined;
 }) {
   const { c } = useTheme();
+  const ringed = ring && <Ring {...ring} />;
   switch (row.kind) {
     case "stamp":
       return (
@@ -290,6 +346,7 @@ function RowView({
               color="bubble-user-text"
               selectable={row.messageId === undefined}
             />
+            {ringed}
           </HeldMessage>
         );
       const quote = row.replyTo && <ReplyQuote reference={row.replyTo} />;
@@ -327,6 +384,7 @@ function RowView({
               style={{ alignSelf: "stretch" }}
             >
               {sent}
+              {ringed}
             </HeldMessage>
           )}
         </View>
@@ -368,6 +426,7 @@ function RowView({
           }}
         >
           <Markdown text={row.text} />
+          {ringed}
         </HeldMessage>
       );
     case "files":
@@ -545,6 +604,8 @@ export function Chat({
   onBack,
   onRead,
   autoFocus = false,
+  at = null,
+  backLabel,
 }: {
   state: ClawtrateState;
   bot: Bot;
@@ -555,6 +616,10 @@ export function Chat({
   onRead: (task: Task) => void;
   /** The composer has focus as the chat opens: a task just created. */
   autoFocus?: boolean;
+  /** A message opened from Search, and what VoiceOver hears once it is in view. */
+  at?: { messageId: string; said: string } | null;
+  /** Where Back goes, in words, when not to the bot's tasks: Search, for a task it opened. */
+  backLabel?: string;
 }) {
   const { send, redact, readOn } = useRuntime();
   const { c } = useTheme();
@@ -670,6 +735,19 @@ export function Chat({
   const shownCard = transcript ? cardToShow(transcript) : null;
   // The reader's drags: one after the move to the card was queued cancels it.
   const drags = useRef(0);
+  // A message opened from Search (search.md §9), until its row is laid out and brought into view;
+  // then the row its ring is on, and the row VoiceOver goes to.
+  const target = useRef(at);
+  const [ringed, setRinged] = useState<string | null>(null);
+  const unring = () => setRinged(null);
+  // Asked only while a message has its ring.
+  const reduce = useReduceMotion(ringed !== null);
+  // The ringed row, once drawn: VoiceOver goes to it.
+  const [ringRow, setRingRow] = useState<ComponentRef<typeof View> | null>(null);
+  useEffect(() => {
+    const node = ringRow === null ? null : findNodeHandle(ringRow);
+    if (typeof node === "number") AccessibilityInfo.setAccessibilityFocus(node);
+  }, [ringRow]);
   const hasConversation =
     items > 0 || rows.some((row) => ["bot", "outgoing", "question", "asked"].includes(row.kind));
   const running = rows.find((row) => row.kind === "running");
@@ -750,7 +828,44 @@ export function Chat({
     returnToPlace();
     look();
     bringIntoView();
+    bringTarget();
   };
+  /**
+   * Once its row is laid out, the message opened from Search comes into view by the smallest
+   * scroll under the band, ringed, and VoiceOver goes to it and hears where it opened; then never
+   * again for that message. A drag first leaves the reader where they are.
+   */
+  const bringTarget = () => {
+    const goal = target.current;
+    if (!goal || extent.current.view === 0) return;
+    const row = rows.find(
+      (each) => (each.kind === "user" || each.kind === "bot") && each.messageId === goal.messageId,
+    );
+    const key = row ? rowKey(row) : null;
+    if (key === null || !boxes.current.has(key)) return;
+    target.current = null;
+    const dragged = drags.current;
+    requestAnimationFrame(() => {
+      const box = boxes.current.get(key);
+      if (!box || drags.current !== dragged) return;
+      const { view, content } = extent.current;
+      const y = revealOffset(
+        { y: bodyTop.current + box.y, height: box.height },
+        { scrollY: scrollY.current, view, content, band: PROTECTED_BAND, gap: S["space-2"] },
+      );
+      scroller.current?.scrollTo({ y, animated: false });
+      scrollY.current = y;
+      setRinged(key);
+      AccessibilityInfo.announceForAccessibilityWithOptions(goal.said, { queue: true });
+    });
+  };
+  // Each message opened from Search is brought into view once; a question card waits its turn.
+  useLayoutEffect(() => {
+    target.current = at;
+    if (at) bringCard.current = false;
+    bringTarget();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each message opened
+  }, [at]);
   /** Once laid out, the card goes under the header band, as far as the content allows; then never again. */
   const bringIntoView = () => {
     const key = shownCard === null ? null : `question:${shownCard}`;
@@ -942,6 +1057,7 @@ export function Chat({
           return (
             <View
               key={rowKey(row)}
+              ref={ringed === rowKey(row) ? setRingRow : undefined}
               style={{ marginTop: changes ? 12 : 0 }}
               onLayout={(event) => measure(rowKey(row), event)}
             >
@@ -975,6 +1091,8 @@ export function Chat({
                     row.kind === "action" ? cards?.drawn : actions.env?.drawn,
                     above,
                     below,
+                    ringed === rowKey(row),
+                    reduce,
                   ],
                   () => (
                     <RowView
@@ -986,6 +1104,7 @@ export function Chat({
                       cards={cards}
                       column={{ above, below }}
                       onEventDisclosureChange={eventDisclosureChanged}
+                      ring={ringed === rowKey(row) ? { reduce, done: unring } : undefined}
                     />
                   ),
                 )
@@ -1052,6 +1171,8 @@ export function Chat({
             openedEvent.current = null;
             bringCard.current = false;
             drags.current += 1;
+            // With Reduce Motion the ring stays until the reader scrolls.
+            if (reduce) setRinged(null);
             returning.current = nextReturning(returning.current, { kind: "reader-scrolled" });
           }}
           onLayout={({ nativeEvent }) => {
@@ -1138,7 +1259,12 @@ export function Chat({
           taskKey={task.key}
           retry={retry}
           bot={bot}
-          left={<BackButton label={redact(`Back to ${bot.name}'s tasks`)} onPress={onBack} />}
+          left={
+            <BackButton
+              label={backLabel ?? redact(`Back to ${bot.name}'s tasks`)}
+              onPress={onBack}
+            />
+          }
         />
       </View>
       <KeyboardAvoidingView behavior="padding">

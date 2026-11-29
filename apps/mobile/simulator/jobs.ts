@@ -56,6 +56,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-017:", // 13 (10 to 21)
     "F-115:", // 13 (8 to 16)
     "F-243 F-260 F-283:", // 25, on one slow run
+    "on iPhone, Search opens", // new, not timed yet
   ],
 ];
 

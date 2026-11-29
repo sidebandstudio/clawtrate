@@ -15,8 +15,9 @@ import {
   type AvatarVariation,
 } from "@clawtrate/core";
 import { memo, useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { AccessibilityInfo, Easing } from "react-native";
+import { Easing } from "react-native";
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, Path, Rect } from "react-native-svg";
+import { useReduceMotion } from "./reduce-motion.ts";
 import {
   avatarElement,
   avatarFrame,
@@ -26,30 +27,8 @@ import {
   type AvatarSvgOptions,
 } from "../presentation/avatar.ts";
 
-/** Whether iOS's Reduce Motion is on. A creature starts still until iOS has answered. */
-export function useReduceMotion(animate: boolean): boolean {
-  const [reduce, setReduce] = useState(true);
-  useEffect(() => {
-    if (!animate) return;
-    let live = true;
-    let changed = false;
-    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", (value) => {
-      changed = true;
-      setReduce(value);
-    });
-    void AccessibilityInfo.isReduceMotionEnabled().then(
-      (value) => {
-        if (live && !changed) setReduce(value);
-      },
-      () => {},
-    );
-    return () => {
-      live = false;
-      subscription.remove();
-    };
-  }, [animate]);
-  return reduce;
-}
+// Moved to its own module so screens that draw no creature can ask it too; kept here for its users.
+export { useReduceMotion };
 
 type ShapeProps = { shape: AvatarShape; options: AvatarSvgOptions };
 

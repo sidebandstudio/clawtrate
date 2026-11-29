@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { View } from "react-native";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
-import { BackIcon, SettingsIcon } from "./icons.tsx";
+import { BackIcon, SearchIcon, SettingsIcon } from "./icons.tsx";
 import { useRuntime } from "../runtime.ts";
 import { StatusStrip, type TaskRetry } from "./Strip.tsx";
 import { Dot, RoundButton, Txt } from "./ui.tsx";
@@ -25,6 +25,7 @@ export const PROTECTED_BAND = HEADER_BAND + STRIP_BAND;
 export function Top({
   state,
   left,
+  right,
   bot,
   taskKey,
   retry,
@@ -32,6 +33,8 @@ export function Top({
 }: {
   state: ClawtrateState;
   left: ReactNode;
+  /** A round control at the top right: Home's Search. */
+  right?: ReactNode;
   bot?: Bot;
   taskKey: string | null;
   /** The open task's Try again, shared with the chat: the strip offers it after a drop. */
@@ -72,6 +75,7 @@ export function Top({
       <View style={{ height: 56, flexDirection: "row", alignItems: "center", gap: S["space-3"] }}>
         {left}
         {bot && <TitlePill bot={bot} />}
+        {right && <View style={{ marginLeft: "auto" }}>{right}</View>}
       </View>
       <StatusStrip state={state} taskKey={taskKey} retry={retry} />
     </View>
@@ -106,6 +110,16 @@ export function SettingsButton({ state, onPress }: { state: ClawtrateState; onPr
         <Dot tone={dot === "disconnected" ? "off" : dot} />
       </View>
     </View>
+  );
+}
+
+/** Home's round Search button, at its top right (search.md §11). */
+export function SearchButton({ onPress }: { onPress: () => void }) {
+  const { c } = useTheme();
+  return (
+    <RoundButton label="Search" onPress={onPress} testID="search-button">
+      <SearchIcon color={c.text} />
+    </RoundButton>
   );
 }
 
