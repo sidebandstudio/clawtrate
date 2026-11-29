@@ -43,11 +43,6 @@ export const MAX_IDENTITY_CHARS = 16_384;
 export const MAX_NAME_CARDS = 32;
 /** Runs whose end was checked, the latest kept: a repeated end of one of them reads nothing. */
 export const MAX_CHECKED_RUNS = 64;
-/**
- * Run ends kept while their bot's check, or every check, was under way, the latest kept: one per
- * run, each checked once a check ends with its bot free. Past this, the oldest isn't checked.
- */
-export const MAX_PENDING_ENDS = 32;
 /** A run id longer than this isn't kept: its end is checked each time it comes. */
 export const MAX_CHECKED_RUN_CHARS = 256;
 /** What a line says of a rename that didn't land, at most. */
@@ -657,16 +652,6 @@ export class BotNames {
   private readonly skipped = new Set<string>();
   /** Runs already checked (`MAX_CHECKED_RUNS`), so one run reads the file once. */
   private readonly checkedRuns = new Set<string>();
-  /**
-   * Run ends that came while their bot's check was under way, or while `MAX_NAME_CARDS` were
-   * (`MAX_PENDING_ENDS`), by run id in the order they came, with the socket each came on: each is
-   * checked once its bot is free and a file read is, so a run that renamed the bot then still gets
-   * its line and Undo. One whose socket or bot is gone is dropped.
-   */
-  private readonly pendingEnds = new Map<
-    string,
-    { botId: string; sessionKey: string; generation: string }
-  >();
   /** Runs this device started, by id: their task, the text sent, its files, and a steer of its own. */
   private readonly sentRuns = new Map<
     string,
@@ -777,32 +762,20 @@ export class BotNames {
    * say why not. A run already checked (its end delivered twice) reads nothing again.
    */
   async afterRun(botId: string, sessionKey: string, runId?: string): Promise<void> {
+    // At most `MAX_NAME_CARDS` checks under way, whatever bots have left the roster meanwhile.
+    if (this.reading.has(botId) || this.skipped.has(botId) || this.reading.size >= MAX_NAME_CARDS)
+      return;
     const counted = runId !== undefined && runId.length <= MAX_CHECKED_RUN_CHARS;
-    // A bot left alone, or a run already checked: a kept end of it goes too.
-    if (this.skipped.has(botId) || (counted && this.checkedRuns.has(runId))) {
-      if (counted) this.pendingEnds.delete(runId);
-      return;
-    }
-    // One check per bot, and at most `MAX_NAME_CARDS` under way, whatever bots have left the
-    // roster meanwhile. An end that comes meanwhile is kept and checked once a check ends: a
-    // second run of the bot may have renamed it while the first one's check was under way.
-    if (this.reading.has(botId) || this.reading.size >= MAX_NAME_CARDS) {
-      if (counted) this.keepEnd(runId, botId, sessionKey);
-      return;
-    }
+    if (counted && this.checkedRuns.has(runId)) return;
     const bot = this.ctx.bots().find((each) => each.id === botId);
     // The gateway's default bot takes its name in OpenClaw's own first run, which saves the config
     // too, and the gateway renames an implicit `main` only through its config (R13, R16).
-    if (!bot || bot.isDefault) {
-      if (counted) this.pendingEnds.delete(runId);
-      return;
-    }
+    if (!bot || bot.isDefault) return;
     const release = this.ctx.takeRead();
-    // Counted only once its read has a slot: an end that found every read busy can be checked
-    // when it comes again, and a kept one keeps its place until a read is free (`readFreed`).
     if (!release) return;
+    // Counted only once its read has a slot: an end that found every read busy can be checked
+    // when it comes again.
     if (counted) {
-      this.pendingEnds.delete(runId);
       this.checkedRuns.add(runId);
       if (this.checkedRuns.size > MAX_CHECKED_RUNS)
         this.checkedRuns.delete(this.checkedRuns.values().next().value!);
@@ -886,54 +859,12 @@ export class BotNames {
         await this.ctx.waitToClaim();
         if (stale()) return;
       }
-      // No file read free just before the send: nothing was sent, and the end is kept again.
-      if ((await this.apply(botId, name, origin, stamp, epoch, now.name)) === "no-read") {
-        this.checkedRuns.delete(runId!);
-        this.keepEnd(runId!, botId, sessionKey);
-      }
+      await this.apply(botId, name, origin, stamp, epoch, now.name);
     } catch (error) {
       this.ctx.log(`could not read ${botId}'s IDENTITY.md: ${errorText(error)}`);
     } finally {
       if (this.reading.get(botId) === token) this.reading.delete(botId);
       release();
-      this.checkKeptEnds();
-    }
-  }
-
-  /**
-   * Keep a run's end that came while a check was under way (`pendingEnds`). The same end again on
-   * the same socket keeps its place; past `MAX_PENDING_ENDS` the earliest goes, and is logged.
-   */
-  private keepEnd(runId: string, botId: string, sessionKey: string): void {
-    const generation = this.ctx.generation();
-    if (this.pendingEnds.get(runId)?.generation === generation) return;
-    this.pendingEnds.delete(runId);
-    this.pendingEnds.set(runId, { botId, sessionKey, generation });
-    if (this.pendingEnds.size <= MAX_PENDING_ENDS) return;
-    const [earliest, end] = this.pendingEnds.entries().next().value!;
-    this.pendingEnds.delete(earliest);
-    this.ctx.log(`dropped a run end of ${end.botId} unchecked: ${MAX_PENDING_ENDS} were kept`);
-  }
-
-  /** A file read is free again: a kept end waiting for one may be checked now. */
-  readFreed(): void {
-    if (this.pendingEnds.size > 0) this.checkKeptEnds();
-  }
-
-  /**
-   * Check the kept ends whose bot is free now, the earliest first, each once. One that came on an
-   * earlier socket goes: what this device read of its run came on that socket.
-   */
-  private checkKeptEnds(): void {
-    for (const [runId, end] of [...this.pendingEnds]) {
-      if (this.reading.size >= MAX_NAME_CARDS) return;
-      if (end.generation !== this.ctx.generation()) {
-        this.pendingEnds.delete(runId);
-        continue;
-      }
-      if (this.reading.has(end.botId)) continue;
-      // Its check takes the bot before its first wait: a later end of the same bot stays kept.
-      void this.afterRun(end.botId, end.sessionKey, runId);
     }
   }
 
@@ -943,8 +874,8 @@ export class BotNames {
    * writer changes a bot's name at a time: the one whose claim on that bot the record holds,
    * compared and set against the record it read. Any other device shows the change from the
    * record once the bot has the name. Holding the claim, it reads the bot's IDENTITY.md once more
-   * and sends only while its Name line still names `name`; "no-read" when no file read was free
-   * for that, so nothing was sent.
+   * and sends only while its Name line still names `name`; with no file read free for that,
+   * nothing is sent.
    */
   async apply(
     botId: string,
@@ -953,7 +884,7 @@ export class BotNames {
     stamp: GatewayStamp,
     epoch = this.epoch,
     seen?: string,
-  ): Promise<void | "no-read"> {
+  ): Promise<void> {
     const bot = this.ctx.bots().find((each) => each.id === botId);
     if (!bot) return;
     // Renamed by someone else since the file was read (during the wait, say): not this rename's.
@@ -1017,6 +948,8 @@ export class BotNames {
       // When this rename's claim was taken: the day it is counted on, wherever its confirmation
       // falls, and the time its entry carries.
       let claimAt = change.at;
+      // The claim held now and when it was taken, for the attempts running out unsent.
+      let heldAt: number | null = null;
       for (let attempt = 0; attempt < CLAIM_ATTEMPTS && !sent; attempt += 1) {
         op = { stamp, generation: this.ctx.generation() };
         let claimedAt = this.ctx.now();
@@ -1066,6 +999,7 @@ export class BotNames {
         if (claimed === "full") return line({ status: "not-done", reason: "full" });
         if (claimed === "unavailable") return line({ status: "not-done", reason: "no-record" });
         claimAt = claimedAt;
+        heldAt = claimedAt;
         // Holding the claim: the bot as the gateway lists it now, on the gateway the read was for.
         // A read refused sent nothing: the claim goes before the error is said.
         const listed = await this.ctx.refreshBots().catch(async (error: unknown) => {
@@ -1103,12 +1037,13 @@ export class BotNames {
         // The file read again just before the send: a writer since the run's end, an older
         // rename's own write of the file included, may have put another name there. Then this
         // name isn't the file's any more, and nothing is sent. With no file read free, nothing is
-        // sent either, and the run's end is checked again once one is.
+        // sent either.
         const reading = this.ctx.takeRead();
         if (!reading) {
           await this.release(op, opId, botId, origin.run, claimedAt);
-          this.drop(botId);
-          return "no-read";
+          // A gateway switched to meanwhile keeps its own line.
+          if (epoch === this.epoch) this.giveUp(botId);
+          return;
         }
         let named: string | null;
         try {
@@ -1129,9 +1064,17 @@ export class BotNames {
           reading();
         }
         if (epoch !== this.epoch) throw new Error(NOTHING_SENT);
-        if (named !== name) {
+        // The bot as listed once that read came back: gone, or renamed meanwhile (by a person,
+        // say), it isn't this rename's to change.
+        const listedNow = this.ctx.bots().find((each) => each.id === botId);
+        if (named !== name || !listedNow || listedNow.name !== bot.name) {
           await this.release(op, opId, botId, origin.run, claimedAt);
           return this.giveUp(botId);
+        }
+        // Nor is a name sent that another bot has taken since.
+        if (nameTaken(this.ctx.bots(), botId, name)) {
+          await this.release(op, opId, botId, origin.run, claimedAt);
+          return line({ status: "not-done", reason: "taken" });
         }
         // Sent only on the connection that holds the claim, while the claim is young enough to
         // outlast the request; otherwise the claim is taken again.
@@ -1159,7 +1102,13 @@ export class BotNames {
           file: origin.file,
         });
       }
-      if (!sent) throw new Error(NOTHING_SENT);
+      if (!sent) {
+        // Each attempt's claim too old to send on: the last one goes, from the connection that
+        // took it, rather than holding the bot until it expires.
+        if (heldAt !== null && this.current(op))
+          await this.release(op, opId, botId, origin.run, heldAt);
+        throw new Error(NOTHING_SENT);
+      }
       await this.keepPictureOutOfFile(botId, op);
       // Read back and confirmed only on the connection the rename was sent on (`op`), from the
       // list that read returned: after a reconnect, or with no list, its claim stays, for the
@@ -1494,17 +1443,10 @@ export class BotNames {
     );
   }
 
-  /**
-   * The bot list changed: a line whose bot is gone goes, as do its kept ends, and the others
-   * follow the record.
-   */
+  /** The bot list changed: a line whose bot is gone goes, and the others follow the record. */
   onBots(bots: Bot[]): void {
     for (const botId of this.lines.keys())
       if (!bots.some((bot) => bot.id === botId)) this.drop(botId);
-    // A bot gone from the list takes its kept ends with it: one made again under its id is
-    // another bot. The gateway lists nothing else that tells them apart.
-    for (const [runId, end] of this.pendingEnds)
-      if (!bots.some((bot) => bot.id === end.botId)) this.pendingEnds.delete(runId);
     this.reconcile();
   }
 
@@ -1515,7 +1457,6 @@ export class BotNames {
     this.starts.clear();
     this.skipped.clear();
     this.checkedRuns.clear();
-    this.pendingEnds.clear();
     this.published = null;
     this.ctx.publishRecord(null);
     if (this.lines.size === 0) return;
@@ -1671,7 +1612,9 @@ export class BotNames {
       });
       if (result?.status === "ok") {
         written?.(value);
-        if (this.current(op)) this.show(op.stamp, this.own(op.stamp, value));
+        // Shown as a read shows it: a claim the write couldn't settle (no list fetched after it)
+        // isn't shown as a rename from the bot list kept here. What was written stays as it is.
+        if (this.current(op)) this.show(op.stamp, unclaimed(this.own(op.stamp, value)));
         return "written";
       }
       if (result?.status !== "conflict") return "unavailable";

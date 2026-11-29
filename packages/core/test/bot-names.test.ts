@@ -24,7 +24,6 @@ import {
   CLAIM_SEND_MS,
   MAX_LEGACY_DECLINES,
   MAX_NAME_CARDS,
-  MAX_PENDING_ENDS,
   NAME_DECLINES_KEY,
   NAME_RECORD_KEY,
   nameWritten,
@@ -452,31 +451,21 @@ function device(
     log: () => {},
   };
   const engine = new BotNames(ctx);
-  const starts = engine["starts"] as Map<string, { botId: string; name: string | null }>;
-  /** Every check begun, a kept end's included. */
-  const checks: Promise<void>[] = [];
   // Each run's start as a read when it started found it, unless the test reads it itself.
   const afterRun = engine.afterRun.bind(engine);
-  engine.afterRun = (botId: string, sessionKey: string, runId?: string) => {
+  engine.afterRun = async (botId: string, sessionKey: string, runId?: string) => {
+    const starts = engine["starts"] as Map<string, { botId: string; name: string | null }>;
     if (runId !== undefined && options.start !== null && !starts.has(runId))
       starts.set(runId, {
         botId,
         name: options.start ?? gw.state.bots.find((each) => each.id === botId)?.name ?? null,
       });
-    const check = afterRun(botId, sessionKey, runId);
-    checks.push(check);
-    return check;
-  };
-  /** Every check begun has ended, those begun meanwhile included. */
-  const checked = async () => {
-    for (let n = 0; n < checks.length; n += 1) await checks[n];
+    return afterRun(botId, sessionKey, runId);
   };
   const line = (id = "pip") => lines.find((each) => each.botId === id);
   return {
     engine,
     ctx,
-    starts,
-    checked,
     lines: () => lines,
     line,
     published,
@@ -2318,187 +2307,149 @@ describe("F-552: a bot that takes a name is renamed, with Undo", () => {
     expect(reading.size).toBe(MAX_NAME_CARDS);
   });
 
-  it("F-552: a run that ends while the same bot's check is under way is checked after it: the rename it made gets its line and Undo", async () => {
+  it("F-552: a rename whose file names another name just before its send sends nothing, and its claim goes", async () => {
     const gw = gateway();
     const held = deferred<void>();
-    let waits = 0;
+    let waiting = false;
     const other = device(gw, {
       claim: async () => {
-        waits += 1;
-        if (waits === 1) await held.promise;
+        waiting = true;
+        await held.promise;
       },
     });
-    // Run 1 wrote Juniper; its check waits before it claims, holding the bot.
-    const first = other.engine.afterRun("pip", KEY, "run-1");
-    await until(() => waits === 1);
-    // Meanwhile run 2, which found Juniper in the file, writes Maple and ends.
+    // The run wrote Juniper; while its check waits before it claims, another writer puts Maple in.
+    const check = other.engine.afterRun("pip", KEY, "run-1");
+    await until(() => waiting);
     gw.state.file = "- **Name:** Maple\n";
-    other.starts.set("run-2", { botId: "pip", name: "Juniper" });
-    await other.engine.afterRun("pip", KEY, "run-2");
-    expect(gw.state.reads).toBe(1);
     held.resolve();
-    await first;
-    await other.checked();
-    // Run 1's rename, read again just before its send, isn't the file's name any more: it sends
-    // nothing, which would have written Juniper back into the file over run 2's Maple. Run 2's
-    // end, checked once the bot is free, renames it.
-    expect(gw.state.updates).toEqual(["Maple"]);
+    await check;
+    expect(gw.state.updates).toEqual([]);
     expect(gw.state.file).toBe("- **Name:** Maple\n");
-    expect(other.line()).toMatchObject({
-      from: "Pip",
-      to: "Maple",
-      status: "renamed",
-      whose: "bot",
-    });
-    expect(undoable(other, gw)).toBe(true);
-    expect(gw.kept().changes.map((each) => [each.from, each.to])).toEqual([["Pip", "Maple"]]);
+    expect(other.line()).toBeUndefined();
+    expect(gw.kept()).toMatchObject({ changes: [], claims: [] });
   });
 
-  it("F-552: with no file read free for the read just before the send, nothing is sent, the claim goes, and the run's end is checked again once a read is free", async () => {
+  it("F-552: with no file read free for the read just before the send, nothing is sent and the claim goes", async () => {
     const gw = gateway();
     const me = device(gw);
     const take = me.ctx.takeRead;
     let takes = 0;
-    let full = true;
-    // The end's own read has a place; from the one just before the send on, every read is in use.
-    me.ctx.takeRead = () => (++takes >= 2 && full ? null : take());
+    // The end's own read has a place; the one just before the send doesn't.
+    me.ctx.takeRead = () => (++takes >= 2 ? null : take());
     me.engine.sent(KEY, "run-1", "call yourself Juniper");
     await me.engine.afterRun("pip", KEY, "run-1");
     expect(gw.state.updates).toEqual([]);
     expect(gw.kept()).toMatchObject({ changes: [], claims: [] });
     expect(me.lines()).toEqual([]);
-    expect([...(me.engine["pendingEnds"] as Map<string, unknown>).keys()]).toEqual(["run-1"]);
-    full = false;
-    me.engine.readFreed();
-    await me.checked();
-    expect(gw.state.updates).toEqual(["Juniper"]);
-    expect(me.line()).toMatchObject({ from: "Pip", to: "Juniper", status: "renamed" });
   });
 
-  it("F-552: a run that ends while the same bot's check is under way and wrote no name is checked after it, and nothing is written", async () => {
+  it("F-552: a gateway switched to while a rename lets its claim go keeps its own line", async () => {
     const gw = gateway();
-    const held = deferred<void>();
-    let waits = 0;
-    const other = device(gw, {
-      claim: async () => {
-        waits += 1;
-        if (waits === 1) await held.promise;
-      },
-    });
-    const facts = other.ctx.runFacts;
-    other.ctx.runFacts = (sessionKey, runId) =>
-      runId === "run-2"
-        ? {
-            // Run 2 edited another line only.
-            steps: [
-              step(
-                "edit",
-                JSON.stringify({
-                  path: "IDENTITY.md",
-                  edits: [{ oldText: "- **Vibe:** calm", newText: "- **Vibe:** bright" }],
-                }),
-              ),
-            ],
-            steered: false,
-            owner: true,
-          }
-        : facts(sessionKey, runId);
-    const first = other.engine.afterRun("pip", KEY, "run-1");
-    await until(() => waits === 1);
-    // A writer outside the run puts Maple in the file meanwhile.
-    gw.state.file = "- **Name:** Maple\n";
-    other.starts.set("run-2", { botId: "pip", name: "Juniper" });
-    await other.engine.afterRun("pip", KEY, "run-2");
-    held.resolve();
-    await first;
-    await other.checked();
-    // Run 1's rename found Maple in the file just before its send, and sent nothing. Run 2's end
-    // was read once its bot was free, and renamed nothing either.
-    expect(gw.state.reads).toBe(3);
+    let stamp = STAMP;
+    const me = device(gw, { stamp: () => stamp });
+    const take = me.ctx.takeRead;
+    let takes = 0;
+    me.ctx.takeRead = () => (++takes >= 2 ? null : take());
+    const theirs: NameLine = {
+      botId: "pip",
+      from: "Pip",
+      to: "Fern",
+      stamp: { gatewayId: "gw-b", target: 2 },
+      run: runTag("their-run"),
+      whose: "person",
+      source: null,
+      status: "renamed",
+      reason: null,
+      after: null,
+      error: null,
+    };
+    // The claim is written; as its release is written, the host moves to another gateway, which
+    // shows a line of its own for its bot of the same id.
+    gw.state.afterSet = () => {
+      gw.state.meddle = () => {
+        me.engine.reset();
+        stamp = theirs.stamp;
+        (me.engine["setLine"] as (line: NameLine) => void).call(me.engine, theirs);
+      };
+    };
+    me.engine.sent(KEY, "run-1", "call yourself Juniper");
+    await me.engine.afterRun("pip", KEY, "run-1");
     expect(gw.state.updates).toEqual([]);
-    expect(other.line()).toBeUndefined();
+    expect(me.line()).toEqual(theirs);
+  });
+
+  it("F-552: a bot renamed or a name taken while the file is read just before the send: nothing is sent, and the claim goes", async () => {
+    for (const meanwhile of ["renamed", "taken"] as const) {
+      const gw = gateway();
+      const me = device(gw);
+      const request = me.ctx.request;
+      const held = deferred<void>();
+      let reads = 0;
+      let arrived = false;
+      me.ctx.request = async (method, params) => {
+        if (method === "agents.files.get" && ++reads === 2) {
+          arrived = true;
+          await held.promise;
+        }
+        return request(method, params);
+      };
+      me.engine.sent(KEY, "run-1", "call yourself Juniper");
+      const check = me.engine.afterRun("pip", KEY, "run-1");
+      await until(() => arrived);
+      // The person renames Pip to Maple, or another bot takes Juniper, while the read is out.
+      gw.state.bots =
+        meanwhile === "renamed"
+          ? [bot("pip", "Maple"), bot("otto", "Otto")]
+          : [bot("pip", "Pip"), bot("otto", "Juniper")];
+      held.resolve();
+      await check;
+      expect(gw.state.updates, meanwhile).toEqual([]);
+      expect(gw.kept(), meanwhile).toMatchObject({ changes: [], claims: [] });
+      if (meanwhile === "taken")
+        expect(me.line()).toMatchObject({ status: "not-done", reason: "taken" });
+    }
+  });
+
+  it("F-552: a claim each attempt found too old to send on is let go when the attempts run out", async () => {
+    const gw = gateway();
+    const me = device(gw);
+    const request = me.ctx.request;
+    let reads = 0;
+    // Each read just before the send takes as long as a claim may be sent on.
+    me.ctx.request = async (method, params) => {
+      if (method === "agents.files.get" && ++reads >= 2) gw.state.now += CLAIM_SEND_MS;
+      return request(method, params);
+    };
+    me.engine.sent(KEY, "run-1", "call yourself Juniper");
+    await me.engine.afterRun("pip", KEY, "run-1");
+    expect(reads).toBe(4);
+    expect(gw.state.updates).toEqual([]);
     expect(gw.kept()).toMatchObject({ changes: [], claims: [] });
   });
 
-  it("F-552: the run ends kept while checks are under way are bounded, the latest kept, one per run, the same end again keeping its place", async () => {
+  it("F-552: a record write that can't read the bot list again doesn't show another device's claimed rename as done from the list kept here", async () => {
     const gw = gateway();
-    const me = device(gw);
-    const logged: string[] = [];
-    me.ctx.log = (text) => logged.push(text);
-    const reading = me.engine["reading"] as Map<string, object>;
-    reading.set("pip", {});
-    for (let n = 0; n <= MAX_PENDING_ENDS; n += 1) await me.engine.afterRun("pip", KEY, `run-${n}`);
-    await me.engine.afterRun("pip", KEY, "run-5");
-    const kept = me.engine["pendingEnds"] as Map<string, unknown>;
-    expect(kept.size).toBe(MAX_PENDING_ENDS);
-    expect(kept.has("run-0")).toBe(false);
-    expect([...kept.keys()].at(0)).toBe("run-1");
-    expect([...kept.keys()].at(-1)).toBe(`run-${MAX_PENDING_ENDS}`);
-    expect(logged).toEqual([`dropped a run end of pip unchecked: ${MAX_PENDING_ENDS} were kept`]);
-    expect(gw.state.reads).toBe(0);
-  });
-
-  /** A device whose check of `pip` is under way, with run 2's end kept meanwhile: it wrote Maple. */
-  const keptMaple = async (options: Parameters<typeof device>[1] = {}) => {
-    const gw = gateway({ file: "- **Name:** Maple\n" });
-    const me = device(gw, options);
-    const reading = me.engine["reading"] as Map<string, object>;
-    reading.set("pip", {});
-    await me.engine.afterRun("pip", KEY, "run-2");
-    const kept = me.engine["pendingEnds"] as Map<string, unknown>;
-    expect(kept.has("run-2")).toBe(true);
-    /** That check ends: the kept end is checked if it still may be. */
-    const free = async () => {
-      reading.delete("pip");
-      me.engine.readFreed();
-      await me.checked();
-    };
-    return { gw, me, kept, free };
-  };
-
-  it("F-552: a kept run end is checked when its bot is free on the socket it came on", async () => {
-    const { gw, me, free } = await keptMaple();
-    await free();
-    expect(gw.state.updates).toEqual(["Maple"]);
-    expect(me.line()).toMatchObject({ from: "Pip", to: "Maple", status: "renamed" });
-  });
-
-  it("F-552: a kept run end is dropped, not checked, after a reconnect", async () => {
-    let generation = "1:1";
-    const { gw, kept, free } = await keptMaple({ generation: () => generation });
-    // The same gateway and target, on a new socket.
-    generation = "2:1";
-    await free();
-    expect(kept.size).toBe(0);
-    expect(gw.state.reads).toBe(0);
-    expect(gw.state.updates).toEqual([]);
-  });
-
-  it("F-552: a kept run end is dropped when its bot leaves the list, and not checked for one made again under its id", async () => {
-    const { gw, me, kept, free } = await keptMaple();
-    const listed = gw.state.bots;
-    me.engine.onBots([bot("otto", "Otto")]);
-    expect(kept.size).toBe(0);
-    me.engine.onBots(listed);
-    await free();
-    expect(gw.state.reads).toBe(0);
-    expect(gw.state.updates).toEqual([]);
-  });
-
-  it("F-552: a kept run end keeps its place while every file read is in use, and is checked once one is free", async () => {
-    const { gw, me, kept, free } = await keptMaple();
-    const take = me.ctx.takeRead;
-    let full = true;
-    me.ctx.takeRead = () => (full ? null : take());
-    // Run 1's check of pip ends while every read is in use: nothing is read, run 2 stays kept.
-    await free();
-    expect(gw.state.reads).toBe(0);
-    expect([...kept.keys()]).toEqual(["run-2"]);
-    full = false;
-    me.engine.readFreed();
-    await me.checked();
-    expect(kept.size).toBe(0);
-    expect(gw.state.updates).toEqual(["Maple"]);
+    // Another device's claim on Pip to Juniper stands; the list kept here already says Juniper,
+    // the gateway still lists Pip.
+    gw.state.record = record({
+      changes: [change({ at: NOW - 500 })],
+      claims: [{ bot: "pip", op: runTag("op-1"), run: runTag("run-1"), at: NOW - 500 }],
+    });
+    gw.state.bots = [bot("pip", "Juniper"), bot("otto", "Otto")];
+    const me = device(gw, { cached: true });
+    gw.state.bots = [bot("pip", "Pip"), bot("otto", "Otto")];
+    me.ctx.refreshBots = async () => null;
+    // A rename of Otto writes the record, with no fresh list to settle Pip's claim by.
+    await me.engine.apply(
+      "otto",
+      "Maple",
+      { whose: "bot", source: null, run: runTag("run-9"), file: FILE_TAG },
+      STAMP,
+    );
+    expect(gw.state.sets).toBeGreaterThan(0);
+    expect(me.line("pip")).toBeUndefined();
+    expect(me.record()!.changes.some((each) => each.bot === "pip")).toBe(false);
+    expect(gw.kept().changes.some((each) => each.bot === "pip")).toBe(true);
   });
 
   it("F-552: a claim's entry is never the one the record's room drops", () => {

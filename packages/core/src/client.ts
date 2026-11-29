@@ -2061,10 +2061,8 @@ export class ClawtrateClient {
       this.fileReads += 1;
       let released = false;
       return () => {
-        if (released) return;
+        if (!released) this.fileReads -= 1;
         released = true;
-        this.fileReads -= 1;
-        this.botNames.readFreed();
       };
     },
     refreshBots: () => this.refreshBots(),
@@ -8264,7 +8262,6 @@ export class ClawtrateClient {
       return result;
     } finally {
       this.fileReads -= 1;
-      this.botNames.readFreed();
     }
   }
 
