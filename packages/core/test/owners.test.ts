@@ -60,6 +60,7 @@ const WALKED = new Set([
   "WaitingIndex",
   "QuietChecks",
   "QuietTailReads",
+  "NotRunFiles",
   "ComputerViews",
 ]);
 /**

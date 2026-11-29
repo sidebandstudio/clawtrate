@@ -21,7 +21,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readDevConnection } from "../../desktop/src/host/runtime.ts";
-import { bootDevice } from "./boot.ts";
+import { bootDevice, installApp, type SimctlRun } from "./boot.ts";
 import { APP_PATH, BUILD_DIR, BUNDLE_ID } from "./build.ts";
 import {
   deviceName,
@@ -255,21 +255,17 @@ export async function main(): Promise<number> {
     writeRecord(RECORD, record);
     console.log(`Device: ${name} (${choice.label}), ${record.device}`);
     // Killed outright at its limit: a hung simctl may ignore SIGTERM, and spawnSync would wait.
-    bootDevice(record.device, ["ui", record.device, "appearance", "light"], (args, limitMs) =>
+    const within: SimctlRun = (args, limitMs) =>
       spawnSync("xcrun", ["simctl", ...args], {
         env,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
         timeout: limitMs,
         killSignal: "SIGKILL",
-      }),
-    );
+      });
+    bootDevice(record.device, ["ui", record.device, "appearance", "light"], within);
     // Timed apart from the appearance command, which `bootDevice` times, so CI shows each.
-    const installing = Date.now();
-    simctl(env, "install", record.device, APP_PATH);
-    console.log(
-      `simctl install ${record.device} took ${Math.round((Date.now() - installing) / 1000)} s`,
-    );
+    installApp(record.device, APP_PATH, within);
     if (stopping) return 130;
 
     console.log(
