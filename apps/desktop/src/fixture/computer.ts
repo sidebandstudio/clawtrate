@@ -8,6 +8,10 @@
 //             releasefail|releaseunknown|complexquestion|offline|nodeunknown|desktop|watching|
 //             conflict-window|conflict-ends|tabsunknown|laterquestion|complexlater|resized|
 //             machinefirstfail (the first machine read fails as a whole, later ones answer)
+//             nopluginfailed (no plugin; the task's last four browser calls failed alike)
+//             nopluginempty (no plugin; the task has no browser or command action)
+//             desktopfail (the gateway's desktop isn't available, and preparing it fails)
+//             desktopidle (the gateway's desktop is only idle: not prepared, no reason given)
 //             (complexlater: complexquestion with laterquestion's later answered card)
 //             (resized: typed text makes the page half as wide, in a frame that can't be decoded)
 //   &firstwatch=1     the one-time note before the first watch
@@ -74,6 +78,10 @@ export const COMPUTER_STATES = [
   "complexlater",
   "resized",
   "machinefirstfail",
+  "nopluginfailed",
+  "nopluginempty",
+  "desktopfail",
+  "desktopidle",
 ] as const;
 export type ComputerMode = (typeof COMPUTER_STATES)[number];
 
@@ -190,7 +198,7 @@ export function withComputerRuns(
   if (params.mode === null) return transcripts;
   const out = { ...transcripts };
   const research = out[COMPUTER_TASK];
-  if (research && params.mode !== "unused") {
+  if (research && params.mode !== "unused" && params.mode !== "nopluginempty") {
     const active = params.mode === "active";
     const run = newRun(
       "fixture-computer-1",
@@ -216,6 +224,23 @@ export function withComputerRuns(
         { action: "act", kind: "type", ref: "search" },
         { ok: true },
       ),
+      // Four calls in a row that couldn't reach the browser, as a gateway without it set up says.
+      ...(params.mode === "nopluginfailed"
+        ? [70_000, 60_000, 50_000, 40_000].map((ago, i) =>
+            step(
+              `f${i + 1}`,
+              "browser",
+              "Browser",
+              now - ago,
+              "failed",
+              { action: "open", url: TABS[1]!.url },
+              {
+                error:
+                  "Can't reach the browser control service. Run `browser doctor` and check the logs.",
+              },
+            ),
+          )
+        : []),
       ...(active
         ? [
             step(
@@ -753,7 +778,11 @@ export function computerFixture(
     }
   }
 
-  engine.hello(mode === "noplugin" ? [] : ["clawtrate-computer.tabs"]);
+  engine.hello(
+    mode === "noplugin" || mode === "nopluginfailed" || mode === "nopluginempty"
+      ? []
+      : ["clawtrate-computer.tabs"],
+  );
   void now;
 
   return {
@@ -818,7 +847,17 @@ export function computerFixture(
         desktop:
           mode === "desktop"
             ? { available: prepared, error: prepared ? null : "No display is attached." }
-            : null,
+            : mode === "desktopfail"
+              ? {
+                  available: false,
+                  // What the prepare itself answered: a code, a reason, and a command to run.
+                  error: probe
+                    ? "DESKTOP_START_FAILED: The display didn't start in time. Run `desktop restart` to try again."
+                    : "No display is attached.",
+                }
+              : mode === "desktopidle"
+                ? { available: false, error: null }
+                : null,
         readAt: Date.now(),
       };
     },

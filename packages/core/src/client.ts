@@ -13180,9 +13180,7 @@ export class ClawtrateClient {
       return result;
     };
     // "Prepare it again" asks the gateway to prepare its own desktop; everything else only reads.
-    if (probe) await request("computer.status", { probe: true }).catch(() => null);
-    same();
-    const facts = await readMachine(request, botId, nodes, this.now());
+    const facts = await readMachine(request, botId, nodes, this.now(), probe);
     same();
     return facts;
   }

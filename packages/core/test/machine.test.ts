@@ -5,9 +5,11 @@
 import { describe, expect, it } from "vitest";
 import {
   approvalTarget,
+  browserFailure,
   browserUse,
   commandRows,
   commandsRanOn,
+  foldFailures,
   readMachine,
   recentActions,
 } from "../src/machine.ts";
@@ -229,6 +231,30 @@ describe("the machine (F-147, section 16)", () => {
     expect(asked).toEqual([{ probe: false }]);
     expect(facts.desktop).toEqual({ available: false, error: "no display" });
   });
+
+  it("F-150: Prepare it again is one status request with the prepare flag, and its answer is the desktop kept", async () => {
+    const asked: unknown[] = [];
+    // As the gateway does: a failed prepare retires the desktop, so a read after it has no reason.
+    const request = async (method: string, params: unknown) => {
+      if (method !== "computer.status") return {};
+      asked.push(params);
+      return (params as { probe: boolean }).probe
+        ? { configured: true, available: false, error: "the display didn't start" }
+        : { configured: true, available: false };
+    };
+    const facts = await readMachine(request, "otto", [], 1, true);
+    expect(asked).toEqual([{ probe: true }]);
+    expect(facts.desktop).toEqual({ available: false, error: "the display didn't start" });
+    // A prepare that worked: the desktop is available, and nothing is wrong to say.
+    const ready = await readMachine(
+      async (method) => (method === "computer.status" ? { configured: true, available: true } : {}),
+      "otto",
+      [],
+      1,
+      true,
+    );
+    expect(ready.desktop).toEqual({ available: true, error: null });
+  });
 });
 
 describe("recent actions and commands (F-153, F-154, F-139)", () => {
@@ -338,5 +364,96 @@ describe("recent actions and commands (F-153, F-154, F-139)", () => {
         ]),
       ),
     ).toEqual({ used: true, active: true });
+  });
+});
+
+describe("without the computer plugin: failures said once (#1243)", () => {
+  const failed = (id: string, at: number) =>
+    step(id, "browser", at, { status: "failed", details: { error: "no browser" } });
+  const title = (s: Step) => (s.status === "failed" ? "Couldn't use the browser" : "Opened it");
+
+  it("F-154: identical failures in a row are one row with how many there were, the newest one's step and time", () => {
+    const actions = recentActions(
+      transcript("agent:juniper:t", [
+        run("r", [
+          step("ok1", "browser", 1_000),
+          failed("f1", 2_000),
+          failed("f2", 3_000),
+          failed("f3", 4_000),
+          step("ok2", "browser", 5_000),
+          failed("f4", 6_000),
+        ]),
+      ]),
+      title,
+    );
+    expect(actions.map((a) => a.failed)).toEqual([true, false, true, true, true, false]);
+    const rows = foldFailures(actions);
+    expect(rows.map((r) => [r.stepId, r.count])).toEqual([
+      ["tool:f4", 1],
+      ["tool:ok2", 1],
+      ["tool:f3", 3],
+      ["tool:ok1", 1],
+    ]);
+    expect(rows[2]!.at).toBe(4_000);
+  });
+
+  it("F-154: rows that only look alike stay apart: done ones, and failures with other words", () => {
+    const actions = recentActions(
+      transcript("agent:juniper:t", [
+        run("r", [
+          step("ok1", "browser", 1_000),
+          step("ok2", "browser", 2_000),
+          failed("f1", 3_000),
+        ]),
+      ]),
+      (s) => (s.id === "tool:f1" ? "Couldn't read the page" : "Opened it"),
+    );
+    expect(foldFailures(actions).map((r) => r.count)).toEqual([1, 1, 1]);
+    const other = recentActions(
+      transcript("agent:juniper:t", [run("r", [failed("f1", 1_000), failed("f2", 2_000)])]),
+      (s) => (s.id === "tool:f1" ? "Couldn't use the browser" : "Couldn't read the page"),
+    );
+    expect(foldFailures(other).map((r) => r.count)).toEqual([1, 1]);
+  });
+
+  it("the task's newest finished browser call, when it failed, with the reason its card reads; none when it succeeded", () => {
+    const reason = (s: Step) => String(s.details?.error ?? "");
+    expect(
+      browserFailure(
+        transcript("k", [run("r", [step("ok", "browser", 1_000), failed("f1", 2_000)])]),
+        reason,
+      ),
+    ).toEqual({ stepId: "tool:f1", reason: "no browser" });
+    // A later call that worked: the browser can be used.
+    expect(
+      browserFailure(
+        transcript("k", [run("r", [failed("f1", 1_000), step("ok", "browser", 2_000)])]),
+        reason,
+      ),
+    ).toBeNull();
+    // A call still running is not finished: the failure before it is still the newest.
+    expect(
+      browserFailure(
+        transcript("k", [
+          run("r", [
+            failed("f1", 1_000),
+            step("b", "browser", 2_000, { status: "running", endedAt: null }),
+          ]),
+        ]),
+        reason,
+      ),
+    ).toEqual({ stepId: "tool:f1", reason: "no browser" });
+    expect(
+      browserFailure(
+        transcript("k", [
+          run(
+            "r",
+            [failed("x", 1_000)].map((s) => ({ ...s, toolName: "exec" })),
+          ),
+        ]),
+        reason,
+      ),
+    ).toBeNull();
+    expect(browserFailure(undefined, reason)).toBeNull();
   });
 });

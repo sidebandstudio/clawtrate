@@ -22,3 +22,21 @@ describe("a machine read across a change of gateway (F-147)", () => {
     client.stop();
   });
 });
+
+describe("Prepare it again keeps what the prepare answered (F-150, #1243)", () => {
+  it("F-150: a failed prepare's reason is what the read returns, from the one status request that prepared", async () => {
+    const { client, gateway } = await openTask();
+    // As the gateway does: a failed prepare retires the desktop, so a plain read after it says
+    // only that it isn't available, without the reason.
+    gateway.handlers["computer.status"] = (params) =>
+      (params as { probe?: boolean }).probe
+        ? { configured: true, available: false, error: "The display didn't start." }
+        : { configured: true, available: false };
+    gateway.handlers["config.get"] = () => ({ config: {} });
+    gateway.handlers["node.list"] = () => ({ nodes: [] });
+    const facts = await client.readMachine(KEY, [], true);
+    expect(facts.desktop).toEqual({ available: false, error: "The display didn't start." });
+    expect(gateway.calls("computer.status")).toEqual([{ probe: true }]);
+    client.stop();
+  });
+});

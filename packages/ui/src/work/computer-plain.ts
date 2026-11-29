@@ -1,0 +1,72 @@
+// What the Computer tab leaves out on a gateway without the computer plugin, and what its
+// gateway-desktop line says (issue #1243): rows with nothing to report are absent there, and the
+// desktop line speaks only when something is wrong. A gateway with the plugin keeps every row.
+
+import {
+  computerWords as words,
+  type ComputerPane,
+  type ComputerState,
+  type MachineFacts,
+} from "@clawtrate/core";
+
+/** The gateway has no computer plugin: watching can't be offered, so it isn't. */
+export function withoutPlugin(
+  computer: Pick<ComputerState, "plugin"> | undefined,
+  pane: Pick<ComputerPane, "availability"> | null,
+): boolean {
+  return computer?.plugin === false || pane?.availability === "absent";
+}
+
+/** Which of the machine's fixed rows are shown. */
+export function machineRows(facts: {
+  withoutPlugin: boolean;
+  /** The latest exec approval's target, or null when the task has none. */
+  target: { host: string | null; nodeId: string | null } | null;
+  /** The bot's command place as read; null until read. */
+  setting: { host: string | null } | null;
+  /** The browser row's words, or null when nothing is known. */
+  browser: string | null;
+}): { target: boolean; setting: boolean; browser: boolean } {
+  if (!facts.withoutPlugin) return { target: true, setting: facts.setting !== null, browser: true };
+  const named =
+    facts.target !== null &&
+    (facts.target.nodeId !== null ||
+      ["node", "sandbox", "gateway"].includes(facts.target.host ?? ""));
+  return {
+    target: named,
+    // Unset is nothing to report; a place that is set, `auto` included, is.
+    setting: facts.setting !== null && facts.setting.host !== null,
+    browser: facts.browser !== null,
+  };
+}
+
+/** What "Prepare it again" found, kept until the tab is next opened. */
+export type PrepareTried = { reason: string | null };
+
+export type DesktopLine =
+  | { kind: "unavailable"; detail: string | null }
+  | { kind: "prepare-failed"; detail: string | null };
+
+/**
+ * The gateway desktop's line. A desktop that isn't prepared and gives no reason is only idle (the
+ * gateway retires it a minute after its last use): nothing is said. A failed prepare says so once,
+ * with the reason the prepare gave, and offers nothing more.
+ */
+export function desktopLine(
+  desktop: MachineFacts["desktop"],
+  tried: PrepareTried | null,
+): DesktopLine | null {
+  if (tried) return { kind: "prepare-failed", detail: words.reasonDetail(tried.reason) };
+  if (!desktop || desktop.available || !desktop.error) return null;
+  return { kind: "unavailable", detail: words.reasonDetail(desktop.error) };
+}
+
+/** What a read's answer makes of what "Prepare it again" found. */
+export function afterRead(
+  tried: PrepareTried | null,
+  desktop: MachineFacts["desktop"],
+  prepared: boolean,
+): PrepareTried | null {
+  if (prepared) return desktop && !desktop.available ? { reason: desktop.error } : null;
+  return desktop?.available ? null : tried;
+}

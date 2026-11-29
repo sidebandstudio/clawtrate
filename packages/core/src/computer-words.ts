@@ -38,12 +38,34 @@ export function viewEndLine(bot: string, end: ViewEnd, error: string | null): st
   }
 }
 
-export const noPluginTitle = "Watching isn't set up on this gateway";
-export const noPluginBody = (_bot: string) =>
-  "Watching is available on a Clawtrate development gateway configured for this bot.";
-/** General behavior, not a reading of this gateway's own profiles. */
-export const noPluginShared = (_bot: string) =>
-  "On a gateway without it, bots that use the browser may share one default profile, with its sign-ins.";
+/** Without the computer plugin, the task's newest finished browser call failed. */
+export const browserFailedLine = (bot: string) => `${bot} couldn't use the browser.`;
+/** Without the computer plugin, the task has no browser or command action yet. */
+export const nothingTitle = "Nothing to show yet";
+export const nothingBody = (bot: string) =>
+  `When ${bot} uses the browser or runs a command in this task, it shows here.`;
+/** Identical failures in a row, shown as one line. */
+export const timesLine = (count: number) => `${count} times`;
+/** "Prepare it again" asked the gateway to prepare its desktop, and it couldn't. */
+export const prepareFailedLine = "Couldn't prepare the gateway's desktop.";
+
+/** A sentence that tells the reader to do something: run, open or change a thing. */
+const INSTRUCTION =
+  /^(please\s+)?(run|rerun|re-run|execute|install|reinstall|restart|start|stop|use|try|retry|type|enter|open|check|build|rebuild|set|configure|enable|disable|update|upgrade|make sure|ensure|see)\b/i;
+
+/**
+ * The gateway's reason, as it can sit behind an "i": its first sentence, without a leading code
+ * such as `COMPUTER_HOST_BUSY:`. Null when there is none, or when that sentence tells the reader
+ * to do something or names a command (a reason's later sentences, often a terminal command, are
+ * never shown).
+ */
+export function reasonDetail(reason: string | null | undefined): string | null {
+  const line = (reason ?? "").split("\n")[0]!.trim();
+  const plain = line.replace(/^(?:Error:\s*)?[A-Z][A-Z0-9_]{2,}:\s*/, "").replace(/^Error:\s*/, "");
+  const first = (plain.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? plain).trim().slice(0, 160);
+  if (!first || INSTRUCTION.test(first) || first.includes("`")) return null;
+  return first;
+}
 export const unconfiguredTitle = (bot: string) =>
   `Watching isn't set up for ${bot} on this gateway.`;
 export const unconfiguredBody = (bot: string) =>
