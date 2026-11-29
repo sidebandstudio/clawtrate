@@ -51,6 +51,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, a long bot name", // 16 (11 to 24)
     "F-017:", // 13 (10 to 21)
     "F-115:", // 13 (8 to 16)
+    "F-243 F-260 F-283:", // new, not timed yet
   ],
 ];
 
@@ -73,6 +74,7 @@ export const OWN_START: readonly string[] = [
   "F-115:", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own
   "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
+  "F-243 F-260 F-283:", // pairs with write at a protected address of its own
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */

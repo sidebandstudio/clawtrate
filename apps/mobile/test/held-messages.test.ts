@@ -404,7 +404,7 @@ describe("touching and holding a message on iPhone (#54)", () => {
     expect(shown.props).toMatchObject({ value: BOT_TEXT, editable: false, multiline: true });
     // Under Reduce Motion it fades in rather than sliding.
     await act(async () => {});
-    const sheets = drawn.renderer.root.findAll((node) => node.type === "Modal");
+    const sheets = drawn.renderer.root.findAll((node) => (node.type as unknown) === "Modal");
     expect(sheets.map((node) => node.props)).toMatchObject([
       { visible: true, presentationStyle: "pageSheet", animationType: "fade" },
     ]);
