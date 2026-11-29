@@ -1171,7 +1171,7 @@ describe("outbox reconciliation (F-075, F-107)", () => {
     expect(only(settled, "m1")).toMatchObject({ messageId: null, anchorItemId: "u-m:1" });
   });
 
-  it("anchors a run by its key to the person's row, never to a row the gateway wrote under that key (#686)", () => {
+  it("anchors a run by its key to the person's row, and to a row the gateway wrote under that key only when there is none (#686)", () => {
     const system = {
       role: "user",
       content: "The gateway restarted.",
@@ -1205,10 +1205,50 @@ describe("outbox reconciliation (F-075, F-107)", () => {
     activity = reconcileOutbox(activity, rows);
     expect(activity.outbox).toEqual([]);
     expect(only(activity, "m1")).toMatchObject({ messageId: null, anchorItemId: "u-1:1" });
-    // The gateway's row alone settles nothing and anchors the run by its place only.
+    // The gateway's row alone settles no message, but the run it is keyed by is anchored to it.
     const alone = [system, reply];
-    expect(runsFromHistory(alone, null, ctx())[0]!.anchorKeyed).not.toBe(true);
+    expect(runsFromHistory(alone, null, ctx())[0]).toMatchObject({
+      anchorItemId: "sys-1:0",
+      anchorKeyed: true,
+    });
     expect(reconcileOutbox({ ...emptyActivity, outbox: [sent] }, alone).outbox).toEqual([sent]);
+    // Whichever comes first, the person's row is the one the run is anchored to.
+    expect(runsFromHistory([person, system, reply], null, ctx())[0]).toMatchObject({
+      anchorItemId: "u-1:0",
+      anchorKeyed: true,
+    });
+  });
+
+  it("anchors a run the gateway continued on its own to the row it continued with, its failure too", () => {
+    // `sessions.recover` (OpenClaw 2026.10.6): the gateway's own turn, keyed by the run it starts.
+    const recovery = {
+      role: "user",
+      content: "Continue the unfinished work.",
+      provenance: { kind: "internal_system", sourceTool: "sessions.recover" },
+      __openclaw: { id: "rec-1", seq: 1, idempotencyKey: "r1:user" },
+    };
+    const next = { role: "user", content: "Is it ready?", __openclaw: { id: "u-2", seq: 3 } };
+    const replied = {
+      role: "assistant",
+      content: [{ type: "text", text: "Going on." }],
+      stopReason: "stop",
+      __openclaw: { id: "a-1", seq: 2, runId: "r1" },
+    };
+    const refused = {
+      role: "custom",
+      customType: "run-failed-before-reply",
+      display: true,
+      content: "Your request couldn't be completed: Model unavailable.",
+      __openclaw: { id: "f-1", seq: 2, runId: "r1" },
+    };
+    const anchored = { id: "r1", anchorItemId: "rec-1:0", anchorKeyed: true };
+    expect(runsFromHistory([recovery, replied, next], null, ctx())[0]).toMatchObject(anchored);
+    // While it runs, before any of its rows but that one.
+    expect(runsFromHistory([recovery], { runId: "r1" }, ctx())[0]).toMatchObject(anchored);
+    expect(runsFromHistory([recovery, refused, next], null, ctx())[0]).toMatchObject({
+      ...anchored,
+      state: "failed",
+    });
   });
 
   it("keeps, of the outbox a request is asked with, only ids, sequence numbers and sessions", () => {

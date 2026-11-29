@@ -3368,6 +3368,8 @@ export function runsFromHistory(
    * later message there (#686).
    */
   const keyedBy = new Map<string, string>();
+  /** The runs `keyedBy` holds by a row the gateway wrote itself, until a person's row takes its place. */
+  const gatewayKeyed = new Set<string>();
   /** Runs the gateway failed before any of them started, with what it kept of why. */
   const beforeReply = new Map<string, string>();
   const rows = Array.isArray(messages) ? messages : [];
@@ -3383,10 +3385,16 @@ export function runsFromHistory(
     if (message.role === "user") {
       anchor = historyItemId(message, index);
       // A steer's row is keyed by the steer's own id, never by the run it joined. A row the
-      // gateway wrote itself is no person's message, whatever key it carries: it anchors by place.
+      // gateway wrote itself (`sessions.recover` starts a run with one) anchors the run it is keyed
+      // by only while no person's row carries that key.
       const key = rowIdempotencyKey(message);
       const keyed = key?.endsWith(":user") ? key.slice(0, -":user".length) : key;
-      if (keyed && !keyedBy.has(keyed) && !gatewayAuthored(message)) keyedBy.set(keyed, anchor);
+      const byGateway = gatewayAuthored(message);
+      if (keyed && (!keyedBy.has(keyed) || (gatewayKeyed.has(keyed) && !byGateway))) {
+        keyedBy.set(keyed, anchor);
+        if (byGateway) gatewayKeyed.add(keyed);
+        else gatewayKeyed.delete(keyed);
+      }
       return;
     }
     const provenance = asRecord(message.provenance) ?? asRecord(meta(message).provenance);
