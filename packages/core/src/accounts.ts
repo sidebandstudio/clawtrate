@@ -638,13 +638,13 @@ export type ModelDefaults = {
 
 /**
  * Where an indirect backup list comes from: a file the config includes (`$include`), a variable
- * (`${NAME}`), or another form. `from` is the include's path or the variable's name, as written,
- * cut to `MAX_BACKUPS_SOURCE_CHARS`; null when the form names neither.
+ * (`${NAME}`), or another form. `from` is the included file's plain name (never its path) or the
+ * variable's name, cut to `MAX_BACKUPS_SOURCE_CHARS`; null when there is no plain name to say.
  */
 export type DefaultsBackupsSource = { kind: "file" | "variable" | "other"; from: string | null };
 
-/** The longest include path or variable name kept for an indirect backup list. */
-export const MAX_BACKUPS_SOURCE_CHARS = 512;
+/** The longest file name or variable name kept for an indirect backup list. */
+export const MAX_BACKUPS_SOURCE_CHARS = 80;
 
 /** The settings a Models change sets: each is written, or `null` to take it out of the config. */
 export type DefaultsValues = {
@@ -1500,18 +1500,40 @@ export function readModelDefaults(root: unknown): ModelDefaults {
   };
 }
 
+/** OpenClaw's mark for a value it redacted from `config.get` (both supported versions). */
+const OPENCLAW_REDACTED = "__OPENCLAW_REDACTED__";
+
+/**
+ * The plain name of the file an include points to, never its path: the part after the last
+ * separator, with every credential the client holds taken out first, at most
+ * `MAX_BACKUPS_SOURCE_CHARS`. Null when there is no plain name: the path ends in a separator, is
+ * a redaction mark, or what follows the last separator isn't a file name.
+ */
+function includedFileName(path: unknown, scrub: (text: string) => string): string | null {
+  if (typeof path !== "string" || path.includes(OPENCLAW_REDACTED)) return null;
+  const name = scrub(path.split(/[\\/]/).at(-1) ?? "");
+  if (name === "." || name === ".." || !/^[\p{L}\p{N}._-][\p{L}\p{N}._ -]*$/u.test(name))
+    return null;
+  return name.slice(0, MAX_BACKUPS_SOURCE_CHARS);
+}
+
 /**
  * Where the backup list comes from when the config as written (`config.get`'s `parsed`) doesn't
- * write it itself, or null when it does: no `$include` on the way to it, and a list, or nothing,
- * where it stands. An edit of an indirect list would replace what the config points to.
+ * write it out at its own place, or null when it does. A list written out as a list at
+ * `agents.defaults.model.fallbacks` stays the config's, whatever an enclosing level includes.
+ * With nothing written there while the resolved settings (`config`) have a list, an include on the
+ * way supplies it; `${NAME}` there is a variable's; any other form there is neither.
  */
-export function readBackupsSource(parsed: unknown): DefaultsBackupsSource | null {
-  const cut = (value: string) => value.slice(0, MAX_BACKUPS_SOURCE_CHARS);
-  const include = (value: unknown): DefaultsBackupsSource => {
-    const paths = (Array.isArray(value) ? value : [value]).filter(
-      (each): each is string => typeof each === "string" && each.length > 0,
-    );
-    return { kind: "file", from: paths.length > 0 ? cut(paths.join(", ")) : null };
+export function readBackupsSource(
+  parsed: unknown,
+  resolved: unknown,
+  scrub: (text: string) => string = (text) => text,
+): DefaultsBackupsSource | null {
+  const file = (value: unknown): DefaultsBackupsSource => {
+    const paths = Array.isArray(value) ? value : [value];
+    const names = paths.map((path) => includedFileName(path, scrub));
+    const from = names.length > 0 && names.every((name) => name !== null) ? names.join(", ") : null;
+    return { kind: "file", from: from?.slice(0, MAX_BACKUPS_SOURCE_CHARS) ?? null };
   };
   const other = (value: unknown): DefaultsBackupsSource => {
     const names =
@@ -1519,31 +1541,46 @@ export function readBackupsSource(parsed: unknown): DefaultsBackupsSource | null
         ? [...value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map((match) => match[1]!)
         : [];
     return names.length > 0
-      ? { kind: "variable", from: cut(names.join(", ")) }
+      ? { kind: "variable", from: names.join(", ").slice(0, MAX_BACKUPS_SOURCE_CHARS) }
       : { kind: "other", from: null };
   };
+  // Down to the list's own place, noting the include nearest it: what supplies a list that isn't
+  // written out there. A level that isn't an object (a variable, say) is what stands there.
+  let included: unknown = undefined;
   let node: unknown = parsed;
-  for (const key of ["agents", "defaults", "model"]) {
+  for (const key of ["agents", "defaults", "model", "fallbacks"]) {
     const record = asRecord(node);
-    if (!record) return node === undefined || node === null ? null : other(node);
-    if (Object.hasOwn(record, "$include")) return include(record.$include);
+    if (!record) break;
+    if (Object.hasOwn(record, "$include")) included = record.$include;
     node = record[key];
+    // A model written as one string names the default model alone: no list is written.
+    if (key === "model" && typeof node === "string") node = undefined;
   }
-  if (node === undefined || node === null || typeof node === "string") return null;
-  const model = asRecord(node);
-  if (!model) return other(node);
-  if (Object.hasOwn(model, "$include")) return include(model.$include);
-  const list = model.fallbacks;
-  if (list === undefined || list === null || Array.isArray(list)) return null;
-  const included = asRecord(list);
-  return included && Object.hasOwn(included, "$include") ? include(included.$include) : other(list);
+  if (Array.isArray(node)) return null;
+  if (node !== undefined && node !== null) {
+    const record = asRecord(node);
+    return record && Object.hasOwn(record, "$include") ? file(record.$include) : other(node);
+  }
+  const resolvedList = readModelDefaults(resolved).fallbacks;
+  return included !== undefined && resolvedList !== null ? file(included) : null;
+}
+
+/** A `config.get` answer whose settings can be shown: OpenClaw read and validated them. */
+export function validDefaultsAnswer(answer: unknown): boolean {
+  const read = asRecord(answer);
+  return !!asRecord(read?.config) && read?.valid !== false && read?.parsed !== null;
 }
 
 /** The defaults one `config.get` answer shows, with where an indirect backup list comes from. */
-export function readDefaultsOfAnswer(answer: unknown): ModelDefaults {
+export function readDefaultsOfAnswer(
+  answer: unknown,
+  scrub?: (text: string) => string,
+): ModelDefaults {
   const read = asRecord(answer) ?? {};
   const defaults = readModelDefaults(read.config);
-  const from = Object.hasOwn(read, "parsed") ? readBackupsSource(read.parsed) : null;
+  const from = Object.hasOwn(read, "parsed")
+    ? readBackupsSource(read.parsed, read.config, scrub)
+    : null;
   return from ? { ...defaults, backupsFrom: from } : defaults;
 }
 

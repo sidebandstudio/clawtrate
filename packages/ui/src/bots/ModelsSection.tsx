@@ -351,7 +351,11 @@ export function useModelsSection({
               <span className="b-hint">
                 {backupsFromWords(backupsFrom.kind)}
                 {backupsFrom.from !== null && (
-                  <InfoTip id="models-backups-from" about="where these backups come from" />
+                  <InfoTip
+                    id="models-backups-from"
+                    about="where these backups come from"
+                    describes={false}
+                  />
                 )}
               </span>
             )}

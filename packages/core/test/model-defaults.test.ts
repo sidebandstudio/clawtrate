@@ -601,6 +601,11 @@ describe("F-569: Settings › Models: the defaults every bot uses", () => {
       { $include: "openclaw.json5" },
     ]) {
       const fake = withLookup(new AccountsGateway());
+      // The include supplies an empty list: the resolved settings have one, written nowhere here.
+      fake.config.agents = {
+        ...(fake.config.agents as object),
+        defaults: { model: { primary: "acme/dev-1", fallbacks: [] } },
+      };
       const get = fake.gateway.handlers["config.get"]!;
       fake.gateway.handlers["config.get"] = (params) => ({
         ...(get(params) as object),
