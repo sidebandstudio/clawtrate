@@ -66,6 +66,9 @@ function simctl(...results: SimctlResult[]) {
   return { runs, limits, run };
 }
 
+// On Windows, Node takes the person's own locale, not LC_ALL, and the checks run only on a Mac.
+const onPosix = it.skipIf(process.platform === "win32");
+
 describe("the checks' time zone and locale", () => {
   it("are UTC and en_US, on the checks and on every simctl the run makes", () => {
     expect(CHECKS_ENV).toEqual({ TZ: "UTC", LC_ALL: "en_US.UTF-8" });
@@ -73,13 +76,13 @@ describe("the checks' time zone and locale", () => {
   });
 
   for (const [name, shell] of Object.entries(SHELLS))
-    it(`decide Node's zone, locale and stamps over a shell with ${name}`, () => {
+    onPosix(`decide Node's zone, locale and stamps over a shell with ${name}`, () => {
       const env = { ...BARE, ...shell, ...CHECKS_ENV };
       expect(checksSetting(env)).toEqual({ zone: "UTC", locale: "en-US" });
       expect(stamps(env)).toEqual(["Yesterday 11:53 PM", "11:53 PM"]);
     });
 
-  it("would differ without them, so the shells above would change a stamp", () => {
+  onPosix("would differ without them, so the shells above would change a stamp", () => {
     expect(stamps({ ...BARE, TZ: "UTC", LC_ALL: "en_GB.UTF-8" })).toEqual([
       "Yesterday 23:53",
       "23:53",

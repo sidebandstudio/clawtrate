@@ -122,7 +122,8 @@ const setupRuns = () =>
     .map(([, args]) => args.slice(1))
     .filter((args) => !["shutdown", "delete"].includes(args[0]!));
 
-describe("the Simulator check's time zone and locale", () => {
+// On Windows, Node takes the person's own locale, not LC_ALL, and the checks run only on a Mac.
+describe.skipIf(process.platform === "win32")("the Simulator check's time zone and locale", () => {
   const device = io.device;
   let exitCode: typeof process.exitCode;
   let before: Record<"SIGINT" | "SIGTERM", ReturnType<typeof process.listeners>>;

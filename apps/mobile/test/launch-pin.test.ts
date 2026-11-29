@@ -29,7 +29,8 @@ const runs = () =>
       return { zone, args: args!.split(" ").slice(1) };
     });
 
-describe("each launch of the app", () => {
+// The stand-in is a shell script, and the Simulator checks run only on a Mac.
+describe.skipIf(process.platform === "win32")("each launch of the app", () => {
   beforeAll(() => {
     mkdirSync(reports);
     // The device's process list shows the app as 4242, and `launch` says it started it as 4242.
