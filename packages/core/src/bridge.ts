@@ -203,14 +203,19 @@ export type BridgeCommand =
   /** A new task under a bot with its first message. The viewer then has it open. */
   | { type: "createTask"; botId: string; text: string; label: string | null }
   | { type: "stopRun"; key: string; runId: string }
-  /** Each answer is text as typed, or a shown option named by its original place (`{option}`). */
+  /**
+   * Each answer is text as typed, or a shown option named by its original place (`{option}`).
+   * `stamp` is where the card was shown: with it, nothing goes to another gateway, and an earlier
+   * answer whose outcome wasn't read back is read first (`ClawtrateClient.answerQuestion`).
+   */
   | {
       type: "answerQuestion";
       key: string;
       questionId: string;
       answers: Record<string, QuestionAnswer[]>;
+      stamp?: GatewayStamp;
     }
-  | { type: "dismissQuestion"; key: string; questionId: string }
+  | { type: "dismissQuestion"; key: string; questionId: string; stamp?: GatewayStamp }
   /**
    * Allow once, deny, or a standing allow; `expiresInDays` only with
    * `allow-always`. An approval whose text was cut is allowed only with the
@@ -1878,12 +1883,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         questionId: id(command.questionId, "question id"),
         answers: answers(command.answers),
+        ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
       };
     case "dismissQuestion":
       return {
         type: "dismissQuestion",
         key: sessionKey(command.key),
         questionId: id(command.questionId, "question id"),
+        ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
       };
     case "resolveApproval": {
       const decision = command.decision;
@@ -2776,9 +2783,13 @@ class ViewerSession implements BridgeSession {
       case "answerQuestion":
         return client.answerQuestion(this.mine(command.key), command.questionId, command.answers, {
           owner,
+          ...(command.stamp ? { stamp: command.stamp } : {}),
         });
       case "dismissQuestion":
-        return client.dismissQuestion(this.mine(command.key), command.questionId, { owner });
+        return client.dismissQuestion(this.mine(command.key), command.questionId, {
+          owner,
+          ...(command.stamp ? { stamp: command.stamp } : {}),
+        });
       case "resolveApproval":
         return client.resolveApproval(
           this.mine(command.key),
