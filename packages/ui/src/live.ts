@@ -600,3 +600,18 @@ export function endingOf(run: Run, _transcript?: Transcript): RunEnding | null {
   }
   return null;
 }
+
+/**
+ * The history row a failed run's card says word for word (#723): the card stands in for it, so
+ * the conversation leaves the row out and search never lands on it. A card with words of its
+ * own, such as the gateway's time limit, leaves its row drawn.
+ */
+export function saidErrorRow(run: Run): string | undefined {
+  return endingOf(run)?.kind === "failed" ? run.errorItemId : undefined;
+}
+
+/** The transcript without the rows its failed runs' cards say (`saidErrorRow`), for search. */
+export function withoutSaidErrors(transcript: Transcript): Transcript {
+  const said = new Set(transcript.runs.map(saidErrorRow));
+  return { ...transcript, items: transcript.items.filter((item) => !said.has(item.id)) };
+}

@@ -4,6 +4,7 @@
 // iPhone's search screen both read them from here.
 
 import type { Bot, ClawtrateState, MessageHit, MessageSearch, Transcript } from "@clawtrate/core";
+import { withoutSaidErrors } from "../live.ts";
 import { messageOf } from "../message-words.ts";
 import { plural, type IndexedLink } from "./match.ts";
 
@@ -376,7 +377,10 @@ export function openingOutcome(
       line: SEARCH_WORDS.loadFailed(transcript.error ?? "the gateway refused"),
     };
   // The history read for this hit's own task, holding the message: only then does it open.
-  if (transcript.sessionKey === open.key && messageOf(transcript, open.messageId))
+  if (
+    transcript.sessionKey === open.key &&
+    messageOf(withoutSaidErrors(transcript), open.messageId)
+  )
     return { status: "open" };
   const unheld = unheldLine(state, open.key, open.wasListed);
   if (unheld) return { status: "gone", line: unheld };

@@ -56,6 +56,7 @@ const history = (key: string, messageId: string, text: string): Transcript =>
     status: "ready",
     hasMore: false,
     error: null,
+    runs: [],
     items: [
       { id: messageId, role: "user", messageId, timestamp: 1, blocks: [{ kind: "text", text }] },
     ],
