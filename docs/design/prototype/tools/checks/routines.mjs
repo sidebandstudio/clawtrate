@@ -42,6 +42,17 @@ const text = (p, sel) => p.evaluate((s) => document.querySelector(s)?.textConten
 const has = (p, sel) => p.evaluate((s) => !!document.querySelector(s), sel);
 const count = (p, sel) => p.evaluate((s) => document.querySelectorAll(s).length, sel);
 const label = (p, sel) => p.evaluate((s) => document.querySelector(s)?.getAttribute("aria-label") || "", sel);
+// Whether an element's colour is the danger token's in the page's theme now.
+const inDanger = (p, sel) =>
+  p.evaluate((s) => {
+    const e = document.querySelector(s);
+    const probe = document.createElement("span");
+    probe.style.color = "var(--danger)";
+    e.parentElement.append(probe);
+    const danger = getComputedStyle(probe).color;
+    probe.remove();
+    return getComputedStyle(e).color === danger;
+  }, sel);
 const live = (p) => p.clock.runFor(80).then(() => text(p, "#r-announce"));
 
 process.on("uncaughtException", (e) => {
@@ -416,7 +427,7 @@ await p.close();
 p = await open("view=routine&routine=digest");
 await p.click('[data-testid="runs"] li:first-child [data-testid="run-row"]');
 check("F-193 a run opens its conversation: the scheduled message as the gateway recorded it, then the reply", (await text(p, "#view-title")) === "Morning digest" && (await text(p, '[data-testid="run-when"]')) === "Marlow · Today 8:00 AM" && (await text(p, '[data-testid="scheduled-message"] .r-sched-head')) === "Scheduled message, as the gateway recorded it" && (await text(p, '[data-testid="scheduled-message"] p')).startsWith("Summarise the notes I added yesterday, and list anything I need to answer today.\n\nThis is an unattended scheduled run.") && (await has(p, ".r-convo .bubble")));
-check("F-190 the run's foot: no reply possible, its usage", (await text(p, '[data-testid="run-foot"]')).startsWith("This run has finished. A run can't be answered; to change what it does, edit the routine.") && (await text(p, ".r-run-facts")) === "scripted/dev-1 · 2.6 s · 120 in, 80 out tokens" && !(await has(p, ".composer-input")));
+check("F-190 the run's foot: no reply possible, its usage", (await text(p, '[data-testid="run-foot"]')).startsWith("This run has finished. A run can't be answered; to change what it does, edit the routine.") && (await text(p, '[data-testid="run-outcome"]')) === "Succeeded · 2.6 s · 200 tokens" && !(await has(p, '[data-testid="run-outcome"][data-tone]')) && (await text(p, ".r-run-facts")) === "scripted/dev-1 · 120 in, 80 out tokens" && !(await has(p, ".composer-input")));
 await p.click('[data-r="back-to-routine"]');
 check("Back returns to the routine, focus on the run", (await text(p, "#view-title")) === "Morning digest" && (await p.evaluate(() => document.activeElement === document.querySelector('[data-testid="run-row"]'))));
 await p.close();
@@ -425,6 +436,21 @@ check("a run from before the instruction was edited shows the message it was sen
 await p.close();
 p = await open("view=run&routine=digest&run=3");
 check("no recorded conversation: said plainly; a run with no summary says it returned nothing; nothing rebuilt from the current instruction", (await text(p, ".b-note")).startsWith("Clawtrate can't show this run's conversation. The gateway returned none for it.") && (await text(p, '[data-testid="returned"]')) === "The gateway recorded nothing this run returned." && !(await has(p, '[data-testid="scheduled-message"]')) && !(await p.evaluate(() => /as it reads now/.test(document.body.textContent))));
+await p.close();
+// Every finished run's foot says how it ended, and only a failure in the danger tone (#897).
+p = await open("view=run&routine=watch&run=0");
+check("a skipped run's foot says Skipped, not in the danger tone", (await text(p, '[data-testid="run-outcome"]')) === "Skipped" && !(await has(p, '[data-testid="run-outcome"][data-tone]')));
+await p.close();
+p = await open("view=run&routine=digest&run=3");
+check("a failed run's foot says why, in the danger tone", (await text(p, '[data-testid="run-outcome"]')) === "Failed: The model didn't answer within 120 seconds." && (await inDanger(p, '[data-testid="run-outcome"]')));
+await p.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+check("a failed run's foot is in the danger tone in the dark theme too", await inDanger(p, '[data-testid="run-outcome"]'));
+await p.close();
+p = await open("view=run&routine=digest&run=2");
+check("a run whose result wasn't delivered says so in its foot, in the danger tone", (await text(p, '[data-testid="run-outcome"]')) === "Ran, but its result wasn't delivered: No channel is set up to deliver to." && (await inDanger(p, '[data-testid="run-outcome"]')));
+await p.close();
+p = await open("access=read&view=run&routine=digest&run=0");
+check("read-only, the foot's sentence and the outcome are apart", (await text(p, '[data-testid="run-foot"]')).includes("edit the routine. Succeeded · 2.6 s · 200 tokens"));
 await p.close();
 p = await open("view=run&routine=reminder&run=0&state=ran-once");
 check("a reminder's run is in the main conversation: no transcript of its own, its summary and a way there", (await text(p, ".b-note")).startsWith("This run happened in Marlow's main conversation.") && (await text(p, '[data-testid="returned"]')) === "Posted the reminder in Marlow's main conversation." && (await has(p, '.b-note [data-r="open-bot"]')) && !(await has(p, '[data-testid="scheduled-message"]')));
@@ -437,8 +463,8 @@ for (const sessionTarget of ["session:planning", "current"]) {
 await p.click('[data-testid="run-row"]');
 check("F-190 a recorded isolated run still shows its transcript after the routine switches to current", (await text(p, '[data-testid="scheduled-message"] p')).startsWith("Summarise the notes I added yesterday,"));
 await p.click('[data-r="back-to-routine"]');
-await p.locator('[data-testid="run-row"]').nth(3).click();
-check("a shared run with an unknown destination has no conversation link", (await text(p, ".b-note")).startsWith("This run happened in a shared conversation.") && !(await has(p, '.b-note [data-session]')));
+await p.locator('[data-testid="run-row"]').nth(1).click();
+check("a run that recorded no session in a shared routine says it can't be placed, and what the gateway recorded, with no conversation link (#897)", (await text(p, ".b-note")).startsWith("Clawtrate can't confirm which conversation this run used. The gateway recorded no session for it") && (await text(p, ".r-returned-head")) === "What the gateway recorded:" && (await text(p, '[data-testid="returned"]')) === "Two notes from yesterday, both about the venue." && !(await has(p, '.b-note [data-session]')));
 await p.click('[data-r="back-to-routine"]');
 const sharedKey = "agent:marlow:planning";
 await event(p, { action: "finished", job: { id: "digest", sessionTarget: "current", sessionKey: sharedKey }, runId: "shared-run", runAtMs: Date.UTC(2026, 10, 18, 15, 12), sessionKey: "agent:marlow:cron:digest:run:shared-run", status: "ok", summary: "Planning notes." });
@@ -1197,6 +1223,18 @@ check("phone: weekday buttons have separate 44 px hit areas", await p.locator(".
 await p.close();
 p = await open("view=routine&routine=digest", { width: 800, height: 760 });
 check("800: the page header keeps Run now and More only", (await p.evaluate(() => getComputedStyle(document.querySelector(".r-head [data-wide]")).display)) === "none" && (await has(p, '[data-r="more"]')));
+await p.close();
+// #1130: a run's outcome is said as the app's `runOutcome` says it, from a finished event's own fields.
+p = await open("view=routine&routine=digest");
+const said = async (runId, extra) => {
+  await event(p, FIN("digest", runId, 9, 0, extra));
+  return text(p, `[data-testid="run-row"][data-run="${runId}"] .r-run-how`);
+};
+check("a skipped run keeps the first line of its reason", (await said("skip-why", { status: "skipped", completionStatus: "unknown", error: "Another run was still going.\nIt started at 8:59." })) === "Skipped: Another run was still going.");
+check("a delivery failure gives the first line of the run's error", (await said("not-sent", { completionStatus: "failed", error: "No channel is set up.\nAdd one in Settings.", deliveryError: "other words" })) === "Ran, but its result wasn't delivered: No channel is set up.");
+check("a failure with no reason says so, and the page goes on", (await said("no-why", { status: "error", completionStatus: "failed" })) === "Failed: no reason given");
+check("a success without its time or tokens names neither", (await said("bare", { durationMs: undefined, usage: undefined })) === "Succeeded");
+check("seconds are rounded to a tenth and tokens grouped", (await said("big", { durationMs: 12345, usage: { input_tokens: 9000, output_tokens: 3345, total_tokens: 12345 } })) === "Succeeded · 12.3 s · 12,345 tokens");
 await p.close();
 p = await open("motion=reduce&view=routine&routine=digest&state=running");
 check("reduced motion: nothing runs", (await p.evaluate(() => document.getAnimations().filter((a) => a.playState === "running").length)) === 0);

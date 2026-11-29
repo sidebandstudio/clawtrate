@@ -31,7 +31,7 @@ import {
   type RefObject,
 } from "react";
 import { AccessBar } from "./AccessBar.tsx";
-import { NameCard } from "./bots/NameCard.tsx";
+import { NameLine } from "./bots/NameLine.tsx";
 import { useClawtrateState, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
 import {
@@ -942,11 +942,15 @@ export function Conversation({
   granted,
   onShowComputer,
   updatingWords = null,
+  onFirstBot,
+  firstConversation = false,
 }: {
   task: Task | null;
   bot: Bot | undefined;
   taskCount: number;
   discovery: DiscoveryState;
+  onFirstBot?: (() => void) | null;
+  firstConversation?: boolean;
   transcript: Transcript | undefined;
   /** Why the host refused to open this task, while this view doesn't hold it. */
   openError: string | null;
@@ -1160,7 +1164,15 @@ export function Conversation({
       transcript.runs.some((run) => run.state !== "queued" && run.state !== "cancelled"));
 
   let body: ReactNode;
-  if (!bot) {
+  if (onFirstBot && !task) {
+    body = (
+      <EmptyState title="Set up your first bot" body={null}>
+        <button type="button" className="button" data-variant="primary" onClick={onFirstBot}>
+          Get started
+        </button>
+      </EmptyState>
+    );
+  } else if (!bot) {
     body =
       discovery.status === "loading" ? (
         <EmptyState title="Loading" body="Loading this gateway's bots." busy />
@@ -1239,8 +1251,12 @@ export function Conversation({
     body = (
       <EmptyState
         bot={bot}
-        title="Nothing here yet"
-        body={`Messages between you and ${bot.name} in this task will appear here.`}
+        title={firstConversation ? "Send a message to start" : "Nothing here yet"}
+        body={
+          firstConversation
+            ? null
+            : `Messages between you and ${bot.name} in this task will appear here.`
+        }
       />
     );
   } else {
@@ -1349,7 +1365,7 @@ export function Conversation({
       </header>
       {body}
       {task && bot && <UsageNotes bot={bot} canSet={!info.readOnly} />}
-      {task && bot && <NameCard bot={bot} connection={connection} onAnnounce={onAnnounce} />}
+      {task && bot && <NameLine bot={bot} onAnnounce={onAnnounce} />}
       {task && bot && interactive && (
         <Composer
           key={`composer:${connection.gatewayUrl ?? ""}:${task.key}`}
