@@ -6,7 +6,7 @@
 // before a gateway runs, the version of the program that will start it. Never a guess.
 
 /** The pin first. A version that is not listed is refused, not run. */
-export const OPENCLAW_VERSIONS = ["2026.10.6", "2026.11.10", "2026.11.11"] as const;
+export const OPENCLAW_VERSIONS = ["2026.10.6", "2026.11.10", "2026.11.11", "2026.11.12"] as const;
 export type OpenclawVersion = (typeof OPENCLAW_VERSIONS)[number];
 export const PINNED_OPENCLAW: OpenclawVersion = OPENCLAW_VERSIONS[0];
 
@@ -207,6 +207,7 @@ const SHAPES: Record<OpenclawVersion, Shape> = {
   },
   "2026.11.10": { ...SHAPE_2026_11_10, version: "2026.11.10" },
   "2026.11.11": { ...SHAPE_2026_11_10, version: "2026.11.11" },
+  "2026.11.12": { ...SHAPE_2026_11_10, version: "2026.11.12" },
 };
 
 /** The form of a listed version; throws for any other. */

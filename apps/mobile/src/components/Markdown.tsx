@@ -1,7 +1,10 @@
 // The bot's markdown inside its bubble (visual-language.md, section 8):
 // paragraphs, headings at the message size in the strong weight, lists, inline
 // code on the code fill, code blocks on the stage, tables with row rules, and
-// links in the accent that open in the system browser.
+// links in the accent that open in the system browser. In a bubble that can be
+// held, each part VoiceOver reads carries the message's actions, a code block
+// is selected through Select Text rather than on its own, and a table's or code
+// block's content takes the hold, so it still scrolls sideways (`HeldContent`).
 
 import * as Clipboard from "expo-clipboard";
 import { Fragment, useMemo } from "react";
@@ -17,6 +20,7 @@ import {
 } from "../markdown.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { HeldContent, useHeldText } from "./MessageActions.tsx";
 import { Txt } from "./ui.tsx";
 
 /**
@@ -120,19 +124,26 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
 
 function Blocks({ blocks }: { blocks: Block[] }) {
   const { c } = useTheme();
+  const held = useHeldText();
   return (
     <View style={{ gap: S["space-2"] }}>
       {blocks.map((block, index) => {
         switch (block.t) {
           case "p":
             return (
-              <Txt key={index} size={TOUCH.bodyText}>
+              <Txt key={index} size={TOUCH.bodyText} {...held}>
                 <Inlines nodes={block.children} />
               </Txt>
             );
           case "h":
             return (
-              <Txt key={index} size={TOUCH.bodyText} weight="strong" accessibilityRole="header">
+              <Txt
+                key={index}
+                size={TOUCH.bodyText}
+                weight="strong"
+                accessibilityRole="header"
+                {...held}
+              >
                 <Inlines nodes={block.children} />
               </Txt>
             );
@@ -157,11 +168,17 @@ function Blocks({ blocks }: { blocks: Block[] }) {
                 key={index}
                 horizontal
                 style={{ flexGrow: 0, backgroundColor: c.bg, borderRadius: S["radius-sm"] }}
-                contentContainerStyle={{ padding: S["space-3"] }}
               >
-                <Txt size={S["text-sm"]} style={{ fontFamily: FONTS.mono }} selectable>
-                  {block.text}
-                </Txt>
+                <HeldContent style={{ padding: S["space-3"] }}>
+                  <Txt
+                    size={S["text-sm"]}
+                    style={{ fontFamily: FONTS.mono }}
+                    selectable={held === null}
+                    {...held}
+                  >
+                    {block.text}
+                  </Txt>
+                </HeldContent>
               </ScrollView>
             );
           case "quote":
@@ -185,7 +202,7 @@ function Blocks({ blocks }: { blocks: Block[] }) {
               // A horizontal scroller keeps the base style's flexGrow, which lets it grow
               // down the bubble; it is as tall as its rows.
               <ScrollView key={index} horizontal testID="md-table" style={{ flexGrow: 0 }}>
-                <View>
+                <HeldContent>
                   {[block.header, ...block.rows].map((row, r) => (
                     <View
                       key={r}
@@ -204,14 +221,18 @@ function Blocks({ blocks }: { blocks: Block[] }) {
                             paddingRight: S["space-4"],
                           }}
                         >
-                          <Txt size={S["text-base"]} weight={r === 0 ? "medium" : "regular"}>
+                          <Txt
+                            size={S["text-base"]}
+                            weight={r === 0 ? "medium" : "regular"}
+                            {...held}
+                          >
                             <Inlines nodes={cell} />
                           </Txt>
                         </View>
                       ))}
                     </View>
                   ))}
-                </View>
+                </HeldContent>
               </ScrollView>
             );
           }
