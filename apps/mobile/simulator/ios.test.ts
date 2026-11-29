@@ -546,6 +546,16 @@ describe("the iOS app", () => {
       see({ id: "connect-error-code", text: "UNREACHABLE" }),
       see({ id: "try-again", text: lit(CONNECT_WORDS.tryAgain) }),
     ]);
+    // Core's warning about it is in a read of the app's log, made at once: React Native writes
+    // warnings at Info, which the device keeps only for a while, less on a slow runner. Of the
+    // token checks, this one alone proves that its reads hold the app's warnings.
+    const logged = () =>
+      timedAppLog(
+        Math.ceil((Date.now() - started) / 1000) + 30,
+        APP_LOG_TOTAL_MS,
+        (line) => void annotate(line),
+      );
+    expectWarning(logged(), CONNECT_FAILED_WARNING, "the address nothing answered");
     await shoot("connection-error");
 
     // A gateway that answers with everything the app sent: the token is never shown.
@@ -559,19 +569,8 @@ describe("the iOS app", () => {
       notSee(`.*${lit(env.token)}.*`),
     ]);
     await shoot("credential-scrubbed");
-    // Nothing the app logged holds the token the echoing gateway sent back. The read also holds
-    // core's warning about the address nothing answered, two steps back, so it has the app's
-    // warnings: React Native writes them at Info, which the device keeps only for a while, hence
-    // a read this soon. Of the token checks, this one alone proves its read has them.
-    const logged = () =>
-      timedAppLog(
-        Math.ceil((Date.now() - started) / 1000) + 30,
-        APP_LOG_TOTAL_MS,
-        (line) => void annotate(line),
-      );
-    const log = logged();
-    expect(log).not.toContain(env.token);
-    expectWarning(log, CONNECT_FAILED_WARNING, "the address nothing answered");
+    // Nothing the app logged holds the token the echoing gateway sent back.
+    expect(logged()).not.toContain(env.token);
 
     await steps("another-protocol", [
       ...anotherGateway(),
