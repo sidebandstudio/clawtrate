@@ -1,25 +1,35 @@
-// What the iPhone's chat shows of your messages while core's outbox holds them, how a run you
-// stopped ended, the composer's words and sizes, a new task's route, and drafts (#54, #56).
+// What the iPhone's chat shows of your messages while core's outbox holds them, a new task's
+// first message while core creates the task, how a run you stopped ended, the composer's words
+// and sizes, a new task's route, and drafts (#54, #56).
 
 import {
   emptyActivity,
   initialState,
   newRun,
   type ClawtrateState,
+  MAX_ERROR_JSON_CHARS,
   type OutgoingMessage,
   type OutgoingStatus,
   type Run,
   type Task,
+  type TaskCreation,
   type Transcript,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { deferred, memoryStorage, sleep } from "../../../packages/core/test/fake-gateway.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, MAX_DRAFTS } from "../src/drafts.ts";
-import { back, current, panesFor, startedTask } from "../src/navigation.ts";
-import { composerView, FIELD_LINES, fieldMaxHeight } from "../src/presentation/composer.ts";
+import { back, created, current, panesFor, settled, startedTask } from "../src/navigation.ts";
 import {
+  composerView,
+  FIELD_LINES,
+  fieldMaxHeight,
+  refusalWords,
+} from "../src/presentation/composer.ts";
+import {
+  creationRow,
   endingRow,
   outgoingRow,
+  spokenState,
   withOutgoing,
   type OutgoingRow,
 } from "../src/presentation/outbox.ts";
@@ -66,7 +76,7 @@ const run = (state: Run["state"], extra: Partial<Run> = {}): Run => ({
 });
 
 /** What a row says and offers, in one line. */
-const said = (row: OutgoingRow) =>
+const said = (row: OutgoingRow<string>) =>
   [
     row.accepted ? "yours" : "waiting",
     row.caption,
@@ -81,8 +91,8 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
   it("each state reads as the desktop's: in your colour once accepted, with Resend and Delete where delivery failed or isn't known", () => {
     const online = (status: OutgoingStatus, extra?: Partial<OutgoingMessage>) =>
       said(outgoingRow(message(status, extra), true));
-    expect(online("sending")).toBe("waiting");
-    expect(online("awaiting-access")).toBe("waiting");
+    expect(online("sending")).toBe("waiting | Sending");
+    expect(online("awaiting-access")).toBe("waiting | Sending");
     expect(online("sent")).toBe("yours");
     expect(online("sent", { mode: "steer" })).toBe("yours | Steer requested");
     expect(online("sent", { mode: "steer", steer: "joined" })).toBe("yours | Steer");
@@ -106,7 +116,58 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
       "waiting | Not sent | Remove=deleteMessage",
     );
     expect(online("queued")).toBe("waiting | Queued | Cancel=cancelQueued");
-    expect(online("held")).toBe("waiting | Held until you answer | Cancel=cancelQueued");
+    // The phone draws no question: the row says where it is answered.
+    expect(online("held")).toBe(
+      "waiting | Held until you answer | Answer it in Clawtrate on your computer. | Cancel=cancelQueued",
+    );
+  });
+
+  it("VoiceOver hears each message's own state: Sending, Sends when reconnected, then Sent once the gateway accepted it or history holds it", () => {
+    const status = (each: OutgoingMessage, connected = true) => outgoingRow(each, connected).status;
+    expect(status(message("sending"))).toBe("Sending");
+    expect(status(message("sending"), false)).toBe("Sends when reconnected");
+    expect(status(message("sent"))).toBe("Sent");
+    expect(status(message("sent", { mode: "steer" }))).toBe("Sent");
+    expect(status(message("unconfirmed"))).toBe("Sent");
+    expect(status(message("failed"))).toBe("Failed to send");
+    expect(status(message("held"))).toBe(
+      "Held until you answer. Answer it in Clawtrate on your computer.",
+    );
+    // What it says next: its state while the outbox has it.
+    expect(spokenState(message("checking"), true, "Sending")).toBe(
+      "No answer from the gateway yet. Checking whether it was sent…",
+    );
+    // Gone on its way: history holds it. Gone after it failed or waited: you took it away.
+    for (const was of ["Sending", "Sends when reconnected"])
+      expect(spokenState(undefined, true, was)).toBe("Sent");
+    for (const was of ["Failed to send", "Queued", "Not sent"])
+      expect(spokenState(undefined, true, was)).toBeNull();
+  });
+
+  it("where the connection doesn't write, keeps only what takes a message away", () => {
+    const readOnly = (status: OutgoingStatus, extra?: Partial<OutgoingMessage>) =>
+      said(outgoingRow(message(status, extra), true, false));
+    expect(readOnly("failed", { error: "Busy" })).toBe(
+      "waiting | Failed to send | Busy | danger | Delete=deleteMessage",
+    );
+    expect(readOnly("failed", { mode: "queue" })).toBe(
+      "waiting | Couldn't start | danger | Delete=deleteMessage",
+    );
+    expect(readOnly("not-sent")).toBe("waiting | Not sent | Remove=deleteMessage");
+    expect(readOnly("unknown")).toBe(
+      "waiting | Not known whether the gateway received it | Delete=deleteMessage",
+    );
+    expect(readOnly("queued")).toBe("waiting | Queued | Cancel=cancelQueued");
+    const shown = withOutgoing(
+      [],
+      transcript({ outbox: [message("failed")] }),
+      true,
+      "Otto",
+      false,
+    );
+    expect(shown.map((row) => (row.kind === "outgoing" ? said(row) : row.kind))).toEqual([
+      "waiting | Failed to send | danger | Delete=deleteMessage",
+    ]);
   });
 
   it("F-287: one written offline is marked to send after reconnect, until it has gone", () => {
@@ -151,6 +212,72 @@ describe("where your messages go among the chat's rows", () => {
   });
 });
 
+describe("a new task's first message while core creates the task (F-282)", () => {
+  const creation = (
+    status: TaskCreation["status"],
+    extra: Partial<TaskCreation> = {},
+  ): TaskCreation => ({
+    id: "c-1",
+    botId: "otto",
+    text: "Start a report",
+    label: null,
+    status,
+    createdAt: 1,
+    error: null,
+    key: null,
+    gatewayBootId: null,
+    gatewayId: null,
+    ...extra,
+  });
+  const row = (each: TaskCreation, connected = true, writes = true) =>
+    said(creationRow(each, connected, writes));
+
+  it("says what became of it, and always offers a way on", () => {
+    expect(row(creation("creating"))).toBe("waiting | Sending");
+    expect(row(creation("creating"), false)).toBe("waiting | Sends when reconnected");
+    expect(row(creation("checking"))).toBe(
+      "waiting | No answer from the gateway yet. Checking whether the task was created…",
+    );
+    // Refused: Send again asks under the same key; Dismiss frees its place.
+    expect(row(creation("failed", { error: "No room for tasks" }))).toBe(
+      "waiting | Couldn't start | No room for tasks | danger | Send again=retryCreation,Dismiss=dismissCreation",
+    );
+    // Not known: core's warning about a second task, and the task list to look first.
+    const warning =
+      "Whether the task was created could not be established. Check the task list: retrying may create a second task.";
+    expect(row(creation("unknown", { error: warning }))).toBe(
+      `waiting | Not known whether the task was created | ${warning} | Show tasks=showTasks,Dismiss=dismissCreation`,
+    );
+    // Created after its answer was lost: the task is offered.
+    expect(row(creation("created", { key: "agent:otto:fresh" }))).toBe(
+      "yours | Started as a new task | Open=openTask,Dismiss=dismissCreation",
+    );
+    expect(creationRow(creation("creating"), true, true).status).toBe("Sending");
+  });
+
+  it("where the connection doesn't write, Send again gives way and Dismiss stays", () => {
+    expect(row(creation("failed", { error: "Busy" }), true, false)).toBe(
+      "waiting | Couldn't start | Busy | danger | Dismiss=dismissCreation",
+    );
+  });
+});
+
+describe("a refusal's words (F-075)", () => {
+  it("are cut as core cuts a failed message's reason, never inside a character", () => {
+    expect(refusalWords(new Error("No room for tasks"))).toBe("No room for tasks");
+    expect(refusalWords("plain")).toBe("plain");
+    const long = refusalWords(new Error("x".repeat(5_000)));
+    expect(JSON.stringify(long).length).toBe(MAX_ERROR_JSON_CHARS);
+    const emoji = refusalWords(new Error("😀".repeat(2_000)));
+    expect(JSON.stringify(emoji).length).toBeLessThanOrEqual(MAX_ERROR_JSON_CHARS);
+    expect(emoji).toBe("😀".repeat(emoji.length / 2));
+    // An escaped character counts as JSON writes it.
+    const quoted = refusalWords(new Error('"'.repeat(2_000)));
+    expect(JSON.stringify(quoted).length).toBeLessThanOrEqual(MAX_ERROR_JSON_CHARS);
+    expect(quoted.length).toBe((MAX_ERROR_JSON_CHARS - 2) / 2);
+  });
+});
+
 describe("how a run you stopped ended (F-097)", () => {
   const ending = (last: Run, runs: Run[] = []) =>
     endingRow(transcript({ runs: [...runs, last] }), "Otto")?.text ?? null;
@@ -187,7 +314,8 @@ describe("the composer's words and size", () => {
   it("F-068: the placeholder is Ask Otto on iPhone; a run's forms are the desktop's", () => {
     expect(during(null)).toBe("Ask Otto");
     expect(during("running")).toBe("Ask Otto");
-    expect(during("waiting")).toBe("Answer above, or message Otto");
+    // The phone draws no question or approval yet: it says where they are answered.
+    expect(during("waiting")).toBe("Answer on your computer, or ask Otto");
     expect(during("stopping")).toBe("Queue a message for Otto");
     expect(during(null, false)).toBe("Offline. Messages send when you reconnect.");
     expect(composerView(undefined, "Otto", true).placeholder).toBe("Ask Otto");
@@ -252,16 +380,79 @@ describe("a new task's route", () => {
     });
     expect(current(created, { ...state(), bots: [] })).toEqual({ name: "home" });
   });
+
+  it("once listed, is that task's route for good: a list that later drops it goes back to the list", () => {
+    const made = { name: "new", botId: "otto", key: "agent:otto:fresh" } as const;
+    expect(settled(made, state())).toBe(made);
+    const kept = settled(made, state([made && startedTask("otto", made.key)]));
+    expect(kept).toEqual({ name: "task", botId: "otto", key: "agent:otto:fresh" });
+    // Not the chat of a task this device made up.
+    expect(current(kept, state())).toEqual({ name: "bot", botId: "otto" });
+    const open = { name: "task", botId: "otto", key: "agent:otto:fresh" } as const;
+    expect(settled(open, state())).toBe(open);
+  });
+
+  it("a creation that ends opens its task only over the screen it was asked from", () => {
+    const asked = { name: "new", botId: "otto", key: null } as const;
+    expect(created(asked, "agent:otto:fresh")(asked)).toEqual({
+      name: "new",
+      botId: "otto",
+      key: "agent:otto:fresh",
+    });
+    // Since gone elsewhere, or to another new task: that screen stays.
+    const since = [
+      { name: "bot", botId: "otto" },
+      { name: "task", botId: "otto", key: KEY },
+      { name: "new", botId: "otto", key: null },
+    ] as const;
+    for (const now of since) expect(created(asked, "agent:otto:fresh")(now)).toBe(now);
+  });
 });
 
 describe("drafts (F-073)", () => {
-  const A = draftKey({ gatewayId: "gw-1", gatewayUrl: "ws://a" }, KEY);
+  const A = draftKey({ gatewayId: "gw-1", target: 1 }, KEY);
+  /** What the drafts store keeps, as written. */
+  const stored = (storage: ReturnType<typeof memoryStorage>) =>
+    JSON.parse(storage.data.get(DRAFTS_KEY) ?? "null") as {
+      drafts: Record<string, string>;
+      held: Array<[string, string]>;
+      returned: string[];
+    } | null;
+  /** Core's state as the drafts follow it, changed by the test. */
+  function core(gatewayId: string | null = "gw-1", target = 1) {
+    let now: ClawtrateState = {
+      ...initialState,
+      connection: { ...initialState.connection, gatewayId, target },
+    };
+    const listeners = new Set<() => void>();
+    return {
+      get: () => now,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      change(next: (state: ClawtrateState) => ClawtrateState) {
+        now = next(now);
+        for (const listener of listeners) listener();
+      },
+    };
+  }
+  const outbox =
+    (...messages: OutgoingMessage[]) =>
+    (state: ClawtrateState) => ({
+      ...state,
+      transcripts: { [KEY]: transcript({ outbox: messages }) },
+    });
 
-  it("belong to one task on one gateway, by its identity, or its address until it names itself", () => {
-    expect(draftKey({ gatewayId: "gw-1", gatewayUrl: "ws://a" }, KEY)).toBe(`gw-1|${KEY}`);
-    expect(draftKey({ gatewayId: "gw-1", gatewayUrl: "ws://b" }, KEY)).toBe(`gw-1|${KEY}`);
-    expect(draftKey({ gatewayId: null, gatewayUrl: "ws://a" }, KEY)).toBe(`ws://a|${KEY}`);
-    expect(draftKey({ gatewayId: "gw-2", gatewayUrl: "ws://a" }, KEY)).not.toBe(A);
+  it("belong to one task on one gateway, by its identity; before it names itself, to the connection", () => {
+    expect(draftKey({ gatewayId: "gw-1", target: 1 }, KEY)).toBe(`gw-1|${KEY}`);
+    expect(draftKey({ gatewayId: "gw-1", target: 2 }, KEY)).toBe(A);
+    expect(draftKey({ gatewayId: "gw-2", target: 1 }, KEY)).not.toBe(A);
+    // Never by its address, which another gateway can answer at.
+    expect(draftKey({ gatewayId: null, target: 1 }, KEY)).toBe(`#1|${KEY}`);
+    expect(draftKey({ gatewayId: null, target: 2 }, KEY)).not.toBe(
+      draftKey({ gatewayId: null, target: 1 }, KEY),
+    );
   });
 
   it("are kept over a launch, and an empty one is gone from the store", async () => {
@@ -281,7 +472,7 @@ describe("drafts (F-073)", () => {
 
   it("written before the kept ones are read win over them, an emptied one too", async () => {
     const storage = memoryStorage({
-      [DRAFTS_KEY]: JSON.stringify({ [A]: "kept", other: "also kept" }),
+      [DRAFTS_KEY]: JSON.stringify({ drafts: { [A]: "kept", other: "also kept" } }),
     });
     const drafts = createDrafts(storage);
     drafts.set(A, "");
@@ -290,9 +481,9 @@ describe("drafts (F-073)", () => {
     await sleep(0);
     expect(drafts.get(A)).toBe("");
     expect(drafts.get("other")).toBe("also kept");
-    expect(JSON.parse(storage.data.get(DRAFTS_KEY)!)).toEqual({ other: "also kept", third: "new" });
+    expect(stored(storage)!.drafts).toEqual({ other: "also kept", third: "new" });
     // Newest last, so the oldest gives way first.
-    expect(Object.keys(JSON.parse(storage.data.get(DRAFTS_KEY)!))).toEqual(["other", "third"]);
+    expect(Object.keys(stored(storage)!.drafts)).toEqual(["other", "third"]);
   });
 
   it("are written one at a time, the latest last, so an earlier write never wins", async () => {
@@ -318,13 +509,17 @@ describe("drafts (F-073)", () => {
     expect(writes).toHaveLength(1);
     first.resolve();
     await sleep(0);
-    expect(writes.map((value) => JSON.parse(value)[A])).toEqual(["W", "What"]);
-    expect(JSON.parse(storage.data.get(DRAFTS_KEY)!)).toEqual({ [A]: "What" });
+    expect(writes.map((value) => JSON.parse(value).drafts[A])).toEqual(["W", "What"]);
+    expect(stored(storage)!.drafts).toEqual({ [A]: "What" });
   });
 
   it("keep the newest fifty, live on when the store fails, and ignore a kept value that isn't drafts", async () => {
-    const storage = memoryStorage({ [DRAFTS_KEY]: "not json" });
-    const drafts = createDrafts(storage);
+    for (const value of ["not json", JSON.stringify({ [A]: "flat" }), "[]"]) {
+      const odd = createDrafts(memoryStorage({ [DRAFTS_KEY]: value }));
+      await odd.ready;
+      expect(odd.get(A), value).toBe("");
+    }
+    const drafts = createDrafts(memoryStorage());
     await drafts.ready;
     for (let i = 0; i <= MAX_DRAFTS; i += 1) drafts.set(`task-${i}`, `draft ${i}`);
     expect(drafts.get("task-0")).toBe("");
@@ -338,5 +533,170 @@ describe("drafts (F-073)", () => {
     failing.set(A, "still here");
     await sleep(0);
     expect(failing.get(A)).toBe("still here");
+  });
+
+  it("before the gateway names itself live in memory for that connection, and go to the gateway it names", async () => {
+    const storage = memoryStorage();
+    const state = core(null, 1);
+    const drafts = createDrafts(storage, state);
+    await drafts.ready;
+    const unnamed = draftKey(state.get().connection, KEY);
+    drafts.set(unnamed, "Typed while it said who it is");
+    await sleep(0);
+    expect(drafts.get(unnamed)).toBe("Typed while it said who it is");
+    // Never written: another gateway at the address could open it.
+    expect(storage.data.has(DRAFTS_KEY)).toBe(false);
+    // Words sent meanwhile are kept once it has named itself, under its name.
+    drafts.hold(unnamed, "Sent while it said who it is").sent(KEY, "m-1");
+    state.change(outbox(message("sending", { id: "m-1" })));
+    await sleep(0);
+    expect(storage.data.has(DRAFTS_KEY)).toBe(false);
+    // Named: they are that gateway's, after what it kept.
+    drafts.set(A, "Kept");
+    state.change((s) => ({ ...s, connection: { ...s.connection, gatewayId: "gw-1" } }));
+    expect(drafts.get(A)).toBe("Kept\nTyped while it said who it is");
+    expect(drafts.get(unnamed)).toBe("");
+    await sleep(0);
+    expect(stored(storage)!.held).toEqual([[A, "Sent while it said who it is"]]);
+    state.change(outbox());
+    // A connection since replaced takes its own with it.
+    state.change((s) => ({ ...s, connection: { ...s.connection, gatewayId: null, target: 2 } }));
+    const second = draftKey(state.get().connection, KEY);
+    drafts.set(second, "On the next one");
+    state.change((s) => ({ ...s, connection: { ...s.connection, target: 3 } }));
+    state.change((s) => ({ ...s, connection: { ...s.connection, gatewayId: "gw-2" } }));
+    expect(drafts.get(second)).toBe("");
+    expect(drafts.get(draftKey({ gatewayId: "gw-2", target: 3 }, KEY))).toBe("");
+    await sleep(0);
+    expect(stored(storage)!.drafts).toEqual({ [A]: "Kept\nTyped while it said who it is" });
+  });
+
+  it("keep words being sent until the gateway accepts them; after a launch they come back, marked, never sent", async () => {
+    const storage = memoryStorage();
+    const state = core();
+    const drafts = createDrafts(storage, state);
+    await drafts.ready;
+    drafts.set(A, "Check the disk");
+    const held = drafts.hold(A, "Check the disk");
+    drafts.set(A, "");
+    // Core holds the message in its outbox before Send has its id.
+    state.change(outbox(message("sending", { id: "m-1", text: "Check the disk" })));
+    held.sent(KEY, "m-1");
+    await sleep(0);
+    expect(stored(storage)).toEqual({ drafts: {}, held: [[A, "Check the disk"]], returned: [] });
+    // iOS ends the app: the next launch puts them back ahead of the draft, never sending.
+    const launched = memoryStorage({ [DRAFTS_KEY]: storage.data.get(DRAFTS_KEY)! });
+    const again = createDrafts(launched, core());
+    again.set(A, "typed since");
+    await again.ready;
+    expect(again.get(A)).toBe("Check the disk\ntyped since");
+    expect(again.returned(A)).toBe(true);
+    await sleep(0);
+    expect(stored(launched)).toEqual({
+      drafts: { [A]: "Check the disk\ntyped since" },
+      held: [],
+      returned: [A],
+    });
+    // Still marked over another launch, until sent or emptied.
+    const third = createDrafts(launched);
+    await third.ready;
+    expect(third.returned(A)).toBe(true);
+    third.set(A, "");
+    expect(third.returned(A)).toBe(false);
+    // In this launch: kept while it waits, fails or isn't known; gone once accepted.
+    for (const status of ["queued", "held", "failed", "checking", "unknown", "not-sent"] as const) {
+      state.change(outbox(message(status, { id: "m-1" })));
+      expect(held.tracked()).toBe(false);
+      await sleep(0);
+      expect(stored(storage)?.held, status).toEqual([[A, "Check the disk"]]);
+    }
+    state.change(outbox(message("sent", { id: "m-1" })));
+    await sleep(0);
+    expect(stored(storage)).toBeNull();
+    // Or once history holds it: the outbox lets it go.
+    const next = drafts.hold(A, "And the logs");
+    state.change(outbox(message("sending", { id: "m-2" })));
+    next.sent(KEY, "m-2");
+    await sleep(0);
+    expect(stored(storage)?.held).toEqual([[A, "And the logs"]]);
+    state.change(outbox());
+    await sleep(0);
+    expect(stored(storage)).toBeNull();
+    // Refused by core: nothing went, and nothing is kept.
+    drafts.hold(A, "Too long").release();
+    await sleep(0);
+    expect(stored(storage)).toBeNull();
+  });
+
+  it("keep a new task's first message through its creation, until the gateway accepts it in the new task", async () => {
+    const storage = memoryStorage();
+    const state = core();
+    const drafts = createDrafts(storage, state);
+    await drafts.ready;
+    const slot = draftKey(state.get().connection, "new:otto");
+    const held = drafts.hold(slot, "Start a report", "otto");
+    const creation: TaskCreation = {
+      id: "c-1",
+      botId: "otto",
+      text: "Start a report",
+      label: null,
+      status: "checking",
+      createdAt: 1,
+      error: null,
+      key: null,
+      gatewayBootId: null,
+      gatewayId: "gw-1",
+    };
+    // Core's record of it, by core's own match: the record says what became of it.
+    state.change((s) => ({ ...s, creations: [creation] }));
+    expect(held.tracked()).toBe(true);
+    await sleep(0);
+    expect(stored(storage)?.held).toEqual([[slot, "Start a report"]]);
+    // Created after its answer was lost: from now on its words are the new task's.
+    const made = `agent:otto:fresh`;
+    state.change((s) => ({
+      ...s,
+      creations: [{ ...creation, status: "created", key: made }],
+      transcripts: { [made]: transcript({ outbox: [message("sending", { id: "c-1" })] }) },
+    }));
+    await sleep(0);
+    expect(stored(storage)?.held).toEqual([[`gw-1|${made}`, "Start a report"]]);
+    state.change((s) => ({
+      ...s,
+      creations: [],
+      transcripts: { [made]: transcript({ outbox: [message("sent", { id: "c-1" })] }) },
+    }));
+    await sleep(0);
+    expect(stored(storage)).toBeNull();
+    // Refused before core made a record of it: not tracked, so its words go back to the field.
+    const refused = drafts.hold(slot, "Another", "otto");
+    state.change((s) => s);
+    expect(refused.tracked()).toBe(false);
+  });
+
+  it("are all forgotten with the gateway, also before the kept ones are read", async () => {
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage, core());
+    await drafts.ready;
+    drafts.set(A, "Half a thought");
+    drafts.hold(A, "On its way").sent(KEY, "m-1");
+    drafts.forget();
+    expect(drafts.get(A)).toBe("");
+    await sleep(0);
+    expect(storage.data.has(DRAFTS_KEY)).toBe(false);
+    drafts.set(A, "kept");
+    await sleep(0);
+    const read = deferred<void>();
+    const early = createDrafts({
+      ...storage,
+      get: async (key) => {
+        await read.promise;
+        return storage.get(key);
+      },
+    });
+    early.forget();
+    read.resolve();
+    await early.ready;
+    expect(early.get(A)).toBe("");
   });
 });

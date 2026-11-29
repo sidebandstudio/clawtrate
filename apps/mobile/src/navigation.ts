@@ -6,8 +6,8 @@
 // same route as two panes, the list beside the chat (`panesFor`), so folding
 // and unfolding keep the open bot and task. A new task opens as its bot's
 // empty chat; once its first message has created it, the route names it, and
-// the chat shows it until the gateway's list has it. Pure, so the unit tests
-// cover it.
+// the chat shows it until the gateway's list has it, and from then on it is
+// that task's route. Pure, so the unit tests cover it.
 
 import type { ClawtrateState, ConnectionError, Task } from "@clawtrate/core";
 import { COMPOSER_WORDS } from "./presentation/composer.ts";
@@ -49,6 +49,21 @@ export function current(route: Route, state: ClawtrateState): Route {
       return { name: "bot", botId: route.botId };
   }
   return route;
+}
+
+/** The route to keep: a new task the list has is that task from now on, also if the list later drops it. */
+export function settled(route: Route, state: ClawtrateState): Route {
+  const found = current(route, state);
+  return route.name === "new" && found.name === "task" ? found : route;
+}
+
+/**
+ * Where a task creation that ended goes: its chat, over the new task's screen it was asked
+ * from only. One that ends later never replaces a screen the person has opened since.
+ */
+export function created(from: Route, key: string): (now: Route) => Route {
+  return (now) =>
+    now === from && from.name === "new" ? { name: "new", botId: from.botId, key } : now;
 }
 
 /**

@@ -70,7 +70,7 @@ import { failureInChat, refreshNoteShown, refreshNoteWords } from "../presentati
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { chatRows, runningWords } from "../transcript.ts";
 import { draftKey } from "../drafts.ts";
-import { withOutgoing, type ShownRow } from "../presentation/outbox.ts";
+import { withOutgoing, type OutgoingRow, type ShownRow } from "../presentation/outbox.ts";
 
 /** A row's words with any credential this host holds scrubbed out. */
 function redactRow(row: ShownRow, redact: (text: string) => string): ShownRow {
@@ -110,6 +110,19 @@ type OpenedEvent = {
   following: boolean;
   newBelow: boolean;
 };
+
+/** Your message in the outbox, with core's commands under it. */
+function MessageOut({ row, taskKey }: { row: OutgoingRow; taskKey: string }) {
+  const { send } = useRuntime();
+  return (
+    <Outgoing
+      row={row}
+      onAction={(command) =>
+        void send({ type: command, key: taskKey, messageId: row.id }).catch(() => {})
+      }
+    />
+  );
+}
 
 function RowView({
   row,
@@ -172,7 +185,7 @@ function RowView({
       );
     }
     case "outgoing":
-      return <Outgoing row={row} taskKey={taskKey} />;
+      return <MessageOut row={row} taskKey={taskKey} />;
     case "ending":
       return (
         <Txt
@@ -461,6 +474,7 @@ export function Chat({
         transcript,
         online,
         bot.name,
+        canWrite(state.connection),
       ).map((row) => redactRow(row, redact))
     : [];
   const hasConversation =

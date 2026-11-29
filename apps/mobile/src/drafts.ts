@@ -1,54 +1,122 @@
-// Unsent drafts (F-073): one per task on each gateway, kept while the app runs and, in core's
-// store (the Keychain on iPhone), across launches. A draft is gone once it is sent or emptied.
+// Unsent drafts (F-073): one per task on each gateway, by the gateway's own identity, kept while
+// the app runs and, in core's store (the Keychain on iPhone), across launches. Until the gateway
+// has named itself, a draft lives in memory for that connection only, and goes to the gateway
+// once the connection names it; never by its address, which another gateway can answer at.
+// Words handed to core stay kept until the gateway accepts them or history holds them (`hold`):
+// if iOS ends the app first, they come back to their field on the next launch, never sent by
+// themselves, marked as maybe sent already (`returned`). Use another gateway forgets them all.
 // The kept drafts are one stored item, written again after each change, one write at a time, so
 // a later draft is never overwritten by an earlier one.
 
-import type { KeyValueStore } from "@clawtrate/core";
+import type { ClawtrateState, ConnectionState, KeyValueStore } from "@clawtrate/core";
 
 /** The stored item that holds every draft, oldest first. */
 export const DRAFTS_KEY = "drafts";
 /** Drafts kept at most: past this, the oldest gives way. */
 export const MAX_DRAFTS = 50;
 
+/** Words handed to core, kept until the gateway accepts what they became. */
+export type Held = {
+  /** They became this message of this task. */
+  sent(task: string, id: string): void;
+  /** Nothing went: they are no longer kept here. */
+  release(): void;
+  /** A task creation core keeps a record of has them: it says what became of them. */
+  tracked(): boolean;
+};
+
 export type Drafts = {
   /** The draft for a key (`draftKey`): "" when there is none, or until `ready`. */
   get(key: string): string;
   /** Keep a draft; an empty one is removed. */
   set(key: string, text: string): void;
+  /** The draft holds words sent before iOS ended the app, not known to have gone. */
+  returned(key: string): boolean;
+  /** Keep words being sent from this draft; `bot` for a new task's first message. */
+  hold(key: string, text: string, bot?: string): Held;
+  /** Forget every draft and held word: the gateway is forgotten. */
+  forget(): void;
+  /** Called after each change to what `get` and `returned` give. */
+  subscribe(listener: () => void): () => void;
   /** Settles once the drafts kept from an earlier launch have been read. */
   ready: Promise<void>;
 };
 
+/** What the drafts follow of core's state: who the gateway is, and what became of a send. */
+export type DraftsState = {
+  get(): Pick<ClawtrateState, "connection" | "transcripts" | "creations">;
+  subscribe(listener: () => void): () => void;
+};
+
+/** Keys of drafts kept in memory for one connection: before its gateway has named itself. */
+const LOCAL = "#";
+
 /**
- * A draft's key: the gateway by its identity, or by its address until it has named itself, and
- * the task (or `new:<bot>` for a task not created yet).
+ * A draft's key: the gateway by its identity and the task (or `new:<bot>` for a task not
+ * created yet); before the gateway has named itself, the connection's target instead.
  */
 export function draftKey(
-  connection: { gatewayId: string | null; gatewayUrl: string | null },
+  connection: Pick<ConnectionState, "gatewayId" | "target">,
   task: string,
 ): string {
-  return `${connection.gatewayId ?? connection.gatewayUrl ?? ""}|${task}`;
+  return `${connection.gatewayId ?? `${LOCAL}${connection.target}`}|${task}`;
 }
 
-function parse(value: string | null): Array<[string, string]> {
+const gatewayOf = (key: string) => key.slice(0, key.indexOf("|"));
+const taskOf = (key: string) => key.slice(key.indexOf("|") + 1);
+const record = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+const words = (value: unknown): value is string => typeof value === "string" && value !== "";
+
+type Kept = { drafts: Array<[string, string]>; held: Array<[string, string]>; returned: string[] };
+
+function parse(value: string | null): Kept {
   try {
     const kept: unknown = value === null ? null : JSON.parse(value);
-    if (!kept || typeof kept !== "object" || Array.isArray(kept)) return [];
-    return Object.entries(kept).filter(
-      (entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== "",
-    );
+    if (!record(kept)) throw new Error("not drafts");
+    return {
+      drafts: Object.entries(record(kept.drafts) ? kept.drafts : {}).filter(
+        (entry): entry is [string, string] => words(entry[1]),
+      ),
+      held: (Array.isArray(kept.held) ? kept.held : []).filter(
+        (each): each is [string, string] => Array.isArray(each) && words(each[0]) && words(each[1]),
+      ),
+      returned: (Array.isArray(kept.returned) ? kept.returned : []).filter(words),
+    };
   } catch {
-    return [];
+    return { drafts: [], held: [], returned: [] };
   }
 }
 
-export function createDrafts(store: KeyValueStore): Drafts {
+type Holding = {
+  key: string;
+  text: string;
+  /** A new task's bot, until the creation is known. */
+  bot: string | null;
+  /** The message, or the task creation, they became. */
+  id: string | null;
+  /** The task the message is in; null while it is a creation. */
+  task: string | null;
+  /** Core keeps a record of the creation. */
+  recorded: boolean;
+};
+
+export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts {
   const drafts = new Map<string, string>();
+  const local = new Map<string, string>();
+  const returned = new Set<string>();
+  let held: Holding[] = [];
+  const listeners = new Set<() => void>();
   // Written before the kept drafts were read: these win over what was kept, an empty one too.
   const early = new Map<string, string>();
   let read = false;
+  let forgotten = false;
   let writing = false;
   let again = false;
+
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
 
   const write = () => {
     if (!read || writing) {
@@ -57,9 +125,18 @@ export function createDrafts(store: KeyValueStore): Drafts {
     }
     again = false;
     writing = true;
+    // Held words whose gateway hasn't named itself go once it has, under its name.
+    const holding = held.filter((each) => !each.key.startsWith(LOCAL));
     const done =
-      drafts.size > 0
-        ? store.set(DRAFTS_KEY, JSON.stringify(Object.fromEntries(drafts)))
+      drafts.size > 0 || holding.length > 0
+        ? store.set(
+            DRAFTS_KEY,
+            JSON.stringify({
+              drafts: Object.fromEntries(drafts),
+              held: holding.map((each) => [each.key, each.text]),
+              returned: [...returned],
+            }),
+          )
         : store.delete(DRAFTS_KEY);
     // A draft that can't be kept still lives while the app runs.
     void done
@@ -71,30 +148,148 @@ export function createDrafts(store: KeyValueStore): Drafts {
   };
 
   const put = (key: string, text: string) => {
+    if (key.startsWith(LOCAL)) {
+      local.delete(key);
+      if (text !== "") local.set(key, text);
+      return;
+    }
     drafts.delete(key);
-    if (text === "") return;
+    if (text === "") {
+      returned.delete(key);
+      return;
+    }
     drafts.set(key, text);
-    while (drafts.size > MAX_DRAFTS) drafts.delete(drafts.keys().next().value!);
+    while (drafts.size > MAX_DRAFTS) {
+      const oldest = drafts.keys().next().value!;
+      drafts.delete(oldest);
+      returned.delete(oldest);
+    }
+  };
+
+  const get = (key: string) => (key.startsWith(LOCAL) ? local : drafts).get(key) ?? "";
+  /** A change made here, which wins over what an earlier launch kept. */
+  const assign = (key: string, text: string) => {
+    if (!read) early.set(key, text);
+    put(key, text);
   };
 
   const ready = store
     .get(DRAFTS_KEY)
     .catch(() => null)
     .then((value) => {
-      for (const [key, text] of parse(value)) put(key, text);
+      const kept = parse(forgotten ? null : value);
+      for (const [key, text] of kept.drafts) put(key, text);
+      for (const key of kept.returned) if (drafts.has(key)) returned.add(key);
       for (const [key, text] of early) put(key, text);
+      // Sent before iOS ended the app and not known to have gone: back ahead of the draft.
+      const back = new Set<string>();
+      for (const [key, text] of kept.held) {
+        if (back.has(`${key}\n${text}`)) continue;
+        back.add(`${key}\n${text}`);
+        const now = get(key);
+        put(key, now.trim() ? `${text}\n${now}` : text);
+        returned.add(key);
+      }
       early.clear();
       read = true;
-      if (again) write();
+      if (again || kept.held.length > 0) write();
+      notify();
     });
 
+  /** Who the gateway is, and what became of each send. */
+  const follow = () => {
+    const { connection, transcripts, creations } = state!.get();
+    let changed = false;
+    // Drafts of a connection that has since named its gateway go to that gateway; those of a
+    // connection since replaced go with it.
+    const mine = `${LOCAL}${connection.target}|`;
+    for (const [key, text] of [...local]) {
+      if (key.startsWith(mine) && connection.gatewayId === null) continue;
+      local.delete(key);
+      changed = true;
+      if (!key.startsWith(mine)) continue;
+      const named = draftKey(connection, taskOf(key));
+      const now = get(named);
+      assign(named, now.trim() ? `${now}\n${text}` : text);
+    }
+    for (const each of held) {
+      if (!each.key.startsWith(mine) || connection.gatewayId === null) continue;
+      each.key = draftKey(connection, taskOf(each.key));
+      changed = true;
+    }
+    const before = held.length;
+    let moved = false;
+    held = held.filter((each) => {
+      if (each.id === null && each.bot !== null) {
+        // A new task's first message: the creation core made of it, by core's own match.
+        each.id =
+          creations.find(
+            (c) => c.botId === each.bot && c.text === each.text.trim() && c.label === null,
+          )?.id ?? null;
+      }
+      if (each.id === null) return true;
+      const creation = creations.find((c) => c.id === each.id);
+      each.recorded = !!creation;
+      if (each.task === null) {
+        if (creation && creation.status !== "created") return true;
+        // Created: its first message, under the creation's id, is in the new task's outbox.
+        each.task =
+          creation?.key ??
+          Object.keys(transcripts).find((key) =>
+            transcripts[key]!.outbox.some((m) => m.id === each.id),
+          ) ??
+          null;
+        if (each.task === null) return false;
+        each.key = `${gatewayOf(each.key)}|${each.task}`;
+        moved = true;
+      }
+      const message = transcripts[each.task]?.outbox.find((m) => m.id === each.id);
+      return !!message && message.status !== "sent" && message.status !== "unconfirmed";
+    });
+    if (changed || moved || held.length !== before) write();
+    if (changed) notify();
+  };
+
+  if (state) state.subscribe(follow);
+
   return {
-    get: (key) => drafts.get(key) ?? "",
+    get,
     set: (key, text) => {
-      if ((drafts.get(key) ?? "") === text && read) return;
-      if (!read) early.set(key, text);
-      put(key, text);
+      if (get(key) === text && read) return;
+      assign(key, text);
+      if (!key.startsWith(LOCAL)) write();
+      notify();
+    },
+    returned: (key) => returned.has(key),
+    hold: (key, text, bot) => {
+      const each: Holding = { key, text, bot: bot ?? null, id: null, task: null, recorded: false };
+      held.push(each);
       write();
+      return {
+        sent: (task, id) => {
+          each.task = task;
+          each.id = id;
+        },
+        release: () => {
+          held = held.filter((other) => other !== each);
+          write();
+        },
+        tracked: () => each.recorded && held.includes(each),
+      };
+    },
+    forget: () => {
+      forgotten = true;
+      drafts.clear();
+      local.clear();
+      returned.clear();
+      early.clear();
+      held = [];
+      write();
+      notify();
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
     ready,
   };

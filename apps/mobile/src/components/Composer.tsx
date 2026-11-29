@@ -4,15 +4,31 @@
 // arrow once there is text. Send is the one send operation, as the desktop's: it takes the words
 // at once and leaves the field to the next ones; if core refuses them, they come back, ahead of
 // anything typed since, with why. Return adds a line. The draft is kept per task on each gateway
-// (`drafts.ts`). Focus stays in the field after a send, for VoiceOver too, and VoiceOver hears
-// what became of the message. Attachments, "@" and "/", dictation and the send menu are not
-// here yet.
+// (`drafts.ts`), and the field shows the draft of where it is in the same render; words sent
+// stay kept until the gateway accepts them, and words iOS ended the app on come back marked as
+// maybe sent. Focus stays in the field after a send, for VoiceOver too, and VoiceOver hears each
+// message's own state as it changes: Sending, Sends when reconnected, Sent. A new task's first
+// message, once core keeps a record of its creation, says what became of it in the new task's
+// chat (`NewTask`). Attachments, "@" and "/", dictation and the send menu are not here yet.
 
 import { isStopNow, type Bot, type Run, type Transcript } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentRef,
+  type ReactNode,
+} from "react";
 import { AccessibilityInfo, Pressable, TextInput, useWindowDimensions, View } from "react-native";
 import { currentRun, sendName } from "../../../../packages/ui/src/live.ts";
-import { COMPOSER_WORDS as W, composerView, fieldMaxHeight } from "../presentation/composer.ts";
+import {
+  COMPOSER_WORDS as W,
+  composerView,
+  fieldMaxHeight,
+  refusalWords,
+} from "../presentation/composer.ts";
+import { OUTBOX_WORDS, spokenState } from "../presentation/outbox.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
@@ -86,27 +102,35 @@ export function Composer({
   const { c, scheme } = useTheme();
   const { fontScale, height } = useWindowDimensions();
   const field = useRef<ComponentRef<typeof TextInput>>(null);
-  const [text, setShown] = useState(() => drafts.get(draftKey));
-  const setText = (next: string) => {
-    setShown(next);
-    drafts.set(draftKey, next);
-  };
-  // A draft kept from before this launch comes once the store has been read; words typed before
-  // then win over it (`drafts.ts`).
-  useEffect(() => {
-    let open = true;
-    void drafts.ready.then(() => {
-      if (open) setShown(drafts.get(draftKey));
-    });
-    return () => {
-      open = false;
-    };
-  }, [drafts, draftKey]);
+  // The draft of where the composer is, read in the render that draws it (`drafts.ts`).
+  const text = useSyncExternalStore(drafts.subscribe, () => drafts.get(draftKey));
+  const returned = useSyncExternalStore(drafts.subscribe, () => drafts.returned(draftKey));
+  const setText = (next: string) => drafts.set(draftKey, next);
   const [focused, setFocused] = useState(false);
   const [notice, setNotice] = useState<{ title: string; reason: string } | null>(null);
   // One send at a time: while one is handed over, another press does nothing.
   const sending = useRef(false);
   const view = composerView(transcript, bot.name, connected);
+  // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
+  // task just created follows its first message.
+  const told = useRef<Map<string, string> | null>(null);
+  told.current ??= new Map(
+    autoFocus
+      ? (transcript?.outbox ?? []).map((m) => [m.id, spokenState(m, connected, null)!])
+      : [],
+  );
+  useEffect(() => {
+    for (const [id, said] of told.current!) {
+      const now = spokenState(
+        transcript?.outbox.find((m) => m.id === id),
+        connected,
+        said,
+      );
+      if (now !== null && now !== said) say(now);
+      if (now === null || now === OUTBOX_WORDS.sent) told.current!.delete(id);
+      else told.current!.set(id, now);
+    }
+  });
 
   const stop = (run: Run) => {
     if (taskKey) void send({ type: "stopRun", key: taskKey, runId: run.id }).catch(() => {});
@@ -128,33 +152,47 @@ export function Composer({
     }
     sending.current = true;
     const words = text;
+    const where = draftKey;
+    // Kept until the gateway accepts what they become, so iOS ending the app loses none.
+    const held = drafts.hold(where, words, taskKey ? undefined : bot.id);
     setText("");
+    const O = OUTBOX_WORDS;
+    const first = !connected ? O.reconnect : O.sending;
     try {
       if (taskKey) {
-        await send({
+        const { messageId } = await send({
           type: "sendMessage",
           key: taskKey,
           text: words,
           mode: "auto",
           attachmentIds: [],
         });
-        say(view.mode === "hold" ? W.held : view.stopping ? W.queued : W.sent);
+        held.sent(taskKey, messageId);
+        const said =
+          view.mode === "hold"
+            ? `${O.held}. ${O.answerElsewhere}`
+            : view.stopping
+              ? O.queued
+              : first;
+        say(said);
+        told.current!.set(messageId, said);
         onSent?.();
       } else {
+        say(first);
         const { key } = await send({ type: "createTask", botId: bot.id, text: words, label: null });
-        say(W.sent);
         onCreated?.(key);
       }
     } catch (error) {
-      setShown((now) => {
-        const back = now.trim() ? `${words}\n${now}` : words;
-        drafts.set(draftKey, back);
-        return back;
-      });
-      setNotice({
-        title: taskKey ? W.notSent : W.notStarted,
-        reason: redact(error instanceof Error ? error.message : String(error)),
-      });
+      // A creation core keeps says itself what became of it, with its ways on (`NewTask`).
+      if (!held.tracked()) {
+        held.release();
+        const now = drafts.get(where);
+        drafts.set(where, now.trim() ? `${words}\n${now}` : words);
+        setNotice({
+          title: taskKey ? W.notSent : W.notStarted,
+          reason: redact(refusalWords(error)),
+        });
+      }
     } finally {
       sending.current = false;
     }
@@ -167,6 +205,11 @@ export function Composer({
     <View
       style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-2"], gap: S["space-2"] }}
     >
+      {returned && (
+        <Txt testID="composer-returned" size={S["text-sm"]} color="text-muted">
+          {W.returned}
+        </Txt>
+      )}
       {notice && (
         <View
           testID="composer-notice"
@@ -204,7 +247,7 @@ export function Composer({
         <TextInput
           ref={field}
           testID="composer-field"
-          accessibilityLabel={redact(view.placeholder)}
+          // VoiceOver names the empty field by its placeholder; a label too would say it twice.
           placeholder={redact(view.placeholder)}
           placeholderTextColor={c["text-faint"]}
           value={text}

@@ -6,6 +6,7 @@
 
 import {
   createBridgeSession,
+  MAX_ERROR_JSON_CHARS,
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
@@ -39,23 +40,31 @@ const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
   announced: [] as string[],
   focused: [] as unknown[],
+  /** Each value the field was drawn with, render by render. */
+  values: [] as Array<string | undefined>,
 }));
 
-vi.mock("react-native", () => ({
-  View: "View",
-  Text: "Text",
-  ScrollView: "ScrollView",
-  Pressable: "Pressable",
-  TextInput: "TextInput",
-  KeyboardAvoidingView: "KeyboardAvoidingView",
-  useWindowDimensions: () => native.window,
-  AccessibilityInfo: {
-    announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
-    sendAccessibilityEvent: (node: unknown, event: string) => {
-      if (event === "focus") native.focused.push(node);
+vi.mock("react-native", async () => {
+  const { createElement, forwardRef } = await import("react");
+  return {
+    View: "View",
+    Text: "Text",
+    ScrollView: "ScrollView",
+    Pressable: "Pressable",
+    TextInput: forwardRef<unknown, { value?: string }>((props, ref) => {
+      native.values.push(props.value);
+      return createElement("TextInput", { ...props, ref });
+    }),
+    KeyboardAvoidingView: "KeyboardAvoidingView",
+    useWindowDimensions: () => native.window,
+    AccessibilityInfo: {
+      announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
+      sendAccessibilityEvent: (node: unknown, event: string) => {
+        if (event === "focus") native.focused.push(node);
+      },
     },
-  },
-}));
+  };
+});
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
@@ -106,13 +115,18 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 /** The app's runtime over a client: its bridge session, its scrubbing, and drafts. */
-function runtimeOf(client: ClawtrateClient, drafts: Drafts) {
+function runtimeOf(
+  client: ClawtrateClient,
+  drafts: Drafts,
+  refuse?: (command: BridgeCommand) => Error | null,
+) {
   const session = createBridgeSession(client);
   const commands: BridgeCommand[] = [];
   const runtime = {
     send: (command: BridgeCommand) => {
       commands.push(command);
-      return session.apply(command);
+      const refused = refuse?.(command);
+      return refused ? Promise.reject(refused) : session.apply(command);
     },
     redact: (text: string) => text.replaceAll(SECRET, REDACTED),
     readOn: () => null,
@@ -132,31 +146,38 @@ type Drawn = {
   commands: BridgeCommand[];
   drafts: Drafts;
   created: string[];
+  /** Times Back, or the task list, was asked for. */
+  backs: number[];
   update: (screen: Screen) => Promise<void>;
 };
 type Screen = {
   task?: Task;
+  /** A task just created here: the chat opens with the field focused. */
+  autoFocus?: boolean;
   newTask?: boolean;
   dark?: boolean;
   state?: (state: ClawtrateState) => ClawtrateState;
+  /** A command the runtime refuses, as the app's would with this error. */
+  refuse?: (command: BridgeCommand) => Error | null;
 };
 
 /** The chat of a task (or a new task's), drawn from the client's state as it changes. */
 async function draw(
   client: ClawtrateClient,
   screen: Screen = {},
-  drafts: Drafts = createDrafts(memoryStorage()),
+  drafts: Drafts = createDrafts(memoryStorage(), client.store),
 ): Promise<Drawn> {
-  const { runtime, commands } = runtimeOf(client, drafts);
+  const { runtime, commands } = runtimeOf(client, drafts, screen.refuse);
   const created: string[] = [];
-  function Live({ task, newTask, state: shape }: Screen) {
+  const backs: number[] = [];
+  function Live({ task, newTask, autoFocus, state: shape }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     const state = shape ? shape(live) : live;
     return newTask
       ? createElement(NewTask, {
           state,
           bot: BOT,
-          onBack: () => {},
+          onBack: () => void backs.push(1),
           onCreated: (key: string) => void created.push(key),
         })
       : createElement(Chat, {
@@ -166,6 +187,7 @@ async function draw(
           now: 0,
           onBack: () => {},
           onRead: () => {},
+          autoFocus: autoFocus ?? false,
         });
   }
   const tree = (each: Screen) =>
@@ -187,6 +209,7 @@ async function draw(
     commands,
     drafts,
     created,
+    backs,
     update: (next) => act(async () => renderer.update(tree(next))),
   };
 }
@@ -270,10 +293,11 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
     });
     expect(field(drawn).props).toMatchObject({
       placeholder: "Ask Otto",
-      accessibilityLabel: "Ask Otto",
       multiline: true,
       style: expect.objectContaining({ maxHeight: fieldMaxHeight(1, 844) }),
     });
+    // iOS reads the placeholder as the empty field's name: a label as well would say it twice.
+    expect(field(drawn).props.accessibilityLabel).toBeUndefined();
     // No Send until there is text; blank is not text.
     expect(all(drawn, "send")).toHaveLength(0);
     await type(drawn, "   ");
@@ -339,7 +363,9 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
     scroll.scrollTo.mockClear();
     scroll.scrollToEnd.mockClear();
     input.focus.mockClear();
-    const { client } = await openTask();
+    const { client, gateway, transcript } = await openTask();
+    const answer = deferred<unknown>();
+    gateway.handlers["chat.send"] = () => answer.promise;
     const drawn = await draw(client);
     for (const text of ["W", "Wh", "Where", "Where is it?"]) await type(drawn, text);
     expect(scroll.scrollTo).not.toHaveBeenCalled();
@@ -348,8 +374,12 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
     expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: true });
     expect(input.focus).toHaveBeenCalled();
     expect(native.focused).toEqual([input]);
-    expect(native.announced).toEqual(["Sent"]);
+    // Sent only once the gateway has it: until then, Sending (#4).
+    expect(native.announced).toEqual(["Sending"]);
     expect(field(drawn).props.value).toBe("");
+    answer.resolve({ runId: "run-1", status: "started" });
+    await settle(() => transcript().outbox[0]?.status === "sent");
+    expect(native.announced).toEqual(["Sending", "Sent"]);
     client.stop();
   });
 });
@@ -389,12 +419,51 @@ describe("sending (F-075, F-106, F-287)", () => {
     client.stop();
   });
 
-  it("F-106: several quick sends all go, once each, in the order sent", async () => {
+  it("VoiceOver and the row follow the message's own state: Sends when reconnected offline, Failed to send when refused, Sent only once accepted", async () => {
     const { client, gateway, transcript } = await openTask();
+    keepsWhatItTook(gateway);
+    const drawn = await draw(client);
+    gateway.refuseConnections = true;
+    gateway.dropAll();
+    await settle(() => client.state.connection.status !== "connected");
+    await sendText(drawn, "While you were away");
+    expect(native.announced).toEqual(["Sends when reconnected"]);
+    expect(one(drawn, "outgoing-waiting").props.accessibilityLabel).toBe(
+      "While you were away, Sends when reconnected",
+    );
+    await act(() => sleep(30));
+    expect(gateway.calls("chat.send")).toEqual([]);
+    expect(native.announced).toEqual(["Sends when reconnected"]);
+    gateway.refuseConnections = false;
+    await settle(() => sentTexts(gateway).length === 1 && transcript().outbox.length === 0);
+    // Back online it may be Sending a moment; Sent comes once, last.
+    expect(native.announced).toEqual([
+      "Sends when reconnected",
+      ...native.announced.slice(1, -1).map(() => "Sending"),
+      "Sent",
+    ]);
+    // Refused by the gateway: never Sent.
+    native.announced = [];
+    gateway.handlers["chat.send"] = () => {
+      throw new GatewayError({ code: "INVALID_REQUEST", message: "Budget exhausted" });
+    };
+    await sendText(drawn, "Try this");
+    await settle(() => transcript().outbox[0]?.status === "failed");
+    expect(native.announced).toEqual(["Sending", "Failed to send"]);
+    expect(one(drawn, "outgoing-waiting").props.accessibilityLabel).toBe(
+      "Try this, Failed to send",
+    );
+    client.stop();
+  });
+
+  it("F-106: several quick sends all go, once each, in the order sent", async () => {
+    const { client, gateway } = await openTask();
+    // A steer reads history again: it holds what the gateway took.
+    keepsWhatItTook(gateway);
     const drawn = await draw(client);
     for (const text of ["one", "two", "three"]) await sendText(drawn, text);
     expect(yours(drawn).map((row) => row.split(": ")[1])).toEqual(["one", "two", "three"]);
-    await settle(() => transcript().outbox.every((m) => m.status === "sent"));
+    await settle(() => sentTexts(gateway).length === 3);
     await sleep(30);
     expect(sentTexts(gateway)).toEqual(["one", "two", "three"]);
     const keys = gateway
@@ -495,11 +564,19 @@ describe("sending (F-075, F-106, F-287)", () => {
 });
 
 describe("drafts (F-073)", () => {
-  it("are kept per task and per gateway, over a launch, and cleared once sent", async () => {
-    const { client } = await openTask();
+  /** The state with the gateway named as `gatewayId`, or not yet named. */
+  const named =
+    (gatewayId: string | null) =>
+    (state: ClawtrateState): ClawtrateState => ({
+      ...state,
+      connection: { ...state.connection, gatewayId },
+    });
+
+  it("are kept per task and per gateway, over a launch, and cleared once the gateway has the message", async () => {
+    const { client, transcript } = await openTask();
     client.openSession(OTHER.key);
     const storage = memoryStorage();
-    let drafts = createDrafts(storage);
+    let drafts = createDrafts(storage, client.store);
     let drawn = await draw(client, {}, drafts);
     await type(drawn, "Half a thought");
     drawn.renderer.unmount();
@@ -509,16 +586,7 @@ describe("drafts (F-073)", () => {
     await type(drawn, "About the backups");
     drawn.renderer.unmount();
     // The same task on another gateway has none.
-    drawn = await draw(
-      client,
-      {
-        state: (state) => ({
-          ...state,
-          connection: { ...state.connection, gatewayId: "another-gateway" },
-        }),
-      },
-      drafts,
-    );
+    drawn = await draw(client, { state: named("another-gateway") }, drafts);
     expect(field(drawn).props.value).toBe("");
     drawn.renderer.unmount();
     drawn = await draw(client, {}, drafts);
@@ -527,13 +595,16 @@ describe("drafts (F-073)", () => {
     // A launch: a new app over the same store, which answers after the chat is drawn.
     await sleep(10);
     const read = deferred<void>();
-    drafts = createDrafts({
-      ...storage,
-      get: async (key) => {
-        await read.promise;
-        return storage.get(key);
+    drafts = createDrafts(
+      {
+        ...storage,
+        get: async (key) => {
+          await read.promise;
+          return storage.get(key);
+        },
       },
-    });
+      client.store,
+    );
     drawn = await draw(client, {}, drafts);
     expect(field(drawn).props.value).toBe("");
     read.resolve();
@@ -552,16 +623,73 @@ describe("drafts (F-073)", () => {
     await act(() => early.ready);
     expect(field(otherDrawn).props.value).toBe("Typed at once");
     otherDrawn.renderer.unmount();
-    // Sent, it is gone, here and from the store.
+    // Sent, it leaves the field at once, and the store once the gateway has the message.
     await press(one(drawn, "send"));
     const key = draftKey(client.state.connection, KEY);
     expect(drafts.get(key)).toBe("");
+    await settle(() => transcript().outbox[0]?.status === "sent");
     await sleep(10);
     expect(storage.data.get(DRAFTS_KEY)).not.toContain("Half a thought");
     expect(JSON.parse(storage.data.get(DRAFTS_KEY)!)).toEqual({
-      [draftKey(client.state.connection, OTHER.key)]: "About the backups",
+      drafts: { [draftKey(client.state.connection, OTHER.key)]: "About the backups" },
+      held: [],
+      returned: [],
     });
     client.stop();
+  });
+
+  it("the field shows the draft of where it is in the same render: the gateway's own, and none kept by address before it names itself", async () => {
+    const { client } = await openTask();
+    const drafts = createDrafts(memoryStorage(), client.store);
+    await drafts.ready;
+    const { target, gatewayUrl } = client.state.connection;
+    drafts.set(draftKey(client.state.connection, KEY), "Mine");
+    drafts.set(draftKey({ gatewayId: "another-gateway", target }, KEY), "Theirs");
+    // As drafts were once kept until a gateway named itself: never shown now.
+    drafts.set(`${gatewayUrl}|${KEY}`, "By its address");
+    const drawn = await draw(client, {}, drafts);
+    expect(field(drawn).props.value).toBe("Mine");
+    native.values = [];
+    await drawn.update({ state: named("another-gateway") });
+    // Not one render with the place before's draft, which a keystroke would write here.
+    expect(native.values.length).toBeGreaterThan(0);
+    expect(new Set(native.values)).toEqual(new Set(["Theirs"]));
+    native.values = [];
+    await drawn.update({ state: named(null) });
+    expect(new Set(native.values)).toEqual(new Set([""]));
+    await drawn.update({});
+    expect(field(drawn).props.value).toBe("Mine");
+    client.stop();
+  });
+
+  it("words iOS ends the app on before the gateway has them come back to their task's field, never sent by themselves, with a line", async () => {
+    const { client, gateway } = await openTask();
+    gateway.handlers["chat.send"] = () => new Promise(() => {});
+    const storage = memoryStorage();
+    const drawn = await draw(client, {}, createDrafts(storage, client.store));
+    await sendText(drawn, "Check the disk");
+    await type(drawn, "And then");
+    expect(field(drawn).props.value).toBe("And then");
+    await settle(() => gateway.calls("chat.send").length === 1);
+    drawn.renderer.unmount();
+    client.stop();
+    // The next launch: another client and app over the same store.
+    const next = await openTask();
+    const drafts = createDrafts(storage, next.client.store);
+    const back = await draw(next.client, {}, drafts);
+    await act(() => drafts.ready);
+    expect(field(back).props.value).toBe("Check the disk\nAnd then");
+    expect(texts(back, "composer-returned")).toEqual([
+      "This may already have been sent. Look before you send it again.",
+    ]);
+    await sleep(30);
+    expect(next.gateway.calls("chat.send")).toEqual([]);
+    // Sent again by the person, it goes once, and the line goes with it.
+    await press(one(back, "send"));
+    await settle(() => sentTexts(next.gateway).length === 1);
+    expect(sentTexts(next.gateway)).toEqual(["Check the disk\nAnd then"]);
+    expect(all(back, "composer-returned")).toHaveLength(0);
+    next.client.stop();
   });
 });
 
@@ -584,7 +712,7 @@ describe("Stop (F-097)", () => {
     await press(one(drawn, "stop"));
     expect(texts(drawn, "stopping")).toEqual(["Stopping…"]);
     expect(all(drawn, "stop")).toHaveLength(0);
-    expect(native.announced).toEqual(["Sent", "Stopping"]);
+    expect(native.announced).toEqual(["Sending", "Sent", "Stopping"]);
     await settle(() => gateway.calls("chat.abort").length === 1);
     const { runId } = gateway.calls("chat.abort")[0] as { runId: string };
     gateway.emit("chat", { runId, sessionKey: KEY, seq: 2, state: "aborted", stopReason: "rpc" });
@@ -610,6 +738,22 @@ describe("Stop (F-097)", () => {
 });
 
 describe("a new task (F-282)", () => {
+  /** `sessions.create` as the gateway answers it: per key, once, a repeat waiting on the first. */
+  function createsOnce(gateway: FakeGateway) {
+    const first = deferred<unknown>();
+    const work = new Map<string, Promise<unknown>>();
+    gateway.handlers["sessions.create"] = (params) => {
+      const { idempotencyKey } = params as { idempotencyKey: string };
+      if (!work.has(idempotencyKey)) work.set(idempotencyKey, first.promise);
+      return work.get(idempotencyKey);
+    };
+    return () => first.resolve({ ok: true, key: "agent:otto:fresh", sessionId: "s-1" });
+  }
+  const keysAsked = (gateway: FakeGateway) =>
+    (gateway.calls("sessions.create") as Array<{ idempotencyKey: string }>).map(
+      (p) => p.idempotencyKey,
+    );
+
   it("opens with the composer ready, and its first message creates one task however often Send is pressed", async () => {
     const { client, gateway } = await openTask();
     gateway.handlers["sessions.create"] = () => ({
@@ -638,29 +782,145 @@ describe("a new task (F-282)", () => {
       },
     ]);
     expect(drawn.drafts.get(draftKey(client.state.connection, "new:otto"))).toBe("");
+    // The task being made is not the message sent: the new task's chat says Sent when it is.
+    expect(native.announced).toEqual(["Sending"]);
     client.stop();
   });
 
-  it("refused, the words come back with the gateway's reason, and Send asks again with the same key", async () => {
+  it("once created, its chat says Sent when the gateway has its first message", async () => {
+    const { client, gateway, transcript } = await openTask();
+    const answer = deferred<unknown>();
+    gateway.handlers["chat.send"] = () => answer.promise;
+    client.sendMessage(KEY, "Start a report");
+    const drawn = await draw(client, { autoFocus: true });
+    expect(native.announced).toEqual([]);
+    expect(field(drawn).props.autoFocus).toBe(true);
+    answer.resolve({ runId: "run-1", status: "started" });
+    await settle(() => transcript().outbox[0]?.status === "sent");
+    expect(native.announced).toEqual(["Sent"]);
+    client.stop();
+  });
+
+  it("refused by the gateway, says why in its words, scrubbed, with Send again under the same key and Dismiss; the field stays yours", async () => {
     const { client, gateway } = await openTask();
     let refuse = true;
     gateway.handlers["sessions.create"] = () => {
-      if (refuse) throw new GatewayError({ code: "INVALID_REQUEST", message: "No room for tasks" });
+      if (refuse)
+        throw new GatewayError({ code: "INVALID_REQUEST", message: `No room for ${SECRET}` });
       return { ok: true, key: "agent:otto:fresh", sessionId: "s-1" };
     };
     const drawn = await draw(client, { newTask: true });
     await sendText(drawn, "Start a report");
-    await settle(() => gateway.calls("sessions.create").length === 1);
-    await act(() => sleep(20));
-    expect(field(drawn).props.value).toBe("Start a report");
-    expect(texts(drawn, "composer-notice")).toEqual(["Couldn't start this task.No room for tasks"]);
+    await settle(() => client.state.creations[0]?.status === "failed");
+    expect(field(drawn).props.value).toBe("");
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+    expect(texts(drawn, "outgoing-caption")).toEqual(["Couldn't start"]);
+    expect(texts(drawn, "outgoing-reason")).toEqual([`No room for ${REDACTED}`]);
+    expect(shownWords(drawn)).not.toContain(SECRET);
     refuse = false;
-    await press(one(drawn, "send"));
+    await press(buttons(drawn, "Send again")[0]!);
     await settle(() => drawn.created.length === 1);
-    const keys = (gateway.calls("sessions.create") as Array<{ idempotencyKey: string }>).map(
-      (p) => p.idempotencyKey,
+    expect(new Set(keysAsked(gateway)).size).toBe(1);
+    expect(gateway.calls("sessions.create")).toHaveLength(2);
+    // Dismiss frees a refused one's place.
+    refuse = true;
+    await sendText(drawn, "Another report");
+    await settle(() => client.state.creations.some((c) => c.status === "failed"));
+    await press(buttons(drawn, "Dismiss")[0]!);
+    expect(client.state.creations).toEqual([]);
+    expect(all(drawn, "outgoing")).toHaveLength(0);
+    client.stop();
+  });
+
+  it("created after its answer was lost, offers the task; its words never come back to the field, and Open opens it", async () => {
+    const { client, gateway } = await openTask({
+      client: { requestTimeoutMs: 120, creationCheckMs: 40 },
+    });
+    const accept = createsOnce(gateway);
+    const drawn = await draw(client, { newTask: true });
+    await sendText(drawn, "Start a report");
+    await settle(() => client.state.creations[0]?.status === "checking");
+    await act(() => sleep(20));
+    expect(field(drawn).props.value).toBe("");
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+    expect(texts(drawn, "outgoing-caption")).toEqual([
+      "No answer from the gateway yet. Checking whether the task was created…",
+    ]);
+    accept();
+    await settle(() => client.state.creations[0]?.status === "created");
+    expect(texts(drawn, "outgoing-caption")).toEqual(["Started as a new task"]);
+    expect(field(drawn).props.value).toBe("");
+    expect(drawn.created).toEqual([]);
+    await press(buttons(drawn, "Open")[0]!);
+    expect(drawn.created).toEqual(["agent:otto:fresh"]);
+    expect(drawn.commands).toContainEqual({
+      type: "dismissCreation",
+      creationId: client.state.creations[0]?.id ?? expect.any(String),
+    });
+    expect(new Set(keysAsked(gateway)).size).toBe(1);
+    client.stop();
+  });
+
+  it("not known to be created, shows core's warning about a second task and the way to the task list", async () => {
+    const { client, gateway } = await openTask();
+    gateway.handlers["sessions.create"] = () => ({});
+    const drawn = await draw(client, { newTask: true });
+    await sendText(drawn, "Start a report");
+    await settle(() => client.state.creations[0]?.status === "unknown");
+    await act(() => sleep(10));
+    expect(field(drawn).props.value).toBe("");
+    expect(texts(drawn, "outgoing-caption")).toEqual(["Not known whether the task was created"]);
+    expect(texts(drawn, "outgoing-reason")[0]).toContain("retrying may create a second task");
+    expect(buttons(drawn, "Send again")).toHaveLength(0);
+    await press(buttons(drawn, "Show tasks")[0]!);
+    expect(drawn.backs).toHaveLength(1);
+    // The same words again ask nothing new: the warning stays where it is.
+    await sendText(drawn, "Start a report");
+    await act(() => sleep(10));
+    expect(gateway.calls("sessions.create")).toHaveLength(1);
+    expect(all(drawn, "outgoing")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("refused before the gateway is asked, the words come back with why, scrubbed and cut as a message's reason is", async () => {
+    const { client, gateway } = await openTask();
+    const why = `${SECRET} ${"is busy ".repeat(600)}`;
+    const drawn = await draw(client, {
+      newTask: true,
+      refuse: (command) => (command.type === "createTask" ? new Error(why) : null),
+    });
+    await sendText(drawn, "Start a report");
+    expect(field(drawn).props.value).toBe("Start a report");
+    const [notice] = texts(drawn, "composer-notice");
+    expect(notice).toMatch(/^Couldn't start this task\./);
+    expect(notice).not.toContain(SECRET);
+    const reason = notice!.slice("Couldn't start this task.".length);
+    expect(JSON.stringify(reason.replace(REDACTED, SECRET)).length).toBeLessThanOrEqual(
+      MAX_ERROR_JSON_CHARS,
     );
-    expect(new Set(keys).size).toBe(1);
+    expect(reason.length).toBeLessThan(why.length);
+    expect(gateway.calls("sessions.create")).toEqual([]);
+    client.stop();
+  });
+
+  it("where the connection doesn't write, has the read-only line in the composer's place, and a refused one keeps Dismiss", async () => {
+    const { client, gateway } = await openTask();
+    gateway.handlers["sessions.create"] = () => {
+      throw new GatewayError({ code: "INVALID_REQUEST", message: "No room" });
+    };
+    const drawn = await draw(client, { newTask: true });
+    await sendText(drawn, "Start a report");
+    await settle(() => client.state.creations[0]?.status === "failed");
+    const readOnly = (state: ClawtrateState): ClawtrateState => ({
+      ...state,
+      connection: { ...state.connection, canWrite: false },
+    });
+    await drawn.update({ newTask: true, state: readOnly });
+    expect(all(drawn, "composer")).toHaveLength(0);
+    expect(all(drawn, "read-only")).toHaveLength(1);
+    expect(buttons(drawn, "Send again")).toHaveLength(0);
+    expect(buttons(drawn, "Dismiss")).toHaveLength(1);
+    expect(texts(drawn, "outgoing-waiting")).toEqual(["Start a report"]);
     client.stop();
   });
 });
@@ -687,6 +947,25 @@ describe("a connection that only reads", () => {
     await settle(() => client.state.connection.canWrite);
     expect(all(drawn, "read-only")).toHaveLength(0);
     expect(field(drawn).props.placeholder).toBe("Ask Otto");
+    client.stop();
+  });
+
+  it("a message that failed keeps its words and Delete, and Resend waits for the composer's access", async () => {
+    const { client, gateway, transcript } = await openTask();
+    gateway.handlers["chat.send"] = () => {
+      throw new GatewayError({ code: "INVALID_REQUEST", message: "Budget exhausted" });
+    };
+    const drawn = await draw(client);
+    await sendText(drawn, "Try this");
+    await settle(() => transcript().outbox[0]?.status === "failed");
+    expect(buttons(drawn, "Resend")).toHaveLength(1);
+    await drawn.update({
+      state: (state) => ({ ...state, connection: { ...state.connection, canWrite: false } }),
+    });
+    expect(all(drawn, "read-only")).toHaveLength(1);
+    expect(buttons(drawn, "Resend")).toHaveLength(0);
+    expect(buttons(drawn, "Delete")).toHaveLength(1);
+    expect(yours(drawn)).toEqual(["outgoing-waiting: Try this"]);
     client.stop();
   });
 });

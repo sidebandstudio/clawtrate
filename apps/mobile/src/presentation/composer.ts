@@ -1,19 +1,18 @@
 // The composer's words and sizes on iPhone (visual-language.md, sections 8 and 12;
 // conversation.md, section 15): the desktop's composer as `composerFor` reads a run, with the
-// iPhone's placeholder, "Ask <Bot>", and a field that grows to a limit at every text size. Pure,
-// so the unit tests cover it.
+// iPhone's placeholder, "Ask <Bot>", and a field that grows to a limit at every text size. The
+// phone draws no question or approval yet, so where the desktop says "Answer above" it says to
+// answer on the computer. Pure, so the unit tests cover it.
 
-import type { Transcript } from "@clawtrate/core";
+import { MAX_ERROR_JSON_CHARS, type Transcript } from "@clawtrate/core";
 import { composerFor, type ComposerView } from "../../../../packages/ui/src/live.ts";
 import { TOUCH } from "../theme/tokens.ts";
 
 export const COMPOSER_WORDS = {
   stopping: "Stopping…",
-  /** What VoiceOver says once a message has gone, or what became of it. */
-  sent: "Sent",
-  queued: "Queued",
-  held: "Held until you answer",
   stopSaid: "Stopping",
+  /** Under words sent before iOS ended the app, not known to have gone. */
+  returned: "This may already have been sent. Look before you send it again.",
   notSent: "Couldn't send this message.",
   notStarted: "Couldn't start this task.",
   stopNow: "Couldn't ask for Stop.",
@@ -35,7 +34,26 @@ export function composerView(
   connected: boolean,
 ): ComposerView {
   const view = composerFor(transcript, { bot, connected, chosen: null });
-  return view.placeholder === `Message ${bot}` ? { ...view, placeholder: `Ask ${bot}` } : view;
+  if (view.placeholder === `Message ${bot}`) return { ...view, placeholder: `Ask ${bot}` };
+  if (view.placeholder === `Answer above, or message ${bot}`)
+    return { ...view, placeholder: `Answer on your computer, or ask ${bot}` };
+  return view;
+}
+
+/**
+ * Why core refused, cut as core cuts an outbox message's reason (`MAX_ERROR_JSON_CHARS` of JSON
+ * text, never inside a character), so a refusal says as much as a failed message does.
+ */
+export function refusalWords(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  let length = 2;
+  let end = 0;
+  for (const character of text) {
+    length += JSON.stringify(character).length - 2;
+    if (length > MAX_ERROR_JSON_CHARS) return text.slice(0, end);
+    end += character.length;
+  }
+  return text;
 }
 
 /** Lines the field grows to before it scrolls. */

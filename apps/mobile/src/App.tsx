@@ -19,11 +19,13 @@ import { Settings } from "./screens/Settings.tsx";
 import {
   back,
   connectView,
+  created,
   current,
   HOME,
   inShell,
   keptMismatch,
   panesFor,
+  settled,
   startedTask,
   type Route,
 } from "./navigation.ts";
@@ -87,6 +89,8 @@ function Screens() {
     }
   }
 
+  const keep = settled(route, state);
+  if (keep !== route) setRoute(keep);
   const found = current(route, state);
   const bot = found.name === "home" ? undefined : state.bots.find((b) => b.id === found.botId);
   const task =
@@ -142,7 +146,7 @@ function Screens() {
         state={state}
         bot={bot}
         onBack={() => setRoute(back(shown))}
-        onCreated={(key) => setRoute({ name: "new", botId: bot.id, key })}
+        onCreated={(key) => setRoute(created(route, key))}
       />
     ) : show.chat === "task" && (shown.name === "task" || shown.name === "new") && bot && task ? (
       // Keyed by task: another task beside the list opens at its own start, while

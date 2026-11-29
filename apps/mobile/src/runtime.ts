@@ -69,7 +69,7 @@ export function startRuntime(): Runtime {
     readOn: reads.of,
     shareFile,
     saves: createSwitchSaves(send, secrets.redact),
-    drafts: createDrafts(host.storage),
+    drafts: createDrafts(host.storage, client.store),
   };
   void client.start({ resume: installedBefore ? true : "disconnected" }).catch((error: unknown) => {
     console.error(
