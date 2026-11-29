@@ -609,40 +609,6 @@ export const SCENARIO_EXAMPLES: ScenarioExample[] = [
     results: [],
   },
   {
-    botId: "pip",
-    slug: "ask-marlow",
-    label: "Ask Marlow about the plan",
-    prompt: "Message your partner about Saturday's plan.",
-    finalText:
-      "Marlow replied:\n\n> Happy to help. The plan looks sound; I would leave half an hour earlier.",
-    toolCalls: ["sessions_send"],
-    toolErrors: 0,
-    recipientSession: "agent:marlow:main",
-    results: [
-      {
-        toolName: "sessions_send",
-        isError: false,
-        // The JSON in the running version's form (versions.ts), so read when the seed checks it.
-        get content() {
-          return [
-            jsonPattern(
-              "",
-              {
-                runId: "RUNID",
-                sessionKey: "agent:marlow:main",
-                status: "ok",
-                delivery: { status: "skipped" },
-                reply: "Happy to help. The plan looks sound; I would leave half an hour earlier.",
-              },
-              { RUNID: "[0-9a-f-]{36}" },
-            ),
-          ];
-        },
-        details: { sessionKey: "agent:marlow:main" },
-      },
-    ],
-  },
-  {
     botId: MAIN_BOT,
     slug: "show-your-work",
     label: "Show your work",
@@ -753,6 +719,43 @@ export const SCENARIO_EXAMPLES: ScenarioExample[] = [
         // Otto's starting files and the changes/ folder its disk-space task wrote.
         content: ["AGENTS.md\nBOOTSTRAP.md\nIDENTITY.md\nSOUL.md\nUSER.md\nchanges"],
         details: { exitCode: 0, durationMs: "count", cwd: /\/workspaces\/otto$/ },
+      },
+    ],
+  },
+  {
+    // Last: Marlow's first run above makes the gateway run a notice in Marlow's main task about
+    // 20 s later, and a message sent there meanwhile collides with it (#1146, #1149). The other
+    // examples fill that time, and the seed waits for the notice's turn before this one.
+    botId: "pip",
+    slug: "ask-marlow",
+    label: "Ask Marlow about the plan",
+    prompt: "Message your partner about Saturday's plan.",
+    finalText:
+      "Marlow replied:\n\n> Happy to help. The plan looks sound; I would leave half an hour earlier.",
+    toolCalls: ["sessions_send"],
+    toolErrors: 0,
+    recipientSession: "agent:marlow:main",
+    results: [
+      {
+        toolName: "sessions_send",
+        isError: false,
+        // The JSON in the running version's form (versions.ts), so read when the seed checks it.
+        get content() {
+          return [
+            jsonPattern(
+              "",
+              {
+                runId: "RUNID",
+                sessionKey: "agent:marlow:main",
+                status: "ok",
+                delivery: { status: "skipped" },
+                reply: "Happy to help. The plan looks sound; I would leave half an hour earlier.",
+              },
+              { RUNID: "[0-9a-f-]{36}" },
+            ),
+          ];
+        },
+        details: { sessionKey: "agent:marlow:main" },
       },
     ],
   },

@@ -97,6 +97,8 @@ export function createIosHost(): IosHost {
     host: {
       createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor),
       storage: learningStore(createKeychainStore(SecureStore, accessible), secrets),
+      // Every credential is a Keychain item of this device's alone (`accessible`).
+      secureCredentials: async () => true,
       signer: createKeychainSigner(SecureStore, accessible, getRandomBytes),
       client: { displayName: DEVICE_NAME, version: APP_VERSION, platform: "ios" },
       randomId: randomUUID,
