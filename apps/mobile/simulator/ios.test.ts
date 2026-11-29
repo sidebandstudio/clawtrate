@@ -3330,7 +3330,8 @@ describe("the iOS app", () => {
         ...menu("Queue after this turn"),
         waitFor({ id: "mode-word", text: "How to send: Queue" }, 10_000),
         tap({ id: "send" }),
-        waitFor({ id: "outgoing-caption", text: "Queued" }, 30_000),
+        // The row reads as one element, its state after its words.
+        waitFor({ id: "outgoing-waiting", text: `${lit(queued)}, Queued` }, 30_000),
         see({ id: "outgoing-sendQueuedNow", text: "Send now" }),
       ]);
       await shoot("modes-queued");
@@ -3343,7 +3344,7 @@ describe("the iOS app", () => {
         tap({ id: "send" }),
         waitFor({ id: "outgoing-cancelQueued" }, 30_000),
         tap({ id: "outgoing-cancelQueued" }),
-        waitGone({ text: lit(cancelled) }, 30_000),
+        waitGone({ text: `${lit(cancelled)}.*` }, 30_000),
       ]);
       // Start as new task: this chat stays, its draft clears, and the task is the bot's.
       await steps("modes-new-task", [
@@ -3351,7 +3352,7 @@ describe("the iOS app", () => {
         ...menu("Start as new task"),
         waitGone({ id: "send" }, 30_000),
         see({ id: "transcript" }),
-        notSee({ text: lit(started) }),
+        notSee({ text: `${lit(started)}.*` }),
       ]);
       created = await until("the task Start as new task made", async () => {
         for (const row of await sessions()) {
