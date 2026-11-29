@@ -33,6 +33,7 @@ import {
   type SendMode,
 } from "./live.ts";
 import { Menu, type MenuEntry } from "./Menu.tsx";
+import { drawable, previewOf } from "./picture-preview.ts";
 
 export { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
 
@@ -69,6 +70,13 @@ type Attached = {
   info: AttachmentInfo | null;
   /** Why the host did not take it. The gateway's limits are checked as the chip is drawn. */
   error: string | null;
+  /** A picture's thumbnail (`previewOf`): it is shown as a tile, not a chip. */
+  preview: string | null;
+  /**
+   * The picture whose thumbnail is still to be made: the tile holds its place until it is drawn.
+   * Kept apart from `file`, which is let go once the host holds it.
+   */
+  drawing: File | null;
 };
 
 /** The words as a message sends them: each chosen chip's text in front, then what was typed. */
@@ -153,8 +161,18 @@ export function Composer({
     [draftKey],
   );
   const [files, setFiles] = useState<Attached[]>([]);
-  // The skill or command chosen from the "/" menu: a chip sent before the words.
+  // The skill or command chosen from the "/" menu: a chip sent before the words. A chip that still
+  // carries `attach` is a library skill on its way onto the task.
   const [tokens, setTokens] = useState<MenuRow[]>([]);
+  /** The library skill this composer attached to the task, for its line and Undo (F-071). */
+  const [attached, setAttached] = useState<{
+    name: string;
+    skillId: string;
+    insert: string;
+    phase: "ready" | "done";
+  } | null>(null);
+  // The chip command whose skill Undo is taking off, kept apart from the line Dismiss clears.
+  const [detaching, setDetaching] = useState<string | null>(null);
   /** The menu the words before the caret open: its trigger, what follows it, and where it starts. */
   const [picker, setPicker] = useState<{ trigger: "/" | "@"; query: string; start: number } | null>(
     null,
@@ -166,6 +184,13 @@ export function Composer({
   } | null>(null);
   /** The latest menu read; an earlier one's answer is not shown. */
   const menuRead = useRef(0);
+  /** The menu open now, for an answer that settles after the render that asked. */
+  const openMenu = useRef<"/" | "@" | null>(null);
+  useLayoutEffect(() => {
+    openMenu.current = picker?.trigger ?? null;
+  });
+  /** The latest skill chosen to attach; only its answer sets the line. */
+  const attachChoice = useRef(0);
   const [active, setActive] = useState(0);
   /** Where the caret goes once the field shows the text just set, if somewhere. */
   const caretAt = useRef<number | null>(null);
@@ -226,9 +251,15 @@ export function Composer({
   const refused = files.some((file) => refusalOf(file) !== null) || tooMuch;
   // A file the limits admit is on its way to the host until the host holds it.
   const pending = (file: Attached) => !file.info && refusalOf(file) === null;
+  // A picture is a tile: its thumbnail, with its name and size read, not printed. One refused says
+  // why, so it stays a chip, as does one that can't be drawn.
+  const asTile = (file: Attached) =>
+    (file.preview !== null || file.drawing !== null) && refusalOf(file) === null;
   const uploading = files.some(pending);
+  // A chip waits while its skill is on its way onto the task, or off it again (Undo).
+  const attaching = tokens.some((token) => token.attach || token.insert === detaching);
   const hasContent = text.trim().length > 0 || files.length > 0 || tokens.length > 0;
-  const canSend = hasContent && !refused && !uploading;
+  const canSend = hasContent && !refused && !uploading && !attaching;
   const refusalReason = refused ? (whole ?? "Remove the files that are too large to send.") : null;
 
   const stop = useCallback(
@@ -256,6 +287,11 @@ export function Composer({
           onNotice({
             title: "This message is still in the composer.",
             reason: "Its files are still being added. Send it again when they finish.",
+          });
+        else if (attaching && !refused)
+          onNotice({
+            title: "This message is still in the composer.",
+            reason: "Its skill is still being attached to this task. Send it again when it is.",
           });
         return;
       }
@@ -343,6 +379,7 @@ export function Composer({
       canSend,
       hasContent,
       uploading,
+      attaching,
       refused,
       text,
       files,
@@ -396,6 +433,8 @@ export function Composer({
     picker && menuRows?.trigger === picker.trigger && menuRows.rows
       ? menuRows.rows
           .filter((row) => {
+            // While Undo takes a skill off, nothing is attached: its late answer would undo that too.
+            if (row.attach && detaching !== null) return false;
             const query = picker.query.toLowerCase();
             return (
               !query ||
@@ -412,6 +451,30 @@ export function Composer({
       menuRows.rows === null ||
       menuRows.error !== null ||
       shownRows.length > 0);
+  /** Read what `trigger` lists. Only the latest read's answer is shown. */
+  const readMenu = (trigger: "/" | "@") => {
+    const asked = ++menuRead.current;
+    setMenuRows({ trigger, rows: null, error: null });
+    void bridge.invoke({ type: "readComposerMenu", key: taskKey, trigger }).then(
+      (rows) => {
+        if (asked === menuRead.current) setMenuRows({ trigger, rows, error: null });
+      },
+      (error: unknown) => {
+        if (asked === menuRead.current)
+          setMenuRows({
+            trigger,
+            rows: [],
+            error: error instanceof Error ? error.message : String(error),
+          });
+      },
+    );
+  };
+  // An attach or Undo changed the task's "/" list, and a read from before may still list it as it
+  // was. An open "/" menu reads again, which drops that read. A menu that opens later reads anyway,
+  // and an open "@" menu, which lists no skills, already replaced it.
+  const skillsChanged = () => {
+    if (openMenu.current === "/") readMenu("/");
+  };
   const watchCaret = (value: string, caret: number) => {
     const before = value.slice(0, caret);
     const found = /(^|\s)([/@])([^\s/@]*)$/.exec(before);
@@ -434,25 +497,9 @@ export function Composer({
     const opening = !picker || picker.trigger !== trigger;
     if (!picker || picker.trigger !== trigger || picker.start !== start) setActive(0);
     setPicker({ trigger, query: found[3]!, start });
-    // Read when the trigger changes, and again when a menu opens over a list that failed. Only
-    // the latest read's answer is shown.
-    if (menuRows?.trigger !== trigger || (opening && menuRows.error !== null)) {
-      const asked = ++menuRead.current;
-      setMenuRows({ trigger, rows: null, error: null });
-      void bridge.invoke({ type: "readComposerMenu", key: taskKey, trigger }).then(
-        (rows) => {
-          if (asked === menuRead.current) setMenuRows({ trigger, rows, error: null });
-        },
-        (error: unknown) => {
-          if (asked === menuRead.current)
-            setMenuRows({
-              trigger,
-              rows: [],
-              error: error instanceof Error ? error.message : String(error),
-            });
-        },
-      );
-    }
+    // Read each time a menu opens, so a skill saved meanwhile is listed, and when the trigger
+    // changes.
+    if (opening || menuRows?.trigger !== trigger) readMenu(trigger);
   };
   const choose = (row: MenuRow) => {
     if (!picker) return;
@@ -468,10 +515,93 @@ export function Composer({
       // The typed trigger and query leave the words; the skill or command becomes a chip.
       setText((text.slice(0, picker.start) + text.slice(caret)).replace(/^\s+/, ""));
       setTokens((current) => [...current, row]);
+      if (row.attach) attach(row, row.attach);
     }
     setPicker(null);
     onAnnounce(`${shown(row)} added`);
     focusRef.current?.focus();
+  };
+  // The person chose the skill, so it is attached without asking; its chip sends the command the
+  // gateway's answer gives, and its line offers Undo.
+  const attach = (row: MenuRow, { skillId, revision }: NonNullable<MenuRow["attach"]>) => {
+    const choice = ++attachChoice.current;
+    void bridge.invoke({ type: "attachLibrarySkill", key: taskKey, skillId, revision }).then(
+      ({ command }) => {
+        // The answer was lost: the next "/" reads whether the task has it.
+        if (command === null) {
+          setTokens((current) => current.filter((token) => token !== row));
+          skillsChanged();
+          onNotice({
+            title: `Clawtrate couldn't confirm ${row.name} was attached to this task.`,
+            reason: "Choose it from / again to see whether the task has it.",
+          });
+          return;
+        }
+        const insert = `/skill ${command}`;
+        const ready: MenuRow = {
+          kind: row.kind,
+          name: row.name,
+          description: row.description,
+          insert,
+        };
+        setTokens((current) => current.map((token) => (token === row ? ready : token)));
+        // A skill chosen since, with this one's chip gone, keeps the line.
+        if (choice === attachChoice.current)
+          setAttached({ name: row.name, skillId, insert, phase: "ready" });
+        skillsChanged();
+      },
+      (error: unknown) => {
+        setTokens((current) => current.filter((token) => token !== row));
+        onNotice({
+          title: `Couldn't attach ${row.name} to this task.`,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      },
+    );
+  };
+  // A message with the skill's command that hasn't gone yet would reach the gateway after Undo.
+  const skillQueued =
+    attached !== null &&
+    (transcript?.outbox ?? []).some(
+      (message) =>
+        !["sent", "handled", "cancelled"].includes(message.status) &&
+        (message.text === attached.insert || message.text.startsWith(`${attached.insert} `)),
+    );
+  const detach = () => {
+    if (!attached || attached.phase !== "ready" || detaching !== null || !connected) return;
+    if (skillQueued) return;
+    // A message with its chip is on its way: a refusal puts the chip back, which must still run.
+    if (submitting.current) return;
+    const { skillId, insert } = attached;
+    setDetaching(insert);
+    void bridge.invoke({ type: "detachLibrarySkill", key: taskKey, skillId }).then(
+      ({ detached }) => {
+        setDetaching(null);
+        // Whether the task still has it isn't known, so a chip not yet sent can't be trusted.
+        if (!detached) {
+          setTokens((current) => current.filter((token) => token.insert !== insert));
+          skillsChanged();
+          onNotice({
+            title: `Clawtrate couldn't confirm ${attached.name} was detached.`,
+            reason: "Press Undo to try again, or choose it from / to see whether the task has it.",
+          });
+          return;
+        }
+        setAttached((current) =>
+          current?.skillId === skillId ? { ...current, phase: "done" } : current,
+        );
+        // A chip still waiting to send it would run nothing now.
+        setTokens((current) => current.filter((token) => token.insert !== insert));
+        skillsChanged();
+      },
+      (error: unknown) => {
+        setDetaching(null);
+        onNotice({
+          title: `Couldn't detach ${attached.name}.`,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      },
+    );
   };
 
   const onFieldKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -498,6 +628,24 @@ export function Composer({
           return;
         }
       }
+    }
+    // Escape in the field stops the task's run, as ⌘. does. An open picker takes it first (above),
+    // and so does a menu left open as focus came back to the field (⌘I): the composer's own
+    // closes, and with another open the run goes on. A held key's repeats stop nothing, nor does
+    // an Escape an input method took (229, as for Enter below).
+    if (
+      event.key === "Escape" &&
+      !event.repeat &&
+      !event.nativeEvent.isComposing &&
+      event.keyCode !== 229 &&
+      view.stoppable &&
+      (menu || !document.querySelector('[role="menu"]'))
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (menu) setMenuState(null);
+      else stop(view.stoppable);
+      return;
     }
     // Up in an empty field brings back the person's latest message in this task, to edit and send
     // again (after a Stop, say). In a draft it moves the caret, as ever.
@@ -559,9 +707,35 @@ export function Composer({
       file,
       info: null,
       error: null,
+      preview: null,
+      drawing: drawable(file) ? file : null,
     }));
     setFiles((current) => [...current, ...added]);
   }, []);
+
+  // Pictures are drawn one at a time, in the order they are listed: a decode at full size can be
+  // large. The next is taken whenever the list changes and none is being drawn, so a picture whose
+  // send was refused is drawn again when it comes back; one removed, sent or left takes nothing.
+  // `drawn` counts thumbnails, in the same update as each: one being drawn waits for the count it
+  // will bring, so a render from before its thumbnail arrived never takes the same picture again.
+  const [drawn, setDrawn] = useState(0);
+  const drawingOne = useRef<{ count: number } | null>(null);
+  useEffect(() => {
+    if (drawingOne.current && drawn < drawingOne.current.count) return;
+    drawingOne.current = null;
+    const next = files.find((each) => each.drawing);
+    if (!next?.drawing) return;
+    const { key } = next;
+    drawingOne.current = { count: drawn + 1 };
+    void previewOf(next.drawing)
+      .catch(() => null)
+      .then((preview) => {
+        setDrawn((count) => count + 1);
+        setFiles((current) =>
+          current.map((each) => (each.key === key ? { ...each, preview, drawing: null } : each)),
+        );
+      });
+  }, [files, drawn]);
 
   // The host takes a file once the gateway's limits admit it: at once when it is chosen, or
   // after a reconnect brings a policy that does.
@@ -648,6 +822,8 @@ export function Composer({
               file: null,
               info,
               error: null,
+              preview: null,
+              drawing: null,
             })),
           ]);
         }}
@@ -666,6 +842,50 @@ export function Composer({
         </span>
         <button type="button" className="button" data-size="sm" onClick={onReview}>
           Review
+        </button>
+      </div>,
+    );
+  }
+  if (attached) {
+    rows.push(
+      <div className="shelf-row" key="skill-attached" data-testid="skill-attached">
+        <span className="shelf-text" role="status">
+          {attached.phase === "done" ? (
+            <>
+              <b>Detached</b> <span>{attached.name} from this task.</span>
+            </>
+          ) : (
+            <>
+              <b>Attached</b> <span>{attached.name} to this task.</span>
+            </>
+          )}
+        </span>
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          onClick={detach}
+          aria-disabled={
+            !connected ||
+            attached.phase !== "ready" ||
+            detaching !== null ||
+            skillQueued ||
+            undefined
+          }
+          aria-busy={detaching === attached.insert || undefined}
+          aria-label={`Undo: attached ${attached.name} to this task`}
+        >
+          Undo
+        </button>
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label="Dismiss"
+          title="Dismiss"
+          onClick={() => act(() => setAttached(null))}
+        >
+          <CloseIcon />
         </button>
       </div>,
     );
@@ -836,6 +1056,7 @@ export function Composer({
                   className="chip"
                   data-kind={token.kind}
                   data-testid="token-chip"
+                  aria-busy={token.attach ? true : undefined}
                 >
                   <span className="chip-tag">{TAG[token.kind]}</span>
                   <b>{shown(token)}</b>
@@ -862,11 +1083,33 @@ export function Composer({
                     key={file.key}
                     className="chip"
                     data-tone={refusalOf(file) ? "danger" : undefined}
+                    data-preview={asTile(file) ? "" : undefined}
                     aria-busy={pending(file) || undefined}
                   >
-                    <FileIcon />
-                    <b>{file.name}</b>
-                    <span>{refusalOf(file) ?? size(file.bytes)}</span>
+                    {asTile(file) ? (
+                      <>
+                        {file.preview ? (
+                          <img
+                            className="chip-preview"
+                            src={file.preview}
+                            alt=""
+                            // Its title is for the pointer; a screen reader reads the tile's words.
+                            aria-hidden="true"
+                            title={`${file.name}, ${size(file.bytes)}`}
+                            data-testid="chip-preview"
+                          />
+                        ) : (
+                          <span className="chip-preview" data-testid="chip-drawing" />
+                        )}
+                        <span className="visually-hidden">{`${file.name} ${size(file.bytes)}`}</span>
+                      </>
+                    ) : (
+                      <>
+                        <FileIcon />
+                        <b>{file.name}</b>
+                        <span>{refusalOf(file) ?? size(file.bytes)}</span>
+                      </>
+                    )}
                     <button
                       type="button"
                       className="chip-remove"
