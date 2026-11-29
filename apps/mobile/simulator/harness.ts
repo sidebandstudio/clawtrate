@@ -77,11 +77,30 @@ export const env = {
 /** One Maestro command, as its YAML takes it. */
 export type Step = Record<string, unknown> | string;
 
+/** The command's name: a string's is itself. */
+const named = (step: Step | undefined) =>
+  typeof step === "string" ? step : Object.keys(step ?? {})[0];
+
+/**
+ * The commands with `still` between a drag and a tap or hold right after it: the drag leaves the
+ * list gliding, and a touch then ends the glide instead of pressing what is under it (#1275).
+ */
+export function withStill(commands: Step[]): Step[] {
+  const drags = ["scrollUntilVisible", "scroll", "swipe"];
+  const touches = ["tapOn", "longPressOn"];
+  return commands.flatMap((command, i) =>
+    drags.includes(named(commands[i - 1]) ?? "") && touches.includes(named(command) ?? "")
+      ? [still, command]
+      : [command],
+  );
+}
+
 /**
  * Run Maestro commands on the checks' device as one flow. A flow is YAML, and
  * JSON is YAML, so each command is written as JSON. Every wait is for a
  * condition (`extendedWaitUntil`, Maestro's own retrying assertions), never a
- * fixed sleep. Resolves with Maestro's output, which names each command that
+ * fixed sleep, and a touch right after a drag waits for a still screen
+ * (`withStill`). Resolves with Maestro's output, which names each command that
  * ran as "<description>... COMPLETED", a command's `label` as its description.
  */
 export async function steps(
@@ -99,7 +118,9 @@ export async function steps(
   const file = join(dir, "flow.yaml");
   writeFileSync(
     file,
-    `appId: ${options.appId ?? env.bundle}\n---\n${commands.map((c) => `- ${JSON.stringify(c)}`).join("\n")}\n`,
+    `appId: ${options.appId ?? env.bundle}\n---\n${withStill(commands)
+      .map((c) => `- ${JSON.stringify(c)}`)
+      .join("\n")}\n`,
     { mode: 0o600 },
   );
   // The driver's runner is installed once and kept between flows. When it

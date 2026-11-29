@@ -15,6 +15,7 @@ import {
   tap,
   waitFor,
   waitGone,
+  withStill,
   type ReportLine,
   type Step,
 } from "./harness.ts";
@@ -57,10 +58,10 @@ function commandLimitMs(command: Step): number {
   return typeof timeout === "number" ? timeout : MAESTRO_LOOKUP_MS;
 }
 
-/** The longest some flows may take: their commands' limits, added up. */
+/** The longest some flows may take: their commands' limits, as `steps` runs them, added up. */
 export function flowsLimitMs(flows: Flows): number {
   return Object.values(flows)
-    .flat()
+    .flatMap(withStill)
     .reduce((sum, command) => sum + commandLimitMs(command), 0);
 }
 
