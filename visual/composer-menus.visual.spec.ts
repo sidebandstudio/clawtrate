@@ -387,6 +387,56 @@ test.describe("the composer's menus", () => {
     expect(attaches).toBe(1);
   });
 
+  test("F-071: a / read that started before Undo took a skill off doesn't list it after", async ({
+    page,
+  }) => {
+    await open(page);
+    await offerAttach(page);
+    await record(page);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: { invoke: (command: unknown) => Promise<unknown> };
+        detached?: (answer: unknown) => void;
+        answerMenu?: (rows: unknown) => void;
+        holdMenu?: boolean;
+      };
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      w.clawtrateFixture.invoke = (command) => {
+        const type = (command as { type: string }).type;
+        if (type === "detachLibrarySkill") return new Promise((done) => (w.detached = done));
+        if (type === "readComposerMenu" && w.holdMenu)
+          return new Promise((done) => (w.answerMenu = done));
+        return invoke(command);
+      };
+    });
+    await field(page).click();
+    await page.keyboard.type("/moon");
+    await page.keyboard.press("Enter");
+    const line = page.getByTestId("skill-attached");
+    await expect(line).toHaveText(/Attached moon-phase to this task\./);
+    await line.getByRole("button", { name: "Undo: attached moon-phase to this task" }).click();
+    await field(page).click();
+    await page.keyboard.press("Backspace");
+    await page.evaluate(() => ((window as unknown as { holdMenu: boolean }).holdMenu = true));
+    await page.keyboard.type("/moon");
+    await page.evaluate(() =>
+      (window as unknown as { detached: (answer: unknown) => void }).detached({ detached: true }),
+    );
+    // The held read answers as the task was before the detach: the skill is its own.
+    await page.evaluate(() =>
+      (window as unknown as { answerMenu: (rows: unknown) => void }).answerMenu([
+        {
+          kind: "your-skill",
+          name: "moon-phase",
+          description: null,
+          insert: "/skill s_moon_phas_e65dd9b102714cd6a01b",
+        },
+      ]),
+    );
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("token-chip")).toHaveCount(0);
+  });
+
   test("F-071: Undo waits while a message with the skill's chip is on its way", async ({
     page,
   }) => {

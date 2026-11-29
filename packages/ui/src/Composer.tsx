@@ -636,6 +636,8 @@ export function Composer({
         );
         // A chip still waiting to send it would run nothing now.
         setTokens((current) => current.filter((token) => token.insert !== insert));
+        // A "/" read that started before may still list it as the task's.
+        menuRead.current += 1;
         setMenuRows(null);
       },
       (error: unknown) => {
