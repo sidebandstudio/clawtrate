@@ -59,8 +59,6 @@ import { Menu, type MenuEntry } from "./Menu.tsx";
 import { DEFAULT_THEME, type BubbleChoice, type ThemeChoice } from "./preferences.ts";
 import {
   ArchivedGroup,
-  isActive,
-  neighbour,
   RailDialog,
   RenameField,
   useActionRunner,
@@ -80,6 +78,21 @@ import {
 } from "./selection.ts";
 import type { SettingsSection } from "./Settings.tsx";
 import { updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
+import {
+  ARCHIVED_WORDS,
+  archivedMenuItems,
+  archiveNote,
+  archiveWords,
+  deleteQuestion,
+  isActive,
+  markWords,
+  neighbour,
+  stopAndArchiveQuestion,
+  TASK_FAILED,
+  TASK_MENU_WORDS,
+  TASK_SAID,
+  taskMenuItems,
+} from "./task-menu.ts";
 import { isUnread } from "./unread.ts";
 
 /**
@@ -845,26 +858,27 @@ export function Rail({
         stop,
         stamp: await screenStamp(bridge, shown),
       });
-      setAnnouncement(`Archived ${task.title}.`);
+      setAnnouncement(TASK_SAID.archived(task.title));
       // The gateway's archive ends anything running in the task: a run that had just started,
       // seen to end as stopped on its own end event, is said here, with the way back.
       if (stoppedRun)
         runner.tell({
           tone: "info",
-          text: "Archived. A run that had just started was stopped.",
+          text: TASK_SAID.stoppedByArchive,
           action: {
-            label: "Restore",
+            label: TASK_MENU_WORDS.restore,
             onSelect: () => restore({ key: task.key, title: task.title, botId: bot.id }),
           },
         });
       await afterRemoval(bot, task, remaining, next);
     };
+    const question = stopAndArchiveQuestion(task.title, bot.name);
     const askStop = () =>
       setDialog({
         botId: bot.id,
-        title: `Stop and archive “${task.title}”?`,
-        body: <p>{bot.name} is still working on this task. Archiving it stops its run first.</p>,
-        confirm: { label: "Stop and archive" },
+        title: question.title,
+        body: question.body.map((line) => <p key={line}>{line}</p>),
+        confirm: { label: question.confirm },
         onConfirm: () => act(true),
         returnTo: trigger,
       });
@@ -874,7 +888,7 @@ export function Rail({
     }
     // The task may have started working since its row was drawn: the engine sends nothing then,
     // and the person gets the same question as for a task that was already working.
-    void runner.run(`archive ${task.title}`, async () => {
+    void runner.run(TASK_FAILED.archive(task.title), async () => {
       try {
         await act(false);
       } catch (failure) {
@@ -895,26 +909,23 @@ export function Rail({
     const tasks = tasksByBot[bot.id] ?? [];
     const remaining = tasks.filter((other) => other.key !== task.key);
     const next = neighbour(tasks, task.key);
+    const question = deleteQuestion(
+      task.title,
+      bot.name,
+      task.status !== undefined && isActive({ status: task.status }),
+    );
     setDialog({
       botId: bot.id,
-      title: `Delete “${task.title}”?`,
-      body: (
-        <>
-          <p>
-            This removes the task and its conversation from the gateway. It can't be undone. What{" "}
-            {bot.name} saved to memory during it stays.
-          </p>
-          {task.status && isActive({ status: task.status }) && <p>Its run is stopped first.</p>}
-        </>
-      ),
-      confirm: { label: "Delete", tone: "danger" },
+      title: question.title,
+      body: question.body.map((line) => <p key={line}>{line}</p>),
+      confirm: { label: question.confirm, tone: "danger" },
       onConfirm: async () => {
         await bridge.invoke({
           type: "deleteTask",
           key: task.key,
           stamp: await screenStamp(bridge, shown),
         });
-        setAnnouncement(`Deleted ${task.title}.`);
+        setAnnouncement(TASK_SAID.deleted(task.title));
         if (listed) await afterRemoval(bot, task as Task, remaining, next);
         else {
           goneFromArchive(task);
@@ -928,10 +939,10 @@ export function Rail({
   const restore = (
     task: Pick<ArchivedTask, "key" | "title" | "botId"> & { archivedAt?: number | null },
   ) => {
-    void runner.run(`restore ${task.title}`, async () => {
+    void runner.run(TASK_FAILED.restore(task.title), async () => {
       await bridge.invoke({ type: "restoreTask", key: task.key });
       goneFromArchive(task);
-      setAnnouncement(`Restored ${task.title}.`);
+      setAnnouncement(TASK_SAID.restored(task.title));
       setFocusTask({ key: task.key, bot: task.botId });
     });
   };
@@ -950,7 +961,7 @@ export function Rail({
             label,
             stamp: await screenStamp(bridge, renaming?.shown ?? listedOn()),
           });
-          setAnnouncement(`Renamed to ${label}.`);
+          setAnnouncement(TASK_SAID.renamed(label));
         },
         endRename: (task) => {
           setRenaming(null);
@@ -964,7 +975,7 @@ export function Rail({
   // This viewer's own read state follows only once the gateway took the change: a refused or
   // failed one leaves the rail and the badge as the gateway reports them.
   const mark = (task: Task, unread: boolean) =>
-    void runner.run(unread ? "mark it unread" : "mark it read", async () => {
+    void runner.run(TASK_FAILED.mark(unread), async () => {
       await bridge.invoke({
         type: "markTask",
         key: task.key,
@@ -1746,12 +1757,13 @@ export function Rail({
       (task.key !== onScreenKey || selection.keptUnread.has(task.key));
     const trigger = menu?.trigger ?? null;
     const close = () => setMenu(null);
+    const items = taskMenuItems(task, interactive);
     return tidy([
-      ...(interactive
+      ...(items.includes("rename")
         ? [
             {
               kind: "item" as const,
-              label: "Rename",
+              label: TASK_MENU_WORDS.rename,
               icon: <EditIcon />,
               hint: "F2",
               onSelect: () => {
@@ -1759,9 +1771,13 @@ export function Rail({
                 setRenaming({ key: task.key, shown: listedOn() });
               },
             },
+          ]
+        : []),
+      ...(items.includes("pin")
+        ? [
             {
               kind: "item" as const,
-              label: task.pinned ? "Unpin" : "Pin",
+              label: task.pinned ? TASK_MENU_WORDS.unpin : TASK_MENU_WORDS.pin,
               icon: <PinIcon />,
               onSelect: () => {
                 close();
@@ -1777,9 +1793,13 @@ export function Rail({
                 });
               },
             },
+          ]
+        : []),
+      ...(items.includes("mark")
+        ? [
             {
               kind: "item" as const,
-              label: unread ? "Mark as read" : "Mark as unread",
+              label: markWords(unread),
               icon: <UnreadIcon />,
               onSelect: () => {
                 closeMenu(true);
@@ -1790,7 +1810,7 @@ export function Rail({
         : []),
       {
         kind: "item",
-        label: "Copy conversation ID",
+        label: TASK_MENU_WORDS.copyId,
         icon: <CopyIcon />,
         onSelect: () => {
           closeMenu(true);
@@ -1804,23 +1824,26 @@ export function Rail({
         },
       },
       // The gateway never archives or deletes a bot's main session: neither is offered for it.
-      ...(interactive && !task.isMain
+      ...(items.includes("archive")
         ? [
             { kind: "rule" as const },
             {
               kind: "item" as const,
-              label: isActive(task) ? "Stop and archive…" : "Archive",
-              // The gateway's archive ends whatever runs in the task, also a run started just now.
-              ...(isActive(task) ? {} : { note: "Ends anything running in this task." }),
+              label: archiveWords(task),
+              ...(archiveNote(task) === null ? {} : { note: archiveNote(task)! }),
               icon: <ArchiveIcon />,
               onSelect: () => {
                 close();
                 archive(bot, task, trigger);
               },
             },
+          ]
+        : []),
+      ...(items.includes("delete")
+        ? [
             {
               kind: "item" as const,
-              label: "Delete…",
+              label: TASK_MENU_WORDS.delete,
               icon: <TrashIcon />,
               tone: "danger" as const,
               onSelect: () => {
@@ -1837,11 +1860,12 @@ export function Rail({
   const archivedEntries = (task: ArchivedTask, shown: ShownStamp): MenuEntry[] => {
     const bot = bots.find((each) => each.id === task.botId);
     const trigger = menu?.trigger ?? null;
-    if (!interactive || !bot) return [{ kind: "head", title: task.title, lines: ["Archived"] }];
+    if (archivedMenuItems(interactive).length === 0 || !bot)
+      return [{ kind: "head", title: task.title, lines: [ARCHIVED_WORDS.group] }];
     return [
       {
         kind: "item",
-        label: "Restore",
+        label: TASK_MENU_WORDS.restore,
         icon: <RestoreIcon />,
         onSelect: () => {
           setMenu(null);
@@ -1851,7 +1875,7 @@ export function Rail({
       { kind: "rule" },
       {
         kind: "item",
-        label: "Delete…",
+        label: TASK_MENU_WORDS.delete,
         icon: <TrashIcon />,
         tone: "danger",
         onSelect: () => {

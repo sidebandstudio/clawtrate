@@ -142,6 +142,8 @@ export const SCENES = [
   "pairing",
   "reconnecting",
   "reconnecting-unloaded",
+  "restarting",
+  "restart-late",
   "offline",
   "offline-long-address",
   "catching-up",
@@ -506,6 +508,21 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
       return { initial: pairing(), steps: [] };
     case "reconnecting":
       return { initial: reconnecting(base), steps: [] };
+    // The gateway said it is restarting (#913): within the wait, and past it.
+    case "restarting":
+      return {
+        initial: withConnection(base, {
+          status: "reconnecting",
+          retryAt: null,
+          restart: "restarting",
+        }),
+        steps: [],
+      };
+    case "restart-late":
+      return {
+        initial: withConnection(base, { status: "reconnecting", retryAt: null, restart: "late" }),
+        steps: [],
+      };
     case "reconnecting-unloaded": {
       const transcripts = { ...base.transcripts };
       delete transcripts[OPEN_TASK];
@@ -796,6 +813,9 @@ export function createFixtureBridge(
   releaseSnapshots(): void;
   /** Takes the Computer pane has shown refused as busy so far (`computerFixture`'s `refusals`). */
   computerRefusals(): number;
+  /** `computer=desktophold`: the prepare that is out answers; later reads find the desktop up. */
+  releasePrepare(): void;
+  desktopUp(): void;
   /** What the host's own save wrote, in the scenes that have one (`bot-files`). */
   savedFiles: SavedFile[];
 } {
@@ -1761,5 +1781,7 @@ export function createFixtureBridge(
       publish();
     },
     computerRefusals: () => computer?.refusals() ?? 0,
+    releasePrepare: () => computer?.releasePrepare(),
+    desktopUp: () => computer?.desktopUp(),
   };
 }
