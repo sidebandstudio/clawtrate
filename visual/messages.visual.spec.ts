@@ -206,6 +206,46 @@ const topAt = (bubble: Locator, y: number) =>
     el.closest(".transcript")!.scrollTop += el.getBoundingClientRect().top - y;
   }, y);
 
+/** A control's 44 px touch area around its centre, by its edges in the page's coordinates. */
+const touchSquare = (control: Locator) =>
+  control.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    return { left: x - 22, top: y - 22, right: x + 22, bottom: y + 22 };
+  });
+
+/** What shows of the page, in its own coordinates: all of it, or what a pinch zoom leaves. */
+const onScreen = (page: Page) =>
+  page.evaluate(() => {
+    const zoom = window.visualViewport!;
+    return {
+      left: zoom.offsetLeft,
+      top: zoom.offsetTop,
+      right: zoom.offsetLeft + zoom.width,
+      bottom: zoom.offsetTop + zoom.height,
+    };
+  });
+
+/**
+ * The page at twice its size, as a pinch zoom leaves it, showing its top and one side. The page
+ * scale is set through the browser, since a headless one takes no pinch; then a point at that
+ * side's edge, brought into view, moves what shows over to it.
+ */
+async function pinchZoom(page: Page, side: "left" | "right"): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+  await page.evaluate((side) => {
+    const mark = document.createElement("div");
+    const style = { position: "fixed", top: "0", [side]: "0", width: "1px", height: "1px" };
+    Object.assign(mark.style, style);
+    document.body.append(mark);
+    mark.scrollIntoView({ block: "nearest", inline: "nearest" });
+    mark.remove();
+  }, side);
+  await expect.poll(() => page.evaluate(() => window.visualViewport!.scale)).toBe(2);
+}
+
 /** Four reactions, each a pill of its own. */
 const FOUR: MessageReaction[] = ["👍", "❤️", "🎉", "👀"].map((emoji) => ({
   emoji,
@@ -1262,6 +1302,63 @@ for (const width of [320, 390]) {
         else expect(bar.x).toBeGreaterThanOrEqual(box.x + box.width);
       });
 
+      test(`F-066: when a reply comes while a short held message ${whose} at the transcript's foot shows its actions, they move off Jump to latest, each button with its 44 px hit area`, async ({
+        page,
+      }) => {
+        await open(page);
+        await shortThenLong(page);
+        const message = page.locator('[data-message="row-short"]');
+        const view = (await page.getByTestId("transcript").boundingBox())!;
+        await topAt(message.locator(".msg > .bubble"), view.y + view.height - 30);
+        await settle(page);
+        const jump = page.getByTestId("jump-latest");
+        await expect(jump).toHaveCount(0);
+        await holdOn(message);
+        const actions = message.getByTestId("message-actions");
+        const buttons = actions.getByRole("button");
+        await expect(buttons).toHaveCount(3);
+        for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
+        // Otto's reply, while they show: far from the end, the transcript keeps its place, and
+        // Jump to latest shows over its foot.
+        await addMessages(page, [{ id: "row-late", role: "assistant", text: "One more thing." }]);
+        await expect(jump).toBeVisible();
+        await expect(actions).toHaveAttribute("data-open", "true");
+        for (const button of await buttons.all())
+          await expect.poll(() => unreached(button)).toEqual([]);
+      });
+
+      test(`F-066: at a 2× pinch zoom, a held message ${whose} shows its actions within what the screen shows, each button with its 44 px hit area`, async ({
+        page,
+      }) => {
+        await open(page);
+        // Your message before Otto's progress bubble, or that bubble: on a phone, neither has room
+        // beside it.
+        const row = role === "user" ? "row-3" : "row-4-1";
+        const message = page.locator(`[data-message="${row}"]`);
+        const bubble = message.locator(".msg > .bubble");
+        await topAt(bubble, 200);
+        await settle(page);
+        // A quarter of the page shows: its top, on the bubble's side.
+        await pinchZoom(page, role === "user" ? "right" : "left");
+        const shows = await onScreen(page);
+        // Held 30 px in from the bubble's shown side, where a finger reaches it.
+        const box = await bubble.evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
+        const x = role === "user" ? box.width - 30 : 30;
+        expect(box.left + x).toBeGreaterThan(shows.left);
+        expect(box.left + x).toBeLessThan(shows.right);
+        await holdOn(message, bubble, { x, y: 20 });
+        const buttons = message.getByTestId("message-actions").getByRole("button");
+        await expect(buttons).toHaveCount(3);
+        for (const button of await buttons.all()) {
+          expect(await unreached(button)).toEqual([]);
+          const area = await touchSquare(button);
+          expect(area.left).toBeGreaterThanOrEqual(shows.left);
+          expect(area.right).toBeLessThanOrEqual(shows.right);
+          expect(area.top).toBeGreaterThanOrEqual(shows.top);
+          expect(area.bottom).toBeLessThanOrEqual(shows.bottom);
+        }
+      });
+
       test(`F-066 F-283: a held message ${whose} just under the header keeps its actions off its four reaction pills, each button and pill with its 44 px hit area`, async ({
         page,
       }) => {
@@ -1401,6 +1498,99 @@ for (const width of [320, 390]) {
       await expect(buttons).toHaveCount(3);
       for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
       for (const pill of await pills.all()) expect(await unreached(pill)).toEqual([]);
+    });
+
+    test("F-066 F-283: a held message's actions keep off a reaction pill past the transcript's foot whose 44 px hit area reaches into it", async ({
+      page,
+    }) => {
+      await open(page);
+      await addMessages(page, [
+        { id: "row-held", role: "user", text: "Done." },
+        { id: "row-next", role: "assistant", text: "Noted." },
+        { id: "row-long", role: "assistant", text: longText },
+      ]);
+      await react(page, { "row-next": [{ emoji: "👀", count: 1, mine: false }] });
+      const message = page.locator('[data-message="row-held"]');
+      const bubble = message.locator(".msg > .bubble");
+      const view = (await page.getByTestId("transcript").boundingBox())!;
+      const foot = view.y + view.height;
+      // Its top 30 px above the foot: its actions go beside it, as low as the view lets them.
+      await topAt(bubble, foot - 30);
+      await settle(page);
+      await expect(page.getByTestId("jump-latest")).toHaveCount(0);
+      // Otto's pill, moved to 2 px past the foot, under where those actions would go: drawn
+      // outside the view, with the top of its hit area inside it. Touches 4 px inside the foot
+      // reach it, clear of where an edge gives way.
+      const pill = page.locator('[data-message="row-next"]').getByTestId("reaction");
+      const bar = await message
+        .getByTestId("message-actions")
+        .evaluate((el: HTMLElement) => el.offsetWidth);
+      const owned = await pill.evaluate(
+        (el: HTMLElement, { at, foot }) => {
+          const box = el.getBoundingClientRect();
+          el.style.left = `${at - box.width / 2 - box.left}px`;
+          el.style.top = `${foot + 2 - box.top}px`;
+          const moved = el.getBoundingClientRect();
+          const xs = [moved.left + 2, (moved.left + moved.right) / 2, moved.right - 2];
+          return xs.filter((x) => el.contains(document.elementFromPoint(x, foot - 4)));
+        },
+        { at: (await bubble.boundingBox())!.x - 6 - bar / 2, foot },
+      );
+      expect(owned).toHaveLength(3);
+      await holdOn(message);
+      const buttons = message.getByTestId("message-actions").getByRole("button");
+      await expect(buttons).toHaveCount(3);
+      for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
+      expect(
+        await pill.evaluate(
+          (el, { xs, foot }) =>
+            xs.filter((x) => !el.contains(document.elementFromPoint(x, foot - 4))),
+          { xs: owned, foot },
+        ),
+      ).toEqual([]);
+    });
+
+    test("F-066: placing a held message's actions reads the style of no control far outside the transcript's view", async ({
+      page,
+    }) => {
+      await open(page);
+      // Links in 120 messages, most of them far above the view.
+      await addMessages(
+        page,
+        Array.from({ length: 120 }, (_, i) => ({
+          id: `row-link-${i}`,
+          role: i % 2 ? ("user" as const) : ("assistant" as const),
+          text: `[Link ${i}](https://example.com/${i}) and a few words.`,
+        })),
+      );
+      const message = page.locator('[data-message="row-link-110"]');
+      await message.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await settle(page);
+      // Each element whose style the page reads from here on.
+      await page.evaluate(() => {
+        const w = window as unknown as { styled: Element[] };
+        const read = window.getComputedStyle;
+        w.styled = [];
+        window.getComputedStyle = (el, pseudo) => (
+          w.styled.push(el),
+          read.call(window, el, pseudo)
+        );
+      });
+      await holdOn(message);
+      await expect(message.getByTestId("message-actions").getByRole("button")).toHaveCount(3);
+      const read = await page.evaluate(() => {
+        const view = document.querySelector(".transcript")!.getBoundingClientRect();
+        const controls = (window as unknown as { styled: Element[] }).styled.filter((el) =>
+          el.matches("a[href], button, input, select, summary, textarea"),
+        );
+        const far = controls.filter((el) => {
+          const box = el.getBoundingClientRect();
+          return box.bottom < view.top - 44 || box.top > view.bottom + 44;
+        });
+        return { controls: controls.length, far: far.map((el) => el.textContent) };
+      });
+      expect(read.controls).toBeGreaterThan(0);
+      expect(read.far).toEqual([]);
     });
 
     if (width === 320) {

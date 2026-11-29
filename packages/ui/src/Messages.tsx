@@ -123,6 +123,8 @@ export function messageOf(transcript: Transcript, messageId: string): MessageRef
 
 /** What a touch acts on: a link, a button, a field or a disclosure. */
 const CONTROLS = "a[href], button, input, select, summary, textarea";
+/** The furthest a control's touch area reaches past its box: half the 44 px a touch screen gives. */
+const TOUCH_REACH = 22;
 
 /** A box on the screen, by its edges. */
 type Area = { top: number; right: number; bottom: number; left: number };
@@ -154,32 +156,50 @@ function reachPast(toolbar: HTMLElement): number {
   return reach;
 }
 
-/** Where a transcript's text shows whole: past the fade of its mask under the header and strip. */
-function shownFrom(scroller: HTMLElement): number {
+/**
+ * Where a transcript's text shows whole: past the fade of its mask under the header and strip,
+ * and within what shows on the screen, which a pinch zoom makes a part of the page.
+ */
+function shownOf(scroller: HTMLElement): Area {
+  const box = scroller.getBoundingClientRect();
   const style = getComputedStyle(scroller);
   // The mask's last stop, in px as the browser computes it.
   const fade = /([\d.]+)px\)$/.exec(style.maskImage || style.webkitMaskImage);
-  return scroller.getBoundingClientRect().top + (fade ? Number.parseFloat(fade[1]!) : 0);
+  const screen = window.visualViewport;
+  const left = screen?.offsetLeft ?? 0;
+  const top = screen?.offsetTop ?? 0;
+  return {
+    top: Math.max(top, box.top + (fade ? Number.parseFloat(fade[1]!) : 0)),
+    right: Math.min(screen ? left + screen.width : Infinity, box.right),
+    bottom: Math.min(screen ? top + screen.height : Infinity, box.bottom),
+    left: Math.max(left, box.left),
+  };
 }
 
+/** Whether an area, grown by a margin, overlaps another. */
+const meets = (area: Area, other: Area, by = 0) =>
+  area.bottom + by > other.top &&
+  area.top - by < other.bottom &&
+  area.right + by > other.left &&
+  area.left - by < other.right;
+
 /**
- * What takes a touch in a transcript's view while a bar shows, the bar's own buttons apart: the
+ * What takes a touch where a transcript shows while a bar shows, the bar's own buttons apart: the
  * touch area of each control there that takes the pointer, and what is drawn over the transcript:
  * Jump to latest, a thread, the header and the strip.
  */
-function takenIn(scroller: HTMLElement, toolbar: HTMLElement): Area[] {
-  const view = scroller.getBoundingClientRect();
+function takenIn(scroller: HTMLElement, shown: Area, toolbar: HTMLElement): Area[] {
   const conversation = scroller.closest(".conversation") ?? scroller;
   const taken: Area[] = [];
   for (const each of conversation.querySelectorAll(CONTROLS)) {
     if (toolbar.contains(each) || each.closest("details:not([open]) > :not(summary)")) continue;
     const box = each.getBoundingClientRect();
-    if (!box.width) continue;
+    // Only a control whose touch area can reach where the transcript shows has its style read.
+    if (!box.width || !meets(box, shown, TOUCH_REACH)) continue;
     const style = getComputedStyle(each);
     if (style.pointerEvents === "none" || style.visibility !== "visible") continue;
     const areas = style.display === "inline" ? each.getClientRects() : [touchArea(each)];
-    for (const area of areas)
-      if (area.bottom > view.top && area.top < view.bottom) taken.push(area);
+    for (const area of areas) if (meets(area, shown)) taken.push(area);
   }
   const over = conversation.querySelectorAll(":scope > .status-strip-detail");
   for (const each of [...(scroller.parentElement?.children ?? []), ...over])
@@ -192,7 +212,8 @@ type Placement = { top: number; left: number };
 /** Find the closest free origin along the preferred column or the edges of the blocked areas. */
 function nearestFree(
   preferred: Placement,
-  max: number,
+  leftmost: number,
+  rightmost: number,
   first: number,
   last: number,
   blocked: Area[],
@@ -200,15 +221,15 @@ function nearestFree(
   if (first > last) return;
   const columns = new Set([
     preferred.left,
-    0,
-    max,
+    leftmost,
+    rightmost,
     ...blocked.flatMap(({ left, right }) => [left, right]),
   ]);
   const bands = [...blocked].sort((a, b) => a.top - b.top);
   let best: Placement | undefined;
   let distance = Infinity;
   for (const left of columns) {
-    if (left < 0 || left > max) continue;
+    if (left < leftmost || left > rightmost) continue;
     let start = first;
     const consider = (end: number) => {
       if (start > end) return;
@@ -269,35 +290,42 @@ export function MessageActions({
     const box = bubble.getBoundingClientRect();
     const width = toolbar.offsetWidth;
     const height = toolbar.offsetHeight;
+    // A finger's bar goes where its touch areas show, past the fade under the header and the
+    // strip and within what a pinch zoom leaves on the screen, and where they cover no other
+    // touch area: beside the bubble where there is room, moved up or down only as far as it must;
+    // else at the outer corner, above the bubble, below it, below what is under it, or over the
+    // top of what shows of it. Keep a 2 px margin at the edges of what shows and at what else
+    // takes a touch, separate from the reach of the buttons' touch areas: the browser gives a
+    // touch within a pixel of an edge to what lies past it.
+    const scroller = touched.current ? turn.closest<HTMLElement>(".transcript") : null;
+    const shown = scroller ? shownOf(scroller) : null;
+    const reach = scroller ? reachPast(toolbar) : 0;
+    const first = shown ? shown.top + reach + 2 - turnBox.top : -Infinity;
+    const last = shown ? shown.bottom - reach - 2 - height - turnBox.top : Infinity;
     const left =
       role === "user" ? box.left - turnBox.left - width - 6 : box.right - turnBox.left + 6;
     // Within the column: where there is no room beside it, it sits above the bubble's outer corner.
     const max = turnBox.width - width;
-    const room = left >= 0 && left <= max;
+    const leftmost = shown ? Math.max(0, shown.left + reach + 2 - turnBox.left) : 0;
+    const rightmost = shown ? Math.min(max, shown.right - reach - 2 - width - turnBox.left) : max;
+    const room = left >= leftmost && left <= rightmost;
     const top = box.top - turnBox.top;
     const corner = Math.max(
-      0,
-      Math.min(max, role === "user" ? box.left - turnBox.left : box.right - turnBox.left - width),
+      leftmost,
+      Math.min(
+        rightmost,
+        role === "user" ? box.left - turnBox.left : box.right - turnBox.left - width,
+      ),
     );
-    // A finger's bar goes where its touch areas show, past the fade under the header and the
-    // strip, and where they cover no other touch area: beside the bubble where there is room,
-    // moved up or down only as far as it must; else at the outer corner, above the bubble, below
-    // it, below what is under it, or over the top of what shows of it. Keep a 2 px margin
-    // at the edges of the view, separate from the reach of the buttons' touch areas.
-    const scroller = touched.current ? turn.closest<HTMLElement>(".transcript") : null;
-    const reach = scroller ? reachPast(toolbar) : 0;
-    const first = scroller ? shownFrom(scroller) + reach + 2 - turnBox.top : -Infinity;
-    const last = scroller
-      ? scroller.getBoundingClientRect().bottom - reach - 2 - height - turnBox.top
-      : Infinity;
-    const blocked = scroller
-      ? takenIn(scroller, toolbar).map((area) => ({
-          top: area.top - turnBox.top - height - reach,
-          right: area.right - turnBox.left + reach,
-          bottom: area.bottom - turnBox.top + reach,
-          left: area.left - turnBox.left - width - reach,
-        }))
-      : [];
+    const blocked =
+      scroller && shown
+        ? takenIn(scroller, shown, toolbar).map((area) => ({
+            top: area.top - turnBox.top - height - reach - 2,
+            right: area.right - turnBox.left + reach + 2,
+            bottom: area.bottom - turnBox.top + reach + 2,
+            left: area.left - turnBox.left - width - reach - 2,
+          }))
+        : [];
     const nudged = Math.min(last, Math.max(first, top));
     const above = top - height - 4;
     // Under the bubble: its reactions and replies link, as far as a touch on them reaches.
@@ -328,7 +356,7 @@ export function MessageActions({
       );
     setPlace(
       places.find(fits) ??
-        nearestFree(places[0]!, max, first, last, blocked) ??
+        nearestFree(places[0]!, leftmost, rightmost, first, last, blocked) ??
         places.find(shows) ??
         places[0]!,
     );
@@ -348,6 +376,26 @@ export function MessageActions({
     if (turn) observer.observe(turn);
     return () => observer.disconnect();
   }, [turnRef, measure]);
+
+  // A finger's bar is placed again when what is drawn over the transcript comes, goes or changes
+  // size, as Jump to latest does when a reply comes, and when the transcript's view does.
+  useEffect(() => {
+    const over = held ? turnRef.current?.closest(".transcript")?.parentElement : null;
+    if (!over) return;
+    const resized = new ResizeObserver(() => measure());
+    // Each one is measured once when watched, so one that comes places the bar again.
+    const watch = () => {
+      resized.disconnect();
+      for (const each of over.children) resized.observe(each);
+    };
+    const changed = new MutationObserver(watch);
+    changed.observe(over, { childList: true });
+    watch();
+    return () => {
+      changed.disconnect();
+      resized.disconnect();
+    };
+  }, [held, turnRef, measure]);
 
   // After the commit: the turn's own ref is set only once its children's layout effects ran.
   useEffect(() => {
