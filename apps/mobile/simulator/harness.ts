@@ -77,11 +77,30 @@ export const env = {
 /** One Maestro command, as its YAML takes it. */
 export type Step = Record<string, unknown> | string;
 
+/** The command's name: a string's is itself. */
+const named = (step: Step | undefined) =>
+  typeof step === "string" ? step : Object.keys(step ?? {})[0];
+
+/**
+ * The commands with `still` between a drag and a tap or hold right after it: the drag leaves the
+ * list gliding, and a touch then ends the glide instead of pressing what is under it (#1275).
+ */
+export function withStill(commands: Step[]): Step[] {
+  const drags = ["scrollUntilVisible", "scroll", "swipe"];
+  const touches = ["tapOn", "longPressOn"];
+  return commands.flatMap((command, i) =>
+    drags.includes(named(commands[i - 1]) ?? "") && touches.includes(named(command) ?? "")
+      ? [still, command]
+      : [command],
+  );
+}
+
 /**
  * Run Maestro commands on the checks' device as one flow. A flow is YAML, and
  * JSON is YAML, so each command is written as JSON. Every wait is for a
  * condition (`extendedWaitUntil`, Maestro's own retrying assertions), never a
- * fixed sleep. Resolves with Maestro's output, which names each command that
+ * fixed sleep, and a touch right after a drag waits for a still screen
+ * (`withStill`). Resolves with Maestro's output, which names each command that
  * ran as "<description>... COMPLETED", a command's `label` as its description.
  */
 export async function steps(
@@ -99,7 +118,9 @@ export async function steps(
   const file = join(dir, "flow.yaml");
   writeFileSync(
     file,
-    `appId: ${options.appId ?? env.bundle}\n---\n${commands.map((c) => `- ${JSON.stringify(c)}`).join("\n")}\n`,
+    `appId: ${options.appId ?? env.bundle}\n---\n${withStill(commands)
+      .map((c) => `- ${JSON.stringify(c)}`)
+      .join("\n")}\n`,
     { mode: 0o600 },
   );
   // The driver's runner is installed once and kept between flows. When it
@@ -1302,9 +1323,10 @@ function findings(
   run: SimctlRunner,
   reports: string[],
   since: number,
-): { running: boolean; crash: CrashSummary | null; said: string } {
+): { running: boolean; gone: boolean; crash: CrashSummary | null; said: string } {
   const app = appProcess(run);
   const running = "pid" in app && app.pid !== null;
+  const gone = "pid" in app && app.pid === null;
   const state =
     "unread" in app
       ? `the device's process list couldn't be read (${app.unread})`
@@ -1312,7 +1334,7 @@ function findings(
         ? `the app's process is running (PID ${app.pid})`
         : "the app's process isn't running";
   const { crash, said } = crashState(reports, since);
-  return { running, crash, said: `${state}, and ${said}` };
+  return { running, gone, crash, said: `${state}, and ${said}` };
 }
 
 /** What a launch that found no process said (#1216), in fixed words: no device, path or argument. */
@@ -1323,7 +1345,8 @@ const NO_PROCESS =
  * Wait for the app to come back to the front after `activate()` (#1100), with `wait`: Maestro's
  * steps that wait for Home, under the name given. When Home doesn't show, the device is asked
  * why: whether the app's process runs, and whether a crash report for it was written since
- * `since`. The run's report says what it said, and so does a failure. A crash is the app's own
+ * `since`; a process that is gone with no crash report has its exit record looked for (#1213). The
+ * run's report says what it said, and so does a failure. A crash is the app's own
  * failure, so it fails at once. An app that runs but stayed behind is launched once more and
  * waited for again, and a second miss fails. Even when Home shows then, a crash written since
  * fails it, and so does a process other than the one it had `before` it left (#1109). Anything
@@ -1360,8 +1383,14 @@ export async function backInFront(
   const first = await missed("back-in-front");
   if (!first) return;
   const before = findings(run, reports, since);
-  await annotate(`Home didn't show after the app was brought back: ${before.said}.`, "notice");
-  const found = `When Home didn't show, ${before.said}.`;
+  // Gone with no crash report: why iOS ended it, from the device's own log (#1213).
+  const left = "pid" in leftAs ? leftAs.pid : null;
+  const why = before.gone && !before.crash && left ? ` ${exitReason(left, since, run)}` : "";
+  await annotate(
+    `Home didn't show after the app was brought back: ${before.said}.${why}`,
+    "notice",
+  );
+  const found = `When Home didn't show, ${before.said}.${why}`;
   if (before.crash || !before.running) throw fail(first, found);
 
   let again: boolean;

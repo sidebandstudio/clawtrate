@@ -9,7 +9,7 @@
 // picker that didn't open, says so in one line. A pick that Forget overtook keeps nothing.
 
 import type { SendLimits } from "@clawtrate/core";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Image, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import type { Picked } from "../host/pickers.ts";
 import {
@@ -49,6 +49,11 @@ export function useAttach(
     const mine = owner.current;
     return () => dismissSheet(mine);
   }, []);
+  // The file limit as it is now, for a pick that comes back to this draft.
+  const latest = useRef({ draft, most: view.most });
+  useLayoutEffect(() => {
+    latest.current = { draft, most: view.most };
+  });
 
   const choose = async (
     index: number,
@@ -67,8 +72,9 @@ export function useAttach(
       const picked = await pick[index]();
       if (picked.status === "camera-off") setSaid({ draft: to, line: W.cameraOff });
       if (picked.status === "no-camera") setSaid({ draft: to, line: W.noCamera });
-      const cut = picked.status === "picked" ? attached.add(to, picked.files, since) : 0;
-      if (cut > 0) setSaid({ draft: to, line: notAdded(cut, since.most) });
+      const now = latest.current.draft === to ? { ...since, most: latest.current.most } : since;
+      const cut = picked.status === "picked" ? attached.add(to, picked.files, now) : 0;
+      if (cut > 0) setSaid({ draft: to, line: notAdded(cut, now.most) });
     } catch {
       setSaid({ draft: to, line: couldNotOpen(MENU[index]!) });
     }

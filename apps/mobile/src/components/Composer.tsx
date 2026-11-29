@@ -156,8 +156,14 @@ export function Composer({
   const sending = useRef(false);
   // A Send pressed while it waits (`wait`): where, and the words and files it was pressed for.
   // Once the wait ends the tap is released, while rendering, and sent from an effect (`sentFor`).
-  // The reply it was pressed with goes with them.
-  type Pressed = { key: string; text: string; replyTo: string | null; files: readonly Chip[] };
+  // The reply it was pressed with goes with them; a press that was Stop stays Stop.
+  type Pressed = {
+    key: string;
+    text: string;
+    replyTo: string | null;
+    files: readonly Chip[];
+    stopNow: boolean;
+  };
   const [asked, setAsked] = useState<Pressed | null>(null);
   const [released, setReleased] = useState<Pressed | null>(null);
   if (asked !== null && wait === null) {
@@ -220,16 +226,22 @@ export function Composer({
     say(W.stopSaid);
   };
 
+  // "Stop now" typed during a run is Stop, as the button is: it is not sent as words. Written as
+  // a reply, or with files, it is a message.
+  const stopNow =
+    taskKey !== null &&
+    !replyTo &&
+    attach.count === 0 &&
+    !!currentRun(transcript) &&
+    isStopNow(text);
   const submit = () => {
     if (!hasContent || sending.current || attach.view.sendReason !== null) return;
     if (wait !== null) {
-      setAsked({ key: draftKey, text, replyTo, files: attach.chips });
+      setAsked({ key: draftKey, text, replyTo, files: attach.chips, stopNow });
       return;
     }
     setNotice(null);
-    // "Stop now" typed during a run is Stop, as the button is: it is not sent as words. Written
-    // as a reply, or with files, it is a message.
-    if (taskKey && !replyTo && attach.count === 0 && currentRun(transcript) && isStopNow(text)) {
+    if (stopNow) {
       if (!view.stoppable) {
         setNotice({ title: W.stopNow, reason: W.stopNowWhy });
         return;
@@ -308,23 +320,20 @@ export function Composer({
 
   // A Send pressed while it waited: once Send goes, the words it was pressed for go, where they
   // were pressed, as the reply they were pressed as; words, reply or gateway changed meanwhile,
-  // nothing goes and Send is pressed again. A waiting "Stop now" is not sent as words, nor taken
-  // as Stop: it is pressed again. Written as a reply, it goes as one.
+  // nothing goes and Send is pressed again. A waiting "Stop now", pressed as Stop or Stop now,
+  // is not sent as words, nor taken as Stop: it is pressed again, even once the run has ended.
+  // Written as a reply, it goes as one. Files the Send refuses now don't go, nor start reading.
   useEffect(() => {
     if (released === null || sentFor.current === released) return;
     sentFor.current = released;
-    const stopNow =
-      !released.replyTo &&
-      taskKey !== null &&
-      attach.count === 0 &&
-      !!currentRun(transcript) &&
-      isStopNow(text);
     if (
       released.key === draftKey &&
       released.text === text &&
       released.replyTo === replyTo &&
       released.files === attach.chips &&
+      attach.view.sendReason === null &&
       !sending.current &&
+      !released.stopNow &&
       !stopNow
     )
       void deliver(text, replyTo);

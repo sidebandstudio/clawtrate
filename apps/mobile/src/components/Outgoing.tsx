@@ -3,7 +3,8 @@
 // colour then, with the line about its delivery, the gateway's words when it refused it, and
 // its buttons (Resend and Delete, and the like) under it, aligned to the right as
 // visual-language.md, section 8 has it. Its files are under its words. VoiceOver reads the
-// message with its state; a message that is files alone has its state read from the line. Its
+// message with its state; a message that is files alone has its state read from the line, which
+// says Sent too once the gateway takes it. Its
 // ">" lines read as block quotes, as they will once sent (`SentText`).
 
 import type { ReactNode } from "react";
@@ -25,6 +26,8 @@ export function Outgoing<C extends string>({
 }) {
   const { c } = useTheme();
   const words = row.text !== "";
+  // Files alone have no bubble to name their state: the line says it, Sent too.
+  const caption = row.caption ?? (words ? null : row.status);
   return (
     <View testID="outgoing" style={{ alignItems: "flex-end", gap: S["space-1"] }}>
       {words && (
@@ -44,7 +47,7 @@ export function Outgoing<C extends string>({
         </View>
       )}
       {files}
-      {row.caption && (
+      {caption && (
         <Txt
           testID="outgoing-caption"
           // Read with the message (`outgoingLabel`), when it has words.
@@ -53,7 +56,7 @@ export function Outgoing<C extends string>({
           color={row.tone === "danger" ? "danger" : "text-faint"}
           style={{ textAlign: "right", paddingHorizontal: 14 }}
         >
-          {row.caption}
+          {caption}
         </Txt>
       )}
       {row.reason && (

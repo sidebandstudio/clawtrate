@@ -348,6 +348,7 @@ export function RawView({ raw }: { raw: RawContent }) {
           text={raw.error}
           copy="error"
           tone="danger"
+          {...(raw.truncated ? { truncated: "structured" as const } : {})}
         />
       ) : raw.result !== undefined && raw.result !== null ? (
         <CodeBlock

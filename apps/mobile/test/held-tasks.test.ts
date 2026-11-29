@@ -21,6 +21,7 @@ import {
   deferred,
   GatewayError,
   memoryStorage,
+  sleep,
   until,
   type FakeGateway,
 } from "../../../packages/core/test/fake-gateway.ts";
@@ -141,10 +142,16 @@ beforeEach(() => {
 });
 /** Screens drawn in a test, taken down after it so no read of theirs lands later. */
 const shown: ReactTestRenderer[] = [];
+/** Clients a test connected, stopped after it however it ended. */
+const clients: ClawtrateClient[] = [];
 afterEach(async () => {
-  await act(async () => {
-    for (const renderer of shown.splice(0)) renderer.unmount();
-  });
+  try {
+    await act(async () => {
+      for (const renderer of shown.splice(0)) renderer.unmount();
+    });
+  } finally {
+    for (const client of clients.splice(0)) client.stop();
+  }
 });
 
 type Row = Record<string, unknown> & { key: string };
@@ -255,6 +262,7 @@ async function phone(
     key: rows[0]?.key ?? DISK,
     ...(options.read ? { held: READ_SCOPES } : {}),
   });
+  clients.push(client);
   await until(
     () =>
       client.state.connection.gatewayId === made.id.value &&
@@ -525,6 +533,43 @@ describe("Rename (F-056)", () => {
     client.stop();
   });
 
+  it("F-056: a rename sent while an earlier one is on its way keeps its name when the earlier one is refused", async () => {
+    const { client, gateway } = await phone();
+    const first = deferred<void>();
+    const second = deferred<void>();
+    const patch = gateway.handlers["sessions.patch"]!;
+    let patches = 0;
+    gateway.handlers["sessions.patch"] = (params) => {
+      patches += 1;
+      if (patches === 1)
+        return first.promise.then(() => {
+          throw new GatewayError({ code: "INVALID_REQUEST", message: "refused just now" });
+        });
+      return second.promise.then(() => patch(params));
+    };
+    const drawn = await draw(client);
+    const rename = async (label: string) => {
+      await choose((await hold(drawn, DISK))!, "Rename");
+      await act(async () => one(drawn, "rename-field").props.onChangeText(label));
+      await press(one(drawn, "rename-save"));
+    };
+    await rename("Disk check");
+    await settle(() => patches === 1);
+    await rename("Disk report");
+    expect(titleOf(drawn, DISK)).toBe("Disk report");
+    // The first is refused: the second, still on its way, keeps its name.
+    first.resolve();
+    await settle(() => native.announced.some((words) => words.startsWith("Couldn't rename")));
+    expect(notice(drawn)).toBe("Couldn't rename Disk space. refused just now");
+    expect(titleOf(drawn, DISK)).toBe("Disk report");
+    second.resolve();
+    await settle(
+      () => client.state.tasksByBot.otto?.find((t) => t.key === DISK)?.title === "Disk report",
+    );
+    expect(titleOf(drawn, DISK)).toBe("Disk report");
+    client.stop();
+  });
+
   it("an empty name says so and sends nothing; the same name, or Cancel, closes it and sends nothing", async () => {
     const { client, gateway } = await phone();
     const drawn = await draw(client);
@@ -614,6 +659,14 @@ describe("Archive and Restore (F-277)", () => {
     expect(sheet.options.options).toEqual(["Restore", "Delete…", "Cancel"]);
     await choose(sheet, "Restore");
     await settle(() => all(drawn, `task-${DISK}`).length === 1);
+    // Named for the gateway the group was read on, as Archive and Delete are.
+    expect(drawn.commands.filter((command) => command.type === "restoreTask")).toEqual([
+      {
+        type: "restoreTask",
+        key: DISK,
+        stamp: { gatewayId: "gateway-a", target: client.state.connection.target },
+      },
+    ]);
     expect(all(drawn, `archived-task-${DISK}`)).toHaveLength(0);
     expect(gateway.calls("sessions.patch").at(-1)).toEqual({
       key: DISK,
@@ -771,6 +824,54 @@ describe("Delete (F-278)", () => {
     await settle(() => drawn.gone.length === 1);
     expect(drawn.gone).toEqual([DISK]);
     expect(notice(drawn)).toBe("Deleted Disk space.");
+    client.stop();
+  });
+
+  it("F-278: a task deleted here whose chat the list already hid has its chat closed for good, with no line about a chat not shown", async () => {
+    const { client } = await phone();
+    // No chat beside the list: the task's route may still name it, as when the list left first.
+    const drawn = await draw(client);
+    await choose((await hold(drawn, DISK))!, "Delete…");
+    await answer("Delete");
+    await settle(() => drawn.gone.length === 1);
+    expect(drawn.gone).toEqual([DISK]);
+    expect(all(drawn, "task-notice-text")).toHaveLength(0);
+    client.stop();
+  });
+
+  it("F-278: a task deleted before this launch has read the drafts kept from the last takes its draft and held words with it", async () => {
+    const { client, gateway } = await phone();
+    const disk = draftKey({ gatewayId: "gateway-a", target: client.state.connection.target }, DISK);
+    // The last launch: words on their way, and a draft typed after them, kept on this iPhone.
+    const storage = memoryStorage();
+    const last = createDrafts(storage, client.store);
+    await last.ready;
+    last.hold(disk, "Words on their way");
+    last.set(disk, "Unsent words about the disk");
+    const kept = () => [...storage.data.values()].join("\n");
+    await settle(() => kept().includes("Words on their way") && kept().includes("Unsent words"));
+    // This launch reads them only after the Delete is answered and done on the gateway.
+    const reading = deferred<void>();
+    const drafts = createDrafts(
+      { ...storage, get: (key) => reading.promise.then(() => storage.get(key)) },
+      client.store,
+    );
+    const drawn = await draw(client, {}, drafts);
+    await choose((await hold(drawn, DISK))!, "Delete…");
+    await answer("Delete");
+    await settle(
+      () =>
+        gateway.calls("sessions.delete").length === 1 &&
+        native.announced.includes("Deleted Disk space."),
+    );
+    reading.resolve();
+    await act(async () => {
+      await drafts.ready;
+      await sleep(20);
+    });
+    expect(drafts.get(disk)).toBe("");
+    expect(kept()).not.toContain("Words on their way");
+    expect(kept()).not.toContain("Unsent words");
     client.stop();
   });
 

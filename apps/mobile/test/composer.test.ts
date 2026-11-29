@@ -1047,6 +1047,31 @@ describe("where Send goes: the gateway the screen was opened on", () => {
   });
 });
 
+describe("a gateway forgotten while a send is out", () => {
+  it("brings nothing back to the draft when the send then fails", async () => {
+    const { client } = await openTask();
+    const drafts = createDrafts(memoryStorage(), client.store);
+    const drawn = await draw(
+      client,
+      {
+        refuse: (command) => {
+          if (command.type !== "sendMessage") return null;
+          // Use another gateway, while the send is out.
+          void drafts.forget();
+          return new Error("Not connected to the gateway.");
+        },
+      },
+      drafts,
+    );
+    await sendText(drawn, "Sent as I left");
+    await act(() => sleep(10));
+    expect(drafts.get(draftKey(client.state.connection, KEY))).toBe("");
+    expect(field(drawn).props.value).toBe("");
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+    client.stop();
+  });
+});
+
 describe("Stop (F-097)", () => {
   it("is beside Send while a run this device can stop goes on; pressed, it says Stopping at once, and the run's end shows as core says", async () => {
     const { client, gateway, transcript } = await openTask();

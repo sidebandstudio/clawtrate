@@ -11,8 +11,9 @@
 // field on the next launch in the order they were sent, never sent by themselves, marked as
 // maybe sent already (`returned`). Files sent with them aren't kept (files live only while the
 // app runs, `attached.ts`): the draft says so instead (`lostFiles`), also for a message that was
-// files alone, until a message is sent from it or its field is emptied. Use another gateway
-// forgets them all.
+// files alone, until a message is sent from it or its field is emptied (also before the kept
+// drafts were read); a send refused brings the line back. Use another gateway forgets them all,
+// and a send still out then brings nothing back.
 // The kept drafts are one stored item, written again after each change, one write at a time, so
 // a later draft is never overwritten by an earlier one.
 
@@ -27,9 +28,12 @@ export const MAX_DRAFTS = 50;
 export type Held = {
   /** They became this message of this task. */
   sent(task: string, id: string): void;
-  /** Nothing went: they are no longer kept here. */
+  /** Nothing went: they are no longer kept here, and the draft's line about lost files is back. */
   release(): void;
-  /** A task creation core keeps a record of has them: it says what became of them. */
+  /**
+   * Nothing of them comes back to the draft: a task creation core keeps a record of has them and
+   * says what became of them, or the draft was forgotten or dropped since.
+   */
   tracked(): boolean;
 };
 
@@ -157,6 +161,9 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
   const early = new Map<string, string>();
   let read = false;
   let forgotten = false;
+  // Drafts emptied, dropped or forgotten, counted: a refused send's line about lost files comes
+  // back only if none was since it was held.
+  let clears = 0;
   /** The gateway each task history shown was read from: the one named when it was first seen. */
   const loadedFrom = new WeakMap<object, string | null>();
   /** The gateway this launch last confirmed, and the connection target it was confirmed on. */
@@ -251,7 +258,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       for (const [key, text] of kept.drafts) put(key, text);
       for (const key of kept.returned) if (drafts.has(key)) returned.add(key);
       for (const key of kept.lost) loseFiles(key);
-      for (const [key, text] of early) put(key, text);
+      // A draft emptied before this read ends its line about lost files, as it does after.
+      for (const [key, text] of early) {
+        put(key, text);
+        if (text === "") lost.delete(key);
+      }
       // Sent before iOS ended the app and not known to have gone: back ahead of the draft, in
       // the order they were sent, and their files said to be gone.
       const back = new Map<string, string[]>();
@@ -346,7 +357,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     set: (key, text) => {
       if (get(key) === text && read) return;
       // Emptied: the line about files that weren't kept goes with the words it was about.
-      if (text === "") lost.delete(key);
+      if (text === "") {
+        lost.delete(key);
+        clears += 1;
+      }
       assign(key, text);
       if (!key.startsWith(LOCAL)) void write();
       notify();
@@ -370,7 +384,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         files,
       };
       held.push(each);
-      lost.delete(key);
+      const lostAt = lost.delete(key) ? clears : null;
       // The draft goes in the same store change, with how many files went: no write keeps the
       // words twice, or the words without their files.
       assign(key, "");
@@ -382,13 +396,15 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
           each.id = id;
         },
         release: () => {
+          if (lostAt === clears && held.includes(each)) loseFiles(key);
           held = held.filter((other) => other !== each);
           void write();
         },
-        tracked: () => each.recorded && held.includes(each),
+        tracked: () => each.recorded || !held.includes(each),
       };
     },
     drop: (key) => {
+      clears += 1;
       assign(key, "");
       lost.delete(key);
       held = held.filter((each) => each.key !== key);
@@ -397,6 +413,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     },
     forget: () => {
       forgotten = true;
+      clears += 1;
       confirmed = null;
       drafts.clear();
       local.clear();

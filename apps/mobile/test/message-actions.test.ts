@@ -221,4 +221,42 @@ describe("what Copy, Select Text and a reply's line take of a message on iPhone"
       shownSource(`Read [the log][log].\n\n[log]: https://example.com/?k=${encoded}\n`, redact),
     ).toBe("Read [the log][log].\n\n\n");
   });
+
+  it("scrubs a cut picture's description once it is decoded from character references, and cuts a picture inside a cut link as any other", () => {
+    // `&#100;` is "d": the description as decoded is the credential.
+    const alt = "&#100;evice-token-7f3a9c2e";
+    expect(shownSource(`![${alt}](https://example.com/?k=${SECRET})`, redact)).toBe(REDACTED);
+    expect(shownSource(`![${alt}](https://example.com/c.png?k=${encoded})`, redact)).toBe(REDACTED);
+    // A linked picture, the link's address and the picture's both carrying it.
+    expect(
+      shownSource(
+        `See [![${alt}](https://example.com/c.png?k=${encoded})](https://example.com/?k=${encoded}).`,
+        redact,
+      ),
+    ).toBe(`See ${REDACTED}.`);
+    // A picture in such a link whose own address carries none stays as written.
+    expect(
+      shownSource(
+        `[![a chart](https://example.com/c.png)](https://example.com/?k=${encoded})`,
+        redact,
+      ),
+    ).toBe("![a chart](https://example.com/c.png)");
+    // An autolink's text is its address: carrying a credential, nothing of it is kept.
+    expect(shownSource(`Log: <https://example.com/?k=${encoded}> here.`, redact)).toBe(
+      "Log:  here.",
+    );
+    expect(shownSource(`Log: https://example.com/?k=${encoded} here.`, redact)).toBe("Log:  here.");
+    expect(
+      shownSource(`[&#100;evice-token-7f3a9c2e](https://example.com/?k=${encoded})`, redact),
+    ).toBe("");
+    // A link's own text that carries none stays as written, and so does ordinary text.
+    expect(shownSource(`See [the **log**](https://example.com/?k=${encoded}).`, redact)).toBe(
+      "See the **log**.",
+    );
+    expect(shownSource(`Plain ${encoded} text.`, redact)).toBe(`Plain ${encoded} text.`);
+    // An ordinary description is unchanged.
+    expect(shownSource(`![a &amp; b](https://example.com/c.png?k=${encoded})`, redact)).toBe(
+      "a & b",
+    );
+  });
 });

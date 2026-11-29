@@ -374,9 +374,11 @@ function Pending({
     if (wait === null) dispatch(attempt);
   };
   // A press that waited goes, as it was pressed, once Send would. On another gateway's card the
-  // entry is that gateway's, and has no press of this one.
+  // entry is that gateway's, and has no press of this one. A card that only reads sends nothing,
+  // and the press no longer waits.
   useEffect(() => {
-    if (entry.waiting && entry.attempt && wait === null && !card.submitting)
+    if (entry.waiting && readOnly) questions.update(key, (was) => ({ ...was, waiting: false }));
+    else if (entry.waiting && entry.attempt && wait === null && !card.submitting)
       dispatch(entry.attempt);
   });
 
