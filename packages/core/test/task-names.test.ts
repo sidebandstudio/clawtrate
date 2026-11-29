@@ -544,6 +544,7 @@ describe("the device that sends the first message", () => {
     // names nothing and is one of this client's own, so C, with text, names the task.
     const picture = { type: "image", fileName: "dot.png", mimeType: "image/png", content: PNG };
     const { gateway } = creatingGateway(["Garden plan"]);
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway" });
     const { client } = await openTask({ gateway });
     try {
       const accept = gateway.handlers["chat.send"]!;

@@ -5,6 +5,7 @@ import type { UpdateInstaller } from "../../src/main/update/install.ts";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
+import { timeStep } from "./screen-test-steps.ts";
 
 declare const __TEST_FEED_PORT__: number;
 export async function startDesktopUpdates(
@@ -17,10 +18,19 @@ export async function startDesktopUpdates(
   const installer: UpdateInstaller = {
     unavailable: mode === "unsigned" ? "build-not-signed" : null,
     ...(mode === "mac" || mode === "mac-unconfirmed" ? { completesOnQuit: true } : {}),
-    async inspect() {
-      while (existsSync(join(profile, "hold-inspect"))) await pause(20);
-      return existsSync(refusal) ? (readFileSync(refusal, "utf8") as UpdateInstallRefusal) : null;
-    },
+    // Timed, since a refusal comes from here after the read-backs and the watch (#577).
+    inspect: () =>
+      timeStep(
+        profile,
+        "inspect",
+        async () => {
+          while (existsSync(join(profile, "hold-inspect"))) await pause(20);
+          return existsSync(refusal)
+            ? (readFileSync(refusal, "utf8") as UpdateInstallRefusal)
+            : null;
+        },
+        (reason) => reason ?? "installable",
+      ),
     async launch(_file, _signal, handed, submitted) {
       while (existsSync(join(profile, "hold-launch"))) await pause(20);
       if (mode === "manual") return "installer-failed";

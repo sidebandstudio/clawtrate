@@ -498,6 +498,15 @@ test("F-552: a bot made in New bot takes a name in the chat and is renamed at on
     { allowGatewayUrl: (url) => url === connection.url },
   );
   const renames = () => secondSent.filter((method) => method === "agents.update");
+  // Each name check the second client begins, with its run's tag: the last one is waited for.
+  const names = second["botNames"];
+  const checks: Array<{ run: string | null; done: Promise<void> }> = [];
+  const afterRun = names.afterRun.bind(names);
+  names.afterRun = (botId: string, sessionKey: string, runId?: string) => {
+    const done = afterRun(botId, sessionKey, runId);
+    checks.push({ run: runId === undefined ? null : runTag(runId), done });
+    return done;
+  };
   const viewer = createBridgeSession(second);
   const key = "agent:new-bot:main";
   const followed = new Set<string>();
@@ -594,7 +603,13 @@ test("F-552: a bot made in New bot takes a name in the chat and is renamed at on
     await expect
       .poll(() => second.state.botNameRecord?.changes.length, { timeout: 30_000 })
       .toBe(3);
-    // Throughout, the second client renamed nothing, and only read the record and files.
+    // Throughout, the second client renamed nothing, and only read the record and files: its
+    // check of the last run, and any it led to, has ended (its wait before a claim included).
+    const last = second.state.botNameRecord!.changes[2]!.run;
+    await expect
+      .poll(() => checks.some((each) => each.run === last), { timeout: 30_000 })
+      .toBe(true);
+    for (let n = 0; n < checks.length; n += 1) await checks[n]!.done;
     expect(renames()).toEqual([]);
     await shots("bot-name-own");
     // Thistle stays: deleting it behind the page's back would leave the page listing a bot the
@@ -737,6 +752,19 @@ test("F-474 F-475: an API key typed into the key path reaches the gateway once a
   await expect(settings.getByRole("button", { name: /^Acme · Typed, API key/ })).toBeVisible({
     timeout: 20_000,
   });
+  await page.keyboard.press("Escape");
+});
+
+test("F-474 #932: Claude's tile opens the Anthropic API key path", async () => {
+  const settings = await connectFromSettings();
+  await settings.getByRole("button", { name: "Connect an account" }).first().click();
+  const tiles = settings.getByRole("list", { name: "Providers" }).getByRole("button");
+  await expect(tiles.nth(0)).toHaveText(/^OpenAI/);
+  await expect(tiles.nth(1)).toHaveText(/^Claude.*API key.*Billed per token/s);
+  await tiles.nth(1).click();
+  await expect(settings.getByRole("button", { name: /^Paste a setup token/ })).toHaveCount(0);
+  await expect(settings.getByRole("combobox", { name: "Provider" })).toHaveValue("anthropic");
+  await expect(settings.getByTestId("api-key")).toHaveValue("");
   await page.keyboard.press("Escape");
 });
 
