@@ -3008,12 +3008,18 @@ describe("the iOS app", () => {
     const { key } = await gatewayTask("pip", "Question check");
     const route = "Which route should I plan for Saturday?";
     let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
+    /**
+     * Until the screen is still, 5 s at most. A drag puts the keyboard away and the conversation
+     * glides on; iOS takes a tap then as the end of the glide, and the button under it gets none.
+     */
+    const still: Step = { waitForAnimationToEnd: { timeout: 5_000 } };
     /** Pip asks: the card comes, and its title is brought into view. */
     const ask = (directive: string): Step[] => [
       typeInto("composer-field", directive),
       tap({ id: "send" }),
       waitFor({ id: "question-card" }, 180_000),
       scrollTo({ id: "question-title" }, "UP"),
+      still,
     ];
     try {
       // Paired with write at a protected address of its own, as F-002 pairs.
@@ -3061,6 +3067,7 @@ describe("the iOS app", () => {
       // A tap answers it: the card folds to the letter and the answer, and the run goes on to its end.
       await steps("questions-answer", [
         scrollTo({ id: "question-option-A" }, "UP"),
+        still,
         tap({ id: "question-option-A" }),
         waitFor({ id: "question-folded", text: lit(`${route} Answered A, Lake loop.`) }, 60_000),
         notSee({ id: "question-card" }),
@@ -3074,11 +3081,15 @@ describe("the iOS app", () => {
         ...ask("#ask-multi"),
         scrollTo({ id: "question-hint", text: lit("Choose all that apply.") }, "DOWN"),
         scrollTo({ id: "question-option-A", text: "A, Rain shell" }, "DOWN"),
+        still,
         tap({ id: "question-option-A" }),
-        scrollTo({ id: "question-option-D", text: "D, Map" }, "DOWN"),
+        scrollTo({ id: "question-progress", text: "1 chosen" }, "DOWN"),
+        scrollTo({ id: "question-option-D", text: "D, Map" }, "UP"),
+        still,
         tap({ id: "question-option-D" }),
         scrollTo({ id: "question-progress", text: "2 chosen" }, "DOWN"),
         scrollTo({ id: "question-send", text: "Send answer" }, "DOWN"),
+        still,
       ]);
       await shoot("question-multi");
       await steps("questions-multi-send", [
