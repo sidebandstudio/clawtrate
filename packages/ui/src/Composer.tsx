@@ -278,9 +278,14 @@ export function Composer({
 
   // A Clawtrate link's text (links.md, section 2) goes in place of the draft, unsent, with the
   // caret at its end; files and chips stay. A draft it replaced is kept for "Put it back" until
-  // the person edits, sends or leaves the chat. The line says so a frame later, so the live
-  // region a new chat's composer brings is in place before it speaks.
-  const [linkLine, setLinkLine] = useState<{ text: string; earlier: string | null } | null>(null);
+  // the person edits, sends or leaves the chat. The line, a live region, is there only while it
+  // has this to say, and says it a frame after it appears, so that it is heard.
+  const [linkLine, setLinkLine] = useState<{
+    id: number;
+    text: string;
+    earlier: string | null;
+    spoken: boolean;
+  } | null>(null);
   if (linkLine && text !== linkLine.text) setLinkLine(null);
   const appliedLink = useRef<number | null>(null);
   const lineFrame = useRef(0);
@@ -292,18 +297,20 @@ export function Composer({
   const heldSince = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (!linkText || appliedLink.current === linkText.id) return;
-    appliedLink.current = linkText.id;
-    const line = { text: linkText.text, earlier: text === "" ? null : text };
+    const { id } = linkText;
+    appliedLink.current = id;
     // Now, on the clock input events are stamped with.
     heldSince.current = new Event("link").timeStamp;
-    setLinkLine(null);
+    setLinkLine({ id, text: linkText.text, earlier: text === "" ? null : text, spoken: false });
     setText(linkText.text);
     setPicker(null);
     caretAt.current = linkText.text.length;
     focusRef.current?.focus();
     cancelAnimationFrame(lineFrame.current);
-    lineFrame.current = requestAnimationFrame(() => setLinkLine(line));
-    onLinkApplied?.(linkText.id);
+    lineFrame.current = requestAnimationFrame(() =>
+      setLinkLine((line) => (line?.id === id ? { ...line, spoken: true } : line)),
+    );
+    onLinkApplied?.(id);
   }, [linkText, text, setText, focusRef, onLinkApplied]);
   useEffect(() => () => cancelAnimationFrame(lineFrame.current), []);
   useEffect(() => {
@@ -940,19 +947,21 @@ export function Composer({
         <div className="composer-shelf" aria-label="Waiting to send">
           {rows}
         </div>
-        <p className="link-line" role="status" aria-live="polite" data-testid="link-line">
-          {linkLine &&
-            (linkLine.earlier === null ? (
-              LINK_ADDED
-            ) : (
-              <>
-                {LINK_REPLACED}{" "}
-                <button type="button" className="link-button" onClick={putBack}>
-                  Put it back
-                </button>
-              </>
-            ))}
-        </p>
+        {linkLine && (
+          <p className="link-line" role="status" aria-live="polite" data-testid="link-line">
+            {linkLine.spoken &&
+              (linkLine.earlier === null ? (
+                LINK_ADDED
+              ) : (
+                <>
+                  {LINK_REPLACED}{" "}
+                  <button type="button" className="link-button" onClick={putBack}>
+                    Put it back
+                  </button>
+                </>
+              ))}
+          </p>
+        )}
         <div className="composer-box" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
           {pickerOpen && (
             <div className="composer-menu" data-testid="composer-menu">

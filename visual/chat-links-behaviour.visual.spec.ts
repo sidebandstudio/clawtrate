@@ -86,6 +86,8 @@ test.describe("F-248: a link puts its text in a chat's draft", () => {
     page,
   }) => {
     await openOtto(page);
+    // With no link there is no line, and no empty live region beside the composer.
+    await expect(line(page)).toHaveCount(0);
     const sends = await watchSends(page);
     await deliver(page, await linkFor(page, "pip"));
     await expect(pill(page)).toHaveAccessibleName(/^Pip, /);
@@ -104,7 +106,7 @@ test.describe("F-248: a link puts its text in a chat's draft", () => {
     // An edit drops the line.
     await field(page).press("End");
     await field(page).pressSequentially("!");
-    await expect(line(page)).toBeEmpty();
+    await expect(line(page)).toHaveCount(0);
     expect(await sends()).toEqual([]);
   });
 
@@ -129,7 +131,7 @@ test.describe("F-248: a link puts its text in a chat's draft", () => {
       await page.keyboard.press("Enter");
       await expect(field(page)).toHaveValue(earlier);
       await expect(field(page)).toBeFocused();
-      await expect(line(page)).toBeEmpty();
+      await expect(line(page)).toHaveCount(0);
       await settle(page);
       expect(await sends()).toEqual([]);
     }
@@ -144,7 +146,7 @@ test.describe("F-248: a link puts its text in a chat's draft", () => {
     await expect(line(page)).toContainText(REPLACED);
     await field(page).press("End");
     await field(page).pressSequentially(" more");
-    await expect(line(page)).toBeEmpty();
+    await expect(line(page)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Put it back" })).toHaveCount(0);
 
     await field(page).fill("Second draft");
@@ -160,7 +162,7 @@ test.describe("F-248: a link puts its text in a chat's draft", () => {
       .getByRole("button", { name: /^Otto\b/ })
       .click();
     await expect(field(page)).toHaveValue(TEXT);
-    await expect(line(page)).toBeEmpty();
+    await expect(line(page)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Put it back" })).toHaveCount(0);
   });
 
@@ -178,7 +180,7 @@ test.describe("F-248: a link puts its text in a chat's draft", () => {
       .getByRole("button", { name: /^Otto\b/ })
       .click();
     await expect(field(page)).toHaveValue("Otto's own draft");
-    await expect(line(page)).toBeEmpty();
+    await expect(line(page)).toHaveCount(0);
   });
 
   test("F-248: a later link replaces the earlier one's text, and Put it back gives the earlier link's", async ({
@@ -482,7 +484,7 @@ test.describe("F-248: a link that can't open says why, and changes nothing", () 
       await expect(before).toBeFocused();
       await expect(pill(page)).toHaveAccessibleName(/^Otto, /);
       if (each.draft !== false) await expect(field(page)).toHaveValue("Keep this draft");
-      await expect(line(page)).toHaveCount(each.draft === false ? 0 : 1);
+      await expect(line(page)).toHaveCount(0);
       await settle(page);
       expect(await sends()).toEqual([]);
     });
