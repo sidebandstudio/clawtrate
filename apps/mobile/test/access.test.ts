@@ -609,9 +609,9 @@ describe("credentials on iPhone", () => {
     await until(() => client.state.connection.upgrade.status === "error");
     const words = accessWords(client.state.connection)!;
     expect(words.action).toBe("Try again");
-    // Core keeps the gateway's words as they came (`connection.upgrade.error`); the line says
+    // Core keeps the gateway's words without the token (`connection.upgrade.error`); the line says
     // fixed words instead, and still goes through the host's redaction, as every screen's do.
-    expect(client.state.connection.upgrade.error).toContain(ISSUED);
+    expect(client.state.connection.upgrade.error).not.toContain(ISSUED);
     const shown = `${words.lead}${words.rest}`;
     expect(shown).toBe("The request didn't go through. This device can still read.");
     for (const secret of [SHARED, ISSUED]) expect(secrets.redact(shown)).not.toContain(secret);

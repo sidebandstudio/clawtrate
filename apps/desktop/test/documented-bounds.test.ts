@@ -39,6 +39,7 @@ import {
 import { readFileSync } from "node:fs";
 import { assert, describe, expect, it } from "vitest";
 import {
+  ACCOUNT_STATUS_WAIT_MS,
   FIRST_BOT_ACCOUNT_CHECK_MS,
   FIRST_BOT_PROBE_MS,
 } from "../../../packages/core/src/accounts.ts";
@@ -65,7 +66,13 @@ import {
   KEEPER_GONE_CHECKS,
   KEEPER_LET_GO_MS,
 } from "../src/setup/attempt-lock.ts";
-import { AGE_SCAN_ENTRIES, LEGACY_QUIET_MS } from "../src/setup/install.ts";
+import {
+  AGE_SCAN_ENTRIES,
+  FIRST_START_MS,
+  LEGACY_QUIET_MS,
+  SETTING_TRIES,
+  STATUS_WAIT_MS,
+} from "../src/setup/install.ts";
 
 const docs = readFileSync(new URL("../../../docs/decisions.md", import.meta.url), "utf8");
 /** Each table row's cells, trimmed. */
@@ -90,6 +97,10 @@ it("F-504: the first bot's setup documents its waiting limits", () => {
   expect(lastCell("First-bot setup sheet")).toBe(written(FIRST_BOT_RECONNECT_WAIT_MS));
   expect(lastCell("First-bot reconnect re-read")).toBe(written(FIRST_BOT_REREAD_MS));
   expect(lastCell("First-bot later re-read")).toBe(written(FIRST_BOT_REREAD_SLOW_MS));
+});
+
+it("#1008: a sign-in's confirmation documents its wait", () => {
+  expect(lastCell("Sign-in confirmation")).toBe(written(ACCOUNT_STATUS_WAIT_MS));
 });
 
 /** The bound at `path` beneath `bound`: field names, `item` for a list's item, `value` for a map's. */
@@ -410,6 +421,14 @@ it("F-502: the install attempt's lock documents its bounds", () => {
   expect(KEEPER_GONE_CHECKS * KEEPER_GONE_CHECK_MS).toBe(10_000);
   expect(lastCell("Attempt lock quiet time")).toBe(written(LEGACY_QUIET_MS));
   expect(lastCell("Attempt lock age scan")).toBe(written(AGE_SCAN_ENTRIES));
+});
+
+it("#1306: setup's time limits on a slow Mac document their bounds", () => {
+  expect(lastCell("Setup first-start limit")).toBe(written(FIRST_START_MS));
+  expect(lastCell("Setup setting tries")).toBe(written(SETTING_TRIES));
+  expect(lastCell("Setup answer wait")).toBe(written(STATUS_WAIT_MS));
+  // Never more than one extra try.
+  expect(SETTING_TRIES).toBe(2);
 });
 
 describe("the documented settings read (#1079)", () => {
