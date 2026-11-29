@@ -535,6 +535,15 @@ export async function layout(): Promise<
   return found;
 }
 
+/** Where `at` has a bot's name and its time on Home, for a failure's message (#1218). */
+export function nameAndTime(at: Awaited<ReturnType<typeof layout>>, bot: string): string {
+  const where = (id: string) => {
+    const box = at.get(id)?.[0];
+    return box ? `${id} from ${box.y1} to ${box.y2}` : `no ${id}`;
+  };
+  return `${where(`bot-name-${bot}`)} and ${where(`bot-time-${bot}`)}`;
+}
+
 /**
  * The text each element with an id holds now: a field's value, as Maestro reads it.
  * Read only to explain a failure, so a read that stalls, its second try included,
@@ -1481,9 +1490,12 @@ export function devGateway(command: string) {
   return result.stdout;
 }
 
-/** Wait for a condition on the gateway's side, checked every half second. */
+/**
+ * Wait for a condition on the gateway's side, checked every half second. `what` names it in the
+ * failure: as a function, by what it says once the time is up.
+ */
 export async function until<T>(
-  what: string,
+  what: string | (() => string),
   check: () => Promise<T | null | undefined>,
   ms = 60_000,
 ): Promise<T> {
@@ -1491,7 +1503,8 @@ export async function until<T>(
   for (;;) {
     const value = await check();
     if (value) return value;
-    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
+    if (Date.now() > end)
+      throw new Error(`Timed out waiting for ${typeof what === "string" ? what : what()}`);
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
 }

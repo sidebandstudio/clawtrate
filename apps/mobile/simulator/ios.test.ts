@@ -81,6 +81,7 @@ import {
   lit,
   measuredWindows,
   moves,
+  nameAndTime,
   near,
   notSee,
   openSystemSettings,
@@ -1298,12 +1299,18 @@ describe("the iOS app", () => {
     try {
       await steps("largest-home", [
         waitFor({ id: "home" }),
-        // At this size Otto's row may be below the fold.
-        scrollTo({ id: "bot-name-otto" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        // At this size Otto's row may be below the fold, and its time, the row's last line, under
+        // the preview's two: the name alone in view can leave it there (#1218).
+        scrollTo({ id: "bot-time-otto" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
       ]);
       // Wait for the rows to take the new size: Otto's time under its name.
-      await until("the rows at the largest size", async () => {
+      let reads = 0;
+      let seen = "";
+      const what = () => `the rows at the largest size: read ${reads} times, last ${seen}`;
+      await until(what, async () => {
         const at = await layout();
+        reads += 1;
+        seen = nameAndTime(at, "otto");
         const name = at.get("bot-name-otto")?.[0];
         const time = at.get("bot-time-otto")?.[0];
         return name && time && time.y1 >= name.y2 - 1 ? true : null;
