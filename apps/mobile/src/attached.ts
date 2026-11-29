@@ -55,7 +55,10 @@ class Unread extends Error {
   }
 }
 
-export function createAttached(store: AttachmentStore, pickers: Pick<Pickers, "read" | "remove">): Attached {
+export function createAttached(
+  store: AttachmentStore,
+  pickers: Pick<Pickers, "read" | "remove">,
+): Attached {
   const drafts = new Map<string, readonly Chip[]>();
   const listeners = new Set<() => void>();
   let next = 0;

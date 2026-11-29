@@ -13,7 +13,8 @@ import * as ImagePicker from "expo-image-picker";
 export type PickedFile = { uri: string; name: string; mimeType: string; bytes: number };
 
 /** What a picker gave: files, nothing (closed), or the camera is off for the app. */
-export type Picked = { status: "picked"; files: PickedFile[] } | { status: "cancelled" } | { status: "camera-off" };
+export type Picked =
+  { status: "picked"; files: PickedFile[] } | { status: "cancelled" } | { status: "camera-off" };
 
 export type Pickers = {
   /** Pictures and videos from the library, at most `most` of them, in the order chosen. */
