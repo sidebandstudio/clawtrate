@@ -15,6 +15,8 @@ import {
   endReadback,
   defaultApprovalInstructions,
   FULL_SCOPES,
+  INSTALL_OPENCLAW_VERSION,
+  SETUP_TOKEN_METHOD,
   initialState,
   MAX_RAW_ENTRY_CHARS,
   noteSent,
@@ -154,6 +156,8 @@ export const SCENES = [
   "empty",
   "partial",
   "zero-tasks",
+  "first-bot",
+  "first-bot-zero",
   "task-states",
   "protocol-mismatch",
   "pairing-ended",
@@ -597,6 +601,17 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
       return { initial: { ...base, discovery: { ...base.discovery, partial: true } }, steps: [] };
     case "zero-tasks":
       return { initial: { ...base, tasksByBot: { ...base.tasksByBot, marlow: [] } }, steps: [] };
+    case "first-bot":
+    case "first-bot-zero":
+      return {
+        initial: {
+          ...base,
+          bots: name === "first-bot" ? base.bots.filter((bot) => bot.id === "main") : [],
+          tasksByBot: name === "first-bot" ? { main: [] } : {},
+          transcripts: {},
+        },
+        steps: [],
+      };
     case "protocol-mismatch":
       return {
         initial: withConnection(base, {
@@ -800,11 +815,15 @@ export function createFixtureBridge(
   // The `local-refused` scenes: a gateway saved through This computer, whose reconnect was
   // refused, with the app behind it (`-bots`) or nothing kept.
   const refused = setupName?.startsWith("local-refused") === true;
+  const refusedToken = setupName === "local-refused-token";
   const base = setupName === "local-refused-bots" ? loaded(now) : sceneInitial;
   const initial = setupName
     ? {
         ...(refused
-          ? withConnection(base, { ...REFUSED_RECONNECT, gatewayUrl: GATEWAY_URL })
+          ? withConnection(base, {
+              ...REFUSED_RECONNECT,
+              gatewayUrl: refusedToken ? "wss://remote.example.test" : GATEWAY_URL,
+            })
           : base),
         setup: SETUP_STATES[setupName]!,
       }
@@ -816,16 +835,28 @@ export function createFixtureBridge(
   const sentPictureAnswer = sentPictureAnswers(name);
   const accountParams = options.accounts ?? NO_ACCOUNT_PARAMS;
   const routineParams = options.routines ?? { state: "none" };
+  const firstBotScene = name === "first-bot" || name === "first-bot-zero";
   let state =
     fileParams.state === null
       ? initial
       : { ...initial, transcripts: withFileRuns(initial.transcripts, now, fileParams) };
   // Every scene with bots has the gateway's accounts; the address can give it more access.
-  if (state.bots.length > 0)
+  if (state.bots.length > 0 || firstBotScene)
     state = withAccess(
       {
         ...state,
-        accounts: fixtureAccounts(now, accountParams),
+        accounts: {
+          ...fixtureAccounts(now, accountParams),
+          ...(firstBotScene
+            ? {
+                modelsStatus: "ready",
+                readOn: {
+                  ...gatewayStamp(state.connection),
+                  connectedAt: state.connection.connectedAt,
+                },
+              }
+            : {}),
+        },
         routines: fixtureRoutines(now, routineParams),
       },
       accountParams,
@@ -1064,9 +1095,25 @@ export function createFixtureBridge(
       sent.push(command);
       return machine;
     }
+    if (!accountParams.plan) {
+      if (command.type === "startSignIn" && command.methodId === SETUP_TOKEN_METHOD)
+        throw new Error("Connecting a Claude plan isn't available in this version.");
+      if (command.type === "answerSignIn" && command.setupToken) return;
+      if (command.type === "cancelSignIn" && command.setupToken) return { cancelled: false };
+      if (command.type === "putBackModel") return;
+    }
     const account = accountCommand(command, () => state, setAnswer, accountParams, deferred);
     if (account) {
-      sent.push(command);
+      if (command.type === "answerSignIn") sent.push({ ...command, value: "" });
+      else if (command.type === "saveApiKey") sent.push({ ...command, key: "" });
+      else sent.push(command);
+      if (firstBotScene && command.type === "createBot")
+        return account.then(async (result) => {
+          const created = result as BridgeResultFor<typeof command>;
+          if (created.missing.length === 0)
+            await railCommand({ type: "newMainTask", botId: created.botId }, () => state, set);
+          return created;
+        });
       return account;
     }
     const rail = railCommand(
@@ -1157,9 +1204,37 @@ export function createFixtureBridge(
         command,
         () => state,
         set,
-        () => loaded(Date.now()),
+        () => {
+          const at = Date.now();
+          if (command.type !== "setupInstall") return loaded(at);
+          // As a fresh install answers once its bots are read: only `main`, full control, and
+          // no account saved yet (onboarding skipped sign-in), the accounts read on this hello.
+          // On the fixture's target as it is now, so the account read's stamp matches it.
+          const installed = withConnection(scene("first-bot", at).initial, {
+            target,
+            scopes: [...FULL_SCOPES],
+            requestedScopes: [...FULL_SCOPES],
+            canWrite: true,
+            canAnswer: true,
+            canApprove: true,
+            canAdmin: true,
+            fullPairing: true,
+            serverVersion: INSTALL_OPENCLAW_VERSION,
+          });
+          return {
+            ...installed,
+            accounts: {
+              ...fixtureAccounts(at, { ...accountParams, accounts: "none" }),
+              modelsStatus: "ready",
+              readOn: {
+                ...gatewayStamp(installed.connection),
+                connectedAt: installed.connection.connectedAt,
+              },
+            },
+          };
+        },
         (ms, run) => deferred(run, ms),
-        setupName === "found-protocol" ? "protocol" : "connected",
+        setupName === "found-protocol" ? "protocol" : refusedToken ? "token-refused" : "connected",
       )
     )
       return;
