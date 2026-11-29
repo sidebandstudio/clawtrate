@@ -1448,6 +1448,18 @@ Why: the owner asked for one place to change OpenClaw's settings, and every row 
 - At 50,000 records an append past the cap copies the list of record references, small beside a tool call; a ring buffer can follow.
 - The rules store has no test, and no support, for a file whose identity changes while it is read: the plugin checks the file's metadata separately from opening it, so such a test would have to assert that the reader reports lost and keeps the prior verified policy, which needs a single-descriptor bounded read the store does not have.
 
+## Setup's time limits on a slow Mac
+
+OpenClaw's first starts after a fresh install are its slowest. On a hosted Intel Mac about seven times slower than the usual hosted Mac, the discovery setting (`openclaw config set`, usually about 3.5 s) ran past its 20 s limit and setup failed at its last settings step (#1306). On the hosted install check, the discovery setting takes 2.6 to 3.5 s on the Apple silicon Mac and 4.9 to 10.6 s on the Intel one, a status read 3.4 to 18.8 s, and the wait from the service's install to the first answer 14 to 43 s. The limits below are seven times the Apple silicon Mac's usual with room to spare, and still end. When a command's limit fires, the host's log says `[install] command <id> reached its limit of <ms> ms`. These are setup's bounds for it (`apps/desktop/src/setup/install.ts`).
+
+| Owner                   | What it limits                                                                                                                                   | Limit   |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| Setup first-start limit | Milliseconds each of OpenClaw's commands right after a fresh install may take that had a short limit: the discovery setting and each status read | 90,000  |
+| Setup setting tries     | Runs of a command that only writes a setting, the discovery setting, when its limit fires and its group has ended; none for any other command    | 2       |
+| Setup answer wait       | Milliseconds setup waits for the new gateway's first answer, its status reads included                                                           | 240,000 |
+
+Onboarding (5 minutes), the service's install (3 minutes) and the installer (15 minutes) already held, and are not run again: onboarding and the service's install change more than a setting, and a second service install could meet the one the first left. A status read is a read and runs again until the wait ends, as before. The service manager's checks take milliseconds and keep their 20 s. Setup as a whole still ends within its steps' own limits: the downloads' 30 minutes, the unpacking and the Node.js check's 6, the installer's 15, onboarding's 5, the discovery setting's 3, the service's install's 3 and the answer wait's 4, about 70 minutes with the service manager's checks and each stopped command's few seconds to end, inside the two hours a keeper holds the lock.
+
 ## The install attempt's lock
 
 Each command of an install attempt is watched by a keeper that holds a shared lock while the command's process group has a member (`docs/design/setup.md` §10), with three exceptions: the service manager's checks, which touch none of the attempt's files; every command when Clawtrate's app data isn't on this computer's own disk, where a lock can't be trusted; and a command whose keeper fails to start, whose record then drops `lock`, so a later look holds the attempt by the 16-minute rule. These are its bounds.
