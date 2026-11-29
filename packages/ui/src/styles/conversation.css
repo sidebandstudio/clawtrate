@@ -603,10 +603,6 @@ div.status-line:hover {
   margin: 0;
 }
 
-.link-line .link-button {
-  font-size: inherit;
-}
-
 /* The shelf above the pill. */
 .composer-shelf {
   display: flex;
