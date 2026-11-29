@@ -37,8 +37,15 @@ import type { OpenTarget } from "../src/components/MessagedCard.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts } from "../src/drafts.ts";
-import { REDACTED } from "../src/host/secrets.ts";
-import { backFrom, opened as openedFrom, panesFor, type Route } from "../src/navigation.ts";
+import { createSecrets, REDACTED } from "../src/host/secrets.ts";
+import {
+  afterGone,
+  backFrom,
+  dropped,
+  opened as openedFrom,
+  panesFor,
+  type Route,
+} from "../src/navigation.ts";
 import { rawShown } from "../src/presentation/action-details.ts";
 import {
   createSameView,
@@ -138,6 +145,11 @@ vi.mock("../src/host/index.ts", () => ({
 /** A credential the gateway echoes back: never shown, spoken nor copied. */
 const SECRET = "device-token-5d1e8a3c";
 const redact = (text: string) => text.replaceAll(SECRET, REDACTED);
+/** Every character percent-encoded, as an address can carry it. */
+const encoded = (text: string) =>
+  [...text].map((ch) => `%${ch.charCodeAt(0).toString(16).padStart(2, "0")}`).join("");
+/** An address that carries the credential percent-encoded. */
+const ADDRESS = `https://example.com/plan?t=${encoded(SECRET)}`;
 const AT = 1_800_000_000_000;
 const bot = (id: string, name: string): Bot => ({
   id,
@@ -233,6 +245,7 @@ const ENV: MessagedEnv = {
   approvals: [],
   questions: [],
   redact,
+  excerpt: redact,
 };
 /** The sender's card for the one message, as its view says it. */
 function viewOf(activity: TaskActivity, linkedRuns = {}, env: Partial<MessagedEnv> = {}) {
@@ -346,6 +359,8 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
     // While the connection is lost, live work is what was last seen.
     const lost = viewOf(accepted, linked("running"), { transcripts: live, lost: true });
     expect(lost.state?.word).toBe("Last seen working");
+    // Said as it is shown: VoiceOver's name and the sheet's title read from it.
+    expect(lost.spoken).toBe("Messaged Marlow: Could you look over the plan? Last seen working.");
     expect(lost.back).toMatchObject({ phrase: "Last seen reading the house log" });
     // A recipient's failure, in the desktop's words, and its reason scrubbed.
     const failed = viewOf(sent({ status: "error", error: `Bad ${SECRET}` }));
@@ -436,15 +451,79 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
   });
 
   it("a view that says the same as the last is the same object; one that says something else isn't", () => {
-    const same = createSameView();
+    const frame = createSameView();
     const activity = sent({ status: "ok", reply: "Yes." });
     const first = viewOf(activity);
     const again = viewOf(activity);
     expect(again).not.toBe(first);
+    let same = frame();
     expect(same("row", first)).toBe(first);
+    expect(same("other row", first)).toBe(first);
+    same = frame();
     expect(same("row", again)).toBe(first);
     const other = viewOf(sent({ status: "ok", reply: "No." }));
     expect(same("row", other)).toBe(other);
+  });
+
+  it("a card's view is let go once a draw no longer has its row, as its drawn row is", () => {
+    const frame = createSameView();
+    const activity = sent({ status: "ok", reply: "Yes." });
+    const first = viewOf(activity);
+    let same = frame();
+    same("row", first);
+    same("gone", first);
+    // A draw without "gone": the next that has it again keeps nothing of it.
+    same = frame();
+    same("row", first);
+    same = frame();
+    const again = viewOf(activity);
+    expect(same("gone", again)).toBe(again);
+    expect(same("row", again)).toBe(first);
+  });
+
+  it("every text is scrubbed whole as an action's is before its first line, speech and copy are read from it, an address that carries a credential percent-encoded included; a text core cut loses a piece of one at its edge", () => {
+    const secrets = createSecrets();
+    secrets.learn("connection", JSON.stringify({ token: SECRET }));
+    const env = { redact: secrets.redact, excerpt: secrets.excerpt };
+    const view = viewOf(
+      sent(
+        { status: "ok", runId: "run-r", sessionKey: MARLOW_KEY, reply: `See ${ADDRESS}` },
+        {
+          message: `Read ${ADDRESS} first\nthen the rest`,
+        },
+      ),
+      {},
+      env,
+    );
+    expect(view.first).toBe(`Read ${REDACTED} first`);
+    expect(view.spoken).toBe(`Messaged Marlow: Read ${REDACTED} first Replied.`);
+    expect(view.message).toBe(`Read ${REDACTED} first\nthen the rest`);
+    expect(view.back).toMatchObject({ text: `See ${REDACTED}` });
+    expect(JSON.stringify(view)).not.toContain(encoded(SECRET));
+    // A message core cut to its bound, ending in the credential's start.
+    const message: InterSessionMessage = {
+      itemId: "i1:0",
+      text: `Please check the route with ${SECRET.slice(0, 12)}`,
+      sourceSessionKey: "agent:otto:plans",
+      sourceTool: "sessions_send",
+      senderLabel: null,
+      senderAgentId: null,
+      timestamp: AT,
+      cut: ["text"],
+    };
+    const run = {
+      id: "run-x",
+      state: "running",
+      outcomeKnown: true,
+      error: null,
+    } as unknown as Run;
+    const received = receivedView(message, run, { ...ENV, ...env, bot: MARLOW });
+    expect(received.message).toBe(`Please check the route with ${REDACTED}`);
+    expect(received.spoken).not.toContain(SECRET.slice(0, 12));
+    // Offline, said as it is shown.
+    expect(receivedView(message, run, { ...ENV, ...env, lost: true }).spoken).toMatch(
+      /Last seen working\.$/,
+    );
   });
 
   it("F-124 F-437: Open in pushes that task over this chat, which Back goes to with the card still open; from the card that came from there it is Back, and one chat is kept", () => {
@@ -473,6 +552,37 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
     // With nothing kept, Back goes to the bot's tasks; on iPhone Duo they are beside it.
     expect(backFrom(there.route, null)).toEqual({ name: "bot", botId: "marlow" });
     expect(panesFor(there.route, true)).toEqual({ list: "bot", chat: "task" });
+  });
+
+  it("F-124: Open in from a task just created here, its chat drawn before the list has it, opens over that chat, which Back goes to", () => {
+    const made: Route = { name: "new", botId: "otto", key: "agent:otto:fresh" };
+    const there = openedFrom(made, null, { botId: "marlow", key: MARLOW_KEY });
+    expect(there).toEqual({
+      route: { name: "task", botId: "marlow", key: MARLOW_KEY, from: "message" },
+      under: made,
+    });
+    expect(backFrom(there.route, there.under)).toEqual(made);
+    // A new task with no message yet has no chat to open from.
+    const empty: Route = { name: "new", botId: "otto", key: null };
+    expect(openedFrom(empty, null, { botId: "marlow", key: MARLOW_KEY }).route).toBe(empty);
+  });
+
+  it("F-124: a task opened over another chat that goes, from the list or archived here, goes back to that chat and lets its own route go", () => {
+    const sender: Route = { name: "task", botId: "otto", key: "agent:otto:plans" };
+    const there: Route = { name: "task", botId: "marlow", key: MARLOW_KEY, from: "message" };
+    const state = (marlow: Task[]) =>
+      ({
+        bots: BOTS,
+        tasksByBot: { otto: [task("otto", "agent:otto:plans", "Plans")], marlow },
+        discovery: { status: "ready" },
+      }) as unknown as ClawtrateState;
+    expect(dropped(there, sender, state([MARLOW_TASK]))).toBeNull();
+    expect(dropped(there, sender, state([]))).toEqual(sender);
+    // Opened any other way, a gone task's chat isn't this rule's: its bot's tasks show, as before.
+    expect(dropped({ ...there, from: "search" }, sender, state([]))).toBeNull();
+    expect(afterGone(there, sender)).toEqual(sender);
+    expect(afterGone(there, null)).toEqual({ name: "bot", botId: "marlow" });
+    expect(afterGone(sender, null)).toEqual({ name: "bot", botId: "otto" });
   });
 });
 
@@ -608,6 +718,7 @@ async function draw(
   const runtime = {
     send: (command: BridgeCommand) => session.apply(command),
     redact,
+    redactExcerpt: redact,
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts: createDrafts(memoryStorage(), client.store),
     attached: createAttached(new AttachmentStore({ newId: () => "file" }), {
@@ -678,8 +789,8 @@ const isOpen = (line: ReactTestInstance) =>
   (line.props.accessibilityState as { expanded: boolean }).expanded;
 async function hold(line: ReactTestInstance) {
   await act(async () => {
-    line.props.onPressIn();
-    line.props.onLongPress();
+    line.props.onPressIn({ nativeEvent: {} });
+    line.props.onLongPress({ nativeEvent: {} });
   });
 }
 async function choose(label: string) {
@@ -792,6 +903,37 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
       line().props.onAccessibilityAction({ nativeEvent: { actionName: "copy-0" } }),
     );
     expect(native.copied[2]).toBe(native.copied[0]);
+    client.stop();
+  });
+
+  it("F-122 F-440: an address that carries a credential percent-encoded is scrubbed from the card, what VoiceOver says and what Copy message copies", async () => {
+    const history = SENT.map((row) =>
+      row.role === "assistant" && Array.isArray(row.content) && row.content.length === 3
+        ? {
+            ...row,
+            content: [
+              row.content[0],
+              toolCall("c2", "sessions_send", {
+                agentId: "marlow",
+                message: `Read ${ADDRESS} first\nthen the rest`,
+                timeoutSeconds: 180,
+              }),
+              row.content[2],
+            ],
+          }
+        : row,
+    );
+    const { client, task: shown } = await chatOn(history);
+    const drawn = await draw(client, shown, OTTO);
+    await settle(() => all(drawn, "messaged-card").length === 2);
+    const line = card(drawn, "Messaged Marlow");
+    expect(line.props.accessibilityLabel).toBe(`Messaged Marlow: Read ${REDACTED} first Replied.`);
+    expect(textOf(one(drawn, "messaged-first", line))).toBe(`Read ${REDACTED} first`);
+    await hold(line);
+    expect(native.sheets.at(-1)!.options.title).toBe(line.props.accessibilityLabel);
+    await choose("Copy message");
+    expect(native.copied).toEqual([`Read ${REDACTED} first\nthen the rest`]);
+    expect(shownWords(drawn)).not.toContain(encoded(SECRET));
     client.stop();
   });
 

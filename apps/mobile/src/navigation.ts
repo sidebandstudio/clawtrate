@@ -11,7 +11,8 @@
 // is in the stack, Home's place shows it, and a task opened from it goes Back to it, past its
 // bot's tasks; on iPhone Duo unfolded it stays beside that task's chat. "Open in <bot>" on a
 // Messaged card pushes that task's chat over the one it was chosen in, which stays under it, and
-// Back goes to it (`opened`, `backFrom`). Pure, so the unit tests cover it.
+// Back goes to it (`opened`, `backFrom`), as does the task on top going (`dropped`, `afterGone`).
+// Pure, so the unit tests cover it.
 
 import type { ClawtrateState, ConnectionError, Task } from "@clawtrate/core";
 import { COMPOSER_WORDS } from "./presentation/composer.ts";
@@ -42,30 +43,57 @@ export function back(route: Route): Route {
   }
 }
 
+/** The task whose chat a route shows: a task's, or a new task's once its first message made it. */
+export function chatOf(route: Route): string | null {
+  return route.name === "task" || route.name === "new" ? route.key : null;
+}
+
 /**
  * "Open in <bot>" from the chat on `now`: the task's route, opened from a message, and the chat to
- * keep under it, which Back goes to, as it would have gone back itself. One chat is kept: a task
- * opened from the one on top keeps that one, and the one under it goes. From the chat that the one
- * on top was opened from, it is Back.
+ * keep under it, which Back goes to, as it would have gone back itself. A task just created here is
+ * kept as its route has it. One chat is kept: a task opened from the one on top keeps that one, and
+ * the one under it goes. From the chat that the one on top was opened from, it is Back.
  */
 export function opened(
   now: Route,
   under: Route | null,
   target: { botId: string; key: string },
 ): { route: Route; under: Route | null } {
-  if (now.name !== "task" || now.key === target.key) return { route: now, under };
-  if (now.from === "message" && under?.name === "task" && under.key === target.key)
+  const key = chatOf(now);
+  if (key === null || key === target.key) return { route: now, under };
+  if (now.name === "task" && now.from === "message" && under && chatOf(under) === target.key)
     return { route: under, under: null };
-  const { name, botId, key } = now;
+  const route: Route = { name: "task", botId: target.botId, key: target.key, from: "message" };
+  if (now.name !== "task") return { route, under: now };
+  const { botId } = now;
   return {
-    route: { name: "task", botId: target.botId, key: target.key, from: "message" },
-    under: now.from === "search" ? { name, botId, key, from: "search" } : { name, botId, key },
+    route,
+    under:
+      now.from === "search"
+        ? { name: "task", botId, key, from: "search" }
+        : { name: "task", botId, key },
   };
 }
 
 /** Where Back goes from `route`, with the chat a message opened it over, if one is kept. */
 export function backFrom(route: Route, under: Route | null): Route {
   return route.name === "task" && route.from === "message" && under ? under : back(route);
+}
+
+/**
+ * Where a task's chat goes once its task is gone, archived or deleted here or no longer listed:
+ * to the chat a message opened it over, when one is kept, and else to its bot's tasks. Its own
+ * route is let go, so the list holding the task again doesn't bring its chat back.
+ */
+export function afterGone(route: Route, under: Route | null): Route {
+  if (route.name !== "task") return route;
+  return route.from === "message" && under ? under : { name: "bot", botId: route.botId };
+}
+
+/** The chat to go back to when the task a message opened over it is no longer listed; else null. */
+export function dropped(route: Route, under: Route | null, state: ClawtrateState): Route | null {
+  if (route.name !== "task" || route.from !== "message" || !under) return null;
+  return current(route, state) === route ? null : afterGone(route, under);
 }
 
 /** A route whose bot or task the gateway no longer lists falls back to what still exists. */

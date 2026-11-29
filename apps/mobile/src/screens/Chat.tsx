@@ -801,6 +801,7 @@ export function Chat({
     approvals: transcript?.approvals ?? [],
     questions: transcript?.questions ?? [],
     redact,
+    excerpt: redactExcerpt,
   };
   const viewOf = (row: ChatShownRow): MessagedView | null => {
     if (!transcript) return null;
@@ -808,12 +809,12 @@ export function Chat({
       const card = selected?.botMessages.find((each) => each.toolCallId === row.callId);
       const run = card && transcript.runs.find((each) => each.id === card.runId);
       const step = card && run?.steps.find((each) => each.id === card.stepId);
-      return card ? messaged.same(rowKey(row), messagedView(card, step, run, messagedEnv)) : null;
+      return card ? messagedView(card, step, run, messagedEnv) : null;
     }
     if (row.kind === "received") {
       const message = transcript.interSession.find((each) => each.itemId === row.itemId);
       const run = transcript.runs.find((each) => each.id === row.runId);
-      return message ? messaged.same(rowKey(row), receivedView(message, run, messagedEnv)) : null;
+      return message ? receivedView(message, run, messagedEnv) : null;
     }
     return null;
   };
@@ -1211,8 +1212,10 @@ export function Chat({
     effort: task.effort ?? null,
   }));
 
-  // Each draw keeps only the rows it draws: one with none lets go of every row.
+  // Each draw keeps only the rows it draws: one with none lets go of every row, and of every card's
+  // view.
   const draw = drawn();
+  const sameView = messaged.same();
   let body: ReactNode;
   if (!online && !hasConversation) {
     // Nothing loaded to show; what the task was last seen doing is still said.
@@ -1304,7 +1307,8 @@ export function Chat({
           const next = rows[index + 1];
           const above = inColumn(previous);
           const below = inColumn(next);
-          const view = viewOf(row);
+          const made = viewOf(row);
+          const view = made && sameView(rowKey(row), made);
           // 16 points when the sender changes or a card comes or ends, 4 within one sender.
           const changes =
             (previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row)) ||

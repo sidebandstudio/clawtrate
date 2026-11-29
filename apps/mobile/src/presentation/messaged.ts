@@ -4,9 +4,11 @@
 // recipient's task is its "Message from" card; one no run started is a "Message from" line. The
 // states are core's (`selectMessageCards`, forward only from the last selection) and every word is
 // the desktop's (`packages/ui/src/cards/model.ts`). "Open in <bot>" goes only to a task this
-// phone lists; otherwise the card says what the desktop's says of such a task. What the gateway
-// sent is scrubbed of this device's credentials before it is shown, spoken or copied. Pure, so the
-// unit tests cover it.
+// phone lists; otherwise the card says what the desktop's says of such a task. Every text the
+// gateway sent is scrubbed whole, as an action's is (`scrubText`, which also finds a credential
+// percent-encoded), and a text core cut loses a piece of one at its edges too (`excerpt`), before
+// its first line, what VoiceOver says or what Copy takes is read from it. The state is said as it
+// is shown: "Last seen working" while the connection is lost. Pure, so the unit tests cover it.
 
 import {
   BOT_MESSAGE_TOOL,
@@ -44,7 +46,7 @@ import {
 } from "../../../../packages/ui/src/cards/model.ts";
 import type { RawContent } from "../../../../packages/ui/src/cards/raw.ts";
 import { viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
-import type { ShownRaw } from "./action-details.ts";
+import { scrubText, type ShownRaw } from "./action-details.ts";
 import { createLast } from "./kept.ts";
 
 /** Any credential this device holds, scrubbed out of a text (`Secrets.redact`). */
@@ -184,9 +186,15 @@ export type MessagedEnv = {
   approvals: ApprovalCard[];
   questions: QuestionCard[];
   redact: Redact;
+  /** The same for a text core cut to its bound: a credential's piece at its edges goes too. */
+  excerpt: Redact;
 };
 
-const named = (bot: Bot, redact: Redact): Bot => ({ ...bot, name: redact(bot.name) });
+/** A text the gateway sent, scrubbed whole as an action's is; `cut` when core cut it to its bound. */
+const scrub = (text: string, env: MessagedEnv, cut = false) =>
+  scrubText(cut ? env.excerpt(text) : text, env.redact);
+
+const named = (bot: Bot, env: MessagedEnv): Bot => ({ ...bot, name: scrub(bot.name, env) });
 
 function openIn(
   target: { botId: string; key: string } | null,
@@ -197,8 +205,8 @@ function openIn(
   if (!target) return null;
   if (!env.listed(target.botId, target.key)) return { line: NOT_LISTED_LINE };
   return {
-    label: env.redact(`Open in ${name}`),
-    spoken: env.redact(`Open this message in ${name}'s task`),
+    label: `Open in ${name}`,
+    spoken: `Open this message in ${name}'s task`,
     ...target,
     runId,
   };
@@ -211,60 +219,53 @@ export function messagedView(
   run: Run | undefined,
   env: MessagedEnv,
 ): MessagedView {
-  const { redact } = env;
   const key = botMessageKey(card);
   const recipient = recipientName(card, env.bots);
-  const recipientBot = named(botFor(env.bots, recipient.id, recipient.name), redact);
-  const sender = env.bot ?? botFor(env.bots, null, "The bot");
+  const recipientBot = named(botFor(env.bots, recipient.id, recipient.name), env);
+  const sender = named(env.bot ?? botFor(env.bots, null, "The bot"), env);
   const [mark, word, tone] = MESSAGED_STATES[key];
-  const first = firstLineOf(card.text);
+  // The call's payload is kept whole or not at all (`isMessagedStep`), so its texts aren't cut; an
+  // error may be the step's own, which core may have cut, so it is scrubbed as a run's ending is.
+  const text = card.text === null ? null : scrub(card.text, env);
+  const error = card.error === null ? null : scrub(card.error, env, true);
+  const first = firstLineOf(text);
+  const shown = env.lost && LIVE_STATES.has(key) ? `Last seen ${word.toLowerCase()}` : word;
   let back: CameBack;
   if (key === "working") {
-    const phrase = recipientPhrase(env.transcripts, card.recipient.sessionKey, card.recipientRunId);
+    const at = recipientPhrase(env.transcripts, card.recipient.sessionKey, card.recipientRunId);
+    const phrase = at === null ? null : scrub(at, env, true);
     back = {
       kind: "live",
       who: recipientBot,
-      phrase: redact(
-        env.lost ? `Last seen ${(phrase ?? "working").toLowerCase()}` : (phrase ?? "Working"),
-      ),
+      phrase: env.lost ? `Last seen ${(phrase ?? "working").toLowerCase()}` : (phrase ?? "Working"),
     };
   } else if (key === "replied" && card.reply) {
     back = {
       kind: "reply",
       who: recipientBot,
       at: card.resultAt === null ? "" : clockOf(card.resultAt),
-      text: redact(card.reply.text),
+      text: scrub(card.reply.text, env),
     };
   } else {
-    const names = { sender: sender.name, recipient: recipient.name, task: null };
+    const names = { sender: sender.name, recipient: recipientBot.name, task: null };
     back = {
       kind: "note",
       who: recipientBot,
       name: recipientBot.name,
-      text: redact(botMessageNote(key, card, names, env.approvals, run)),
-      error:
-        (key === "failed" || key === "recipient-failed") && card.error ? redact(card.error) : null,
+      text: botMessageNote(key, { ...card, error }, names, env.approvals, run),
+      error: (key === "failed" || key === "recipient-failed") && error ? error : null,
     };
   }
   return {
     verb: MESSAGED_WORDS.messaged,
     who: recipientBot,
-    first: redact(first),
-    state: {
-      mark,
-      word: env.lost && LIVE_STATES.has(key) ? `Last seen ${word.toLowerCase()}` : word,
-      tone,
-    },
-    spoken: redact(`Messaged ${recipient.name}: ${first} ${word}.`),
-    sent: {
-      who: named(sender, redact),
-      verb: sentVerb(key),
-      at: clockOf(card.requestedAt),
-      text: card.text === null ? null : redact(card.text),
-    },
+    first,
+    state: { mark, word: shown, tone },
+    spoken: `Messaged ${recipientBot.name}: ${first} ${shown}.`,
+    sent: { who: sender, verb: sentVerb(key), at: clockOf(card.requestedAt), text },
     back,
-    open: openIn(recipientTask(card), recipient.name, card.recipientRunId, env),
-    message: card.text === null ? null : redact(card.text),
+    open: openIn(recipientTask(card), recipientBot.name, card.recipientRunId, env),
+    message: text,
     raw: {
       kind: "call",
       stepId: card.stepId,
@@ -272,7 +273,7 @@ export function messagedView(
       startedAt: card.requestedAt,
       endedAt: card.endedAt,
       ids: botMessageIds(card),
-      error: step?.status === "failed" && card.error ? redact(card.error) : null,
+      error: step?.status === "failed" ? error : null,
       running: step ? step.status === "running" || step.status === "waiting" : false,
       truncated: step?.truncated ?? false,
     },
@@ -288,18 +289,17 @@ export function receivedView(
   run: Run | undefined,
   env: MessagedEnv,
 ): MessagedView {
-  const { redact } = env;
   const sender = senderOf(message, env.bots);
-  const who = named(botFor(env.bots, sender.id, sender.name), redact);
+  const who = named(botFor(env.bots, sender.id, sender.name), env);
   const raw: RawSource = { kind: "incoming", content: incomingRaw(message, run) };
-  const text = redact(message.text);
+  const text = scrub(message.text, env, message.cut?.includes("text"));
   if (!run)
     return {
       verb: MESSAGED_WORDS.from,
       who,
       first: "",
       state: null,
-      spoken: redact(`Message from ${sender.name}`),
+      spoken: `Message from ${who.name}`,
       sent: { who: null, verb: "", at: "", text },
       back: null,
       open: null,
@@ -308,29 +308,32 @@ export function receivedView(
     };
   const state = receivedState(run);
   const [mark, word, tone] = RECEIVED_STATES[state];
-  const first = firstLineOf(message.text);
-  const me = env.bot?.name ?? "This bot";
+  const first = firstLineOf(text);
+  const shown = env.lost && state === "working" ? "Last seen working" : word;
+  const me = scrub(env.bot?.name ?? "This bot", env);
   const pending = receivedPending(state, run, env.approvals, env.questions);
+  // The run's error, which core may have cut to its bound, as a run's ending says it.
+  const failure = run.error && { ...run.error, message: scrub(run.error.message, env, true) };
   return {
     verb: MESSAGED_WORDS.from,
     who,
-    first: redact(first),
-    state: { mark, word: env.lost && state === "working" ? "Last seen working" : word, tone },
-    spoken: redact(`Message from ${sender.name}: ${first} ${word}.`),
+    first,
+    state: { mark, word: shown, tone },
+    spoken: `Message from ${who.name}: ${first} ${shown}.`,
     sent: { who, verb: "sent", at: clockOf(message.timestamp), text },
     back:
       state === "working"
         ? null
         : {
             kind: "note",
-            who: env.bot ? named(env.bot, redact) : null,
-            name: redact(me),
-            text: redact(receivedNote(state, me, pending?.kind ?? null, run)),
+            who: env.bot ? named(env.bot, env) : null,
+            name: me,
+            text: receivedNote(state, me, pending?.kind ?? null, { error: failure }),
             error: null,
           },
     open:
       message.sourceSessionKey && sender.id
-        ? openIn({ botId: sender.id, key: message.sourceSessionKey }, sender.name, null, env)
+        ? openIn({ botId: sender.id, key: message.sourceSessionKey }, who.name, null, env)
         : null,
     message: text,
     raw,
@@ -361,15 +364,22 @@ export function rawToCopy(raw: ShownRaw): string | null {
 
 /**
  * The view last given under each key, kept while a new one says the same: a card is drawn again
- * only when what it shows changed, not each time the run that it reads streams.
+ * only when what it shows changed, not each time the run that it reads streams. Each draw of the
+ * chat starts a frame, the function this returns, which keeps only the views it was given, so a
+ * card gone from the chat is let go, as its drawn row is (`createDrawn`).
  */
-export function createSameView(): (key: string, view: MessagedView) => MessagedView {
-  const last = new Map<string, { said: string; view: MessagedView }>();
-  return (key, view) => {
-    const said = JSON.stringify(view);
-    const found = last.get(key);
-    if (found?.said === said) return found.view;
-    last.set(key, { said, view });
-    return view;
+export function createSameView(): () => (key: string, view: MessagedView) => MessagedView {
+  type Kept = { said: string; view: MessagedView };
+  let kept = new Map<string, Kept>();
+  return () => {
+    const last = kept;
+    kept = new Map();
+    return (key, view) => {
+      const said = JSON.stringify(view);
+      const found = last.get(key) ?? kept.get(key);
+      const now = found?.said === said ? found : { said, view };
+      kept.set(key, now);
+      return now.view;
+    };
   };
 }

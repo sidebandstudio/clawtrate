@@ -288,6 +288,7 @@ async function opened(history: unknown[] = HISTORY, first: Screen = {}) {
       return session.apply(command);
     },
     redact: secrets.redact,
+    redactExcerpt: secrets.excerpt,
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts: createDrafts(memoryStorage(), client.store),
     // Files have checks of their own (attachments.test.ts).

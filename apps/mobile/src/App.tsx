@@ -21,11 +21,13 @@ import { Search, type SearchTarget } from "./screens/Search.tsx";
 import { Settings } from "./screens/Settings.tsx";
 import type { OpenTarget } from "./components/MessagedCard.tsx";
 import {
+  afterGone,
   back,
   backFrom,
   connectView,
   created,
   current,
+  dropped,
   HOME,
   inShell,
   keptMismatch,
@@ -111,6 +113,14 @@ function Screens() {
 
   const keep = settled(route, state);
   if (keep !== route) setRoute(keep);
+  // A task a message opened over another chat that the list no longer holds: back to that chat,
+  // letting go of its route and of the card it opened at.
+  const gone = dropped(route, under, state);
+  if (gone) {
+    setRoute(gone);
+    setUnder(null);
+    setArrive(null);
+  }
   const found = current(route, state);
   const bot = found.name === "home" ? undefined : state.bots.find((b) => b.id === found.botId);
   const task =
@@ -141,12 +151,12 @@ function Screens() {
         onBack={() => setRoute(HOME)}
         {...(searching ? { backLabel: SEARCH_SCREEN_WORDS.back } : {})}
         onOpenTask={(key) => setRoute({ name: "task", botId: bot.id, key })}
-        // Archived or deleted here, its chat closes for good: a Restore doesn't reopen it.
-        onTaskGone={(key) =>
-          setRoute((now) =>
-            now.name === "task" && now.key === key ? { name: "bot", botId: now.botId } : now,
-          )
-        }
+        // Archived or deleted here, its chat closes for good: a Restore doesn't reopen it. One a
+        // message opened over another chat goes back to that chat.
+        onTaskGone={(key) => {
+          setRoute((now) => (now.name === "task" && now.key === key ? afterGone(now, under) : now));
+          setArrive((now) => (now?.key === key ? null : now));
+        }}
         onNewTask={
           canWrite(state.connection) ? () => setRoute((now) => newTask(now, bot.id)) : undefined
         }
@@ -205,12 +215,21 @@ function Screens() {
     setUnder(next.under);
     setRoute(next.route);
   };
-  // The chat kept under the one on top, while it is there and its task is listed.
+  // The chat kept under the one on top, while it is there: its listed task, or one just created
+  // here that the list doesn't have yet.
   const beneath =
-    shown.name === "task" && shown.from === "message" && under?.name === "task" ? under : null;
+    shown.name === "task" &&
+    shown.from === "message" &&
+    (under?.name === "task" || under?.name === "new")
+      ? under
+      : null;
   const beneathBot = beneath && state.bots.find((each) => each.id === beneath.botId);
+  const beneathKey = beneath?.key ?? null;
   const beneathTask =
-    beneath && (state.tasksByBot[beneath.botId] ?? []).find((t) => t.key === beneath.key);
+    beneath && beneathKey !== null
+      ? ((state.tasksByBot[beneath.botId] ?? []).find((t) => t.key === beneathKey) ??
+        (beneath.name === "new" ? startedTask(beneath.botId, beneathKey) : undefined))
+      : undefined;
   const covered =
     beneath && beneathBot && beneathTask && beneathTask.key !== task?.key ? (
       <Chat
@@ -222,7 +241,9 @@ function Screens() {
         onBack={() => {}}
         onRead={onRead}
         covered
-        {...(beneath.from === "search" ? { backLabel: SEARCH_SCREEN_WORDS.back } : {})}
+        {...(beneath.name === "task" && beneath.from === "search"
+          ? { backLabel: SEARCH_SCREEN_WORDS.back }
+          : {})}
       />
     ) : null;
   const chatsTask =
