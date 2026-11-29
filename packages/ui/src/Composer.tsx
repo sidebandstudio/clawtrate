@@ -672,7 +672,9 @@ export function Composer({
   }, [files, drawn]);
 
   // The host takes a file once the gateway's limits admit it: at once when it is chosen, or
-  // after a reconnect brings a policy that does.
+  // after a reconnect brings a policy that does. Its key stays in `handing` for good: a render
+  // between the host's answer and its settle must not hand the file over again, and `info` or
+  // `error` guards it from then on. Each chosen file has a key of its own.
   const handing = useRef(new Set<string>());
   useEffect(() => {
     for (const chip of files) {
@@ -692,14 +694,9 @@ export function Composer({
         .arrayBuffer()
         .then((data) => bridge.attach({ name: file.name, type: chip.mimeType, data }))
         .then(
-          (info) => {
-            handing.current.delete(key);
-            settle({ info, file: null }, info);
-          },
-          (error: unknown) => {
-            handing.current.delete(key);
-            settle({ error: error instanceof Error ? error.message : String(error) });
-          },
+          (info) => settle({ info, file: null }, info),
+          (error: unknown) =>
+            settle({ error: error instanceof Error ? error.message : String(error) }),
         );
     }
   }, [files, ceilings, bridge]);
