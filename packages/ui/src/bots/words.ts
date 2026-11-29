@@ -354,6 +354,34 @@ export function landedLine(
   return "Clawtrate hasn't seen it in the gateway's lists yet, so it can't say which bots can use it.";
 }
 
+/**
+ * Above the account list, when some bots' account reads failed (#1292): who, so the rows aren't taken
+ * for all of them. One bot by name, two as "A and B", more as "A, B and 4 more", in the bots' own
+ * order. Null when no bot's read failed. True of any failed read: it says nothing of why.
+ */
+export function failedReadsNote(
+  accounts: Pick<AccountsState, "bindings">,
+  bots: ReadonlyArray<Pick<Bot, "id" | "name">>,
+): string | null {
+  const place = (id: string) => {
+    const at = bots.findIndex((bot) => bot.id === id);
+    return at < 0 ? bots.length : at;
+  };
+  const names = accounts.bindings
+    .filter((binding) => binding.evidence.status === "failed")
+    .map((binding) => binding.botId)
+    .sort((a, b) => place(a) - place(b))
+    .map((id) => bots.find((bot) => bot.id === id)?.name ?? id);
+  if (names.length === 0) return null;
+  const who =
+    names.length === 1
+      ? names[0]
+      : names.length === 2
+        ? `${names[0]} and ${names[1]}`
+        : `${names[0]}, ${names[1]} and ${names.length - 2} more`;
+  return `Couldn't load the gateway's accounts for ${who}. The accounts below may not be all of them.`;
+}
+
 /** The refreshed read after an interruption can still confirm a single new shared account. */
 export function recoveredSignInAccount(
   signIn: Pick<SignInState, "stage" | "method" | "result"> | null,
