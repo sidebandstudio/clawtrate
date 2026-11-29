@@ -34,13 +34,17 @@ import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket, WebSocketServer } from "ws";
-import { INBOUND_MEDIA_ROUTE } from "@clawtrate/core";
+import { INBOUND_MEDIA_ROUTE, PICTURE_FETCH_MS } from "@clawtrate/core";
 import { callGateway, openInstance, openOperator } from "../../../tools/dev-gateway/src/cli.ts";
 import { IOS_STREAM_HOLD_FILE, parseJsonOutput } from "../../../tools/dev-gateway/src/env.ts";
 import type { OperatorSession } from "../../../tools/dev-gateway/src/operator.ts";
 import { decodePng } from "../../../tools/brand/src/png.ts";
 import { clockTime } from "../../../packages/ui/src/format.ts";
-import { PICTURE_REASONS, SENT_PICTURE_LINES } from "../src/presentation/sent-files.ts";
+import {
+  PICTURE_REASONS,
+  pictureLogLine,
+  SENT_PICTURE_LINES,
+} from "../src/presentation/sent-files.ts";
 
 const run = promisify(execFile);
 const REPO = join(import.meta.dirname, "../../..");
@@ -337,6 +341,12 @@ export async function viewerFailure(
 export const scrollTo = (selector: Selector, direction: "UP" | "DOWN", ms = 30_000): Step => ({
   scrollUntilVisible: { element: selector, direction, timeout: ms },
 });
+
+/**
+ * Until the screen is still, 5 s at most. After a drag a list glides on, and the keyboard it put
+ * away still goes: iOS takes a touch then as the end of the glide, and what is under it gets none.
+ */
+export const still: Step = { waitForAnimationToEnd: { timeout: 5_000 } };
 
 /** What a `typeInto` step meant to type, for the failure's message. */
 type Typing = { field: string; text: string; secret: boolean; label: string };
@@ -2831,6 +2841,215 @@ export async function pictureFailure(
     console.log("F-557: what explains the failure couldn't be gathered; Maestro's failure stands.");
     return error;
   }
+}
+
+/**
+ * How long F-557 waits for its picture at the protected address, or for its line saying it didn't
+ * load: the app's own limit for the read (`PICTURE_FETCH_MS`), and as long again for a loaded
+ * runner's pace (#878).
+ */
+export const PICTURE_WAIT_MS = 2 * PICTURE_FETCH_MS;
+/** F-557's tap on Try again under its picture that didn't load, as Maestro's output names it. */
+export const PICTURE_TRY_AGAIN = "Tap Try again under the picture, once";
+/** The wait after it, where a second failure fails F-557. */
+export const PICTURE_AGAIN = "The picture loads after Try again; a second failure ends here";
+
+/**
+ * F-557's steps for its picture at the protected address once the task is open, by patterns of
+ * the rows' text: `shown`, the picture's; `failed`, its line saying it didn't load; `moved`, the
+ * redirected picture's line. `first` waits for the picture or its line, then needs the picture
+ * and moved's line. `again` is a person's next try: one tap on the Try again that only a picture
+ * that didn't load shows, as long a wait again, and moved's line, which `first` didn't reach.
+ */
+export function farPictureSteps(shown: string, failed: string, moved: string) {
+  const row = (text: string) => ({ id: "sent-picture", text });
+  return {
+    first: [
+      waitFor(row(`(?:${shown}|${failed})`), PICTURE_WAIT_MS),
+      see(row(shown)),
+      see(row(moved)),
+    ],
+    again: [
+      { tapOn: { id: "sent-picture-retry", label: PICTURE_TRY_AGAIN } },
+      {
+        extendedWaitUntil: { visible: row(shown), timeout: PICTURE_WAIT_MS, label: PICTURE_AGAIN },
+      },
+      see(row(moved)),
+    ],
+  };
+}
+
+/**
+ * Each way the front's `asked` requests break F-557's rules, in fixed words: they are exactly
+ * `routes` (`frontRoute`), in any order, each a GET with no cookie, though each answer set one.
+ * Each ticket request carries `issued`, the token the gateway gave this device, in its one
+ * Authorization field, each bytes request none, and no address holds the token.
+ */
+function readProblems(
+  asked: readonly FrontRequest[],
+  issued: string | null,
+  routes: readonly string[],
+): string[] {
+  const got = asked.map((request) => frontRoute(request.url)).sort();
+  const want = [...routes].sort();
+  const token = issued !== null && issued.length > 8 ? issued : null;
+  const holds = (request: FrontRequest) =>
+    request.url.includes(token!) ||
+    [...new URL(request.url, "https://front").searchParams].some(
+      ([name, value]) => name.includes(token!) || value.includes(token!),
+    );
+  const is = (request: FrontRequest, kind: string) => frontRoute(request.url).startsWith(kind);
+  return [
+    got.join() !== want.join() && `it was asked for ${got.join(", ") || "nothing"}`,
+    asked.some((request) => request.method !== "GET") && "a request wasn't a GET",
+    asked.some((request) => request.cookie !== undefined) && "a request carried a cookie",
+    token === null && "the gateway gave this device no token there",
+    asked.some(
+      (request) =>
+        is(request, "ticket") &&
+        (request.authorizations !== 1 || request.authorization !== `Bearer ${token}`),
+    ) && "a ticket request didn't carry the device's token in its one Authorization field",
+    asked.some((request) => is(request, "media") && request.authorizations !== 0) &&
+      "a bytes request carried an Authorization field",
+    token !== null && asked.some(holds) && "an address held the token",
+  ].filter((problem): problem is string => typeof problem === "string");
+}
+
+/**
+ * Whether the gateway was only slow to answer `request`: its connection to the app closed with no
+ * answer (the app gave up at `PICTURE_FETCH_MS`; an answer of the front's own always has one), the
+ * connection to the gateway not failed, and the gateway's answer, if it has come since, a 200.
+ */
+const gatewaySlow = (request: FrontRequest) =>
+  request.ended === "closed" &&
+  request.status === undefined &&
+  !request.gateway?.failed &&
+  (request.gateway?.status ?? 200) === 200;
+
+/**
+ * How much of the app's limit (`PICTURE_FETCH_MS`) a read whose ticket the gateway answered with a
+ * 200 may leave unused, by the front's clock, and still earn F-557 a tap on Try again: a tenth,
+ * 3 s. The front sees less than the limit: the app's time starts before its ticket request
+ * reaches the front, and its abort can stop a bytes request before the front sees it. In the one
+ * CI capture of that shape, 29.3 s passed from the ticket to the bytes' close (#878). More would
+ * let in a read the app gave up on for another reason, with time it didn't use.
+ */
+export const PICTURE_LEFT_MS = PICTURE_FETCH_MS / 10;
+
+/**
+ * Whether shot's first read, `read` (its requests in order), failed for a slow gateway alone, in
+ * the shapes CI has shown, where `PICTURE_FETCH_MS` covers the ticket and the bytes together:
+ * - its ticket alone, which the gateway was only slow to answer (`gatewaySlow`);
+ * - its ticket, which the gateway answered with a 200, then no request for the bytes, or one the
+ *   gateway was only slow to answer, the two using up all but `PICTURE_LEFT_MS` of the limit
+ *   from the ticket's arrival to the end: the bytes request's close, or the ticket's answer.
+ */
+function slowGateway(read: readonly FrontRequest[]): boolean {
+  const [ticket, bytes, ...more] = read;
+  if (!ticket || more.length > 0 || frontRoute(ticket.url) !== "ticket for shot") return false;
+  if (!bytes && gatewaySlow(ticket)) return true;
+  const end = bytes ? bytes.at + (bytes.ms ?? 0) : ticket.at + (ticket.ms ?? 0);
+  return (
+    ticket.ended === "sent" &&
+    ticket.gateway?.status === 200 &&
+    (!bytes || (frontRoute(bytes.url) === "media for shot" && gatewaySlow(bytes))) &&
+    end - ticket.at >= PICTURE_FETCH_MS - PICTURE_LEFT_MS
+  );
+}
+
+/**
+ * The requests of shot's first read that earn F-557 one tap on Try again (#878), from the front's
+ * `asked` requests once its first steps at the protected address failed, or null: a read the
+ * gateway was only slow to answer (`slowGateway`), with moved's ticket the only other request,
+ * and the rules for the token and cookies kept (`readProblems`). So a ticket or bytes request the
+ * front answered itself, an answer the gateway gave other than a 200, a connection to it that
+ * failed, a read that ended with time left, a second bytes request, and a cookie or token where
+ * none may be fail at once. The app's reason is checked once the picture shows
+ * (`triedPictureAgain`): its log is slow to read.
+ */
+export function slowRead(
+  asked: readonly FrontRequest[],
+  issued: string | null,
+): FrontRequest[] | null {
+  const read = asked.filter((request) => frontRoute(request.url).endsWith(" for shot"));
+  const routes = ["ticket for moved", ...read.map((request) => frontRoute(request.url))];
+  return slowGateway(read) && readProblems(asked, issued, routes).length === 0 ? read : null;
+}
+
+/**
+ * Each way the front's `asked` requests break F-557's rules once its picture showed, in fixed
+ * words (`readProblems`): moved's ticket, shot's ticket and shot's bytes, each asked once. After
+ * a tap on Try again for `slow` (`slowRead`), also each request of `slow`: one more ticket, and
+ * the closed bytes request when there was one. `slow` must be shot's first requests, and still a
+ * read the gateway was only slow to answer. The read that showed the picture asked for its ticket
+ * and then its bytes.
+ */
+export function farReadProblems(
+  asked: readonly FrontRequest[],
+  issued: string | null,
+  slow: readonly FrontRequest[] | null,
+): string[] {
+  const problems = readProblems(asked, issued, [
+    "ticket for moved",
+    "ticket for shot",
+    "media for shot",
+    ...(slow ?? []).map((request) => frontRoute(request.url)),
+  ]);
+  const shot = asked.filter((request) => frontRoute(request.url).endsWith(" for shot"));
+  if (slow && (slow.some((request, index) => shot[index] !== request) || !slowGateway(slow)))
+    problems.push("shot's first read isn't one the gateway was only slow to answer");
+  const shown = shot.slice(slow?.length ?? 0).map((request) => frontRoute(request.url));
+  if (problems.length === 0 && shown.join() !== "ticket for shot,media for shot")
+    problems.push("shot's ticket wasn't asked for before its bytes");
+  return problems;
+}
+
+/**
+ * F-557's read of its picture at the protected address, by `run` (`steps`): `first`, from the
+ * open task to the picture. When those steps fail and the front's requests say the gateway was
+ * only slow to answer the picture's read (`slowRead`), `again`, one tap on Try again as a person
+ * takes it (`farPictureSteps`), where a second failure fails. Resolves with that read's requests
+ * when it tapped, or null. Any other failure is thrown as it was, with no tap.
+ */
+export async function readPictureFar(
+  run: (name: string, commands: Step[]) => Promise<string>,
+  front: Pick<Front, "requests" | "issued">,
+  first: Step[],
+  again: Step[],
+): Promise<FrontRequest[] | null> {
+  try {
+    await run("picture-far", first);
+    return null;
+  } catch (error) {
+    const slow = slowRead(front.requests, front.issued());
+    if (!slow) throw error;
+    await run("picture-far-again", again);
+    return slow;
+  }
+}
+
+/** The app's record for a picture whose read ran past `PICTURE_FETCH_MS`. */
+const TOO_SLOW = pictureLogLine({ status: "failed", reason: "too-slow" });
+
+/**
+ * The run's notice for F-557's picture at the protected address, loaded after one tap on Try
+ * again for `slow` (`readPictureFar`): that it tapped, and the front's line for each request of
+ * that read, its time and the gateway's (`describeFrontRequests`), which names no address, path
+ * or token. `reasons` are the app's since the steps began (`pictureReasons`): the tap was earned
+ * only if the app gave up for the time alone, so none, or any other, is thrown.
+ */
+export function triedPictureAgain(
+  slow: readonly FrontRequest[],
+  reasons: readonly string[],
+): ReportLine {
+  if (reasons.length === 0 || reasons.some((reason) => reason !== TOO_SLOW))
+    throw new Error(
+      `F-557: the picture loaded after one tap on Try again, but the app's reason for its first failure wasn't ${TOO_SLOW}: ${reasons.join(", ") || "(none in the app's log)"}`,
+    );
+  return {
+    message: `F-557: the picture at the protected address didn't load in time, and one tap on Try again loaded it. The slow ${slow.length === 1 ? "request" : "requests"}: ${describeFrontRequests(slow).split("\n").join("; then ")}`,
+    type: "notice",
+  };
 }
 
 /** This Mac's own address on its network, never loopback: en0's, or the first there is. */

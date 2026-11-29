@@ -174,8 +174,18 @@ function drawnRow(message: OutgoingMessage, connected: boolean, answersHere: boo
 }
 
 /**
+ * What VoiceOver reads of a message in the outbox: its words and its state, and its caption too
+ * when the caption says more than the state does, as "The gateway took it, but its history
+ * doesn't show it" under "Sent".
+ */
+export function outgoingLabel(row: Pick<OutgoingRow<string>, "text" | "status" | "caption">) {
+  const more = row.caption !== null && !row.status.includes(row.caption);
+  return `${row.text}, ${row.status}${more ? `. ${row.caption}` : ""}`;
+}
+
+/**
  * What VoiceOver says next of a message you sent: its state each time it changes, "Sent" once
- * the gateway accepted it or history holds it; null once you took it away. A message gone from
+ * the gateway accepted it or history holds it; null once you took it away or cancelled it. A message gone from
  * the outbox proves nothing until the task's history is loaded from the gateway it was written
  * for (`historyRead`): until then, nothing new is said.
  */
@@ -186,6 +196,8 @@ export function spokenState(
   historyRead: boolean,
   answersHere = false,
 ): string | null {
+  // Cancelled: it was never sent, and nothing more is said of it.
+  if (message?.status === "cancelled") return null;
   if (message) return outgoingRow(message, connected, true, answersHere).status;
   const W = OUTBOX_WORDS;
   const onItsWay = said === W.sending || said === W.reconnect || said === W.checking;

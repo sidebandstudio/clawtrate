@@ -721,6 +721,61 @@ describe("touching and holding a message on iPhone (#54)", () => {
     reading.client.stop();
   });
 
+  it("in a bot's bubble, each sideways scroller's content takes the hold below the scroller, so it still scrolls, and a hold there opens the menu", async () => {
+    // React Native's iOS scroll view doesn't scroll while a view above it holds the touch.
+    const wide = [
+      "| Disk | Used | Log |",
+      "| --- | --- | --- |",
+      "| root | 61% | [the log](https://example.com/log) |",
+      "",
+      "```",
+      "df -h /",
+      "```",
+    ].join("\n");
+    const { client } = await opened({
+      rows: [
+        {
+          role: "assistant",
+          content: [{ type: "text", text: wide }],
+          timestamp: AT,
+          __openclaw: { id: "b1", seq: 1 },
+        },
+      ],
+    });
+    const drawn = await draw(client);
+    const bubble = theirs(drawn);
+    const scrollers = bubble.findAll(
+      (node) => (node.type as unknown) === "ScrollView" && node.props.horizontal === true,
+    );
+    expect(scrollers).toHaveLength(2);
+    for (const [scroller, word] of [
+      [scrollers[0]!, "61%"],
+      [scrollers[1]!, "df -h /"],
+    ] as const) {
+      // From a word in it, the first view upward that takes the hold is below the scroller.
+      let holder = scroller.find(
+        (node) => (node.type as unknown) === "Text" && textOf(node) === word,
+      ).parent;
+      while (holder && holder !== scroller && typeof holder.props.onLongPress !== "function")
+        holder = holder.parent;
+      expect(holder).not.toBe(scroller);
+      expect(holder!.props).toMatchObject({ accessible: false, delayLongPress: 500 });
+      await act(async () => {
+        holder!.props.onPressIn();
+        holder!.props.onLongPress();
+      });
+      expect(sheet().choices).toEqual(["Reply", "React", "Copy", "Select Text"]);
+      await choose("Cancel");
+    }
+    // The link in the table keeps its own presses, below the hold.
+    const link = bubble.find(
+      (node) => typeof node.type === "string" && node.props.accessibilityRole === "link",
+    );
+    expect(link.props.onPress).toBeTypeOf("function");
+    expect(link.props.onLongPress).toBeTypeOf("function");
+    client.stop();
+  });
+
   it("VoiceOver has the sheet's choices as custom actions: on your bubble, and on each part of the bot's, whose link keeps its own presses", async () => {
     const { client } = await opened();
     const drawn = await draw(client);

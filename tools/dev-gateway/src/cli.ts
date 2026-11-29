@@ -2323,8 +2323,33 @@ export function isTransportFailure(error: unknown): boolean {
   // other than `gateway call`, such as `approvals get`, report that as a `cli_error`. They word
   // a connect the gateway didn't finish within the CLI's fixed 15 s as "gateway closed (4000):
   // connect timeout" (#883); `gateway call` reports the same as a transport error.
-  return /"type":\s*"gateway_transport_error"|Gateway not reachable at |gateway closed \(4000\): connect timeout/.test(
-    text,
+  return (
+    /"type":\s*"gateway_transport_error"|Gateway not reachable at |gateway closed \(4000\): connect timeout/.test(
+      text,
+    ) || isConnectTimeout(error)
+  );
+}
+
+/**
+ * The CLI's own failure when its `connect` request to the gateway timed out (#1233). In OpenClaw
+ * 2026.10.6, 2026.11.10 and 2026.11.11 the gateway client times that request out with
+ * `GatewayClientRequestTimeoutError` and wraps it in an error whose message is its name and
+ * words, and `gateway call` and `agent` print that message on stdout as their `cli_error`. They
+ * send their own request only once the connect has finished, so it wasn't sent. A request that
+ * timed out after the connect names its own method instead.
+ */
+const CONNECT_TIMED_OUT = "GatewayClientRequestTimeoutError: gateway request timeout for connect";
+
+/**
+ * A command that failed with `CONNECT_TIMED_OUT`: its output holds exactly one top-level `ok:
+ * false` failure, of any type, and that one is a `cli_error` with exactly those words.
+ */
+function isConnectTimeout(error: unknown): boolean {
+  const failures = commandFailures(error);
+  return (
+    failures.length === 1 &&
+    failures[0]!.type === "cli_error" &&
+    failures[0]!.message === CONNECT_TIMED_OUT
   );
 }
 
@@ -2528,7 +2553,10 @@ export function isTurnTransportFailure(error: unknown): boolean {
 export function neverReachedGateway(error: unknown): boolean {
   const text = error instanceof Error ? error.message : String(error);
   if (/Gateway agent call timed out|\(accepted run /.test(text)) return false;
-  return /Gateway not reachable at |connect timeout|Opening handshake has timed out/.test(text);
+  return (
+    /Gateway not reachable at |connect timeout|Opening handshake has timed out/.test(text) ||
+    isConnectTimeout(error)
+  );
 }
 
 /**

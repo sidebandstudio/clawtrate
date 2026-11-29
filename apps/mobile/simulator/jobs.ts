@@ -30,7 +30,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, the app switcher covers Settings", // 4 (3 to 6)
     "F-427:", // 5 (3 to 8)
     "on iPhone, a dropped connection", // 6 (3 to 14)
-    "F-068 F-073 F-097 F-106:", // new, not timed yet
+    "F-068 F-073 F-097 F-106:", // 16, on one run
   ],
   [
     "F-015 F-017 F-019 F-562:", // 7 (6 to 10), with the job's pairing
@@ -45,14 +45,14 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, Settings shows", // 17 (9 to 25)
     "on iPhone, a bot whose tasks the gateway failed", // 6 (5 to 10)
     "F-557:", // 12 (8 to 15)
+    "F-112 F-113 F-114 F-292 F-302 F-303:", // new, not timed yet
   ],
   [
     "on iPhone, a paired gateway that repeats", // 12 (8 to 16)
     "on iPhone, a long bot name", // 16 (11 to 24)
     "F-017:", // 13 (10 to 21)
     "F-115:", // 13 (8 to 16)
-    "F-112 F-113 F-114 F-292 F-302 F-303:", // new, not timed yet
-    "F-243 F-260 F-283:", // new, not timed yet
+    "F-243 F-260 F-283:", // 25, on one slow run
   ],
 ];
 
