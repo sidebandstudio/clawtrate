@@ -109,6 +109,7 @@ export function SelectText({
               testID="add-to-chat"
               label={W.addToChat}
               variant="primary"
+              style={{ minHeight: TOUCH.taskRow }}
               onPress={() => {
                 onAddToChat(selectedText(text, selection));
                 onClose();
@@ -118,6 +119,7 @@ export function SelectText({
           <Button
             testID="select-copy"
             label={W.copy}
+            style={{ minHeight: TOUCH.taskRow }}
             onPress={() => void copyAndSay(selectedText(text, selection))}
           />
         </View>

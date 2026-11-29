@@ -444,13 +444,6 @@ export function Chat({
   const link = { connected: online, closed: state.connection.status === "disconnected" };
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const writes = canWrite(state.connection);
-  const actions = useMessageActions({
-    taskKey: task.key,
-    transcript,
-    botName: bot.name,
-    writes,
-    connection: state.connection,
-  });
   // A task opens at its start, its title in view; the reader follows the end
   // once they reach it, as section 18 has it.
   const following = useRef(false);
@@ -490,6 +483,14 @@ export function Chat({
   // The gateway this chat was opened on: Send and Resend go only to it (`sendWait`).
   const opened = useOpenedOn(state.connection);
   const wait = sendWait(opened, state);
+  const actions = useMessageActions({
+    taskKey: task.key,
+    transcript,
+    botName: bot.name,
+    writes,
+    connection: state.connection,
+    opened,
+  });
 
   // The strip's phase: after a drop it says what failed, and the chat doesn't repeat it.
   const phase = useSyncPhase(state, task.key);

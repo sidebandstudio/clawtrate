@@ -24,6 +24,7 @@ import {
   deferred,
   GatewayError,
   memoryStorage,
+  sleep,
   until,
   type FakeGateway,
 } from "../../../packages/core/test/fake-gateway.ts";
@@ -51,6 +52,10 @@ const native = vi.hoisted(() => ({
   copied: [] as string[],
   copies: true,
   reduceMotion: false,
+  /** The app in the foreground, or not. */
+  appState: "active",
+  /** Times the app put an open sheet away. */
+  dismissed: 0,
 }));
 
 vi.mock("react-native", async () => {
@@ -70,6 +75,13 @@ vi.mock("react-native", async () => {
     ActionSheetIOS: {
       showActionSheetWithOptions: (options: Sheet["options"], choose: Sheet["choose"]) =>
         native.sheets.push({ options, choose }),
+      dismissActionSheet: () => void (native.dismissed += 1),
+    },
+    AppState: {
+      get currentState() {
+        return native.appState;
+      },
+      addEventListener: () => ({ remove: () => {} }),
     },
     AccessibilityInfo: {
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
@@ -197,6 +209,8 @@ beforeEach(() => {
   native.copied = [];
   native.copies = true;
   native.reduceMotion = false;
+  native.appState = "active";
+  native.dismissed = 0;
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -322,6 +336,16 @@ const badges = (drawn: Drawn) =>
     role: node.props.accessibilityRole as string,
     text: textOf(node),
   }));
+/** Everything drawn that a person can read or hear: text and accessible names. */
+function shownWords(drawn: Drawn): string {
+  const labels = drawn.renderer.root
+    .findAll((node) => typeof node.props.accessibilityLabel === "string")
+    .map((node) => node.props.accessibilityLabel as string);
+  const values = drawn.renderer.root
+    .findAll((node) => typeof node.props.value === "string")
+    .map((node) => node.props.value as string);
+  return [textOf(drawn.renderer.root), ...labels, ...values].join("\n");
+}
 /** The bot's bubble's parts VoiceOver reads, with the actions each offers. */
 const spokenParts = (drawn: Drawn) =>
   theirs(drawn).findAll(
@@ -443,7 +467,11 @@ describe("touching and holding a message on iPhone (#54)", () => {
       `Is the disk full?\nMy token is ${REDACTED}`,
     );
     expect(all(drawn, "add-to-chat")).toHaveLength(0);
-    expect(all(drawn, "select-copy")).toHaveLength(1);
+    // Its buttons are 44 points tall.
+    const copy = one(drawn, "select-copy");
+    expect(Object.assign({}, ...[copy.props.style({ pressed: false })].flat(2))).toMatchObject({
+      minHeight: 44,
+    });
     await press(one(drawn, "select-text-done"));
     expect(all(drawn, "select-text")).toHaveLength(0);
     client.stop();
@@ -719,6 +747,217 @@ describe("touching and holding a message on iPhone (#54)", () => {
     client.stop();
   });
 
+  it("a sheet acts only where it was opened: a choice once the chat left its task or its gateway, was put away or left the front does nothing", async () => {
+    const { client } = await opened();
+    const drawn = await draw(client);
+    const reactions = () => drawn.commands.filter((command) => command.type === "setReaction");
+    // Another task: the same message id there is not this one's.
+    await hold(drawn, theirs(drawn));
+    await choose("React");
+    await drawn.update({ task: OTHER });
+    await choose(/Thumbs up/);
+    expect(reactions()).toEqual([]);
+    await drawn.update({});
+    // Another gateway at the same address, with the same task and message ids: the open sheet
+    // is put away, and its choice does nothing.
+    await hold(drawn, theirs(drawn));
+    await choose("React");
+    const replaced = (state: ClawtrateState): ClawtrateState => ({
+      ...state,
+      connection: { ...state.connection, gatewayId: "gateway-replacement" },
+    });
+    await drawn.update({ state: replaced });
+    expect(native.dismissed).toBe(1);
+    await choose(/Thumbs up/);
+    expect(reactions()).toEqual([]);
+    await drawn.update({});
+    // The app out of the front: nothing.
+    await hold(drawn, theirs(drawn));
+    native.appState = "background";
+    await choose("Copy");
+    native.appState = "active";
+    // The chat gone: its sheet is put away, and its choice does nothing.
+    await hold(drawn, theirs(drawn));
+    await act(async () => drawn.renderer.unmount());
+    expect(native.dismissed).toBe(2);
+    await choose("Copy");
+    await act(() => sleep(20));
+    expect(native.copied).toEqual([]);
+    expect(reactions()).toEqual([]);
+    client.stop();
+  });
+
+  it("a choice that writes, once the connection no longer writes, does nothing; Copy still copies", async () => {
+    const { client } = await opened();
+    const drawn = await draw(client);
+    const reading = (state: ClawtrateState): ClawtrateState => ({
+      ...state,
+      connection: { ...state.connection, canWrite: false },
+    });
+    await hold(drawn, theirs(drawn));
+    await drawn.update({ state: reading });
+    expect(all(drawn, "read-only")).toHaveLength(1);
+    const asked = native.sheets.length;
+    await choose("React");
+    expect(native.sheets).toHaveLength(asked);
+    await hold(drawn, theirs(drawn));
+    expect(sheet().choices).toEqual(["Copy", "Select Text"]);
+    await drawn.update({});
+    await choose("Copy");
+    await settle(() => native.copied.length === 1);
+    expect(native.copied).toEqual([BOT_TEXT]);
+    client.stop();
+  });
+
+  it("Copy, Select Text and a reply's lines hide what the bubble hides: an address carrying a credential, written percent-encoded, is its link's text", async () => {
+    const encoded = [...SECRET]
+      .map((character) => `%${character.charCodeAt(0).toString(16).padStart(2, "0")}`)
+      .join("");
+    const linked = `See [the report](https://example.com/report?key=${encoded}) now.`;
+    const { client, gateway } = await opened({
+      rows: [
+        {
+          role: "assistant",
+          content: [{ type: "text", text: linked }],
+          timestamp: AT,
+          __openclaw: { id: "b1", seq: 1 },
+        },
+        {
+          role: "user",
+          content: "Which one?",
+          timestamp: AT + 60_000,
+          __openclaw: {
+            id: "u2",
+            seq: 2,
+            replyToId: "b1",
+            replyToPreview: { text: linked, senderLabel: "Otto" },
+          },
+        },
+      ],
+    });
+    const drawn = await draw(client);
+    const hidden = "See the report now.";
+    expect(shownWords(drawn)).not.toContain(encoded);
+    await hold(drawn, theirs(drawn));
+    await choose("Copy");
+    await settle(() => native.copied.length === 1);
+    expect(native.copied).toEqual([hidden]);
+    await hold(drawn, theirs(drawn));
+    await choose("Select Text");
+    expect(one(drawn, "select-text-field").props.value).toBe(hidden);
+    await press(one(drawn, "select-text-done"));
+    await hold(drawn, theirs(drawn));
+    await choose("Reply");
+    expect(one(drawn, "reply-bar-text").children.join("")).toBe(hidden);
+    expect(one(drawn, "reply-quote").props.accessibilityLabel).toBe(`Replying to Otto: ${hidden}`);
+    gateway.handlers["chat.send"] = () => deferred<unknown>().promise;
+    await type(drawn, "That one");
+    await press(one(drawn, "send"));
+    await settle(() => client.state.transcripts[KEY]!.outbox.length === 1);
+    expect(all(drawn, "reply-quote").map((node) => node.props.accessibilityLabel)).toEqual([
+      `Replying to Otto: ${hidden}`,
+      `Replying to Otto: ${hidden}`,
+    ]);
+    expect(shownWords(drawn)).not.toContain(encoded);
+    client.stop();
+  });
+
+  describe("a Send that waits for the gateway to say who it is again", () => {
+    /** Drop the connection and hold the gateway's answer to who it is, as the reconnect asks. */
+    async function reconnecting(client: ClawtrateClient, gateway: FakeGateway) {
+      const named = deferred<unknown>();
+      gateway.handlers["gateway.identity.get"] = () => named.promise;
+      gateway.dropAll();
+      await settle(
+        () =>
+          client.state.connection.status === "connected" &&
+          client.state.connection.gatewayId === null,
+      );
+      return async () => {
+        named.resolve({ deviceId: "gateway-test" });
+        await settle(() => client.state.connection.gatewayId === "gateway-test");
+        await act(() => sleep(30));
+      };
+    }
+
+    it("goes as the reply it was pressed with", async () => {
+      const { client, gateway } = await opened();
+      const drawn = await draw(client);
+      await hold(drawn, theirs(drawn));
+      await choose("Reply");
+      await type(drawn, "Which backups?");
+      const named = await reconnecting(client, gateway);
+      await press(one(drawn, "send"));
+      expect(all(drawn, "composer-waits")).toHaveLength(1);
+      expect(gateway.calls("chat.send")).toEqual([]);
+      await named();
+      await settle(() => gateway.calls("chat.send").length === 1);
+      expect(gateway.calls("chat.send")[0]).toMatchObject({
+        message: "Which backups?",
+        replyToId: "b1",
+      });
+      client.stop();
+    });
+
+    it('"Stop now" pressed as a reply during a run goes as the reply', async () => {
+      const { client, gateway, transcript } = await opened();
+      const drawn = await draw(client);
+      await type(drawn, "Take your time");
+      await press(one(drawn, "send"));
+      await settle(() => transcript().outbox[0]?.status === "sent");
+      await hold(drawn, theirs(drawn));
+      await choose("Reply");
+      await type(drawn, "Stop now");
+      // The history read again after the reconnect is held, so the run still goes when Send does.
+      const reread = deferred<unknown>();
+      gateway.handlers["chat.history"] = () => reread.promise;
+      const named = await reconnecting(client, gateway);
+      await press(one(drawn, "send"));
+      expect(all(drawn, "composer-waits")).toHaveLength(1);
+      await named();
+      expect(transcript().runs.map((run) => run.state)).toContain("running");
+      reread.resolve({ messages: HISTORY, hasMore: false });
+      await settle(() => gateway.calls("chat.send").length === 2);
+      expect(gateway.calls("chat.send")[1]).toMatchObject({ message: "Stop now", replyToId: "b1" });
+      expect(gateway.calls("chat.abort")).toEqual([]);
+      client.stop();
+    });
+
+    it("pressed as no reply, sends nothing once a reply is chosen meanwhile, and the words stay", async () => {
+      const { client, gateway } = await opened();
+      const drawn = await draw(client);
+      await type(drawn, "Is it done?");
+      const named = await reconnecting(client, gateway);
+      await press(one(drawn, "send"));
+      expect(all(drawn, "composer-waits")).toHaveLength(1);
+      // Reply chosen while it waits, as VoiceOver offers it.
+      await act(async () =>
+        yours(drawn).props.onAccessibilityAction({ nativeEvent: { actionName: "reply" } }),
+      );
+      expect(all(drawn, "reply-bar")).toHaveLength(1);
+      await named();
+      expect(gateway.calls("chat.send")).toEqual([]);
+      expect(field(drawn).props.value).toBe("Is it done?");
+      client.stop();
+    });
+  });
+
+  it('"Stop now" written as a reply is sent as a reply during a run, as in the desktop\'s thread', async () => {
+    const { client, gateway, transcript } = await opened();
+    const drawn = await draw(client);
+    await type(drawn, "Take your time");
+    await press(one(drawn, "send"));
+    await settle(() => transcript().outbox[0]?.status === "sent");
+    await hold(drawn, theirs(drawn));
+    await choose("Reply");
+    await type(drawn, "Stop now");
+    await press(one(drawn, "send"));
+    await settle(() => gateway.calls("chat.send").length === 2);
+    expect(gateway.calls("chat.send")[1]).toMatchObject({ message: "Stop now", replyToId: "b1" });
+    expect(gateway.calls("chat.abort")).toEqual([]);
+    client.stop();
+  });
+
   it("in dark, the badges, the quote and the reply bar take the dark palette, and their buttons keep 44-point targets", async () => {
     const { client, gateway } = await opened();
     gateway.handlers["session.reactions.set"] = () => ({ reactions: summary("👍", "me") });
@@ -728,14 +967,15 @@ describe("touching and holding a message on iPhone (#54)", () => {
     await choose(/Thumbs up/);
     await hold(drawn, theirs(drawn));
     await choose("Reply");
+    // The button is 44 points each way around its 28-point badge, with no slop to clip.
     const badge = one(drawn, "reaction");
-    expect(badge.props.style).toMatchObject({
+    expect(badge.props.style).toMatchObject({ minHeight: 44, minWidth: 44 });
+    expect(badge.props.hitSlop).toBeUndefined();
+    expect(badge.findByType("View" as never).props.style).toMatchObject({
       minHeight: 28,
-      minWidth: 44,
       backgroundColor: DARK["accent-soft"],
       borderColor: DARK["accent-line"],
     });
-    expect(badge.props.hitSlop).toEqual({ top: 8, bottom: 8 });
     const clear = one(drawn, "reply-clear");
     expect(clear.props.hitSlop).toBe(6);
     expect(clear.props.style({ pressed: false })).toMatchObject({

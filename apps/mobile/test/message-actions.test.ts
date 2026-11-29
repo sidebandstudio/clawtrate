@@ -4,6 +4,8 @@
 
 import { emptyActivity, mapHistory, type Transcript } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { REDACTED } from "../src/host/secrets.ts";
+import { shownSource } from "../src/markdown.ts";
 import { fullDate } from "../../../packages/ui/src/format.ts";
 import { itemText, REACTIONS } from "../../../packages/ui/src/message-words.ts";
 import {
@@ -100,8 +102,15 @@ describe("a reply on iPhone", () => {
   });
 
   it("still in the outbox, says what it answers as history's line will, from what this device shows", () => {
-    expect(outboxQuoteWords(shown(), "b1", "Otto")).toBe("Otto: It is 91% full.");
-    expect(outboxQuoteWords(shown(), "gone", "Otto")).toBe("A message: a message no longer shown");
+    const asIs = (text: string) => text;
+    expect(outboxQuoteWords(shown(), "b1", "Otto", asIs)).toBe("Otto: It is 91% full.");
+    expect(outboxQuoteWords(shown(), "gone", "Otto", asIs)).toBe(
+      "A message: a message no longer shown",
+    );
+    // The message's text as its bubble shows it (`shownSource`).
+    expect(outboxQuoteWords(shown(), "b1", "Otto", (text) => text.toUpperCase())).toBe(
+      "Otto: IT IS 91% FULL.",
+    );
   });
 });
 
@@ -183,5 +192,33 @@ describe("F-243: Select Text on iPhone", () => {
     expect(selectedText("It is 91% full.", { start: 4, end: 4 })).toBe("It is 91% full.");
     expect(selectedText("It is 91% full.", null)).toBe("It is 91% full.");
     expect(selectedText("It is 91% full.", { start: 10, end: 400 })).toBe("full.");
+  });
+});
+
+describe("what Copy, Select Text and a reply's line take of a message on iPhone", () => {
+  const SECRET = "device-token-7f3a9c2e";
+  const redact = (text: string) => text.replaceAll(SECRET, REDACTED);
+  const encoded = [...SECRET]
+    .map((character) => `%${character.charCodeAt(0).toString(16).padStart(2, "0")}`)
+    .join("");
+
+  it("is the Markdown as written, scrubbed, its links, code and pictures kept where they carry no credential", () => {
+    const text = `**See** [the report](https://example.com/r) and \`${SECRET}\`:\n\n![a chart](https://example.com/c.png)`;
+    expect(shownSource(text, redact)).toBe(
+      `**See** [the report](https://example.com/r) and \`${REDACTED}\`:\n\n![a chart](https://example.com/c.png)`,
+    );
+  });
+
+  it("cuts a link, picture or definition whose address carries a credential, percent-encoded or as written, to what the bubble shows of it", () => {
+    expect(shownSource(`See [the *report*](https://example.com/?k=${encoded}) now.`, redact)).toBe(
+      "See the *report* now.",
+    );
+    expect(shownSource(`See [it](https://example.com/?k=${SECRET}).`, redact)).toBe("See it.");
+    expect(shownSource(`A ![chart](https://example.com/c.png?k=${encoded}) here.`, redact)).toBe(
+      "A chart here.",
+    );
+    expect(
+      shownSource(`Read [the log][log].\n\n[log]: https://example.com/?k=${encoded}\n`, redact),
+    ).toBe("Read [the log][log].\n\n\n");
   });
 });

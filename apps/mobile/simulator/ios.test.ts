@@ -51,6 +51,7 @@ import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-fil
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
+import { reactionName } from "../../../packages/ui/src/message-words.ts";
 import { DETAIL_SHOWN_CHARS, detailText } from "../../../packages/ui/src/strip-detail.ts";
 import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
 import { WebSocket, WebSocketServer } from "ws";
@@ -3016,14 +3017,13 @@ describe("the iOS app", () => {
     const history = async () =>
       (await gatewayCall<{ messages?: Row[] }>("chat.history", { sessionKey: key, limit: 40 }))
         .messages ?? [];
+    // The gateway's reactions in the task, by the id of the message each is on.
     const reactions = async () =>
-      Object.values(
-        (
-          await gatewayCall<{
-            reactions?: Record<string, Array<{ emoji: string; count: number }>>;
-          }>("session.reactions.list", { sessionKey: key })
-        ).reactions ?? {},
-      ).flat();
+      (
+        await gatewayCall<{
+          reactions?: Record<string, Array<{ emoji: string; count: number }>>;
+        }>("session.reactions.list", { sessionKey: key })
+      ).reactions ?? {};
     // Touch and hold the bot's message: the system's sheet with what applies.
     const holdAnswer = (name: string, choice: string) =>
       steps(name, [
@@ -3076,26 +3076,39 @@ describe("the iOS app", () => {
       await steps("held-copied", [waitGone("Select Text", 10_000), see({ id: "transcript" })]);
       expect(pasteboard()).toBe(answer);
 
-      // React: a badge under the message with its count, on the gateway too; pressed again,
-      // it goes from both.
+      // React: a badge under the message with its count, on the gateway too, on that message's
+      // row; pressed again, it goes from both.
+      const answerId = await until(
+        "the answer's row",
+        async () =>
+          (await history()).find(
+            (m) => m.role === "assistant" && JSON.stringify(m).includes(answer),
+          )?.__openclaw?.id,
+      );
+      const badge = reactionName({ emoji: "👍", count: 1, mine: true }, true);
       await holdAnswer("held-react", "React");
       await steps("held-reacted", [
         tap(".*Thumbs up"),
-        waitFor({ id: "reaction" }, 30_000),
+        waitFor({ id: "reaction", text: lit(badge) }, 30_000),
         notSee({ id: "reaction-refused" }),
       ]);
-      await until("the reaction on the gateway", async () => {
+      await until("the reaction on the answer's row on the gateway", async () => {
         const listed = await reactions();
-        return listed.length === 1 && listed[0]!.emoji === "👍" && listed[0]!.count === 1;
+        return (
+          Object.keys(listed).join() === answerId &&
+          listed[answerId]?.length === 1 &&
+          listed[answerId][0]!.emoji === "👍" &&
+          listed[answerId][0]!.count === 1
+        );
       });
       await shoot("held-reacted");
       await steps("held-unreacted", [
-        tap({ id: "reaction" }),
+        tap({ id: "reaction", text: lit(badge) }),
         waitGone({ id: "reaction" }, 30_000),
       ]);
       await until(
         "the reaction gone from the gateway",
-        async () => (await reactions()).length === 0,
+        async () => ((await reactions())[answerId] ?? []).length === 0,
       );
 
       // Reply: the bar names the message with Clear; sent, the reply carries the gateway's

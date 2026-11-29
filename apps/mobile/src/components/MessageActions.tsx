@@ -8,13 +8,24 @@
 // (F-260). VoiceOver has the menu's choices as custom actions on the message. A hold opens the
 // sheet only when the conversation stayed still under the finger, and never moves it; the hold
 // is on the bubble alone, and a link in it takes its own touch first, so links and file rows
-// keep their own presses.
+// keep their own presses. A sheet acts only where it was opened: a choice made once the chat has
+// gone, left the front, or shows another gateway than the one it was opened on, or one that
+// writes once the connection no longer does, does nothing, and leaving the chat or its gateway
+// puts an open sheet away. What Copy, Select Text and a reply's line take of a message is what
+// its bubble shows (`shownSource`).
 
-import type { ConnectionState, Transcript } from "@clawtrate/core";
-import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import {
+  gatewayStamp,
+  sameStamp,
+  type ConnectionState,
+  type GatewayStamp,
+  type Transcript,
+} from "@clawtrate/core";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
   ActionSheetIOS,
+  AppState,
   Pressable,
   View,
   type AccessibilityActionEvent,
@@ -22,6 +33,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { shownSource } from "../markdown.ts";
 import {
   messageOf,
   REACTIONS,
@@ -66,7 +78,12 @@ export type MessageEnv = {
   scrolls: { readonly current: number };
   reply: (target: ReplyTarget) => void;
   select: (text: string) => void;
+  /** Show the system's sheet, titled when `title` isn't empty; a choice acts only where opened. */
+  sheet: (title: string, choices: SheetChoice[]) => void;
 };
+
+/** A choice in a sheet: its words, whether it writes, and what it does. */
+type SheetChoice = { label: string; writes: boolean; act: () => void };
 
 const say = (words: string) =>
   AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
@@ -84,6 +101,7 @@ export function useMessageActions({
   botName,
   writes,
   connection,
+  opened,
 }: {
   taskKey: string;
   transcript: Transcript | undefined;
@@ -91,9 +109,66 @@ export function useMessageActions({
   writes: boolean;
   /** The connection, whose gateway the composer's draft belongs to. */
   connection: Pick<ConnectionState, "gatewayId" | "target">;
+  /** The gateway the chat was opened on (`useOpenedOn`): the one its sheets act on. */
+  opened: GatewayStamp;
 }) {
   const { drafts } = useRuntime();
+  const { scheme } = useTheme();
   const scrolls = useRef(0);
+  // Where the chat is now, for a sheet whose choice comes later; whether it is still here; and
+  // whether a sheet is open.
+  const latest = useRef({ taskKey, connection, opened, writes });
+  const mounted = useRef(false);
+  const showing = useRef(false);
+  const dismiss = () => {
+    if (!showing.current) return;
+    showing.current = false;
+    ActionSheetIOS.dismissActionSheet();
+  };
+  useEffect(() => {
+    latest.current = { taskKey, connection, opened, writes };
+  });
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      dismiss();
+    };
+  }, []);
+  // The chat shows another gateway than the one it was opened on: an open sheet goes.
+  const onItsGateway = sameStamp(opened, gatewayStamp(connection));
+  useEffect(() => {
+    if (!onItsGateway) dismiss();
+  }, [onItsGateway]);
+  /** The chat is still here, in front, on the gateway a sheet opened on, and writes if it must. */
+  const still = (at: { taskKey: string; stamp: GatewayStamp }, write: boolean) => {
+    const now = latest.current;
+    return (
+      mounted.current &&
+      AppState.currentState === "active" &&
+      now.taskKey === at.taskKey &&
+      sameStamp(at.stamp, now.opened) &&
+      sameStamp(at.stamp, gatewayStamp(now.connection)) &&
+      (!write || now.writes)
+    );
+  };
+  const sheet = (title: string, choices: SheetChoice[]) => {
+    const at = { taskKey, stamp: opened };
+    showing.current = true;
+    ActionSheetIOS.showActionSheetWithOptions(
+      {
+        ...(title ? { title } : {}),
+        options: [...choices.map((choice) => choice.label), W.cancel],
+        cancelButtonIndex: choices.length,
+        userInterfaceStyle: scheme,
+      },
+      (index) => {
+        showing.current = false;
+        const choice = choices[index];
+        if (choice && still(at, choice.writes)) choice.act();
+      },
+    );
+  };
   const [replying, setReplying] = useState<{ draft: string; target: ReplyTarget } | null>(null);
   const [selecting, setSelecting] = useState<{ draft: string; text: string } | null>(null);
   // The composer's draft, where the chat is now; asked only while a reply or the sheet is open.
@@ -108,6 +183,7 @@ export function useMessageActions({
         scrolls,
         reply: (target) => setReplying({ draft: here(), target }),
         select: (text) => setSelecting({ draft: here(), text }),
+        sheet,
       }
     : null;
   return {
@@ -171,7 +247,6 @@ export function HeldMessage({
   children: ReactNode;
 }) {
   const { send, redact } = useRuntime();
-  const { scheme } = useTheme();
   const [pending, setPending] = useState<PendingReaction[]>([]);
   const [refused, setRefused] = useState<string | null>(null);
   const counter = useRef(0);
@@ -187,7 +262,7 @@ export function HeldMessage({
   const shown = shownReactions(env.transcript.reactions?.[messageId], pending);
   const reacts = env.writes && reactsIn(env.transcript);
   const actions = messageActions({ writes: env.writes, reacts: reactsIn(env.transcript) });
-  const text = () => redact(messageOf(env.transcript, messageId)?.text ?? "");
+  const text = () => shownSource(messageOf(env.transcript, messageId)?.text ?? "", redact);
 
   const react = (emoji: string) => {
     const remove = shown.some((reaction) => reaction.emoji === emoji && reaction.mine);
@@ -209,41 +284,36 @@ export function HeldMessage({
     );
   };
   const chooseReaction = () =>
-    ActionSheetIOS.showActionSheetWithOptions(
-      {
-        options: [...REACTIONS.map(({ emoji, name }) => `${emoji} ${name}`), W.cancel],
-        cancelButtonIndex: REACTIONS.length,
-        userInterfaceStyle: scheme,
-      },
-      (chosen) => {
-        const reaction = REACTIONS[chosen];
-        if (reaction) react(reaction.emoji);
-      },
+    env.sheet(
+      "",
+      REACTIONS.map(({ emoji, name }) => ({
+        label: `${emoji} ${name}`,
+        writes: true,
+        act: () => react(emoji),
+      })),
     );
   const act = (action: MessageAction) => {
     if (action === "reply") {
       const target = replyTarget(env.transcript, messageId, env.botName);
       if (target)
-        env.reply({ ...target, sender: redact(target.sender), text: redact(target.text) });
+        env.reply({
+          ...target,
+          sender: redact(target.sender),
+          text: shownSource(target.text, redact),
+        });
     } else if (action === "react") chooseReaction();
     else if (action === "copy") void copyAndSay(text());
     else env.select(text());
   };
-  const openMenu = () => {
-    const time = messageTime(env.transcript, messageId);
-    ActionSheetIOS.showActionSheetWithOptions(
-      {
-        ...(time ? { title: time } : {}),
-        options: [...actions.map((action) => W[action]), W.cancel],
-        cancelButtonIndex: actions.length,
-        userInterfaceStyle: scheme,
-      },
-      (chosen) => {
-        const action = actions[chosen];
-        if (action) act(action);
-      },
+  const openMenu = () =>
+    env.sheet(
+      messageTime(env.transcript, messageId),
+      actions.map((action) => ({
+        label: W[action],
+        writes: action === "reply" || action === "react",
+        act: () => act(action),
+      })),
     );
-  };
   const spoken: Spoken = {
     accessibilityActions: actions.map((action) => ({ name: action, label: W[action] })),
     onAccessibilityAction: ({ nativeEvent }) => {
@@ -289,8 +359,9 @@ export function HeldMessage({
 
 /**
  * The reactions on a message, as small badges under it: its emoji and its count, yours on the
- * accent's soft fill. Where the connection writes and the gateway takes reactions, each is a
- * button with a 44-point target that adds yours or takes yours away.
+ * accent's soft fill, 28 points tall. Where the connection writes and the gateway takes
+ * reactions, each is a button 44 points each way around its badge that adds yours or takes yours
+ * away.
  */
 function Reactions({
   shown,
@@ -305,8 +376,6 @@ function Reactions({
 }) {
   const { c } = useTheme();
   if (shown.length === 0) return null;
-  // Drawn 28 points tall and at least 44 wide; a pressed one reaches 44 points tall.
-  const reach = (TOUCH.taskRow - 28) / 2;
   return (
     <View
       testID="reactions"
@@ -315,8 +384,8 @@ function Reactions({
         flexWrap: "wrap",
         justifyContent: side === "user" ? "flex-end" : "flex-start",
         columnGap: S["space-1"],
-        rowGap: reach * 2 + 2,
-        marginTop: S["space-1"],
+        // A button's own bounds hold the room around its badge.
+        marginTop: reacts ? 0 : S["space-1"],
       }}
     >
       {shown.map((reaction) => {
@@ -348,11 +417,10 @@ function Reactions({
             accessibilityRole="button"
             accessibilityLabel={reactionName(reaction, true)}
             accessibilityState={{ selected: reaction.mine }}
-            hitSlop={{ top: reach, bottom: reach }}
             onPress={() => onPress(reaction.emoji)}
-            style={pill}
+            style={{ minHeight: TOUCH.taskRow, minWidth: TOUCH.taskRow, justifyContent: "center" }}
           >
-            {inside}
+            <View style={pill}>{inside}</View>
           </Pressable>
         ) : (
           <View
@@ -400,7 +468,12 @@ export function ReplyQuote({
   reference: { text: string | null; sender: string | null };
 }) {
   const { redact } = useRuntime();
-  const words = redact(replyQuoteWords(reference));
+  const words = redact(
+    replyQuoteWords({
+      sender: reference.sender,
+      text: reference.text === null ? null : shownSource(reference.text, redact),
+    }),
+  );
   return <QuoteLine words={words} />;
 }
 
@@ -415,7 +488,10 @@ export function OutboxQuote({
   const { redact } = useRuntime();
   const replyToId = env?.transcript.outbox.find((each) => each.id === messageId)?.replyToId;
   if (!env || !replyToId) return null;
-  return <QuoteLine words={redact(outboxQuoteWords(env.transcript, replyToId, env.botName))} />;
+  const shown = (text: string) => shownSource(text, redact);
+  return (
+    <QuoteLine words={redact(outboxQuoteWords(env.transcript, replyToId, env.botName, shown))} />
+  );
 }
 
 function QuoteLine({ words }: { words: string }) {

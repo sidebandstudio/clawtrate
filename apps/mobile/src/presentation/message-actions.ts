@@ -69,15 +69,18 @@ export const replyingTo = (target: Pick<ReplyTarget, "sender">) => `Replying to 
 
 /**
  * The line above a reply still in the outbox: what it answers, as the history's line will say it
- * once the gateway holds the reply, from what this device shows of that message.
+ * once the gateway holds the reply, from what this device shows of that message (`shown`).
  */
 export function outboxQuoteWords(
   transcript: Transcript,
   replyToId: string,
   botName: string,
+  shown: (text: string) => string,
 ): string {
   const target = replyTarget(transcript, replyToId, botName);
-  return replyQuoteWords(target ?? { sender: null, text: null });
+  return replyQuoteWords(
+    target ? { sender: target.sender, text: shown(target.text) } : { sender: null, text: null },
+  );
 }
 
 /** When the gateway stored a message, as a long press shows it; "" when it didn't say. */
