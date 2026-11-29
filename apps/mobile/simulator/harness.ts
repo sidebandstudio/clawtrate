@@ -2046,7 +2046,7 @@ export function pictureReasons(log: string): string[] {
  * isn't running when this returns; one that didn't end says why (`NotStopped`), and is never
  * taken as ended. Any other read is given as long again to end, and left to itself after that.
  */
-async function within<T>(
+export async function within<T>(
   read: (signal: AbortSignal, deadline: number) => T | Promise<T>,
   ms: number,
   stoppable = false,
@@ -2688,9 +2688,10 @@ export type Display = {
 
 /**
  * The device's built-in displays and which one is in use. iPhone Duo has two:
- * folded, the outer one is active and the inner one is off.
+ * folded, the outer one is active and the inner one is off. With `limitMs`, a
+ * read that has no answer by then fails.
  */
-export function displays(): Display[] {
+export function displays(limitMs?: number): Display[] {
   mkdirSync(OUTPUT, { recursive: true });
   const file = join(OUTPUT, "displays.json");
   // The JSON output is devicectl's stable one; its text output is not.
@@ -2707,7 +2708,7 @@ export function displays(): Display[] {
       "--json-output",
       file,
     ],
-    { encoding: "utf8" },
+    { encoding: "utf8", timeout: limitMs, killSignal: "SIGKILL" },
   );
   if (result.status !== 0) throw new Error(`devicectl device info displays: ${result.stderr}`);
   const report = JSON.parse(readFileSync(file, "utf8")) as {
