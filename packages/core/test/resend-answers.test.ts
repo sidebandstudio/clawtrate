@@ -229,7 +229,7 @@ describe("answers OpenClaw 2026.10.6, 2026.11.10 and 2026.11.11 give a resend: a
 
   it("'send the same again' to a message the gateway never held is Failed", async () => {
     const task = await openTask();
-    task.gateway.handlers["chat.send"] = refuse(STILL_QUEUED);
+    task.gateway.handlers["chat.send"] = (params) => refuse(STILL_QUEUED)(params as Send);
     task.client.sendMessage(KEY, "First words.");
     await until(() => task.transcript().outbox[0]?.status === "failed");
     // Sent again after that refusal, the same answer is Failed again.
