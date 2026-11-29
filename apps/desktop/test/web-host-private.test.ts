@@ -12,7 +12,7 @@ import {
 } from "@clawtrate/core";
 import { chmodSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo, type Socket } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
@@ -28,7 +28,7 @@ import {
   SESSION_MAX_AGE_S,
   signSession,
 } from "../src/web-host/access.ts";
-import { ACCESS_COOKIE, startWebHost } from "../src/web-host/server.ts";
+import { ACCESS_COOKIE, MAX_WEB_VIEWERS, startWebHost } from "../src/web-host/server.ts";
 
 // The renderer's bridge is typed against the DOM, which this Node test project leaves out.
 const RENDERER_BRIDGE: string = "../src/renderer/bridge-web.ts";
@@ -424,6 +424,55 @@ describe("private web host", () => {
       await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce(), { timeout: 5000 });
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it("F-617: a tab whose session ended before its first bridge goes to sign-in too", async () => {
+    const { base, port } = await start(tempDir("clawtrate-private-"));
+    const reload = vi.fn();
+    // The page loaded with a session that the host no longer takes.
+    class BrowserSocket extends WebSocket {
+      constructor(url: string) {
+        super(url, { headers: { cookie: `${ACCESS_COOKIE}_${port}=1.gone`, origin: base } });
+      }
+    }
+    vi.stubGlobal("location", { protocol: "http:", host: `127.0.0.1:${port}`, reload });
+    vi.stubGlobal("WebSocket", BrowserSocket);
+    try {
+      const failed = vi.fn();
+      void createWebBridge().catch(failed);
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce(), { timeout: 5000 });
+      expect(failed).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a page without a session can neither stop the host nor take a viewer's place", async () => {
+    const { base, port, secret } = await start(tempDir("clawtrate-private-"));
+    const cookie = pair((await signIn(base, secret)).cookie);
+    const upgrade = () =>
+      new Promise<Socket>((resolve, reject) => {
+        const socket = connect(port, "127.0.0.1");
+        socket.on("error", reject);
+        // The answered upgrade, with the host's 4401 close frame after it: never closed back.
+        socket.once("data", () => resolve(socket));
+        socket.write(
+          `GET /bridge HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: ${base}\r\n` +
+            "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n" +
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+        );
+      });
+    const held = await Promise.all(Array.from({ length: MAX_WEB_VIEWERS }, upgrade));
+    try {
+      expect(await openBridge(base, { cookie, origin: base })).toBe("open");
+      // A frame a browser never sends (unmasked): the socket goes, the host stays.
+      const gone = new Promise((resolve) => held[0]!.once("close", resolve));
+      held[0]!.write(Buffer.from([0x81, 0x01, 0x61]));
+      await gone;
+      expect(await openBridge(base, { cookie, origin: base })).toBe("open");
+    } finally {
+      for (const socket of held) socket.destroy();
     }
   });
 

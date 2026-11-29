@@ -155,9 +155,10 @@ export function createRemoteBridge(options: RemoteBridgeOptions): Promise<Clawtr
         for (const waiter of pending.values()) waiter.reject(new HostReplyLost());
         pending.clear();
         if (event.code === ACCESS_REFUSED_CLOSE_CODE) {
-          if (info === null)
+          // Before its first hello too: the page may have loaded just before its session ended.
+          if (options.accessEnded) options.accessEnded();
+          else if (info === null)
             rejectBridge(new Error("This preview needs the access link printed by the host."));
-          else options.accessEnded?.();
           return;
         }
         if (state) {

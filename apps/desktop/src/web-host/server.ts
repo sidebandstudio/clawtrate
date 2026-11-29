@@ -666,16 +666,26 @@ export function startWebHost(options: WebHostOptions) {
     sockets.handleUpgrade(req, socket, head, (ws) => sockets.emit("connection", ws, until));
   });
 
+  /** The sockets admitted as viewers: one accepted only to be closed takes no viewer's place. */
+  let viewers = 0;
+  /** Closes a socket that is no viewer. What it still sends must not take the host down. */
+  const turnAway = (ws: WebSocket, code: number, reason: string) => {
+    ws.on("error", () => ws.terminate());
+    ws.close(code, reason);
+  };
+
   sockets.on("connection", (ws: WebSocket, until: number) => {
     // A session that ended, or expired since it was checked, gets nothing of the host's state.
     if (Date.now() >= until) {
-      ws.close(ACCESS_REFUSED_CLOSE_CODE, "session expired");
+      turnAway(ws, ACCESS_REFUSED_CLOSE_CODE, "session expired");
       return;
     }
-    if (sockets.clients.size > MAX_WEB_VIEWERS) {
-      ws.close(1013, "too many viewers");
+    if (viewers >= MAX_WEB_VIEWERS) {
+      turnAway(ws, 1013, "too many viewers");
       return;
     }
+    viewers += 1;
+    ws.once("close", () => (viewers -= 1));
     // Each tab is its own viewer: its open transcripts are released when it goes away.
     // A whole value this channel cannot carry is not given, so it is never recorded as read.
     const session = createBridgeSession(runtime.client, {
