@@ -190,14 +190,14 @@ function completionId(messages: ChatMessage[]): string {
  * that ends the stream first ends the run while the check still holds it, and the check fails at
  * a step that expects the run held (#1164). A check holds a run at most until the run's
  * `--timeout`, its limit on the gateway, which `runLimit` in apps/mobile/simulator/held-runs.ts
- * derives from the check's steps. This is the longest `--timeout`, F-020's first run's 2447 s
+ * derives from the check's steps. This is the longest `--timeout`, F-020's first run's 2644 s
  * (its flows' limits while held and after release, and a margin for each flow's start, its look at
  * an avatar, the run's own time with the wait for the gateway to report it, and one driver start), and 5 minutes more,
  * so the run's limit and the CLI's wait, 30 s after it, both come first.
  * apps/mobile/test/held-runs.test.ts checks that it covers every held run's `--timeout`.
  * A stream no check releases still ends when it runs out, and its run with it, as before.
  */
-export const STREAM_HOLD_LIMIT_MS = (2447 + 5 * 60) * 1000;
+export const STREAM_HOLD_LIMIT_MS = (2644 + 5 * 60) * 1000;
 
 function heldSession(path: string): string | null {
   try {
