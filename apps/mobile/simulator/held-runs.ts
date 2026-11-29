@@ -5,7 +5,17 @@
 // Maestro limits of those flows. The flows are built here too, so the checks run the same steps
 // their unit test (test/held-runs.test.ts) adds up.
 
-import { lit, notSee, scrollTo, see, tap, waitFor, waitGone, type Step } from "./harness.ts";
+import {
+  lit,
+  MOVES_LIMIT_MS,
+  notSee,
+  scrollTo,
+  see,
+  tap,
+  waitFor,
+  waitGone,
+  type Step,
+} from "./harness.ts";
 
 /** How long Maestro 2.12.1 looks for a command's element when the command names no limit. */
 export const MAESTRO_LOOKUP_MS = 17_000;
@@ -14,9 +24,10 @@ export const FLOW_START_MS = 60_000;
 /**
  * An allowance for each held run's time outside its flows: the check's wait for the gateway to
  * report the run (`until`, 60 s at most), the run's text before its hold (`#stream 20`), the
- * screen reads, screenshots and relaunches between flows, and the run's end after release.
+ * screen reads, screenshots and relaunches between flows, the run's end after release, and a look
+ * at its bot's avatar (`moves`, MOVES_LIMIT_MS).
  */
-export const RUN_OWN_MS = 180_000;
+export const RUN_OWN_MS = 150_000 + MOVES_LIMIT_MS;
 /**
  * An allowance for one start of Maestro's driver in a held run: `steps` gives a driver ten minutes
  * to start on a loaded machine. Its retry isn't counted: a second start in one held run is beyond

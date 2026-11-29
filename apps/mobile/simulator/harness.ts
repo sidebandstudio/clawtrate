@@ -1366,9 +1366,9 @@ export function frame(): { width: number; data: Uint8Array; pointsWide: number |
 // WORKING_LOOP_MS and never holds a pose (`AVATAR_MOTIONS`), so a frame looks like the first only
 // when it lands at about the same point of the loop, or its mirror. By Marlow's bob alone, 4 px at
 // the iPhone's 3x, where a quarter pixel changes an edge's pixels by more than MOTION_TOLERANCE,
-// that is about one frame in seven. A frame is a whole-screen screenshot, decoded here, and can
-// take seconds on a loaded runner, so the eight seconds `moves` used to look could compare only one
-// or two frames with the first.
+// that is about one frame in seven. A frame is a whole-screen screenshot, decoded here. On a hosted
+// runner the first of a look took 8 to 19 s and each one after it 3 to 13 s, so the eight seconds
+// `moves` used to look could compare only one frame with the first.
 
 /** A creature's working pose repeats this often, in milliseconds. */
 export const WORKING_LOOP_MS = 600;
@@ -1386,9 +1386,9 @@ export const MOVES_FRAMES = 6;
 export const MOVES_MIN_MS = 8_000;
 /**
  * When `moves` stops however few frames it has, counted from before its first frame, a frame past
- * it at most: frames of about 4 s each still reach MOVES_FRAMES.
+ * it at most: after a first frame of 19 s, frames of 13 s each still reach MOVES_FRAMES.
  */
-export const MOVES_LIMIT_MS = 30_000;
+export const MOVES_LIMIT_MS = 120_000;
 
 /**
  * What `moves` has seen: how long its first frame took, the frames it compared with that one, by

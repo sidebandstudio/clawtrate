@@ -1,9 +1,9 @@
 // When the Simulator checks say an avatar moves or stands still (#500). F-020 failed once. The
-// likely cause: eight seconds of whole-screen frames on a loaded runner compared only a frame or two
-// with the first, and a frame of the working pose looks like the first about one time in seven. The
-// CI logs hold no frame times, so an animation that stalled under load isn't ruled out. `moves` now
-// compares MOVES_FRAMES frames over MOVES_MIN_MS after the first at the least, and stops at
-// MOVES_LIMIT_MS.
+// likely cause: eight seconds of whole-screen frames on a loaded runner compared only one frame with
+// the first, and a frame of the working pose looks like the first about one time in seven. The failed
+// run's log holds no frame times, and later runs' do (`lookWords`): a frame took 3 to 13 s. An
+// animation that stalled under load isn't ruled out. `moves` now compares MOVES_FRAMES frames over
+// MOVES_MIN_MS after the first at the least, and stops at MOVES_LIMIT_MS.
 
 import {
   AVATAR_FAMILIES,
@@ -49,7 +49,7 @@ function looks(times: number[], by: (frame: number) => number = () => 0, firstMs
 }
 
 /** Frames every `each` ms after `from`, up to `until` more. */
-const every = (each: number, until = 120_000, from = 0) =>
+const every = (each: number, until = 2 * MOVES_LIMIT_MS, from = 0) =>
   Array.from({ length: Math.floor(until / each) }, (_, i) => from + (i + 1) * each);
 
 describe("lookAgain", () => {
@@ -91,22 +91,28 @@ describe("lookAgain", () => {
   });
 
   it("stops at MOVES_LIMIT_MS however few frames it has", () => {
-    const seen = looks(every(12_000));
-    expect(seen.at(-1)).toMatchObject({ frames: 3, ms: 36_000, largest: 0, answer: "still" });
-    expect(seen[1]).toMatchObject({ ms: 24_000, answer: undefined });
+    const seen = looks(every(50_000));
+    expect(seen.at(-1)).toMatchObject({ frames: 3, ms: 150_000, largest: 0, answer: "still" });
+    expect(seen[1]).toMatchObject({ ms: 100_000, answer: undefined });
+  });
+
+  it("reaches MOVES_FRAMES at the pace a hosted runner's slowest look had", () => {
+    // #1204's run: the first frame took 19.2 s and the second 13.1 s more.
+    const seen = looks(every(13_100, MOVES_LIMIT_MS, 19_200), () => 0, 19_200);
+    expect(seen.at(-1)).toMatchObject({ frames: MOVES_FRAMES, ms: 97_800, answer: "still" });
   });
 
   it("starts MOVES_MIN_MS after the first frame, however long that took", () => {
     // A first frame of 7 s, then frames every 250 ms: six of them by 8.5 s, too soon.
-    const seen = looks(every(250, 120_000, 7_000), () => 0, 7_000);
+    const seen = looks(every(250, MOVES_LIMIT_MS, 7_000), () => 0, 7_000);
     expect(seen.at(-1)).toMatchObject({ frames: 32, ms: 7_000 + MOVES_MIN_MS, answer: "still" });
   });
 
   it("counts MOVES_LIMIT_MS from before the first frame", () => {
-    // A first frame of 25 s, then frames every second: the limit comes 5 s after it.
-    const seen = looks(every(1_000, 120_000, 25_000), () => 0, 25_000);
+    // A first frame 5 s before the limit, then frames every second: the limit comes 5 s after it.
+    const seen = looks(every(1_000, 10_000, 115_000), () => 0, 115_000);
     expect(seen.at(-1)).toEqual({
-      firstMs: 25_000,
+      firstMs: 115_000,
       frames: 5,
       ms: MOVES_LIMIT_MS,
       largest: 0,
@@ -122,7 +128,7 @@ describe("lookAgain", () => {
   // F-017 looks at an avatar Reduce Motion holds still and expects still: frames that never
   // differ say so by MOVES_MIN_MS on a runner fast enough for MOVES_FRAMES in that time, by
   // MOVES_FRAMES frames on a slower one, and by MOVES_LIMIT_MS on any.
-  it.each([250, 1_000, 2_000, 5_000, 20_000])(
+  it.each([250, 1_000, 2_000, 5_000, 13_000, 20_000, 50_000])(
     "says still when nothing moves, with frames of %i ms, as soon as its bounds allow",
     (each) => {
       const end = looks(every(each)).at(-1)!;
