@@ -969,6 +969,30 @@ describe('Edit on a held message, its files and its reply (conversation.md, sect
     client.stop();
   });
 
+  it("files copied while another gateway came to answer at the address take nothing back: the message stays held, and the row says so", async () => {
+    const { client, gateway, transcript } = await asked();
+    const drawn = await draw(client);
+    await type(drawn, "Take the map");
+    await attachNotes(drawn);
+    await press(one(drawn, "send"));
+    await settle(() => transcript().outbox[0]?.status === "held");
+    const copied = deferred<void>();
+    drawn.pickers.hold = copied.promise;
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    gateway.handlers["chat.history"] = () => new Promise(() => {});
+    const named = await reconnecting(client, gateway, "gateway-other");
+    await named();
+    await settle(() => client.state.connection.gatewayId === "gateway-other");
+    await act(async () => copied.resolve());
+    await settle(() => all(drawn, "outgoing-note").length === 1);
+    expect(texts(drawn, "outgoing-note")).toEqual([COMPOSER_WORDS.elsewhere]);
+    expect(of(drawn, "takeBackMessage")).toEqual([]);
+    expect(transcript().outbox[0]).toMatchObject({ status: "held" });
+    expect(field(drawn).props.value).toBe("");
+    expect(all(drawn, "attached-file")).toHaveLength(0);
+    client.stop();
+  });
+
   it("a reply chosen while its files are copied stays the reply, and the words still come back", async () => {
     const { client, transcript } = await asked();
     const drawn = await draw(client);

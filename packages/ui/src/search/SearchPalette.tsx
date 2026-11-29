@@ -30,6 +30,7 @@ import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { gatewayLabel, rowTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
+import { withoutSaidErrors } from "../live.ts";
 import { SETTINGS_SECTIONS, type SettingsSection } from "../Settings.tsx";
 import { findIn, indexLinks } from "./match.ts";
 import {
@@ -512,14 +513,19 @@ export function SearchPalette({
     (open: Opening) => {
       // A restart in the same commit leaves this effect the previous render's opening.
       if (open.gen !== generation.current || open.reread) return;
-      const outcome = openingOutcome(latest.current.state, botName, {
-        key: open.key,
-        botId: open.hit.botId,
-        messageId: open.hit.messageId,
-        timestamp: open.hit.timestamp,
-        sessionId: open.sessionId,
-        wasListed: open.wasListed,
-      });
+      const outcome = openingOutcome(
+        latest.current.state,
+        botName,
+        {
+          key: open.key,
+          botId: open.hit.botId,
+          messageId: open.hit.messageId,
+          timestamp: open.hit.timestamp,
+          sessionId: open.sessionId,
+          wasListed: open.wasListed,
+        },
+        withoutSaidErrors,
+      );
       if (outcome === null) return;
       if (outcome.status === "open") {
         if (opened.current === open.key) opened.current = null;

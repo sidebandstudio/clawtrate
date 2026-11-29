@@ -49,6 +49,7 @@ import {
   heldByEngine,
   lifecycleWords,
   outgoingBubbles,
+  saidErrorRow,
   statusLineFor,
   userMessageAfter,
   type StatusLineView,
@@ -667,7 +668,12 @@ type LiveOptions = {
   leaving: { key: string; run: Run } | null;
 };
 
-function buildLive(bot: Bot, task: Task, transcript: Transcript, options: LiveOptions): LiveParts {
+export function buildLive(
+  bot: Bot,
+  task: Task,
+  transcript: Transcript,
+  options: LiveOptions,
+): LiveParts {
   const active = currentRun(transcript);
   const foot: ReactNode[] = [];
   const placed = new Set<string>();
@@ -705,6 +711,9 @@ function buildLive(bot: Bot, task: Task, transcript: Transcript, options: LiveOp
       (run === active || heldByEngine(run, transcript) || run.anchorItemId === null),
   );
   for (const run of transcript.runs) {
+    // Wherever the run's card is drawn, so search, which leaves out the same rows, agrees (#723).
+    const said = saidErrorRow(run);
+    if (said) echoes.add(said);
     if (footRuns.includes(run) || run.anchorItemId === null) continue;
     // A finished run that history holds: its ending sits under its turn.
     const at = nextUser(run.anchorItemId);

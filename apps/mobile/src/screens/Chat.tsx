@@ -1437,8 +1437,11 @@ export function Chat({
               revealing.current = null;
               if (focusOnReveal.current) focusLine();
             }
+            // What comes in can reach a scroll event before its own size change (#1286): a reader
+            // no higher than at the last event hasn't left the end, and it is still followed.
+            const stayed = following.current && contentOffset.y >= scrollY.current - 1;
             following.current =
-              (end || heading.current) &&
+              (end || heading.current || stayed) &&
               openedEvent.current === null &&
               revealing.current === null;
             setAtEnd(end);

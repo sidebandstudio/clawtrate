@@ -43,7 +43,14 @@ import {
   type MessagesState,
   type OpeningHit,
 } from "../../../../packages/ui/src/search/rules.ts";
+import { withoutSaidErrors } from "../../../../packages/ui/src/live.ts";
 import { asksMessages, sameConnection, switchedGateway, type Scope } from "../search.ts";
+
+/**
+ * What this phone's chat draws of a task's history: all of it but a failed run's error row, which
+ * its card says, as the desktop's does (`withoutSaidErrors`).
+ */
+export const drawnHere = withoutSaidErrors;
 
 /** The phone's own words for its search. */
 export const SEARCH_SCREEN_WORDS = {
@@ -343,7 +350,7 @@ export function searchView(input: SearchInput): SearchView {
   }
 
   if (shows.includes("links")) {
-    const rows = indexLinks(state.transcripts).flatMap((link): SearchRow[] => {
+    const rows = indexLinks(state.transcripts, drawnHere).flatMap((link): SearchRow[] => {
       const address = redact(link.address);
       if (!address.toLowerCase().includes(query.toLowerCase())) return [];
       const task = taskByKey.get(link.sessionKey);

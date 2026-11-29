@@ -11,12 +11,25 @@ import {
   type MessageSearch,
   type Task,
   type Transcript,
+  mapHistory,
+  RawTable,
+  runsFromHistory,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { rowTime } from "../../../packages/ui/src/format.ts";
-import { dayAndTime, type MessagesState } from "../../../packages/ui/src/search/rules.ts";
+import { saidErrorRow } from "../../../packages/ui/src/live.ts";
+import {
+  dayAndTime,
+  openingOutcome,
+  type MessagesState,
+} from "../../../packages/ui/src/search/rules.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
-import { searchView, type SearchInput, type SearchRow } from "../src/presentation/search.ts";
+import {
+  drawnHere,
+  searchView,
+  type SearchInput,
+  type SearchRow,
+} from "../src/presentation/search.ts";
 
 const SECRET = "device-token-7f3a9c2e";
 /** A credential with a run of white space in it, as a bootstrap token may be. */
@@ -56,6 +69,7 @@ const history = (key: string, messageId: string, text: string): Transcript =>
     status: "ready",
     hasMore: false,
     error: null,
+    runs: [],
     items: [
       { id: messageId, role: "user", messageId, timestamp: 1, blocks: [{ kind: "text", text }] },
     ],
@@ -207,6 +221,37 @@ describe("the rows", () => {
       `Task Disk plan for Pip, Pip, ${ago(1)}`,
       `Message in Disk almost full on the media box, from a user, ${dayAndTime(NOW - 60_000)}: Clear the cache`,
     ]);
+  });
+
+  it("neither find nor open a failed run's error row, which its card says, as the chat draws it", () => {
+    const failed = [
+      { role: "user", content: "Check it", timestamp: 1, __openclaw: { id: "u-1", seq: 1 } },
+      {
+        role: "assistant",
+        content: "provider down, see https://status.example.com",
+        stopReason: "error",
+        errorMessage: "provider down, see https://status.example.com",
+        timestamp: 2,
+        __openclaw: { id: "a-2", seq: 2, runId: "run-a" },
+      },
+    ];
+    const transcript = {
+      ...history(DISK.key, "unused", ""),
+      items: mapHistory(failed),
+      runs: runsFromHistory(failed, null, { raw: new RawTable(), sessionKey: DISK.key, now: NOW }),
+    } as Transcript;
+    // The card says the row's words: the chat leaves the row to it, and so does search.
+    expect(saidErrorRow(transcript.runs[0]!)).toBe(
+      transcript.items.find((item) => item.messageId === "a-2")?.id,
+    );
+    const now = state({ transcripts: { [DISK.key]: transcript } });
+    const links = view({ query: "status", state: now }).groups.find((g) => g.id === "links");
+    expect(links).toBeUndefined();
+    const hit = { key: DISK.key, botId: "otto", messageId: "a-2", timestamp: 2 };
+    expect(
+      openingOutcome(now, (id) => id, { ...hit, sessionId: null, wasListed: true }, drawnHere)
+        ?.status,
+    ).not.toBe("open");
   });
 
   it("show a link's host, then its whole address, and a link that can't be handed over says why", () => {

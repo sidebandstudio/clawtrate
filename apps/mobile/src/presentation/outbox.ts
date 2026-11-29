@@ -359,7 +359,7 @@ function withFootEndings(
   writes: boolean,
   bots: readonly Pick<Bot, "id" | "name">[] | undefined,
 ): ShownRow[] {
-  const { foot, cardless } = endPlaces(transcript);
+  const { foot } = endPlaces(transcript);
   const runOf = new Map(transcript.outbox.map((message) => [message.id, message.runId]));
   const first = new Map<string, number>();
   const last = new Map<string, number>();
@@ -374,10 +374,7 @@ function withFootEndings(
   });
   const after = new Map<number, ShownRow[]>();
   foot.forEach((run, i) => {
-    // A failure history's last row already says draws once, as that row (`cardless`).
-    const ended = endingRows(run, transcript, bot, writes, bots).filter(
-      (row) => row.kind !== "turn-error" || !cardless.has(run.id),
-    );
+    const ended = endingRows(run, transcript, bot, writes, bots);
     if (ended.length === 0) return;
     const later = foot.slice(i + 1).flatMap((each) => first.get(each.id) ?? []);
     const at = last.get(run.id) ?? (later.length > 0 ? Math.min(...later) - 1 : shown.length - 1);

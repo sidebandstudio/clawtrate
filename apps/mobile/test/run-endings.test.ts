@@ -537,16 +537,44 @@ describe("#55: how a run ended, in the chat's rows", () => {
     expect(stopNotices(t, "Otto", new Map([["run-s", "Try later."]]), null)).toEqual([notice]);
   });
 
-  it("F-102: a failure no message anchors that history's last row already says is drawn once, as that row", async () => {
-    // The gateway's row of the failure names its run; no row of the person's is keyed to it.
+  it("F-102: a failure no message anchors has its card, and its own error row is left to it: one copy", async () => {
+    // The gateway's row of the failure names its run and carries its error; no row of the
+    // person's is keyed to it.
     const { client, transcript } = await opened([
       person("u-1", 1, ASK),
-      reply("a-2", 2, "run-h", [words(REASON)], "error"),
+      { ...reply("a-2", 2, "run-h", [words(REASON)], "error"), errorMessage: REASON },
     ]);
     try {
-      expect(transcript().runs[0]).toMatchObject({ state: "failed", anchorItemId: null });
+      expect(transcript().runs[0]).toMatchObject({
+        state: "failed",
+        anchorItemId: null,
+        errorItemId: expect.any(String),
+      });
       const rows = shown(transcript());
-      expect(rows.map((row) => row.kind)).toEqual(["user", "bot"]);
+      expect(rows.map((row) => row.kind)).toContain("turn-error");
+      expect(rows.map((row) => row.kind)).not.toContain("bot");
+      expect(rows.filter((row) => JSON.stringify(row).includes(REASON))).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-102: this device's failed turn keeps its card, Raw and Try again once history holds its error row", async () => {
+    const { client, gateway, transcript, id } = await failedOwn();
+    try {
+      // History now holds the gateway's row of the failure; none of the person's is keyed to it.
+      gateway.handlers["chat.history"] = () => ({
+        messages: [{ ...reply("a-9", 9, id, [words(REASON)], "error"), errorMessage: REASON }],
+        hasMore: false,
+      });
+      gateway.emit("session.message", { sessionKey: KEY });
+      await until(() => transcript().runs[0]?.errorItemId !== undefined);
+      expect(transcript().runs[0]?.anchorItemId).toBeNull();
+      const rows = shown(transcript());
+      expect(rows.find((row) => row.kind === "turn-error")).toMatchObject({
+        tryAgain: "offered",
+        raw: true,
+      });
       expect(rows.filter((row) => JSON.stringify(row).includes(REASON))).toHaveLength(1);
     } finally {
       client.stop();
