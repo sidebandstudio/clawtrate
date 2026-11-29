@@ -4,6 +4,7 @@
 // checks can cut and restore, a gateway that speaks another protocol, and a
 // protected address for the gateway.
 
+import { isUtf8 } from "node:buffer";
 import { execFile, execFileSync, spawnSync, type ChildProcess } from "node:child_process";
 import {
   closeSync,
@@ -1636,16 +1637,32 @@ export async function until<T>(
 }
 
 /**
- * One connection through the proxy: its request line, whether it opened a WebSocket, whether the
- * gateway answered its `connect` with hello, whether it has closed, and when it opened and closed.
+ * Which side ended a connection through the proxy first: the app, the gateway, or the check's own
+ * proxy (`cut`). A side ended it when it sent a close frame or the end of its stream. A socket that
+ * failed first says neither, so then it is unknown, and `failed` names the socket. `frame` is the
+ * WebSocket close frame that side sent before its end, or null when it ended its socket with none.
+ * The frame's code is null when it named none. Its reason is kept only when it is empty or one of
+ * `CLOSE_REASONS`, and is null otherwise, so no other words are kept.
+ */
+export type ProxiedClose = {
+  by: "app" | "gateway" | "proxy" | "unknown";
+  frame: { code: number | null; reason: string | null } | null;
+  failed?: "app" | "gateway";
+};
+
+/**
+ * One connection through the proxy: whether it asked for a WebSocket, whether the gateway answered
+ * its `connect` with hello, whether it has closed, when it opened and closed, and which side closed
+ * it, once the proxy has seen one end it. What it asked for isn't kept: it could hold a ticket or a
+ * session key, and these are printed.
  */
 export type ProxiedConnection = {
-  line: string;
   upgrade: boolean;
   hello: boolean;
   closed: boolean;
   openedAt: number;
   closedAt: number | null;
+  close?: ProxiedClose;
 };
 
 // The gateway sends hello as one text frame, `{"type":"res",...,"payload":{"type":"hello-ok",...}}`,
@@ -1694,16 +1711,365 @@ export function reconnectedOnce(since: readonly ProxiedConnection[]): boolean {
   return abandoned.length <= MAX_ABANDONED && abandoned.every((each) => !each.hello && each.closed);
 }
 
-/** One line per connection, with times in ms from `from`. */
+/**
+ * The close reasons a failure's message may quote, each a few fixed words. The app's own come from
+ * its core and OpenClaw's client (2026.10.6). The gateway's come from OpenClaw 2026.11.10 for an
+ * operator's connection. Any other reason could hold anything, so it isn't shown.
+ */
+const CLOSE_REASONS = new Set([
+  // The app's, and OpenClaw's client's.
+  "superseded",
+  "protocol mismatch",
+  "pairing request ended",
+  "awaiting pairing approval",
+  "connect rejected",
+  "connect failed",
+  "connect timeout",
+  "connect challenge timeout",
+  "connect challenge missing nonce",
+  "event sequence gap",
+  "tick timeout",
+  // The gateway's.
+  "gateway starting",
+  "slow consumer",
+  "service restart",
+  "gateway shutting down",
+  "credential-replaced",
+  "credential-expired",
+  "device-removed",
+  "invalid-handshake",
+  "gateway-auth-changed",
+  "gateway-policy-changed",
+]);
+
+/** A close frame's reason as the proxy keeps it: empty or one of `CLOSE_REASONS`, or null. */
+const keptReason = (reason: string): string | null =>
+  reason === "" || CLOSE_REASONS.has(reason) ? reason : null;
+
+/** A close's reason in a failure's message: one of `CLOSE_REASONS`, or that it had none or isn't shown. */
+function reasonWords(reason: string | null): string {
+  if (reason === "") return "no reason";
+  return reason !== null && CLOSE_REASONS.has(reason) ? reason : "reason not shown";
+}
+
+/** Which side closed a connection, and the code and reason of its close frame, in words. */
+function closedBy({ by, frame, failed }: ProxiedClose): string {
+  if (by === "proxy") return "by the check's proxy";
+  if (by === "unknown") return `after an error on the ${failed}'s socket, by which side unknown`;
+  if (!frame) return `by the ${by}, with no close frame`;
+  if (frame.code === null) return `by the ${by}, with no close code`;
+  return `by the ${by}, close code ${frame.code} (${reasonWords(frame.reason)})`;
+}
+
+/**
+ * One line per connection, each a WebSocket, with times in ms from `from`, and which side closed it
+ * when the proxy saw that (`ProxiedClose`). One still open whose close the proxy has seen begun is closing.
+ */
 export function describeConnections(since: readonly ProxiedConnection[], from: number): string {
   if (since.length === 0) return "no WebSocket opened";
   return since
     .map((each, index) => {
-      const state = each.closed ? `closed at +${each.closedAt! - from} ms` : "open";
+      const by = each.close ? ` ${closedBy(each.close)}` : "";
+      const state = each.closed
+        ? `closed at +${each.closedAt! - from} ms${by}`
+        : `open${by && `, closing${by}`}`;
       const hello = each.hello ? "hello" : "no hello";
-      return `${index + 1}. ${each.line}: ${hello}, opened at +${each.openedAt - from} ms, ${state}`;
+      return `${index + 1}. WebSocket: ${hello}, opened at +${each.openedAt - from} ms, ${state}`;
     })
     .join("\n");
+}
+
+/** A WebSocket close frame: its code, or null when it names none, and its reason as sent. */
+type CloseFrame = { code: number | null; reason: string };
+
+const WEBSOCKET_UPGRADE = /\r\nupgrade:[ \t]*websocket[ \t]*\r\n/i;
+/** The most of an HTTP head the close watcher reads before it stops looking for frames. */
+const HEAD_LIMIT = 16_384;
+
+/** What the gateway's answer to a WebSocket request settles for both sides' frames. */
+export type Upgrade = { accepted: boolean; deflate: boolean };
+
+/** Whether a side may send a frame that starts with these two bytes, given what came before it. */
+function frameAllowed(
+  first: number,
+  second: number,
+  side: "app" | "gateway",
+  { deflate }: Upgrade,
+  inMessage: boolean,
+): boolean {
+  const opcode = first & 0x0f;
+  const last = (first & 0x80) !== 0;
+  const compressed = (first & 0x40) !== 0;
+  // RSV2 and RSV3 have no meaning, and only the app's frames are masked.
+  if ((first & 0x30) !== 0 || (second & 0x80) !== (side === "app" ? 0x80 : 0)) return false;
+  // A control frame (close, ping, pong) is whole, uncompressed and at most 125 bytes.
+  if (opcode >= 0x8) return opcode <= 0xa && last && !compressed && (second & 0x7f) <= 125;
+  // A message starts with a text or binary frame, and goes on only with continuations.
+  if (opcode === 0x0) return inMessage && !compressed;
+  return opcode <= 0x2 && !inMessage && (!compressed || deflate);
+}
+
+/** A close frame's payload read as a close, or null when its receiver would reject it. */
+function closePayload(payload: Buffer): CloseFrame | null {
+  if (payload.length === 0) return { code: null, reason: "" };
+  if (payload.length === 1) return null;
+  const code = payload.readUInt16BE(0);
+  const reserved = code === 1004 || code === 1005 || code === 1006;
+  const sent = (code >= 1000 && code <= 1014 && !reserved) || (code >= 3000 && code <= 4999);
+  const reason = payload.subarray(2);
+  return sent && isUtf8(reason) ? { code, reason: reason.toString("utf8") } : null;
+}
+
+/**
+ * The first close frame `side` sends on a connection, fed that side's bytes in order. Frames start
+ * after the head that opens a WebSocket: the gateway's 101 answer, which settles `upgrade`, or the
+ * app's request, once the gateway has accepted it. Any other head has none. The answer's
+ * `Sec-WebSocket-Accept` isn't checked: the checks' gateway is OpenClaw's own, which computes it. The watcher stops for
+ * good at the first frame the other side would reject by its framing (`frameAllowed`, or a close
+ * payload it can't read): after that, no bytes are known to be a frame. It doesn't read
+ * the payload of any other frame, so it can't tell one whose content would be rejected. It only
+ * looks: it copies no more than a frame's header, or a close frame, whose payload is at most 125
+ * bytes (RFC 6455 §5.5). Null until a close frame is seen.
+ */
+export function closeWatcher(
+  side: "app" | "gateway",
+  upgrade: Upgrade,
+): (chunk: Buffer) => CloseFrame | null {
+  let head: string | null = "";
+  let reading = true;
+  let inMessage = false;
+  let skip = 0;
+  // The frame being read: its header, then a close frame's payload. `want` bytes are read next.
+  const kept = Buffer.alloc(14 + 125);
+  let have = 0;
+  let want = 2;
+  let found: CloseFrame | null = null;
+
+  /** Whether frames follow this head. The gateway's head says so for the app's side too. */
+  const opens = (text: string): boolean => {
+    if (!WEBSOCKET_UPGRADE.test(text)) return false;
+    if (side === "app") return text.startsWith("GET ");
+    if (!text.startsWith("HTTP/1.1 101 ")) return false;
+    upgrade.accepted = true;
+    upgrade.deflate = /\r\nsec-websocket-extensions:[^\r]*\bpermessage-deflate\b/i.test(text);
+    return true;
+  };
+  /** Go on with the `have` bytes kept, all `want` of them. Whether the frames are still valid. */
+  const step = (): boolean => {
+    const first = kept[0]!;
+    const second = kept[1]!;
+    if (have === 2 && !frameAllowed(first, second, side, upgrade, inMessage)) return false;
+    const short = second & 0x7f;
+    const size = short === 126 ? 4 : short === 127 ? 10 : 2;
+    const header = size + (second & 0x80 ? 4 : 0);
+    if (have < header) {
+      want = header;
+      return true;
+    }
+    const length =
+      size === 4 ? kept.readUInt16BE(2) : size === 10 ? Number(kept.readBigUInt64BE(2)) : short;
+    // Longer than any receiver takes.
+    if (length > Number.MAX_SAFE_INTEGER) return false;
+    const opcode = first & 0x0f;
+    if (opcode === 0x8) {
+      if (have < header + length) {
+        want = header + length;
+        return true;
+      }
+      const payload = Buffer.from(kept.subarray(header, header + length));
+      for (let i = 0; header > size && i < length; i += 1)
+        payload[i] = payload[i]! ^ kept[size + (i % 4)]!;
+      found = closePayload(payload);
+      return false;
+    }
+    if (opcode <= 0x2) inMessage = (first & 0x80) === 0;
+    skip = length;
+    have = 0;
+    want = 2;
+    return true;
+  };
+  return (chunk) => {
+    if (!reading) return found;
+    let at = 0;
+    if (head !== null) {
+      const before = head.length;
+      head += chunk.toString("latin1", 0, Math.min(chunk.length, HEAD_LIMIT - before));
+      const end = head.indexOf("\r\n\r\n");
+      if (end < 0) {
+        reading = head.length < HEAD_LIMIT;
+        return null;
+      }
+      reading = opens(head.slice(0, end + 2));
+      at = end + 4 - before;
+      head = null;
+    }
+    while (reading && at < chunk.length) {
+      // The app may send nothing more until the gateway has accepted.
+      if (!upgrade.accepted) {
+        reading = false;
+        break;
+      }
+      const past = Math.min(skip, chunk.length - at);
+      skip -= past;
+      at += past;
+      const taken = Math.min(want - have, chunk.length - at);
+      chunk.copy(kept, have, at, at + taken);
+      have += taken;
+      at += taken;
+      if (have === want) reading = step();
+    }
+    return found;
+  };
+}
+
+/**
+ * The app's records about its connection that a failure's message may show, and the fixed words it
+ * shows for each: core's `[core]` lines (`packages/core/src/client.ts`). A number in one isn't shown.
+ */
+const CONNECTION_RECORDS: readonly (readonly [RegExp, string])[] = [
+  [/^connection attempt failed: WebSocket error$/, "connection attempt failed: WebSocket error"],
+  [
+    /^connection attempt failed: gateway connect challenge timeout after \d+ms$/,
+    "connection attempt failed: gateway connect challenge timeout",
+  ],
+  [
+    /^Could not reconnect to the gateway; trying again\.$/,
+    "Could not reconnect to the gateway; trying again.",
+  ],
+  [/^event gap: expected \d+, received \d+$/, "event gap"],
+];
+/**
+ * How a socket closed, as OpenClaw's client ends a connect or a request it failed: `gateway closed
+ * (<code>): <reason>`. The words before it and the code aren't shown.
+ */
+const CLOSED_RECORD = /^(?:.*: )?gateway closed \(\d+\): ?(.{0,123})$/;
+/** A record's time in `log show`'s JSON, in the device's zone, which it names. */
+const LOG_TIME = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d\.\d{3})\d*([+-]\d\d)(\d\d)$/;
+/** The most of the app's lines about its connection a failure's message holds: the last ones. */
+const CONNECTION_LINES_SHOWN = 20;
+
+/** One record of the app's log (`appLogRecords`): when, and its whole message. Null for any other line. */
+function logRecord(line: string): { at: number; message: string } | null {
+  let record: { timestamp?: unknown; eventMessage?: unknown } | null;
+  try {
+    record = JSON.parse(line) as typeof record;
+  } catch {
+    return null;
+  }
+  const t = LOG_TIME.exec(String(record?.timestamp));
+  const message = record?.eventMessage;
+  if (!t || typeof message !== "string") return null;
+  return { at: Date.parse(`${t[1]}T${t[2]}${t[3]}:${t[4]}`), message };
+}
+
+/**
+ * The app's lines about its connection, from its log's records (`appLogRecords`): each whose whole
+ * message is one of core's records about connecting (`CONNECTION_RECORDS`), or says how a socket
+ * closed (`CLOSED_RECORD`, its reason shown only when it is one of `CLOSE_REASONS`), in fixed words,
+ * with when, in ms from `from`. One from before `from` is dropped: the log is read from a whole
+ * second, so it can start before the tap. So is every other record, whatever else it says, so no
+ * path, token, address, session key or number from a message can be in what is kept.
+ */
+export function connectionLines(log: string, from: number): string[] {
+  return log.split("\n").flatMap((line) => {
+    const record = logRecord(line);
+    const said = record && /^\[core\] (.*)$/.exec(record.message)?.[1];
+    if (!said || record.at < from) return [];
+    const closed = CLOSED_RECORD.exec(said);
+    const words = closed
+      ? `gateway closed: ${reasonWords(closed[1]!.trim())}`
+      : CONNECTION_RECORDS.find(([known]) => known.test(said))?.[1];
+    return words ? [`+${record.at - from} ms [core] ${words}`] : [];
+  });
+}
+
+/**
+ * What the Settings check's failure says when Reconnect didn't settle (#1145): each connection since
+ * the tap at `from` and which side closed it (`describeConnections`), a line for each closed one the
+ * proxy saw no side end, and the app's lines about its connection (`connectionLines`, the last
+ * `CONNECTION_LINES_SHOWN`) from `log`. The log is given `ms`, and a read that throws or runs past it
+ * is noted in a fixed line.
+ */
+export async function reconnectFailure(
+  since: readonly ProxiedConnection[],
+  from: number,
+  log: () => string | Promise<string>,
+  ms = 60_000,
+): Promise<string> {
+  const unexplained = since.flatMap((each, index) =>
+    each.closed && !each.close ? [`${index + 1}. the proxy didn't see which side closed it`] : [],
+  );
+  const read = await within(log, ms);
+  const lines = read.ok ? connectionLines(read.value, from) : [];
+  const earlier = lines.length - CONNECTION_LINES_SHOWN;
+  return [
+    describeConnections(since, from),
+    ...unexplained,
+    "The app's lines about its connection since Reconnect was tapped:",
+    ...(!read.ok
+      ? [`(the app's log couldn't be read: it ${read.why})`]
+      : lines.length === 0
+        ? ["(none in the app's log)"]
+        : [
+            ...(earlier > 0 ? [`(and ${earlier} earlier)`] : []),
+            ...lines.slice(-CONNECTION_LINES_SHOWN),
+          ]),
+  ].join("\n");
+}
+
+/**
+ * The Settings check's notice on every run (#1145): how many connections opened since Reconnect was
+ * tapped, and how many that got hello have closed, so a rising rate of drops shows.
+ */
+export function reconnectNotice(since: readonly ProxiedConnection[]): ReportLine {
+  const dropped = since.filter((each) => each.hello && each.closed).length;
+  const count = `${since.length} ${since.length === 1 ? "connection" : "connections"}`;
+  return {
+    message: `Reconnect: ${count} since the tap, ${dropped || "none"} with hello closed`,
+    type: "notice",
+  };
+}
+
+/**
+ * Run `flows`, the Settings check's steps from Reconnect's tap at `from` until it has settled, then
+ * judge the connections since, as `read` gives them, by `reconnectedOnce`, and return them in words.
+ * The records are copied once, before anything is reported, so the rule, the notice and the words
+ * are all of the same moment. Pass or fail, the count is noted (`reconnectNotice`). When `flows`
+ * fails, so does this, with the flow's message, or when the rule does, and then with what
+ * `reconnectFailure` says of the connections and the app's `log`; the flow's error is the cause. A
+ * notice that fails never replaces that failure.
+ */
+export async function reconnecting(
+  flows: () => Promise<unknown>,
+  read: () => readonly ProxiedConnection[],
+  from: number,
+  log: () => string | Promise<string>,
+  annotate: (message: string, type: ReportLine["type"]) => Promise<unknown>,
+  ms?: number,
+): Promise<string> {
+  let flow: { error: unknown } | undefined;
+  await flows().catch((error: unknown) => (flow = { error }));
+  const since = read().map((each) => ({ ...each }));
+  const error = flow?.error;
+  const what = flow
+    ? error instanceof Error
+      ? error.message
+      : String(error)
+    : reconnectedOnce(since)
+      ? null
+      : "Reconnect did not settle on one connection:";
+  const failure =
+    what === null
+      ? null
+      : new Error(`${what}\n${await reconnectFailure(since, from, log, ms)}`, { cause: error });
+  const count = reconnectNotice(since);
+  try {
+    await annotate(count.message, count.type);
+  } catch (unnoted) {
+    if (!failure) throw unnoted;
+  }
+  if (failure) throw failure;
+  return describeConnections(since, from);
 }
 
 /** A loopback TCP proxy to the gateway, which a check cuts (every socket closed, nothing listening) and restores. */
@@ -1715,6 +2081,8 @@ export class Proxy {
   connections = 0;
   /** Each of those connections, once its request header is in. */
   readonly requests: ProxiedConnection[] = [];
+  /** The connections not closed yet, which a `cut` closes as the proxy's own. */
+  private readonly live = new Set<ProxiedConnection>();
   private readonly target: number;
   constructor(target: number) {
     this.target = target;
@@ -1729,7 +2097,6 @@ export class Proxy {
     const server = createServer((client) => {
       this.connections += 1;
       const record: ProxiedConnection = {
-        line: "",
         upgrade: false,
         hello: false,
         closed: false,
@@ -1743,16 +2110,24 @@ export class Proxy {
         const end = head.indexOf("\r\n\r\n");
         if (end < 0 && head.length < 16_384) return;
         client.off("data", classify);
-        const header = end < 0 ? head : head.slice(0, end + 2);
-        record.line = header.split("\r\n", 1)[0]!;
-        record.upgrade = /\r\nupgrade:[ \t]*websocket\r\n/i.test(header);
+        record.upgrade = WEBSOCKET_UPGRADE.test(end < 0 ? head : head.slice(0, end + 2));
         this.requests.push(record);
       };
       client.on("data", classify);
+      this.live.add(record);
       client.on("close", () => {
         record.closed = true;
         record.closedAt = Date.now();
+        this.live.delete(record);
       });
+      // Which side closed it: the first to send a close frame or end its socket. A socket that
+      // fails before either says neither.
+      const ended = (by: "app" | "gateway", frame: CloseFrame | null = null) => {
+        record.close ??= {
+          by,
+          frame: frame && { code: frame.code, reason: keptReason(frame.reason) },
+        };
+      };
       const upstream = new Socket();
       const watch = helloWatcher();
       const hello = (chunk: Buffer) => {
@@ -1762,10 +2137,24 @@ export class Proxy {
       };
       upstream.on("data", hello);
       upstream.connect(this.target, "127.0.0.1");
-      for (const socket of [client, upstream]) {
+      const upgrade: Upgrade = { accepted: false, deflate: false };
+      for (const [socket, by] of [
+        [client, "app"],
+        [upstream, "gateway"],
+      ] as const) {
+        const frames = closeWatcher(by, upgrade);
+        const onFrame = (chunk: Buffer) => {
+          const frame = frames(chunk);
+          if (!frame) return;
+          socket.off("data", onFrame);
+          ended(by, frame);
+        };
+        socket.on("data", onFrame);
+        socket.on("end", () => ended(by));
         this.sockets.add(socket);
         socket.on("close", () => this.sockets.delete(socket));
         socket.on("error", () => {
+          record.close ??= { by: "unknown", frame: null, failed: by };
           client.destroy();
           upstream.destroy();
         });
@@ -1786,6 +2175,7 @@ export class Proxy {
   async cut() {
     const server = this.server;
     this.server = null;
+    for (const record of this.live) record.close ??= { by: "proxy", frame: null };
     for (const socket of this.sockets) socket.destroy();
     if (server) await closeWithin(new Promise<void>((resolve) => server.close(() => resolve())));
   }
@@ -1798,9 +2188,6 @@ export class Proxy {
     await this.cut();
   }
 }
-
-/** A request header that asks for a WebSocket, as `Proxy` classifies one. */
-const WEBSOCKET_UPGRADE = /\r\nupgrade:[ \t]*websocket\r\n/i;
 
 /**
  * A cut proxy's port, listening again so a check can count the app's attempts to connect (#644).
@@ -2741,7 +3128,9 @@ export function sharedFolders(): string[] {
  * The app's own log lines from the last `sinceSeconds`, from the device's
  * unified log. The start is fixed once, as a date `log show` takes, so a read
  * that is asked again still begins where the first one did. With `timeoutMs`,
- * the read has that long in all, across its attempts and pauses (`simctlRead`).
+ * the read has that long in all, across its attempts and pauses (`simctlRead`). `style`
+ * is the form `log show` gives it in. The JSON one also has the Info records, where
+ * React Native writes the app's warnings, core's records about connecting among them.
  */
 export function appLog(
   sinceSeconds: number,
@@ -2749,6 +3138,7 @@ export function appLog(
   run?: SimctlRunner,
   pause?: (ms: number) => void,
   now: () => number = Date.now,
+  style: "compact" | "ndjson" = "compact",
 ): string {
   // UTC to the whole second, rounded down so the window holds all it was asked for.
   const from = new Date(now() - sinceSeconds * 1000).toISOString();
@@ -2762,7 +3152,8 @@ export function appLog(
       "--start",
       start,
       "--style",
-      "compact",
+      style,
+      ...(style === "ndjson" ? ["--info"] : []),
       "--predicate",
       'process == "Clawtrate"',
     ],
@@ -2771,6 +3162,10 @@ export function appLog(
     timeoutMs === undefined ? undefined : { ms: timeoutMs, now },
   );
 }
+
+/** `appLog` as a JSON record a line, each with its time, zone and whole message (`connectionLines`). */
+export const appLogRecords = (sinceSeconds: number, timeoutMs: number) =>
+  appLog(sinceSeconds, timeoutMs, undefined, undefined, undefined, "ndjson");
 
 /**
  * How long a check's whole read of the app's log may take, across its attempts and pauses: as

@@ -59,13 +59,13 @@ import {
   APP_LOG_TOTAL_MS,
   attemptsNotice,
   appLog,
+  appLogRecords,
   backInFront,
   backWhereItWas,
   closeWithin,
   containerHits,
   countAttempts,
   deadPort,
-  describeConnections,
   devGateway,
   devices,
   displays,
@@ -95,7 +95,7 @@ import {
   protocolFiveGateway,
   Proxy,
   quit,
-  reconnectedOnce,
+  reconnecting,
   reduceMotion,
   reinstall,
   retriedAtOnce,
@@ -1559,7 +1559,9 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("on iPhone, Settings shows the gateway, this device and the read scope it holds, and the fonts' licenses; a reinstall offers the old gateway as a choice; Disconnect keeps the pairing until Reconnect, and Use another gateway forgets the gateway but keeps the device", async () => {
+  it("on iPhone, Settings shows the gateway, this device and the read scope it holds, and the fonts' licenses; a reinstall offers the old gateway as a choice; Disconnect keeps the pairing until Reconnect, and Use another gateway forgets the gateway but keeps the device", async ({
+    annotate,
+  }) => {
     await steps("settings", [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }, 20_000),
@@ -1623,10 +1625,7 @@ describe("the iOS app", () => {
     const upgrades = () => proxy.requests.filter((request) => request.upgrade);
     const sockets = upgrades().length;
     const tapped = Date.now();
-    await steps("reconnect", [
-      tap({ id: "status-strip-action", text: "Reconnect" }),
-      waitFor({ id: "connection-dot-connected" }, 180_000),
-    ]);
+    const bound = 60_000;
     // Then it settles: the strip goes and the dot stays connected. The strip goes only once the
     // app has caught up and shown Synced for four seconds without a drop, but those states can
     // pass between two of Maestro's looks, so they aren't asserted on their own. Reconnect opened
@@ -1634,20 +1633,31 @@ describe("the iOS app", () => {
     // reconnected. On a slow hosted runner the app can give up on several connects the gateway
     // hasn't answered and open another each time (#611, #1032), so up to three such abandoned
     // connects before it are allowed: none of them dropped. #678's run had two. The 180 s wait
-    // above is Maestro's wait for the connected dot and only limits how long they can go on; the
-    // list is read after the wait of up to 120 s below for the strip to go. Neither bounds how many,
-    // so the rule caps them, and a fourth fails as a retry storm. Two that each got hello are a
-    // drop and a reconnect, and fail. The list is logged either way.
-    await steps("reconnect-settles", [
-      waitGone({ id: "status-strip" }, 120_000),
-      see({ id: "connection-dot-connected" }),
-    ]);
-    const since = upgrades().slice(sockets);
-    const opened = describeConnections(since, tapped);
-    console.log(`WebSockets since Reconnect was tapped:\n${opened}`);
-    expect(reconnectedOnce(since), `Reconnect did not settle on one connection:\n${opened}`).toBe(
-      true,
+    // is Maestro's wait for the connected dot and only limits how long they can go on; the list is
+    // read after the wait of up to 120 s for the strip to go. Neither bounds how many, so the rule
+    // caps them, and a fourth fails as a retry storm. Two that each got hello are a drop and a
+    // reconnect, and fail. The list is logged either way, and the run's report (a notice in the
+    // job's log) says how many there were and how many with hello closed, so a rising rate shows.
+    // A failure, of the steps too, says which side closed each one, as the proxy saw it, and adds
+    // the app's own lines about its connection since the tap, read in a minute at most (#1145).
+    const opened = await reconnecting(
+      async () => {
+        await steps("reconnect", [
+          tap({ id: "status-strip-action", text: "Reconnect" }),
+          waitFor({ id: "connection-dot-connected" }, 180_000),
+        ]);
+        await steps("reconnect-settles", [
+          waitGone({ id: "status-strip" }, 120_000),
+          see({ id: "connection-dot-connected" }),
+        ]);
+      },
+      () => upgrades().slice(sockets),
+      tapped,
+      () => appLogRecords(Math.ceil((Date.now() - tapped) / 1000), bound),
+      annotate,
+      bound,
     );
+    console.log(`WebSockets since Reconnect was tapped:\n${opened}`);
 
     // Deleted and installed again, the app does not walk back into the gateway:
     // it offers it, and the same device reconnects when asked.
