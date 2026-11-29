@@ -65,7 +65,6 @@ import {
   countAttempts,
   deadPort,
   describeConnections,
-  describeFrontRequests,
   devGateway,
   devices,
   displays,
@@ -128,6 +127,7 @@ import {
 import { F017_RUN, f020Runs, startHeld, type HeldRun } from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
+import { coverWhileBlocked } from "./switcher-block.ts";
 
 type SessionRow = {
   key: string;
@@ -698,7 +698,9 @@ describe("the iOS app", () => {
     });
   });
 
-  it("on iPhone, the app switcher covers Settings while JavaScript is blocked", async () => {
+  it("on iPhone, the app switcher covers Settings while JavaScript is blocked", async ({
+    annotate,
+  }) => {
     await steps("settings-before-block", [
       waitFor({ id: "home" }, 30_000),
       tap({ id: "settings-button" }),
@@ -706,27 +708,51 @@ describe("the iOS app", () => {
       see({ id: "gateway-address", text: lit(addressWords(gateway)) }),
     ]);
 
-    // The newest socket: the app opens another when one closes while it is away.
-    const js = await until("the Simulator JS probe", async () => [...switcherProbe.clients].at(-1));
-    let blocked: { startedAt: number; unblockAt: number } | undefined;
-    let resumed = false;
-    js.on("message", (message) => {
-      const text = String(message);
-      if (text === "resumed") resumed = true;
-      else blocked = JSON.parse(text) as typeof blocked;
-    });
-    js.send("block");
-    const { startedAt, unblockAt } = await until("the JS callback to block", async () => blocked);
-    const backgroundedAt = Date.now();
-    expect(backgroundedAt).toBeGreaterThanOrEqual(startedAt);
-    openSystemSettings();
-    const snapshot = await switcherSnapshot(backgroundedAt);
-    expect(snapshot.savedAt).toBeLessThan(unblockAt);
-    expectSwitcherCover(snapshot);
+    /** Block JavaScript for `holdMs`, send the app to the background, and read the snapshot. */
+    const blockAndLeave = async (holdMs: number) => {
+      // The newest socket: the app opens another when one closes while it is away.
+      const js = await until("the Simulator JS probe", async () =>
+        [...switcherProbe.clients].at(-1),
+      );
+      let blocked: { startedAt: number; unblockAt: number } | undefined;
+      let resumed = false;
+      js.on("message", (message) => {
+        const text = String(message);
+        if (text === "resumed") resumed = true;
+        else blocked = JSON.parse(text) as typeof blocked;
+      });
+      js.send(`block ${holdMs}`);
+      const { startedAt, unblockAt } = await until("the JS callback to block", async () => blocked);
+      const backgroundedAt = Date.now();
+      expect(backgroundedAt).toBeGreaterThanOrEqual(startedAt);
+      openSystemSettings();
+      // A snapshot is in time until the block ends, and one up to a minute after that, or after the
+      // launch returns if that is later, is still read, to say how late it was.
+      const snapshotMs = Math.max(0, unblockAt - Date.now()) + 60_000;
+      const snapshot = await switcherSnapshot(backgroundedAt, snapshotMs);
+      return { startedAt, unblockAt, snapshot, resumed: () => resumed };
+    };
+    /** Bring the app back to the front and wait for its block to end. */
+    const backAfter = async ({ unblockAt, resumed }: Awaited<ReturnType<typeof blockAndLeave>>) => {
+      activate();
+      const resumeTimeout = Math.max(0, unblockAt - Date.now()) + 30_000;
+      await until(
+        "the blocked JS callback to return",
+        async () => resumed() || null,
+        resumeTimeout,
+      );
+    };
 
-    activate();
-    const resumeTimeout = Math.max(0, unblockAt - Date.now()) + 30_000;
-    await until("the blocked JS callback to return", async () => resumed || null, resumeTimeout);
+    const compared = await coverWhileBlocked(blockAndLeave, {
+      again: async (late) => {
+        await backAfter(late);
+        await steps("settings-before-block-again", [waitFor({ id: "settings" }, 20_000)]);
+      },
+      cover: expectSwitcherCover,
+      annotate,
+    });
+
+    await backAfter(compared);
     await steps("settings-after-block", [
       waitFor({ id: "settings" }, 20_000),
       see({ id: "gateway-address", text: lit(addressWords(gateway)) }),
@@ -2154,14 +2180,17 @@ describe("the iOS app", () => {
           see({ id: "sent-picture", text: lineFor("moved.png") }),
         ]);
       } catch (error) {
-        // What the front was asked and answered, and the app's reason, each read in a minute at
-        // most; Maestro's failure is the one that stands.
+        // What the front was asked and answered, the gateway's side and its log's lines then, and
+        // the app's reason, each read in a minute at most; Maestro's failure is the one that stands.
+        // The front, and the gateway's log, as they were when the steps failed: what the gateway
+        // does during the reads below is told apart as later.
+        const failed = front!.snapshot();
         const bound = 60_000;
         throw await pictureFailure(
           error,
           {
-            screen: () => screenText(bound),
-            front: () => describeFrontRequests(front!.requests),
+            screen: (signal, deadline) => screenText(signal, deadline),
+            front: () => front!.describe(failed),
             log: () => appLog(Math.ceil((Date.now() - farSince) / 1000) + 30, bound),
           },
           bound,
