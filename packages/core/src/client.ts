@@ -41,6 +41,7 @@ import { isRefusedDecision } from "./approval-refusals.ts";
 import { answerKind, readAgain, READ_AGAIN_TRIES, type ReadAgainOptions } from "./read-again.ts";
 import { fromBase64, randomId, toBase64 } from "./bytes.ts";
 import { goesUnmarked, markerRefusal } from "./send-marker.ts";
+import { askedToSendAgain, stoppedBeforeItRan } from "./resend-answers.ts";
 import { chatSendParams, sendRefusal } from "./send-size.ts";
 import { GatewayScopeUpgrade } from "@openclaw/gateway-client/scope-upgrade";
 import { ConnectErrorDetailCodes } from "@openclaw/gateway-protocol/connect-error-details";
@@ -268,6 +269,8 @@ import {
   cachedSize,
   isTerminal,
   markUnconfirmed,
+  STOPPED_BEFORE_IT_RAN,
+  UNCONFIRMED_ERROR,
   parkAfterStop,
   markQuestion,
   mergeHistoryRuns,
@@ -4484,13 +4487,23 @@ export class ClawtrateClient {
    * outbox bounds, so a retry is never refused for room.
    */
   retryMessage(key: string, messageId: string): void {
+    this.resendMessage(key, messageId, false);
+  }
+
+  /**
+   * `retryMessage`'s press. `rekeyed`: this press already sent it under the new id it goes under
+   * now (`goOnUnderNewId`), so a second "stopped before it ran" doesn't take another.
+   */
+  private resendMessage(key: string, messageId: string, rekeyed: boolean): void {
     const message = this.outgoing(key, messageId);
     if (
       !message ||
       (message.status !== "failed" &&
         message.status !== "unconfirmed" &&
         message.status !== "unknown" &&
-        message.status !== "not-sent")
+        message.status !== "not-sent" &&
+        // The press under way, gone on under its new id.
+        !(rekeyed && message.status === "sending"))
     )
       return;
     if (
@@ -4506,37 +4519,7 @@ export class ClawtrateClient {
       // A retry goes under its message's one key, which the gateway keeps as aborted: it can't
       // go again under that key, and another would let two devices send it twice.
       if (message.retryGatewayId) throw new Error(RETRY_WITHDRAWN);
-      const id = this.randomId();
-      // The message a task waits to be named from goes under its new key.
-      const naming = this.taskNames.get(key);
-      if (naming?.first === messageId) naming.first = id;
-      if (naming?.later.includes(messageId))
-        naming.later = naming.later.map((each) => (each === messageId ? id : each));
-      const kept = this.attachmentContent.get(messageId);
-      if (kept) {
-        this.attachmentContent.delete(messageId);
-        this.attachmentContent.set(id, kept);
-      }
-      const origin = this.outboxOrigins.get(messageId);
-      if (origin) {
-        this.outboxOrigins.delete(messageId);
-        this.outboxOrigins.set(id, origin);
-      }
-      const unnamed = this.unnamedSends.get(messageId);
-      if (unnamed) {
-        this.unnamedSends.delete(messageId);
-        this.unnamedSends.set(id, unnamed);
-      }
-      this.updateActivity(key, (activity) => ({
-        ...activity,
-        outbox: activity.outbox.map((each) => {
-          if (each.id !== messageId) return each;
-          const fresh = { ...each, id };
-          delete fresh.steer;
-          return fresh;
-        }),
-      }));
-      return this.retryMessage(key, id);
+      return this.resendMessage(key, this.rekeyMessage(key, messageId), rekeyed);
     }
     // Written before any gateway named itself (its read of the name failed): retried on the
     // connection it was written on, it is for the gateway that one names, and on any other for none.
@@ -4558,6 +4541,13 @@ export class ClawtrateClient {
     // "Send" on one left Not sent after a Stop follows the normal send rules instead: it goes
     // as a message sent at that moment would, a steer into a run the person has since started.
     const fromQueue = message.mode === "queue" && message.status !== "not-sent";
+    // Unconfirmed or Unknown, the gateway may hold it under this id; a refusal settled a Failed one.
+    const deliveryUnknown =
+      message.status === "unconfirmed" || message.status === "unknown"
+        ? true
+        : message.status === "failed"
+          ? false
+          : message.deliveryUnknown === true;
     const mode = fromQueue
       ? "queue"
       : !active
@@ -4595,7 +4585,9 @@ export class ClawtrateClient {
         ...changed,
         outbox: changed.outbox.map((each) => {
           if (each.id !== messageId) return each;
-          const { notSentReason: _, ...fresh } = each;
+          const { notSentReason: _, deliveryUnknown: _unknown, ...rest } = each;
+          const fresh: OutgoingMessage = rest;
+          if (deliveryUnknown) fresh.deliveryUnknown = true;
           if (activity.sessionId !== undefined) fresh.sessionId = activity.sessionId;
           else delete fresh.sessionId;
           if (fresh.sessionId !== each.sessionId) fresh.messageSeq = null;
@@ -4607,7 +4599,99 @@ export class ClawtrateClient {
       if (status === "queued") return queueLocalRun(next, updated, this.now());
       return next;
     });
-    if (status === "sending") this.enqueueDelivery(key, messageId);
+    if (status === "sending") this.enqueueDelivery(key, messageId, rekeyed);
+  }
+
+  /**
+   * A message the gateway won't take again under its id goes under a new one, in its place on the
+   * shelf, with its files (handed over, never copied), its gateway and the task's naming. Returns
+   * the new id. The gateway has never seen that id.
+   */
+  private rekeyMessage(key: string, messageId: string): string {
+    const id = this.randomId();
+    // The message a task waits to be named from goes under its new key.
+    const naming = this.taskNames.get(key);
+    if (naming?.first === messageId) naming.first = id;
+    if (naming?.later.includes(messageId))
+      naming.later = naming.later.map((each) => (each === messageId ? id : each));
+    const kept = this.attachmentContent.get(messageId);
+    if (kept) {
+      this.attachmentContent.delete(messageId);
+      this.attachmentContent.set(id, kept);
+    }
+    const origin = this.outboxOrigins.get(messageId);
+    if (origin) {
+      this.outboxOrigins.delete(messageId);
+      this.outboxOrigins.set(id, origin);
+    }
+    const unnamed = this.unnamedSends.get(messageId);
+    if (unnamed) {
+      this.unnamedSends.delete(messageId);
+      this.unnamedSends.set(id, unnamed);
+    }
+    this.updateActivity(key, (activity) => ({
+      ...activity,
+      outbox: activity.outbox.map((each) => {
+        if (each.id !== messageId) return each;
+        const fresh = { ...each, id };
+        delete fresh.steer;
+        delete fresh.deliveryUnknown;
+        return fresh;
+      }),
+    }));
+    return id;
+  }
+
+  /**
+   * The gateway says the message was stopped before it ran, and won't take that id again (#1299):
+   * the press that sent it goes on under a new id, as a withdrawn steer's does. Nothing can go
+   * twice: the gateway has just said the first never ran. It settles as Failed, in Clawtrate's
+   * words, when this press already took a new id, when the person stopped it meanwhile, and for a
+   * not-run retry, whose one key every device shares (another id would let two devices send it).
+   */
+  private goOnUnderNewId(key: string, messageId: string, rekeyed: boolean): void {
+    const message = this.outgoing(key, messageId);
+    if (!message || message.status !== "sending") return;
+    const own = findRun(this.state.transcripts[key] ?? emptyActivity, messageId);
+    if (rekeyed || message.retryGatewayId || own?.state === "stopping") {
+      const words = message.retryGatewayId ? RETRY_WITHDRAWN : STOPPED_BEFORE_IT_RAN;
+      this.failDelivery(key, messageId, new Error(words), true);
+      return;
+    }
+    // Its own run under the old id never started; the new id's attempt starts its own.
+    this.updateActivity(key, (activity) => dropUnboundRun(activity, messageId));
+    this.resendMessage(key, this.rekeyMessage(key, messageId), true);
+  }
+
+  /**
+   * The gateway asked for the same send again, of a message whose delivery under this id wasn't
+   * known (#1299): it stays Unconfirmed, is never sent again by itself, and history is read again
+   * within `readAgain`'s bound (`READ_AGAIN_TRIES` more reads, 1 s apart and doubling, at most 15 s
+   * of waits) to settle it. History holding its key settles it as sent; when the bound ends it stays
+   * Unconfirmed, with Resend and Delete. The reads end early once it is settled, pressed again or
+   * deleted, or the connection ends.
+   */
+  private keepUnconfirmed(key: string, messageId: string): void {
+    this.updateActivity(key, (activity) =>
+      dropUnboundRunUnlessStopping(
+        updateMessage(activity, messageId, {
+          status: "unconfirmed",
+          runId: null,
+          error: UNCONFIRMED_ERROR,
+        }),
+        messageId,
+      ),
+    );
+    const generation = this.generation;
+    void this.readAgain(
+      async () => {
+        await this.loadTranscript(key, false, null);
+        return this.outgoing(key, messageId)?.status;
+      },
+      () => generation === this.generation && this.tracked(key),
+      undefined,
+      { notReady: (status) => status === "unconfirmed" },
+    ).catch((error: unknown) => this.logFailure("warn", "chat.history", error));
   }
 
   /** Remove a failed, cancelled or unconfirmed message, and the run that never started with it. */
@@ -5477,7 +5561,7 @@ export class ClawtrateClient {
   }
 
   /** Deliver one outgoing message with `chat.send`, once write access is held. */
-  private async deliver(key: string, messageId: string): Promise<void> {
+  private async deliver(key: string, messageId: string, rekeyed = false): Promise<void> {
     // A message cancelled while it waited its turn (its bot deleted, say) stays cancelled.
     const waiting = () => {
       const status = this.outgoing(key, messageId)?.status;
@@ -5745,6 +5829,15 @@ export class ClawtrateClient {
       this.noteMissingScope(error);
       // A Stop withdrew it while the answer was on its way: it stays Not sent.
       if (this.outgoing(key, messageId)?.steer === "withdrawn") return;
+      // OpenClaw 2026.11.12 answers a send under an id it holds by what became of the first (#1299).
+      if (stoppedBeforeItRan(error)) {
+        this.goOnUnderNewId(key, messageId, rekeyed);
+        return;
+      }
+      if (askedToSendAgain(error) && this.outgoing(key, messageId)?.deliveryUnknown) {
+        this.keepUnconfirmed(key, messageId);
+        return;
+      }
       if (
         error instanceof GatewayProtocolRequestError ||
         error instanceof SendTooLargeError ||
@@ -10066,7 +10159,7 @@ export class ClawtrateClient {
    * Deliveries for one task run one at a time, in the order they were made,
    * so messages reach the gateway in the order the user sent them.
    */
-  private enqueueDelivery(key: string, messageId: string): void {
+  private enqueueDelivery(key: string, messageId: string, rekeyed = false): void {
     // A new attempt: until its frame leaves, a confirmed Stop parks it.
     if (this.outgoing(key, messageId)?.leftAt != null) {
       this.updateActivity(key, (activity) => updateMessage(activity, messageId, { leftAt: null }));
@@ -10078,7 +10171,7 @@ export class ClawtrateClient {
     }
     const previous = this.deliveries.get(key) ?? Promise.resolve();
     const next = previous
-      .then(() => this.deliver(key, messageId))
+      .then(() => this.deliver(key, messageId, rekeyed))
       .catch((error: unknown) => this.logFailure("error", "delivery", error));
     this.deliveries.set(key, next);
     void next.then(() => {
