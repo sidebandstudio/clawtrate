@@ -3102,6 +3102,10 @@ describe("the iOS app", () => {
         tap({ id: `task-${lit(key)}` }),
         waitFor({ id: "composer-field" }, 120_000),
       ]);
+      // Where the composer rests with no keyboard, before the first message opens one: once the
+      // keyboard is up, the composer sits on it, well above this.
+      const resting = (await layout()).get("composer")?.[0];
+      expect(resting).toBeDefined();
 
       // One question that takes one answer: shown in full, and the chat waits for you.
       await steps("questions-ask", [
@@ -3168,10 +3172,6 @@ describe("the iOS app", () => {
         ...ask("#ask-text"),
         scrollTo({ id: "question-own" }, "DOWN"),
       ]);
-      // Where the composer rests with no keyboard: once the keyboard is up, it sits on it, well
-      // above this.
-      const resting = (await layout()).get("composer")?.[0];
-      expect(resting).toBeDefined();
       await steps("questions-typed", [typeInto("question-own", "Coast weekend")]);
       let seen = "";
       await until(

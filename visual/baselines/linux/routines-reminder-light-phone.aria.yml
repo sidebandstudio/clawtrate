@@ -23,7 +23,7 @@
     - list "Runs":
       - listitem:
         - button "today 4:20 PM, Succeeded · 1.1 s": Today 4:20 PM Succeeded · 1.1 s
-    - paragraph: Clawtrate shows the 20 runs that finished most recently. By default the gateway keeps 7 days of runs, and each run's conversation for 24 hours; it can be set to keep them longer.
+    - paragraph: The list starts with up to 20 runs that finished most recently. By default the gateway keeps 7 days of runs, and each run's conversation for 24 hours; it can be set to keep them longer.
   - region "Access":
     - text: Read-only. Creating and changing routines needs admin access.
     - button "Request admin access"

@@ -588,7 +588,7 @@ export function RunEnding({
           Couldn't send it again: {retryError}
         </p>
       )}
-      {notRun && run.retryGatewayChanged && (
+      {run.retryGatewayChanged && (
         <p className="turn-error-reason">
           {run.retryFiles === "gone"
             ? "This message went to a different gateway. Its files are no longer available to retry."

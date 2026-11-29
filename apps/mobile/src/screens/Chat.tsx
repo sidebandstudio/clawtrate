@@ -1110,6 +1110,8 @@ export function Chat({
             heading.current = false;
           }}
           onScrollBeginDrag={() => {
+            // A drag on the way to the end stops the following now, not at the next scroll event.
+            if (heading.current) following.current = false;
             heading.current = false;
             openedEvent.current = null;
             bringCard.current = false;

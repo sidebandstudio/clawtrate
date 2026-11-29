@@ -294,6 +294,39 @@ describe("the / menu's read", () => {
   });
 });
 
+describe("a credential in a menu row", () => {
+  it("F-071 F-070: is scrubbed before what a row shows is cut, and a row that would insert one is left out, also in the client's read", async () => {
+    const scrub = (text: string) => text.split("held-credential").join("[credential]");
+    // Cut at its bound once scrubbed: no part of it is left.
+    const long = `${"x".repeat(110)}held-credential`;
+    const answer = library(selected([entry({ slug: long, description: "Uses held-credential." })]));
+    expect(slashRows(null, null, answer, false, scrub)).toEqual([
+      { ...tide, name: `${"x".repeat(110)}[credenti…`, description: "Uses [credential]." },
+    ]);
+    const carrying = { commands: [{ name: "held", textAliases: ["/held-credential"] }] };
+    expect(slashRows(null, carrying, null, false, scrub)).toEqual([]);
+    const routines = { jobs: [{ displayName: "Run held-credential" }] };
+    expect(mentionRows([{ id: "held", name: "held-credential" }], routines, scrub)).toEqual([]);
+    // The client's read scrubs what it holds: here its device token.
+    const { client, gateway } = await openTask();
+    gateway.handlers["skills.library.list"] = () =>
+      library(selected([entry({ slug: "device-token" })]));
+    gateway.handlers["chat.metadata"] = () => ({
+      commands: [{ name: "held", textAliases: ["/device-token"] }, ...metadata.commands],
+    });
+    const rows = await client.readComposerMenu(KEY, "/");
+    expect(rows[0]!.name).toBe("[credential]");
+    expect(rows.map((row) => row.insert)).toEqual([
+      tide.insert,
+      moon.insert,
+      "/status",
+      "/weather",
+      "/gh_issues",
+    ]);
+    client.stop();
+  });
+});
+
 describe("attaching a library skill", () => {
   it("F-071: choosing an attachable skill sends the attach with its id and revision before the skill's command, and Undo detaches it", async () => {
     const { client, gateway } = await openTask();
