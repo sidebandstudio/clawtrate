@@ -337,7 +337,8 @@ const one = (drawn: Drawn, id: string) => {
   expect(found, id).toHaveLength(1);
   return found[0]!;
 };
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const settle = (check: () => boolean) => act(() => until(check));
 /** Your bubble, and the bot's. */
 const yours = (drawn: Drawn) => one(drawn, "turn-user");

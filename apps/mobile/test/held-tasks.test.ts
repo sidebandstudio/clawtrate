@@ -383,7 +383,8 @@ const one = (drawn: Drawn, id: string) => {
 const row = (drawn: Drawn, key: string) => one(drawn, `task-${key}`);
 const titleOf = (drawn: Drawn, key: string) => textOf(one(drawn, `task-title-${key}`));
 const settle = (check: () => boolean) => act(() => until(check));
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 
 /** Touch and hold a row: the press-in, then iOS's long press. The sheet it opened, if any. */
 async function hold(drawn: Drawn, key: string): Promise<Sheet | undefined> {

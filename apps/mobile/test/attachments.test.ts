@@ -406,7 +406,8 @@ const one = (drawn: Drawn, id: string) => {
   return found[0]!;
 };
 const texts = (drawn: Drawn, id: string) => all(drawn, id).map(textOf);
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const type = (drawn: Drawn, text: string) =>
   act(async () => one(drawn, "composer-field").props.onChangeText(text));
 const settle = (check: () => boolean) => act(() => until(check));

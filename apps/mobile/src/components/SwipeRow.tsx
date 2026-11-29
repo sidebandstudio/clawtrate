@@ -60,7 +60,7 @@ export function SwipeRow({
               testID={action.testID}
               accessibilityRole="button"
               accessibilityLabel={action.label}
-              onPress={action.onPress}
+              onPress={() => action.onPress()}
               style={{
                 width: SWIPE_ACTION_WIDTH,
                 alignItems: "center",

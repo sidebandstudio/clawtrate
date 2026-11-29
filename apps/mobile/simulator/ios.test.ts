@@ -1027,12 +1027,41 @@ describe("the iOS app", () => {
       id: "search-option-message:.*",
       text: "Message in Disk almost full on the media box, from a user, .*: Yes, clear the transcode cache\\.",
     };
+    // The gateway's first message search can take long on a slow runner: asked here first, so one
+    // that never finds the message fails with its own words.
+    await until(
+      "the gateway's own search to find the message",
+      async () => {
+        const found = await gatewayCall("sessions.search", {
+          query: "transcode",
+          scope: { excludeCron: true, excludeSubagents: true },
+          limit: 25,
+        }).catch(() => null);
+        return JSON.stringify(found).includes("agent:otto:disk-space") || null;
+      },
+      180_000,
+    );
     await steps("search-find", [
       waitFor({ id: "home" }),
       tap({ id: "search-button", text: "Search" }),
       waitFor({ id: "search-field" }, 20_000),
       see({ id: "search-scope-all", text: "All" }),
       typeInto("search-field", "transcode"),
+      // A search the gateway doesn't answer in 8 seconds says so, with Try again.
+      {
+        repeat: {
+          while: { notVisible: message },
+          times: 2,
+          commands: [
+            {
+              runFlow: {
+                when: { visible: { id: "search-option-messages:retry" } },
+                commands: [tap({ id: "search-option-messages:retry" })],
+              },
+            },
+          ],
+        },
+      },
       waitFor(message, 30_000),
       // Bots asks the gateway nothing and shows no message; All shows it again.
       tap({ id: "search-scope-bots" }),

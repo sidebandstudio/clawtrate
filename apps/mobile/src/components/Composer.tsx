@@ -135,8 +135,8 @@ function Round({
       onAccessibilityAction={menu?.onAction}
       disabled={disabled !== null}
       hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
-      onPress={onPress}
-      onLongPress={menu?.open}
+      onPress={() => onPress()}
+      onLongPress={menu ? () => menu.open() : undefined}
       style={({ pressed }) => ({
         width: TOUCH.roundButton,
         height: TOUCH.roundButton,
@@ -915,7 +915,7 @@ export function Composer({
             label={sendName(view.mode)}
             fill="bg-inverse"
             disabled={attach.view.sendReason}
-            onPress={submit}
+            onPress={() => submit()}
             menu={items.length > 0 ? sendMenuOf : null}
           >
             <ArrowUpIcon

@@ -90,7 +90,7 @@ function Row({ row, onOpen, held }: { row: BotRow; onOpen: () => void; held: Hel
       accessibilityRole="button"
       accessibilityLabel={redact(row.spoken)}
       {...held}
-      onPress={onOpen}
+      onPress={() => onOpen()}
       style={({ pressed }) => ({
         minHeight: TOUCH.row,
         flexDirection: "row",
@@ -150,7 +150,7 @@ function Tile({ row, onOpen, held }: { row: BotRow; onOpen: () => void; held: He
       accessibilityRole="button"
       accessibilityLabel={redact(row.spoken)}
       {...held}
-      onPress={onOpen}
+      onPress={() => onOpen()}
       style={({ pressed }) => ({
         width: "33.333%",
         alignItems: "center",

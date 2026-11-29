@@ -373,7 +373,8 @@ const one = (drawn: Drawn, id: string, within?: ReactTestInstance) => {
   expect(found, id).toHaveLength(1);
   return found[0]!;
 };
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const settle = (check: () => boolean) => act(() => until(check));
 /** The line of the card, or fold, VoiceOver reads starting with these words. */
 const card = (drawn: Drawn, words: string) => {

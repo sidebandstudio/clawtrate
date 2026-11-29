@@ -133,7 +133,7 @@ function PictureViewer({
       >
         <Pressable
           accessible={false}
-          onPress={onClose}
+          onPress={() => onClose()}
           style={[StyleSheet.absoluteFill, { backgroundColor: c.bg, opacity: 0.96 }]}
         />
         {/* Close at the top, inside the safe area: the system's bar takes taps above it. */}
@@ -145,7 +145,7 @@ function PictureViewer({
             testID="picture-viewer-close"
             accessibilityRole="button"
             accessibilityLabel="Close"
-            onPress={onClose}
+            onPress={() => onClose()}
             style={({ pressed }) => ({
               flexDirection: "row",
               alignItems: "center",
