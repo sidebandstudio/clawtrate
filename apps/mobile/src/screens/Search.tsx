@@ -523,7 +523,7 @@ function Row({
       testID={`search-option-${redact(row.key)}`}
       accessibilityRole="button"
       accessibilityLabel={row.spoken}
-      onPress={onPress}
+      onPress={() => onPress()}
       style={({ pressed }) => ({
         minHeight: TOUCH.searchRow,
         flexDirection: "row",

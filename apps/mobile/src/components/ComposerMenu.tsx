@@ -246,7 +246,7 @@ export function TokenChip({ chip, onRemove }: { chip: MenuRow; onRemove: () => v
         testID="token-chip-remove"
         accessibilityRole="button"
         accessibilityLabel={MENU_WORDS.remove(chip)}
-        onPress={onRemove}
+        onPress={() => onRemove()}
         style={{
           width: TOUCH.taskRow,
           minHeight: TOUCH.taskRow,

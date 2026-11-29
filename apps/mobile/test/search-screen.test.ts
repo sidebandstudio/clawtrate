@@ -290,7 +290,8 @@ const options = (renderer: ReactTestRenderer) =>
   startsWith(renderer, "search-option-").map((node) => node.props.accessibilityLabel as string);
 const type = (renderer: ReactTestRenderer, text: string) =>
   act(async () => one(renderer, "search-field").props.onChangeText(text));
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const settle = (check: () => boolean) => act(() => until(check));
 const option = (renderer: ReactTestRenderer, key: string) => one(renderer, `search-option-${key}`);
 

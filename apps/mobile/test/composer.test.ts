@@ -263,7 +263,8 @@ const buttons = (drawn: Drawn, name: string) =>
   );
 const field = (drawn: Drawn) => one(drawn, "composer-field");
 const type = (drawn: Drawn, text: string) => act(async () => field(drawn).props.onChangeText(text));
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 /** Type a message and press Send. */
 async function sendText(drawn: Drawn, text: string) {
   await type(drawn, text);

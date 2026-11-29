@@ -571,7 +571,7 @@ function JumpToLatest({ phrase, onPress }: { phrase: string | null; onPress: () 
         testID="jump-to-latest"
         accessibilityRole="button"
         accessibilityLabel={phrase ? `${phrase}. ${W.jumpToLatest}` : W.jumpToLatest}
-        onPress={onPress}
+        onPress={() => onPress()}
         style={{
           minHeight: TOUCH.taskRow,
           maxWidth: 380,

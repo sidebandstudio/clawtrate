@@ -101,7 +101,7 @@ export function Button({
       accessibilityState={{ disabled, busy }}
       disabled={disabled}
       testID={testID}
-      onPress={onPress}
+      onPress={() => onPress()}
       style={({ pressed }) => [
         {
           minHeight: large ? TOUCH.large : TOUCH.roundButton,
@@ -140,7 +140,7 @@ export function RoundButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       testID={testID}
-      onPress={onPress}
+      onPress={() => onPress()}
       hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
       style={({ pressed }) => ({
         width: TOUCH.roundButton,

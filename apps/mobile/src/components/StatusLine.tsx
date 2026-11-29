@@ -204,7 +204,7 @@ export function StatusLine({
       testID="running"
       accessibilityRole="button"
       accessibilityLabel={statusLineName(named, view, true)}
-      onPress={onShow}
+      onPress={() => onShow()}
       style={({ pressed }) => [style, pressed ? { backgroundColor: c["bg-hover"] } : null]}
     >
       {parts}

@@ -302,7 +302,8 @@ const one = (drawn: Drawn, id: string) => {
 const texts = (drawn: Drawn, id: string) => all(drawn, id).map(textOf);
 const field = (drawn: Drawn) => one(drawn, "composer-field");
 const type = (drawn: Drawn, text: string) => act(async () => field(drawn).props.onChangeText(text));
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const settle = (check: () => boolean) => act(() => until(check));
 const of = (drawn: Drawn, kind: BridgeCommand["type"]) =>
   drawn.commands.filter((command) => command.type === kind);

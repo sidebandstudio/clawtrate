@@ -335,7 +335,8 @@ const one = (renderer: ReactTestRenderer, id: string, within?: ReactTestInstance
   expect(found, id).toHaveLength(1);
   return found[0]!;
 };
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 /** Touch and hold, the conversation still under the finger. */
 const hold = (node: ReactTestInstance) =>
   act(async () => {

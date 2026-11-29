@@ -313,7 +313,8 @@ const one = (drawn: Drawn, id: string) => {
 };
 const has = (drawn: Drawn, id: string) => all(drawn, id).length > 0;
 const settle = (check: () => boolean) => act(() => until(check));
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 /** The bots Home shows as tiles, as rows, and hidden. */
 const where = (drawn: Drawn) => {
   const ids = (prefix: string) =>
