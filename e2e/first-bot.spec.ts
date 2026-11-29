@@ -1,8 +1,8 @@
 // F-504: the preview host has a writable, admin connection before the walk.
 // The gateway and the provider's sign-in page both belong to this test.
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -165,13 +165,18 @@ async function openFirstRun(
 
 /**
  * One command to the preview host on a bridge socket of the test's own, answered before it
- * returns. A command the host refuses fails here, with the host's words.
+ * returns. A command the host refuses fails here, with the host's words; one it doesn't answer
+ * within 15 seconds fails too, so a loop that sends it can't hang.
  */
 function hostCommand(page: Page, command: Record<string, unknown>) {
   return page.evaluate(
     (command) =>
       new Promise<void>((resolve, reject) => {
         const socket = new WebSocket(`ws://${location.host}/bridge`);
+        const timer = setTimeout(() => {
+          socket.close();
+          reject(new Error(`The preview host didn't answer ${String(command.type)} in 15 s`));
+        }, 15_000);
         socket.onmessage = (event) => {
           const message = JSON.parse(String(event.data)) as {
             type: string;
@@ -182,6 +187,7 @@ function hostCommand(page: Page, command: Record<string, unknown>) {
           if (message.type === "hello")
             socket.send(JSON.stringify({ type: "command", id: "test", command }));
           else if (message.id === "test") {
+            clearTimeout(timer);
             socket.close();
             if (message.ok === false)
               reject(
@@ -190,7 +196,10 @@ function hostCommand(page: Page, command: Record<string, unknown>) {
             else resolve();
           }
         };
-        socket.onerror = () => reject(new Error("Could not reach the preview host"));
+        socket.onerror = () => {
+          clearTimeout(timer);
+          reject(new Error("Could not reach the preview host"));
+        };
       }),
     command,
   );
@@ -208,6 +217,20 @@ function newRecord(): RunRecord {
   };
   saveRecord(RECORDS, record);
   return record;
+}
+
+/**
+ * Keeps the gateway's log with a failed test's results. The clean-up that follows removes the
+ * instance, and only its log says what the gateway did with a request the app saw no answer to.
+ */
+function keepGatewayLog(record: RunRecord, testInfo: TestInfo): void {
+  try {
+    const log = join(openInstance(record.instances[0]!.name).runDir, "gateway.log");
+    copyFileSync(log, testInfo.outputPath("gateway.log"));
+  } catch (error) {
+    // The test's own failure is the news, so a log that could not be kept is only said.
+    process.stdout.write(`the gateway's log was not kept: ${String(error)}\n`);
+  }
 }
 
 /** Answer the scripted provider's device-code page for the code the sheet shows. */
@@ -337,8 +360,9 @@ async function restartWhileOpen(run: FirstRun, page: Page, account?: string) {
       reconnecting,
     ]);
   } finally {
+    // Both settle before the clean-up: its reset waits for the lock the restart holds.
     stopped = true;
-    await reconnecting.catch(() => {});
+    await Promise.allSettled([reconnecting, restarting]);
   }
   const after = listInstances().find((row) => row.name === run.instance)?.gatewayPid;
   expect(after).not.toBeNull();
@@ -348,7 +372,7 @@ async function restartWhileOpen(run: FirstRun, page: Page, account?: string) {
 
 test("F-504: a gateway nobody has used goes from connected to a bot's first answer", async ({
   page,
-}) => {
+}, testInfo) => {
   test.setTimeout(420_000);
   const record = newRecord();
   try {
@@ -421,6 +445,9 @@ test("F-504: a gateway nobody has used goes from connected to a bot's first answ
       })}\n`,
     );
     await createAndReply(page, dialog, provider, "acme:first");
+  } catch (error) {
+    keepGatewayLog(record, testInfo);
+    throw error;
   } finally {
     expect(cleanUp(RECORDS, record, resetInstance)).toEqual([]);
   }
@@ -428,7 +455,7 @@ test("F-504: a gateway nobody has used goes from connected to a bot's first answ
 
 test("F-504: an account saved on the gateway while first setup is open moves it on after a real restart", async ({
   page,
-}) => {
+}, testInfo) => {
   test.setTimeout(480_000);
   const record = newRecord();
   try {
@@ -447,6 +474,9 @@ test("F-504: an account saved on the gateway while first setup is open moves it 
       timeout: 45_000,
     });
     await createAndReply(page, dialog, provider, "acme:work");
+  } catch (error) {
+    keepGatewayLog(record, testInfo);
+    throw error;
   } finally {
     expect(cleanUp(RECORDS, record, resetInstance)).toEqual([]);
   }
@@ -454,7 +484,7 @@ test("F-504: an account saved on the gateway while first setup is open moves it 
 
 test("F-504: first setup reaches its bot when the gateway restarts right after a device-code sign-in", async ({
   page,
-}) => {
+}, testInfo) => {
   test.setTimeout(480_000);
   const record = newRecord();
   try {
@@ -473,6 +503,9 @@ test("F-504: first setup reaches its bot when the gateway restarts right after a
       timeout: 45_000,
     });
     await createAndReply(page, dialog, provider, "acme:first");
+  } catch (error) {
+    keepGatewayLog(record, testInfo);
+    throw error;
   } finally {
     expect(cleanUp(RECORDS, record, resetInstance)).toEqual([]);
   }
@@ -480,7 +513,7 @@ test("F-504: first setup reaches its bot when the gateway restarts right after a
 
 test("F-504: first setup reaches its bot when the gateway restarts right after an API key is saved", async ({
   page,
-}) => {
+}, testInfo) => {
   test.setTimeout(480_000);
   const record = newRecord();
   try {
@@ -501,6 +534,9 @@ test("F-504: first setup reaches its bot when the gateway restarts right after a
       timeout: 45_000,
     });
     await createAndReply(page, dialog, provider, "acme:typed");
+  } catch (error) {
+    keepGatewayLog(record, testInfo);
+    throw error;
   } finally {
     expect(cleanUp(RECORDS, record, resetInstance)).toEqual([]);
   }

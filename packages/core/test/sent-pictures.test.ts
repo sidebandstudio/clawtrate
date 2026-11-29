@@ -13,7 +13,7 @@ import {
 } from "../src/client.ts";
 import { mapHistory } from "../src/mapping.ts";
 import { MAX_PICTURE_BYTES, type SentPictureRead } from "../src/pictures.ts";
-import { KEY, openTask } from "./client-harness.ts";
+import { identifiedGateway, KEY, openTask } from "./client-harness.ts";
 import { sleep, until } from "./fake-gateway.ts";
 import { FIRST, NOTES, SECOND, SHOT, sentRow, solidPng } from "./sent-attachments-rows.ts";
 
@@ -56,7 +56,7 @@ function bytesOf(client: ClawtrateClient, read: SentPictureRead): Uint8Array {
 /** A task, its history as the test sets it, and a way to have the client read history again. */
 async function task() {
   let history: unknown[] = [];
-  const opened = await openTask();
+  const opened = await openTask({ gateway: identifiedGateway() });
   opened.gateway.handlers["chat.history"] = () => ({ messages: history });
   const confirm = async (rows: unknown[]) => {
     history = rows;
