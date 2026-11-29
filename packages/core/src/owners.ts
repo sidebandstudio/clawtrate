@@ -453,6 +453,7 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     each: MAX_CHECKED_RUN_CHARS,
     row: "bookkeeping",
   },
+
   // Waiting devices (`device-approval.ts`): requests a pick here approved nothing for, requests
   // this host opened by itself, and requests seen without admin with when each notice ends. Each
   // is pruned to the listed requests, or by the time.
