@@ -231,3 +231,19 @@ describe("#1008: reads asked again go one at a time", () => {
     client.stop();
   });
 });
+
+describe("#1008: the machines page's read of a bot's accounts", () => {
+  it("not ready, then ready: the accounts are shown, not unavailable", async () => {
+    const { client, fake } = await accountsClient();
+    const status = fake.gateway.handlers["models.authStatus"]!;
+    let reads = 0;
+    fake.gateway.handlers["models.authStatus"] = (params) => {
+      reads += 1;
+      return reads === 1 ? NOT_READY : status(params);
+    };
+    const { accounts } = await client.readPlacement("otto", "inventory");
+    expect(Array.isArray(accounts)).toBe(true);
+    expect(reads).toBe(2);
+    client.stop();
+  });
+});
