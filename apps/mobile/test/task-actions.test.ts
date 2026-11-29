@@ -12,7 +12,9 @@ import {
   stopAndArchiveQuestion,
   taskMenuItems,
 } from "../../../packages/ui/src/task-menu.ts";
+import { forgetDeletedTask } from "../src/deleted-task.ts";
 import { createDrafts, DRAFTS_KEY } from "../src/drafts.ts";
+import { createQuestionDrafts, questionKey } from "../src/question-drafts.ts";
 import {
   archivedSheet,
   asLabel,
@@ -291,5 +293,28 @@ describe("the session a choice was made on", () => {
       "Stop and archive…",
     );
     expect(spokenTaskWords("mark", task(), true)).toBe("Mark as read");
+  });
+});
+
+describe("a deleted task's question answers", () => {
+  it("F-278: go with the task where its draft was, and a late outcome of one puts nothing back; another task's, and a new question's, stay", () => {
+    const questions = createQuestionDrafts();
+    const deleted = questionKey("gateway-a|agent:otto:disk", "q1");
+    const other = questionKey("gateway-a|agent:otto:other", "q1");
+    const elsewhere = questionKey("gateway-b|agent:otto:disk", "q1");
+    for (const key of [deleted, other, elsewhere])
+      questions.update(key, (was) => ({ ...was, choices: { route: { picked: [0] } } as never }));
+    const drafts = createDrafts(memoryStorage());
+    forgetDeletedTask({ drafts, questions }, "gateway-a|agent:otto:disk");
+    expect(questions.get(deleted).choices).toEqual({});
+    expect(questions.get(other).choices).not.toEqual({});
+    expect(questions.get(elsewhere).choices).not.toEqual({});
+    // An answer to it that lands now puts nothing back.
+    questions.update(deleted, (was) => ({ ...was, refused: "late" }));
+    expect(questions.get(deleted).refused).toBeNull();
+    // A task made again under the key asks its own questions, with ids of their own.
+    const next = questionKey("gateway-a|agent:otto:disk", "q2");
+    questions.update(next, (was) => ({ ...was, refused: "kept" }));
+    expect(questions.get(next).refused).toBe("kept");
   });
 });

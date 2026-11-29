@@ -12,6 +12,7 @@
     "test/settings.test.ts",
     "test/composer.test.ts",
     "test/held-tasks.test.ts",
+    "test/task-and-chat.test.ts",
     "test/question-card.test.ts",
     "test/held-messages.test.ts",
     "test/questions-with-actions.test.ts"

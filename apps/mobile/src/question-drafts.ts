@@ -6,7 +6,8 @@
 // that gateway once the same connection names it, and goes with a connection replaced; a press
 // that waited there doesn't move, as a waiting Send doesn't once its draft moves. Read and changed
 // at once, never from a render's copy, so a second tap in the same render sees the first. Not kept
-// across launches. Cleared once the question has settled.
+// across launches. Cleared once the question has settled, and a deleted task's all at once
+// (`drop`), which a late outcome of one of them doesn't bring back.
 
 import type { ConnectionState, QuestionAnswer } from "@clawtrate/core";
 import type { Drafts as Choices } from "../../../packages/ui/src/cards/question-draft.ts";
@@ -47,6 +48,8 @@ export type QuestionDrafts = {
   get(key: string): QuestionEntry;
   update(key: string, change: (entry: QuestionEntry) => QuestionEntry): void;
   clear(key: string): void;
+  /** Every entry of a deleted task where its draft was (`place`) goes, and isn't made again. */
+  drop(place: string): void;
   subscribe(listener: () => void): () => void;
 };
 
@@ -61,6 +64,9 @@ const UNNAMED = "#";
 
 export function createQuestionDrafts(state?: QuestionDraftsState): QuestionDrafts {
   const entries = new Map<string, QuestionEntry>();
+  // Entries of deleted tasks: an outcome that lands after the delete puts nothing back. A new
+  // task's questions have ids of their own, so its entries are other keys.
+  const dropped = new Set<string>();
   const listeners = new Set<() => void>();
   const notify = () => {
     for (const listener of listeners) listener();
@@ -95,11 +101,24 @@ export function createQuestionDrafts(state?: QuestionDraftsState): QuestionDraft
   return {
     get: (key) => entries.get(key) ?? EMPTY,
     update: (key, change) => {
+      if (dropped.has(key)) return;
       put(key, change(entries.get(key) ?? EMPTY));
       notify();
     },
     clear: (key) => {
       if (entries.delete(key)) notify();
+    },
+    drop: (place) => {
+      let changed = false;
+      for (const key of [...entries.keys()]) {
+        if ((JSON.parse(key) as [string, string])[0] !== place) continue;
+        entries.delete(key);
+        dropped.delete(key);
+        dropped.add(key);
+        changed = true;
+      }
+      while (dropped.size > MAX_QUESTION_DRAFTS) dropped.delete(dropped.values().next().value!);
+      if (changed) notify();
     },
     subscribe: (listener) => {
       listeners.add(listener);

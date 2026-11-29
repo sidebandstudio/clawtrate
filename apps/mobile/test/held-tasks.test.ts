@@ -27,6 +27,7 @@ import { READ_SCOPES } from "../../../packages/core/src/scopes.ts";
 import type * as TaskMenu from "../../../packages/ui/src/task-menu.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createDrafts, draftKey, type Drafts } from "../src/drafts.ts";
+import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { useGatewayRead } from "../src/gateway-read.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
@@ -296,6 +297,7 @@ async function draw(
     redact: (text: string) => text.replaceAll(SECRET, REDACTED),
     readOn: () => null,
     drafts,
+    questions: createQuestionDrafts(client.store),
   } as unknown as Runtime;
   const gone: string[] = [];
   function ChatReads({ state, taskKey }: { state: ClawtrateState; taskKey: string }) {
@@ -812,6 +814,16 @@ describe("bound to the gateway and task it was opened for", () => {
     // The list stays the one opened on the first gateway: no hold offers anything there.
     expect(await hold(drawn, DISK)).toBeUndefined();
     expect(row(drawn, DISK).props.accessibilityActions).toBeUndefined();
+    client.stop();
+  });
+
+  it("a choice that arrives once the app is behind other apps sends nothing and says why", async () => {
+    const { client, gateway } = await phone();
+    const drawn = await draw(client);
+    const sheet = (await hold(drawn, DISK))!;
+    native.appState = "background";
+    await choose(sheet, "Archive");
+    expect(writes(gateway)).toEqual([]);
     expect(notice(drawn)).toBe(
       "The connection changed since this screen was read, so nothing was sent. Look again, then try again.",
     );
@@ -1083,14 +1095,14 @@ describe("acting only on the session a choice was made on", () => {
     client.stop();
   });
 
-  it("a sheet answered after a newer one opened sends nothing and says so", async () => {
+  it("a newer sheet puts the older one away, and nothing comes of the older", async () => {
     const { client, gateway } = await phone();
     const drawn = await draw(client);
     const older = (await hold(drawn, DISK))!;
     await hold(drawn, BACKUPS);
+    expect(native.dismissed).toBe(1);
     await choose(older, "Archive");
     expect(writes(gateway)).toEqual([]);
-    expect(notice(drawn)).toBe(CHANGED);
     client.stop();
   });
 

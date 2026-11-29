@@ -27,7 +27,6 @@ import {
 import { useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
-  ActionSheetIOS,
   Alert,
   AppState,
   Modal,
@@ -51,6 +50,7 @@ import {
   type ArchivedMenuItem,
   type TaskQuestion,
 } from "../../../../packages/ui/src/task-menu.ts";
+import { forgetDeletedTask } from "../deleted-task.ts";
 import { draftKey } from "../drafts.ts";
 import { useOpenedOn } from "../gateway-read.ts";
 import { COMPOSER_WORDS, refusalWords, sendWait } from "../presentation/composer.ts";
@@ -78,6 +78,7 @@ import {
   type TaskSheet,
 } from "../presentation/task-actions.ts";
 import { useRuntime } from "../runtime.ts";
+import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { useReduceMotion } from "./Creature.tsx";
 import { ChevronIcon } from "./icons.tsx";
@@ -123,7 +124,7 @@ export function useTaskActions({
   openKey: string | null;
   onTaskGone: (key: string) => void;
 }) {
-  const { send, redact, drafts } = useRuntime();
+  const { send, redact, drafts, questions } = useRuntime();
   const { scheme } = useTheme();
   const writes = canWrite(state.connection);
   // The gateway this list was opened on: its sheets act there and nowhere else.
@@ -136,12 +137,9 @@ export function useTaskActions({
     latest.current = { state, opened, openKey, onTaskGone };
   });
   const mounted = useRef(false);
-  const showing = useRef(false);
-  const dismiss = () => {
-    if (!showing.current) return;
-    showing.current = false;
-    ActionSheetIOS.dismissActionSheet();
-  };
+  // The owner of this list's sheets: putting them away never closes the chat's beside it.
+  const owner = useRef({});
+  const dismiss = () => dismissSheet(owner.current);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -242,8 +240,8 @@ export function useTaskActions({
   /** The system's sheet, its words scrubbed; a newer sheet or question takes its place. */
   const showSheet = (sheet: TaskSheet, chosen: (index: number) => void) => {
     const ticket = (asked.current += 1);
-    showing.current = true;
-    ActionSheetIOS.showActionSheetWithOptions(
+    showSystemSheet(
+      owner.current,
       {
         ...sheet,
         title: redact(sheet.title),
@@ -252,7 +250,6 @@ export function useTaskActions({
         userInterfaceStyle: scheme,
       },
       (index) => {
-        showing.current = false;
         if (index === sheet.cancelButtonIndex) return;
         if (ticket !== asked.current) return tell({ text: W.taskChanged, tone: "danger" });
         chosen(index);
@@ -401,8 +398,9 @@ export function useTaskActions({
           say(TASK_SAID.deleted(task.title));
           // The key is another session's now: its words and its chat are that one's, and stay.
           if (replacedSince(held, listedNow())) return;
-          // Its draft and the words held from it, on the gateway it was deleted from, go with it.
-          drafts.drop(draftKey(at, task.key));
+          // Its draft, the words held from it and its question cards' answers, on the gateway it
+          // was deleted from, go with it.
+          forgetDeletedTask({ drafts, questions }, draftKey(at, task.key));
           if (listed) await afterRemoval(held, at, TASK_SAID.deleted(task.title));
           else goneFromArchive(task);
         }),
