@@ -703,6 +703,45 @@ describe("a choice, checked again when it is made", () => {
   });
 });
 
+describe("a refresh of Home after the first read of the preferences failed", () => {
+  it("F-014: reads them again, so Pin and Hide are offered once the gateway answers", async () => {
+    const made = prefsGateway();
+    const answer = made.gateway.handlers["users.prefs.get"]!;
+    // A refusal core doesn't ask again by itself.
+    made.gateway.handlers["users.prefs.get"] = () => {
+      throw new GatewayError({ code: "FORBIDDEN", message: "refused" });
+    };
+    const { client } = await openTask({ gateway: made.gateway, key: OTTO_TASK });
+    clients.push(client);
+    await until(
+      () =>
+        client.state.connection.gatewayId === "gateway-a" &&
+        made.gateway.calls("users.prefs.get").length > 0,
+    );
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    expect(client.state.sidebar?.status).toBe("unknown");
+    const drawn = await draw(client);
+    made.gateway.handlers["users.prefs.get"] = answer;
+    // Nothing reads them again by itself.
+    const reads = made.gateway.calls("users.prefs.get").length;
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 100)));
+    expect(made.gateway.calls("users.prefs.get")).toHaveLength(reads);
+    expect(client.state.sidebar?.status).toBe("unknown");
+    // Home pulled down, with no event from the gateway.
+    const home = drawn.renderer.root.find(
+      (node) => (node.type as unknown) === "ScrollView" && node.props.refreshControl,
+    );
+    await act(async () => home.props.refreshControl.props.onRefresh());
+    await settle(() => client.state.sidebar?.status === "ok");
+    expect((await hold(drawn, "bot-otto"))!.options.options).toEqual([
+      "New task",
+      "Pin",
+      "Hide from sidebar",
+      "Cancel",
+    ]);
+  });
+});
+
 describe("one change at a time, and only where it was offered", () => {
   it("F-014: a Pin still on its way never lands after a later Unpin", async () => {
     const made = await phone();

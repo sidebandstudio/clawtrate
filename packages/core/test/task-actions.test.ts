@@ -1,7 +1,10 @@
+import { GatewayProtocolRequestError } from "@openclaw/gateway-client/browser";
 import { describe, expect, it } from "vitest";
 import {
   ActiveRunError,
   ARCHIVE_STOP_WAIT_MS,
+  ARCHIVED_NOT_DELETED,
+  DELETE_NOT_CONFIRMED,
   archiveParams,
   archiveTask,
   archivedListParams,
@@ -474,6 +477,67 @@ describe("the rail's task actions", () => {
     expect(calls.map((call) => call.method)).toEqual(["sessions.describe", "sessions.delete"]);
     await deleteTask(ctx, KEY);
     expect(calls.at(-1)!.method).toBe("sessions.describe");
+  });
+
+  it("F-278: a Delete of an archived task whose answer was lost reads the row again: gone, it was deleted", async () => {
+    const rows: Record<string, Record<string, unknown>> = {
+      [KEY]: { sessionId: "s-1", archived: true },
+    };
+    const { ctx, calls } = fakeGateway(rows);
+    const request = ctx.request;
+    ctx.request = async (method, params) => {
+      const answer = await request(method, params);
+      if (method === "sessions.delete") throw new Error("connection lost");
+      return answer;
+    };
+    await deleteTask(ctx, KEY);
+    expect(calls.map((call) => call.method)).toEqual([
+      "sessions.describe",
+      "sessions.delete",
+      "sessions.describe",
+    ]);
+    // Still there, it says where it is.
+    rows[KEY] = { sessionId: "s-1", archived: true };
+    ctx.request = async (method, params) => {
+      if (method === "sessions.delete") throw new Error("busy");
+      return request(method, params);
+    };
+    await expect(deleteTask(ctx, KEY)).rejects.toThrow(`${ARCHIVED_NOT_DELETED} busy`);
+  });
+
+  it.each([
+    ["an archived", { sessionId: "s-1", archived: true }],
+    ["a listed", { sessionId: "s-1" }],
+  ])(
+    "F-278: a Delete of %s task the gateway refused isn't a Delete though its row no longer reads: this connection may not see it",
+    async (_, row) => {
+      const rows: Record<string, Record<string, unknown>> = { [KEY]: { ...row } };
+      const { ctx } = fakeGateway(rows);
+      const request = ctx.request;
+      ctx.request = async (method, params) => {
+        if (method === "sessions.delete") {
+          // Refused, and the row is hidden from this connection's next read.
+          delete rows[KEY];
+          throw new GatewayProtocolRequestError({ code: "INVALID_REQUEST", message: "busy" });
+        }
+        return request(method, params);
+      };
+      await expect(deleteTask(ctx, KEY)).rejects.toThrow(`${DELETE_NOT_CONFIRMED} busy`);
+    },
+  );
+
+  it("F-278: a Delete refused because the session doesn't exist is a Delete", async () => {
+    const rows: Record<string, Record<string, unknown>> = {
+      [KEY]: { sessionId: "s-1", archived: true },
+    };
+    const { ctx } = fakeGateway(rows);
+    const request = ctx.request;
+    ctx.request = async (method, params) => {
+      if (method !== "sessions.delete") return request(method, params);
+      delete rows[KEY];
+      throw new GatewayProtocolRequestError({ code: "NOT_FOUND", message: "no such session" });
+    };
+    await expect(deleteTask(ctx, KEY)).resolves.toBeUndefined();
   });
 
   it("F-277: restore names the session and does nothing to a task that is not archived", async () => {

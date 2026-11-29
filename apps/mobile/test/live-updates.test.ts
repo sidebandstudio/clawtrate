@@ -474,6 +474,16 @@ describe("#652: a task whose live updates couldn't be started, on iPhone", () =>
     expect(byId(runningScreen, "running-avatar-live")).toBeDefined();
   });
 
+  it("#1180: a run going on while its live updates didn't start is said as last seen, its avatar not live, until they start", () => {
+    const run = newRun("run-1", { state: "running", origin: "local", bound: true }, 1);
+    const screen = draw(chat(withTask(connected(), unsubscribed({ runs: [run] }))));
+    expect(strings(byId(screen, "running-text"))).toEqual(["Last seen thinking"]);
+    expect(byId(screen, "running-avatar-lost")).toBeDefined();
+    expect(byId(screen, "running-avatar-live")).toBeUndefined();
+    const live = draw(chat(withTask(connected(), transcript({ runs: [run] }))));
+    expect(strings(byId(live, "running-text"))).toEqual([actionWords.PHRASES.thinking]);
+  });
+
   it("asks for a task that hasn't failed without naming a failure", () => {
     expect(reloadCommand(KEY, transcript())).toEqual({ type: "reloadSession", key: KEY });
     expect(reloadCommand(KEY, undefined)).toEqual({ type: "reloadSession", key: KEY });

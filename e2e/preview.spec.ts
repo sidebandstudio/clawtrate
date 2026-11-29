@@ -1660,6 +1660,32 @@ test("F-097: a typed Stop now stops the run through the gateway, as the Stop but
   expect(await runRecord(runId)).toMatchObject({ status: "error", stopReason: "rpc" });
 });
 
+test("F-097 F-071: Stop now typed behind a chosen skill is that skill's message, and the run goes on", async ({
+  page,
+}) => {
+  await openShell(page);
+  const { key } = await ownTask(page, "Stop now behind a chip");
+  await composer(page).fill("Go through the old logs. #slow 15");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("status-line")).toBeVisible();
+  const runId = await inFlightRunId(key);
+  await composer(page).click();
+  await page.keyboard.type("/weath");
+  const rows = page.getByRole("listbox", { name: "Skills and commands" }).getByRole("option");
+  await expect(rows).toHaveCount(1, { timeout: 30_000 });
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("token-chip")).toContainText("/weather");
+  await page.keyboard.type("Stop now");
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => gatewayHasMessage(key, "/weather Stop now"), { timeout: 30_000 })
+    .toBe(true);
+  // Not a Stop: no note says so, and the run ends as it would have.
+  await expect(stopNote(page, runId)).toHaveCount(0);
+  await expect.poll(() => gatewayIdle(key), { timeout: 60_000 }).toBe(true);
+  expect((await runRecord(runId)).stopReason).not.toBe("rpc");
+});
+
 test("F-074 F-285: a file chosen with + reaches the gateway; one over the gateway's limit stays a marked chip, holds Send until removed, and the valid 1 MiB file then sends", async ({
   page,
 }) => {

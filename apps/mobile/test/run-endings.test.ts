@@ -623,7 +623,8 @@ const one = (drawn: Drawn, id: string) => {
   expect(found, id).toHaveLength(1);
   return found[0]!;
 };
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const of = (drawn: Drawn, kind: BridgeCommand["type"]) =>
   drawn.commands.filter((command) => command.type === kind);
 
@@ -636,8 +637,8 @@ describe("#55: the failed turn's card, pressed", () => {
       gateway.handlers["chat.send"] = () => answer.promise;
       await act(async () => {
         const retry = one(drawn, "turn-error-retry");
-        retry.props.onPress();
-        retry.props.onPress();
+        retry.props.onPress({ nativeEvent: {} });
+        retry.props.onPress({ nativeEvent: {} });
       });
       expect(of(drawn, "sendAgain")).toEqual([{ type: "sendAgain", key: KEY, messageId: id }]);
       // Each press after the last one's answer sends once more.

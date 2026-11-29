@@ -948,6 +948,12 @@ export type ClientOptions = {
    */
   unattendedStops?: boolean;
   /**
+   * Whether this client's "/" menu offers the person's own library skills a task could attach
+   * (`MenuRow.attach`). On unless false: the iOS app attaches none, so none takes a place among
+   * the rows it is given (`MAX_MENU_ROWS`).
+   */
+  attachesSkills?: boolean;
+  /**
    * Set by a host that keeps its own memory of what it read, by gateway: whether it has read this
    * task there. Then a connection that doesn't write reads the last rows of such a task when its
    * preview may be a quiet line (`quiet-tails.ts`). No reads without it.
@@ -7329,7 +7335,10 @@ export class ClawtrateClient {
     ]);
     if (skills === null && metadata === null && library === null)
       throw new Error("The gateway did not list them.");
-    const canAttach = !this.options.readOnly && this.state.connection.canWrite;
+    const canAttach =
+      !this.options.readOnly &&
+      this.options.attachesSkills !== false &&
+      this.state.connection.canWrite;
     return slashRows(skills, metadata, library, canAttach, (text) => this.scrub(text));
   }
 

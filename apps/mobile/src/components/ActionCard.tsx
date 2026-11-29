@@ -29,7 +29,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import * as Clipboard from "expo-clipboard";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import {
   AccessibilityInfo,
   Pressable,
@@ -62,6 +62,7 @@ import {
   blockShown,
   callLine,
   cardLine,
+  cutByGateway,
   foldStartsOpen,
   listToCopy,
   rawShown,
@@ -104,6 +105,8 @@ export type ActionCards = Omit<RawEnv, "rawState"> & {
   ask: (stepId: string, panel: RawPanel) => void;
   /** The panel no longer shows Raw: a read waiting its turn for it alone goes unasked. */
   release: (panel: RawPanel) => void;
+  /** Each card's line VoiceOver stands on, by its first call's id, while drawn. */
+  lines: Map<string, ComponentRef<typeof View>>;
 };
 
 /** A whole read asked for: what it is kept under, and whether its answer came too late to take. */
@@ -183,6 +186,7 @@ export function useActionCards(
   const whileOpen = useRef(new WeakSet<Read>());
   // Each payload scrubbed once for the credentials known now, as long as it is kept.
   const [scrubbed] = useState(() => createKept<StepRaw, StepRaw>());
+  const [lines] = useState(() => new Map<string, ComponentRef<typeof View>>());
   const [last] = useState(() => createLast<object>());
   const drawn = last(
     [transcript?.sessionKey, opened.gatewayId, opened.target, reads, pending, here],
@@ -265,8 +269,12 @@ export function useActionCards(
           release: (panel) => {
             for (const [key, waiting] of wanting.current)
               if (waiting.delete(panel) && waiting.size === 0) wanting.current.delete(key);
+            // Closed before the task was open, it isn't asked for once it is.
+            for (const [stepId, each] of early.current)
+              if (each === panel) early.current.delete(stepId);
           },
           taskKey,
+          lines,
           sessionKey: transcript.sessionKey,
           ctx: readingContextOf(transcript),
           stepOf: (callId) => {
@@ -479,14 +487,21 @@ export function ActionCard({
     viewKeys.fold(first),
     startsOpen ?? (!single && foldStartsOpen(read, first)),
   );
-  // Which fold each member is in, once drawn: the part after a split opens as this one was. The
-  // ids as JSON, whatever characters they hold.
+  // Which fold each member is in, once drawn, and how the fold opened, inherited or chosen: the
+  // part after a split opens as this one was. The ids as JSON, whatever characters they hold. A
+  // card on its own is in no fold: a fold it starts later opens as the card was left.
   const members = JSON.stringify(calls.map((call) => call.id));
   useEffect(() => {
-    if (single) return;
+    if (single) {
+      if (typeof readView(taskKey, viewKeys.member(first)) === "string")
+        writeView(taskKey, viewKeys.member(first), false);
+      return;
+    }
+    if (readView(taskKey, viewKeys.fold(first)) === undefined)
+      writeView(taskKey, viewKeys.fold(first), foldOpen);
     for (const id of JSON.parse(members) as string[])
       writeView(taskKey, viewKeys.member(id), first);
-  }, [taskKey, first, members, single]);
+  }, [taskKey, first, members, single, foldOpen]);
   const open = single ? cardOpen : foldOpen;
   const toggle = () => {
     onDisclosureChange(!open);
@@ -495,7 +510,9 @@ export function ActionCard({
 
   const line = cardLine(calls, ctx);
   const result = single
-    ? resultToCopy(readableShown(calls[0]!, ctx, cards.stepOf(first)?.step.truncated === true))
+    ? resultToCopy(
+        readableShown(calls[0]!, ctx, cutByGateway(calls[0]!, cards.stepOf(first)?.step)),
+      )
     : null;
   const copyChoice = single
     ? result && {
@@ -537,6 +554,11 @@ export function ActionCard({
     >
       <Pressable
         testID="action-line"
+        ref={(node) => {
+          if (!node) return;
+          cards.lines.set(first, node);
+          return () => void (cards.lines.get(first) === node && cards.lines.delete(first));
+        }}
         accessibilityRole="button"
         accessibilityLabel={row.spoken}
         accessibilityState={{ expanded: open }}
@@ -690,7 +712,7 @@ function ActionDetail({ call, cards }: { call: ActionCall; cards: ActionCards })
         <RawPanel raw={rawShown(raw.content, redact)} />
       ) : (
         <ReadablePanel
-          view={readableShown(call, cards.ctx, cards.stepOf(call.id)?.step.truncated === true)}
+          view={readableShown(call, cards.ctx, cutByGateway(call, cards.stepOf(call.id)?.step))}
         />
       )}
     </View>

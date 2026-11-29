@@ -28,7 +28,7 @@ import type { DevGatewayHint } from "./host/dev-gateway.ts";
 import type { Pickers } from "./host/pickers.ts";
 import type { ShareFile } from "./host/share.ts";
 import { READS_STORE } from "./reads-store.ts";
-import { hasRead } from "./reads.ts";
+import { createReadsForget, hasRead, type ReadsForget } from "./reads.ts";
 import { createSwitchSaves, type SwitchSaves } from "./switch-saves.ts";
 
 export type Runtime = {
@@ -58,6 +58,8 @@ export type Runtime = {
   questions: QuestionDrafts;
   /** This phone's own arrangement of Home, per gateway, where the gateway keeps none (`arrangements.ts`). */
   arrangements: Arrangements;
+  /** Forgetting a gateway lets go of what this phone read on it (`reads.ts`). */
+  reads: ReadsForget;
 };
 
 let runtime: Runtime | null = null;
@@ -104,6 +106,7 @@ export function startRuntime(): Runtime {
     attached: createAttached(attachments, pickers),
     questions: createQuestionDrafts(client.store),
     arrangements: createArrangements(READS_STORE),
+    reads: createReadsForget(READS_STORE),
   };
   void client.start({ resume: installedBefore ? true : "disconnected" }).catch((error: unknown) => {
     console.error(

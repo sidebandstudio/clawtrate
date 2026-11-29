@@ -699,6 +699,8 @@ export function Chat({
   const [onScreen, setOnScreen] = useState<ReadonlySet<string>>(() => new Set());
   // The status line is inside the view: only then does it move.
   const [lineOnScreen, setLineOnScreen] = useState(false);
+  // How tall the reply bar over the composer is: its "/" and "@" menus leave it room.
+  const [replyHeight, setReplyHeight] = useState(0);
 
   // The task is open while its chat is on screen; what reads it waits until it is (`taskOpen`).
   const [taskOpen, setTaskOpen] = useState(false);
@@ -878,17 +880,17 @@ export function Chat({
     // into an open card, a fold that changed): the rows under it move, so the reader goes back to
     // their place, as when the note above the rows comes or goes. A return under way has its own.
     // Above is the rows' order, not where they were measured: the row at the place may report
-    // where it moved before this one does.
-    const order = [TASK_LINE, ...rows.map(rowKey)];
+    // where it moved before this one does. The order is read only once a return may start.
     const at = place.current && boxes.current.has(place.current.key) ? place.current.key : null;
+    const above = (order: string[]) =>
+      order.includes(key) && order.indexOf(key) < order.indexOf(at!);
     if (
       was &&
       was.height !== height &&
       returning.current === null &&
       at !== null &&
       at !== TASK_LINE &&
-      order.includes(key) &&
-      order.indexOf(key) < order.indexOf(at)
+      above([TASK_LINE, ...rows.map(rowKey)])
     ) {
       returning.current = nextReturning(
         nextReturning(null, {
@@ -1051,15 +1053,34 @@ export function Chat({
     setAtEnd(end);
   };
 
-  // The key of the card a tap on the status line brings into view, as last drawn.
+  // The key of the card a tap on the status line brings into view, as last drawn, and the line
+  // VoiceOver stands on in it, by its first call's id (`ActionCards.lines`).
   const shownTarget = useRef<string | null>(null);
+  const shownLine = useRef<{ cards: ActionCards | null; first: string | null }>({
+    cards: null,
+    first: null,
+  });
   useLayoutEffect(() => {
     shownTarget.current = lineTarget;
-  }, [lineTarget]);
+    shownLine.current = {
+      cards,
+      first: runningCard?.kind === "action" ? runningCard.calls[0]!.id : null,
+    };
+  });
+  // VoiceOver goes to the card's line once the reveal has brought it into view.
+  const focusOnReveal = useRef(false);
+  const focusLine = () => {
+    focusOnReveal.current = false;
+    const { cards, first } = shownLine.current;
+    const line = first === null ? undefined : cards?.lines.get(first);
+    const node = line ? findNodeHandle(line) : null;
+    if (typeof node === "number") AccessibilityInfo.setAccessibilityFocus(node);
+  };
   /**
    * A tap on the status line: its action's card comes into view by the smallest scroll, and isn't
-   * opened (7.8). The reader is no longer following the end. Made once, so the line is drawn
-   * again only when whether it has a card to bring changes; it reads the chat as now.
+   * opened (7.8); VoiceOver goes to its line once it is in view. The reader is no longer following
+   * the end. Made once, so the line is drawn again only when whether it has a card to bring
+   * changes; it reads the chat as now.
    */
   const [onShowRunning] = useState(() => () => {
     const target = shownTarget.current;
@@ -1073,7 +1094,8 @@ export function Chat({
       content,
       PROTECTED_BAND + S["space-2"],
     );
-    if (y === null) return;
+    if (y === null) return focusLine();
+    focusOnReveal.current = true;
     openedEvent.current = null;
     following.current = false;
     heading.current = false;
@@ -1308,9 +1330,11 @@ export function Chat({
             const end = left < (held?.newBelow ? 1 : NEAR_END);
             if (held?.newBelow ? end : !end && held?.positioned) openedEvent.current = null;
             if (end) heading.current = false;
-            // The reveal settles where it was going.
-            if (revealing.current !== null && Math.abs(contentOffset.y - revealing.current) < 1)
+            // The reveal settles where it was going, and VoiceOver goes to the card it brought.
+            if (revealing.current !== null && Math.abs(contentOffset.y - revealing.current) < 1) {
               revealing.current = null;
+              if (focusOnReveal.current) focusLine();
+            }
             following.current =
               (end || heading.current) &&
               openedEvent.current === null &&
@@ -1323,12 +1347,14 @@ export function Chat({
           onMomentumScrollEnd={() => {
             heading.current = false;
             revealing.current = null;
+            if (focusOnReveal.current) focusLine();
           }}
           onScrollBeginDrag={() => {
             // A drag on the way to the end stops the following now, not at the next scroll event.
             if (heading.current) following.current = false;
             heading.current = false;
             revealing.current = null;
+            focusOnReveal.current = false;
             openedEvent.current = null;
             bringCard.current = false;
             drags.current += 1;
@@ -1432,7 +1458,9 @@ export function Chat({
       </View>
       <KeyboardAvoidingView behavior="padding">
         {actions.replying && (
-          <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
+          <View onLayout={({ nativeEvent }) => setReplyHeight(nativeEvent.layout.height)}>
+            <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
+          </View>
         )}
         {writes ? (
           <Composer
@@ -1450,6 +1478,7 @@ export function Chat({
             quote={actions.replying}
             focusAt={edited}
             outside={outside}
+            replyHeight={actions.replying ? replyHeight : 0}
             onStarted={(replied) => replied && actions.clearReply(replied)}
             onSent={(replied, messageId, chosen) => {
               toEnd();

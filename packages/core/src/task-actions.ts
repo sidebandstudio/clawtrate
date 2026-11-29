@@ -8,6 +8,10 @@
 // again each time, and the task list itself is the client's, updated by the
 // gateway's `sessions.changed`.
 
+import {
+  GatewayProtocolRequestError,
+  GatewayProtocolRequestTimeoutError,
+} from "@openclaw/gateway-client/browser";
 import { externalChannelOf } from "./channels.ts";
 import { isOtherToolSession } from "./origins.ts";
 import { asRecord, mapSessionRow, plainPreview, sessionRowKey, type RawRecord } from "./mapping.ts";
@@ -253,6 +257,22 @@ export async function listArchived(
   };
 }
 
+/** A request that went and whose answer didn't come: neither a refusal nor never sent. */
+function answerLost(error: unknown): boolean {
+  if (error instanceof GatewayProtocolRequestError) return false;
+  if (error instanceof GatewayProtocolRequestTimeoutError) return error.requestSent;
+  return !(error instanceof Error && error.name === "NotSentError");
+}
+
+/** The gateway's refusal says the task's session doesn't exist. */
+function noSuchSession(error: unknown): boolean {
+  return (
+    error instanceof GatewayProtocolRequestError &&
+    (error.code === "NOT_FOUND" ||
+      /\bno such session\b|\bsession\b.*\bnot found\b/i.test(error.message))
+  );
+}
+
 /** One task's row as the gateway has it now, or null when it has none. */
 async function describe(ctx: TaskActionContext, key: string): Promise<RawRecord | null> {
   return asRecord(asRecord(await ctx.request("sessions.describe", { key }))?.session);
@@ -448,9 +468,12 @@ export async function restoreTask(ctx: TaskActionContext, key: string): Promise<
 
 /**
  * Delete a task and its transcript, after the person confirmed. An active run
- * is stopped first and the stop confirmed; the task is archived, then deleted
- * with `archivedOnly`, the only delete the write tier may make. What the bot
- * saved to memory during the task is the bot's, and stays.
+ * is stopped first and the stop confirmed; the task is archived, unless it is
+ * already, then deleted with `archivedOnly`, the only delete the write tier may
+ * make. A delete whose answer was lost reads the row again: gone, it was
+ * deleted. A refused one was not, unless the refusal says there is no such
+ * session: a row this connection may no longer read is gone to it too. What
+ * the bot saved to memory during the task is the bot's, and stays.
  */
 export async function deleteTask(ctx: TaskActionContext, key: string): Promise<void> {
   await ctx.ensureWrite();
@@ -458,15 +481,15 @@ export async function deleteTask(ctx: TaskActionContext, key: string): Promise<v
   if (!row) return;
   if (isActive(row)) row = await stopAndSettle(ctx, key);
   const sessionId = sessionIdOf(row, key);
-  if (row.archived === true)
-    return void (await call(ctx, "sessions.delete", deleteParams(key, sessionId)));
-  await call(ctx, "sessions.patch", archiveParams(key, sessionId, true));
+  if (row.archived !== true) await call(ctx, "sessions.patch", archiveParams(key, sessionId, true));
   try {
     await call(ctx, "sessions.delete", deleteParams(key, sessionId));
   } catch (error) {
-    // What happened, as the gateway's own row says now: gone, it was deleted and its answer lost.
+    // What happened, as the gateway's own row says now. No row is a delete only where its answer
+    // was lost, or the refusal says there is no such session: after any other refusal the gateway
+    // said it didn't delete, and a row this connection may no longer read is no row to it too.
     const now = await describe(ctx, key).catch(() => undefined);
-    if (now === null) return;
+    if (now === null && (answerLost(error) || noSuchSession(error))) return;
     const archived = now?.archived === true && now.sessionId === sessionId;
     const words = archived ? ARCHIVED_NOT_DELETED : DELETE_NOT_CONFIRMED;
     throw new Error(`${words} ${error instanceof Error ? error.message : String(error)}`, {

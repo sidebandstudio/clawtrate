@@ -605,6 +605,46 @@ describe("#55: a long chat while a reply streams", () => {
     expect(textOf(one(renderer, "reply-bar"))).toContain("Replying to Pip");
     client.stop();
   });
+  it("reads the rows' order only for a row whose height changed while a reader's place can be returned to, not for each row's first layout", async () => {
+    const history = Array.from({ length: 40 }, (_, i) =>
+      i % 2 === 0
+        ? user(`u${i}`, i + 1, `Question ${i}`)
+        : assistant(`a${i}`, i + 1, [words(`Answer ${i}`)]),
+    );
+    const { client, renderer } = await opened(history);
+    // Each time the rows' order is made: the rows mapped to their keys (`rowKey`).
+    let reads = 0;
+    const map = Array.prototype.map;
+    const spy = vi.spyOn(Array.prototype, "map").mockImplementation(function (
+      this: unknown[],
+      ...args: Parameters<typeof map>
+    ) {
+      if (args[0].name === "rowKey") reads += 1;
+      return map.apply(this, args);
+    });
+    try {
+      // Every view that reports its layout but the conversation's own, not measured yet.
+      const rows = renderer.root.findAll(
+        (node) =>
+          typeof node.type === "string" &&
+          typeof node.props.onLayout === "function" &&
+          node.props.testID !== "transcript",
+      );
+      expect(rows.length).toBeGreaterThan(20);
+      let y = 0;
+      await act(async () => {
+        for (const row of rows) {
+          row.props.onLayout({ nativeEvent: { layout: { x: 0, y, width: 390, height: 40 } } });
+          y += 40;
+        }
+      });
+      expect(reads).toBe(0);
+    } finally {
+      spy.mockRestore();
+      client.stop();
+    }
+  });
+
   it("a link whose address carries a credential only encoded stops being one once it is learned: at the next draw, and pressed or held before it", async () => {
     const encoded = TOKEN.replace("-", "%2D");
     const history = [

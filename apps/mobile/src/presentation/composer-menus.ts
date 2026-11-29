@@ -2,11 +2,13 @@
 // `mentionRows` through `readComposerMenu`) and the desktop's rules say what opens a menu, which
 // rows match and what a choice leaves (`packages/ui/src/menu-rows.ts`). Here is only what the
 // phone adds: a row the desktop offers to attach to the task first is left out, since attaching
-// and its Undo are the desktop composer's own; a credential this device holds, scrubbed from
-// what a row and the chip show and say, before rows are matched or counted; the list's height;
-// and what VoiceOver hears. Pure, so the unit tests cover it.
+// and its Undo are the desktop composer's own (core lists none for the phone, `attachesSkills`,
+// so none takes a place among its rows); a bot's name too long to insert whole, left out as core
+// leaves out such a routine's; a credential this device holds, scrubbed from what a row and the
+// chip show and say, before rows are matched or counted; the list's height; and what VoiceOver
+// hears. Pure, so the unit tests cover it.
 
-import type { MenuRow } from "@clawtrate/core";
+import { MAX_INSERT_CHARS, type MenuRow } from "@clawtrate/core";
 import { matches, MAX_SHOWN, shown, TAG } from "../../../../packages/ui/src/menu-rows.ts";
 import { TOUCH } from "../theme/tokens.ts";
 import { scrubText } from "./action-details.ts";
@@ -37,7 +39,8 @@ export function scrubbedRow(row: MenuRow, redact: (text: string) => string): Men
 
 /**
  * The rows a menu shows for what was typed after its trigger, scrubbed before they are matched
- * and counted; a row whose inserted text carries a credential is left out.
+ * and counted; a row whose inserted text carries a credential is left out, and so is a bot whose
+ * name is too long to insert whole, as core leaves out such a routine.
  */
 export function shownRows(
   rows: readonly MenuRow[],
@@ -47,7 +50,8 @@ export function shownRows(
   return rows
     .flatMap((row) => {
       const clean = scrubbedRow(row, redact);
-      return clean.insert === row.insert && !row.attach ? [clean] : [];
+      const whole = row.insert.length <= MAX_INSERT_CHARS;
+      return clean.insert === row.insert && !row.attach && whole ? [clean] : [];
     })
     .filter((row) => matches(row, query))
     .slice(0, MAX_SHOWN);
@@ -63,7 +67,11 @@ export const chipLabel = (chip: MenuRow) => `${TAG[chip.kind]}, ${shown(chip)}`;
 /** The most of the window's height the list takes, so the field and the chat keep room. */
 export const MENU_SHARE = 0.25;
 
-/** The list's tallest: a quarter of the window, never less than a row and a half. */
-export function menuMaxHeight(windowHeight: number): number {
-  return Math.max(TOUCH.taskRow * 1.5, windowHeight * MENU_SHARE);
+/**
+ * The list's tallest: a quarter of the window, and no more than half the room the keyboard, the
+ * reply bar and the attached files leave (`taken`), never less than a row and a half.
+ */
+export function menuMaxHeight(windowHeight: number, taken = 0): number {
+  const room = Math.max(0, windowHeight - taken) / 2;
+  return Math.max(TOUCH.taskRow * 1.5, Math.min(windowHeight * MENU_SHARE, room));
 }

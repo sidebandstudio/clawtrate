@@ -258,13 +258,14 @@ const BACKUPS_ROW: Row = { key: BACKUPS, sessionId: "s-backups", label: "Backups
 /** A phone paired with write (or only read) and Otto's tasks listed, the gateway named. */
 async function phone(
   rows: Row[] = [DISK_ROW, BACKUPS_ROW],
-  options: { read?: boolean; id?: { value: string } } = {},
+  options: { read?: boolean; id?: { value: string }; requestTimeoutMs?: number } = {},
 ) {
   const made = tasksGateway(rows, options.id);
   const { client } = await openTask({
     gateway: made.gateway,
     key: rows[0]?.key ?? DISK,
     ...(options.read ? { held: READ_SCOPES } : {}),
+    ...(options.requestTimeoutMs ? { client: { requestTimeoutMs: options.requestTimeoutMs } } : {}),
   });
   clients.push(client);
   await until(
@@ -941,10 +942,11 @@ describe("what a removal leaves, and what it says (#1282)", () => {
   });
 
   it("F-278: a Delete applied whose answer was lost is a Delete: the gateway's row is gone", async () => {
-    const { client, gateway, rows } = await phone();
+    const { client, gateway, rows } = await phone(undefined, { requestTimeoutMs: 1_000 });
+    // Applied, and its answer never comes.
     gateway.handlers["sessions.delete"] = (params) => {
       rows.delete((params as { key: string }).key);
-      throw new GatewayError({ code: "UNAVAILABLE", message: "connection lost" });
+      return new Promise(() => {});
     };
     const drawn = await draw(client);
     await choose((await hold(drawn, DISK))!, "Delete…");
@@ -1288,6 +1290,30 @@ describe("bound to the gateway and task it was opened for", () => {
     await anotherAnswers(client, gateway, id);
     expect(all(drawn, "rename-sheet")).toHaveLength(0);
     expect(writes(gateway)).toEqual([]);
+    client.stop();
+  });
+
+  it("F-277: a task restored from Archived and archived again shows there, also on a gateway that gives no archive time", async () => {
+    const { client, gateway, rows } = await phone([
+      DISK_ROW,
+      { ...BACKUPS_ROW, archived: true, archivedAt: null },
+    ]);
+    const patch = gateway.handlers["sessions.patch"]!;
+    gateway.handlers["sessions.patch"] = (params) => {
+      const answer = patch(params);
+      const { key } = params as { key: string };
+      rows.set(key, { ...rows.get(key)!, archivedAt: null });
+      return answer;
+    };
+    const drawn = await draw(client);
+    await press(one(drawn, "archived-toggle"));
+    await settle(() => all(drawn, `archived-task-${BACKUPS}`).length === 1);
+    await press(one(drawn, `archived-task-${BACKUPS}`));
+    await choose(native.sheets.at(-1)!, "Restore");
+    await settle(() => all(drawn, `task-${BACKUPS}`).length === 1);
+    expect(all(drawn, `archived-task-${BACKUPS}`)).toHaveLength(0);
+    await choose((await hold(drawn, BACKUPS))!, "Archive");
+    await settle(() => all(drawn, `archived-task-${BACKUPS}`).length === 1);
     client.stop();
   });
 

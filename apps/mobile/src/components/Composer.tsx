@@ -177,6 +177,7 @@ export function Composer({
   quote = null,
   focusAt = 0,
   outside,
+  replyHeight = 0,
   onSent,
   onCreated,
   onStarted,
@@ -211,6 +212,8 @@ export function Composer({
   onStarted?: (replied: string | null) => void;
   /** Taps on the screen outside the composer: an open "/" or "@" menu closes on one. */
   outside?: Outside;
+  /** How tall the reply bar over the composer is: the "/" and "@" menus leave it room. */
+  replyHeight?: number;
 }) {
   const { client, send, redact, readOn, drafts, attached } = useRuntime();
   const { c, scheme } = useTheme();
@@ -272,6 +275,9 @@ export function Composer({
     { taskKey, text: bodyOf(chip, text), steer: view.mode === "steer", replyToId: replyTo },
     connection.sendLimits,
   );
+  // How tall the attached files are, while any show: the "/" and "@" menus leave them room.
+  const [filesHeight, setFilesHeight] = useState(0);
+  const filesShown = attach.view.rows.length > 0 || attach.line !== null;
   const hasContent = text.trim() !== "" || attach.count > 0 || chip !== null;
   // Files go only into a named gateway's draft: one named later doesn't take them along.
   const attaches = taskKey !== null && named(draftKey);
@@ -404,11 +410,12 @@ export function Composer({
   };
 
   // "Stop now" typed during a run is Stop, as the button is: it is not sent as words. Written as
-  // a reply, or with files, it is a message.
+  // a reply, with files or behind a chip, it is a message.
   const stopNow =
     taskKey !== null &&
     !replyTo &&
     attach.count === 0 &&
+    chip === null &&
     !!currentRun(transcript) &&
     isStopNow(text);
   /** Send, as it says now, or as `as` says: an idle sheet's Send is a Send. */
@@ -793,9 +800,15 @@ export function Composer({
           error={menu.error}
           onChoose={choose}
           onRetry={menu.retry}
+          taken={replyHeight + (filesShown ? filesHeight : 0)}
         />
       )}
-      <AttachedFiles view={attach.view} line={attach.line} onRemove={attach.remove} />
+      <AttachedFiles
+        view={attach.view}
+        line={attach.line}
+        onRemove={attach.remove}
+        onHeight={setFilesHeight}
+      />
       {chipShown && <TokenChip chip={chipShown} onRemove={removeChip} />}
       <View
         testID="composer"

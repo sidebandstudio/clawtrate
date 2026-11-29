@@ -261,6 +261,33 @@ describe("where your messages go among the chat's rows", () => {
     expect(ids(shown)).toEqual(["a-1", "first", "live:run-1", "steer", "running", "later"]);
   });
 
+  it("with two runs' replies waiting for history, each steer right after its own run's reply, and each message before its run's", () => {
+    const ended: ChatRow = { kind: "bot", id: "live:run-1", text: "The first answer." };
+    const next: ChatRow = { kind: "bot", id: "live:run-2", text: "Writing…" };
+    const shown = (rows: ChatRow[], second: Run["state"]) =>
+      ids(
+        withOutgoing(
+          rows,
+          transcript({
+            runs: [run("completed", { id: "run-1" }), run(second, { id: "run-2" })],
+            outbox: [
+              message("sent", { id: "first", runId: "run-1" }),
+              message("sent", { id: "steer-1", mode: "steer", runId: "run-1" }),
+              message("sent", { id: "second", runId: "run-2" }),
+              message("sent", { id: "steer-2", mode: "steer", runId: "run-2" }),
+            ],
+          }),
+          true,
+          "Otto",
+        ),
+      );
+    const placed = ["a-1", "first", "live:run-1", "steer-1", "second", "live:run-2", "steer-2"];
+    // The second run goes on: its steer after the rest, before the line that says what it does.
+    expect(shown([history, ended, next, running], "running")).toEqual([...placed, "running"]);
+    // Both ended: each after its own reply.
+    expect(shown([history, ended, next], "completed")).toEqual(placed);
+  });
+
   it("with nothing running, after history", () => {
     const shown = withOutgoing(
       [history],

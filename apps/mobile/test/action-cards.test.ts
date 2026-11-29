@@ -692,6 +692,78 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     client.stop();
   });
 
+  /** Four reads in a row, words after the first `split` of them, if any; each test's own ids. */
+  const splits = (prefix: string) => {
+    const user = {
+      role: "user",
+      content: "What do the logs say?",
+      timestamp: AT,
+      __openclaw: { id: "u1", seq: 1 },
+    };
+    const ids = [1, 2, 3, 4].map((n) => `${prefix}${n}`);
+    const reads = ids.map((id, i) => toolCall(id, "read", { path: `logs/${"abcd"[i]}.log` }));
+    const results = ids.map((id, i) => result(id, "read", 3 + i, `line ${i + 1}`));
+    const words = (n: number) => ({ type: "text", text: `After read ${n}.` });
+    return (...after: number[]) => [
+      user,
+      assistant(
+        "a1",
+        2,
+        reads.flatMap((read, i) => (after.includes(i + 1) ? [read, words(i + 1)] : [read])),
+      ),
+      ...results,
+    ];
+  };
+
+  it("F-429: the part after a split opens as the fold was left, closed included, though its first row was open in it", async () => {
+    const rowsAfter = splits("closed-");
+    let rows = rowsAfter();
+    const { client, gateway, task } = await opened({ rows: () => rows });
+    const drawn = await draw(client, { task });
+    await press(card(drawn, "Read 4 files"));
+    await press(all(drawn, "action-row", one(drawn, "action-rows"))[1]!);
+    await press(card(drawn, "Read 4 files"));
+    expect(isOpen(card(drawn, "Read 4 files"))).toBe(false);
+    rows = rowsAfter(1);
+    gateway.emit("session.message", { sessionKey: task.key });
+    await settle(() => all(drawn, "action-card").length === 1);
+    expect(isOpen(card(drawn, "Read 3 files"))).toBe(false);
+    client.stop();
+  });
+
+  it("F-429: a fold that opened as the one it split from keeps that for the next split", async () => {
+    const rowsAfter = splits("kept-");
+    let rows = rowsAfter();
+    const { client, gateway, task } = await opened({ rows: () => rows });
+    const drawn = await draw(client, { task });
+    await press(card(drawn, "Read 4 files"));
+    rows = rowsAfter(1);
+    gateway.emit("session.message", { sessionKey: task.key });
+    await settle(() => all(drawn, "action-card").length === 1);
+    expect(isOpen(card(drawn, "Read 3 files"))).toBe(true);
+    rows = rowsAfter(1, 2);
+    gateway.emit("session.message", { sessionKey: task.key });
+    await settle(() => all(drawn, "action-card").length === 2);
+    expect(isOpen(card(drawn, "Read 2 files"))).toBe(true);
+    client.stop();
+  });
+
+  it("F-429: a card on its own after a split starts a fold later as the card was left, not as its old fold", async () => {
+    const rowsAfter = splits("alone-");
+    let rows = rowsAfter();
+    const { client, gateway, task } = await opened({ rows: () => rows });
+    const drawn = await draw(client, { task });
+    rows = rowsAfter(1, 2);
+    gateway.emit("session.message", { sessionKey: task.key });
+    await settle(() => all(drawn, "action-card").length === 2);
+    await press(card(drawn, "Read b.log"));
+    rows = rowsAfter(1);
+    gateway.emit("session.message", { sessionKey: task.key });
+    await settle(() => all(drawn, "action-card").length === 1);
+    expect(isOpen(card(drawn, "Read 3 files"))).toBe(true);
+    client.stop();
+  });
+
   it("F-431: touch and hold offers Copy result, which copies exactly the result the readable view shows, scrubbed; a fold offers Copy list; a scroll under the finger opens nothing", async () => {
     const { client, transcript, task } = await opened();
     const drawn = await draw(client, { task });
@@ -1290,6 +1362,23 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     client.stop();
     second.client.stop();
   }, 60_000);
+
+  it("F-093: a Raw panel that shows Readable again before its task's opening settles isn't asked for once it does", async () => {
+    const { label, rows } = notes("o", 2);
+    const { client, task } = await opened({ rows: () => rows });
+    const drawn = await draw(client, { task }, (command) => command.type === "openSession");
+    await openRaw(drawn, label(1));
+    await openRaw(drawn, label(2));
+    await press(one(drawn, "action-tab-readable", shell(card(drawn, `Read ${label(1)}`))));
+    const asked = () => drawn.commands.filter((command) => command.type === "readStepRaw");
+    expect(asked()).toEqual([]);
+    await drawn.held[0]!.release();
+    // Only the panel still showing Raw asks.
+    await settle(() => asked().length === 1);
+    await act(() => sleep(30));
+    expect(asked()).toEqual([{ type: "readStepRaw", key: task.key, stepId: "tool:oc1" }]);
+    client.stop();
+  });
 
   it("F-093: a read waiting its turn goes unasked once another gateway is named at the address", async () => {
     const OPEN = MAX_FULL_READS + 1;

@@ -284,10 +284,11 @@ export function creationRow(
 
 /**
  * The chat's rows with the outbox's messages in place: each message before the reply of the run
- * it started, a steer after the reply it joined, then how each run the engine still holds ended
- * (`endPlaces`), then what the running line says, and last the messages that wait. A reply is
- * drawn live while its run goes on and after it ends until history holds it (`chatRows`): its
- * messages keep their places. `bots` name the other bots' runs a stop stopped.
+ * it started, a steer right after the reply it joined (the running run's after the rest), then
+ * how each run the engine still holds ended (`endPlaces`), then what the running line says, and
+ * last the messages that wait. A reply is drawn live while its run goes on and after it ends
+ * until history holds it (`chatRows`): its messages keep their places. `bots` name the other
+ * bots' runs a stop stopped.
  */
 export function withOutgoing(
   rows: readonly ChatRow[],
@@ -312,19 +313,30 @@ export function withOutgoing(
   const running = rows.findIndex((each) => each.kind === "running");
   const end = running < 0 ? rows.length : running;
   const reply = (active ? live.get(active.id) : undefined) ?? end;
+  const put = (map: Map<number, OutgoingRow[]>, at: number, message: OutgoingMessage) =>
+    map.set(at, [...(map.get(at) ?? []), row(message)]);
   // Each message before the reply of the run it started, else before the running run's reply.
   const before = new Map<number, OutgoingRow[]>();
+  // An ended run's steer right after its own reply, before a later run's messages; the running
+  // run's after everything, beside the line that says what it does.
+  const after = new Map<number, OutgoingRow[]>();
+  const last: OutgoingRow[] = [];
   for (const message of bubbles) {
-    if (steers.includes(message)) continue;
-    const at = live.get(message.runId) ?? reply;
-    before.set(at, [...(before.get(at) ?? []), row(message)]);
+    if (!steers.includes(message)) put(before, live.get(message.runId) ?? reply, message);
+    else {
+      const at = message.runId === active?.id ? undefined : live.get(message.runId);
+      if (at === undefined || at >= end) last.push(row(message));
+      else put(after, at, message);
+    }
   }
   // Send now steers into the run, so not while it stops or a question holds every message.
   const sendNow = active?.state !== "stopping" && !questionPending(transcript, active);
   const shown: ShownRow[] = [
-    ...rows.slice(0, end).flatMap((each, at) => [...(before.get(at) ?? []), each]),
+    ...rows
+      .slice(0, end)
+      .flatMap((each, at) => [...(before.get(at) ?? []), each, ...(after.get(at) ?? [])]),
     ...(before.get(end) ?? []),
-    ...steers.map(row),
+    ...last,
   ];
   return [
     ...withFootEndings(shown, transcript, bot, writes, bots),
