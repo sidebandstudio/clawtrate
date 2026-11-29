@@ -9,7 +9,9 @@
 // while the connection is lost or closed, and the history that lands when it
 // ends replaces both. History's row of its reply, read before then, gives up
 // the reply's text where its place ties it to the run (`replyRow`), as on the
-// desktop: the reply is drawn once, as the live text.
+// desktop: the reply is drawn once, as the live text. An ended run's reply stays
+// the live text until history holds a row at its place (`replyAwaited`), so it
+// never leaves the screen between the run's end and that read (#1284).
 // A message the engine cut or the gateway truncated, and
 // earlier messages not loaded, are said. Each item's rows are kept while it and what they're
 // read from stay the same (`itemRows`), so a draw while a reply streams reads only what changed.
@@ -23,6 +25,7 @@ import {
   lineOf,
   questionPending,
   readingContextOf,
+  replyAwaited,
   replyRow,
   type ActionCall,
   type FeedEntry,
@@ -348,13 +351,17 @@ export function chatRows(
     ];
     rows.push(...itemRows(item, null, read, () => rowsOf(item, index, ctx, link, given)));
   }
-  // What the run has written so far, before it lands in history.
-  if (active && active.text.trim() !== "") {
-    rows.push({ kind: "bot", id: `live:${active.id}`, text: active.text });
-    if (active.cut?.includes("text"))
+  // What a run has written, before it lands in history: the run going on, and each run that
+  // ended whose reply history holds no row for yet (`replyAwaited`), as the desktop holds them
+  // (`heldByEngine`). The row keeps its id as the run ends, so it stays where it was.
+  for (const run of transcript.runs) {
+    if (run !== active && !replyAwaited(run, transcript.items)) continue;
+    if (run.text.trim() === "") continue;
+    rows.push({ kind: "bot", id: `live:${run.id}`, text: run.text });
+    if (run.cut?.includes("text"))
       rows.push({
         kind: "note",
-        id: `shortened:live:${active.id}`,
+        id: `shortened:live:${run.id}`,
         text: CONVERSATION_WORDS.shortened,
       });
   }

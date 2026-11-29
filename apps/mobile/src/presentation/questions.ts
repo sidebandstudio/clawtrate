@@ -171,12 +171,14 @@ export function withQuestions(
   trailing.push(...asks.filter((ask) => !placed.has(ask.id)));
 
   // The rest at the end, before what the run writes, how a stopped run ended, the running line
-  // and the messages that wait.
+  // and the messages that wait. With no run going on, what an ended run wrote is drawn live until
+  // history holds it (`chatRows`): before that.
   const shelf = new Set(shelfMessages(transcript).map((message) => message.id));
   const live = activeRun(transcript)?.id;
   let end = rows.findIndex(
     (each) =>
-      (each.kind === "bot" && live !== undefined && each.id === `live:${live}`) ||
+      (each.kind === "bot" &&
+        (live === undefined ? each.id.startsWith("live:") : each.id === `live:${live}`)) ||
       each.kind === "ending" ||
       each.kind === "running" ||
       (each.kind === "outgoing" && shelf.has(each.id)),
