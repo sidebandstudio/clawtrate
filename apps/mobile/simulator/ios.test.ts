@@ -147,7 +147,14 @@ import {
   type ReportLine,
   type Step,
 } from "./harness.ts";
-import { F017_RUN, f020Runs, startHeld, triedAgain, type HeldRun } from "./held-runs.ts";
+import {
+  F017_RUN,
+  f020Runs,
+  startHeld,
+  statusLineRun,
+  triedAgain,
+  type HeldRun,
+} from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
@@ -3637,6 +3644,34 @@ describe("the iOS app", () => {
       tap({ id: "back" }),
       waitFor({ id: "home" }, 20_000),
     ]);
+  });
+
+  it("F-081 F-084 F-089: on iPhone, while a bot works the chat ends in the status line, the bot's avatar moving beside the phrase, and the line goes only as the run ends", async ({
+    annotate,
+  }) => {
+    const { key } = await gatewayTask("marlow", "Status line check");
+    // Its steps, while the run is held and after its release, are in held-runs.ts.
+    const run = statusLineRun(key);
+    const held = runOnGateway(run, "marlow", key, "#stream 20");
+    try {
+      await until("the check's run on the gateway", async () =>
+        (await sessions()).find((r) => r.key === key && (r.hasActiveRun || r.status === "running")),
+      );
+      await steps("status-line", run.held["status-line"]);
+      await shoot("status-line");
+      // The avatar moves and the light crosses the phrase: frames of the line differ.
+      const shown = await layout();
+      const look = await moves(shown.get("running")![0]!, shown.get("transcript")![0]!.x2);
+      void annotate(`The status line: ${lookWords(look)}`);
+      if (look.answer === "still")
+        throw new Error(stillWords(look, (await layout()).has("running-avatar-live")));
+      held.release();
+      await steps("status-line-ended", run.released["status-line-ended"]);
+      await held.ended(annotate);
+    } finally {
+      held.release();
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    }
   });
 });
 

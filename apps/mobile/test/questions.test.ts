@@ -582,6 +582,10 @@ describe("the chat's running line while a question waits (F-292)", () => {
       text: "Waiting for you",
       tone: "live",
       warn: true,
+      state: "waiting",
+      badge: "waiting",
+      shimmer: false,
+      callId: null,
     });
     const approving = transcript({
       runs: [run("waiting", { pendingCards: [{ kind: "approval", id: "ap-1", since: 10 }] })],

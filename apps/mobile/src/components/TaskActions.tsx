@@ -80,7 +80,7 @@ import {
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import { useReduceMotion } from "./Creature.tsx";
+import { useReduceMotion } from "./motion.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
 

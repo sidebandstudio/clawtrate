@@ -287,9 +287,9 @@ export function Composer({
     field.current?.focus();
   };
 
+  // The run's own lifecycle says "Stopping" once core has it stopping (`useRunAnnouncement`).
   const stop = (run: Run) => {
     if (taskKey) void send({ type: "stopRun", key: taskKey, runId: run.id }).catch(() => {});
-    say(W.stopSaid);
   };
 
   // "Stop now" typed during a run is Stop, as the button is: it is not sent as words. Written as

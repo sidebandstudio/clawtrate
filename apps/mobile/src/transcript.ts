@@ -43,7 +43,7 @@ import { actionWords } from "@clawtrate/core";
 import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-words.ts";
 import { createKept } from "./presentation/kept.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
-import { statusLineFor } from "../../../packages/ui/src/live.ts";
+import { statusLineFor, type AvatarState } from "../../../packages/ui/src/live.ts";
 import { STATE_WORDS } from "./presentation/summary.ts";
 
 export type ChatRow =
@@ -86,12 +86,25 @@ export type ChatRow =
     }
   /** A message the engine cut or the gateway truncated, or earlier messages not loaded. */
   | { kind: "note"; id: string; text: string }
-  /**
-   * A run going on now: what it is doing, in the status line's words. `tone` is
-   * the connection's: live while connected, lost while it reconnects, off when
-   * the person closed it. `warn` while it waits for you, in the warning colour.
-   */
-  | { kind: "running"; id: string; text: string; tone: "live" | "lost" | "off"; warn?: true };
+  /** A run going on now: the status line (`RunningLine`). */
+  | ({ kind: "running"; id: string } & RunningLine);
+
+/**
+ * The status line of a run going on now (conversation.md, section 5): what it is doing, in the
+ * status line's words, and the avatar's state and badge. `tone` is the connection's: live while
+ * connected, lost while it reconnects, off when the person closed it. `warn` while it waits for
+ * you, in the warning colour. `shimmer` while the bot thinks or works, as the desktop's phrase.
+ * `callId` is the running call the line brings into view.
+ */
+export type RunningLine = {
+  text: string;
+  tone: "live" | "lost" | "off";
+  warn?: true;
+  state: AvatarState;
+  badge: "waiting" | "blocked" | null;
+  shimmer: boolean;
+  callId: string | null;
+};
 
 /** How the connection stands, for what a run is said to be doing. */
 export type Link = { connected: boolean; closed: boolean };
@@ -160,7 +173,7 @@ export function runningWords(
   transcript: Transcript | undefined,
   botName: string,
   link: Link,
-): { text: string; tone: "live" | "lost" | "off"; warn?: true } | null {
+): RunningLine | null {
   const tone = link.connected ? "live" : link.closed ? "off" : "lost";
   const run = transcript ? activeRun(transcript) : null;
   if (run && transcript) {
@@ -182,14 +195,34 @@ export function runningWords(
       text: writing ? actionWords.PHRASES.writing : phrase,
       tone,
       ...(view.tone === "warn" ? { warn: true as const } : {}),
+      state: view.state,
+      badge: view.badge,
+      // The desktop's light crosses the phrase while the bot thinks or works.
+      shimmer: view.tone === "live" && (view.state === "thinking" || view.state === "working"),
+      callId: view.callId,
     };
   }
   if (task.status !== "running") return null;
   // The gateway's row says it runs before this client has seen the run. That is
   // news only while connected; a row kept from before is what was last seen.
-  if (link.connected) return { text: `The gateway reports a run for ${botName}.`, tone };
+  if (link.connected)
+    return {
+      text: `The gateway reports a run for ${botName}.`,
+      tone,
+      state: "working",
+      badge: null,
+      shimmer: true,
+      callId: null,
+    };
   const phrase = link.closed ? actionWords.PHRASES.disconnected : actionWords.PHRASES.reconnecting;
-  return { text: phrase(STATE_WORDS.working), tone };
+  return {
+    text: phrase(STATE_WORDS.working),
+    tone,
+    state: "blocked",
+    badge: "blocked",
+    shimmer: false,
+    callId: null,
+  };
 }
 
 /** What to say under an item the gateway truncated when it stored it, or the engine cut a block of to its bound. */

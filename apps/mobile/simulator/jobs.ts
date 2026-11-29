@@ -40,6 +40,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-020 F-323:", // 16 (9 to 20)
     "F-002:", // new, not timed yet
     "F-022 F-056 F-277 F-278:", // new, not timed yet
+    "F-081 F-084 F-089:", // new, not timed yet
   ],
   [
     "on iPhone at the largest text size", // 12 (7 to 15), with the job's pairing
