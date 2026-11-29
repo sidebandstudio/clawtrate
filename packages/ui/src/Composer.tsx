@@ -35,6 +35,7 @@ import {
   type SendMode,
 } from "./live.ts";
 import { Menu, type MenuEntry } from "./Menu.tsx";
+import { drawable, previewOf } from "./picture-preview.ts";
 
 /** The gateway's limits, checked as files are added (conversation.md, section 15). */
 const MIB = 1024 * 1024;
@@ -105,6 +106,13 @@ type Attached = {
   info: AttachmentInfo | null;
   /** Why the host did not take it. The gateway's limits are checked as the chip is drawn. */
   error: string | null;
+  /** A picture's thumbnail (`previewOf`): it is shown as a tile, not a chip. */
+  preview: string | null;
+  /**
+   * The picture whose thumbnail is still to be made: the tile holds its place until it is drawn.
+   * Kept apart from `file`, which is let go once the host holds it.
+   */
+  drawing: File | null;
 };
 
 /** A file the gateway would refuse, said before anything is sent (the engine's `fileRefusal`). */
@@ -296,6 +304,10 @@ export function Composer({
   const refused = files.some((file) => refusalOf(file) !== null) || tooMuch;
   // A file the limits admit is on its way to the host until the host holds it.
   const pending = (file: Attached) => !file.info && refusalOf(file) === null;
+  // A picture is a tile: its thumbnail, with its name and size read, not printed. One refused says
+  // why, so it stays a chip, as does one that can't be drawn.
+  const asTile = (file: Attached) =>
+    (file.preview !== null || file.drawing !== null) && refusalOf(file) === null;
   const uploading = files.some(pending);
   const hasContent = text.trim().length > 0 || files.length > 0 || tokens.length > 0;
   const canSend = hasContent && !refused && !uploading;
@@ -629,9 +641,35 @@ export function Composer({
       file,
       info: null,
       error: null,
+      preview: null,
+      drawing: drawable(file) ? file : null,
     }));
     setFiles((current) => [...current, ...added]);
   }, []);
+
+  // Pictures are drawn one at a time, in the order they are listed: a decode at full size can be
+  // large. The next is taken whenever the list changes and none is being drawn, so a picture whose
+  // send was refused is drawn again when it comes back; one removed, sent or left takes nothing.
+  // `drawn` counts thumbnails, in the same update as each: one being drawn waits for the count it
+  // will bring, so a render from before its thumbnail arrived never takes the same picture again.
+  const [drawn, setDrawn] = useState(0);
+  const drawingOne = useRef<{ count: number } | null>(null);
+  useEffect(() => {
+    if (drawingOne.current && drawn < drawingOne.current.count) return;
+    drawingOne.current = null;
+    const next = files.find((each) => each.drawing);
+    if (!next?.drawing) return;
+    const { key } = next;
+    drawingOne.current = { count: drawn + 1 };
+    void previewOf(next.drawing)
+      .catch(() => null)
+      .then((preview) => {
+        setDrawn((count) => count + 1);
+        setFiles((current) =>
+          current.map((each) => (each.key === key ? { ...each, preview, drawing: null } : each)),
+        );
+      });
+  }, [files, drawn]);
 
   // The host takes a file once the gateway's limits admit it: at once when it is chosen, or
   // after a reconnect brings a policy that does.
@@ -718,6 +756,8 @@ export function Composer({
               file: null,
               info,
               error: null,
+              preview: null,
+              drawing: null,
             })),
           ]);
         }}
@@ -932,11 +972,33 @@ export function Composer({
                     key={file.key}
                     className="chip"
                     data-tone={refusalOf(file) ? "danger" : undefined}
+                    data-preview={asTile(file) ? "" : undefined}
                     aria-busy={pending(file) || undefined}
                   >
-                    <FileIcon />
-                    <b>{file.name}</b>
-                    <span>{refusalOf(file) ?? size(file.bytes)}</span>
+                    {asTile(file) ? (
+                      <>
+                        {file.preview ? (
+                          <img
+                            className="chip-preview"
+                            src={file.preview}
+                            alt=""
+                            // Its title is for the pointer; a screen reader reads the tile's words.
+                            aria-hidden="true"
+                            title={`${file.name}, ${size(file.bytes)}`}
+                            data-testid="chip-preview"
+                          />
+                        ) : (
+                          <span className="chip-preview" data-testid="chip-drawing" />
+                        )}
+                        <span className="visually-hidden">{`${file.name} ${size(file.bytes)}`}</span>
+                      </>
+                    ) : (
+                      <>
+                        <FileIcon />
+                        <b>{file.name}</b>
+                        <span>{refusalOf(file) ?? size(file.bytes)}</span>
+                      </>
+                    )}
                     <button
                       type="button"
                       className="chip-remove"
@@ -1145,19 +1207,28 @@ export function ShelfRow({
     act(() => bridge.send({ type, key: taskKey, messageId: message.id }));
   if (message.status === "not-sent") {
     return (
-      <div className="shelf-row" data-kind="not-sent" data-testid="shelf-row">
+      <div
+        className="shelf-row"
+        data-kind="not-sent"
+        data-testid="shelf-row"
+        {...(message.notSentReason ? { "data-reason": message.notSentReason } : {})}
+      >
         <span className="glyph" data-state="stopped" aria-hidden="true" />
         <span className="shelf-text">
-          <b>Not sent</b> <span>{message.text}</span>
+          <b>Not sent</b> {message.error && <span>{message.error}</span>}{" "}
+          <span>{message.text}</span>
         </span>
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          onClick={() => send("retryMessage")}
-        >
-          Send
-        </button>
+        {/* Its files are gone: Send could only fail. The words say how to send it again. */}
+        {message.notSentReason !== "files-unavailable" && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            onClick={() => send("retryMessage")}
+          >
+            Send
+          </button>
+        )}
         <button
           type="button"
           className="button"

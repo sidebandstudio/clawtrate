@@ -20,6 +20,7 @@ export const BackIcon = (props: IconProps) => <Line d={ICON_PATHS.back} {...prop
 export const ChevronIcon = (props: IconProps) => <Line d={ICON_PATHS.chevron} {...props} />;
 export const CloseIcon = (props: IconProps) => <Line d={ICON_PATHS.close} {...props} />;
 export const FileIcon = (props: IconProps) => <Line d={ICON_PATHS.file} {...props} />;
+export const ArrowUpIcon = (props: IconProps) => <Line d={ICON_PATHS.arrowUp} {...props} />;
 
 export const SettingsIcon = ({ color, size = 16 }: IconProps) => (
   <Line d={ICON_PATHS.settings} color={color} size={size}>

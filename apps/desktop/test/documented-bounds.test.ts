@@ -13,6 +13,9 @@ import {
   hostWorstCase,
   hostWorstTotal,
   MAX_CHECKIN_PROMPT_CHARS,
+  MAX_NOT_RUN_FILE_BYTES,
+  MAX_NOT_RUN_FILE_EVIDENCE,
+  MAX_NOT_RUN_FILE_MESSAGES,
   MAX_PENDING_APPROVAL_COUNT,
   MAX_PENDING_QUESTIONS_PER_TASK,
   MAX_SETTLED_APPROVAL_COUNT,
@@ -50,7 +53,19 @@ import {
   MAX_UNACCEPTED_RESULTS,
   MAX_WEB_VIEWERS,
 } from "../src/web-host/server.ts";
-import { PARSE_RETRIES, READ_DEADLINE_MS, WORKER_EXIT_MS } from "../src/setup/settings-reader.ts";
+import {
+  PARSE_GROWTH,
+  PARSE_RETRIES,
+  READ_DEADLINE_MS,
+  WORKER_EXIT_MS,
+} from "../src/setup/settings-reader.ts";
+import {
+  KEEPER_ASKS,
+  KEEPER_GONE_CHECK_MS,
+  KEEPER_GONE_CHECKS,
+  KEEPER_LET_GO_MS,
+} from "../src/setup/attempt-lock.ts";
+import { AGE_SCAN_ENTRIES, LEGACY_QUIET_MS } from "../src/setup/install.ts";
 
 const docs = readFileSync(new URL("../../../docs/decisions.md", import.meta.url), "utf8");
 /** Each table row's cells, trimmed. */
@@ -265,6 +280,7 @@ const stateParts: Row[] = [
     [max(DEVICE_REQUESTS, "requests"), max(DEVICE_REQUESTS, "requests.item.choices")],
     size(S, "deviceRequests"),
   ],
+  ["Reads of tasks' last rows", [max(S, "quietTails")], size(S, "quietTails")],
 ];
 const state: Row[] = [
   ...stateParts,
@@ -369,9 +385,31 @@ describe("the documented retention totals", () => {
     );
   });
 
+  it("state how many messages, bytes and runs with files the host holds for a retry before a run", () => {
+    const row = rows.find((cells) => cells[0] === "`notRunFiles`");
+    expect(figures(row?.[1] ?? "")).toEqual([
+      MAX_NOT_RUN_FILE_MESSAGES,
+      MAX_NOT_RUN_FILE_BYTES / 1024 / 1024,
+      MAX_NOT_RUN_FILE_EVIDENCE,
+    ]);
+  });
+
   it("count each viewer's results at its command slots", () => {
     expect(MAX_UNACCEPTED_RESULTS).toBe(MAX_VIEWER_PENDING_COMMANDS);
   });
+});
+
+it("F-502: the install attempt's lock documents its bounds", () => {
+  expect(lastCell("Attempt lock keeper asks")).toBe(written(KEEPER_ASKS));
+  // Two hours of asks a tenth of a second apart.
+  expect(KEEPER_ASKS / 10 / 3600).toBe(2);
+  expect(lastCell("Attempt lock let-go wait")).toBe(written(KEEPER_LET_GO_MS));
+  expect(lastCell("Attempt lock keeper checks")).toBe(written(KEEPER_GONE_CHECKS));
+  expect(lastCell("Attempt lock keeper check wait")).toBe(written(KEEPER_GONE_CHECK_MS));
+  // Ten seconds of checks.
+  expect(KEEPER_GONE_CHECKS * KEEPER_GONE_CHECK_MS).toBe(10_000);
+  expect(lastCell("Attempt lock quiet time")).toBe(written(LEGACY_QUIET_MS));
+  expect(lastCell("Attempt lock age scan")).toBe(written(AGE_SCAN_ENTRIES));
 });
 
 describe("the documented settings read (#1079)", () => {
@@ -380,20 +418,26 @@ describe("the documented settings read (#1079)", () => {
       .split("\n")
       .find((each) => each.startsWith("- **A settings read that gives no answer is read again.**"));
     assert(line, "docs/decisions.md names the settings read's bound");
+    // Two budgets, each from the code's own figures: the tries' deadlines, and the waits before
+    // each try for the last worker to have exited.
+    const tries = PARSE_RETRIES + 1;
     const starts = Array.from(
-      { length: PARSE_RETRIES + 1 },
-      (_, at) => (READ_DEADLINE_MS * 2 ** at) / 1000,
+      { length: tries },
+      (_, at) => (READ_DEADLINE_MS * PARSE_GROWTH ** at) / 1000,
     );
-    // Each try's deadline, and after each the wait for its worker to have exited.
     const deadlines = starts.reduce((sum, each) => sum + each, 0);
     const exit = WORKER_EXIT_MS / 1000;
-    const whole = deadlines + starts.length * exit;
+    const exits = tries * exit;
     expect(line).toContain(`gets ${READ_DEADLINE_MS / 1000} s (\`READ_DEADLINE_MS\``);
     expect(line).toContain(`started again ${PARSE_RETRIES} times (\`PARSE_RETRIES\`)`);
-    expect(line).toContain(`${starts.slice(0, -1).join(", ")} and ${starts.at(-1)} s.`);
-    expect(line).toContain(`at most ${exit} s (\`WORKER_EXIT_MS\`)`);
     expect(line).toContain(
-      `${whole} s at most (${deadlines} s of deadlines and up to ${exit} s after each of the ${starts.length} tries)`,
+      `each with ${PARSE_GROWTH} times the last one's time (\`PARSE_GROWTH\`): ${starts.slice(0, -1).join(", ")} and ${starts.at(-1)} s.`,
     );
+    expect(line).toContain(`at most ${exit} s (\`WORKER_EXIT_MS\`)`);
+    expect(line).toContain(`at most ${deadlines} s of deadlines`);
+    expect(line).toContain(
+      `up to ${exits} s of waiting for workers to exit (up to ${exit} s before each of the ${tries} tries)`,
+    );
+    expect(line).toContain(`${deadlines + exits} s for the parse attempts`);
   });
 });

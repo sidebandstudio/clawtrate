@@ -31,7 +31,7 @@ import {
   type ClawtrateState,
 } from "../src/index.ts";
 import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
-import { gatewayStamp } from "../src/types.ts";
+import { gatewayStamp, type ReadStamp } from "../src/types.ts";
 import { CLIENT_OWNERS } from "../src/owners.ts";
 import { ClawtrateClient } from "../src/client.ts";
 import { ADMIN_SCOPES, INTERACTIVE_SCOPES, READ_SCOPES } from "../src/scopes.ts";
@@ -252,6 +252,7 @@ describe("the Model menu's lists", () => {
     options: {
       connected?: () => boolean;
       readAgain?: <T>(read: () => Promise<T>, current: () => boolean) => Promise<T>;
+      readStamp?: () => ReadStamp;
     } = {},
   ) {
     let state: AccountsState = initialAccountsState;
@@ -269,10 +270,12 @@ describe("the Model menu's lists", () => {
       ],
       connected: options.connected ?? (() => true),
       admin: () => true,
+      offers: () => false,
       refreshBots: () => Promise.resolve(),
       gateway: () => Promise.resolve("gateway-a"),
       gatewayNow: () => "gateway-a",
-      readStamp: () => ({ gatewayId: "gateway-a", target: 1, connectedAt: 1 }),
+      readStamp:
+        options.readStamp ?? (() => ({ gatewayId: "gateway-a", target: 1, connectedAt: 1 })),
       target: () => 0,
       createMainTask: () => Promise.resolve(),
       now: () => 0,
@@ -288,6 +291,41 @@ describe("the Model menu's lists", () => {
   }
   const nothingPublished = (state: AccountsState) =>
     expect([state.accounts, state.models, state.modelsCut]).toEqual([[], [], []]);
+
+  it.each([
+    ["no identity on the same connection", null, null, 1, "connected"],
+    ["an identity named only once the read is under way", null, "gateway-a", 1, "connected"],
+    ["another identity on the same connection", "gateway-a", "gateway-b", 1, "checking"],
+    ["no identity, on a later connection", null, null, 2, "checking"],
+  ] as const)(
+    "the read after a sign-in, with %s, ends it only on the same gateway",
+    async (_, from, to, connectedAt, stage) => {
+      const fake = new AccountsGateway();
+      let stamp: ReadStamp = { gatewayId: from, target: 1, connectedAt: 1 };
+      const { engine, state } = engineOn(fake, { readStamp: () => stamp });
+      await engine.load();
+      await engine.startSignIn(CHOICES.device, null);
+      // The read after it is held while the gateway's identity, or the connection, changes.
+      const status = fake.gateway.handlers["models.authStatus"]!;
+      const { promise: held, resolve: release } = Promise.withResolvers<void>();
+      let reading = false;
+      fake.gateway.handlers["models.authStatus"] = (params) => {
+        reading = true;
+        return held.then(() => status(params));
+      };
+      fake.answerDevice();
+      await until(() => reading);
+      stamp = { gatewayId: to, target: 1, connectedAt };
+      release();
+      if (stage === "connected") await until(() => state().signIn?.stage === "connected");
+      else await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      expect(state().signIn).toMatchObject(
+        stage === "connected"
+          ? { stage, result: { added: ["acme:travel"] } }
+          : { stage, result: null },
+      );
+    },
+  );
 
   it("F-504: after a reconnect, an interrupted sign-in rechecks an earlier failed account read", async () => {
     const fake = new AccountsGateway();
@@ -1252,6 +1290,103 @@ describe("a bot left half-made", () => {
     client.stop();
   });
 
+  it("F-504: a Create whose account check is cut off by a Disconnect can be pressed again after Reconnect", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    // The check is under way when the connection is closed, as the Mac going to sleep does.
+    const answer = deferred<unknown>();
+    fake.gateway.handlers["models.probe"] = () => answer.promise;
+    const sent = client.createBot(
+      { ...input, verifyAccountModel: true },
+      gatewayStamp(client.state.connection),
+    );
+    await until(() => fake.gateway.calls("models.probe").length === 1);
+    await client.suspend();
+    await expect(sent).rejects.toThrow("Clawtrate couldn’t check this account.");
+    // Nothing was written, and the Create is released: the sheet says the check didn't finish.
+    expect(accounts().creation).toMatchObject({
+      status: "failed",
+      accountCheck: "unchecked",
+      accountChecked: "acme:work",
+      uncertain: false,
+    });
+    expect(fake.gateway.calls("agents.create")).toHaveLength(0);
+    await client.retryNow();
+    await until(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.gatewayId !== null,
+    );
+    fake.gateway.handlers["models.probe"] = () => ({
+      provider: "acme",
+      status: "ok",
+      results: [{ profileId: "acme:work", status: "ok", label: "Profile Work · acme/dev-1" }],
+    });
+    await expect(
+      client.createBot(
+        { ...input, verifyAccountModel: true },
+        gatewayStamp(client.state.connection),
+      ),
+    ).resolves.toEqual({ botId: "viral", missing: [] });
+    expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("F-504: without the probe, a catalogue check that didn't complete lets Finish try the same account again", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    let answering = false;
+    taskCatalogue(fake, () => {
+      if (!answering)
+        throw new GatewayError({ code: "UNAVAILABLE", message: "models.list timed out" });
+      return [{ id: "dev-1", provider: "acme", available: true }];
+    });
+    const made = await client.createBot({ ...input, verifyAccountModel: true });
+    expect(made).toEqual({ botId: "viral", missing: ["account-model"] });
+    expect(accounts().creation).toMatchObject({ status: "partial", botId: "viral" });
+    expect(accounts().creation?.accountChecked).toBeUndefined();
+    // The gateway recovers; Finish with the only account checks it again, on the same bot.
+    answering = true;
+    expect(await client.finishBot("viral", undefined, "acme:work")).toEqual({
+      botId: "viral",
+      missing: [],
+    });
+    expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+    expect(fake.gateway.calls("sessions.create")).toHaveLength(1);
+    client.stop();
+  });
+
+  it.each(["pending", "refresh-failed", "no-rows"])(
+    "F-504: without the probe, a catalogue answer that isn't complete is no refusal (%s)",
+    async (why) => {
+      const { client, fake, accounts } = await accountsClient();
+      const list = fake.gateway.handlers["models.list"]!;
+      let complete = false;
+      fake.gateway.handlers["sessions.patch"] = () => ({ ok: true });
+      fake.gateway.handlers["models.list"] = (params) => {
+        if (!(params as { sessionKey?: string }).sessionKey) return list(params);
+        const selection = { kind: "shared", authProfileId: "acme:work" };
+        if (complete)
+          return {
+            accountSelection: selection,
+            models: [{ id: "dev-1", provider: "acme", available: true }],
+          };
+        // The account is projected, but the catalogue hasn't found its model yet.
+        return {
+          accountSelection: selection,
+          models: why === "no-rows" ? [] : [{ id: "other-1", provider: "globex", available: true }],
+          ...(why === "pending" ? { pendingProviders: ["acme"] } : {}),
+          ...(why === "refresh-failed" ? { refreshFailed: true } : {}),
+        };
+      };
+      const made = await client.createBot({ ...input, verifyAccountModel: true });
+      expect(made.missing).toEqual(["account-model"]);
+      expect(accounts().creation?.accountChecked).toBeUndefined();
+      complete = true;
+      expect(await client.finishBot("viral")).toEqual({ botId: "viral", missing: [] });
+      expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+      client.stop();
+    },
+  );
+
   it.each([true, false])(
     "F-504: without the probe, setup checks the task catalogue and won't repeat an unusable account (%s)",
     async (projected) => {
@@ -1296,6 +1431,36 @@ describe("a bot left half-made", () => {
       client.stop();
     },
   );
+
+  it("F-504: without the probe, a refusal stands when the clean-up after it fails too", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    const list = fake.gateway.handlers["models.list"]!;
+    fake.gateway.handlers["sessions.patch"] = (params) => {
+      // The conversation's model is projected; putting it back after the read is refused.
+      if ((params as { model: string | null }).model === null)
+        throw new GatewayError({ code: "UNAVAILABLE", message: "sessions.patch timed out" });
+      return { ok: true };
+    };
+    fake.gateway.handlers["models.list"] = (params) => {
+      if (!(params as { sessionKey?: string }).sessionKey) return list(params);
+      return {
+        accountSelection: { kind: "automatic" },
+        models: [
+          { id: "dev-1", provider: "acme", available: false },
+          { id: "dev-2", provider: "acme", available: true },
+        ],
+      };
+    };
+    const made = await client.createBot({ ...input, verifyAccountModel: true });
+    expect(made.missing).toEqual(["account-model"]);
+    // The catalogue's no is kept: Finish needs another account, not the one it refused.
+    expect(accounts().creation).toMatchObject({ status: "partial", accountChecked: "acme:work" });
+    await expect(client.finishBot("viral")).rejects.toThrow(
+      "Choose another account to finish this bot.",
+    );
+    expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+    client.stop();
+  });
 
   /** The task catalogue as it reads with an account projected into the new conversation. */
   const taskCatalogue = (
@@ -1516,6 +1681,30 @@ describe("a bot left half-made", () => {
     fake.seedWorkspace("viral");
     expect(await client.createBot({ ...input })).toEqual({ botId: "viral", missing: [] });
     expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("F-504: first setup's uncertain Create names the account its retry sends, through the retry too", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    fake.gateway.handlers["models.probe"] = () => ({
+      provider: "acme",
+      status: "ok",
+      results: [{ profileId: "acme:work", status: "ok", label: "Profile Work · acme/dev-1" }],
+    });
+    fake.gateway.handlers["agents.create"] = () => {
+      throw new GatewayError({ code: "UNAVAILABLE", message: "gateway restarting" });
+    };
+    await expect(client.createBot({ ...input, verifyAccountModel: true })).rejects.toThrow();
+    expect(accounts().creation).toMatchObject({ uncertain: true, accountChecked: "acme:work" });
+    // A retry that names another account still sends the first attempt's plan, and says so.
+    await expect(
+      client.createBot({ ...input, account: "acme:home", verifyAccountModel: true }),
+    ).rejects.toThrow();
+    expect(accounts().creation).toMatchObject({ uncertain: true, accountChecked: "acme:work" });
+    expect(fake.gateway.calls("agents.create")).toEqual([
+      expect.objectContaining({ model: "acme/dev-1@acme:work" }),
+      expect.objectContaining({ model: "acme/dev-1@acme:work" }),
+    ]);
     client.stop();
   });
 
@@ -1898,6 +2087,329 @@ describe("how an account was made", () => {
 });
 
 describe("sign-ins, through the gateway's own methods", () => {
+  it("F-504: a sign-in carries the id the screen that started it sent, so that screen knows it", async () => {
+    const { client, accounts } = await accountsClient({ setupTokenSignIn: false });
+    await client.startSignIn(CHOICES.browser, null, "clawtrate-made-up-screen-2");
+    expect(accounts().signIn?.request).toBe("clawtrate-made-up-screen-2");
+    client.stop();
+  });
+
+  it("keeps a reused viewer ID from attaching a failed sign-in's readback to its replacement", async () => {
+    const fake = new AccountsGateway();
+    fake.nextEnding = { outcome: "refuse" };
+    const { client, accounts } = await accountsClient({ gateway: fake, setupTokenSignIn: false });
+    const viewerId = "viewer-reused-request";
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    let reading = false;
+    try {
+      await client.startSignIn(CHOICES.browser, null, viewerId);
+      const first = accounts().signIn!.id;
+      const status = fake.gateway.handlers["models.authStatus"]!;
+      fake.gateway.handlers["models.authStatus"] = (params) => {
+        reading = true;
+        return held.then(() => status(params));
+      };
+      const failure = client.answerSignIn("made-up-refused-code");
+      await until(() => reading && accounts().signIn?.stage === "failed");
+
+      fake.nextEnding = { outcome: "approve", account: "travel" };
+      await client.startSignIn(CHOICES.browser, null, viewerId);
+      const replacement = accounts().signIn;
+      expect(replacement).toMatchObject({ stage: "entering", result: null });
+      release();
+      await failure;
+      expect(accounts().signIn).toMatchObject({
+        id: replacement?.id,
+        stage: "entering",
+        result: null,
+      });
+      expect(replacement?.id).not.toBe(first);
+
+      const code = "made-up-replacement-code";
+      await client.answerSignIn(code);
+      expect(fake.gateway.calls("wizard.next")).toContainEqual({
+        sessionId: replacement?.id,
+        answer: { stepId: "paste", value: code },
+      });
+    } finally {
+      release();
+      client.stop();
+    }
+  });
+
+  it("a cancel sent with a reused viewer ID never ends the replacement sign-in", async () => {
+    const fake = new AccountsGateway();
+    fake.nextEnding = { outcome: "refuse" };
+    const { client, accounts } = await accountsClient({ gateway: fake, setupTokenSignIn: false });
+    const viewerId = "viewer-reused-cancel";
+    try {
+      await client.startSignIn(CHOICES.browser, null, viewerId);
+      await client.answerSignIn("made-up-refused-code");
+      await until(() => accounts().signIn?.stage === "failed" && accounts().signIn?.result != null);
+      await client.dismissSignIn();
+
+      fake.nextEnding = { outcome: "approve", account: "travel" };
+      await client.startSignIn(CHOICES.browser, null, viewerId);
+      const replacement = accounts().signIn!;
+      // The first attempt's cancel, arriving late, names the replacement's viewer ID too.
+      await expect(client.cancelSignIn(viewerId)).resolves.toEqual({ cancelled: false });
+      expect(fake.gateway.calls("wizard.cancel")).toEqual([]);
+      expect(accounts().signIn).toMatchObject({ id: replacement.id, stage: "entering" });
+      await expect(client.cancelSignIn(replacement.id)).resolves.toEqual({ cancelled: true });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("a step it can't read leaves the sign-in unsure, with the accounts and the bot's model read after it", async () => {
+    const fake = new AccountsGateway();
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    try {
+      await client.startSignIn(CHOICES.browser, null);
+      const forBot = accounts().signIn!.forBot;
+      const entries = (fake.config.agents as { entries: Record<string, Record<string, unknown>> })
+        .entries;
+      entries[forBot] = { ...entries[forBot], model: { primary: "acme/dev-2" } };
+      // The gateway saves the account, then answers with a step that has no id.
+      fake.gateway.handlers["wizard.next"] = () => {
+        fake.shared.push({ id: "acme:made-up", provider: "acme", type: "oauth" });
+        return { done: false, step: { type: "text" } };
+      };
+      await client.answerSignIn("made-up-code");
+      await until(() => accounts().signIn?.result != null);
+      expect(accounts().signIn).toMatchObject({
+        stage: "failed",
+        unsure: true,
+        error: "The gateway sent a step Clawtrate can't read.",
+        result: { added: ["acme:made-up"], model: "acme/dev-2" },
+      });
+
+      // Check again reads the accounts as the gateway has them now, and stays unsure.
+      fake.shared = fake.shared.filter((profile) => profile.id !== "acme:made-up");
+      await client.recheckSignIn();
+      expect(accounts().signIn).toMatchObject({
+        stage: "failed",
+        unsure: true,
+        result: { added: [], model: "acme/dev-2" },
+      });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("a step it can't read has its session cancelled on the same gateway, and stays unsure", async () => {
+    const fake = new AccountsGateway();
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    try {
+      await client.startSignIn(CHOICES.browser, null);
+      const id = accounts().signIn!.id;
+      fake.gateway.handlers["wizard.next"] = () => ({ done: false, step: { type: "text" } });
+      await client.answerSignIn("made-up-code");
+      await until(() => accounts().signIn?.result != null);
+      expect(fake.gateway.calls("wizard.cancel")).toEqual([{ sessionId: id }]);
+      expect(accounts().signIn).toMatchObject({ id, stage: "failed", unsure: true });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("an unsure ending leaves out a model read back that carries what was typed", async () => {
+    const fake = new AccountsGateway();
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    const code = "made-up-echoed-code";
+    try {
+      await client.startSignIn(CHOICES.browser, null);
+      const forBot = accounts().signIn!.forBot;
+      const entries = (fake.config.agents as { entries: Record<string, Record<string, unknown>> })
+        .entries;
+      // The gateway echoes the submitted value into the bot's primary model.
+      fake.gateway.handlers["wizard.next"] = () => {
+        entries[forBot] = { ...entries[forBot], model: { primary: `acme/${code}` } };
+        return { done: false, step: { type: "text" } };
+      };
+      await client.answerSignIn(code);
+      await until(() => accounts().signIn?.result != null);
+      expect(accounts().signIn).toMatchObject({ unsure: true, result: { model: null } });
+      expect(JSON.stringify(accounts().signIn)).not.toContain(code);
+
+      // What was typed is forgotten once the sign-in has ended: Check again can't scrub the model,
+      // so it leaves it out.
+      await client.recheckSignIn();
+      expect(accounts().signIn).toMatchObject({ unsure: true, result: { added: [], model: null } });
+      expect(JSON.stringify(accounts().signIn)).not.toContain(code);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("a Check again begun while the ending's read finishes keeps the model it reads", async () => {
+    const fake = new AccountsGateway();
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    try {
+      await client.startSignIn(CHOICES.browser, null);
+      const forBot = accounts().signIn!.forBot;
+      const entries = (fake.config.agents as { entries: Record<string, Record<string, unknown>> })
+        .entries;
+      entries[forBot] = { ...entries[forBot], model: { primary: "acme/dev-2" } };
+      fake.gateway.handlers["wizard.next"] = () => ({ done: false, step: { type: "text" } });
+      // The ending's model read answers; its accounts read after publishing is held, and so is the
+      // Check again's model read, until the ending's read has finished.
+      const get = fake.gateway.handlers["config.get"]!;
+      const ending = Promise.withResolvers<void>();
+      const again = Promise.withResolvers<void>();
+      let rechecking = false;
+      let endingHeld = false;
+      let againHeld = false;
+      fake.gateway.handlers["config.get"] = (params) => {
+        if (!rechecking && !endingHeld && accounts().signIn?.result != null) {
+          endingHeld = true;
+          return ending.promise.then(() => get(params));
+        }
+        if (rechecking && !againHeld) {
+          againHeld = true;
+          return again.promise.then(() => get(params));
+        }
+        return get(params);
+      };
+      const answering = client.answerSignIn("made-up-code");
+      await until(() => endingHeld && accounts().signIn?.result != null);
+      expect(accounts().signIn).toMatchObject({ unsure: true, result: { model: "acme/dev-2" } });
+      rechecking = true;
+      const checking = client.recheckSignIn();
+      await until(() => againHeld);
+      ending.resolve();
+      await answering;
+      again.resolve();
+      await checking;
+      // The older read left the finish to the newer one, which says the model it read.
+      expect(accounts().signIn).toMatchObject({ unsure: true, result: { model: "acme/dev-2" } });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("two overlapping Check again presses publish only the newer read", async () => {
+    const fake = new AccountsGateway();
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    try {
+      // Its first step can't be read: an unsure end with nothing typed, whose model is read.
+      fake.gateway.handlers["wizard.next"] = () => {
+        fake.shared.push({ id: "acme:made-up", provider: "acme", type: "oauth" });
+        return { done: false, step: { type: "text" } };
+      };
+      await client.startSignIn(CHOICES.browser, null);
+      await until(() => accounts().signIn?.result != null);
+      const forBot = accounts().signIn!.forBot;
+      const entries = (fake.config.agents as { entries: Record<string, Record<string, unknown>> })
+        .entries;
+      entries[forBot] = { ...entries[forBot], model: { primary: "acme/dev-2" } };
+
+      // The first press's model read is held until the second press has published.
+      const get = fake.gateway.handlers["config.get"]!;
+      const { promise: held, resolve: release } = Promise.withResolvers<void>();
+      let holding = true;
+      let waiting = false;
+      fake.gateway.handlers["config.get"] = (params) => {
+        if (!holding) return get(params);
+        holding = false;
+        waiting = true;
+        return held.then(() => get(params));
+      };
+      const older = client.recheckSignIn();
+      await until(() => waiting);
+      fake.shared = fake.shared.filter((profile) => profile.id !== "acme:made-up");
+      entries[forBot] = { ...entries[forBot], model: { primary: "acme/dev-3" } };
+      await client.recheckSignIn();
+      const newer = { added: [], model: "acme/dev-3" };
+      expect(accounts().signIn).toMatchObject({ unsure: true, result: newer });
+      release();
+      await older;
+      expect(accounts().signIn).toMatchObject({ stage: "failed", unsure: true, result: newer });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("an unsure read that finishes after its connection closed is dropped, and read again on the next one", async () => {
+    const fake = new AccountsGateway();
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    try {
+      await client.startSignIn(CHOICES.browser, null);
+      // The gateway saves the account, then answers with a step that has no id.
+      fake.gateway.handlers["wizard.next"] = () => {
+        fake.shared.push({ id: "acme:made-up", provider: "acme", type: "oauth" });
+        return { done: false, step: { type: "text" } };
+      };
+      // The model read after it is held until the connection has closed.
+      const get = fake.gateway.handlers["config.get"]!;
+      const { promise: held, resolve: release } = Promise.withResolvers<void>();
+      let waiting = false;
+      fake.gateway.handlers["config.get"] = (params) => {
+        waiting = true;
+        return held.then(() => get(params));
+      };
+      const answering = client.answerSignIn("made-up-code").catch(() => {});
+      await until(() => waiting);
+      fake.gateway.dropAll();
+      await until(() => client.state.connection.status !== "connected");
+      release();
+      await answering;
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      // What the closed connection's gateway listed is not published as this sign-in's result.
+      expect(accounts().signIn?.result ?? null).toBeNull();
+      // The next connection reads it again, and the sign-in stays unsure.
+      await until(() => client.state.connection.status === "connected", 8000);
+      await until(() => accounts().signIn?.result != null);
+      expect(accounts().signIn).toMatchObject({
+        stage: "failed",
+        unsure: true,
+        result: { added: ["acme:made-up"] },
+      });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("Check again compares with the accounts the answer was sent against", async () => {
+    const fake = new AccountsGateway();
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    try {
+      await client.startSignIn(CHOICES.browser, null);
+      // While the sign-in waits for its code, an account appears and the page reads it.
+      fake.shared.push({ id: "acme:meanwhile", provider: "acme", type: "oauth" });
+      await client.refreshAccounts();
+      expect(accounts().accounts.some((a) => a.id === "acme:meanwhile")).toBe(true);
+      fake.gateway.handlers["wizard.next"] = () => ({ done: false, step: { type: "text" } });
+      await client.answerSignIn("made-up-code");
+      await until(() => accounts().signIn?.result != null);
+      expect(accounts().signIn).toMatchObject({ unsure: true, result: { added: [] } });
+
+      // Nothing changed on the gateway: Check again finds nothing new either.
+      await client.recheckSignIn();
+      expect(accounts().signIn).toMatchObject({ unsure: true, result: { added: [] } });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("a sign-in the gateway refused is not unsure, and its read after it has no model", async () => {
+    const fake = new AccountsGateway();
+    fake.nextEnding = { outcome: "refuse" };
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    try {
+      await client.startSignIn(CHOICES.browser, null);
+      await client.answerSignIn("made-up-refused-code");
+      await until(() => accounts().signIn?.result != null);
+      expect(accounts().signIn).toMatchObject({
+        stage: "failed",
+        unsure: false,
+        result: { model: null },
+      });
+    } finally {
+      client.stop();
+    }
+  });
+
   it("F-504: a sign-in on the gateway's only canonical main is shared", async () => {
     const fake = new AccountsGateway();
     fake.bots = [{ id: "main", name: "Main" }];
@@ -2133,6 +2645,20 @@ describe("sign-ins, through the gateway's own methods", () => {
     client.stop();
   });
 
+  it("a dismissal that names another sign-in leaves the one under way: only the sign-in it means is let go", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    await client.startSignIn(CHOICES.device, null);
+    const current = accounts().signIn!;
+    const cancels = fake.gateway.calls("wizard.cancel").length;
+    expect(await client.dismissSignIn("clawtrate-an-earlier-one")).toEqual({ dismissed: false });
+    expect(accounts().signIn).toMatchObject({ id: current.id, stage: current.stage });
+    expect(fake.gateway.calls("wizard.cancel").length).toBe(cancels);
+    // Named by its own id, it is let go as before.
+    expect(await client.dismissSignIn(current.id)).toEqual({ dismissed: true });
+    expect(accounts().signIn).toBeNull();
+    client.stop();
+  });
+
   it("a cancel refused for any reason but saving is unknown: never saving, and the accounts are read again", async () => {
     const { client, fake, accounts } = await accountsClient();
     await client.startSignIn(CHOICES.browser, null);
@@ -2364,6 +2890,16 @@ describe("a typed API key leaves no trace", () => {
     await client.refreshAccounts();
     return { client, storage, logs, fake };
   }
+
+  it("F-504: a key's sign-in carries the id the screen sent, and one without an id carries none", async () => {
+    const { client } = await keyClient();
+    await client.saveApiKey("acme", KEY, null, undefined, "clawtrate-made-up-screen-1");
+    expect(client.state.accounts.signIn?.request).toBe("clawtrate-made-up-screen-1");
+    await client.dismissSignIn();
+    await client.saveApiKey("acme", KEY, null);
+    expect(client.state.accounts.signIn).not.toHaveProperty("request");
+    client.stop();
+  });
 
   it("through the provider's key sign-in: saved, sent once, and absent afterwards", async () => {
     const { client, storage, logs, fake } = await keyClient();

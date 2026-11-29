@@ -224,12 +224,23 @@ export function NameLine({ bot, onAnnounce }: { bot: Bot; onAnnounce: (text: str
   );
 }
 
-/** A bot's recent name changes in its settings, with Undo where it can still be undone. */
-export function NameChanges({ bot }: { bot: Bot }) {
+/**
+ * A bot's recent name changes in its settings, with Undo where it can still be undone. An Undo
+ * pressed here is announced as its line says it.
+ */
+export function NameChanges({ bot, announce }: { bot: Bot; announce: (text: string) => void }) {
   const state = useClawtrateState();
   const bridge = useBridge();
   const canRename = useCanRename();
   const [problem, setProblem] = useState<string | null>(null);
+  // The change this list pressed Undo for: its outcome is announced once the line says it.
+  const pressed = useRef<string | null>(null);
+  const line = state.botNames?.find((each) => each.botId === bot.id);
+  useEffect(() => {
+    if (!line || pressed.current !== line.run || line.status !== "undone") return;
+    pressed.current = null;
+    announce(undoneText(line));
+  }, [line, announce]);
   const now = useNow(!!state.botNameRecord?.changes.some((each) => each.bot === bot.id));
   const record = state.botNameRecord;
   const changes = record?.changes ?? [];
@@ -238,6 +249,7 @@ export function NameChanges({ bot }: { bot: Bot }) {
   if (!record || mine.length === 0) return null;
   const undo = async (change: NameRecordChange) => {
     setProblem(null);
+    pressed.current = change.run;
     try {
       await bridge.invoke({
         type: "undoBotName",
@@ -247,6 +259,7 @@ export function NameChanges({ bot }: { bot: Bot }) {
         stamp: record.stamp,
       });
     } catch (error) {
+      pressed.current = null;
       setProblem(error instanceof Error ? error.message : String(error));
     }
   };

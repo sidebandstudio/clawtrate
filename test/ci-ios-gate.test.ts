@@ -7,16 +7,34 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { JOBS } from "../apps/mobile/simulator/jobs.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
   load(text: string): unknown;
 };
 
-type Step = { uses?: string; run?: string };
-const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8")) as {
-  on: { pull_request: { paths: string[] }; schedule?: unknown[] };
-  jobs: { simulator: { steps: Step[] } };
+type Step = {
+  id?: string;
+  if?: string;
+  uses?: string;
+  run?: string;
+  env?: Record<string, string>;
+  with?: Record<string, unknown>;
+};
+type Job = { env?: Record<string, string>; steps: Step[] };
+type Input = { description: string; type: string; default: unknown };
+const TEXT = readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8");
+const workflow = yaml.load(TEXT) as {
+  on: {
+    pull_request: { paths: string[] };
+    schedule?: { cron: string }[];
+    workflow_dispatch: { inputs: Record<string, Input> };
+  };
+  jobs: {
+    resolve: Job & { outputs: Record<string, string> };
+    simulator: Job & { strategy: { matrix: { job: string } } };
+  } & Record<string, Job>;
 };
 const PATHS = workflow.on.pull_request.paths;
 const covered = new Set(tracked(...PATHS.map((path) => `:(glob)${path}`)));
@@ -69,10 +87,33 @@ function reachedByChecks(): Set<string> {
 }
 
 describe("the iOS workflow's gate", () => {
-  it("runs on a pull request for its paths, and once a day on main", () => {
+  it("runs on a pull request for its paths, and nightly on main", () => {
     expect(PATHS).toContain(".github/workflows/ios.yml");
     expect(PATHS).toContain("apps/mobile/**");
     expect(workflow.on.schedule?.length).toBeGreaterThan(0);
+  });
+
+  it("tells the newest-version nightly by its cron line, in the places that need it", () => {
+    const newest = "0 6 * * *";
+    expect(workflow.on.schedule!.map((entry) => entry.cron)).toEqual(["0 9 * * *", newest]);
+    const jobs = workflow.jobs as unknown as {
+      resolve: { steps: { env?: Record<string, string> }[] };
+      report: { concurrency: { group: string }; env: Record<string, string> };
+    };
+    // The version resolve picks, and the report's concurrency group and issue.
+    const places = [
+      jobs.resolve.steps[0]!.env!.SPEC!,
+      jobs.report.concurrency.group,
+      jobs.report.env.NEWEST!,
+    ];
+    const uses = [...TEXT.matchAll(/\$\{\{[^}]*\}\}/g)]
+      .map((match) => match[0])
+      .filter((expression) => expression.includes("github.event.schedule"));
+    expect(uses.sort()).toEqual(places.map((place) => place.match(/\$\{\{.*\}\}/)![0]).sort());
+    for (const use of uses)
+      expect(use.match(/github\.event\.schedule[^&|)}]*/g)!.map((part) => part.trim())).toEqual([
+        `github.event.schedule == '${newest}'`,
+      ]);
   });
 
   it("finds what the Simulator job runs", () => {
@@ -83,6 +124,13 @@ describe("the iOS workflow's gate", () => {
     );
     for (const file of stepFiles) expect(tracked(file), `${file} exists`).toEqual([file]);
     expect(tracked(APP_ENTRY)).toEqual([APP_ENTRY]);
+  });
+
+  it("runs the Simulator checks only through check.ts, which pins their time zone and locale (#945)", () => {
+    const commands = workflow.jobs.simulator.steps.map((step) => step.run ?? "");
+    expect(commands.filter((command) => /\bvitest\b/.test(command))).toEqual([]);
+    expect(commands.filter((command) => /\bpnpm mobile:check\b/.test(command))).toHaveLength(1);
+    expect(SCRIPTS["mobile:check"]).toBe("node apps/mobile/scripts/check.ts");
   });
 
   it("follows the development gateway and the scripts it starts", () => {
@@ -108,5 +156,127 @@ describe("the iOS workflow's gate", () => {
   it("lists no path that matches nothing", () => {
     for (const path of PATHS)
       expect(tracked(`:(glob)${path}`).length, `${path} matches a file`).toBeGreaterThan(0);
+  });
+});
+
+describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
+  const { inputs } = workflow.on.workflow_dispatch;
+  const { resolve, simulator } = workflow.jobs;
+  const steps = simulator.steps;
+  const checks = steps.find((step) => step.run?.includes("pnpm mobile:check"))!;
+
+  it("are off unless a run started by hand asks: pull requests and schedules never set them", () => {
+    expect(inputs.shots).toMatchObject({ type: "boolean", default: false });
+    expect(inputs.check).toMatchObject({ type: "string", default: "" });
+    // github.event.inputs holds a boolean as the string "false", which an expression reads as true.
+    expect(TEXT).not.toContain("github.event.inputs");
+    // Every place either input acts. A pull request's or a schedule's run has no inputs, so each
+    // reads as off there: a skipped step, an empty value, the four jobs, no upload.
+    const acting = TEXT.split("\n")
+      .map((line) => line.trim().replace(/^- /, ""))
+      .filter((line) => !line.startsWith("#"))
+      .filter((line) => /\binputs\.(?:shots|check)\b|\boutputs\.(?:check|pattern)\b/.test(line));
+    expect(acting).toEqual([
+      "check: ${{ steps.check.outputs.check }}",
+      "if: inputs.check",
+      "CHECK: ${{ inputs.check }}",
+      `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || '[1, 2, 3, 4]') }}`,
+      "if: needs.resolve.outputs.check",
+      "CHECK: ${{ needs.resolve.outputs.check }}",
+      "ONE_CHECK: ${{ steps.one.outputs.pattern }}",
+      "CLAWTRATE_IOS_SHOTS: ${{ inputs.shots && format('{0}/ios-shots', runner.temp) || '' }}",
+      "if: ${{ !cancelled() && inputs.shots }}",
+    ]);
+  });
+
+  it("run one Simulator job for a named check, and the four, named as before, otherwise", () => {
+    const [, named, otherwise] =
+      /^\$\{\{ fromJSON\(needs\.resolve\.outputs\.check && '(.+)' \|\| '(.+)'\) \}\}$/.exec(
+        simulator.strategy.matrix.job,
+      )!;
+    expect(JSON.parse(named!)).toEqual(["check"]);
+    expect(JSON.parse(otherwise!)).toEqual(JOBS.map((_, i) => i + 1));
+  });
+
+  it("pass the check to a shell only as a quoted variable, after resolve checks its form", () => {
+    // The only expression a command interpolates is the matrix's own job.
+    const interpolated = Object.values(workflow.jobs).flatMap((job) =>
+      job.steps.flatMap((step) => step.run?.match(/\$\{\{[^}]*\}\}/g) ?? []),
+    );
+    expect(new Set(interpolated)).toEqual(new Set(["${{ matrix.job }}"]));
+    const check = resolve.steps.find((step) => step.id === "check")!;
+    expect(check.env).toEqual({ CHECK: "${{ inputs.check }}" });
+    expect(check.run).toContain('if [[ ${#CHECK} -gt 400 || ! "$CHECK" =~ $form ]]; then');
+    expect(check.run!.trimEnd().split("\n").at(-1)).toBe('echo "check=$CHECK" >> "$GITHUB_OUTPUT"');
+    // The starts the job lists use pass; what a shell, or a line of output, would read doesn't.
+    const form = new RegExp(/form="([^"]+)"/.exec(check.run!)![1]!);
+    for (const entry of JOBS.flat()) expect(form.test(entry), entry).toBe(true);
+    for (const bad of [
+      "",
+      "$(id)",
+      "`id`",
+      'a"b',
+      "a|b",
+      "a>b",
+      "a&b",
+      "a\\b",
+      "a\nb",
+      "a(b)",
+      "a*",
+    ])
+      expect(form.test(bad), bad).toBe(false);
+
+    const one = steps.findIndex((step) => step.id === "one");
+    expect(steps[one]!.env).toEqual({ CHECK: "${{ needs.resolve.outputs.check }}" });
+    expect(steps[one]!.run).toContain(
+      'pattern=$(node apps/mobile/simulator/jobs.ts check "$CHECK")',
+    );
+    // Right after the install Vitest lists the checks with, before anything else is set up.
+    expect(steps[one - 1]!.run).toBe("pnpm install --frozen-lockfile");
+    expect(one).toBeLessThan(steps.findIndex((step) => step.run === "pnpm mobile:build"));
+    expect(checks.run).toContain("pattern=$ONE_CHECK\n");
+    expect(checks.run).toContain('--testNamePattern="$pattern"');
+  });
+
+  it("upload the pictures' folder alone, for 3 days, also when a check fails", () => {
+    const folder = /format\('\{0\}\/([\w-]+)', runner\.temp\)/.exec(
+      checks.env!.CLAWTRATE_IOS_SHOTS!,
+    )![1]!;
+    const pictures = steps.filter((step) => String(step.with?.path).includes(folder));
+    expect(pictures).toEqual([
+      {
+        if: "${{ !cancelled() && inputs.shots }}",
+        uses: "actions/upload-artifact@v7",
+        with: {
+          name: "ios-shots-${{ matrix.job }}",
+          path: `\${{ runner.temp }}/${folder}/*.png`,
+          "retention-days": 3,
+        },
+      },
+    ]);
+    // The checks' step alone sets the folder ...
+    const setting = Object.values(workflow.jobs).flatMap((job) => [
+      job.env,
+      ...job.steps.map((step) => step.env),
+    ]);
+    expect(setting.filter((env) => env && "CLAWTRATE_IOS_SHOTS" in env)).toEqual([checks.env]);
+    // ... and only shoot() reads it, writing nothing there but its light and dark pictures.
+    const code = ["apps", "tools"].flatMap((dir) => [`${dir}/**/*.ts`, `${dir}/**/*.mts`]);
+    const readers = tracked(...code.map((glob) => `:(glob)${glob}`)).filter((file) =>
+      /CLAWTRATE_IOS_SHOTS\b/.test(
+        readFileSync(join(ROOT, file), "utf8").replace(/^\s*(?:\/\/|\*).*$/gm, ""),
+      ),
+    );
+    expect(readers).toEqual(["apps/mobile/simulator/harness.ts"]);
+    const harness = readFileSync(join(ROOT, readers[0]!), "utf8");
+    expect(harness.match(/env\.CLAWTRATE_IOS_SHOTS/g)).toHaveLength(1);
+    const shoot = harness.slice(harness.indexOf("export async function shoot("));
+    const body = shoot.slice(0, shoot.indexOf("\n}\n"));
+    // Its four uses of the folder: read it, return without it, make it, and name each picture.
+    expect(body.match(/\bdir\b/g)).toHaveLength(4);
+    expect(body).toContain("const dir = process.env.CLAWTRATE_IOS_SHOTS;");
+    expect(body).toContain("if (!dir) return;");
+    expect(body).toContain("mkdirSync(dir, { recursive: true });");
+    expect(body).toContain("screenshot(join(dir, `${name}-${appearance}.png`));");
   });
 });

@@ -437,6 +437,15 @@ div.status-line:hover {
   background: var(--bg-selected);
 }
 
+/* The gateway-wide action can wrap on narrow conversations. */
+.turn-error .turn-error-recovery {
+  height: auto;
+  min-height: 30px;
+  max-width: 100%;
+  padding-block: 5px;
+  white-space: normal;
+}
+
 .turn-error .icon-button {
   width: 26px;
   height: 26px;
@@ -624,6 +633,12 @@ div.status-line:hover {
   font-weight: var(--weight-medium);
 }
 
+/* A message held for its files says why in full: the reason wraps instead of being cut. */
+.shelf-row[data-reason] .shelf-text {
+  white-space: normal;
+  line-height: 1.45;
+}
+
 .shelf-text span {
   color: var(--text-muted);
 }
@@ -659,6 +674,8 @@ div.status-line:hover {
 .chips {
   display: flex;
   flex-wrap: wrap;
+  /* A chip beside a tile sits on the tile's middle line. */
+  align-items: center;
   gap: 6px;
   margin: 0;
   padding: 0;
@@ -675,6 +692,43 @@ div.status-line:hover {
   border-radius: var(--radius-pill);
   background: var(--bg-selected);
   font-size: var(--text-sm);
+}
+
+/* A picture is a tile: its thumbnail, 56px (the size scale's step between 48 and 64, as
+   --avatar-pin), with a corner concentric with the composer's (24px less its padding: --radius-md)
+   and the composer's own hairline, drawn over the picture. Remove sits on its top corner. */
+.chip[data-preview] {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+}
+
+.chip-preview {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--bg-hover);
+  object-fit: cover;
+  outline: 1px solid var(--border-strong);
+  outline-offset: -1px;
+}
+
+.chip[data-preview] .chip-remove {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  background: var(--bg-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-button);
+}
+
+.chip[data-preview] .chip-remove:hover {
+  background: var(--bg-raised);
+  color: var(--text);
 }
 
 .chip b {
