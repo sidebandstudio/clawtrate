@@ -1097,13 +1097,14 @@ export function leaving(run: SimctlRunner = xcrunSimctl): Left {
 
 /**
  * Whether iOS ended the app while it was away (#1109): its process `now` isn't the one it had
- * `before` it left, or it had none then. `ended` says what the two reads showed, and `unknown`
- * says which read failed when they can't be compared. Null when it is the same process.
+ * `before` it left, or it had none then. `ended` says what the two reads showed, with `left` the
+ * PID it left with, and `unknown` says which read failed when they can't be compared. Null when it
+ * is the same process.
  */
 function continuity(
   before: AppProcess,
   now: AppProcess,
-): { ended: string } | { unknown: string } | null {
+): { ended: string; left: string | null } | { unknown: string } | null {
   if ("unread" in before)
     return {
       unknown: `the device's process list couldn't be read when it left (${before.unread})`,
@@ -1115,14 +1116,137 @@ function continuity(
   if (before.pid !== null && before.pid === now.pid) return null;
   const was = before.pid ? `was PID ${before.pid}` : "wasn't running";
   const is = now.pid ? `is PID ${now.pid}` : "isn't running";
-  return { ended: `Its process ${was} when it left and ${is} now.` };
+  return { ended: `Its process ${was} when it left and ${is} now.`, left: before.pid };
 }
 
-/** Why the app's process ended, from its crash report, or the lack of one. */
-const endedWhy = ({ crash, note }: CrashState) =>
+/**
+ * How long the device's log since the app left may take to read in all, across its attempts and
+ * pauses. The predicate keeps the answer to a few lines, but `log show` reads the device's store
+ * from the start it is given, and a loaded runner has taken three minutes over a simctl command.
+ */
+const EXIT_LOG_TOTAL_MS = 2 * 60_000;
+
+/**
+ * RunningBoard's exit domains by number: the names and order of its own table in the iOS 26.3
+ * runtime's RunningBoardServices, which are XNU's OS_REASON_* numbers (`tcc` is too short for
+ * `strings` to show). The iOS 27 Simulator's log numbers jetsam, signal, frontboard, runningboard
+ * and watchdog as here.
+ */
+const EXIT_DOMAINS = [
+  ...["invalid", "jetsam", "signal", "codesigning", "hangtracer", "test", "dyld", "libxpc"],
+  ...["objc", "exec", "frontboard", "tcc", "reportcrash", "coreanimation", "aggregated"],
+  ...["runningboard", "skywalk", "settings", "libsystem", "foundation", "watchdog", "metal"],
+  ...["watchkit", "guard", "analytics", "sandbox", "security", "endpoint-security", "ptrauth"],
+  ...["bluetooth-chip", "port-space", "webkit", "backlightservices", "media", "rosetta"],
+  ...["libignition", "bootmount"],
+];
+
+/** Jetsam's codes by number, from the same table: XNU's JETSAM_REASON_* numbers. */
+const JETSAM_CODES = [
+  ...["invalid", "generic", "memory-highwater", "vnode", "memory-vmpage-shortage"],
+  ...["proc-thrashing", "fc-thrashing", "per-process-limit", "disk-space-shortage", "idle-exit"],
+  ...["zone-map-exhaustion", "vmcompressor-thrashing", "vmcompressor-space-shortage", "low-swap"],
+];
+
+/**
+ * The exit records of the app's process in the device's log, as the iOS 27 Simulator writes them:
+ * runningboardd's exit status from launchd (its domain, code and wait status), and in SpringBoard,
+ * FrontBoard's and RunningBoard's exit context. The context's status is RunningBoard's
+ * `<RBSProcessExitStatus| domain:NAME(N) code:CODE>`, where CODE is a name with its number in
+ * brackets, or the number alone, in digits or hex.
+ */
+const EXIT_RECORDS = [
+  /^\[app<[^>]*>:(?<pid>\d+)\] termination reported by launchd \((?<domain>\d+), (?<code>\d+), \d+\)$/,
+  /^\[app<[^>]*>:(?<pid>\d+)\] Process exited: (?<context><RBSProcessExitContext\| .*>)\.$/,
+  /^Firing exit handlers for (?<pid>\d+) with context (?<context><RBSProcessExitContext\| .*>)$/,
+];
+const EXIT_STATUS =
+  /^<RBSProcessExitContext\| specific, status:<RBSProcessExitStatus\| domain:[\w-]+\((?<domain>\d+)\) code:(?:[\w-]+\()?(?<code>\d+|0x[0-9a-f]+)\)?>/;
+
+/** A log record's time in ms, from `log show`'s "2026-11-03 16:50:56.448969-0500", or NaN. */
+const logTime = (value: unknown) =>
+  typeof value === "string"
+    ? Date.parse(value.replace(/^(\S+) (\S{8}(?:\.\d{1,3})?)\d*([+-]\d\d)(\d\d)$/, "$1T$2$3:$4"))
+    : NaN;
+
+/**
+ * Why process `pid` ended since `since`, from its exit record in the device's own log (#1213). Only
+ * these words, the domain and the code are said: each by its name in RunningBoard's tables above,
+ * or in digits. Its records whose status has another shape are "unknown" when no other record of
+ * it says more. Domain 0 from launchd, like the context "voluntary", is a process that exited by
+ * itself. A read that failed, ran out of time or was cut short says so, never that no record was
+ * found.
+ */
+function exitReason(pid: string, since: number, run: SimctlRunner): string {
+  const from = new Date(since).toISOString();
+  let log: string;
+  try {
+    log = simctlRead(
+      [
+        "spawn",
+        env.device,
+        "log",
+        "show",
+        "--start",
+        `${from.slice(0, 10)} ${from.slice(11, 19)}+0000`,
+        "--style",
+        "ndjson",
+        "--predicate",
+        `(process == "runningboardd" OR process == "SpringBoard") AND eventMessage CONTAINS "${pid}"`,
+      ],
+      run,
+      sleepSync,
+      { ms: EXIT_LOG_TOTAL_MS, now: () => Date.now() },
+    );
+  } catch (error) {
+    return `The device's log couldn't be read for why it ended (${(error as Error).message.trim()}).`;
+  }
+  let unknown = false;
+  for (const line of log.split("\n")) {
+    let entry: Record<string, unknown> | null;
+    try {
+      entry = record(JSON.parse(line));
+    } catch {
+      continue;
+    }
+    // `--start` is to the whole second, and each record says its own time.
+    const message = entry?.eventMessage;
+    if (typeof message !== "string" || logTime(entry?.timestamp) < since) continue;
+    const found = EXIT_RECORDS.map((shape) => message.match(shape)?.groups).find(Boolean);
+    if (found?.pid !== pid) continue;
+    const { domain, code } =
+      found.context === undefined
+        ? found
+        : /^<RBSProcessExitContext\| voluntary[,>]/.test(found.context)
+          ? { domain: "0", code: "0" }
+          : (found.context.match(EXIT_STATUS)?.groups ?? {});
+    if (domain === undefined || code === undefined) {
+      unknown = true;
+      continue;
+    }
+    if (domain === "0") return "The device's log says it exited by itself.";
+    const name = EXIT_DOMAINS[Number(domain)];
+    const reason = domain === "1" ? JETSAM_CODES[Number(code)] : undefined;
+    return `The device's log says it ended with domain ${name ? `${name} (${domain})` : domain}, code ${reason ? `${reason} (${code})` : code}.`;
+  }
+  return unknown
+    ? "The device's log has its exit record, but the reason in it is unknown."
+    : `The device's log holds no exit record for PID ${pid} since it left.`;
+}
+
+/**
+ * Why the app's process ended: its crash report, or with none, its exit record in the device's log,
+ * read only then. A process that wasn't running when it left has no exit to look for.
+ */
+const endedWhy = (
+  { crash, note }: CrashState,
+  left: string | null,
+  since: number,
+  run: SimctlRunner,
+) =>
   crash
     ? `It crashed since it left: ${crashWords(crash)}${note}.`
-    : `No crash report${note}, so iOS most likely ended it for memory.`;
+    : `No crash report${note}.${left ? ` ${exitReason(left, since, run)}` : ""}`;
 
 /** What the device says of the app: whether its process runs and whether it crashed. No paths. */
 function findings(
@@ -1200,7 +1324,8 @@ export async function backInFront(
     );
     // A new process is said first, with its crash since the app left if it has one.
     if (compared && "ended" in compared) {
-      const ended = `iOS had ended the app while it was away. ${compared.ended} ${endedWhy(state)}`;
+      const why = endedWhy(state, compared.left, since, run);
+      const ended = `iOS had ended the app while it was away. ${compared.ended} ${why}`;
       throw fail(first, found, `After one more launch Home showed, but ${ended}`);
     }
     if (state.crash)
@@ -1221,8 +1346,8 @@ export async function backInFront(
  * `wait`: Maestro's steps under `name`. A cold start opens on Home, so an app iOS ended while it
  * was away comes back on Home, as if it had left its screen by itself. So its process is read
  * first. A PID other than the one it left with, or none then, means iOS ended it: the check
- * fails at once and says so, with the app's crash since it left or, with no crash report, that
- * iOS most likely ended it for memory. It isn't launched again, since the check is that its
+ * fails at once and says so, with the app's crash since it left or, with no crash report, why the
+ * device's log says its process ended (#1213). It isn't launched again, since the check is that its
  * screen survives, and a relaunch can't show that. The same process is left to `wait`, whose
  * failure is the check's. A process list that couldn't be read is named after that failure.
  */
@@ -1238,7 +1363,7 @@ export async function backWhereItWas(
 ): Promise<void> {
   const compared = continuity(before, appProcess(run));
   if (compared && "ended" in compared) {
-    const why = endedWhy(crashState(reports, since));
+    const why = endedWhy(crashState(reports, since), compared.left, since, run);
     throw new Error(
       `iOS ended the app while it was away, so "${name}" can't find it where it was. ${compared.ended} ${why}`,
     );
