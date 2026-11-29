@@ -6,7 +6,10 @@
 // design says; it is not drawn here. A run that is going on shows its streaming
 // text and says what it does in the status line's words, in the past tense
 // while the connection is lost or closed, and the history that lands when it
-// ends replaces both. A message the engine cut or the gateway truncated, and
+// ends replaces both. History's row of its reply, read before then, gives up
+// the reply's text where its place ties it to the run (`replyRow`), as on the
+// desktop: the reply is drawn once, as the live text.
+// A message the engine cut or the gateway truncated, and
 // earlier messages not loaded, are said. Pure, so the unit tests cover it.
 
 import {
@@ -16,6 +19,7 @@ import {
   groupFeed,
   lineOf,
   readingContextOf,
+  replyRow,
   type FeedEntry,
   type ChatFile,
   type ReplyReference,
@@ -93,15 +97,19 @@ function stepIndex(runs: Run[]): Map<string, { step: Step; run: Run }> {
   return index;
 }
 
-/** One assistant item's record, in order, for the engine's grouping. */
+/**
+ * One assistant item's record, in order, for the engine's grouping. The text block the live reply
+ * draws (`reply`) is left out.
+ */
 function entriesOf(
   item: TranscriptItem,
   index: Map<string, { step: Step; run: Run }>,
+  reply: number,
 ): FeedEntry<Ref>[] {
   const entries: FeedEntry<Ref>[] = [];
   item.blocks.forEach((block, i) => {
     if (block.kind === "text") {
-      if (block.text.trim())
+      if (block.text.trim() && i !== reply)
         entries.push({
           type: "bubble",
           id: `${item.id}:t${i}`,
@@ -165,8 +173,10 @@ export function shortenedWords(item: TranscriptItem): string | null {
     : null;
 }
 
-function noteRow(item: TranscriptItem): ChatRow[] {
-  const text = shortenedWords(item);
+/** The item's note; a cut only of the block the live reply draws (`reply`) is the live row's to say. */
+function noteRow(item: TranscriptItem, reply = -1): ChatRow[] {
+  const cut = (item.cut ?? []).filter((path) => !path.startsWith(`blocks[${reply}]`));
+  const text = shortenedWords({ ...item, cut });
   return text ? [{ kind: "note", id: `shortened:${item.id}`, text }] : [];
 }
 
@@ -204,6 +214,10 @@ export function chatRows(
     rows.push({ kind: "note", id: "earlier", text: CONVERSATION_WORDS.earlier });
   const ctx = readingContextOf(transcript);
   const index = stepIndex(transcript.runs);
+  const active = activeRun(transcript);
+  // History's block of the reply the live row draws, known by where it stands, never by its
+  // words: left out, so the reply stays the live row the person was reading.
+  const reply = active ? replyRow(active, transcript.items) : null;
   let previous: number | null = null;
   for (const item of transcript.items) {
     const at = item.timestamp;
@@ -242,7 +256,8 @@ export function chatRows(
     // (`placeFiles`); the rest go under the turn.
     const turn: ChatRow[] = [];
     const rowOf = new Map<string, number>();
-    for (const group of groupFeed(entriesOf(item, index), ctx)) {
+    const given = reply?.itemId === item.id ? reply.block : -1;
+    for (const group of groupFeed(entriesOf(item, index, given), ctx)) {
       if (group.type === "bubble") {
         if (group.ref.messageId) rowOf.set(group.ref.messageId, turn.length);
         turn.push({
@@ -275,9 +290,8 @@ export function chatRows(
       }
     }
     rows.push(...placeFiles(item, turn, rowOf));
-    rows.push(...noteRow(item));
+    rows.push(...noteRow(item, given));
   }
-  const active = activeRun(transcript);
   // What the run has written so far, before it lands in history.
   if (active && active.text.trim() !== "") {
     rows.push({ kind: "bot", id: `live:${active.id}`, text: active.text });

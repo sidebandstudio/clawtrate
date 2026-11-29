@@ -105,6 +105,8 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<object>()),
   useSyncPhase: () => state.phase,
 }));
+// Its reads on the gateway are checked in access.test.ts.
+vi.mock("../src/gateway-read.ts", () => ({ useGatewayRead: () => {} }));
 vi.mock("../src/runtime.ts", () => ({
   useRuntime: () => ({ send, redact, readOn: () => null }),
 }));

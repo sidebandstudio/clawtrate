@@ -78,7 +78,10 @@ function DeviceSwitchRow({ setting, shown }: { setting: DeviceSwitch; shown: boo
   const { asked, saving, error } = useSyncExternalStore(saves.subscribe, () =>
     saves.get(setting.id),
   );
-  useEffect(() => saves.settle(setting.id, shown), [saves, setting.id, shown, asked]);
+  // Not while a save is on its way: `shown` may still be from before a tap inside core's batch.
+  useEffect(() => {
+    if (!saving) saves.settle(setting.id, shown);
+  }, [saves, setting.id, shown, asked, saving]);
   const value = asked ?? shown;
   const toggle = (on: boolean) => saves.toggle(setting, on);
   return (
@@ -282,7 +285,7 @@ export function Settings({
                 </Fact>
               )}
             </View>
-            <Access connection={connection} testID="settings-access" />
+            <Access connection={connection} testID="settings-access" cleartextShown />
             {problem && (
               <View
                 testID="gateway-problem"

@@ -1,20 +1,28 @@
 // Write access on iPhone (#54): a first pairing at a protected address asks once for the
 // interactive tier, any other address pairs to read, and a phone that reads asks for more only on
 // a person's tap, through core's `requestAccess`, with each state of the request said in the
-// desktop's words. Nothing at the admin tier is ever asked for or done, and no credential shows.
+// desktop's words. Nothing at the admin tier is ever asked for or done, no run is stopped but by
+// the person's Stop, a task is read on the gateway only once the connection writes, and no
+// credential shows.
 
 import {
   ClawtrateClient,
   createBridgeSession,
+  FULL_SCOPES,
+  gatewayStamp,
   initialConnectionState,
   initialState,
+  type BridgeCommand,
   type ClawtrateState,
   INTERACTIVE_SCOPES,
   READ_SCOPES,
   type ConnectionState,
   type ScopeUpgradeStatus,
+  type Task,
 } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { createElement, useSyncExternalStore } from "react";
+import { create } from "react-test-renderer";
+import { describe, expect, it, vi } from "vitest";
 import {
   deferred,
   FakeGateway,
@@ -26,8 +34,9 @@ import {
   tokenKey,
   until,
 } from "../../../packages/core/test/fake-gateway.ts";
-import { agentEvent } from "../../../packages/core/test/client-harness.ts";
+import { agentEvent, questionRecord } from "../../../packages/core/test/client-harness.ts";
 import { PHONE_CLIENT } from "../src/client-options.ts";
+import { useGatewayRead } from "../src/gateway-read.ts";
 import { createSecrets, learningStore } from "../src/host/secrets.ts";
 import { homeModel, unreadSeenOnPhone } from "../src/lists.ts";
 import {
@@ -39,6 +48,24 @@ import {
 import { pairingScopes, scopeWords } from "../src/presentation/connect-words.ts";
 import { pairingNote } from "../src/presentation/gateway-state.ts";
 
+// The app in the foreground or not, as iOS reports it.
+const app = vi.hoisted(() => ({ state: "active", heard: new Set<() => void>() }));
+vi.mock("react-native", () => ({
+  AppState: {
+    get currentState() {
+      return app.state;
+    },
+    addEventListener: (_event: string, heard: () => void) => {
+      app.heard.add(heard);
+      return { remove: () => app.heard.delete(heard) };
+    },
+  },
+}));
+function appGoes(state: "active" | "background") {
+  app.state = state;
+  for (const heard of app.heard) heard();
+}
+
 const PROTECTED = "wss://gateway.example";
 const PLAIN = "ws://gateway.local:18789";
 const SHARED = "shared-gateway-token-5e1a";
@@ -47,7 +74,10 @@ const ROTATED = "rotated-device-token-90bd";
 const FAST = { reconnect: { initialMs: 20, maxMs: 40 } };
 const INTERACTIVE = [...INTERACTIVE_SCOPES];
 
-/** Every method a phone with write access sends in the flows below: reads, and sending, stopping and reading a task. */
+/**
+ * Every method a phone with write access sends in the flows below: reads, and sending, stopping
+ * (`chat.abort`, only after the person's Stop) and reading a task.
+ */
 const PHONE_METHODS = [
   "agents.files.list",
   "agents.list",
@@ -61,6 +91,7 @@ const PHONE_METHODS = [
   "plugin.approval.list",
   "question.list",
   "session.reactions.list",
+  "sessions.list",
   "sessions.messages.subscribe",
   "sessions.patch",
   "sessions.subscribe",
@@ -121,6 +152,27 @@ async function pairedToRead(gateway: FakeGateway) {
 
 const connected = (client: ClawtrateClient) =>
   until(() => client.state.connection.status === "connected");
+
+/** A task's chat, open on screen: what it reads on the gateway, as `Chat.tsx` runs it. */
+function openChat(
+  client: ClawtrateClient,
+  session: ReturnType<typeof createBridgeSession>,
+  key: string,
+) {
+  const send = (command: BridgeCommand) => session.apply(command);
+  let shown: Task | undefined;
+  function ChatReads() {
+    const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+    shown =
+      Object.values(state.tasksByBot)
+        .flat()
+        .find((each) => each.key === key) ?? shown;
+    useGatewayRead(state.connection, shown!, state.transcripts[key]?.status === "ready", send);
+    return null;
+  }
+  const renderer = create(createElement(ChatReads));
+  return { close: () => renderer.unmount() };
+}
 
 describe("a new pairing on iPhone", () => {
   it("at a protected address asks once for what sending needs, lists it, and holds it once approved", async () => {
@@ -232,6 +284,43 @@ describe("a phone already paired to read", () => {
     client.stop();
   });
 
+  it("approved, but connected again without write: says what was granted and offers Request again, which asks again", async () => {
+    const { gateway } = pairingGateway({ approved: true });
+    const storage = await pairedToRead(gateway);
+    const reply = gateway.connectReply!;
+    // The rotated token's connection is granted less than its approval said.
+    gateway.connectReply = (params, url) =>
+      (params as ConnectParams).auth?.deviceToken === ROTATED
+        ? { ok: true, payload: helloOk(["operator.read", "operator.approvals"], ROTATED) }
+        : reply(params, url);
+    let asks = 0;
+    gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: `up-${(asks += 1)}` });
+    gateway.handlers["device.scopes.waitUpgrade"] = () =>
+      asks === 1
+        ? { status: "approved", requestId: "up-1", deviceToken: ROTATED, scopes: INTERACTIVE }
+        : new Promise(() => {});
+    const { client, session } = phone(gateway, storage);
+    await client.start({ resume: true });
+    await connected(client);
+    await session.apply({ type: "requestAccess" });
+    await until(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.requestedScopes.includes("operator.write"),
+    );
+    expect(client.state.connection).toMatchObject({ canWrite: false, canApprove: true });
+    expect(phoneAccess(client.state.connection)).toBe("granted-less");
+    expect(accessWords(client.state.connection)).toEqual({
+      lead: "OpenClaw granted reading and deciding approvals.",
+      rest: " You can follow your bots' work here.",
+      action: "Request again",
+    });
+    await session.apply({ type: "requestAccess" });
+    await until(() => client.state.connection.upgrade.status === "pending");
+    expect(gateway.calls("device.scopes.requestUpgrade")).toHaveLength(2);
+    client.stop();
+  });
+
   it("refused, says so and offers Request again, and still reads", async () => {
     const { gateway } = pairingGateway({ approved: true });
     const storage = await pairedToRead(gateway);
@@ -285,7 +374,7 @@ describe("the access line's states", () => {
     ["approved", "approved", "Approved.", null],
     ["rejected", "refused", "The request was denied.", "Request again"],
     ["expired", "expired", "The request expired", "Request again"],
-    ["error", "failed", "Couldn't send the request.", "Try again"],
+    ["error", "failed", "The request didn't go through.", "Try again"],
   ])("%s is %s: %s", (status, access, lead, action) => {
     const connection = at(status);
     expect(phoneAccess(connection)).toBe(access);
@@ -294,12 +383,36 @@ describe("the access line's states", () => {
     expect(accessWords({ ...connection, status: "reconnecting" }, "Otto")?.action).toBeNull();
   });
 
-  it("says a failure's reason, and the approve command only while waiting", () => {
-    expect(accessWords(at("error"))?.rest).toBe(" The gateway didn't answer.");
+  it("says a failure in fixed words, not the gateway's, and the approve command only while waiting", () => {
+    expect(accessWords(at("error"))?.rest).toBe(" This device can still read.");
     expect(shownCommand(at("pending"), (text) => text)).toBe(
       "openclaw devices approve up-1234567890",
     );
     expect(shownCommand(at("rejected"), (text) => text)).toBeNull();
+  });
+
+  it("offline, a waiting request promises nothing and shows no command: it may be asked again", () => {
+    const offline = at("pending", { status: "reconnecting" });
+    expect(accessWords(offline)).toEqual({
+      lead: "Waiting for the gateway's owner.",
+      rest: " The owner approves this request on the gateway's machine.",
+      action: null,
+    });
+    expect(shownCommand(offline, (text) => text)).toBeNull();
+  });
+
+  it("approved, says it connects again until the connection that asks for write is in; connected without write, says what was granted and offers Request again", () => {
+    expect(phoneAccess(at("approved"))).toBe("approved");
+    const less = at("approved", {
+      requestedScopes: INTERACTIVE,
+      scopes: ["operator.read", "operator.approvals"],
+    });
+    expect(phoneAccess(less)).toBe("granted-less");
+    expect(accessWords(less, "Otto")).toEqual({
+      lead: "OpenClaw granted reading and deciding approvals.",
+      rest: " You can follow Otto's work here.",
+      action: "Request again",
+    });
   });
 
   it("writes once the connection holds write, offline too while it means to hold it", () => {
@@ -310,14 +423,19 @@ describe("the access line's states", () => {
     );
   });
 
-  it("a first pairing granted less than sending asks for nothing more", () => {
+  it("a first pairing granted less than sending asks for nothing more, says what it got, and that pairing again is the way on", () => {
     const connection = at("idle", { fullPairing: true });
     expect(phoneAccess(connection)).toBe("granted-less");
     expect(accessWords(connection, "Otto")).toEqual({
-      lead: "OpenClaw granted read access only.",
-      rest: " You can follow Otto's work here.",
+      lead: "OpenClaw granted reading only.",
+      rest: " You can follow Otto's work here. To send from this device, pair it again.",
       action: null,
     });
+    const more = at("idle", {
+      fullPairing: true,
+      scopes: ["operator.read", "operator.questions"],
+    });
+    expect(accessWords(more)?.lead).toBe("OpenClaw granted reading and answering questions.");
   });
 });
 
@@ -327,44 +445,68 @@ describe("nothing at the admin tier", () => {
     const storage = await pairedToRead(gateway);
     gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "up-1" });
     gateway.handlers["device.scopes.waitUpgrade"] = () => new Promise(() => {});
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-1" });
     const { client, session } = phone(gateway, storage);
     await client.start({ resume: true });
-    await connected(client);
-    await expect(session.apply({ type: "requestAccess", tier: "admin" })).rejects.toThrow();
-    await expect(session.apply({ type: "requestAccess", tier: "pairing" })).rejects.toThrow();
+    await until(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.gatewayId !== null,
+    );
+    const NO_MORE = "This host asks for no admin or device access.";
+    await expect(session.apply({ type: "requestAccess", tier: "admin" })).rejects.toThrow(NO_MORE);
+    await expect(session.apply({ type: "requestAccess", tier: "pairing" })).rejects.toThrow(
+      NO_MORE,
+    );
+    // Bound to this very connection, so only the phone's own rule can refuse it.
     await expect(
       client.requestFullControl({
         gatewayUrl: PROTECTED,
-        deviceId: "device-1",
-        stamp: {
-          gatewayId: client.state.connection.gatewayId,
-          target: client.state.connection.target,
-        },
+        deviceId: client.state.connection.deviceId!,
+        stamp: gatewayStamp(client.state.connection),
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(NO_MORE);
     expect(gateway.calls("device.scopes.requestUpgrade")).toEqual([]);
     client.stop();
   });
 
-  it("is done, by a phone whose gateway grants it everything: it sends only what reading, sending, stopping and reading a task use", async () => {
+  it("is done, by a phone whose gateway grants it everything: it sends only what reading, sending, stopping and reading a task use, and stops a run only on the person's Stop", async () => {
     // The gateway's owner granted all six: the phone uses only what it signed for.
-    const { gateway } = pairingGateway({
-      approved: true,
-      grant: [...INTERACTIVE_SCOPES, "operator.admin", "operator.pairing"],
-    });
+    const { gateway } = pairingGateway({ approved: true, grant: [...FULL_SCOPES] });
     gateway.handlers["agents.list"] = () => ({
       defaultId: "otto",
       agents: [{ id: "otto", identity: { name: "Otto" } }],
     });
     const key = "agent:otto:main";
-    const row = { key, agentId: "otto", updatedAt: 1, unread: true };
-    gateway.handlers["sessions.subscribe"] = () => ({
-      subscribed: true,
-      list: { sessions: [row], hasMore: false },
-    });
-    gateway.handlers["sessions.list"] = () => ({ sessions: [row], hasMore: false });
-    gateway.handlers["sessions.patch"] = () => ({ ok: true });
+    const unnamed = "agent:otto:later";
+    let row = { key, agentId: "otto", updatedAt: 2, unread: true };
+    // A second page of tasks, with a task nobody named.
+    const later = { key: unnamed, agentId: "otto", sessionId: "s-later", updatedAt: 1 };
+    const page = (offset: unknown) =>
+      offset === 1
+        ? { sessions: [later], hasMore: false }
+        : { sessions: [row], hasMore: true, nextOffset: 1 };
+    gateway.handlers["sessions.subscribe"] = () => ({ subscribed: true, list: page(undefined) });
+    gateway.handlers["sessions.list"] = (params) => page((params as { offset?: number }).offset);
+    // A read is kept, as a gateway keeps it.
+    gateway.handlers["sessions.patch"] = () => {
+      row = { ...row, unread: false };
+      setTimeout(() => gateway.emit("sessions.changed", {}), 0);
+      return { ok: true };
+    };
     gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-1" });
+    // A question and an approval wait, in the other task.
+    gateway.handlers["question.list"] = () => ({
+      questions: [questionRecord("ask-1", "run-0", unnamed)],
+    });
+    gateway.handlers["exec.approval.list"] = () => [
+      {
+        id: "ap-1",
+        request: { command: "uname -s", host: "gateway", sessionKey: unnamed, runId: "run-0" },
+        createdAtMs: 1,
+        expiresAtMs: 9_000_000_000_000,
+      },
+    ];
     gateway.handlers["chat.send"] = () => ({ runId: "run-1", status: "started" });
     gateway.handlers["chat.abort"] = () => ({ ok: true, aborted: true });
     const { client, session } = phone(gateway);
@@ -372,25 +514,72 @@ describe("nothing at the admin tier", () => {
     await client.connect({ url: PROTECTED, token: SHARED });
     await until(
       () =>
-        client.state.connection.status === "connected" && client.state.discovery.status === "ready",
+        client.state.discovery.status === "ready" &&
+        client.state.tasksByBot.otto?.some((task) => task.key === unnamed) === true,
     );
     expect(client.state.connection).toMatchObject({ canWrite: true, canAdmin: false });
+
+    // The person opens the task: its chat reads it on the gateway.
     await session.apply({ type: "openSession", key });
-    await until(() => client.state.transcripts[key]?.status === "ready");
-    await session.apply({ type: "markTask", key, unread: false, opened: true });
+    const chat = openChat(client, session, key);
+    await until(() => gateway.calls("sessions.patch").length === 1);
+    expect(gateway.calls("sessions.patch")).toEqual([
+      expect.objectContaining({ key, unread: false }),
+    ]);
+
+    // A run whose tool calls keep timing out goes on: the phone stops it only on the person's Stop.
     client.sendMessage(key, "hello");
     await until(() => gateway.calls("chat.send").length === 1);
     gateway.emit("agent", agentEvent("run-1", 1, "lifecycle", { phase: "start" }, key));
     await until(() => client.state.transcripts[key]!.runs.some((run) => run.id === "run-1"));
+    for (const [seq, id] of [
+      [2, "c1"],
+      [4, "c2"],
+      [6, "c3"],
+    ] as const) {
+      gateway.emit(
+        "agent",
+        agentEvent(
+          "run-1",
+          seq,
+          "tool",
+          { phase: "start", name: "exec", toolCallId: id, args: {} },
+          key,
+        ),
+      );
+      gateway.emit(
+        "agent",
+        agentEvent(
+          "run-1",
+          seq + 1,
+          "tool",
+          {
+            phase: "result",
+            name: "exec",
+            toolCallId: id,
+            isError: true,
+            result: {
+              content: [],
+              details: { status: "failed", failureKind: "overall-timeout", timedOut: true },
+            },
+          },
+          key,
+        ),
+      );
+    }
+    const run = () => client.state.transcripts[key]!.runs.find((each) => each.id === "run-1")!;
+    await until(() => run().steps.length === 3);
+    await sleep(100);
+    expect(gateway.calls("chat.abort")).toEqual([]);
     await client.stopRun(key, "run-1");
+    await until(() => gateway.calls("chat.abort").length === 1);
     await sleep(200);
-    expect(gateway.calls("sessions.patch")).toEqual([
-      expect.objectContaining({ key, unread: false }),
-    ]);
+    chat.close();
     // What a phone may send. A core feature that starts sending anything else here fails this:
     // decide whether the phone should, and keep it off by its own option if not.
     const sent = new Set(gateway.requests.map((request) => request.method));
     expect([...sent].filter((method) => !PHONE_METHODS.includes(method))).toEqual([]);
+    expect(gateway.calls("chat.abort")).toHaveLength(1);
     expect(
       gateway.connects.every((c) =>
         (c as ConnectParams).scopes.every((s) => INTERACTIVE.includes(s)),
@@ -419,11 +608,12 @@ describe("credentials on iPhone", () => {
     await until(() => client.state.connection.upgrade.status === "error");
     const words = accessWords(client.state.connection)!;
     expect(words.action).toBe("Try again");
-    // What the line shows goes through the host's redaction, as every screen's words do: core
-    // keeps the gateway's words as they came (`connection.upgrade.error`).
-    expect(words.rest).toContain(ISSUED);
-    const shown = secrets.redact(`${words.lead}${words.rest}`);
-    for (const secret of [SHARED, ISSUED]) expect(shown).not.toContain(secret);
+    // Core keeps the gateway's words as they came (`connection.upgrade.error`); the line says
+    // fixed words instead, and still goes through the host's redaction, as every screen's do.
+    expect(client.state.connection.upgrade.error).toContain(ISSUED);
+    const shown = `${words.lead}${words.rest}`;
+    expect(shown).toBe("The request didn't go through. This device can still read.");
+    for (const secret of [SHARED, ISSUED]) expect(secrets.redact(shown)).not.toContain(secret);
     const carrying = {
       ...client.state.connection,
       upgrade: {
@@ -486,25 +676,127 @@ describe("unread on iPhone", () => {
     expect(homeModel(reads, seen, 20).rows[0]!.unread).toBe(false);
   });
 
-  it("opening a task reads it on the gateway only while the connection writes", async () => {
-    for (const write of [false, true]) {
-      const { gateway } = pairingGateway({ approved: true });
-      const row = { key: task.key, agentId: "otto", updatedAt: 1, unread: true };
-      gateway.handlers["sessions.subscribe"] = () => ({
-        subscribed: true,
-        list: { sessions: [row], hasMore: false },
-      });
-      gateway.handlers["sessions.patch"] = () => ({ ok: true });
-      const { client, session } = phone(gateway);
-      await client.start();
-      await client.connect({ url: write ? PROTECTED : PLAIN, token: SHARED });
-      await until(
-        () => client.state.connection.canWrite === write && !!client.state.tasksByBot.otto,
-      );
-      await session.apply({ type: "markTask", key: task.key, unread: false, opened: true });
-      await sleep(50);
-      expect(gateway.calls("sessions.patch")).toHaveLength(write ? 1 : 0);
-      client.stop();
-    }
+  it("is the phone's own reads offline too, whatever it means to hold: the gateway's count only as granted", () => {
+    const offline = state(INTERACTIVE);
+    offline.connection = { ...offline.connection, status: "reconnecting", canWrite: false };
+    expect(unreadSeenOnPhone(offline, seen)).toBe(seen);
+  });
+
+  /** A phone paired at `url`, its task's row listed unread, the gateway's reads counted. */
+  async function withTask(url: string, extra: Record<string, unknown> = {}) {
+    const { gateway, approve } = pairingGateway({ approved: true });
+    let row: Record<string, unknown> = {
+      key: task.key,
+      agentId: "otto",
+      updatedAt: 1,
+      unread: true,
+      ...extra,
+    };
+    const list = () => ({ sessions: [row], hasMore: false });
+    gateway.handlers["sessions.subscribe"] = () => ({ subscribed: true, list: list() });
+    gateway.handlers["sessions.list"] = list;
+    gateway.handlers["sessions.patch"] = () => ({ ok: true });
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-1" });
+    const reads = () => gateway.calls("sessions.patch").length;
+    /** The gateway's row changes, and the list is read again. */
+    const change = (next: Record<string, unknown>) => {
+      row = { key: task.key, agentId: "otto", ...next };
+      gateway.emit("sessions.changed", {});
+    };
+    return { gateway, approve, reads, change, ...phone(gateway) };
+  }
+  const listed = (client: ClawtrateClient) =>
+    until(() => client.state.connection.gatewayId !== null && !!client.state.tasksByBot.otto);
+
+  it("opening a task reads it on the gateway once the connection writes, after an approval too; then only a new reply, not a refresh or another device's mark", async () => {
+    const { gateway, reads, change, client, session } = await withTask(PLAIN);
+    gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "up-1" });
+    const approval = deferred<unknown>();
+    gateway.handlers["device.scopes.waitUpgrade"] = () => approval.promise;
+    await client.start();
+    await client.connect({ url: PLAIN, token: SHARED });
+    await listed(client);
+    await session.apply({ type: "openSession", key: task.key });
+    const chat = openChat(client, session, task.key);
+    await until(() => client.state.transcripts[task.key]?.status === "ready");
+    await sleep(50);
+    // Read access: nothing is read there.
+    expect(reads()).toBe(0);
+    await session.apply({ type: "requestAccess" });
+    approval.resolve({
+      status: "approved",
+      requestId: "up-1",
+      deviceToken: ROTATED,
+      scopes: INTERACTIVE,
+    });
+    await until(() => reads() === 1);
+    expect(gateway.calls("sessions.patch")).toEqual([
+      expect.objectContaining({ key: task.key, unread: false }),
+    ]);
+    const shown = () => client.state.tasksByBot.otto?.find((each) => each.key === task.key);
+    change({ updatedAt: 1, unread: false });
+    await until(() => shown()?.unread === false);
+    // A refresh that changes nothing the read depends on.
+    change({ updatedAt: 1, unread: false });
+    await sleep(100);
+    expect(reads()).toBe(1);
+    // Another device marks it unread while it is open here: it stays so.
+    change({ updatedAt: 1, unread: true, markedUnreadAt: 9 });
+    await until(() => shown()?.unreadMarker === 9);
+    await sleep(100);
+    expect(reads()).toBe(1);
+    // A new reply while it is open is read.
+    change({ updatedAt: 3, unread: true });
+    await until(() => reads() === 2);
+    chat.close();
+    client.stop();
+  });
+
+  it("nothing is read while the app is away, and a read that failed is made again back in the foreground, one another device marked unread too", async () => {
+    const { gateway, reads, client, session } = await withTask(PROTECTED, { markedUnreadAt: 5 });
+    let fail = true;
+    gateway.handlers["sessions.patch"] = () => {
+      if (fail) throw new GatewayError({ code: "UNAVAILABLE", message: "try later" });
+      return { ok: true };
+    };
+    await client.start();
+    await client.connect({ url: PROTECTED, token: SHARED });
+    await listed(client);
+    appGoes("background");
+    await session.apply({ type: "openSession", key: task.key });
+    const chat = openChat(client, session, task.key);
+    await until(() => client.state.transcripts[task.key]?.status === "ready");
+    await sleep(50);
+    expect(reads()).toBe(0);
+    appGoes("active");
+    await until(() => reads() === 1);
+    fail = false;
+    appGoes("background");
+    await sleep(50);
+    appGoes("active");
+    await until(() => reads() === 2);
+    chat.close();
+    client.stop();
+  });
+
+  it("a chat left open across a Connect to another gateway reads nothing there, whatever its task's key", async () => {
+    const { reads, client, session } = await withTask(PROTECTED);
+    await client.start();
+    await client.connect({ url: PROTECTED, token: SHARED });
+    await listed(client);
+    await session.apply({ type: "openSession", key: task.key });
+    const chat = openChat(client, session, task.key);
+    await until(() => reads() === 1);
+    await client.connect({ url: "wss://other.example", token: SHARED });
+    await until(
+      () => client.state.connection.status === "connected" && client.state.connection.canWrite,
+    );
+    await listed(client);
+    await session.apply({ type: "openSession", key: task.key });
+    await until(() => client.state.transcripts[task.key]?.status === "ready");
+    await sleep(100);
+    expect(reads()).toBe(1);
+    chat.close();
+    client.stop();
   });
 });

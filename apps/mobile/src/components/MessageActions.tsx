@@ -10,7 +10,7 @@
 // is on the bubble alone, and a link in it takes its own touch first, so links and file rows
 // keep their own presses.
 
-import type { Transcript } from "@clawtrate/core";
+import type { ConnectionState, Transcript } from "@clawtrate/core";
 import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
@@ -73,30 +73,32 @@ const say = (words: string) =>
 
 /**
  * A task's chat's message actions: what its messages act in, the message being replied to, and
- * the Select Text sheet. Both belong to one draft (`draftKey`), one task on one gateway: chosen
- * for another, they are not this one's, so moving to another task or gateway drops them, as
- * leaving the chat does, and Add to Chat writes only into the draft it was opened for. The
- * words of a draft stay (`drafts.ts`).
+ * the Select Text sheet. Both belong to the composer's draft (`Drafts.place`), one task on one
+ * gateway: chosen for another, they are not this one's, so moving to another task or gateway
+ * drops them, as leaving the chat does, and Add to Chat writes only into the draft it was opened
+ * for. The words of a draft stay (`drafts.ts`).
  */
 export function useMessageActions({
   taskKey,
   transcript,
   botName,
   writes,
-  draftKey,
+  connection,
 }: {
   taskKey: string;
   transcript: Transcript | undefined;
   botName: string;
   writes: boolean;
-  /** The composer's draft (`draftKey`). */
-  draftKey: string;
+  /** The connection, whose gateway the composer's draft belongs to. */
+  connection: Pick<ConnectionState, "gatewayId" | "target">;
 }) {
   const { drafts } = useRuntime();
   const scrolls = useRef(0);
   const [replying, setReplying] = useState<{ draft: string; target: ReplyTarget } | null>(null);
   const [selecting, setSelecting] = useState<{ draft: string; text: string } | null>(null);
-  const open = selecting?.draft === draftKey ? selecting : null;
+  // The composer's draft, where the chat is now; asked only while a reply or the sheet is open.
+  const here = () => drafts.place(connection, taskKey).key;
+  const open = selecting && selecting.draft === here() ? selecting : null;
   const env: MessageEnv | null = transcript
     ? {
         taskKey,
@@ -104,14 +106,14 @@ export function useMessageActions({
         botName,
         writes,
         scrolls,
-        reply: (target) => setReplying({ draft: draftKey, target }),
-        select: (text) => setSelecting({ draft: draftKey, text }),
+        reply: (target) => setReplying({ draft: here(), target }),
+        select: (text) => setSelecting({ draft: here(), text }),
       }
     : null;
   return {
     env,
     /** The message the composer replies to, where the connection writes. */
-    replying: writes && replying?.draft === draftKey ? replying.target : null,
+    replying: writes && replying && replying.draft === here() ? replying.target : null,
     /** The conversation scrolled, by the reader or by itself. */
     scrolled: () => {
       scrolls.current += 1;

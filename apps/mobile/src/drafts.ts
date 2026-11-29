@@ -2,6 +2,9 @@
 // the app runs and, in core's store (the Keychain on iPhone), across launches. Until the gateway
 // has named itself, a draft lives in memory for that connection only, and goes to the gateway
 // once the connection names it; never by its address, which another gateway can answer at.
+// While a connection says who its gateway is again (each reconnect), the draft shown is still
+// that of the gateway it last confirmed in this launch (`place`): the same one back, nothing
+// moves; another, its own draft shows, and the first keeps what was typed meanwhile.
 // Words handed to core stay kept until the gateway accepts them or history holds them (`hold`):
 // if iOS ends the app first, they come back to their field on the next launch, never sent by
 // themselves, marked as maybe sent already (`returned`). Use another gateway forgets them all.
@@ -30,6 +33,17 @@ export type Drafts = {
   get(key: string): string;
   /** Keep a draft; an empty one is removed. */
   set(key: string, text: string): void;
+  /**
+   * Where a task's draft is on this connection, and whether Send waits: the connection is saying
+   * who its gateway is again, and the draft shown is the gateway's it last confirmed.
+   */
+  place(
+    connection: Pick<ConnectionState, "gatewayId" | "target">,
+    task: string,
+  ): {
+    key: string;
+    waits: boolean;
+  };
   /** The draft holds words sent before iOS ended the app, not known to have gone. */
   returned(key: string): boolean;
   /** Keep words being sent from this draft; `bot` for a new task's first message. */
@@ -111,6 +125,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
   const early = new Map<string, string>();
   let read = false;
   let forgotten = false;
+  /** The gateway this launch last confirmed, and the connection target it was confirmed on. */
+  let confirmed: { target: number; gatewayId: string } | null = null;
   let writing = false;
   let again = false;
 
@@ -199,6 +215,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
   /** Who the gateway is, and what became of each send. */
   const follow = () => {
     const { connection, transcripts, creations } = state!.get();
+    if (connection.gatewayId !== null)
+      confirmed = { target: connection.target, gatewayId: connection.gatewayId };
     let changed = false;
     // Drafts of a connection that has since named its gateway go to that gateway; those of a
     // connection since replaced go with it.
@@ -250,7 +268,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     if (changed) notify();
   };
 
-  if (state) state.subscribe(follow);
+  if (state) {
+    state.subscribe(follow);
+    follow();
+  }
 
   return {
     get,
@@ -259,6 +280,15 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       assign(key, text);
       if (!key.startsWith(LOCAL)) write();
       notify();
+    },
+    place: (connection, task) => {
+      const shown =
+        connection.gatewayId ??
+        (confirmed?.target === connection.target ? confirmed.gatewayId : null);
+      return {
+        key: draftKey({ gatewayId: shown, target: connection.target }, task),
+        waits: connection.gatewayId === null && shown !== null,
+      };
     },
     returned: (key) => returned.has(key),
     hold: (key, text, bot) => {
@@ -279,6 +309,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     },
     forget: () => {
       forgotten = true;
+      confirmed = null;
       drafts.clear();
       local.clear();
       returned.clear();

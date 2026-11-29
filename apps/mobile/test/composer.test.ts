@@ -76,6 +76,8 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
 }));
+// The gateway's read mark has tests of its own (access.test.ts).
+vi.mock("../src/gateway-read.ts", () => ({ useGatewayRead: () => {} }));
 vi.mock("../src/host/index.ts", () => ({
   createIosHost: () => {
     throw new Error("the unit tests start no iOS host");
@@ -655,8 +657,14 @@ describe("drafts (F-073)", () => {
     // Not one render with the place before's draft, which a keystroke would write here.
     expect(native.values.length).toBeGreaterThan(0);
     expect(new Set(native.values)).toEqual(new Set(["Theirs"]));
+    // A connection not yet confirmed (here, after a Connect): its own, none kept by address.
     native.values = [];
-    await drawn.update({ state: named(null) });
+    await drawn.update({
+      state: (state) => ({
+        ...state,
+        connection: { ...state.connection, gatewayId: null, target: state.connection.target + 1 },
+      }),
+    });
     expect(new Set(native.values)).toEqual(new Set([""]));
     await drawn.update({});
     expect(field(drawn).props.value).toBe("Mine");
@@ -691,6 +699,102 @@ describe("drafts (F-073)", () => {
     expect(sentTexts(next.gateway)).toEqual(["Check the disk\nAnd then"]);
     expect(all(back, "composer-returned")).toHaveLength(0);
     next.client.stop();
+  });
+});
+
+describe("a reconnect, while the gateway says who it is again (F-073)", () => {
+  /** Drop the connection and hold the gateway's answer to who it is, as the reconnect asks it. */
+  async function reconnecting(client: ClawtrateClient, gateway: FakeGateway) {
+    const named = deferred<unknown>();
+    gateway.handlers["gateway.identity.get"] = () => named.promise;
+    gateway.dropAll();
+    await settle(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.gatewayId === null,
+    );
+    return (deviceId: string) => named.resolve({ deviceId });
+  }
+  const sends = (drawn: Drawn) => drawn.commands.filter((c) => c.type === "sendMessage");
+
+  it("the field keeps the gateway's draft, typing goes to it, and the same gateway back moves nothing", async () => {
+    const { client, gateway } = await openTask();
+    const drafts = createDrafts(memoryStorage(), client.store);
+    const drawn = await draw(client, {}, drafts);
+    const mine = draftKey(client.state.connection, KEY);
+    await type(drawn, "Half a thought");
+    native.values = [];
+    const answer = await reconnecting(client, gateway);
+    expect(native.values.length).toBeGreaterThan(0);
+    expect(new Set(native.values)).toEqual(new Set(["Half a thought"]));
+    await type(drawn, "Half a thought, and more");
+    expect(drafts.get(mine)).toBe("Half a thought, and more");
+    answer("gateway-test");
+    await settle(() => client.state.connection.gatewayId === "gateway-test");
+    expect(field(drawn).props.value).toBe("Half a thought, and more");
+    expect(native.values).not.toContain("");
+    expect(drafts.get(mine)).toBe("Half a thought, and more");
+    client.stop();
+  });
+
+  it("another gateway back shows its own draft in the same render, and the first keeps what was typed", async () => {
+    const { client, gateway } = await openTask();
+    const drafts = createDrafts(memoryStorage(), client.store);
+    const { target } = client.state.connection;
+    const mine = draftKey(client.state.connection, KEY);
+    drafts.set(draftKey({ gatewayId: "gateway-other", target }, KEY), "Theirs");
+    const drawn = await draw(client, {}, drafts);
+    await type(drawn, "Mine");
+    const answer = await reconnecting(client, gateway);
+    await type(drawn, "Mine, and more");
+    native.values = [];
+    answer("gateway-other");
+    await settle(() => client.state.connection.gatewayId === "gateway-other");
+    expect(field(drawn).props.value).toBe("Theirs");
+    // Once the other gateway's draft shows, the first's never comes back to its field.
+    const from = native.values.indexOf("Theirs");
+    expect(native.values.slice(from).every((value) => value === "Theirs")).toBe(true);
+    expect(native.values).not.toContain("");
+    expect(drafts.get(mine)).toBe("Mine, and more");
+    client.stop();
+  });
+
+  it("Send pressed meanwhile waits, and goes once the same gateway is back", async () => {
+    const { client, gateway } = await openTask();
+    keepsWhatItTook(gateway);
+    const drawn = await draw(client);
+    await type(drawn, "Sent while it reconnects");
+    const answer = await reconnecting(client, gateway);
+    await press(one(drawn, "send"));
+    await act(() => sleep(20));
+    expect(sends(drawn)).toEqual([]);
+    expect(field(drawn).props.value).toBe("Sent while it reconnects");
+    answer("gateway-test");
+    await settle(() => sentTexts(gateway).length === 1);
+    expect(sentTexts(gateway)).toEqual(["Sent while it reconnects"]);
+    expect(field(drawn).props.value).toBe("");
+    client.stop();
+  });
+
+  it("Send pressed meanwhile never puts the words on another gateway that answers: they stay with the first", async () => {
+    const { client, gateway } = await openTask();
+    const drafts = createDrafts(memoryStorage(), client.store);
+    const { target } = client.state.connection;
+    // The other gateway's own draft is not sent either: Send was pressed for the first's words.
+    drafts.set(draftKey({ gatewayId: "gateway-other", target }, KEY), "Theirs");
+    const drawn = await draw(client, {}, drafts);
+    const mine = draftKey(client.state.connection, KEY);
+    await type(drawn, "For the first gateway");
+    const answer = await reconnecting(client, gateway);
+    await press(one(drawn, "send"));
+    answer("gateway-other");
+    await settle(() => client.state.connection.gatewayId === "gateway-other");
+    await act(() => sleep(50));
+    expect(sends(drawn)).toEqual([]);
+    expect(gateway.calls("chat.send")).toEqual([]);
+    expect(field(drawn).props.value).toBe("Theirs");
+    expect(drafts.get(mine)).toBe("For the first gateway");
+    client.stop();
   });
 });
 

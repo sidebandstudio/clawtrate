@@ -95,6 +95,8 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
 }));
+// The gateway's read mark has tests of its own (access.test.ts).
+vi.mock("../src/gateway-read.ts", () => ({ useGatewayRead: () => {} }));
 vi.mock("../src/host/index.ts", () => ({
   createIosHost: () => {
     throw new Error("the unit tests start no iOS host");
@@ -520,6 +522,26 @@ describe("touching and holding a message on iPhone (#54)", () => {
       draftKey(client.state.connection, KEY),
     );
     expect(all(drawn, "reply-bar")).toHaveLength(0);
+    client.stop();
+  });
+
+  it("a reply's target stays while a reconnect waits for the gateway to say who it is again, as the composer's draft does", async () => {
+    const { client, gateway } = await opened();
+    const drawn = await draw(client);
+    await hold(drawn, theirs(drawn));
+    await choose("Reply");
+    const named = deferred<unknown>();
+    gateway.handlers["gateway.identity.get"] = () => named.promise;
+    gateway.dropAll();
+    await settle(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.gatewayId === null,
+    );
+    expect(all(drawn, "reply-bar")).toHaveLength(1);
+    named.resolve({ deviceId: "gateway-test" });
+    await settle(() => client.state.connection.gatewayId === "gateway-test");
+    expect(all(drawn, "reply-bar")).toHaveLength(1);
     client.stop();
   });
 

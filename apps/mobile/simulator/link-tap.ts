@@ -322,6 +322,12 @@ export async function opensInSafari(
     }
   };
   const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+  /**
+   * How long after a tap's steps ended it is now, and how long they took: the bound is the first. A
+   * GET that came while they ran is seen as they end.
+   */
+  const after = (tap: string, began: number, ended: number) =>
+    `${secs(device.now() - ended)} after ${tap}'s steps ended, which took ${secs(ended - began)}`;
   const what = `${link.what[0]!.toUpperCase()}${link.what.slice(1)}`;
   const notice = (message: string) => device.annotate(`${what}: ${message}`, "notice");
   const failure = (lines: string[], cause?: unknown) => {
@@ -331,6 +337,8 @@ export async function opensInSafari(
 
   const tapped = device.now();
   await device.tap(link.steps);
+  // The bound is counted from here, after the steps that tapped, which can take minutes of their own.
+  const tapEnded = device.now();
   const inTime = await waitGet(bounds.firstMs);
   const first = inTime ? null : await ask(device, bounds, tapped, link.steps, "first-miss");
   const move = nextMove(
@@ -343,7 +351,7 @@ export async function opensInSafari(
     : "";
   switch (move) {
     case "tapped once":
-      await notice(`Safari's GET came ${secs(device.now() - tapped)} after the tap.`);
+      await notice(`Safari's GET was seen ${after("the tap", tapped, tapEnded)}.`);
       return 1;
     case "came late":
       await notice(`${missed} The GET came while the device was asked.`);
@@ -377,13 +385,14 @@ export async function opensInSafari(
       retryFailed = { error };
     }
   }
+  const retapEnded = device.now();
   if (await waitGet(bounds.secondMs)) {
     await notice(
       retryFailed
-        ? `Safari's GET came ${secs(device.now() - tapped)} after the tap. The second tap's steps failed.`
+        ? `Safari's GET was seen ${after("the first tap", tapped, tapEnded)}. The second tap's steps failed.`
         : again
-          ? `Safari's GET came ${secs(device.now() - retapped)} after the second tap.`
-          : `Safari's GET came ${secs(device.now() - tapped)} after the tap, with Safari in front.`,
+          ? `Safari's GET was seen ${after("the second tap", retapped, retapEnded)}.`
+          : `Safari's GET was seen ${after("the tap", tapped, tapEnded)}, with Safari in front.`,
     );
     return again && !retryFailed ? 2 : 1;
   }

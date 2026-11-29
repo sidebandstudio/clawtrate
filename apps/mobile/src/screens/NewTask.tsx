@@ -17,7 +17,6 @@ import { Composer } from "../components/Composer.tsx";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Txt } from "../components/ui.tsx";
-import { draftKey } from "../drafts.ts";
 import { newTaskBody } from "../presentation/composer.ts";
 import { CONVERSATION_WORDS } from "../presentation/conversation-words.ts";
 import { creationRow } from "../presentation/outbox.ts";
@@ -103,7 +102,8 @@ export function NewTask({
             taskKey={null}
             transcript={undefined}
             connected={connected}
-            draftKey={draftKey(state.connection, `new:${bot.id}`)}
+            connection={state.connection}
+            draft={`new:${bot.id}`}
             autoFocus
             onCreated={onCreated}
           />

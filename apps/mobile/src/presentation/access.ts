@@ -2,7 +2,12 @@
 // tiers"), in the desktop's words (packages/ui/src/AccessBar.tsx). Shown where the composer
 // goes and in Settings until the connection writes; then the composer takes that place.
 
-import type { ConnectionState } from "@clawtrate/core";
+import {
+  INTERACTIVE_SCOPES,
+  scopeSatisfied,
+  WRITE_SCOPE,
+  type ConnectionState,
+} from "@clawtrate/core";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 
 /** Where this phone's access stands. */
@@ -19,9 +24,12 @@ export type PhoneAccess =
   | "approved"
   | "refused"
   | "expired"
-  /** It could not be sent. */
+  /** It didn't go through: not sent, or answered with less than sending. */
   | "failed"
-  /** The first pairing asked for sending and the gateway granted less: nothing asks again. */
+  /**
+   * Connected with less than it asked for: after an approval (Request again), or at a first
+   * pairing, which asks for nothing more (pair again).
+   */
   | "granted-less";
 
 export function phoneAccess(connection: ConnectionState): PhoneAccess {
@@ -35,7 +43,10 @@ export function phoneAccess(connection: ConnectionState): PhoneAccess {
     case "pending":
       return "waiting";
     case "approved":
-      return "approved";
+      // Until the reconnect asks for write, the approval's connection is still to come.
+      return connection.status === "connected" && connection.requestedScopes.includes(WRITE_SCOPE)
+        ? "granted-less"
+        : "approved";
     case "rejected":
       return "refused";
     case "expired":
@@ -45,8 +56,12 @@ export function phoneAccess(connection: ConnectionState): PhoneAccess {
   }
 }
 
-/** Whether the gateway's unread marks are this phone's too: reading a task is a write. */
-export const gatewayOwnsUnread = (connection: ConnectionState) => canWrite(connection);
+/**
+ * Whether the gateway's unread marks are this phone's too: reading a task is a write, so only
+ * while connected with write granted. Otherwise the phone's own reads count.
+ */
+export const gatewayOwnsUnread = (connection: ConnectionState) =>
+  connection.status === "connected" && connection.canWrite;
 
 export const ACCESS_WORDS = {
   request: "Request access",
@@ -55,16 +70,34 @@ export const ACCESS_WORDS = {
   wait: "This changes by itself as soon as the owner approves or denies the request, or it expires.",
 } as const;
 
+/** Each of the four in plain words, as the desktop names a narrower grant's. */
+const GRANTED_WORDS: Record<string, string> = {
+  "operator.read": "reading",
+  "operator.write": "sending and stopping",
+  "operator.approvals": "deciding approvals",
+  "operator.questions": "answering questions",
+};
+
+/** What the connection was granted of the four: "reading only", "reading and answering questions". */
+function grantedOfFour(connection: ConnectionState): string {
+  const granted = INTERACTIVE_SCOPES.filter((scope) => scopeSatisfied(connection.scopes, scope));
+  const words = granted.map((scope) => GRANTED_WORDS[scope]!);
+  if (words.length === 0) return "less than this device asked for";
+  if (words.length === 1) return `${words[0]} only`;
+  return `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
 /**
- * The approve command to show while the request waits: none that carries a credential this host
- * holds (`redact` would change it), and none at any other time.
+ * The approve command to show while the request waits on a connection: none that carries a
+ * credential this host holds (`redact` would change it), and none at any other time.
  */
 export function shownCommand(
   connection: ConnectionState,
   redact: (text: string) => string,
 ): string | null {
   const command = connection.upgrade.approveCommand;
-  if (phoneAccess(connection) !== "waiting" || !command) return null;
+  if (phoneAccess(connection) !== "waiting" || connection.status !== "connected" || !command)
+    return null;
   return redact(command) === command ? command : null;
 }
 
@@ -94,9 +127,10 @@ function wordsFor(connection: ConnectionState, work: string): AccessWords | null
     case "waiting":
       return {
         lead: "Waiting for the gateway's owner.",
-        rest: connection.upgrade.approveCommand
-          ? " Approve this request on the gateway's machine:"
-          : " The owner approves this request on the gateway's machine.",
+        rest:
+          connection.upgrade.approveCommand && connection.status === "connected"
+            ? " Approve this request on the gateway's machine:"
+            : " The owner approves this request on the gateway's machine.",
         action: null,
       };
     case "approved":
@@ -114,16 +148,19 @@ function wordsFor(connection: ConnectionState, work: string): AccessWords | null
         action: ACCESS_WORDS.again,
       };
     case "failed":
+      // Fixed words: the gateway's own can carry what this line must not show.
       return {
-        lead: "Couldn't send the request.",
-        rest: connection.upgrade.error ? ` ${connection.upgrade.error}` : "",
+        lead: "The request didn't go through.",
+        rest: " This device can still read.",
         action: ACCESS_WORDS.tryAgain,
       };
     case "granted-less":
       return {
-        lead: "OpenClaw granted read access only.",
-        rest: ` You can follow ${work} here.`,
-        action: null,
+        lead: `OpenClaw granted ${grantedOfFour(connection)}.`,
+        rest: connection.fullPairing
+          ? ` You can follow ${work} here. To send from this device, pair it again.`
+          : ` You can follow ${work} here.`,
+        action: connection.fullPairing ? null : ACCESS_WORDS.again,
       };
   }
 }
