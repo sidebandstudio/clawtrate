@@ -130,6 +130,23 @@ describe('a gateway\'s reason behind an "i" (#1243)', () => {
     expect(reasonDetail("Restart failed services first.")).toBeNull();
   });
 
+  it("shows no i for advice after a compound joining word, or a joining word with no mark before it", () => {
+    expect(reasonDetail("The display was lost, and then reconnect the display.")).toBeNull();
+    expect(reasonDetail("The page may still be loading, or else retry in a minute.")).toBeNull();
+    expect(reasonDetail("The display was lost so reconnect the display.")).toBeNull();
+    expect(reasonDetail("The browser closed and then wait a minute.")).toBeNull();
+    // Please, or you must, should or need, is advice wherever it stands, with no clause of its own.
+    expect(reasonDetail("The browser closed please retry.")).toBeNull();
+    expect(reasonDetail("The browser closed because you must sign in again.")).toBeNull();
+    // A description joined the same way keeps its "i".
+    expect(reasonDetail("The display closed, and then the browser stopped.")).toBe(
+      "The display closed, and then the browser stopped.",
+    );
+    expect(reasonDetail("The page is locked so you can't use it here.")).toBe(
+      "The page is locked so you can't use it here.",
+    );
+  });
+
   it("shows nothing for no reason", () => {
     expect(reasonDetail(null)).toBeNull();
     expect(reasonDetail("")).toBeNull();

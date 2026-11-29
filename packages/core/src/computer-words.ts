@@ -62,10 +62,11 @@ const ADVICE =
   /\b(please|kindly)\b|\byou(\s+will|'ll)?\s+(must|should|need|have to|may need|might need|may want|might want|ought)\b/i;
 /**
  * Where a clause starts after an introductory phrase or another clause ("To fix this, restart…",
- * "…; then retry"), and the joining word it may open with.
+ * "…; then retry"), or at a joining word with no mark before it ("…closed so reconnect it"), and
+ * the joining word it may open with, a compound one ("and then", "or else") whole.
  */
-const CLAUSE = /[,;:\u2013\u2014]|\s-\s/;
-const JOINER = /^(and|or|but|so|then|otherwise|or else|and then)\s+/i;
+const CLAUSE = /[,;:\u2013\u2014]|\s-\s|\s(?=(?:and|or|but|so|then|otherwise)\s)/i;
+const JOINER = /^(and then|or else|and|or|but|so|then|otherwise)\s+/i;
 /** The sentence tells the reader to do something, wherever in it the instruction stands. */
 const instructs = (sentence: string) =>
   ADVICE.test(sentence) ||
