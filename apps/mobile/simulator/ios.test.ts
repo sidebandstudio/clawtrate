@@ -520,11 +520,13 @@ describe("the iOS app", () => {
     // core's warning about the address nothing answered, two steps back, so it has the app's
     // warnings: React Native writes them at Info, which the device keeps only for a while, hence
     // a read this soon. Of the token checks, this one alone proves its read has them.
-    const log = timedAppLog(
-      Math.ceil((Date.now() - started) / 1000) + 30,
-      APP_LOG_TOTAL_MS,
-      (line) => void annotate(line),
-    );
+    const logged = () =>
+      timedAppLog(
+        Math.ceil((Date.now() - started) / 1000) + 30,
+        APP_LOG_TOTAL_MS,
+        (line) => void annotate(line),
+      );
+    const log = logged();
     expect(log).not.toContain(env.token);
     expectWarning(log, CONNECT_FAILED_WARNING, "the address nothing answered");
 
@@ -553,6 +555,8 @@ describe("the iOS app", () => {
       tap({ id: "choose-another" }),
       waitFor({ id: "address-field" }, 20_000),
     ]);
+    // Nor anything it logged after that read.
+    expect(logged()).not.toContain(env.token);
   });
 
   it("F-002 F-003 F-009: on iPhone, a read-only pairing lists the read scope this device signed with the dev tool's approve command to copy, an expired request and a rejected one are no longer pending, and approval opens Home by itself", async () => {
