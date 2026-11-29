@@ -909,6 +909,35 @@ describe("#56: the notices above the composer", () => {
     }
   });
 
+  it("F-103: a refused Stop's notice offers Try again only while the chat is on the gateway it was opened on", async () => {
+    const { client, gateway, transcript } = await opened([person("u-1", 1, ASK)]);
+    try {
+      gateway.handlers["chat.abort"] = () => {
+        throw new GatewayError({ code: "UNAVAILABLE", message: "The gateway is busy." });
+      };
+      // The connection, as the chat is given it, can move to another gateway.
+      let elsewhere = false;
+      const drawn = await draw(client, (state) =>
+        elsewhere
+          ? { ...state, connection: { ...state.connection, gatewayId: "gateway-other" } }
+          : state,
+      );
+      await act(async () => frames(gateway, "run-1", start));
+      await act(() => until(() => all(drawn, "stop").length === 1));
+      await press(one(drawn, "stop"));
+      await act(() => until(() => transcript().runs[0]?.stopError !== null));
+      expect(all(drawn, "stop-notice-retry")).toHaveLength(1);
+      // Now on another gateway: the notice stays, with no Try again.
+      elsewhere = true;
+      await act(async () => frames(gateway, "run-1", said("Still working."), 2));
+      await act(() => until(() => transcript().runs[0]?.text === "Still working."));
+      expect(all(drawn, "stop-notice")).toHaveLength(1);
+      expect(all(drawn, "stop-notice-retry")).toHaveLength(0);
+    } finally {
+      client.stop();
+    }
+  });
+
   it("F-103: a Stop refused again with the same words, after its notice was dismissed, says so again", async () => {
     const { client, gateway, transcript } = await opened([person("u-1", 1, ASK)]);
     try {
