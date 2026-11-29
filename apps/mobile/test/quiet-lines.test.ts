@@ -25,6 +25,9 @@ import {
   URL_A,
   URL_B,
 } from "../../../packages/core/test/quiet-gateway.ts";
+import { INTERACTIVE_SCOPES } from "@clawtrate/core";
+import { tokenKey } from "../../../packages/core/test/fake-gateway.ts";
+import { PHONE_CLIENT } from "../src/client-options.ts";
 import { homeModel, taskRows, unreadSeenOnPhone } from "../src/lists.ts";
 import {
   hasRead,
@@ -131,7 +134,10 @@ async function onPhone(
 ) {
   const { store = settings(), ...rest } = options;
   const readQuietTail = (id: string, key: string) => hasRead(store, id, key);
-  return { ...(await phoneClient(gateway, { ...rest, client: { readQuietTail } })), store };
+  return {
+    ...(await phoneClient(gateway, { ...rest, client: { ...rest.client, readQuietTail } })),
+    store,
+  };
 }
 
 /** A gateway with Pip's task, which ends with a reply the gateway calls unread. */
@@ -363,6 +369,39 @@ describe("the iPhone's Home after a quiet line", () => {
     await until(() => third.client.state.quietTails?.[KEY]?.end != null);
     expect(before.home()).toEqual({ botUnread: true, preview: "Rain at noon.", taskUnread: true });
     third.client.stop();
+  });
+});
+
+describe("the phone's reads while its connection writes", () => {
+  it("keeps no read and asks for no quiet line's tail, and what it read before stays for when it reads again", async () => {
+    const gateway = replied();
+    const store = settings();
+    const before = await onPhone(gateway, { store });
+    const reading = phone(before.client, store);
+    await reading.open();
+    reading.leave();
+    before.client.stop();
+    const kept = store.data.get(READS_KEY);
+    expect(JSON.parse(kept!)["gw-a"].seen[KEY]).toBeTypeOf("number");
+
+    const held = [...INTERACTIVE_SCOPES];
+    const record = { token: "device-token", grantedScopes: held, heldScopes: held };
+    const storage = phoneStorage({ [tokenKey(URL_A)]: JSON.stringify(record) });
+    const { client } = await onPhone(gateway, {
+      store,
+      storage,
+      client: { ...PHONE_CLIENT, readOnly: false },
+    });
+    expect(client.state.connection.canWrite).toBe(true);
+    const writing = phone(client, store);
+    await writing.open();
+    writing.leave();
+    await noteArrives(gateway, client);
+    writing.home();
+    await sleep(200);
+    expect(gateway.tailReads()).toBe(0);
+    expect(store.data.get(READS_KEY)).toBe(kept);
+    client.stop();
   });
 });
 

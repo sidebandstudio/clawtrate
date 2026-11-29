@@ -51,6 +51,7 @@ import { Access } from "../components/Access.tsx";
 import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Button, Dot, Txt } from "../components/ui.tsx";
+import { useGatewayRead } from "../gateway-read.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { canLoadFiles } from "../presentation/bot-files.ts";
@@ -394,17 +395,12 @@ export function Chat({
     };
   }, [send, task.key]);
 
-  // What is on screen has been read: on the gateway too, while the connection writes (F-022); core
-  // makes no read otherwise. After the opening's, one another device marked unread stays so.
+  // What is on screen has been read: on the gateway too, once the connection writes (F-022).
   const ready = transcript?.status === "ready";
-  const readOnGateway = useRef(false);
   useEffect(() => {
-    if (!ready) return;
-    onRead(task);
-    if (readOnGateway.current && (task.unreadMarker ?? null) !== null) return;
-    readOnGateway.current = true;
-    void send({ type: "markTask", key: task.key, unread: false, opened: true }).catch(() => {});
-  }, [ready, task, onRead, send]);
+    if (ready) onRead(task);
+  }, [ready, task, onRead]);
+  useGatewayRead(state.connection, task, ready, send);
 
   // The strip's phase: after a drop it says what failed, and the chat doesn't repeat it.
   const phase = useSyncPhase(state, task.key);
