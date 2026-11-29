@@ -10,7 +10,7 @@ import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
 import { BackIcon, SettingsIcon } from "./icons.tsx";
 import { useRuntime } from "../runtime.ts";
-import { StatusStrip } from "./Strip.tsx";
+import { StatusStrip, type TaskRetry } from "./Strip.tsx";
 import { Dot, RoundButton, Txt } from "./ui.tsx";
 
 /**
@@ -27,12 +27,15 @@ export function Top({
   left,
   bot,
   taskKey,
+  retry,
   overlay = false,
 }: {
   state: ClawtrateState;
   left: ReactNode;
   bot?: Bot;
   taskKey: string | null;
+  /** The open task's Try again, shared with the chat: the strip offers it after a drop. */
+  retry?: TaskRetry;
   /**
    * Float over the content below (the chat): the controls sit in the header
    * band, and the strip overlays the transcript under them without moving it.
@@ -57,7 +60,7 @@ export function Top({
           {bot && <TitlePill bot={bot} />}
         </View>
         <View pointerEvents="box-none" style={{ paddingHorizontal: S["space-3"], paddingTop: 2 }}>
-          <StatusStrip state={state} taskKey={taskKey} />
+          <StatusStrip state={state} taskKey={taskKey} retry={retry} />
         </View>
       </View>
     );
@@ -70,7 +73,7 @@ export function Top({
         {left}
         {bot && <TitlePill bot={bot} />}
       </View>
-      <StatusStrip state={state} taskKey={taskKey} />
+      <StatusStrip state={state} taskKey={taskKey} retry={retry} />
     </View>
   );
 }
