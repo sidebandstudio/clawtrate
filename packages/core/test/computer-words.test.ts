@@ -1,5 +1,6 @@
-// The gateway's reasons the Computer tab puts behind an "i" (#1243): the first sentence only,
-// without a leading code, and never a sentence that tells a person to run something.
+// The gateway's reasons the Computer tab puts behind an "i" (#1243): the whole first sentence,
+// without a leading code, and never a sentence that tells a person to run something, has a
+// command anywhere in it or names a credential.
 
 import { describe, expect, it } from "vitest";
 import {
@@ -38,6 +39,43 @@ describe('a gateway\'s reason behind an "i" (#1243)', () => {
     expect(reasonDetail("Please install Chrome first.")).toBeNull();
     expect(reasonDetail("The browser failed: see `openclaw logs`.")).toBeNull();
     expect(reasonDetail("ERR_CODE: Run the setup again.")).toBeNull();
+  });
+
+  it("shows no i when the first sentence has a command anywhere in it, quoted or not", () => {
+    // A command later in the sentence, without quotes, and an instruction that doesn't open it.
+    expect(
+      reasonDetail("The browser is closed, so run openclaw browser start to open it."),
+    ).toBeNull();
+    expect(reasonDetail("You must run openclaw browser doctor first.")).toBeNull();
+    expect(reasonDetail("The profile is locked; pass --force to take it.")).toBeNull();
+    expect(reasonDetail("Chrome isn't installed here; sudo apt-get install chromium")).toBeNull();
+    // The product's name is not a command.
+    expect(reasonDetail("Can't reach the OpenClaw browser control service.")).toBe(
+      "Can't reach the OpenClaw browser control service.",
+    );
+  });
+
+  it("takes the whole first sentence: an abbreviation's full stop does not end it", () => {
+    expect(
+      reasonDetail(
+        "A page that needs a sign-in, e.g. a bank's, can't be opened here. Sign in first.",
+      ),
+    ).toBe("A page that needs a sign-in, e.g. a bank's, can't be opened here.");
+    expect(reasonDetail("لا توجد شاشة متصلة؟ ثم شغّل openclaw")).toBe("لا توجد شاشة متصلة؟");
+    // A long sentence is checked whole, then cut: a command past the cut still hides the i.
+    const long = `The desktop couldn't start because ${"the display ".repeat(25)}needs openclaw doctor.`;
+    expect(reasonDetail(long)).toBeNull();
+    const plainLong = `The desktop couldn't start because ${"the display ".repeat(25)}was busy.`;
+    expect(reasonDetail(plainLong)!.length).toBeLessThanOrEqual(240);
+    expect(reasonDetail(plainLong)!.endsWith("…")).toBe(true);
+  });
+
+  it("shows no i when the sentence names a credential with its value", () => {
+    expect(
+      reasonDetail('The desktop refused the sign-in: password=make-believe-"device"-credential.'),
+    ).toBeNull();
+    expect(reasonDetail("Unauthorized: Bearer make-believe-credential was refused.")).toBeNull();
+    expect(reasonDetail("token: make-believe-credential is not valid.")).toBeNull();
   });
 
   it("shows nothing for no reason", () => {

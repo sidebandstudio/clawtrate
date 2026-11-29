@@ -869,7 +869,7 @@
   height: 44px;
 }
 
-/* Identical failures in a row, as one row: how many there were (#1243). */
+/* Failures that read the same, in a row, as one row: how many there were (#1243). */
 .action-count {
   color: var(--text-faint);
   font-size: var(--text-xs);

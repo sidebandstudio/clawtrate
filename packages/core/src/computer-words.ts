@@ -44,7 +44,7 @@ export const browserFailedLine = (bot: string) => `${bot} couldn't use the brows
 export const nothingTitle = "Nothing to show yet";
 export const nothingBody = (bot: string) =>
   `When ${bot} uses the browser or runs a command in this task, it shows here.`;
-/** Identical failures in a row, shown as one line. */
+/** Failures that read the same, in a row, shown as one line. */
 export const timesLine = (count: number) => `${count} times`;
 /** "Prepare it again" asked the gateway to prepare its desktop, and it couldn't. */
 export const prepareFailedLine = "Couldn't prepare the gateway's desktop.";

@@ -2,15 +2,22 @@
 // says (#1243). A gateway with the plugin keeps every row as before.
 
 import { describe, expect, it } from "vitest";
-import { afterRead, desktopLine, machineRows, withoutPlugin } from "../src/work/computer-plain.ts";
+import {
+  afterRead,
+  desktopLine,
+  machineRows,
+  prepareResult,
+  withoutPlugin,
+} from "../src/work/computer-plain.ts";
 
 describe("rows with nothing to report (#1243)", () => {
-  it("a gateway without the plugin is told by the hello or by the plugin's absence", () => {
-    expect(withoutPlugin({ plugin: false }, null)).toBe(true);
-    expect(withoutPlugin({ plugin: true }, { availability: "absent" })).toBe(true);
-    expect(withoutPlugin({ plugin: true }, { availability: "ready" })).toBe(false);
-    expect(withoutPlugin({ plugin: null }, null)).toBe(false);
-    expect(withoutPlugin(undefined, null)).toBe(false);
+  it("F-141: no plugin only on this connection's explicit answer; unknown is not absent", () => {
+    expect(withoutPlugin({ plugin: false })).toBe(true);
+    // A hello with the plugin wins over a pane's `absent` from before a reconnect.
+    expect(withoutPlugin({ plugin: true })).toBe(false);
+    // A hello without a method list, or none yet: unknown.
+    expect(withoutPlugin({ plugin: null })).toBe(false);
+    expect(withoutPlugin(undefined)).toBe(false);
   });
 
   it("F-147: with the plugin, every row shows as before, Not reported included", () => {
@@ -74,19 +81,37 @@ describe("the gateway's desktop (F-150, #1243)", () => {
   });
 
   it("after a failed prepare: says what it found, once, until the tab is next opened", () => {
-    const failed = afterRead(null, { available: false, error: "The display didn't start." }, true);
+    const failed = prepareResult({ available: false, error: "The display didn't start." });
     expect(failed).toEqual({ reason: "The display didn't start." });
     expect(desktopLine({ available: false, error: null }, failed)).toEqual({
       kind: "prepare-failed",
       detail: "The display didn't start.",
     });
     // A later plain read, with the reason gone, keeps what the prepare found.
-    expect(afterRead(failed, { available: false, error: null }, false)).toBe(failed);
-    // The desktop becoming available ends it.
-    expect(afterRead(failed, { available: true, error: null }, false)).toBeNull();
+    expect(afterRead(failed, { available: false, error: null }, true)).toBe(failed);
     // A prepare that worked says nothing.
-    expect(afterRead(null, { available: true, error: null }, true)).toBeNull();
+    expect(prepareResult({ available: true, error: null })).toBeNull();
+    // A refused or rejected prepare is a failed one (core keeps its error as the desktop's).
+    expect(prepareResult({ available: false, error: "The desktop is busy." })).toEqual({
+      reason: "The desktop is busy.",
+    });
     // A failed prepare with no reason still says it failed, with no "i".
     expect(desktopLine(null, { reason: null })).toEqual({ kind: "prepare-failed", detail: null });
+  });
+
+  it("F-150: a read begun while the prepare was out keeps its result, whatever it says", () => {
+    const failed = { reason: "The display didn't start." };
+    expect(afterRead(failed, { available: false, error: null }, false)).toBe(failed);
+    expect(afterRead(failed, { available: true, error: null }, false)).toBe(failed);
+    expect(afterRead(failed, null, false)).toBe(failed);
+  });
+
+  it("F-150: a newer status that says the desktop is available ends the kept failure", () => {
+    const failed = { reason: "The display didn't start." };
+    expect(afterRead(failed, { available: true, error: null }, true)).toBeNull();
+    // Still not available, with or without a reason: the failure stays said, once.
+    expect(afterRead(failed, { available: false, error: "No display is attached." }, true)).toBe(
+      failed,
+    );
   });
 });

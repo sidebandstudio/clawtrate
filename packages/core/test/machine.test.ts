@@ -255,6 +255,44 @@ describe("the machine (F-147, section 16)", () => {
     );
     expect(ready.desktop).toEqual({ available: true, error: null });
   });
+
+  it("F-150: a prepare the gateway refuses, or that never answers, is a failed prepare with its error", async () => {
+    const refused = await readMachine(
+      async (method, params) => {
+        if (method !== "computer.status") return {};
+        if ((params as { probe: boolean }).probe)
+          throw Object.assign(new Error("The desktop is busy."), { gatewayCode: "UNAVAILABLE" });
+        return { configured: true, available: false };
+      },
+      "otto",
+      [],
+      1,
+      true,
+    );
+    expect(refused.desktop).toEqual({ available: false, error: "The desktop is busy." });
+    const timedOut = await readMachine(
+      async (method) => {
+        if (method === "computer.status") throw new Error("Request timed out.");
+        return {};
+      },
+      "otto",
+      [],
+      1,
+      true,
+    );
+    expect(timedOut.desktop).toEqual({ available: false, error: "Request timed out." });
+    // A plain read that fails is no desktop to speak of, never a failed prepare.
+    const plain = await readMachine(
+      async (method) => {
+        if (method === "computer.status") throw new Error("Request timed out.");
+        return {};
+      },
+      "otto",
+      [],
+      1,
+    );
+    expect(plain.desktop).toBeNull();
+  });
 });
 
 describe("recent actions and commands (F-153, F-154, F-139)", () => {
@@ -372,7 +410,7 @@ describe("without the computer plugin: failures said once (#1243)", () => {
     step(id, "browser", at, { status: "failed", details: { error: "no browser" } });
   const title = (s: Step) => (s.status === "failed" ? "Couldn't use the browser" : "Opened it");
 
-  it("F-154: identical failures in a row are one row with how many there were, the newest one's step and time", () => {
+  it("F-154: failures that read the same, in a row, are one row with how many there were, the newest one's step and time", () => {
     const actions = recentActions(
       transcript("agent:juniper:t", [
         run("r", [
@@ -395,6 +433,18 @@ describe("without the computer plugin: failures said once (#1243)", () => {
       ["tool:ok1", 1],
     ]);
     expect(rows[2]!.at).toBe(4_000);
+    // The row's key is its oldest step, so it stays the same row as more arrive.
+    expect(rows.map((r) => r.key)).toEqual(["tool:f4", "tool:ok2", "tool:f1", "tool:ok1"]);
+  });
+
+  it("F-154: a grouped row keeps its key when another failure that reads the same arrives", () => {
+    const three = [failed("f1", 1_000), failed("f2", 2_000), failed("f3", 3_000)];
+    const before = foldFailures(recentActions(transcript("k", [run("r", three)]), title));
+    const after = foldFailures(
+      recentActions(transcript("k", [run("r", [...three, failed("f4", 4_000)])]), title),
+    );
+    expect(before.map((r) => [r.key, r.stepId, r.count])).toEqual([["tool:f1", "tool:f3", 3]]);
+    expect(after.map((r) => [r.key, r.stepId, r.count])).toEqual([["tool:f1", "tool:f4", 4]]);
   });
 
   it("F-154: rows that only look alike stay apart: done ones, and failures with other words", () => {
@@ -455,5 +505,21 @@ describe("without the computer plugin: failures said once (#1243)", () => {
       ),
     ).toBeNull();
     expect(browserFailure(undefined, reason)).toBeNull();
+  });
+
+  it("only a browser call with a confirmed result counts: one a stopped run closed unanswered hides nothing", () => {
+    const reason = (s: Step) => String(s.details?.error ?? "");
+    // A stopped run closes a call that never returned as `unknown`, stamped with the run's end.
+    expect(
+      browserFailure(
+        transcript("k", [
+          run("r", [
+            failed("f1", 1_000),
+            step("b", "browser", 2_000, { status: "unknown", endedAt: 9_000 }),
+          ]),
+        ]),
+        reason,
+      ),
+    ).toEqual({ stepId: "tool:f1", reason: "no browser" });
   });
 });
