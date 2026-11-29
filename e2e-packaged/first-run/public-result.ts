@@ -3,6 +3,7 @@
 // it. `assertPublic` checks the finished object again before it is written.
 import { readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { INSTALL_COMMAND_IDS } from "./install-command-log.ts";
 import { isSettingsReadLine, settingsReadCounts, settingsReadLog } from "./settings-read-log.ts";
 import { PICTURE_SCREENS, REQUIRED_SCOPES, WITHHELD } from "./screens.ts";
 import { FORBIDDEN_KINDS, STEPS, verdict, type StepStatus } from "./verdict.ts";
@@ -29,6 +30,8 @@ export const OUTCOMES = [
   "app-did-not-start",
   "app-stopped",
   "lost-view-of-app",
+  "still-running",
+  "install-sampler-failed",
   "action-failed",
   "screen-did-not-appear",
   "forbidden-screen",
@@ -84,6 +87,7 @@ const SCREENS: readonly [string, RegExp][] = [
   ["setting-up-openclaw", /^Setting up OpenClaw/i],
   ["openclaw-running", /^OpenClaw is running$/],
   ["connecting-to-openclaw", /^Connecting to OpenClaw/i],
+  ["loading-bots", /^Loading your bots$/],
   ["setup-could-not-tell", /^Clawtrate couldn't tell what is on this computer$/],
   ["could-not-run-openclaw", /^Clawtrate couldn't run OpenClaw here$/],
   ["openclaw-too-old", /^This OpenClaw is too old for automatic setup$/],
@@ -410,6 +414,7 @@ export type PublicResult = ReturnType<typeof publicResult>;
 
 /** Strings allowed anywhere: every id above. Others must have the shape their key allows. */
 const ANYWHERE = new Set<string>([
+  ...INSTALL_COMMAND_IDS,
   ...OUTCOMES,
   ...WAITS,
   ...SCREEN_IDS,

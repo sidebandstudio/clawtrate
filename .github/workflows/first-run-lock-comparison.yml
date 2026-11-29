@@ -1,0 +1,127 @@
+name: Packaged first-run lock comparison
+
+on:
+  pull_request:
+    paths: [".github/workflows/first-run-lock-comparison.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: first-run-lock-comparison-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  first-run:
+    name: first-run (${{ matrix.walk }}, ${{ matrix.variant }})
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - { walk: 1, variant: guard }
+          - { walk: 1, variant: main }
+          - { walk: 2, variant: guard }
+          - { walk: 2, variant: main }
+          - { walk: 3, variant: guard }
+          - { walk: 3, variant: main }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/checkout@v7
+        if: matrix.variant == 'main'
+        with:
+          persist-credentials: false
+          ref: 2b94bf011b4e495d4bc02b7a665d7949afe9770a
+          path: baseline
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - name: Install driver dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install baseline dependencies
+        if: matrix.variant == 'main'
+        run: pnpm install --frozen-lockfile
+        working-directory: baseline
+      - name: Build the app under test
+        env:
+          APP_SOURCE: ${{ matrix.variant == 'main' && 'baseline' || '.' }}
+        run: |
+          (cd "$APP_SOURCE" && pnpm package:mac)
+          app="$PWD/$APP_SOURCE/apps/desktop/dist/mac-arm64/Clawtrate.app"
+          helper_source=$(node "$APP_SOURCE/e2e-packaged/first-run/add-local-gateway-helper.ts" "$app")
+          commit=$(git -C "$APP_SOURCE" rev-parse HEAD)
+          {
+            echo "FIRST_RUN_TESTED_COMMIT=$commit"
+            echo "APP=$app"
+            echo "FIRST_RUN_HELPER_SOURCE=$helper_source"
+          } >> "$GITHUB_ENV"
+      - name: Make a disposable keychain the default
+        run: |
+          path="$RUNNER_TEMP/first-run.keychain-db"
+          password="$(openssl rand -hex 24)"
+          security create-keychain -p "$password" "$path"
+          security set-keychain-settings -lut 3600 "$path"
+          security unlock-keychain -p "$password" "$path"
+          # The runner keychain paths are unquoted, one per line.
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$path" $(security list-keychains -d user | tr -d '"')
+          security default-keychain -d user -s "$path"
+      - name: Build the install card sampler
+        run: swiftc e2e-packaged/first-run/watch-install-card.swift -o "$RUNNER_TEMP/watch-install-card"
+      - name: Move Apple developer tools aside
+        run: bash e2e-packaged/first-run/without-developer-tools.sh
+      - name: Synchronize paired installs
+        env:
+          WALK: ${{ matrix.walk }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
+          for _ in {1..60}; do
+            if jobs=$(curl -fsS --max-time 6 -H "Authorization: Bearer $GH_TOKEN" "$url") &&
+              latest=$(jq -er --arg guard "first-run ($WALK, guard)" --arg main "first-run ($WALK, main)" '
+                [.jobs[]
+                 | select(.name == $guard or .name == $main)
+                 | .steps[]
+                 | select(.name == "Synchronize paired installs" and .started_at != null)
+                 | .started_at]
+                | select(length == 2) | max
+              ' <<< "$jobs"); then
+              epoch=$(date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "$latest" +%s)
+              echo "FIRST_RUN_INSTALL_TARGET_MS=$(((epoch + 50) * 1000))" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "The paired runner did not reach the install barrier." >&2
+          exit 1
+      - name: Drive the packaged app
+        env:
+          FIRST_RUN_INSTALL_ONLY: "1"
+        run: >-
+          node e2e-packaged/first-run/check.ts "$APP"
+          "$RUNNER_TEMP/first-run" "$RUNNER_TEMP/first-run-private"
+      - name: Upload the result and screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: packaged-first-run-${{ matrix.variant }}-${{ matrix.walk }}
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/first-run/result.json
+            ${{ runner.temp }}/first-run/*.png
+            ${{ runner.temp }}/first-run/settings-read.log
+          retention-days: 7
+      - name: Restore Apple developer tools
+        if: always()
+        run: bash e2e-packaged/first-run/without-developer-tools.sh restore
