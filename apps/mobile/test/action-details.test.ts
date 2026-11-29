@@ -36,6 +36,7 @@ import {
   redactStep,
   resultToCopy,
   scrubAction,
+  scrubText,
   scrubValue,
   stateText,
 } from "../src/presentation/action-details.ts";
@@ -178,6 +179,14 @@ describe("a call scrubbed once, before anything reads it, on iPhone", () => {
     // An address that carries none stays as it is.
     const plain = "https://example.com/a%20b";
     expect(readableShown(scrubbed({ text: plain }), ctx, false).block!.text).toBe(plain);
+  });
+
+  it("scans a long run with no space in it once, so it can't hold up the chat", () => {
+    const run = `${"a".repeat(100_000)}%`;
+    const before = performance.now();
+    expect(scrubText(run, redact)).toBe(run);
+    // Seconds when each character starts a scan of the rest; a millisecond when none does.
+    expect(performance.now() - before).toBeLessThan(1_000);
   });
 });
 

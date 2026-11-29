@@ -50,8 +50,9 @@ export const ACTION_DETAIL_WORDS = {
 
 // Scrubbing ---------------------------------------------------------------------------
 
-/** A run of text with a percent escape in it: an address, or a part of one. */
-const ESCAPED_RUN = /[^\s"'<>()[\]{}]*%[0-9a-f]{2}[^\s"'<>()[\]{}]*/gi;
+/** A run of text, each scanned once however long; with a percent escape in it, it can be an address. */
+const RUN = /[^\s"'<>()[\]{}]+/g;
+const ESCAPE = /%[0-9a-f]{2}/i;
 
 /**
  * A text with every credential this device holds scrubbed out, as written; and each run of it
@@ -61,7 +62,9 @@ const ESCAPED_RUN = /[^\s"'<>()[\]{}]*%[0-9a-f]{2}[^\s"'<>()[\]{}]*/gi;
 export function scrubText(text: string, redact: Redact): string {
   const scrubbed = redact(text);
   if (!scrubbed.includes("%")) return scrubbed;
-  return scrubbed.replace(ESCAPED_RUN, (run) => (carriesCredential(run, redact) ? REDACTED : run));
+  return scrubbed.replace(RUN, (run) =>
+    ESCAPE.test(run) && carriesCredential(run, redact) ? REDACTED : run,
+  );
 }
 
 /**
