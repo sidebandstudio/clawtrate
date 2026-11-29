@@ -48,6 +48,7 @@ vi.mock("react-native", () => ({
   Text: "Text",
   View: "View",
   ScrollView: "ScrollView",
+  KeyboardAvoidingView: "KeyboardAvoidingView",
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));

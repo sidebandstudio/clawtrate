@@ -4,13 +4,21 @@
 // task's chat. Back goes from the chat to the task list and from there to
 // Home, whatever the bot's number of tasks. iPhone Duo unfolded shows the
 // same route as two panes, the list beside the chat (`panesFor`), so folding
-// and unfolding keep the open bot and task. Pure, so the unit tests cover it.
+// and unfolding keep the open bot and task. A new task opens as its bot's
+// empty chat; once its first message has created it, the route names it, and
+// the chat shows it until the gateway's list has it. Pure, so the unit tests
+// cover it.
 
-import type { ClawtrateState, ConnectionError } from "@clawtrate/core";
+import type { ClawtrateState, ConnectionError, Task } from "@clawtrate/core";
+import { COMPOSER_WORDS } from "./presentation/composer.ts";
 import { screenFor } from "../../../packages/ui/src/screen.ts";
 
 export type Route =
-  { name: "home" } | { name: "bot"; botId: string } | { name: "task"; botId: string; key: string };
+  | { name: "home" }
+  | { name: "bot"; botId: string }
+  | { name: "task"; botId: string; key: string }
+  /** A new task under a bot: `key` once its first message created it. */
+  | { name: "new"; botId: string; key: string | null };
 
 export const HOME: Route = { name: "home" };
 
@@ -18,6 +26,7 @@ export const HOME: Route = { name: "home" };
 export function back(route: Route): Route {
   switch (route.name) {
     case "task":
+    case "new":
       return { name: "bot", botId: route.botId };
     default:
       return HOME;
@@ -28,6 +37,11 @@ export function back(route: Route): Route {
 export function current(route: Route, state: ClawtrateState): Route {
   if (route.name === "home") return route;
   if (!state.bots.some((bot) => bot.id === route.botId)) return HOME;
+  // A new task is its task once the list has it.
+  if (route.name === "new")
+    return route.key && state.tasksByBot[route.botId]?.some((t) => t.key === route.key)
+      ? { name: "task", botId: route.botId, key: route.key }
+      : route;
   if (route.name === "task") {
     const tasks = state.tasksByBot[route.botId];
     // Tasks still loading keep the chat open; a task the list dropped goes back to it.
@@ -48,8 +62,23 @@ export function panesFor(
   split: boolean,
 ): { list: "home" | "bot" | null; chat: "task" | "none" | null } {
   const list = route.name === "home" ? "home" : "bot";
-  if (!split) return route.name === "task" ? { list: null, chat: "task" } : { list, chat: null };
-  return { list, chat: route.name === "task" ? "task" : "none" };
+  const chat = route.name === "task" || route.name === "new";
+  if (!split) return chat ? { list: null, chat: "task" } : { list, chat: null };
+  return { list, chat: chat ? "task" : "none" };
+}
+
+/** A task this device has just created, as its chat shows it until the gateway's list has it. */
+export function startedTask(botId: string, key: string): Task {
+  return {
+    key,
+    botId,
+    sessionId: null,
+    title: COMPOSER_WORDS.newTaskTitle,
+    preview: null,
+    updatedAt: null,
+    status: "idle",
+    unread: false,
+  };
 }
 
 export type ConnectView = "welcome" | "address" | "setup" | "pairing" | "protocol";

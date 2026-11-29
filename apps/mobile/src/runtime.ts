@@ -16,9 +16,11 @@ import {
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 import type { ShownStamp } from "../../../packages/ui/src/stamp.ts";
 import { historyStamps } from "./bot-files.ts";
+import { createDrafts, type Drafts } from "./drafts.ts";
 import { createIosHost } from "./host/index.ts";
 import type { DevGatewayHint } from "./host/dev-gateway.ts";
 import type { ShareFile } from "./host/share.ts";
+import { READ_ONLY } from "./read-only.ts";
 import { createSwitchSaves, type SwitchSaves } from "./switch-saves.ts";
 
 export type Runtime = {
@@ -34,21 +36,22 @@ export type Runtime = {
   shareFile: ShareFile;
   /** The device switches' saves, kept while the app runs (`switch-saves.ts`). */
   saves: SwitchSaves;
+  /** Unsent drafts, per task on each gateway, kept across launches (`drafts.ts`). */
+  drafts: Drafts;
 };
 
 let runtime: Runtime | null = null;
 
 /**
- * The app's one client. The connection is read-only: this build has no
- * command that writes, so it pins the client to `operator.read` and never
- * asks for more (`readOnly`).
+ * The app's one client. While this build is read-only (`READ_ONLY`), it pins
+ * the client to `operator.read` and never asks for more (`readOnly`).
  */
 export function startRuntime(): Runtime {
   if (runtime) return runtime;
   const { host, devGateway, secrets, installedBefore, markInstalled, shareFile } = createIosHost();
   // A gateway saved by an earlier install of the app is kept, not reopened: the
   // welcome screen offers it as a choice.
-  const client = new ClawtrateClient(host, { readOnly: true });
+  const client = new ClawtrateClient(host, { readOnly: READ_ONLY });
   const session = createBridgeSession(client);
   // From before the first connect, so every read of a task's history is stamped.
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
@@ -66,6 +69,7 @@ export function startRuntime(): Runtime {
     readOn: reads.of,
     shareFile,
     saves: createSwitchSaves(send, secrets.redact),
+    drafts: createDrafts(host.storage),
   };
   void client.start({ resume: installedBefore ? true : "disconnected" }).catch((error: unknown) => {
     console.error(

@@ -50,6 +50,9 @@ import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.
 import { WebSocket, WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
+import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
+import { COMPOSER_WORDS } from "../src/presentation/composer.ts";
+import { READ_ONLY } from "../src/read-only.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
 import { LINK_WORDS } from "../src/markdown.ts";
@@ -2580,6 +2583,90 @@ describe("the iOS app", () => {
       );
     }
   });
+
+  // Registered once the app can hold write access (`READ_ONLY` off, by the access half of #54):
+  // until then it never asks for it, and a chat's foot is the read-only line. It starts from the
+  // paired session; a pairing that only reads asks for sending at the chat's foot, and the
+  // gateway's owner says yes with the dev tool.
+  if (!READ_ONLY) {
+    it("F-068 F-073 F-097 F-106: on iPhone, with write access, a message typed in a task's chat is sent, shows once and gets the bot's reply, a draft stays with its task, and Stop stops a run going on, saying Stopping first and then that it stopped", async () => {
+      const { key } = await gatewayTask("marlow", "Composer check");
+      const hello = "Hello from the iPhone check";
+      const draft = "A draft kept for later";
+      await steps("composer-open", [
+        tap({ id: "bot-marlow" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "transcript" }, 20_000),
+      ]);
+      if ((await layout()).has("ask-to-send-button")) {
+        await steps("composer-ask", [tap({ id: "ask-to-send-button" })]);
+        await until("the app's ask for sending", async () =>
+          (await devices()).pending.find(
+            (r) => r.displayName === "Clawtrate iPhone" && r.scopes?.includes("operator.write"),
+          ),
+        );
+        devGateway("approve");
+      }
+      await steps("composer-ready", [
+        waitFor({ id: "composer-field" }, 120_000),
+        notSee({ id: "read-only" }),
+        notSee({ id: "send" }),
+      ]);
+      await shoot("composer-empty");
+
+      // Sent: it shows at once, then once as history holds it, and the bot answers.
+      await steps("composer-send", [
+        typeInto("composer-field", hello),
+        waitFor({ id: "send" }, 10_000),
+        tap({ id: "send" }),
+        waitFor({ text: lit(hello) }, 30_000),
+        waitFor({ id: "turn-bot", text: `${lit(NO_REPLY_WRITTEN)}.*` }, 180_000),
+        waitGone({ id: "outgoing" }, 60_000),
+        notSee({ id: "send" }),
+      ]);
+      const history = await gatewayCall<{ messages?: Array<{ role?: string }> }>("chat.history", {
+        sessionKey: key,
+        limit: 40,
+      });
+      expect(
+        (history.messages ?? []).filter(
+          (m) => m.role === "user" && JSON.stringify(m).includes(hello),
+        ),
+      ).toHaveLength(1);
+      await shoot("composer-replied");
+
+      // A draft stays with its task: Back and in again, it is still in the field.
+      await steps("composer-draft", [
+        typeInto("composer-field", draft),
+        tap({ id: "back", text: "Back to Marlow's tasks" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "composer-field", text: lit(draft) }, 20_000),
+      ]);
+
+      // Stop: beside Send while the run goes on; pressed, Stopping at once, then that it stopped.
+      const unhold = holdStreamCompletion(key);
+      onTestFinished(unhold);
+      await steps("composer-run", [
+        typeInto("composer-field", "#stream 20"),
+        tap({ id: "send" }),
+        waitFor({ id: "stop", text: "Stop Marlow" }, 120_000),
+        waitFor({ id: "running" }, 60_000),
+      ]);
+      await shoot("composer-running");
+      await steps("composer-stop", [
+        tap({ id: "stop" }),
+        waitFor({ id: "stopping", text: lit(COMPOSER_WORDS.stopping) }, 10_000),
+        waitFor({ id: "stop-note", text: "Stopped.*Completed actions are not undone\\." }, 120_000),
+        notSee({ id: "stop" }),
+        notSee({ id: "stopping" }),
+      ]);
+      unhold();
+      await shoot("composer-stopped");
+    });
+  }
 });
 
 /** A gateway frame, as far as the echoing relay reads and changes it. */

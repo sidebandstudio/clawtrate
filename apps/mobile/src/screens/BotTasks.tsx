@@ -1,8 +1,8 @@
 // A bot's task list (visual-language.md, section 12): the bot's avatar and name,
 // then its task rows at touch size with the title, the time and at most one
-// mark. Back returns to Home. "New task" needs a connection that writes, which
-// this build does not ask for, so it is not shown. Beside the chat (iPhone Duo
-// unfolded), the open task's row is marked as the selected one.
+// mark. Back returns to Home. "New task", shown only where the connection
+// writes, opens the bot's empty chat. Beside the chat (iPhone Duo unfolded),
+// the open task's row is marked as the selected one.
 
 import type { Bot, ClawtrateState } from "@clawtrate/core";
 import { noTasksBody, TASK_WORDS } from "../presentation/summary.ts";
@@ -12,7 +12,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "../components/Avatar.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { BackButton, Top } from "../components/Top.tsx";
-import { Txt, UnreadDot } from "../components/ui.tsx";
+import { Button, Txt, UnreadDot } from "../components/ui.tsx";
+import { COMPOSER_WORDS } from "../presentation/composer.ts";
 import { TASKS_FAILED, taskRows } from "../lists.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -25,6 +26,7 @@ export function BotTasks({
   openKey = null,
   onBack,
   onOpenTask,
+  onNewTask,
 }: {
   state: ClawtrateState;
   bot: Bot;
@@ -34,6 +36,8 @@ export function BotTasks({
   openKey?: string | null;
   onBack: () => void;
   onOpenTask: (key: string) => void;
+  /** Open a new task's chat; absent where the connection does not write. */
+  onNewTask?: (() => void) | undefined;
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
@@ -61,6 +65,15 @@ export function BotTasks({
             <Txt size={S["text-sm"]} color="text-faint">
               {redact(bot.theme)}
             </Txt>
+          )}
+          {onNewTask && (
+            <Button
+              testID="new-task-button"
+              label={COMPOSER_WORDS.newTask}
+              variant="primary"
+              style={{ alignSelf: "center", minHeight: TOUCH.taskRow }}
+              onPress={onNewTask}
+            />
           )}
         </View>
         {rows.map((row) => (
