@@ -12,6 +12,10 @@
 // stopped it, once per run. Any other stop, or a second one, fails the run, naming every step that
 // was stopped. The whole boot also has a budget, and each step's limit is cut to the time left in
 // it; a boot that runs out of it fails the same way.
+//
+// Installing the app comes after the boot, outside its budget, with a limit of its own (#1085).
+// `simctl install` once crashed in CoreSimulator before the install began, so that one crash runs
+// it once more.
 
 /**
  * How one `xcrun simctl` run ended. `error` is set when it did not run to its end: `ETIMEDOUT`
@@ -274,5 +278,83 @@ export function bootDevice(
     throw new Error(`${error.message.replace(/\.$/, "")}, after ${seen.join(", then ")}.`, {
       cause: error,
     });
+  }
+}
+
+/**
+ * How long one install may take before it is killed. Since #1080 timed it on its own,
+ * `simctl install` took 23 to 113 s in 8 iPhone jobs (runs 46173634919 and 46180648381), and the
+ * log's timestamps give 22 to 89 s in run 46161865658. Before that it was timed only together with
+ * the appearance command, which took 66 to 227 s alone in those 8 jobs: the two took 25 s to
+ * 6 min 58 s in 579 iPhone jobs on 27 and 28 November, 3 min 4 s at the median. Eight minutes is
+ * longer than the slowest of those, so it would have stopped none of their installs, and over four
+ * times the longest install timed on its own. With its one more run after a crash, the install
+ * holds the job for at most 16 minutes; on main it had no limit.
+ */
+const INSTALL_MS = 8 * 60_000;
+
+/**
+ * The crash in #1085. `simctl` itself ended on this uncaught exception while it opened the default
+ * device set: the stack had `-[SimDeviceSet addDevicePairAsync:]`, from a "device pair added" notice
+ * with no pair in it, under `-[SimServiceContext defaultDeviceSetWithError:]`. `simctl` finds the
+ * device it installs on in that set, so the install had not begun. Only these two fixed parts are
+ * quoted: the rest of what the crash printed holds paths.
+ */
+const CRASH = {
+  exception: "NSInternalInconsistencyException",
+  reason: "Invalid parameter not satisfying: devicePair",
+};
+
+/** Whether a run that ended by itself is that crash: an exit status, or SIGABRT, with its text. */
+function crashed(result: SimctlResult): boolean {
+  const failed = result.signal ? result.signal === "SIGABRT" : result.status !== 0;
+  return failed && result.stderr.includes(CRASH.exception) && result.stderr.includes(CRASH.reason);
+}
+
+/**
+ * Install the app at `app` on the device, each run within its limit, and log how long each run that
+ * ended by itself took. A run that ends with the crash in #1085 runs once more: it crashed before
+ * the install began, and installing the same build again gives the same result as installing it
+ * once. A run stopped at its limit, one that never started or that another signal ended, any other
+ * failure, or a second crash fails with everything seen. A crash's note quotes only the exception's
+ * name and reason, never what it printed or the app's path.
+ */
+export function installApp(
+  udid: string,
+  app: string,
+  run: SimctlRun,
+  log: (line: string) => void = console.log,
+  now: () => number = () => Math.floor(performance.now()),
+): void {
+  const args = ["install", udid, app];
+  const simctl = `simctl install ${udid}`;
+  const seen: string[] = [];
+  /** `what` failed, after what was seen before it. */
+  const failure = (what: string) =>
+    new Error(seen.length ? `${what.replace(/\.$/, "")}, after ${seen.join(", then ")}.` : what);
+  for (let runs = 1; ; runs++) {
+    const started = now();
+    const result = run(args, INSTALL_MS);
+    if (stopped(result)) {
+      seen.push(`${simctl} stopped after ${INSTALL_MS / 1000} s with no answer`);
+      throw new Error(
+        `CoreSimulator did not answer for the Simulator device ${udid}: ${seen.join(", then ")}.`,
+      );
+    }
+    if (result.error) throw failure(`${simctl}: ${result.error.message}`);
+    log(`${simctl} took ${Math.round((now() - started) / 1000)} s`);
+    if (crashed(result)) {
+      seen.push(`${simctl} crashed with ${CRASH.exception}, "${CRASH.reason}"`);
+      if (runs === 2)
+        throw new Error(
+          `The app could not be installed on the Simulator device ${udid}: ${seen.join(", then ")}.`,
+        );
+      log(`${seen.at(-1)}; running it once more…`);
+      continue;
+    }
+    if (result.signal) throw failure(`${simctl}: ended by ${result.signal}`);
+    // Any other failure says what `output` says for the boot's steps.
+    if (result.status !== 0) throw failure(`simctl ${args.join(" ")}: ${result.stderr.trim()}`);
+    return;
   }
 }

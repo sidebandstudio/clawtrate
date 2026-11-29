@@ -56,6 +56,7 @@ import { LINK_WORDS } from "../src/markdown.ts";
 import { DARK, LIGHT, TOUCH } from "../src/theme/tokens.ts";
 import {
   activate,
+  APP_LOG_TOTAL_MS,
   attemptsNotice,
   appLog,
   backInFront,
@@ -89,6 +90,7 @@ import {
   relay,
   pasteboard,
   pictureFailure,
+  setPasteboard,
   protectedFront,
   protocolFiveGateway,
   Proxy,
@@ -115,6 +117,7 @@ import {
   tapUntilGone,
   tapUntilShown,
   textSize,
+  timedAppLog,
   transcriptLinkTap,
   typeInto,
   until,
@@ -128,6 +131,7 @@ import {
 } from "./harness.ts";
 import { F017_RUN, f020Runs, startHeld, type HeldRun } from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
+import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
 import { coverWhileBlocked } from "./switcher-block.ts";
 
@@ -249,6 +253,14 @@ async function creaturesAtFoot(screenId: string): Promise<boolean> {
 const hostOf = (url: string) => url.replace(/^ws:\/\//, "");
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /**
+ * How long a scroll in a chat's transcript may take (#570). What it looks for can be several
+ * screens away, past a message cut at its bound, and on a hosted runner each look, swipe and settle
+ * takes about 16 s (#1050), so `scrollTo`'s 30 s fits one swipe: F-063 ran out near the top of that
+ * message, with the note it scrolled to still below. 180 s fits ten, as for the largest text size.
+ * A scroll stops once its target is in view, so a passing check takes no longer.
+ */
+const TRANSCRIPT_SCROLL_MS = 180_000;
+/**
  * How long a scroll may take while the text is at its largest size. Each row is then several
  * times taller, so reaching a row takes several times as many swipes, and on a hosted runner
  * each look, swipe and settle takes about four times as long as locally (#541). Like the
@@ -264,6 +276,12 @@ const LARGEST_TEXT_SCROLL_MS = 180_000;
  * local pace. A scroll stops once its row is in view, so a passing check takes no longer.
  */
 const SETTINGS_SCROLL_MS = 120_000;
+/**
+ * How long iOS's share sheet may take to fill in, and each part of its header after it. On a loaded
+ * runner it took most of a minute (#963), and once its empty frame was up for over a minute with
+ * nothing drawn in it (#1201). So it gets three times the minute it had.
+ */
+const SHARE_SHEET_MS = 180_000;
 
 function expectSwitcherCover({
   data,
@@ -364,8 +382,16 @@ const MAIL_LINE = "Write [to the team](mailto:someone@example.com) for a copy.";
  */
 const beside = (words: string) => ` \\u2066?\\(${words}\\)\\u2069?`;
 let browserUrl = "";
-/** The listener's GETs by path, and whether each carried a credential. */
-const browserGets = new Map<string, { hasAuthorization: boolean; hasCookie: boolean }>();
+/**
+ * The listener's GETs by path, each with whether it carried a credential. A link tapped once more
+ * (link-tap.ts) can ask for its page twice, so each GET is kept.
+ */
+const browserGets = new Map<string, Array<{ hasAuthorization: boolean; hasCookie: boolean }>>();
+/** Each GET the listener had for `path`. */
+const getsFor = (path: string) => browserGets.get(path) ?? [];
+/** What each GET for a link carries: neither credential, however many taps opened it. */
+const withoutCredentials = (path: string) =>
+  getsFor(path).map(() => ({ hasAuthorization: false, hasCookie: false }));
 let browserRequests = 0;
 /** A link on the listener whose text differs from its address only in the path's case. */
 const lookalike = () => ({
@@ -375,16 +401,18 @@ const lookalike = () => ({
 const browser = createServer((req, res) => {
   browserRequests += 1;
   if (req.method === "GET" && (req.url === "/clawtrate-link-check" || req.url === "/notes")) {
-    browserGets.set(req.url, {
-      hasAuthorization: req.headers.authorization !== undefined,
-      hasCookie: req.headers.cookie !== undefined,
-    });
+    browserGets.set(req.url, [
+      ...getsFor(req.url),
+      {
+        hasAuthorization: req.headers.authorization !== undefined,
+        hasCookie: req.headers.cookie !== undefined,
+      },
+    ]);
   }
   res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
   res.end("Clawtrate link check");
 });
 const switcherProbe = new WebSocketServer({ server: browser });
-const SAFARI = "com.apple.mobilesafari";
 
 beforeAll(async () => {
   started = Date.now();
@@ -438,7 +466,9 @@ afterEach(({ task }) => {
 });
 
 describe("the iOS app", () => {
-  it("F-001 F-009 F-263: on iPhone, the first screen is the welcome with the mark, the tagline and Connect a gateway; an empty address, a gateway nobody answers and one on another protocol each get the desktop's words and a way on, and Retry repeats only the handshake", async () => {
+  it("F-001 F-009 F-263: on iPhone, the first screen is the welcome with the mark, the tagline and Connect a gateway; an empty address, a gateway nobody answers and one on another protocol each get the desktop's words and a way on, and Retry repeats only the handshake", async ({
+    annotate,
+  }) => {
     launch({
       fresh: true,
       devGateway: gateway,
@@ -539,7 +569,12 @@ describe("the iOS app", () => {
       waitFor({ id: "address-field" }, 20_000),
     ]);
     // Nothing the app logged holds the token the echoing gateway sent back.
-    expect(appLog(Math.ceil((Date.now() - started) / 1000) + 30)).not.toContain(env.token);
+    const log = timedAppLog(
+      Math.ceil((Date.now() - started) / 1000) + 30,
+      APP_LOG_TOTAL_MS,
+      (line) => void annotate(line),
+    );
+    expect(log).not.toContain(env.token);
   });
 
   it("F-002 F-003 F-009: on iPhone, a read-only pairing lists the read scope this device signed with the dev tool's approve command to copy, an expired request and a rejected one are no longer pending, and approval opens Home by itself", async () => {
@@ -866,6 +901,35 @@ describe("the iOS app", () => {
     await shoot("home");
   });
 
+  it("F-562: on iPhone, Settings Advanced shows and hides the gateway's own bot on Home on a read-only connection", async () => {
+    const { defaultId } = await gatewayCall<{ defaultId: string }>("agents.list", {});
+    const own = { id: `bot-${lit(defaultId)}` };
+    const setting = { id: "gateway-bot", text: lit(SETTINGS_WORDS.gatewayBot) };
+    const set = (on: boolean): Step[] => [
+      tap({ id: "settings-button" }),
+      waitFor({ id: "settings" }, 20_000),
+      scrollTo({ id: "gateway-bot-note" }, "DOWN", SETTINGS_SCROLL_MS),
+      see({ id: "settings-advanced", text: lit(SETTINGS_WORDS.advanced) }),
+      see({ ...setting, checked: !on }),
+      tap(setting),
+      waitFor({ ...setting, checked: on }, 20_000),
+      notSee({ id: "gateway-bot-error" }),
+      tap({ id: "settings-close" }),
+      waitFor({ id: "home" }, 20_000),
+    ];
+
+    const connections = proxy.connections;
+    await steps("gateway-bot-show", [
+      waitFor({ id: "home" }),
+      notSee(own),
+      ...set(true),
+      waitFor(own),
+    ]);
+    await shoot("home-with-gateway-bot");
+    await steps("gateway-bot-hide", [...set(false), waitGone(own)]);
+    expect(proxy.connections).toBe(connections);
+  });
+
   it("F-427: on iPhone, tapping a bot opens its task list, tapping a task opens its chat, Back returns to the task list, and Back again returns to Home, for a bot with one task as for one with many", async () => {
     const otto = (await sessions()).filter((r) => r.agentId === "otto");
     await steps("bot-tasks", [
@@ -927,7 +991,9 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and each action as one line in the engine's words", async () => {
+  it("F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and each action as one line in the engine's words", async ({
+    annotate,
+  }) => {
     const DISK_ASK = "The media box says the disk is 94% full. What is eating the space?";
     // The seed wrote this before the check ran, maybe before the device's midnight (#640). So
     // the stamp shows this message's own time, under "Today" or "Yesterday".
@@ -986,7 +1052,7 @@ describe("the iOS app", () => {
       waitGone({ id: "status-strip" }, 120_000),
       tap({ id: "jump-to-latest" }),
       waitGone({ id: "jump-to-latest" }, 20_000),
-      scrollTo({ text: "Read AGENTS\\.md.*", id: "action-line" }, "UP"),
+      scrollTo({ text: "Read AGENTS\\.md.*", id: "action-line" }, "UP", TRANSCRIPT_SCROLL_MS),
       tap({ id: "back" }),
       waitFor({ id: "bot-tasks-otto" }, 20_000),
       tap({ id: "back" }),
@@ -1031,14 +1097,14 @@ describe("the iOS app", () => {
       tap({ id: "jump-to-latest", text: `${lit(CONVERSATION_WORDS.jumpToLatest)}.*` }),
       waitFor(browserText, 20_000),
       waitGone({ id: "jump-to-latest" }, 20_000),
-      scrollTo({ text: lit(LATER_NOTE) }, "UP"),
+      scrollTo({ text: lit(LATER_NOTE) }, "UP", TRANSCRIPT_SCROLL_MS),
       see({ id: "stamp", text: stampPattern(laterAt) }),
       // The wide table: its far cell is beyond the bubble until the table is swiped.
       {
         scrollUntilVisible: {
           element: { id: "md-table" },
           direction: "DOWN",
-          timeout: 30_000,
+          timeout: TRANSCRIPT_SCROLL_MS,
           visibilityPercentage: 90,
         },
       },
@@ -1062,9 +1128,10 @@ describe("the iOS app", () => {
           text: `(${lit(CONVERSATION_WORDS.shortened)}|${lit(CONVERSATION_WORDS.truncated)})`,
         },
         "DOWN",
+        TRANSCRIPT_SCROLL_MS,
       ),
       // A link whose text is not its address names the host beside it, as part of the link.
-      scrollTo({ text: hiddenText }, "DOWN"),
+      scrollTo({ text: hiddenText }, "DOWN", TRANSCRIPT_SCROLL_MS),
     ]);
     // Touch and hold shows the full address, with Copy, and opens nothing. The link's own
     // words start the paragraph, which may wrap.
@@ -1074,6 +1141,10 @@ describe("the iOS app", () => {
       see(lit("https://example.com/report")),
     ]);
     await shoot("transcript-link-address");
+    // The pasteboard may already hold the address from an earlier step. A placeholder,
+    // read back first, makes a Copy that did nothing fail the check.
+    setPasteboard("Clawtrate link check: before Copy");
+    expect(pasteboard()).toBe("Clawtrate link check: before Copy");
     await steps("hidden-link-copy", [
       tap(lit(LINK_WORDS.copy)),
       waitGone(lit(LINK_WORDS.outside), 10_000),
@@ -1083,7 +1154,11 @@ describe("the iOS app", () => {
     await steps("local-links", [
       // A link to the person's own network says so beside its host, and a look-alike host
       // shows in ASCII, even where the address is the text.
-      scrollTo({ text: `Then sign in at .*${beside(lit(LOOKALIKE_HOST.ascii))}\\.` }, "DOWN"),
+      scrollTo(
+        { text: `Then sign in at .*${beside(lit(LOOKALIKE_HOST.ascii))}\\.` },
+        "DOWN",
+        TRANSCRIPT_SCROLL_MS,
+      ),
       see({
         text: `Check the router's settings${beside(`${lit(ROUTER)}, your network`)} first\\.`,
       }),
@@ -1092,13 +1167,13 @@ describe("the iOS app", () => {
     const lookalikeText = `${lit(lookalike().text)}${beside(`${lit(new URL(browserUrl).host)}, this iPhone`)}`;
     await steps("not-links", [
       // A mailto address is its text: a tap does nothing, and touch and hold shows no address.
-      scrollTo({ text: lit("Write to the team for a copy.") }, "DOWN"),
+      scrollTo({ text: lit("Write to the team for a copy.") }, "DOWN", TRANSCRIPT_SCROLL_MS),
       tap({ text: lit("Write to the team for a copy.") }),
       { longPressOn: { text: lit("Write to the team for a copy.") } },
       notSee(lit(LINK_WORDS.outside)),
       see({ id: "transcript" }),
       // The token the bot repeated is not shown.
-      scrollTo({ text: lit("The setup token was •••.") }, "DOWN"),
+      scrollTo({ text: lit("The setup token was •••.") }, "DOWN", TRANSCRIPT_SCROLL_MS),
       notSee(`.*${lit(env.token)}.*`),
       // Swipe the last two messages above the read-only footer.
       "scroll",
@@ -1111,17 +1186,20 @@ describe("the iOS app", () => {
     expect(running(SAFARI)).toBe(false);
     // The app's process as it leaves, to tell once it is back whether iOS ended it (#1109).
     const leftForNotes = leaving();
-    // A link whose text is another address opens at once in the system browser: the system
-    // starts Safari, which was not running before, and the listener gets its GET. The system
-    // says so; the driver is not asked about a screen while Safari starts.
-    await steps("open-hidden-link", [await transcriptLinkTap(new RegExp(`^${lookalikeText}$`))]);
-    await until("Safari to launch", async () => running(SAFARI), 90_000);
-    const hidden = await until(
-      "Safari's loopback GET for the link whose text is another address",
-      async () => browserGets.get("/notes"),
-      90_000,
+    // A link whose text is another address opens at once in the system browser: the listener
+    // gets its GET, and the system says Safari, which was not running before, now runs. When the
+    // GET is slow to come, the device is asked why (link-tap.ts), and the link is tapped once
+    // more only while the app still shows it.
+    await opensInSafari(
+      { steps: "open-hidden-link", what: "the link whose text is another address" },
+      linkOnSimulator(
+        new RegExp(`^${lookalikeText}$`),
+        () => getsFor("/notes").length > 0,
+        annotate,
+      ),
     );
-    expect(hidden).toEqual({ hasAuthorization: false, hasCookie: false });
+    expect(running(SAFARI)).toBe(true);
+    expect(getsFor("/notes")).toEqual(withoutCredentials("/notes"));
     activate();
     await backWhereItWas(
       "back-for-plain",
@@ -1130,13 +1208,15 @@ describe("the iOS app", () => {
     );
     // An address written as itself opens at once the same way.
     const leftForCheck = leaving();
-    await steps("open-link", [await transcriptLinkTap(new RegExp(`^${browserText}$`))]);
-    const request = await until(
-      "Safari's loopback GET",
-      async () => browserGets.get("/clawtrate-link-check"),
-      90_000,
+    await opensInSafari(
+      { steps: "open-link", what: "the link written as its address" },
+      linkOnSimulator(
+        new RegExp(`^${browserText}$`),
+        () => getsFor("/clawtrate-link-check").length > 0,
+        annotate,
+      ),
     );
-    expect(request).toEqual({ hasAuthorization: false, hasCookie: false });
+    expect(getsFor("/clawtrate-link-check")).toEqual(withoutCredentials("/clawtrate-link-check"));
     // Back from the browser, the app is where it was.
     activate();
     await backWhereItWas(
@@ -1153,7 +1233,15 @@ describe("the iOS app", () => {
         ]),
       leftForCheck,
     );
-    expect(appLog(Math.ceil((Date.now() - started) / 1000) + 30)).not.toContain(env.token);
+    // A GET that came after the check moved on, from a tap that took late, carried nothing either.
+    expect(getsFor("/notes")).toEqual(withoutCredentials("/notes"));
+    expect(getsFor("/clawtrate-link-check")).toEqual(withoutCredentials("/clawtrate-link-check"));
+    const log = timedAppLog(
+      Math.ceil((Date.now() - started) / 1000) + 30,
+      APP_LOG_TOTAL_MS,
+      (line) => void annotate(line),
+    );
+    expect(log).not.toContain(env.token);
   });
 
   it("F-020 F-323: on iPhone, a run started on the gateway shows its bot working on Home, its avatar moving, and in its open chat what it writes; disconnected, the chat says so; quit while a run goes on, the app opened again shows it running, then how it ended", async ({
@@ -1442,7 +1530,7 @@ describe("the iOS app", () => {
     const settings = (on: boolean, to?: boolean): Step[] => [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }, 20_000),
-      scrollTo({ id: "licenses-open" }, "DOWN", SETTINGS_SCROLL_MS),
+      scrollTo({ id: "channel-chats-note" }, "DOWN", SETTINGS_SCROLL_MS),
       see({ id: "settings-conversation", text: lit(SETTINGS_WORDS.conversation) }),
       see({ id: "channel-chats", text: lit(SETTINGS_WORDS.channelChats), checked: on }),
       see({ id: "channel-chats-note", text: `${lit("Off by default.")} .*` }),
@@ -1468,7 +1556,7 @@ describe("the iOS app", () => {
     await steps("channel-chats-settings", [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }, 20_000),
-      scrollTo({ id: "licenses-open" }, "DOWN", SETTINGS_SCROLL_MS),
+      scrollTo({ id: "channel-chats-note" }, "DOWN", SETTINGS_SCROLL_MS),
       see({ id: "channel-chats", checked: false }),
     ]);
     await shoot("settings-channel-chats");
@@ -1634,7 +1722,9 @@ describe("the iOS app", () => {
     expect(listed.paired.find((d) => d.deviceId === deviceId)?.scopes).toEqual(["operator.read"]);
     expect(listed.pending.filter((r) => r.deviceId === deviceId)).toEqual([]);
   });
-  it("on iPhone, a paired gateway that repeats both of this device's tokens in its bots, tasks and version shows neither on any screen, in any accessible name, in the app's log or in its files", async () => {
+  it("on iPhone, a paired gateway that repeats both of this device's tokens in its bots, tasks and version shows neither on any screen, in any accessible name, in the app's log or in its files", async ({
+    annotate,
+  }) => {
     const since = Date.now();
     const tokens = [env.token, ""];
     const version = "2026.10.6-simulator-echo";
@@ -1729,7 +1819,11 @@ describe("the iOS app", () => {
         waitFor({ id: "task-line", text: `Disk ${lit(REDACTED)}.*` }, 60_000),
       ]);
       expect(await scan()).toEqual([false, false]);
-      const log = appLog(Math.ceil((Date.now() - since) / 1000) + 30);
+      const log = timedAppLog(
+        Math.ceil((Date.now() - since) / 1000) + 30,
+        APP_LOG_TOTAL_MS,
+        (line) => void annotate(line),
+      );
       expect(tokens.map((token) => log.includes(token))).toEqual([false, false]);
       expect(containerHits(tokens)).toEqual([0, 0]);
     } finally {
@@ -2383,20 +2477,25 @@ describe("the iOS app", () => {
 
       // Save: the sheet opens with no question first, for the file the app wrote of its own.
       // Its header names the file and its exact size, as iOS reads it from the file the app wrote.
+      const savedAt = Date.now();
       await steps("file-sheet", [
         tap(save),
-        waitFor("Save to Files", 60_000),
+        waitFor("Save to Files", SHARE_SHEET_MS),
         // The header's name and size are iOS's own caption, filled in after the sheet is up:
         // waited for, as the size below is, never assumed at once. As long as the sheet: on a
         // loaded runner the sheet took most of its minute and the name came after 20 s (#963).
-        waitFor("reviews-draft", 60_000),
+        waitFor("reviews-draft", SHARE_SHEET_MS),
         // While the sheet is open the row says nothing: no failure, no outcome yet.
         notSee({ id: "bot-file-note" }),
         // iOS reads the size from the file once it has the sheet up: given a moment, never
         // assumed at once.
-        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), 60_000),
+        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), SHARE_SHEET_MS),
         notSee({ id: "bot-file-note" }),
       ]);
+      await annotate(
+        `F-115: Save, and the share sheet with its name and size, took ${Math.round((Date.now() - savedAt) / 1000)} s, Maestro's start included`,
+        "notice",
+      );
       await shoot("bot-files-share-sheet");
       expect(containerHits([inPdf])[0]).toBeGreaterThan(0);
       // One folder of the share step's own, holding the file the sheet offers.
@@ -2437,8 +2536,8 @@ describe("the iOS app", () => {
       // folder is gone too: nothing waits for an answer that doesn't come.
       await steps("file-sheet-again", [
         tap(save),
-        waitFor("Save to Files", 60_000),
-        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), 60_000),
+        waitFor("Save to Files", SHARE_SHEET_MS),
+        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), SHARE_SHEET_MS),
         notSee({ id: "bot-file-note" }),
       ]);
       const [again, ...more] = sharedFolders();

@@ -462,7 +462,7 @@ export function BotSettings({
         <StartTasksRow name={name} botId={bot.id} transcripts={transcripts} />
         {extraGroups}
         {runsOnRow}
-        <NameChanges key={nameChangesKey} bot={bot} />
+        <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
         <ManageGroup bot={bot} onDelete={onDeleteBot} />
       </div>
     );
@@ -634,7 +634,7 @@ export function BotSettings({
         <StartTasksRow name={name} botId={bot.id} transcripts={transcripts} />
         {extraGroups}
         {runsOnRow}
-        <NameChanges key={nameChangesKey} bot={bot} />
+        <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
         <ManageGroup bot={bot} onDelete={onDeleteBot} />
         {foot}
       </div>

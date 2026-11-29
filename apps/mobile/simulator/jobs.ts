@@ -6,7 +6,12 @@
 // (the iPhone Duo's) stay out of the lists: CI's jobs run on an iPhone, where they don't exist.
 // VERSION_SENSITIVE marks the checks whose behaviour depends on the OpenClaw version.
 //
-//   node apps/mobile/simulator/jobs.ts <job>   prints that job's Vitest --testNamePattern
+//   node apps/mobile/simulator/jobs.ts <job>            prints that job's Vitest --testNamePattern
+//   node apps/mobile/simulator/jobs.ts check <start>    prints the pattern for the one check whose
+//                                                       title starts with <start>, or fails
+
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 
 /** The describe block the checks are in: Vitest matches a pattern against "<block> > <title>". */
 export const SUITE = "the iOS app";
@@ -28,6 +33,7 @@ export const JOBS: readonly (readonly string[])[] = [
   ],
   [
     "F-015 F-017 F-019 F-562:", // 7 (6 to 10), with the job's pairing
+    "F-562:", // 2, on one run
     "F-063 F-065:", // 26 (17 to 42), waits ten minutes after its first message for a stamp
     "F-020 F-323:", // 16 (9 to 20)
   ],
@@ -220,4 +226,45 @@ export function jobPattern(job: number, jobs = JOBS): string {
   return others.length === 0 ? start : `${start}(?!${any(others)})`;
 }
 
-if (import.meta.main) console.log(jobPattern(Number(process.argv[2])));
+/**
+ * Vitest's --testNamePattern for the one check whose title starts with `start`, for a run started
+ * by hand (#1198). As in jobPattern, `start` matches only itself, right after the suite. A check
+ * that starts where another leaves the app (FOLLOWS) runs after that one, as in its job. It throws
+ * unless `start` starts exactly one of `titles`.
+ */
+export function checkPattern(start: string, titles: readonly string[], follows = FOLLOWS): string {
+  const found = titles.filter((title) => names(start, title));
+  if (found.length === 0) throw new Error(`"${start}" starts no iOS check's title`);
+  if (found.length > 1)
+    throw new Error(
+      `"${start}" starts ${found.length} iOS checks' titles: ${found.map((title) => `"${title.slice(0, 60)}…"`).join(", ")}`,
+    );
+  const after = Object.entries(follows).find(([later]) => names(later, found[0]!))?.[1];
+  const entries = after === undefined ? [start] : [after, start];
+  return `^${escape(SUITE)} > (?:${entries.map(escape).join("|")})`;
+}
+
+/** The checks' titles as Vitest collects them here for this device form, running none of them. */
+function titles(): string[] {
+  const listing = execFileSync(
+    join(import.meta.dirname, "../../../node_modules/.bin/vitest"),
+    ["list", "--json", "--staticParse=false", "--root", import.meta.dirname],
+    { cwd: import.meta.dirname, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  const block = `${SUITE} > `;
+  return (JSON.parse(listing) as { name: string }[])
+    .filter((test) => test.name.startsWith(block))
+    .map((test) => test.name.slice(block.length));
+}
+
+if (import.meta.main) {
+  const [first, start] = process.argv.slice(2);
+  if (first !== "check") console.log(jobPattern(Number(first)));
+  else
+    try {
+      console.log(checkPattern(start ?? "", titles()));
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : error);
+      process.exitCode = 1;
+    }
+}

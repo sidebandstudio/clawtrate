@@ -19,7 +19,14 @@ import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./file
 import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
 import type { ChatFileRead } from "./chat-files.ts";
 import { MAX_BOT_NAME_CHARS } from "./bot-names.ts";
-import { modelIdProblem, type ModelList, type ModelRefresh } from "./accounts.ts";
+import {
+  modelIdProblem,
+  parseModelRef,
+  type ChosenDefaults,
+  type DefaultsBackupEdit,
+  type ModelList,
+  type ModelRefresh,
+} from "./accounts.ts";
 import { allowRefProblem } from "./model-allow.ts";
 import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
 import type { MachineFacts } from "./machine.ts";
@@ -35,6 +42,7 @@ import {
 } from "./sidebar.ts";
 import { MAX_TASK_LABEL_CHARS, type ArchivedList, type ArchiveResult } from "./task-actions.ts";
 import { MAX_MESSAGE_LINE_CHARS } from "./state-bounds.ts";
+import type { ComputerUseChange } from "./not-run.ts";
 import type { ClawtrateState, GatewayStamp, TranscriptItem } from "./types.ts";
 import type { MissingStep } from "./accounts.ts";
 import type { InstallAction, SetupHost, SetupOffer } from "./setup.ts";
@@ -182,6 +190,16 @@ export type BridgeCommand =
   | { type: "takeBackMessage"; key: string; messageId: string }
   /** Send a held message's words and files again as a new message (Try again on a failed turn). */
   | { type: "sendAgain"; key: string; messageId: string }
+  | { type: "retryNotRun" | "dismissNotRun"; key: string; runId: string; stamp?: GatewayStamp }
+  | {
+      type: "changeNotRunComputerUse";
+      key: string;
+      runId: string;
+      restore: boolean;
+      stamp: GatewayStamp;
+      /** "Turn it back on": a new write of `true` when the card has no Put back. */
+      turnOn?: boolean;
+    }
   /** A new task under a bot with its first message. The viewer then has it open. */
   | { type: "createTask"; botId: string; text: string; label: string | null }
   | { type: "stopRun"; key: string; runId: string }
@@ -409,6 +427,16 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   | { type: "removeBotFallbacks"; botId: string; stamp: GatewayStamp }
+  /** Settings › Models: the defaults every bot uses (gateway-settings.md section 4.1). */
+  | {
+      type: "setModelDefaults";
+      values: ChosenDefaults;
+      restart: boolean;
+      stamp: GatewayStamp;
+      edit?: DefaultsBackupEdit;
+      changeId?: string;
+    }
+  | { type: "putBackModelDefaults"; stamp: GatewayStamp; changeId: string; restart?: boolean }
   /**
    * Put back the model a setup sign-in gave a bot (#932): `before` again, only while the bot still
    * has `after`.
@@ -635,13 +663,15 @@ export type BridgeResultFor<C extends BridgeCommand> = C extends {
       ? DeviceListRead
       : BridgeResultStart<C>;
 
-type BridgeResultStart<C extends BridgeCommand> = C extends { type: "readBotDelete" }
-  ? BotDeleteRead
-  : C extends { type: "deleteBot" }
-    ? BotDeleteOutcome
-    : C extends { type: "undoSkillChange" }
-      ? { undone: boolean }
-      : BridgeResultRest<C>;
+type BridgeResultStart<C extends BridgeCommand> = C extends { type: "changeNotRunComputerUse" }
+  ? ComputerUseChange
+  : C extends { type: "readBotDelete" }
+    ? BotDeleteRead
+    : C extends { type: "deleteBot" }
+      ? BotDeleteOutcome
+      : C extends { type: "undoSkillChange" }
+        ? { undone: boolean }
+        : BridgeResultRest<C>;
 
 type BridgeResultRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
   ? { messageId: string }
@@ -944,6 +974,29 @@ function sessionKey(value: unknown): string {
     throw new Error("invalid session key");
   }
   return value;
+}
+
+/** A model reference, `<provider>/<model>` with an optional `@<account>`. */
+function modelRef(value: unknown): string {
+  const text = id(value, "model");
+  if (text.length > 256 || parseModelRef(text) === null) throw new Error("invalid model");
+  return text;
+}
+
+/** The settings of one Models change: only those named, each a value or `null` to take it out. */
+/** The default model and thinking. Backups change one at a time (`edit`), never as a list. */
+function defaultsValuesOf(value: unknown): ChosenDefaults {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new Error("invalid defaults");
+  const record = value as Record<string, unknown>;
+  const out: ChosenDefaults = {};
+  for (const key of Object.keys(record)) {
+    if (key !== "primary" && key !== "thinking") throw new Error("invalid defaults");
+  }
+  if ("primary" in record) out.primary = record.primary === null ? null : modelRef(record.primary);
+  if ("thinking" in record)
+    out.thinking = record.thinking === null ? null : id(record.thinking, "thinking level");
+  return out;
 }
 
 /** A model id under the one rule the typed field uses too (`modelIdProblem`). */
@@ -1436,6 +1489,45 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "setModelDefaults": {
+      const edit =
+        command.edit && typeof command.edit === "object" && !Array.isArray(command.edit)
+          ? (command.edit as Record<string, unknown>)
+          : null;
+      if (
+        command.edit !== undefined &&
+        (!edit || (edit.operation !== "add" && edit.operation !== "remove"))
+      )
+        throw new Error("invalid backup edit");
+      const changeId =
+        command.changeId === undefined ? undefined : id(command.changeId, "change id");
+      const values = defaultsValuesOf(command.values);
+      if (edit && Object.keys(values).length !== 0) throw new Error("invalid defaults");
+      if (!edit && !changeId && Object.keys(values).length === 0)
+        throw new Error("invalid defaults");
+      return {
+        type: "setModelDefaults",
+        values,
+        ...(edit
+          ? {
+              edit: {
+                operation: edit.operation as DefaultsBackupEdit["operation"],
+                model: edit.operation === "add" ? modelRef(edit.model) : id(edit.model, "model"),
+              },
+            }
+          : {}),
+        ...(changeId ? { changeId } : {}),
+        restart: command.restart === true,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
+    case "putBackModelDefaults":
+      return {
+        type: "putBackModelDefaults",
+        stamp: gatewayStampOf(command.stamp),
+        changeId: id(command.changeId, "change id"),
+        restart: command.restart === true,
+      };
     case "allowBotModel": {
       const provider = providerId(command.provider);
       return {
@@ -1720,6 +1812,25 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         remove: command.remove === undefined ? false : flag(command.remove),
       };
     }
+    case "changeNotRunComputerUse":
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        runId: id(command.runId, "run id"),
+        restore: flag(command.restore),
+        stamp: gatewayStampOf(command.stamp),
+        ...(command.turnOn === undefined ? {} : { turnOn: flag(command.turnOn) }),
+      };
+    case "retryNotRun":
+    case "dismissNotRun":
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        runId: id(command.runId, "run id"),
+        ...(command.type === "retryNotRun" && command.stamp !== undefined
+          ? { stamp: gatewayStampOf(command.stamp) }
+          : {}),
+      };
     case "retryMessage":
     case "deleteMessage":
     case "cancelQueued":
@@ -2483,6 +2594,16 @@ class ViewerSession implements BridgeSession {
         return client.setBotModel(command.botId, command.model, command.effort, command.stamp);
       case "removeBotFallbacks":
         return client.removeBotFallbacks(command.botId, command.stamp);
+      case "setModelDefaults":
+        return client.setModelDefaults(
+          command.values,
+          command.restart,
+          command.stamp,
+          command.edit,
+          command.changeId,
+        );
+      case "putBackModelDefaults":
+        return client.putBackModelDefaults(command.stamp, command.changeId, command.restart);
       case "putBackModel":
         return client.putBackModel(command.botId, command.before, command.after, command.stamp);
       case "setBotEffort":
@@ -2575,6 +2696,20 @@ class ViewerSession implements BridgeSession {
         return client.sendQueuedNow(this.mine(command.key), command.messageId);
       case "sendAgain":
         return { messageId: client.sendAgain(this.mine(command.key), command.messageId) };
+      case "changeNotRunComputerUse":
+        return client.changeNotRunComputerUse(
+          this.mine(command.key),
+          command.runId,
+          command.restore,
+          command.stamp,
+          this.open.get(command.key),
+          command.turnOn === true,
+        );
+      case "retryNotRun":
+        client.retryNotRun(this.mine(command.key), command.runId, command.stamp);
+        return;
+      case "dismissNotRun":
+        return client.dismissNotRun(this.mine(command.key), command.runId);
       case "takeBackMessage": {
         const key = this.mine(command.key);
         if (!policy.attachments) {

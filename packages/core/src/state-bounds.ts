@@ -40,6 +40,10 @@ import {
   MAX_SIGNIN_METHODS,
   type AccountsState,
   type AccountWrite,
+  type DefaultsChange,
+  MAX_DEFAULT_BACKUPS_JSON,
+  type DefaultsValues,
+  type ModelDefaults,
   type ModelAllowed,
   type OrderClear,
   type RefusedBotModel,
@@ -179,6 +183,7 @@ import {
   type CheckInSetting,
   type CheckInsState,
 } from "./check-ins.ts";
+import type { ComputerUseUndo } from "./not-run.ts";
 import { MAX_ACTION_FACTS_CHARS } from "./actions.ts";
 import { MAX_RECORD_CHANGES } from "./bot-names.ts";
 import type {
@@ -481,6 +486,10 @@ export const RUN: Bound = flagged<Run>()({
   unansweredInHistory: FLAG,
   answeredInHistory: FLAG,
   anchorKeyed: FLAG,
+  retryFiles: ENUM,
+  retryGatewayChanged: FLAG,
+  computerUseGatewayChanged: FLAG,
+  computerUseReadback: ENUM,
   preambles: list(MAX_PREAMBLES_PER_RUN, preamble),
   reasoningAnchor: ID,
   nextReasoning: NUMBER,
@@ -508,6 +517,8 @@ const attachmentInfo = object<OutgoingAttachmentInfo>()({
 });
 export const OUTGOING: Bound = object<OutgoingMessage>()({
   id: ID,
+  retryGatewayId: ID,
+  notSentReason: ENUM,
   text: text(MAX_MESSAGE_JSON_CHARS),
   mode: ENUM,
   status: ENUM,
@@ -1263,6 +1274,7 @@ const signInMethod = object<SignInMethod>()({
 });
 const keyProvider = object<KeyProvider>()({ provider: ID, hasKey: FLAG, method: ID });
 const catalogModel = object<CatalogModel>()({
+  alias: ID,
   provider: ID,
   id: ID,
   name: NAME,
@@ -1384,6 +1396,36 @@ const orderClear = object<OrderClear>()({
   checkedSeq: NUMBER,
   checkedAt: NUMBER,
 });
+const defaultsValues = object<DefaultsValues>()({
+  primary: ID,
+  fallbacks: list(MAX_FALLBACKS, ID),
+  thinking: ENUM,
+});
+const modelDefaults = object<ModelDefaults>()({
+  primary: ID,
+  fallbacks: { kind: "json", max: MAX_DEFAULT_BACKUPS_JSON },
+  backupsUnread: FLAG,
+  thinking: ENUM,
+  reloadOff: FLAG,
+});
+const defaultsChange = flagged<DefaultsChange>()({
+  id: ID,
+  canPutBack: FLAG,
+  backupEdit: object<NonNullable<DefaultsChange["backupEdit"]>>()({
+    operation: ENUM,
+    model: ID,
+  }),
+  status: ENUM,
+  before: defaultsValues,
+  after: defaultsValues,
+  // A read-back can find more backups than an edit writes: past 16, `cut` says so.
+  current: defaultsValues,
+  restart: FLAG,
+  putBack: FLAG,
+  error: text(MAX_MESSAGE_LINE_CHARS),
+  at: NUMBER,
+  gatewayId: ID,
+});
 const refusedBotModel = object<RefusedBotModel>()({
   botId: ID,
   provider: ID,
@@ -1410,6 +1452,9 @@ export const ACCOUNTS: Bound = object<AccountsState>()({
   readOn: object<ReadStamp>()({ gatewayId: ID, target: NUMBER, connectedAt: NUMBER }),
   labels: FLAG,
   defaultModel: ID,
+  defaults: modelDefaults,
+  defaultsChange,
+  defaultModelAccounts: list(MAX_ACCOUNTS, ID),
   mainShared: FLAG,
   accounts: list(MAX_ACCOUNTS, account),
   methods: list(MAX_SIGNIN_METHODS, signInMethod),
@@ -1582,6 +1627,12 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   computer: COMPUTER,
   setup,
   checkIns: CHECK_INS,
+  computerUseUndo: object<ComputerUseUndo>()({
+    taskKey: ID,
+    runId: ID,
+    previous: FLAG,
+    expiresAt: NUMBER,
+  }),
   turnLimitMinutes: NUMBER,
   showChannelChats: FLAG,
   voiceChanges: NUMBER,

@@ -398,7 +398,10 @@ test("F-237: usage by bot and source agrees with the gateway for the selected pe
         cacheWrite: expected.cacheWrite,
         total: expected.total,
       });
-    expect(expected.total).toBeGreaterThan(0);
+    // The figures compared are not nothing: the seed's turns are within 30 days on every run. They
+    // leave Today at midnight UTC and This week at the week's first midnight, and a run that
+    // crosses one between its seed and this check compares zero with zero there (#1208).
+    if (period === "month") expect(expected.total).toBeGreaterThan(0);
   }
   // The development gateway configures a price of zero: an estimate of zero.
   await expect(page.getByTestId("usage-cost")).toHaveText("About $0.00");
