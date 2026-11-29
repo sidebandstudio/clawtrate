@@ -231,6 +231,8 @@ const ALLOWED: Record<string, string> = {
     "one bridge session per open window, removed when it closes",
   "apps/desktop/src/web-host/server.ts:<anonymous>>chunks":
     "one upload's body while it arrives, within its declared length, dropped at the deadline",
+  "apps/desktop/src/web-host/server.ts:startWebHost>ownOrigins":
+    "a private host's own origins, set once when it listens: at most three",
   // The SSH transport of "Another computer".
   "apps/desktop/src/main/ssh/forward.ts:BACKOFF_MS": "static, five delays",
   "apps/desktop/src/main/update/feed.ts:FILE_KEYS": "static, the three artifacts a feed names",
