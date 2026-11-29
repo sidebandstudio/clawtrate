@@ -541,6 +541,16 @@ describe("F-557: the requests the protected front was asked, with a tap on Try a
     }
   });
 
+  it("F-557: the read that showed the picture asked for its ticket and then its bytes, with the tap and without", () => {
+    const wrong = ["shot's ticket wasn't asked for before its bytes"];
+    const [movedTicket, shotTicket, shotBytes] = plain();
+    expect(farReadProblems([movedTicket!, shotBytes!, shotTicket!], TOKEN, null)).toEqual(wrong);
+    for (const { first, asked: all } of [retried(), retriedLate()]) {
+      const swapped = [...all.slice(0, -2), all.at(-1)!, all.at(-2)!];
+      expect(farReadProblems(swapped, TOKEN, first)).toEqual(wrong);
+    }
+  });
+
   it("F-557: the read the tap followed is shot's first requests, and one the gateway was only slow to answer, even later", () => {
     const later = retried();
     later.first[0]!.gateway = { status: 503, ms: 60_000 };

@@ -2322,12 +2322,10 @@ describe("the iOS app", () => {
         );
       }
       // After a tap on Try again, the app's reason must be too-slow, read only now because its log
-      // is slow to read; the run's report then says it tapped, with the slow read's lines.
-      if (slow) {
-        const since = Math.ceil((Date.now() - farSince) / 1000) + 30;
-        const tried = triedPictureAgain(slow, pictureReasons(appLog(since, APP_LOG_TOTAL_MS)));
-        await annotate(tried.message, tried.type);
-      }
+      // is slow to read.
+      const since = Math.ceil((Date.now() - farSince) / 1000) + 30;
+      const tried =
+        slow && triedPictureAgain(slow, pictureReasons(appLog(since, APP_LOG_TOTAL_MS)));
       await shoot("sent-picture-protected");
       // The exact picture sent, drawn from the bytes the gateway gave.
       const at = await layout();
@@ -2341,6 +2339,8 @@ describe("the iOS app", () => {
       // this device's token in their one header, the bytes request none, and no address carries
       // it. The redirect was not followed. The token is compared, never printed.
       expect(farReadProblems(front.requests, front.issued(), slow)).toEqual([]);
+      // The run's report says it tapped, with the slow read's lines.
+      if (tried) await annotate(tried.message, tried.type);
 
       // A tap opens it larger, as on the desktop, and Close brings the chat back. On CI a tap now
       // and then didn't open it, with the picture loaded and wholly on screen (#1106), so the check

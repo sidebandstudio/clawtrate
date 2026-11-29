@@ -2809,7 +2809,8 @@ export function slowRead(
  * words (`readProblems`): moved's ticket, shot's ticket and shot's bytes, each asked once. After
  * a tap on Try again for `slow` (`slowRead`), also each request of `slow`: one more ticket, and
  * the closed bytes request when there was one. `slow` must be shot's first requests, and still a
- * read the gateway was only slow to answer.
+ * read the gateway was only slow to answer. The read that showed the picture asked for its ticket
+ * and then its bytes.
  */
 export function farReadProblems(
   asked: readonly FrontRequest[],
@@ -2825,6 +2826,9 @@ export function farReadProblems(
   const shot = asked.filter((request) => frontRoute(request.url).endsWith(" for shot"));
   if (slow && (slow.some((request, index) => shot[index] !== request) || !slowGateway(slow)))
     problems.push("shot's first read isn't one the gateway was only slow to answer");
+  const shown = shot.slice(slow?.length ?? 0).map((request) => frontRoute(request.url));
+  if (problems.length === 0 && shown.join() !== "ticket for shot,media for shot")
+    problems.push("shot's ticket wasn't asked for before its bytes");
   return problems;
 }
 
