@@ -1209,7 +1209,7 @@ export class AccountsEngine {
 
   /** Settles once no save of this engine's is out, however each ended, one sent meanwhile too. */
   private async savesAnswered(): Promise<void> {
-    for (let seen: Promise<unknown> | null = null; seen !== this.saves; ) {
+    for (let seen: Promise<unknown> | null = null; seen !== this.saves;) {
       seen = this.saves;
       await seen;
     }
