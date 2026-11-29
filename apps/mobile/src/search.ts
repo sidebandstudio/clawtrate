@@ -3,7 +3,10 @@
 // (presentation/search.ts); only the message search goes to the gateway, 250 ms after the last
 // change to the text, and only while the chosen scope shows messages. Every change to the text and
 // every change of connection starts a new generation at once, and an answer from an earlier one
-// is dropped before it changes anything; a switch of gateway clears the text too. The query lives
+// is dropped before it changes anything; a switch of gateway clears the text too. What the
+// gateway answered belongs to the connection it was asked on (`on`): an answer is kept only while
+// core's connection is still that one, read at the moment it arrives, so neither a late answer
+// nor a screen drawn before the change can show or open what another connection found. The query lives
 // here while Search is in the navigation stack and nowhere else: it is never logged, stored or
 // offered again.
 
@@ -30,6 +33,8 @@ export type SearchState = {
   /** Advanced by every change to the query and every change of connection. */
   generation: number;
   messages: MessagesState;
+  /** The connection `messages` was asked on, or is waiting for. */
+  on: ConnectionState;
 };
 
 export type SearchDeps = {
@@ -44,6 +49,10 @@ export type Search = ReturnType<typeof createSearch>;
 /** What a search's answers belong to: an answer from before a change of it is dropped. */
 const connectionKey = ({ status, gatewayUrl, scopes }: ConnectionState) =>
   `${status}\n${gatewayUrl}\n${scopes.join(",")}`;
+
+/** The same connection: the same gateway, in the same state, with the same access. */
+export const sameConnection = (a: ConnectionState, b: ConnectionState) =>
+  connectionKey(a) === connectionKey(b) && !switchedGateway(a, b);
 
 /**
  * Another gateway than before: another address, the host pointed anew (`target`), or another
@@ -63,6 +72,7 @@ export function createSearch({ ask, read }: SearchDeps) {
     scope: "all",
     generation: 0,
     messages: { status: "idle" },
+    on: read().connection,
   };
   const listeners = new Set<() => void>();
   let connection = read().connection;
@@ -74,8 +84,14 @@ export function createSearch({ ask, read }: SearchDeps) {
     state = { ...state, ...change };
     for (const listener of [...listeners]) listener();
   };
-  const setMessages = (gen: number, change: (now: MessagesState) => MessagesState) => {
-    if (gen === state.generation) set({ messages: change(state.messages) });
+  /** Change what the message search shows, if it is still this generation's on this connection. */
+  const setMessages = (
+    gen: number,
+    change: (now: MessagesState) => MessagesState,
+    on: ConnectionState = state.on,
+  ) => {
+    if (gen === state.generation && sameConnection(on, read().connection))
+      set({ messages: change(state.messages), on });
   };
   const query = () => state.text.trim();
   const connected = () => read().connection.status === "connected";
@@ -84,6 +100,7 @@ export function createSearch({ ask, read }: SearchDeps) {
     setMessages(gen, () => ({ status: "searching" }));
     await lane;
     if (gen !== state.generation) return;
+    const on = read().connection;
     const asked = withDeadline(ask(q, null));
     lane = asked.then(
       () => {},
@@ -95,9 +112,9 @@ export function createSearch({ ask, read }: SearchDeps) {
       const listed = new Set(
         Object.values(read().tasksByBot).flatMap((list) => list.map((task) => task.key)),
       );
-      setMessages(gen, () => ({ status: "done", reply, listed, each: null }));
+      setMessages(gen, () => ({ status: "done", reply, listed, each: null }), on);
     } catch (error) {
-      setMessages(gen, () => ({ status: "failed", error: reason(error) }));
+      setMessages(gen, () => ({ status: "failed", error: reason(error) }), on);
     }
   }
 
@@ -108,7 +125,7 @@ export function createSearch({ ask, read }: SearchDeps) {
     // Bots chosen during the pause: not asked, so another scope asks it later.
     if (!asksMessages(state.scope))
       return setMessages(gen, (now) => (now.status === "searching" ? { status: "idle" } : now));
-    if (!connected()) return setMessages(gen, () => ({ status: "offline" }));
+    if (!connected()) return setMessages(gen, () => ({ status: "offline" }), read().connection);
     void searchMessages(gen, q);
   }
 
@@ -121,30 +138,37 @@ export function createSearch({ ask, read }: SearchDeps) {
     set({
       generation: state.generation + 1,
       messages: { status: !asks ? "idle" : connected() ? "searching" : "offline" },
+      on: read().connection,
     });
     return state.generation;
   }
 
-  function botState(gen: number, botId: string, change: Partial<EachBot>) {
-    setMessages(gen, (now) =>
-      now.status === "done" && now.each
-        ? {
-            ...now,
-            each: {
-              bots: now.each.bots.map((bot) => (bot.botId === botId ? { ...bot, ...change } : bot)),
-            },
-          }
-        : now,
+  function botState(gen: number, botId: string, change: Partial<EachBot>, on: ConnectionState) {
+    setMessages(
+      gen,
+      (now) =>
+        now.status === "done" && now.each
+          ? {
+              ...now,
+              each: {
+                bots: now.each.bots.map((bot) =>
+                  bot.botId === botId ? { ...bot, ...change } : bot,
+                ),
+              },
+            }
+          : now,
+      on,
     );
   }
 
   async function searchBot(gen: number, q: string, botId: string) {
-    botState(gen, botId, { state: "pending" });
+    const on = state.on;
+    botState(gen, botId, { state: "pending" }, on);
     try {
       const reply = await withDeadline(ask(q, botId));
-      botState(gen, botId, { state: "done", reply });
+      botState(gen, botId, { state: "done", reply }, on);
     } catch (error) {
-      botState(gen, botId, { state: "failed", error: reason(error) });
+      botState(gen, botId, { state: "failed", error: reason(error) }, on);
     }
   }
 

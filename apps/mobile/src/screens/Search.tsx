@@ -20,18 +20,17 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
-  goneLine,
   openingOutcome,
   reason,
   SAY_AFTER_MS,
   SEARCH_WORDS,
-  unheldLine,
   type GroupId,
 } from "../../../../packages/ui/src/search/rules.ts";
 import { Avatar } from "../components/Avatar.tsx";
 import { LinkIcon, SearchIcon } from "../components/icons.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import {
+  placeLine,
   SCOPES,
   SEARCH_SCREEN_WORDS as W,
   searchView,
@@ -39,7 +38,7 @@ import {
   type SearchRow,
 } from "../presentation/search.ts";
 import { useRuntime } from "../runtime.ts";
-import { createSearch } from "../search.ts";
+import { createSearch, sameConnection, switchedGateway } from "../search.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
 /** Where a result goes: the app pushes it over Search. */
@@ -65,7 +64,7 @@ export function Search({
   onCancel: () => void;
   onOpen: (target: SearchTarget) => void;
 }) {
-  const { send, redact, client } = useRuntime();
+  const { send, redact, redactExcerpt, handOver, client } = useRuntime();
   const { c, scheme } = useTheme();
   const stack = stacked(useWindowDimensions().fontScale);
   const [search] = useState(() =>
@@ -86,20 +85,67 @@ export function Search({
     setShown(new Set());
     setOpening(null);
   }
-  /** The task whose history Search holds while it reads it for a message: one at a time. */
-  const held = useRef<string | null>(null);
+
+  /**
+   * Search's own hold on the task it reads for a message result, one at a time. It goes as soon
+   * as the reading ends any other way than in the result's chat, or is no longer wanted, and is
+   * handed to that chat once it opens (`handOver`), so no task stays open for Search alone.
+   */
+  const held = useRef<{ key: string; letGo: () => void; handed: boolean } | null>(null);
+  const letGo = () => {
+    const was = held.current;
+    held.current = null;
+    was?.letGo();
+  };
+  /** Hold a task while its history is read, letting go of the one held before. */
+  const hold = async (key: string) => {
+    if (held.current?.key === key && !held.current.handed) return;
+    letGo();
+    const mine = {
+      key,
+      letGo: () => void send({ type: "closeSession", key }).catch(() => {}),
+      handed: false,
+    };
+    held.current = mine;
+    try {
+      await send({ type: "openSession", key });
+    } catch (error) {
+      if (held.current === mine) held.current = null;
+      throw error;
+    }
+  };
+
+  // The result being opened, as last asked: what comes back for an earlier one changes nothing.
+  const asked = useRef<Opening | null>(null);
+  const showOpening = (open: Opening | null) => {
+    asked.current = open;
+    setOpening(open);
+  };
+  /** Another result takes the screen, or the search moved on: a pending open never lands. */
+  const cancelOpening = () => {
+    showOpening(null);
+    letGo();
+  };
 
   useEffect(() => search.connection(state.connection), [search, state.connection]);
+  // A new query or connection: the result being read for the one before goes, and its task.
+  useEffect(() => {
+    asked.current = null;
+    letGo();
+  }, [now_.generation]);
   useEffect(
     () => () => {
       search.dispose();
-      if (held.current) void send({ type: "closeSession", key: held.current }).catch(() => {});
+      asked.current = null;
+      letGo();
     },
-    [search, send],
+    [search],
   );
-  // A place pushed over Search takes the keyboard away with it.
+  // A place pushed over Search takes the keyboard away with it; Back lets go of the task it read
+  // for that place, unless its chat took the hold.
   useEffect(() => {
     if (covered) field.current?.blur();
+    else letGo();
   }, [covered]);
 
   const view = searchView({
@@ -108,10 +154,12 @@ export function Search({
     state,
     kept,
     messages: now_.messages,
+    on: now_.on,
     shown,
     opening,
     now,
     redact,
+    redactExcerpt,
   });
 
   // The live region speaks once nothing in view is pending, for the chosen scope only; one
@@ -131,22 +179,33 @@ export function Search({
   const botName = (id: string) =>
     redact(client.store.get().bots.find((bot) => bot.id === id)?.name ?? id);
 
-  // The result being opened, as last asked: what comes back for an earlier one changes nothing.
-  const asked = useRef<Opening | null>(null);
-  const showOpening = (open: Opening | null) => {
-    asked.current = open;
-    setOpening(open);
-  };
   // A message opens only once its task's loaded history holds it (search.md §9), in the
-  // generation it was asked in, and only while the task still holds the session it came from.
+  // generation it was asked in, on the connection its row was drawn for, and only while its
+  // bot, its task under that bot and the session the result came from are all still there.
   const finishOpening = (open: Opening) => {
-    if (asked.current !== open || open.reread || open.generation !== search.get().generation)
-      return;
-    const outcome = openingOutcome(client.store.get(), botName, open.hit);
+    if (asked.current !== open || open.reread) return;
+    const current = client.store.get();
+    if (
+      open.generation !== search.get().generation ||
+      !sameConnection(open.from, current.connection)
+    )
+      return cancelOpening();
+    const place = placeLine(current, botName, open.hit);
+    if (place) {
+      letGo();
+      return showOpening({ ...open, status: "gone", line: place });
+    }
+    const outcome = openingOutcome(current, botName, open.hit);
     if (outcome === null) return;
-    if (outcome.status !== "open")
+    if (outcome.status !== "open") {
+      letGo();
       return showOpening({ ...open, status: outcome.status, line: outcome.line });
+    }
     showOpening(null);
+    // The chat takes Search's hold as it opens the task.
+    const was = held.current;
+    if (was?.key === open.hit.key && !was.handed)
+      held.current = { key: was.key, letGo: handOver(was.key), handed: true };
     onOpen({
       kind: "message",
       botId: open.hit.botId,
@@ -162,30 +221,39 @@ export function Search({
   });
 
   const failedOpen = (open: Opening, error: unknown) => {
-    if (asked.current === open)
-      showOpening({ ...open, status: "failed", line: SEARCH_WORDS.loadFailed(reason(error)) });
-  };
-  /** Hold a task while its history is read, letting go of the one held before. */
-  const hold = async (key: string) => {
-    if (held.current === key) return;
-    if (held.current) void send({ type: "closeSession", key: held.current }).catch(() => {});
-    held.current = key;
-    try {
-      await send({ type: "openSession", key });
-    } catch (error) {
-      if (held.current === key) held.current = null;
-      throw error;
-    }
+    if (asked.current !== open) return;
+    letGo();
+    showOpening({ ...open, status: "failed", line: SEARCH_WORDS.loadFailed(reason(error)) });
   };
 
   const press = (row: SearchRow) => {
     const { open } = row;
+    const current = client.store.get();
+    // A row does what it says only on the connection it was drawn for: pressed after core's
+    // changed and before the screen did, it does nothing. What reads the gateway needs the same
+    // connection; the rest, the same gateway.
+    const reads =
+      open.kind === "message" ||
+      open.kind === "messages" ||
+      open.kind === "latest" ||
+      open.kind === "retry-open";
+    if (
+      reads
+        ? !sameConnection(view.from, current.connection)
+        : switchedGateway(view.from, current.connection)
+    )
+      return;
     switch (open.kind) {
       case "bot":
+        if (!current.bots.some((bot) => bot.id === open.botId)) return;
+        cancelOpening();
+        return onOpen(open);
       case "task":
+        if (!(current.tasksByBot[open.botId] ?? []).some((task) => task.key === open.key)) return;
+        cancelOpening();
         return onOpen(open);
       case "message": {
-        const gone = goneLine(state, botName, open.hit.botId, open.hit.key, open.hit.sessionId);
+        const gone = placeLine(current, botName, open.hit);
         const next: Opening = {
           rowKey: row.key,
           hit: open.hit,
@@ -193,12 +261,16 @@ export function Search({
           status: gone ? "gone" : "loading",
           line: gone,
           generation: now_.generation,
+          from: view.from,
           reread: false,
         };
         showOpening(next);
-        if (gone) return;
+        if (gone) return letGo();
         // The task's history, if the phone doesn't hold it yet; Home stays as it was meanwhile.
-        if (state.transcripts[open.hit.key]) return finishOpening(next);
+        if (current.transcripts[open.hit.key]) {
+          letGo();
+          return finishOpening(next);
+        }
         hold(open.hit.key).then(
           () => finishOpening(next),
           (error: unknown) => failedOpen(next, error),
@@ -217,10 +289,11 @@ export function Search({
         return search.choose(open.scope);
       case "latest": {
         if (!opening) return;
-        const { botId, key } = opening.hit;
-        const gone = goneLine(state, botName, botId, key, null) ?? unheldLine(state, key, true);
+        // The same bot, task and session the result named: a replaced conversation says so.
+        const gone = placeLine(current, botName, opening.hit);
         if (gone) return showOpening({ ...opening, status: "gone", line: gone });
-        showOpening(null);
+        const { botId, key } = opening.hit;
+        cancelOpening();
         return onOpen({ kind: "task", botId, key });
       }
       case "retry-open": {
@@ -250,7 +323,7 @@ export function Search({
     <View testID="search-status" style={{ gap: S["space-1"], padding: S["space-3"] }}>
       {view.status.map((line) => (
         <Txt key={line} size={S["text-md"]} color="text-muted">
-          {redact(line)}
+          {line}
         </Txt>
       ))}
     </View>

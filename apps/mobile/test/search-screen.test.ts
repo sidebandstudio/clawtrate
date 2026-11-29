@@ -10,6 +10,7 @@ import {
   MAX_SEARCH_QUERY_CHARS,
   type BridgeCommand,
   type ClawtrateClient,
+  type ConnectionState,
   type Task,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
@@ -24,7 +25,8 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import { PROTECTED_BAND } from "../src/components/Top.tsx";
 import { createDrafts } from "../src/drafts.ts";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
-import { REDACTED } from "../src/host/secrets.ts";
+import { countedHolds } from "../src/holds.ts";
+import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat, RING_MS } from "../src/screens/Chat.tsx";
@@ -140,9 +142,13 @@ afterEach(async () => {
 
 /**
  * A gateway with Otto and Pip, a task each, and its own bot, which F-562 leaves out; and a message
- * search that answers `hits`, or `answer` once it is given.
+ * search that answers `hits`, or `answer` once it is given. `history` answers a task's history
+ * read in place of the usual, by its key.
  */
-async function phone(hits: unknown[] = [], answer?: Promise<unknown>) {
+async function phone(
+  hits: unknown[] = [],
+  { answer, history = {} }: { answer?: Promise<unknown>; history?: Record<string, unknown> } = {},
+) {
   const gateway = grantingGateway();
   gateway.handlers["agents.list"] = () => ({
     defaultId: "main",
@@ -161,10 +167,11 @@ async function phone(hits: unknown[] = [], answer?: Promise<unknown>) {
     list: { sessions, hasMore: false },
   });
   gateway.handlers["sessions.list"] = () => ({ sessions, hasMore: false });
-  gateway.handlers["chat.history"] = (params) =>
-    (params as { sessionKey: string }).sessionKey === DISK
-      ? { messages: DISK_HISTORY, hasMore: false }
-      : { messages: PLAN_HISTORY, hasMore: false };
+  gateway.handlers["chat.history"] = (params) => {
+    const key = (params as { sessionKey: string }).sessionKey;
+    if (key in history) return history[key];
+    return { messages: key === DISK ? DISK_HISTORY : PLAN_HISTORY, hasMore: false };
+  };
   gateway.handlers["sessions.search"] = () => answer ?? { results: hits };
   // Pip's task is the one the harness opens: Otto's is not loaded on the phone yet.
   const { client } = await openTask({ gateway, key: PLAN });
@@ -173,16 +180,29 @@ async function phone(hits: unknown[] = [], answer?: Promise<unknown>) {
   return { client, gateway };
 }
 
+/**
+ * The app's runtime over the client: its counted holds, and its scrubbing with SECRET known.
+ * `commands` is what the screens sent, `bridge` what reached the bridge session past the holds.
+ */
 function runtimeOf(client: ClawtrateClient) {
   const session = createBridgeSession(client);
   const commands: BridgeCommand[] = [];
+  const bridge: BridgeCommand[] = [];
+  const holds = countedHolds((command) => {
+    bridge.push(command);
+    return session.apply(command);
+  });
+  const secrets = createSecrets();
+  secrets.learn("deviceToken:wss://test", JSON.stringify({ token: SECRET }));
   const runtime = {
     client,
     send: (command: BridgeCommand) => {
       commands.push(command);
-      return session.apply(command);
+      return holds.apply(command);
     },
-    redact: (text: string) => text.replaceAll(SECRET, REDACTED),
+    handOver: holds.handOver,
+    redact: secrets.redact,
+    redactExcerpt: secrets.excerpt,
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts: createDrafts(memoryStorage(), client.store),
     questions: createQuestionDrafts(client.store),
@@ -191,7 +211,7 @@ function runtimeOf(client: ClawtrateClient) {
       remove: () => {},
     }),
   } as unknown as Runtime;
-  return { runtime, commands };
+  return { runtime, commands, bridge };
 }
 
 const scroll = { scrollTo: vi.fn(), scrollToEnd: vi.fn(), measureInWindow: () => {} };
@@ -199,40 +219,54 @@ const field = { blur: vi.fn(), focus: vi.fn() };
 const createNodeMock = (element: ReactElement) =>
   element.type === "ScrollView" ? scroll : element.type === "TextInput" ? field : {};
 
+const within = (runtime: Runtime, tree: ReactElement) =>
+  createElement(
+    RuntimeContext.Provider,
+    { value: runtime },
+    createElement(ThemeContext.Provider, { value: themeFor("dark") }, tree),
+  );
+
 async function mount(runtime: Runtime, tree: ReactElement) {
   let renderer!: ReactTestRenderer;
   await act(async () => {
-    renderer = create(
-      createElement(
-        RuntimeContext.Provider,
-        { value: runtime },
-        createElement(ThemeContext.Provider, { value: themeFor("dark") }, tree),
-      ),
-      { createNodeMock },
-    );
+    renderer = create(within(runtime, tree), { createNodeMock });
   });
   shown.push(renderer);
   return renderer;
 }
 
-/** Search over Home, drawn from the client's state. */
+/**
+ * Search over Home, drawn from the client's state; `cover` puts a place over it or takes it
+ * away (Back). `ahead` moves core's connection, as a press reads it, before the screen has heard.
+ */
 async function searchOn(client: ClawtrateClient) {
-  const { runtime, commands } = runtimeOf(client);
+  const made = runtimeOf(client);
+  const ahead: { connection: ConnectionState | null } = { connection: null };
+  const store = {
+    get: () =>
+      ahead.connection
+        ? { ...client.store.get(), connection: ahead.connection }
+        : client.store.get(),
+    subscribe: client.store.subscribe,
+  };
+  const runtime = { ...made.runtime, client: { store } } as unknown as Runtime;
   const opened: SearchTarget[] = [];
   const cancelled: number[] = [];
-  function Live() {
+  function Live({ covered }: { covered: boolean }) {
     const state = useSyncExternalStore(client.store.subscribe, client.store.get);
     return createElement(Search, {
       state,
       kept: null,
       now: AT + 120_000,
-      covered: false,
+      covered,
       onCancel: () => void cancelled.push(1),
       onOpen: (target: SearchTarget) => void opened.push(target),
     });
   }
-  const renderer = await mount(runtime, createElement(Live));
-  return { renderer, commands, opened, cancelled };
+  const renderer = await mount(runtime, createElement(Live, { covered: false }));
+  const cover = (covered: boolean) =>
+    act(async () => renderer.update(within(runtime, createElement(Live, { covered }))));
+  return { ...made, runtime, renderer, opened, cancelled, cover, ahead };
 }
 
 function textOf(node: ReactTestInstance | string): string {
@@ -324,7 +358,7 @@ describe("the search screen", () => {
 
   it("says how many results of which kinds once nothing is pending, and only then", async () => {
     const answer = deferred<unknown>();
-    const { client } = await phone([], answer.promise);
+    const { client } = await phone([], { answer: answer.promise });
     const { renderer } = await searchOn(client);
     await type(renderer, "disk");
     // The task title is found at once, but the message search is still out: nothing is said.
@@ -396,9 +430,9 @@ describe("opening a message result", () => {
     expect(commands.filter((command) => command.type === "openSession")).toEqual([]);
   });
 
-  it("a message its loaded history lacks says so, and offers the task at its latest", async () => {
+  it("a message its loaded history lacks says so, lets go of its task, and offers the task at its latest", async () => {
     const { client } = await phone([hit({ messageId: "gone-1" })]);
-    const { renderer, opened } = await searchOn(client);
+    const { renderer, opened, bridge } = await searchOn(client);
     await type(renderer, "cache");
     await act(() => sleep(PAUSE_MS + 50));
     await settle(() => all(renderer, `search-option-message:${DISK}:gone-1`).length === 1);
@@ -408,6 +442,7 @@ describe("opening a message result", () => {
       "This message isn't in the conversation's loaded messages.",
     );
     expect(opened).toEqual([]);
+    expect(bridge).toContainEqual({ type: "closeSession", key: DISK });
     await press(option(renderer, `message:${DISK}:gone-1:latest`));
     expect(opened).toEqual([{ kind: "task", botId: "otto", key: DISK }]);
   });
@@ -423,6 +458,184 @@ describe("opening a message result", () => {
       "juniper is no longer in this connection's list of bots.",
     );
     expect(opened).toEqual([]);
+  });
+});
+
+/** Search with `hits` found for `text`, once the gateway's answer is drawn. */
+async function found(text: string, hits: unknown[], more: Parameters<typeof phone>[1] = {}) {
+  const made = await phone(hits, more);
+  const drawn = await searchOn(made.client);
+  await type(drawn.renderer, text);
+  await act(() => sleep(PAUSE_MS + 50));
+  await settle(() => all(drawn.renderer, "search-group-messages").length === 1);
+  return { ...made, ...drawn };
+}
+const MESSAGE = `message:${DISK}:b1`;
+
+describe("the connection a row was drawn for", () => {
+  it("a row drawn before core's connection changed to another gateway opens nothing", async () => {
+    const { client, renderer, commands, opened, ahead } = await found("ott", [hit()]);
+    const message = option(renderer, MESSAGE);
+    const bot = option(renderer, "bot:otto");
+    // Core points the host at another gateway; the screen hasn't heard of it yet.
+    const now = client.state.connection;
+    ahead.connection = { ...now, gatewayUrl: "wss://cabin.example", target: now.target + 1 };
+    await press(message);
+    await press(bot);
+    expect(opened).toEqual([]);
+    expect(commands.filter((command) => command.type === "openSession")).toEqual([]);
+  });
+
+  it("a message row needs the same connection; a bot row only the same gateway", async () => {
+    const { client, renderer, commands, opened, ahead } = await found("ott", [hit()]);
+    const message = option(renderer, MESSAGE);
+    const bot = option(renderer, "bot:otto");
+    ahead.connection = { ...client.state.connection, status: "reconnecting" };
+    await press(message);
+    expect(commands.filter((command) => command.type === "openSession")).toEqual([]);
+    await press(bot);
+    expect(opened).toEqual([{ kind: "bot", botId: "otto" }]);
+  });
+});
+
+describe("Search's hold on the task it reads", () => {
+  it("goes to the chat that opens the task, which then holds it alone", async () => {
+    const { renderer, runtime, bridge, opened } = await found("cache", [hit()]);
+    await press(option(renderer, MESSAGE));
+    await settle(() => opened.length === 1);
+    const touched = () => bridge.filter((command) => "key" in command && command.key === DISK);
+    // The chat opens the task as it mounts: the hold Search handed over is its own.
+    await act(async () => void (await runtime.send({ type: "openSession", key: DISK })));
+    expect(touched()).toEqual([{ type: "openSession", key: DISK }]);
+    // So once the chat lets go, with Search still in the stack, the task closes.
+    await act(async () => void (await runtime.send({ type: "closeSession", key: DISK })));
+    expect(touched()).toEqual([
+      { type: "openSession", key: DISK },
+      { type: "closeSession", key: DISK },
+    ]);
+  });
+
+  it("is let go on Back when no chat took it", async () => {
+    const { renderer, bridge, opened, cover } = await found("cache", [hit()]);
+    await press(option(renderer, MESSAGE));
+    await settle(() => opened.length === 1);
+    await cover(true);
+    expect(bridge).not.toContainEqual({ type: "closeSession", key: DISK });
+    await cover(false);
+    expect(bridge).toContainEqual({ type: "closeSession", key: DISK });
+  });
+
+  it("goes when another result takes the screen, and the message being read never opens", async () => {
+    const history = deferred<unknown>();
+    const { renderer, bridge, opened } = await found("ott", [hit()], {
+      history: { [DISK]: history.promise },
+    });
+    await press(option(renderer, MESSAGE));
+    expect(textOf(one(renderer, "search-row-note"))).toBe("Opening…");
+    await press(option(renderer, "bot:otto"));
+    expect(bridge).toContainEqual({ type: "closeSession", key: DISK });
+    await act(async () => history.resolve({ messages: DISK_HISTORY, hasMore: false }));
+    await act(() => sleep(50));
+    expect(opened).toEqual([{ kind: "bot", botId: "otto" }]);
+  });
+
+  it("goes when the text changes, and the message being read never opens", async () => {
+    const history = deferred<unknown>();
+    const { renderer, bridge, opened } = await found("cache", [hit()], {
+      history: { [DISK]: history.promise },
+    });
+    await press(option(renderer, MESSAGE));
+    await type(renderer, "cache full");
+    expect(bridge).toContainEqual({ type: "closeSession", key: DISK });
+    await act(async () => history.resolve({ messages: DISK_HISTORY, hasMore: false }));
+    await act(() => sleep(50));
+    expect(opened).toEqual([]);
+  });
+});
+
+describe("a message still being read", () => {
+  it("never opens once core's connection is another, and its task is let go", async () => {
+    const history = deferred<unknown>();
+    const { client, renderer, bridge, opened, ahead } = await found("cache", [hit()], {
+      history: { [DISK]: history.promise },
+    });
+    await press(option(renderer, MESSAGE));
+    const now = client.state.connection;
+    ahead.connection = { ...now, gatewayUrl: "wss://cabin.example", target: now.target + 1 };
+    await act(async () => history.resolve({ messages: DISK_HISTORY, hasMore: false }));
+    await act(() => sleep(50));
+    expect(opened).toEqual([]);
+    expect(bridge).toContainEqual({ type: "closeSession", key: DISK });
+  });
+
+  it("whose task leaves the list meanwhile says so in the list's words", async () => {
+    const history = deferred<unknown>();
+    const { gateway, renderer, opened } = await found("cache", [hit()], {
+      history: { [DISK]: history.promise },
+    });
+    await press(option(renderer, MESSAGE));
+    gateway.emit("sessions.changed", { sessionKey: DISK, agentId: "otto", reason: "deleted" });
+    await act(async () => history.resolve({ messages: DISK_HISTORY, hasMore: false }));
+    await settle(() => textOf(one(renderer, "search-row-note")) !== "Opening…");
+    expect(textOf(one(renderer, "search-row-note"))).toBe(
+      "This task is no longer in this device's task list.",
+    );
+    expect(opened).toEqual([]);
+  });
+});
+
+describe("where a result opens", () => {
+  it("Open the task at its latest opens no conversation that replaced the one searched", async () => {
+    const { client, gateway, renderer, opened } = await found("cache", [
+      hit({ messageId: "gone-1" }),
+    ]);
+    await press(option(renderer, `message:${DISK}:gone-1`));
+    await settle(() => all(renderer, `search-option-message:${DISK}:gone-1:latest`).length === 1);
+    const row = { key: DISK, agentId: "otto", sessionId: "s-new", label: "Disk almost full" };
+    gateway.emit("sessions.changed", { ...row, sessionKey: DISK, updatedAt: 30 });
+    await settle(() => client.state.tasksByBot.otto?.[0]?.sessionId === "s-new");
+    await press(option(renderer, `message:${DISK}:gone-1:latest`));
+    expect(textOf(one(renderer, "search-row-note"))).toBe(
+      "This task's conversation was replaced since the search. Search again.",
+    );
+    expect(opened).toEqual([]);
+  });
+
+  it("a task not in this device's task list says so in the list's words, and isn't read", async () => {
+    const other = "agent:otto:other";
+    const history = {
+      messages: [
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "Clear the transcode cache." }],
+          timestamp: AT,
+          __openclaw: { id: "o1", seq: 1 },
+        },
+      ],
+      hasMore: false,
+    };
+    const { renderer, commands, opened } = await found(
+      "cache",
+      [hit({ sessionKey: other, sessionId: "s-other", messageId: "o1" })],
+      { history: { [other]: history } },
+    );
+    await press(option(renderer, `message:${other}:o1`));
+    expect(textOf(one(renderer, "search-row-note"))).toBe(
+      "This task isn't in this device's task list, which keeps up to 500 tasks.",
+    );
+    expect(opened).toEqual([]);
+    expect(commands).not.toContainEqual({ type: "openSession", key: other });
+  });
+});
+
+describe("what VoiceOver hears with no results", () => {
+  it("is scrubbed of a credential the query holds", async () => {
+    const { client } = await phone();
+    const { renderer } = await searchOn(client);
+    await type(renderer, `zz ${SECRET}`);
+    await act(() => sleep(PAUSE_MS + SAY_AFTER_MS + 100));
+    await settle(() => native.announced.length > 0);
+    expect(native.announced).toEqual([`No results for “zz ${REDACTED}”.`]);
   });
 });
 
@@ -448,12 +661,19 @@ describe("the chat a message result opened", () => {
   };
   const SAID = "Opened Disk almost full, at Otto's reply of Nov 16";
 
-  /** The chat on Otto's task, opened at its reply, laid out 600 points tall over 3,000. */
-  async function openedAt() {
+  type At = { messageId: string; said: string } | null;
+  /**
+   * The chat on Otto's task, opened at its reply, laid out 600 points tall over 3,000: the view
+   * and its content first, or its rows first. `then` runs in the same moment, before the next
+   * frame, with a way to open the chat at another message.
+   */
+  async function openedAt(
+    order: "view first" | "rows first" | "view last" | "content a frame late" = "view first",
+    then: (renderer: ReactTestRenderer, openAt: (at: At) => void) => void = () => {},
+  ) {
     const { client } = await phone();
     const { runtime } = runtimeOf(client);
-    const at = { messageId: "b1", said: SAID };
-    function Live() {
+    function Live({ at }: { at: At }) {
       const state = useSyncExternalStore(client.store.subscribe, client.store.get);
       return createElement(Chat, {
         state,
@@ -465,7 +685,11 @@ describe("the chat a message result opened", () => {
         at,
       });
     }
-    const renderer = await mount(runtime, createElement(Live));
+    const renderer = await mount(
+      runtime,
+      createElement(Live, { at: { messageId: "b1", said: SAID } }),
+    );
+    const openAt = (at: At) => renderer.update(within(runtime, createElement(Live, { at })));
     await settle(() => all(renderer, "turn-bot").length === 1);
     const laidOut = (node: ReactTestInstance) => {
       let up = node.parent;
@@ -478,21 +702,79 @@ describe("the chat a message result opened", () => {
     const layout = (y: number, height: number) => ({
       nativeEvent: { layout: { x: 0, y, width: 390, height } },
     });
-    await act(async () => {
+    const view = () => {
       one(renderer, "transcript").props.onLayout(layout(0, 600));
       one(renderer, "transcript").props.onContentSizeChange(390, 3_000);
+    };
+    const rows = () => {
       body.props.onLayout(layout(60, 2_900));
       row.props.onLayout(layout(1_500, 120));
+    };
+    await act(async () => {
+      if (order === "view first") {
+        view();
+        rows();
+      } else if (order === "rows first") {
+        rows();
+        view();
+      } else if (order === "view last") {
+        rows();
+        one(renderer, "transcript").props.onContentSizeChange(390, 3_000);
+        one(renderer, "transcript").props.onLayout(layout(0, 600));
+      } else {
+        one(renderer, "transcript").props.onLayout(layout(0, 600));
+        rows();
+      }
+      then(renderer, openAt);
     });
+    if (order === "content a frame late") {
+      await act(() => sleep(5));
+      await act(async () => one(renderer, "transcript").props.onContentSizeChange(390, 3_000));
+    }
     await act(() => sleep(5));
     return { renderer, row };
   }
+  const moves = () => scroll.scrollTo.mock.calls.map(([to]) => to);
+  const REVEAL = { y: 60 + 1_500 + 120 + S["space-2"] - 600, animated: false };
+
+  it("jumps once its row, the view and the content have each reported, whichever comes last", async () => {
+    const { renderer } = await openedAt("rows first");
+    expect(moves()).toEqual([REVEAL]);
+    expect(all(renderer, "message-ring")).toHaveLength(1);
+    expect(native.announced).toEqual([SAID]);
+  });
+
+  it("waits for the content to report, however late, before it jumps", async () => {
+    await openedAt("content a frame late");
+    expect(moves()).toEqual([REVEAL]);
+  });
+
+  it("jumps when the view is the last to report", async () => {
+    await openedAt("view last");
+    expect(moves()).toEqual([REVEAL]);
+  });
+
+  it("drops a jump still queued when the chat closes", async () => {
+    await openedAt("view first", (renderer) => {
+      renderer.unmount();
+      shown.splice(shown.indexOf(renderer), 1);
+    });
+    expect(moves()).toEqual([]);
+    expect(native.announced).toEqual([]);
+  });
+
+  it("drops a jump still queued when another message is opened", async () => {
+    const { renderer } = await openedAt("view first", (_, openAt) =>
+      openAt({ messageId: "u1", said: "Opened Disk almost full, at the user message" }),
+    );
+    expect(moves()).toEqual([]);
+    expect(all(renderer, "message-ring")).toEqual([]);
+    expect(native.announced).toEqual([]);
+  });
 
   it("brings the message into view by the smallest scroll, rings it, says where, and goes to it", async () => {
     const { renderer } = await openedAt();
-    expect(scroll.scrollTo.mock.calls.map(([to]) => to)).toEqual([
-      { y: 60 + 1_500 + 120 + S["space-2"] - 600, animated: false },
-    ]);
+    expect(moves()).toEqual([REVEAL]);
     expect(60 + 1_500 - PROTECTED_BAND).toBeGreaterThan(60 + 1_500 + 120 + S["space-2"] - 600);
     expect(all(renderer, "message-ring")).toHaveLength(1);
     expect(native.announced).toEqual([SAID]);

@@ -36,8 +36,12 @@ export type Runtime = {
   session: BridgeSession;
   devGateway: DevGatewayHint | null;
   send: <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
+  /** Give a screen's hold on a task to the next screen that opens it (`holds.ts`). */
+  handOver: (key: string) => () => void;
   /** Any credential this host holds, scrubbed from a string about to be shown. */
   redact: (text: string) => string;
+  /** The same for an excerpt another text was cut to, and a credential's piece at its edges. */
+  redactExcerpt: (text: string) => string;
   /** Where a task's history shown now was read (`historyStamps`): its rows' writes carry it. */
   readOn: (items: readonly TranscriptItem[]) => ShownStamp;
   /** Offer a file in the system's share sheet (`host/share.ts`). */
@@ -78,9 +82,9 @@ export function startRuntime(): Runtime {
   // From before the first connect, so every read of a task's history is stamped.
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
   // A chat and Search can hold one task at once (`holds.ts`).
-  const apply = countedHolds((command) => session.apply(command));
+  const holds = countedHolds((command) => session.apply(command));
   const send: Runtime["send"] = async (command) => {
-    const result = await apply(command);
+    const result = await holds.apply(command);
     if (command.type === "connect" || command.type === "retry") markInstalled();
     return result;
   };
@@ -89,7 +93,9 @@ export function startRuntime(): Runtime {
     session,
     devGateway,
     send,
+    handOver: holds.handOver,
     redact: secrets.redact,
+    redactExcerpt: secrets.excerpt,
     readOn: reads.of,
     shareFile,
     saves: createSwitchSaves(send, secrets.redact),

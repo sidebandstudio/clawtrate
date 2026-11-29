@@ -40,12 +40,12 @@ describe("a task two screens hold", () => {
   function counted() {
     const sent: BridgeCommand[] = [];
     const refuse = new Set<string>();
-    const apply = countedHolds(async (command) => {
+    const { apply, handOver } = countedHolds(async (command) => {
       sent.push(command);
       if (command.type === "openSession" && refuse.has(command.key)) throw new Error("refused");
       return undefined as never;
     });
-    return { sent, refuse, apply };
+    return { sent, refuse, apply, handOver };
   }
   const open = (key: string): BridgeCommand => ({ type: "openSession", key });
   const close = (key: string): BridgeCommand => ({ type: "closeSession", key });
@@ -67,6 +67,41 @@ describe("a task two screens hold", () => {
     refuse.clear();
     await apply(open("a"));
     expect(sent).toEqual([open("a"), open("a")]);
+  });
+
+  it("handed over, goes to the next screen to open it: that open sends nothing, and its close closes", async () => {
+    const { sent, apply, handOver } = counted();
+    await apply(open("a"));
+    const takeBack = handOver("a");
+    await apply(open("a"));
+    expect(sent).toEqual([open("a")]);
+    // Taken, the hold can't be taken back: the chat's is the only one.
+    takeBack();
+    await Promise.resolve();
+    expect(sent).toEqual([open("a")]);
+    await apply(close("a"));
+    expect(sent).toEqual([open("a"), close("a")]);
+  });
+
+  it("taken back before any screen opened it, closes the task", async () => {
+    const { sent, apply, handOver } = counted();
+    await apply(open("a"));
+    const takeBack = handOver("a");
+    takeBack();
+    await Promise.resolve();
+    expect(sent).toEqual([open("a"), close("a")]);
+    // Taken back once, it is gone: the next open opens again.
+    await apply(open("a"));
+    expect(sent).toEqual([open("a"), close("a"), open("a")]);
+  });
+
+  it("handed over while another screen holds it too, goes at once", async () => {
+    const { sent, apply, handOver } = counted();
+    await apply(open("a"));
+    await apply(open("a"));
+    handOver("a")();
+    await apply(close("a"));
+    expect(sent).toEqual([open("a"), close("a")]);
   });
 
   it("every other command goes through as it came", async () => {

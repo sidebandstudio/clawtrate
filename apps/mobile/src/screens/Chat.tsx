@@ -760,6 +760,8 @@ export function Chat({
   // A message opened from Search (search.md §9), until its row is laid out and brought into view;
   // then the row its ring is on, and the row VoiceOver goes to.
   const target = useRef(at);
+  // Each jump queued for the next frame has its ticket: a new target or the chat closing takes it.
+  const jump = useRef(0);
   const [ringed, setRinged] = useState<string | null>(null);
   const unring = () => setRinged(null);
   // Asked only while a message has its ring.
@@ -863,13 +865,14 @@ export function Chat({
     bringTarget();
   };
   /**
-   * Once its row is laid out, the message opened from Search comes into view by the smallest
-   * scroll under the band, ringed, and VoiceOver goes to it and hears where it opened; then never
-   * again for that message. A drag first leaves the reader where they are.
+   * Once its row, the view and the content have each reported where they are, whichever comes
+   * last, the message opened from Search comes into view by the smallest scroll under the band,
+   * ringed, and VoiceOver goes to it and hears where it opened; then never again for that message.
+   * A drag first leaves the reader where they are.
    */
   const bringTarget = () => {
     const goal = target.current;
-    if (!goal || extent.current.view === 0) return;
+    if (!goal || extent.current.view === 0 || extent.current.content === 0) return;
     const row = rows.find(
       (each) => (each.kind === "user" || each.kind === "bot") && each.messageId === goal.messageId,
     );
@@ -877,9 +880,10 @@ export function Chat({
     if (key === null || !boxes.current.has(key)) return;
     target.current = null;
     const dragged = drags.current;
+    const ticket = jump.current;
     requestAnimationFrame(() => {
       const box = boxes.current.get(key);
-      if (!box || drags.current !== dragged) return;
+      if (!box || drags.current !== dragged || jump.current !== ticket) return;
       const { view, content } = extent.current;
       const y = revealOffset(
         { y: bodyTop.current + box.y, height: box.height },
@@ -896,6 +900,10 @@ export function Chat({
     target.current = at;
     if (at) bringCard.current = false;
     bringTarget();
+    // A jump still queued for this message goes once another is opened or the chat closes.
+    return () => {
+      jump.current += 1;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each message opened
   }, [at]);
   /** Once laid out, the card goes under the header band, as far as the content allows; then never again. */
@@ -1297,6 +1305,7 @@ export function Chat({
             settle();
             look();
             bringIntoView();
+            bringTarget();
             revealField();
           }}
           onContentSizeChange={(contentWidth, height) => {
@@ -1341,6 +1350,7 @@ export function Chat({
               });
             }
             settle();
+            bringTarget();
           }}
         >
           <View onLayout={(event) => measure(TASK_LINE, event)}>

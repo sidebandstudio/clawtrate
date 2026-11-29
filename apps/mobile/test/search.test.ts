@@ -189,6 +189,43 @@ describe("the connection", () => {
     expect(search.get().messages).toEqual({ status: "offline" });
   });
 
+  it("an answer that comes after core's connection changed is dropped, before Search is told of it", async () => {
+    const { search, asked, now } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    // Core points the host at another gateway; the screen's effect hasn't run yet.
+    now.state = at({ gatewayUrl: "wss://cabin.example", gatewayId: "gateway-b", target: 2 });
+    asked[0]!.answer(reply("disk"));
+    await flush();
+    expect(search.get().messages).toEqual({ status: "searching" });
+  });
+
+  it("a bot's own answer after core's connection changed is dropped too", async () => {
+    const { search, asked, now } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    asked[0]!.answer({ ...REPLY, truncated: true });
+    await flush();
+    search.searchEach(["a"]);
+    await flush();
+    now.state = at({ status: "reconnecting" });
+    asked[1]!.answer(reply("a"));
+    await flush();
+    const state = search.get().messages;
+    expect(state.status === "done" && state.each?.bots.map((bot) => bot.state)).toEqual([
+      "pending",
+    ]);
+  });
+
+  it("names the connection its answers were asked on", async () => {
+    const { search, asked } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    asked[0]!.answer(REPLY);
+    await flush();
+    expect(search.get().on).toMatchObject({ status: "connected", gatewayId: "gateway-a" });
+  });
+
   it("another gateway empties the field, and an answer from the one before is dropped", async () => {
     const { search, asked, now } = searching();
     search.type("disk");

@@ -3,15 +3,26 @@
 // name, the lines under a group or a row, the status lines and what the live region says. The
 // rules are the desktop's (`packages/ui/src/search/rules.ts`); this module chooses what a phone
 // scope shows and cuts. Every name, title, snippet, address and gateway message is scrubbed of
-// the credentials this phone holds before anything matches or draws it.
+// the credentials this phone holds before anything matches or draws it, a snippet or a title the
+// gateway or core cut also of a credential's piece at its edges (`redactExcerpt`), and the status
+// lines once, before they are drawn or said. A view is drawn for one connection (`from`): what the
+// gateway answered on another is never in it, and another gateway's view is empty until Search
+// has started again for it.
 
-import { listedBots, listedTasks, type ClawtrateState, type Task } from "@clawtrate/core";
+import {
+  listedBots,
+  listedTasks,
+  type ClawtrateState,
+  type ConnectionState,
+  type Task,
+} from "@clawtrate/core";
 import { gatewayLabel, rowTime } from "../../../../packages/ui/src/format.ts";
 import { findIn, indexLinks } from "../../../../packages/ui/src/search/match.ts";
 import {
   announcement,
   botRowName,
   FIRST_ROWS,
+  goneLine,
   GROUP_WORD,
   hitTitle,
   isDrawn,
@@ -25,13 +36,14 @@ import {
   searchStatus,
   snippetText,
   taskRowName,
+  unheldLine,
   type GroupFacts,
   type GroupId,
   type MessagesAction,
   type MessagesState,
   type OpeningHit,
 } from "../../../../packages/ui/src/search/rules.ts";
-import { asksMessages, type Scope } from "../search.ts";
+import { asksMessages, sameConnection, switchedGateway, type Scope } from "../search.ts";
 
 /** The phone's own words for its search. */
 export const SEARCH_SCREEN_WORDS = {
@@ -84,6 +96,8 @@ export type Opening = {
   status: "loading" | "failed" | "earlier" | "missing" | "gone";
   line: string | null;
   generation: number;
+  /** The connection its row was drawn for: it opens only while core's is still that one. */
+  from: ConnectionState;
   /** Try again's read has not begun: the failed history still shown says nothing yet. */
   reread: boolean;
 };
@@ -127,6 +141,8 @@ export type SearchGroup = Omit<GroupFacts, "sections" | "actions"> & {
 };
 
 export type SearchView = {
+  /** The connection every row was drawn for: a row opens only while core's is still that one. */
+  from: ConnectionState;
   groups: SearchGroup[];
   status: string[];
   /** Results in the chosen scope. */
@@ -144,11 +160,15 @@ export type SearchInput = {
   /** The bot kept on Home (F-562). */
   kept: string | null;
   messages: MessagesState;
+  /** The connection `messages` belongs to (`SearchState.on`). */
+  on: ConnectionState;
   /** Groups whose "Show all" was chosen. */
   shown: ReadonlySet<GroupId>;
   opening: Opening | null;
   now: number;
   redact: (text: string) => string;
+  /** `redact` for a text the gateway or core cut, with a credential's piece at its edges. */
+  redactExcerpt: (text: string) => string;
 };
 
 const action = (key: string, label: string, open: SearchOpen): SearchRow => ({
@@ -165,8 +185,17 @@ const action = (key: string, label: string, open: SearchOpen): SearchRow => ({
 });
 
 export function searchView(input: SearchInput): SearchView {
-  const { query, scope, state, kept, messages, redact, now } = input;
-  if (!query) return { groups: [], status: [], found: 0, pending: false, said: "" };
+  const { query, scope, state, kept, on, redact, redactExcerpt, now } = input;
+  const from = state.connection;
+  // Another gateway's search starts empty, from the moment core's connection names it.
+  if (!query || switchedGateway(on, from))
+    return { from, groups: [], status: [], found: 0, pending: false, said: "" };
+  // What the gateway answered on another connection is gone before anything is drawn for this
+  // one; Search asks again for it.
+  const messages: MessagesState =
+    input.messages.status === "idle" || sameConnection(on, from)
+      ? input.messages
+      : { status: from.status === "connected" ? "searching" : "offline" };
   const botsById = new Map(state.bots.map((bot) => [bot.id, bot]));
   const botName = (id: string) => redact(botsById.get(id)?.name ?? id);
   const taskByKey = new Map<string, Task>(
@@ -273,12 +302,13 @@ export function searchView(input: SearchInput): SearchView {
           line: section.line === null ? null : redact(section.line),
           ...(section.tone ? { tone: section.tone } : {}),
           rows: newestFirst(section.hits).map((hit): SearchRow => {
-            const title = redact(
+            const title = redactExcerpt(
               hitTitle(taskByKey.get(hit.sessionKey), section.reply, hit.sessionKey),
             );
             const bot = botName(hit.botId);
             const when = rowTime(hit.timestamp, now);
-            const snippet = redact(snippetText(hit.snippet));
+            // Scrubbed as the gateway sent it, before its white space is made one.
+            const snippet = snippetText(redactExcerpt(hit.snippet));
             return {
               key: `message:${hit.sessionKey}:${hit.messageId}`,
               kind: "message",
@@ -353,6 +383,7 @@ export function searchView(input: SearchInput): SearchView {
   }
 
   const pending = groups.some((group) => group.searching);
+  // Once, before they are drawn or said: "No results for …" holds the query as typed.
   const status = searchStatus({
     query,
     pending,
@@ -362,16 +393,34 @@ export function searchView(input: SearchInput): SearchView {
     discoveryFailed,
     connected: state.connection.status === "connected",
     notSearched: asks ? SEARCH_SCREEN_WORDS.asked : null,
-    gatewayName: redact(gatewayLabel(state.connection.gatewayUrl)),
-  });
+    gatewayName: gatewayLabel(state.connection.gatewayUrl),
+  }).map(redact);
   const drawn = groups.filter(isDrawn).map((group) => withOpening(cut(group, input), input));
   return {
+    from,
     groups: drawn,
     status,
     found: groups.reduce((sum, group) => sum + group.count, 0),
     pending,
     said: announcement(drawn, status),
   };
+}
+
+/**
+ * Why a message result can't open on the phone, or null: its bot no longer listed, its task's
+ * conversation replaced, or its task not under that bot in this device's task list, said in the
+ * list's words. The desktop opens a task its list leaves out (F-563); the phone opens a task only
+ * from its list, where Back and its chat can find it, so it says so instead.
+ */
+export function placeLine(
+  state: Pick<ClawtrateState, "bots" | "tasksByBot">,
+  botName: (id: string) => string,
+  hit: Pick<OpeningHit, "botId" | "key" | "sessionId" | "wasListed">,
+): string | null {
+  const gone = goneLine(state, botName, hit.botId, hit.key, hit.sessionId);
+  if (gone) return gone;
+  const tasks = Object.hasOwn(state.tasksByBot, hit.botId) ? state.tasksByBot[hit.botId]! : [];
+  return unheldLine({ tasksByBot: { [hit.botId]: tasks } }, hit.key, hit.wasListed);
 }
 
 /**

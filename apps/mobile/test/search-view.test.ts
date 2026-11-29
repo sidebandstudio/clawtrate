@@ -15,11 +15,17 @@ import {
 import { describe, expect, it } from "vitest";
 import { rowTime } from "../../../packages/ui/src/format.ts";
 import { dayAndTime, type MessagesState } from "../../../packages/ui/src/search/rules.ts";
-import { REDACTED } from "../src/host/secrets.ts";
+import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { searchView, type SearchInput, type SearchRow } from "../src/presentation/search.ts";
 
 const SECRET = "device-token-7f3a9c2e";
-const redact = (text: string) => text.replaceAll(SECRET, REDACTED);
+/** A credential with a run of white space in it, as a bootstrap token may be. */
+const SPACED = "boot  strap-51ee";
+// The phone's own scrubbing, holding the two credentials.
+const secrets = createSecrets();
+secrets.learn("connection", JSON.stringify({ url: "wss://home.example:18789", token: SPACED }));
+secrets.learn("deviceToken:wss://home.example:18789", JSON.stringify({ token: SECRET }));
+const { redact, excerpt: redactExcerpt } = secrets;
 const NOW = Date.UTC(2026, 10, 16, 15, 0);
 /** A row's time `minutes` before now, in this run's zone and locale. */
 const ago = (minutes: number) => rowTime(NOW - minutes * 60_000, NOW);
@@ -90,6 +96,7 @@ const done = (reply: Partial<MessageSearch> = {}): MessagesState => ({
   each: null,
 });
 
+/** The view, its message search asked on the state's own connection unless `on` says. */
 function view(over: Partial<SearchInput> = {}) {
   return searchView({
     query: "disk",
@@ -97,10 +104,12 @@ function view(over: Partial<SearchInput> = {}) {
     state: state(),
     kept: null,
     messages: done(),
+    on: (over.state ?? state()).connection,
     shown: new Set(),
     opening: null,
     now: NOW,
     redact,
+    redactExcerpt,
     ...over,
   });
 }
@@ -110,6 +119,7 @@ const rows = (group: { sections: Array<{ rows: SearchRow[] }> }) =>
 describe("before anything is typed", () => {
   it("shows nothing at all: no group, no line, nothing said, nothing pending", () => {
     expect(view({ query: "", messages: { status: "idle" } })).toEqual({
+      from: state().connection,
       groups: [],
       status: [],
       found: 0,
@@ -358,5 +368,69 @@ describe("credentials the phone holds", () => {
       messages: { status: "failed", error: `refused ${SECRET}` },
     });
     expect(JSON.stringify(failed)).not.toContain(SECRET);
+  });
+
+  it("are scrubbed from the no-results line once, before it is drawn or said", () => {
+    const shown = view({ query: `disk ${SECRET}` });
+    expect(shown.status).toEqual([`No results for “disk ${REDACTED}”.`]);
+    expect(shown.said).toBe(`No results for “disk ${REDACTED}”.`);
+  });
+
+  it("are scrubbed from a snippet as the gateway sent it, before its white space is made one", () => {
+    const messages = done({ hits: [hit(1, { snippet: `the token is ${SPACED}, keep it` })] });
+    const [row] = rows(view({ messages }).groups.find((g) => g.id === "messages")!);
+    expect(row!.second).toBe(`the token is ${REDACTED}, keep it`);
+  });
+
+  it("are scrubbed where a snippet's edge cut through one, and an ordinary edge stays", () => {
+    const snippets = [
+      `the token is ${SECRET.slice(0, 15)}…`,
+      `${SECRET.slice(6)} was the token`,
+      "the disk is good",
+    ];
+    const messages = done({ hits: snippets.map((snippet, n) => hit(n + 1, { snippet })) });
+    const shown = rows(view({ messages }).groups.find((g) => g.id === "messages")!);
+    expect(shown.map((row) => row.second)).toEqual([
+      `the token is ${REDACTED}…`,
+      `${REDACTED} was the token`,
+      "the disk is good",
+    ]);
+  });
+});
+
+describe("another connection", () => {
+  it("draws nothing for another gateway, from the moment core names it", () => {
+    const other = state({
+      connection: { ...state().connection, gatewayUrl: "wss://cabin.example", target: 2 },
+    });
+    expect(view({ state: other, on: state().connection, query: "pip" })).toMatchObject({
+      groups: [],
+      status: [],
+      said: "",
+    });
+  });
+
+  it("draws no answer the gateway gave on the connection before", () => {
+    const dropped = state({ connection: { ...state().connection, status: "reconnecting" } });
+    const shown = view({
+      state: dropped,
+      on: state().connection,
+      messages: done({ hits: [hit(1)] }),
+    });
+    expect(shown.groups.map((group) => group.id)).toEqual(["tasks"]);
+    expect(shown.status).toEqual([
+      "Messages weren't searched: home.example:18789 isn't connected.",
+    ]);
+    // Connected again, it waits for Search to ask again.
+    const back = view({
+      state: state(),
+      on: dropped.connection,
+      messages: done({ hits: [hit(1)] }),
+    });
+    expect([back.groups.map((group) => group.id), back.pending]).toEqual([["tasks"], true]);
+  });
+
+  it("names the connection its rows were drawn for", () => {
+    expect(view().from).toMatchObject({ gatewayUrl: "wss://home.example:18789" });
   });
 });
