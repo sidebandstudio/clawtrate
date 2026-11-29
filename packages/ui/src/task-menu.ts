@@ -108,6 +108,9 @@ export const TASK_FAILED = {
   mark: (unread: boolean) => (unread ? "mark it unread" : "mark it read"),
 } as const;
 
+/** How long the line after an action stays, with its Restore: then it goes. */
+export const NOTICE_MS = 8000;
+
 /** A refusal in the notice's words. */
 export function couldnt(what: string, failure: unknown): string {
   const message = failure instanceof Error ? failure.message : String(failure);

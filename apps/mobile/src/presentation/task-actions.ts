@@ -1,7 +1,8 @@
 // What touching and holding a task offers on iPhone, apart from how it is drawn: the desktop's
 // menu as packages/ui/src/task-menu.ts decides it, less pins and the conversation ID; its words;
 // what a row shows while a rename is on its way; whether a sheet still belongs to the gateway it
-// was opened for; and what follows a task leaving the list (F-022, F-056, F-277, F-278, F-424).
+// was opened for and to the same session of its task; and what follows a task leaving the list
+// (F-022, F-056, F-277, F-278, F-424).
 // components/TaskActions.tsx draws it. Pure, so the unit tests cover it.
 
 import type { ArchivedTask, ConnectionState, GatewayStamp, Task } from "@clawtrate/core";
@@ -10,6 +11,7 @@ import {
   archiveNote,
   archiveWords,
   ARCHIVED_WORDS,
+  isActive,
   markWords,
   TASK_MENU_WORDS,
   taskMenuItems,
@@ -30,7 +32,7 @@ export function heldTaskActions(task: Task, writes: boolean): HeldTaskAction[] {
   );
 }
 
-/** A choice's words: on the sheet and as VoiceOver's custom action. */
+/** A choice's words on the sheet. */
 export function heldTaskWords(action: HeldTaskAction, task: Task, unread: boolean): string {
   switch (action) {
     case "rename":
@@ -42,6 +44,22 @@ export function heldTaskWords(action: HeldTaskAction, task: Task, unread: boolea
     case "delete":
       return TASK_MENU_WORDS.delete;
   }
+}
+
+/**
+ * A choice as VoiceOver's custom action names it: the sheet's words, and for an Archive that asks
+ * nothing, what the sheet says under its title, since an action has no line of its own.
+ */
+export function spokenTaskWords(action: HeldTaskAction, task: Task, unread: boolean): string {
+  return action === "archive"
+    ? (archiveSays(task) ?? archiveWords(task))
+    : heldTaskWords(action, task, unread);
+}
+
+/** What the sheet says of Archive when it asks nothing first: archiving ends anything running. */
+function archiveSays(task: Task): string | null {
+  const note = archiveNote(task);
+  return note ? `${TASK_MENU_WORDS.archive}: ${lowerFirst(note)}` : null;
 }
 
 export type TaskSheet = {
@@ -58,11 +76,11 @@ export type TaskSheet = {
  * what the desktop's menu says beside it: archiving ends anything running in the task.
  */
 export function taskSheet(task: Task, actions: HeldTaskAction[], unread: boolean): TaskSheet {
-  const note = actions.includes("archive") ? archiveNote(task) : null;
+  const says = actions.includes("archive") ? archiveSays(task) : null;
   const destructive = actions.indexOf("delete");
   return {
     title: task.title,
-    ...(note ? { message: `${TASK_MENU_WORDS.archive}: ${lowerFirst(note)}` } : {}),
+    ...(says ? { message: says } : {}),
     options: [...actions.map((action) => heldTaskWords(action, task, unread)), W.cancel],
     cancelButtonIndex: actions.length,
     ...(destructive >= 0 ? { destructiveButtonIndex: destructive } : {}),
@@ -102,6 +120,9 @@ export const TASK_ACTION_WORDS = {
   /** A choice made after the list it came from was read on another gateway (core's words). */
   connectionChanged:
     "The connection changed since this screen was read, so nothing was sent. Look again, then try again.",
+  /** A choice made on a task that is no longer the one it was made on. */
+  taskChanged:
+    "This task changed since it was shown, so nothing was sent. Look again, then try again.",
   deleteFailed: (title: string) => `delete ${title}`,
   renameFailed: (title: string) => `rename ${title}`,
   newMainFailed: (botName: string) => `start a task for ${botName}`,
@@ -177,3 +198,58 @@ export function shownArchived(
 ): ArchivedTask[] {
   return tasks.filter((task) => !gone.has(task.key) || gone.get(task.key) !== task.archivedAt);
 }
+
+/**
+ * The task a sheet, a question or a rename was opened on, as it was then: its session, whether it
+ * was archived, and whether its run was active, which is what Delete's and Stop and archive's
+ * questions say.
+ */
+export type HeldTask = {
+  key: string;
+  sessionId: string | null;
+  archived: boolean;
+  active: boolean;
+};
+
+export const heldListed = (task: Task): HeldTask => ({
+  key: task.key,
+  sessionId: task.sessionId,
+  archived: false,
+  active: isActive(task),
+});
+
+export const heldArchived = (task: ArchivedTask): HeldTask => ({
+  key: task.key,
+  sessionId: task.sessionId,
+  archived: true,
+  active: false,
+});
+
+/**
+ * Whether the task is still the one a choice was made on: the same session, archived or not as it
+ * was, and, for a question that said whether its run is stopped first (`active`), the same answer.
+ * An archived task listed again was restored, and one the Archived group, once read, no longer
+ * has under that session is another.
+ */
+export function sameTask(
+  held: HeldTask,
+  listed: readonly Task[],
+  archived: readonly ArchivedTask[] | null,
+  options: { active?: boolean } = {},
+): boolean {
+  const live = listed.find((task) => task.key === held.key);
+  if (held.archived) {
+    if (live) return false;
+    const row = archived?.find((task) => task.key === held.key);
+    return archived === null || (row !== undefined && row.sessionId === held.sessionId);
+  }
+  return (
+    live !== undefined &&
+    live.sessionId === held.sessionId &&
+    (options.active !== true || isActive(live) === held.active)
+  );
+}
+
+/** After a confirmed delete: the deleted session is gone, unless the key's row is another session now. */
+export const replacedSince = (held: HeldTask, listed: readonly Task[]): boolean =>
+  listed.some((task) => task.key === held.key && task.sessionId !== held.sessionId);

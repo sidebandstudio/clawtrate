@@ -3002,10 +3002,24 @@ describe("the iOS app", () => {
   it("F-022 F-056 F-277 F-278: on iPhone, paired with write, touching and holding a task offers Rename, Mark as unread, Archive and Delete; a rename shows in the list and on the gateway, Mark as unread marks it there, Archive moves it into the bot's Archived group and Restore brings it back, and Delete asks first in the desktop's words and removes it", async () => {
     const { key, title } = await gatewayTask("marlow", "Task actions check");
     const renamed = `${title} renamed`;
-    type Described = { session?: { label?: string; unread?: boolean; archived?: boolean } | null };
-    const described = async () =>
-      (await gatewayCall<Described>("sessions.describe", { key }).catch(() => ({}) as Described))
-        .session ?? null;
+    type Session = { sessionId?: string; label?: string; unread?: boolean; archived?: boolean };
+    // The gateway's row for the task, or null only when it answers that it has none: a read that
+    // fails fails the check, and is never taken for a task gone or restored.
+    const described = async (): Promise<Session | null> => {
+      const answer = await gatewayCall<{ session?: Session | null }>("sessions.describe", { key });
+      if (answer.session === null) return null;
+      if (!answer.session) throw new Error(`sessions.describe answered no row for ${key}`);
+      return answer.session;
+    };
+    const sessionId = (await described())?.sessionId;
+    if (!sessionId) throw new Error(`The gateway gave no session for ${key}`);
+    // The same session, there and not archived.
+    const listedAgain = async () => {
+      const found = await described();
+      return found?.sessionId === sessionId && found.archived !== true;
+    };
+    let deleted = false;
+    let failed = false;
     const row = { id: `task-${lit(key)}` };
     // Touch and hold the task's row: the system's sheet with what applies.
     const holdTask = (name: string, choice: string) =>
@@ -3095,10 +3109,7 @@ describe("the iOS app", () => {
         waitGone({ id: `archived-task-${lit(key)}` }, 30_000),
         scrollTo(row, "UP"),
       ]);
-      await until(
-        "the task restored on the gateway",
-        async () => (await described())?.archived !== true,
-      );
+      await until("the same task restored on the gateway", listedAgain);
 
       // Delete: asked first, in the desktop's words; Cancel keeps it, Delete removes it.
       await holdTask("task-actions-delete", lit("Delete…"));
@@ -3108,16 +3119,33 @@ describe("the iOS app", () => {
       ]);
       await shoot("task-actions-delete");
       await steps("task-actions-delete-cancel", [tap("Cancel"), see(row)]);
+      // Cancel kept it: the same session, still there.
+      expect(await listedAgain()).toBe(true);
       await holdTask("task-actions-delete-again", lit("Delete…"));
       await steps("task-actions-deleted", [
         waitFor(lit(`Delete “${renamed}”?`), 10_000),
         tap("Delete"),
         waitGone(row, 30_000),
       ]);
-      await until("the task gone from the gateway", async () => (await described()) === null);
+      await until(
+        "the gateway's answer that the task is gone",
+        async () => (await described()) === null,
+      );
+      deleted = true;
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
       await front?.close();
-      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+      // A task the check didn't delete is removed, and a removal that fails shows: it fails a
+      // check that passed, and is logged after the error of one that didn't.
+      if (!deleted)
+        await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(
+          (cleanup: unknown) => {
+            if (!failed) throw cleanup;
+            console.error(`Couldn't remove the check's task ${key}:`, cleanup);
+          },
+        );
     }
   });
 });

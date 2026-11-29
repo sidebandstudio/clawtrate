@@ -7,8 +7,11 @@
 // "Archived" group opens under its tasks, and Restore brings a task back. A hold opens the sheet
 // only when the list stayed still under the finger. As a message's sheet, a task's acts only where
 // it was opened: on the gateway the list was opened on (`useOpenedOn`), once the list shown comes
-// from it (`sendWait`), with the list still there and in front, and the task still listed. A choice
-// made otherwise does nothing, and another gateway's name puts an open sheet away.
+// from it (`sendWait`), with the list still there, in front and writing; and only on the session
+// of the task it was opened on, archived or not as it was, and for Delete and Stop and archive
+// with its run as the question said. A newer sheet or question takes an older one's place, and
+// each is answered once. A choice that can't act says why. Every word handed to the system, and
+// every announcement, is scrubbed of the credentials this host holds (`redact`).
 
 import {
   ACTIVE_RUN_MESSAGE,
@@ -39,9 +42,9 @@ import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { rowTime } from "../../../../packages/ui/src/format.ts";
 import {
   ARCHIVED_WORDS,
-  couldnt,
   deleteQuestion,
   isActive,
+  NOTICE_MS,
   stopAndArchiveQuestion,
   TASK_FAILED,
   TASK_SAID,
@@ -50,21 +53,26 @@ import {
 } from "../../../../packages/ui/src/task-menu.ts";
 import { draftKey } from "../drafts.ts";
 import { useOpenedOn } from "../gateway-read.ts";
-import { COMPOSER_WORDS, sendWait } from "../presentation/composer.ts";
+import { COMPOSER_WORDS, refusalWords, sendWait } from "../presentation/composer.ts";
 import {
   archivedSheet,
   archivedTaskActions,
   archivedTaskWords,
   asLabel,
+  heldArchived,
+  heldListed,
   heldTaskActions,
-  heldTaskWords,
   leavesNoTask,
   pendingRenames,
+  replacedSince,
+  sameTask,
   shownArchived,
   shownTitle,
+  spokenTaskWords,
   stillOn,
   TASK_ACTION_WORDS as W,
   taskSheet,
+  type HeldTask,
   type HeldTaskAction,
   type Renaming,
   type TaskSheet,
@@ -78,14 +86,14 @@ import { Button, Txt } from "./ui.tsx";
 /** How long a finger holds a task before its sheet opens, as iOS's own long press. */
 export const HOLD_MS = 500;
 
-const say = (words: string) =>
-  AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
-
 /** A line under the list: a refusal, or what an action did beyond its name, with Restore. */
 type Notice = {
   text: string;
   tone: "danger" | "info";
-  restore?: { key: string; title: string; at: GatewayStamp };
+  /** The way back from an archive, offered once the list no longer has the task. */
+  restore?: { task: { key: string; title: string }; held: HeldTask; at: GatewayStamp };
+  /** The list no longer has the task: Restore can be offered; listed again, the line goes. */
+  left?: boolean;
 };
 
 /** What a row is given to be held: the long press and VoiceOver's actions, or nothing. */
@@ -146,30 +154,26 @@ export function useTaskActions({
   useEffect(() => {
     if (!onItsGateway) dismiss();
   }, [onItsGateway]);
-  /** The list is still here, in front, on the gateway `at` was opened on, and writes. */
-  const still = (at: GatewayStamp) => {
-    const now = latest.current;
-    return (
-      mounted.current &&
-      AppState.currentState === "active" &&
-      sameStamp(at, now.opened) &&
-      sendWait(at, now.state) === null &&
-      canWrite(now.state.connection)
-    );
-  };
+  // The newest sheet or question: an older one's answer acts on nothing.
+  const asked = useRef(0);
+  // The archived tasks the group read last, for a choice on one of them.
+  const archivedRead = useRef<ArchivedTask[] | null>(null);
   // How many times the list has scrolled: a hold it scrolled during opens nothing.
   const scrolls = useRef(0);
   const heldAt = useRef<number | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [renames, setRenames] = useState<Renaming[]>([]);
-  const [renaming, setRenaming] = useState<{ task: Task; at: GatewayStamp } | null>(null);
+  const [renaming, setRenaming] = useState<{
+    task: Task;
+    held: HeldTask;
+    at: GatewayStamp;
+  } | null>(null);
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   // Archived tasks this phone deleted or restored: gone from the group at once.
   const [gone, setGone] = useState<ReadonlyMap<string, number | null>>(() => new Map());
 
   const tasks = state.tasksByBot[bot.id] ?? [];
-  const listed = (key: string) =>
-    (latest.current.state.tasksByBot[bot.id] ?? []).find((task) => task.key === key);
+  const listedNow = () => latest.current.state.tasksByBot[bot.id] ?? [];
   // A rename sheet belongs to its task on its gateway: either gone, it closes and sends nothing.
   if (
     renaming &&
@@ -178,20 +182,52 @@ export function useTaskActions({
     setRenaming(null);
   const settled = pendingRenames(renames, tasks);
   if (settled !== renames) setRenames(settled);
+  // The Restore line: offered once the list no longer has the task, gone once it has it again.
+  const restoring = notice?.restore;
+  if (restoring) {
+    const listed = tasks.some((task) => task.key === restoring.task.key);
+    if (!listed && !notice.left) setNotice({ ...notice, left: true });
+    else if (listed && notice.left) setNotice(null);
+  }
+  // Every line goes after the desktop's time for it.
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [notice?.text, notice?.restore]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Said by VoiceOver, scrubbed. */
+  const say = (words: string) =>
+    AccessibilityInfo.announceForAccessibilityWithOptions(redact(words), { queue: true });
   const tell = (next: Notice) => {
     if (!mounted.current) return;
-    setNotice(next);
-    say(next.text);
+    const text = redact(next.text);
+    setNotice({ ...next, text });
+    say(text);
   };
-  /** Run an action; a refusal is said in the notice, scrubbed of any credential. */
+  /** Run an action; a refusal is said in the notice, scrubbed and cut as the composer's are. */
   const run = async (what: string, action: () => Promise<void>) => {
     try {
       await action();
     } catch (failure) {
-      tell({ text: redact(couldnt(what, failure)), tone: "danger" });
+      tell({ text: `Couldn't ${what}. ${refusalWords(failure, redact)}`, tone: "danger" });
     }
   };
+  /** Why a choice opened on `at` sends nothing now: the list gone, behind, elsewhere, or reading only. */
+  const notHere = (at: GatewayStamp): string | null => {
+    const now = latest.current;
+    const fine =
+      mounted.current &&
+      AppState.currentState === "active" &&
+      sameStamp(at, now.opened) &&
+      sendWait(at, now.state) === null &&
+      canWrite(now.state.connection);
+    return fine ? null : W.connectionChanged;
+  };
+  /** Why a choice on `held` sends nothing now: as `notHere`, or the task isn't that one any more. */
+  const changed = (at: GatewayStamp, held: HeldTask, options: { active?: boolean } = {}) =>
+    notHere(at) ??
+    (sameTask(held, listedNow(), archivedRead.current, options) ? null : W.taskChanged);
   const marked = (key: string, on: boolean) =>
     mounted.current &&
     setBusy((all) => {
@@ -203,38 +239,77 @@ export function useTaskActions({
   const goneFromArchive = (task: { key: string; archivedAt?: number | null }) =>
     mounted.current && setGone((all) => new Map(all).set(task.key, task.archivedAt ?? null));
 
-  /** The desktop's question, as the system's alert: Cancel first, then the action. */
-  const ask = (question: TaskQuestion, at: GatewayStamp, tone: "danger" | null, act: () => void) =>
+  /** The system's sheet, its words scrubbed; a newer sheet or question takes its place. */
+  const showSheet = (sheet: TaskSheet, chosen: (index: number) => void) => {
+    const ticket = (asked.current += 1);
+    showing.current = true;
+    ActionSheetIOS.showActionSheetWithOptions(
+      {
+        ...sheet,
+        title: redact(sheet.title),
+        ...(sheet.message === undefined ? {} : { message: redact(sheet.message) }),
+        options: sheet.options.map(redact),
+        userInterfaceStyle: scheme,
+      },
+      (index) => {
+        showing.current = false;
+        if (index === sheet.cancelButtonIndex) return;
+        if (ticket !== asked.current) return tell({ text: W.taskChanged, tone: "danger" });
+        chosen(index);
+      },
+    );
+  };
+
+  /**
+   * The desktop's question, as the system's alert, scrubbed: Cancel first, then the action, which
+   * acts once, only while it is the newest question, and only on the task as the question said it.
+   */
+  const ask = (
+    question: TaskQuestion,
+    at: GatewayStamp,
+    held: HeldTask,
+    tone: "danger" | null,
+    act: () => void,
+  ) => {
+    const ticket = (asked.current += 1);
+    let answered = false;
     Alert.alert(
-      question.title,
-      question.body.join("\n\n"),
+      redact(question.title),
+      redact(question.body.join("\n\n")),
       [
-        { text: W.cancel, style: "cancel" },
+        { text: redact(W.cancel), style: "cancel", onPress: () => void (answered = true) },
         {
-          text: question.confirm,
+          text: redact(question.confirm),
           style: tone === "danger" ? "destructive" : "default",
           onPress: () => {
-            // Answered once the list has gone or left its gateway: nothing is sent, and the
-            // person, who asked for it, is told.
-            if (!still(at)) return tell({ text: W.connectionChanged, tone: "danger" });
+            if (answered) return;
+            answered = true;
+            if (ticket !== asked.current) return tell({ text: W.taskChanged, tone: "danger" });
+            asked.current += 1;
+            const why = changed(at, held, { active: true });
+            if (why) return tell({ text: why, tone: "danger" });
             act();
           },
         },
       ],
       { userInterfaceStyle: scheme },
     );
+  };
 
   /**
-   * After a listed task left: its open chat goes back to the list with `words` (unless a line of
-   * its own already says what happened), and F-424's Main follows, on the same gateway only.
+   * After a listed task left: unless its key is another session's now, its open chat goes back to
+   * the list with `words` (unless a line of its own already says what happened), and F-424's Main
+   * follows, on the same gateway only.
    */
-  const afterRemoval = async (task: Task, at: GatewayStamp, words: string | null) => {
-    if (latest.current.openKey === task.key) {
-      latest.current.onTaskGone(task.key);
+  const afterRemoval = async (held: HeldTask, at: GatewayStamp, words: string | null) => {
+    const listed = listedNow();
+    if (replacedSince(held, listed)) return;
+    if (latest.current.openKey === held.key) {
+      latest.current.onTaskGone(held.key);
       if (words) tell({ text: words, tone: "info" });
     }
-    if (!leavesNoTask(latest.current.state.tasksByBot[bot.id] ?? [], task.key)) return;
-    if (!still(at) || latest.current.state.connection.status !== "connected") return;
+    if (!leavesNoTask(listed, held.key)) return;
+    if (notHere(at) || latest.current.state.connection.status !== "connected") return;
     await run(W.newMainFailed(bot.name), async () => {
       await send({ type: "newMainTask", botId: bot.id });
     });
@@ -246,7 +321,7 @@ export function useTaskActions({
     });
 
   const archive = (task: Task, at: GatewayStamp) => {
-    const act = async (stop: boolean) => {
+    const act = async (stop: boolean, held: HeldTask) => {
       const { stoppedRun } = await send({ type: "archiveTask", key: task.key, stop, stamp: at });
       say(TASK_SAID.archived(task.title));
       // The gateway's archive ends anything running in the task: a run that had just started is
@@ -255,23 +330,31 @@ export function useTaskActions({
         tell({
           text: TASK_SAID.stoppedByArchive,
           tone: "info",
-          restore: { key: task.key, title: task.title, at },
+          restore: {
+            task: { key: task.key, title: task.title },
+            held: { ...held, archived: true },
+            at,
+          },
         });
-      await afterRemoval(task, at, stoppedRun ? null : TASK_SAID.archived(task.title));
+      await afterRemoval(held, at, stoppedRun ? null : TASK_SAID.archived(task.title));
     };
-    const askStop = () =>
+    // The question says the task is working: its answer acts only while the list says so too.
+    const askStop = () => {
+      const held = { ...heldListed(task), active: true };
       ask(
         stopAndArchiveQuestion(task.title, bot.name),
         at,
+        held,
         null,
-        () => void run(TASK_FAILED.archive(task.title), () => act(true)),
+        () => void run(TASK_FAILED.archive(task.title), () => act(true, held)),
       );
+    };
     if (isActive(task)) return askStop();
     // The task may have started working since its row was drawn: the engine sends nothing then,
     // and the person gets the same question as for a task that was already working.
     void run(TASK_FAILED.archive(task.title), async () => {
       try {
-        await act(false);
+        await act(false, heldListed(task));
       } catch (failure) {
         if (failure instanceof Error && failure.message.includes(ACTIVE_RUN_MESSAGE)) askStop();
         else throw failure;
@@ -282,30 +365,30 @@ export function useTaskActions({
   /** Restore names no gateway of its own: it goes only while the list is on the one it was read on. */
   const restore = (
     task: { key: string; title: string; archivedAt?: number | null },
+    held: HeldTask,
     at: GatewayStamp,
   ) => {
-    if (!still(at)) return;
+    const why = changed(at, held);
+    if (why) return tell({ text: why, tone: "danger" });
     void run(TASK_FAILED.restore(task.title), async () => {
       await send({ type: "restoreTask", key: task.key });
       goneFromArchive(task);
-      if (mounted.current) setNotice(null);
+      if (mounted.current) setNotice((was) => (was?.restore?.task.key === task.key ? null : was));
       say(TASK_SAID.restored(task.title));
     });
   };
 
   /** Delete, asked first. A listed task leaves its list; an archived one, the group. */
   const remove = (
-    task: { key: string; title: string; status?: Task["status"]; archivedAt?: number | null },
+    task: { key: string; title: string; archivedAt?: number | null },
+    held: HeldTask,
     at: GatewayStamp,
-    listedTask: Task | null,
+    listed: boolean,
   ) =>
     ask(
-      deleteQuestion(
-        task.title,
-        bot.name,
-        task.status !== undefined && isActive({ status: task.status }),
-      ),
+      deleteQuestion(task.title, bot.name, held.active),
       at,
+      held,
       "danger",
       () =>
         void run(W.deleteFailed(task.title), async () => {
@@ -315,36 +398,30 @@ export function useTaskActions({
           } finally {
             marked(task.key, false);
           }
+          say(TASK_SAID.deleted(task.title));
+          // The key is another session's now: its words and its chat are that one's, and stay.
+          if (replacedSince(held, listedNow())) return;
           // Its draft and the words held from it, on the gateway it was deleted from, go with it.
           drafts.drop(draftKey(at, task.key));
-          say(TASK_SAID.deleted(task.title));
-          if (listedTask) await afterRemoval(listedTask, at, TASK_SAID.deleted(task.title));
+          if (listed) await afterRemoval(held, at, TASK_SAID.deleted(task.title));
           else goneFromArchive(task);
         }),
     );
 
-  const choose = (action: HeldTaskAction, held: Task, unread: boolean, at: GatewayStamp) => {
-    // Chosen once the list has gone, left the front or its gateway, or the task left the list.
-    const task = listed(held.key);
-    if (!still(at) || !task) return;
+  const choose = (action: HeldTaskAction, held: HeldTask, unread: boolean, at: GatewayStamp) => {
+    const why = changed(at, held);
+    if (why) return tell({ text: why, tone: "danger" });
+    const task = listedNow().find((each) => each.key === held.key)!;
     switch (action) {
       case "rename":
-        return setRenaming({ task, at });
+        return setRenaming({ task, held, at });
       case "mark":
         return mark(task, !unread, at);
       case "archive":
         return archive(task, at);
       case "delete":
-        return remove(task, at, task);
+        return remove(task, heldListed(task), at, true);
     }
-  };
-
-  const showSheet = (sheet: TaskSheet, chosen: (index: number) => void) => {
-    showing.current = true;
-    ActionSheetIOS.showActionSheetWithOptions({ ...sheet, userInterfaceStyle: scheme }, (index) => {
-      showing.current = false;
-      chosen(index);
-    });
   };
 
   /** A listed task's row: held, its sheet; with VoiceOver, the same choices as actions. */
@@ -353,6 +430,7 @@ export function useTaskActions({
     // Nothing to offer while the list isn't the opened gateway's, or a delete of it is out.
     if (actions.length === 0 || !here || busy.has(task.key)) return {};
     const at = opened;
+    const held = heldListed(task);
     return {
       delayLongPress: HOLD_MS,
       onPressIn: () => {
@@ -360,28 +438,32 @@ export function useTaskActions({
       },
       onLongPress: () => {
         // The list moved under the finger: no sheet, and it stays where it went.
-        if (heldAt.current !== scrolls.current || !still(at)) return;
+        if (heldAt.current !== scrolls.current) return;
+        const why = notHere(at);
+        if (why) return tell({ text: why, tone: "danger" });
         showSheet(taskSheet(task, actions, unread), (index) => {
           const action = actions[index];
-          if (action) choose(action, task, unread, at);
+          if (action) choose(action, held, unread, at);
         });
       },
       accessibilityActions: actions.map((action) => ({
         name: action,
-        label: heldTaskWords(action, task, unread),
+        label: redact(spokenTaskWords(action, task, unread)),
       })),
       onAccessibilityAction: ({ nativeEvent }) => {
         const action = actions.find((each) => each === nativeEvent.actionName);
-        if (action) choose(action, task, unread, at);
+        if (action) choose(action, held, unread, at);
       },
     };
   };
 
   /** An archived task: Restore, or Delete asked first, from the read it came from. */
   const archivedChoice = (task: ArchivedTask, action: ArchivedMenuItem, at: GatewayStamp) => {
-    if (!still(at)) return;
-    if (action === "restore") restore(task, at);
-    else remove(task, at, null);
+    const held = heldArchived(task);
+    const why = changed(at, held);
+    if (why) return tell({ text: why, tone: "danger" });
+    if (action === "restore") restore(task, held, at);
+    else remove(task, held, at, false);
   };
 
   return {
@@ -396,20 +478,24 @@ export function useTaskActions({
     notice: notice && (
       <TaskNotice
         notice={notice}
-        onRestore={(restoring) => restore(restoring, restoring.at)}
+        onRestore={({ task, held, at }) => restore(task, held, at)}
         onDismiss={() => setNotice(null)}
       />
     ),
     sheet: renaming && (
       <RenameSheet
         key={renaming.task.key}
-        task={renaming.task}
+        title={redact(renaming.task.title)}
+        say={say}
         onCancel={() => setRenaming(null)}
         onSave={(label) => {
-          const { task, at } = renaming;
-          // As Send does: while the list waits for its gateway, the words stay in the field.
+          const { task, held, at } = renaming;
+          // As Send does: while the list waits for its gateway, the words stay in the field; and
+          // they stay while the list is behind, reads only, or the task is another now.
           const waits = sendWait(at, latest.current.state);
           if (waits) return COMPOSER_WORDS[waits];
+          const why = changed(at, held);
+          if (why) return why;
           setRenaming(null);
           setNotice(null);
           setRenames((all) => [
@@ -447,8 +533,12 @@ export function useTaskActions({
         opened={opened}
         here={here}
         now={now}
+        onRead={(read) => {
+          archivedRead.current = read;
+        }}
         onHold={(task, at) => {
-          if (!still(at)) return;
+          const why = notHere(at);
+          if (why) return tell({ text: why, tone: "danger" });
           const actions = archivedTaskActions(true);
           showSheet(archivedSheet(task, actions), (index) => {
             const action = actions[index];
@@ -495,11 +585,11 @@ function TaskNotice({
       >
         {notice.text}
       </Txt>
-      {notice.restore && (
+      {notice.restore && notice.left && (
         <Button
           testID="task-notice-restore"
           label={ARCHIVED_RESTORE}
-          spoken={`${ARCHIVED_RESTORE} ${notice.restore.title}`}
+          spoken={notice.text}
           style={{ minHeight: TOUCH.taskRow }}
           onPress={() => onRestore(notice.restore!)}
         />
@@ -521,32 +611,38 @@ const ARCHIVED_RESTORE = archivedTaskWords("restore");
  * empty name says so; the same name closes it, sending nothing.
  */
 function RenameSheet({
-  task,
+  title,
+  say,
   onCancel,
   onSave,
 }: {
-  task: Task;
+  /** The task's title as shown: scrubbed. */
+  title: string;
+  say: (words: string) => void;
   onCancel: () => void;
   /** Sends it and closes, or answers why it waits, the words staying in the field. */
   onSave: (label: string) => string | null;
 }) {
   const { c, scheme } = useTheme();
   const reduce = useReduceMotion(true);
-  const [value, setValue] = useState(task.title);
+  const [value, setValue] = useState(title);
   const [error, setError] = useState<string | null>(null);
+  // Sent once: a second press before the sheet has gone sends nothing more.
+  const sent = useRef(false);
   const save = () => {
+    if (sent.current) return;
     const label = asLabel(value);
     if (!label) {
       setError(W.empty);
       say(W.empty);
       return;
     }
-    if (label === task.title) return onCancel();
+    if (label === title) return onCancel();
     const waits = onSave(label);
     if (waits) {
       setError(waits);
       say(waits);
-    }
+    } else sent.current = true;
   };
   return (
     <Modal
@@ -606,7 +702,7 @@ function RenameSheet({
             returnKeyType="done"
             submitBehavior="blurAndSubmit"
             onSubmitEditing={save}
-            placeholder={task.title}
+            placeholder={title}
             placeholderTextColor={c["text-faint"]}
             keyboardAppearance={scheme}
             style={{
@@ -650,6 +746,7 @@ function ArchivedGroup({
   opened,
   here,
   now,
+  onRead,
   onHold,
   onAction,
 }: {
@@ -661,6 +758,8 @@ function ArchivedGroup({
   opened: GatewayStamp;
   here: boolean;
   now: number;
+  /** Each read's tasks, or null when none is shown. */
+  onRead: (tasks: ArchivedTask[] | null) => void;
   onHold: (task: ArchivedTask, at: GatewayStamp) => void;
   onAction: (task: ArchivedTask, action: ArchivedMenuItem, at: GatewayStamp) => void;
 }) {
@@ -685,7 +784,8 @@ function ArchivedGroup({
         setError(null);
       },
       (failure: unknown) => {
-        if (current) setError(failure instanceof Error ? failure.message : String(failure));
+        // Scrubbed and cut as the composer's refusals are.
+        if (current) setError(refusalWords(failure, redact));
       },
     );
     return () => {
@@ -693,9 +793,11 @@ function ArchivedGroup({
     };
     // `at` is read again when `reads` changes, which names it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, send, bot.id, keys, goneKeys, kinds, reads]);
+  }, [open, send, redact, bot.id, keys, goneKeys, kinds, reads]);
   // Rows read on another gateway are not shown as this one's.
-  const rows = list && at && sameStamp(list.at, at) ? shownArchived(list.tasks, gone) : null;
+  const read = list && at && sameStamp(list.at, at) ? list.tasks : null;
+  const rows = read && shownArchived(read, gone);
+  useEffect(() => onRead(open ? read : null), [open, read, onRead]);
   return (
     <View testID="archived-group" style={{ marginTop: S["space-2"] }}>
       <Pressable
@@ -732,7 +834,7 @@ function ArchivedGroup({
               accessibilityRole="alert"
               style={{ padding: S["space-3"] }}
             >
-              {redact(ARCHIVED_WORDS.failed(error))}
+              {ARCHIVED_WORDS.failed(error)}
             </Txt>
           ) : rows === null ? (
             <Txt

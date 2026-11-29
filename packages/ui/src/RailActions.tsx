@@ -21,7 +21,7 @@ import { useBridge, useClawtrateState } from "./bridge.tsx";
 import type { ShownStamp } from "./stamp.ts";
 import { rowTime } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
-import { ARCHIVED_WORDS, couldnt } from "./task-menu.ts";
+import { ARCHIVED_WORDS, couldnt, NOTICE_MS } from "./task-menu.ts";
 
 export { isActive, neighbour } from "./task-menu.ts";
 
@@ -462,7 +462,7 @@ export function useActionRunner(announce: (text: string) => void) {
   const [notice, setNotice] = useState<RailNotice | null>(null);
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(null), 8000);
+    const timer = setTimeout(() => setNotice(null), NOTICE_MS);
     return () => clearTimeout(timer);
   }, [notice]);
   const run = useCallback(

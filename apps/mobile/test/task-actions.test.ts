@@ -18,9 +18,14 @@ import {
   asLabel,
   heldTaskActions,
   leavesNoTask,
+  heldArchived,
+  heldListed,
   pendingRenames,
+  replacedSince,
+  sameTask,
   shownArchived,
   shownTitle,
+  spokenTaskWords,
   stillOn,
   taskSheet,
   type Renaming,
@@ -234,5 +239,57 @@ describe("a deleted task's draft", () => {
     await next.ready;
     expect(next.get("gateway-a|agent:otto:disk")).toBe("");
     expect(next.returned("gateway-a|agent:otto:disk")).toBe(false);
+  });
+});
+
+describe("the session a choice was made on", () => {
+  const archived = (change: Partial<ArchivedTask> = {}): ArchivedTask => ({
+    key: "agent:otto:disk",
+    botId: "otto",
+    sessionId: "s-disk",
+    title: "Disk space",
+    preview: null,
+    archivedAt: 5,
+    updatedAt: 4,
+    ...change,
+  });
+
+  it("a listed task is the same while its key has that session; Delete's and Stop and archive's answer also needs its run as the question said", () => {
+    const held = heldListed(task());
+    expect(sameTask(held, [task()], null)).toBe(true);
+    expect(sameTask(held, [task({ sessionId: "s-new" })], null)).toBe(false);
+    expect(sameTask(held, [], null)).toBe(false);
+    expect(sameTask(held, [task({ status: "running" })], null)).toBe(true);
+    expect(sameTask(held, [task({ status: "running" })], null, { active: true })).toBe(false);
+    expect(
+      sameTask({ ...held, active: true }, [task({ status: "running" })], null, { active: true }),
+    ).toBe(true);
+  });
+
+  it("an archived task is the same while it is not listed again and the group, once read, has that session", () => {
+    const held = heldArchived(archived());
+    expect(sameTask(held, [], null)).toBe(true);
+    expect(sameTask(held, [], [archived()])).toBe(true);
+    expect(sameTask(held, [], [archived({ sessionId: "s-other" })])).toBe(false);
+    expect(sameTask(held, [], [])).toBe(false);
+    // Restored elsewhere.
+    expect(sameTask(held, [task()], [archived()])).toBe(false);
+  });
+
+  it("F-278: after a confirmed delete, the key's row with another session is a replacement, kept with its words", () => {
+    const held = heldListed(task());
+    expect(replacedSince(held, [task({ sessionId: "s-new" })])).toBe(true);
+    expect(replacedSince(held, [task()])).toBe(false);
+    expect(replacedSince(held, [])).toBe(false);
+  });
+
+  it("VoiceOver's Archive says what the sheet says under its title; one that asks says so in its name", () => {
+    expect(spokenTaskWords("archive", task(), false)).toBe(
+      "Archive: ends anything running in this task.",
+    );
+    expect(spokenTaskWords("archive", task({ status: "running" }), false)).toBe(
+      "Stop and archive…",
+    );
+    expect(spokenTaskWords("mark", task(), true)).toBe("Mark as read");
   });
 });

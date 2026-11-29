@@ -24,6 +24,7 @@ import {
   type FakeGateway,
 } from "../../../packages/core/test/fake-gateway.ts";
 import { READ_SCOPES } from "../../../packages/core/src/scopes.ts";
+import type * as TaskMenu from "../../../packages/ui/src/task-menu.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createDrafts, draftKey, type Drafts } from "../src/drafts.ts";
 import { useGatewayRead } from "../src/gateway-read.ts";
@@ -58,6 +59,8 @@ const native = vi.hoisted(() => ({
   dismissed: 0,
   alerts: [] as Asked[],
   reduceMotion: false,
+  /** The app in front, or not, as iOS reports it. */
+  appState: "active",
 }));
 
 vi.mock("react-native", async () => {
@@ -91,7 +94,12 @@ vi.mock("react-native", async () => {
       isReduceMotionEnabled: async () => native.reduceMotion,
     },
     // In the foreground: the open chat reads its task.
-    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    AppState: {
+      get currentState() {
+        return native.appState;
+      },
+      addEventListener: () => ({ remove: () => {} }),
+    },
   };
 });
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
@@ -100,6 +108,11 @@ vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
+}));
+// The line after an action goes after the desktop's time, shorter here so a check can see it go.
+vi.mock("../../../packages/ui/src/task-menu.ts", async (load) => ({
+  ...(await load<typeof TaskMenu>()),
+  NOTICE_MS: 1500,
 }));
 vi.mock("../src/host/index.ts", () => ({
   createIosHost: () => {
@@ -119,6 +132,7 @@ beforeEach(() => {
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
   native.announced = [];
   native.sheets = [];
+  native.appState = "active";
   native.dismissed = 0;
   native.alerts = [];
 });
@@ -258,7 +272,13 @@ type Drawn = {
 /** Otto's task list, drawn from the client's state; `openKey`'s chat beside it reads its task. */
 async function draw(
   client: ClawtrateClient,
-  screen: { openKey?: string; dark?: boolean; refuse?: (c: BridgeCommand) => Error | null } = {},
+  screen: {
+    openKey?: string;
+    dark?: boolean;
+    refuse?: (c: BridgeCommand) => Error | null;
+    /** What the app's runtime answers in place of core's, given core's answer. */
+    answer?: (command: BridgeCommand, result: unknown) => unknown;
+  } = {},
   drafts: Drafts = createDrafts(memoryStorage(), client.store),
 ): Promise<Drawn> {
   const session = createBridgeSession(client);
@@ -266,7 +286,9 @@ async function draw(
   const send = (command: BridgeCommand) => {
     commands.push(command);
     const refused = screen.refuse?.(command);
-    return refused ? Promise.reject(refused) : session.apply(command);
+    if (refused) return Promise.reject(refused);
+    const applied = session.apply(command);
+    return screen.answer ? applied.then((result) => screen.answer!(command, result)) : applied;
   };
   const runtime = {
     client,
@@ -393,7 +415,7 @@ describe("touching and holding a task on iPhone", () => {
     expect(row(drawn, DISK).props.accessibilityActions).toEqual([
       { name: "rename", label: "Rename" },
       { name: "mark", label: "Mark as unread" },
-      { name: "archive", label: "Archive" },
+      { name: "archive", label: "Archive: ends anything running in this task." },
       { name: "delete", label: "Delete…" },
     ]);
     // A row's target is the 44-point task row, as before.
@@ -609,7 +631,7 @@ describe("Archive and Restore (F-277)", () => {
         title: "Stop and archive “Disk space”?",
         message: "Otto is still working on this task. Archiving it stops its run first.",
         buttons: [
-          { text: "Cancel", style: "cancel" },
+          { text: "Cancel", style: "cancel", onPress: expect.any(Function) },
           { text: "Stop and archive", style: "default", onPress: expect.any(Function) },
         ],
         options: { userInterfaceStyle: "light" },
@@ -636,11 +658,18 @@ describe("Archive and Restore (F-277)", () => {
     const { client, gateway, rows } = await phone();
     const drawn = await draw(client);
     // The gateway knows of a run the list doesn't show yet.
-    rows.set(DISK, { ...rows.get(DISK)!, hasActiveRun: true });
+    const working = { ...rows.get(DISK)!, hasActiveRun: true };
+    rows.set(DISK, working);
     await choose((await hold(drawn, DISK))!, "Archive");
     await settle(() => native.alerts.length === 1);
     expect(native.alerts[0]!.title).toBe("Stop and archive “Disk space”?");
     expect(writes(gateway)).toEqual([]);
+    // The list learns of the run, as the question said: Stop and archive goes.
+    gateway.emit("sessions.changed", { ...working, sessionKey: DISK });
+    await settle(() => client.state.tasksByBot.otto?.[0]?.status === "running");
+    await answer("Stop and archive");
+    await settle(() => gateway.calls("sessions.patch").length === 1);
+    expect(gateway.calls("chat.abort")).toEqual([{ sessionKey: DISK }]);
     client.stop();
   });
 });
@@ -667,7 +696,7 @@ describe("Delete (F-278)", () => {
         message:
           "This removes the task and its conversation from the gateway. It can't be undone. What Otto saved to memory during it stays.",
         buttons: [
-          { text: "Cancel", style: "cancel" },
+          { text: "Cancel", style: "cancel", onPress: expect.any(Function) },
           { text: "Delete", style: "destructive", onPress: expect.any(Function) },
         ],
         options: { userInterfaceStyle: "light" },
@@ -709,7 +738,20 @@ describe("Delete (F-278)", () => {
     );
     await answer("Delete");
     await settle(() => gateway.calls("sessions.delete").length === 1);
-    expect(gateway.calls("chat.abort")).toEqual([{ sessionKey: DISK }]);
+    // Its run stopped first, then the task archived, then deleted with its transcript.
+    expect(
+      gateway.requests
+        .filter((each) => ["chat.abort", "sessions.patch", "sessions.delete"].includes(each.method))
+        .map((each) => [each.method, each.params]),
+    ).toEqual([
+      ["chat.abort", { sessionKey: DISK }],
+      ["sessions.patch", { key: DISK, archived: true, expectedSessionId: "s-disk" }],
+      [
+        "sessions.delete",
+        { key: DISK, archivedOnly: true, deleteTranscript: true, expectedSessionId: "s-disk" },
+      ],
+    ]);
+    await settle(() => all(drawn, `task-${DISK}`).length === 0);
     client.stop();
   });
 
@@ -770,6 +812,9 @@ describe("bound to the gateway and task it was opened for", () => {
     // The list stays the one opened on the first gateway: no hold offers anything there.
     expect(await hold(drawn, DISK)).toBeUndefined();
     expect(row(drawn, DISK).props.accessibilityActions).toBeUndefined();
+    expect(notice(drawn)).toBe(
+      "The connection changed since this screen was read, so nothing was sent. Look again, then try again.",
+    );
     client.stop();
   });
 
@@ -942,6 +987,305 @@ describe("at the largest text size, in dark, and with Reduce Motion", () => {
     await settle(
       () => moving.renderer.root.findByType("Modal" as never).props.animationType === "slide",
     );
+    client.stop();
+  });
+});
+
+const CHANGED =
+  "This task changed since it was shown, so nothing was sent. Look again, then try again.";
+const CONNECTION =
+  "The connection changed since this screen was read, so nothing was sent. Look again, then try again.";
+
+describe("acting only on the session a choice was made on", () => {
+  /** The key's row is another session now: the task was deleted and made again under it. */
+  async function replaced(client: ClawtrateClient, gateway: FakeGateway, rows: Map<string, Row>) {
+    const next = { ...rows.get(DISK)!, sessionId: "s-new", updatedAt: 40 };
+    rows.set(DISK, next);
+    gateway.emit("sessions.changed", { ...next, sessionKey: DISK });
+    await settle(
+      () => client.state.tasksByBot.otto?.find((t) => t.key === DISK)?.sessionId === "s-new",
+    );
+  }
+
+  it("F-278: a Delete answered once the key is another session's sends nothing and says the task changed", async () => {
+    const { client, gateway, rows } = await phone();
+    const drawn = await draw(client);
+    await choose((await hold(drawn, DISK))!, "Delete…");
+    await replaced(client, gateway, rows);
+    await answer("Delete");
+    expect(writes(gateway)).toEqual([]);
+    expect(gateway.calls("chat.abort")).toEqual([]);
+    expect(notice(drawn)).toBe(CHANGED);
+    client.stop();
+  });
+
+  it("F-278: a Delete whose question said nothing of a run sends nothing once a run has started", async () => {
+    const { client, gateway, rows } = await phone();
+    const drawn = await draw(client);
+    await choose((await hold(drawn, DISK))!, "Delete…");
+    expect(native.alerts[0]!.message).not.toContain("Its run is stopped first.");
+    const working = { ...rows.get(DISK)!, hasActiveRun: true };
+    rows.set(DISK, working);
+    gateway.emit("sessions.changed", { ...working, sessionKey: DISK });
+    await settle(() => client.state.tasksByBot.otto?.[0]?.status === "running");
+    await answer("Delete");
+    expect(writes(gateway)).toEqual([]);
+    expect(gateway.calls("chat.abort")).toEqual([]);
+    expect(notice(drawn)).toBe(CHANGED);
+    client.stop();
+  });
+
+  it("F-277: a Stop and archive answered once the run has ended sends nothing and says the task changed", async () => {
+    const { client, gateway, rows } = await phone([
+      { ...DISK_ROW, hasActiveRun: true },
+      BACKUPS_ROW,
+    ]);
+    const drawn = await draw(client);
+    await choose((await hold(drawn, DISK))!, "Stop and archive…");
+    const idle = { ...rows.get(DISK)!, hasActiveRun: false };
+    rows.set(DISK, idle);
+    gateway.emit("sessions.changed", { ...idle, sessionKey: DISK });
+    await settle(() => client.state.tasksByBot.otto?.[0]?.status !== "running");
+    await answer("Stop and archive");
+    expect(writes(gateway)).toEqual([]);
+    expect(gateway.calls("chat.abort")).toEqual([]);
+    expect(notice(drawn)).toBe(CHANGED);
+    client.stop();
+  });
+
+  it("each question acts once", async () => {
+    const { client, gateway } = await phone();
+    const drawn = await draw(client);
+    await choose((await hold(drawn, DISK))!, "Delete…");
+    const asked = native.alerts.at(-1)!;
+    await act(async () => {
+      asked.buttons[1]!.onPress!();
+      asked.buttons[1]!.onPress!();
+    });
+    await settle(() => gateway.calls("sessions.delete").length === 1);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(gateway.calls("sessions.delete")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("a question answered Cancel acts on nothing after, and a second press says nothing", async () => {
+    const { client, gateway } = await phone();
+    const drawn = await draw(client);
+    await choose((await hold(drawn, DISK))!, "Delete…");
+    const asked = native.alerts.at(-1)!;
+    await act(async () => {
+      asked.buttons[0]!.onPress!();
+      asked.buttons[1]!.onPress!();
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(writes(gateway)).toEqual([]);
+    expect(all(drawn, "task-notice")).toHaveLength(0);
+    client.stop();
+  });
+
+  it("a sheet answered after a newer one opened sends nothing and says so", async () => {
+    const { client, gateway } = await phone();
+    const drawn = await draw(client);
+    const older = (await hold(drawn, DISK))!;
+    await hold(drawn, BACKUPS);
+    await choose(older, "Archive");
+    expect(writes(gateway)).toEqual([]);
+    expect(notice(drawn)).toBe(CHANGED);
+    client.stop();
+  });
+
+  it("F-022: Mark chosen once the key is another session's sends nothing and says the task changed", async () => {
+    const { client, gateway, rows } = await phone();
+    const drawn = await draw(client);
+    const sheet = (await hold(drawn, DISK))!;
+    await replaced(client, gateway, rows);
+    await choose(sheet, "Mark as unread");
+    expect(writes(gateway)).toEqual([]);
+    expect(notice(drawn)).toBe(CHANGED);
+    client.stop();
+  });
+
+  it("F-056: Save once the key is another session's keeps the words and says the task changed; behind or reading only, the same, with the connection's words", async () => {
+    const { client, gateway, rows } = await phone();
+    const drawn = await draw(client);
+    await choose((await hold(drawn, DISK))!, "Rename");
+    await act(async () => one(drawn, "rename-field").props.onChangeText("Disk check"));
+    // The app behind other apps: nothing goes.
+    native.appState = "background";
+    await press(one(drawn, "rename-save"));
+    expect(textOf(one(drawn, "rename-error"))).toBe(CONNECTION);
+    native.appState = "active";
+    await replaced(client, gateway, rows);
+    await press(one(drawn, "rename-save"));
+    expect(textOf(one(drawn, "rename-error"))).toBe(CHANGED);
+    expect(one(drawn, "rename-field").props.value).toBe("Disk check");
+    expect(writes(gateway)).toEqual([]);
+    client.stop();
+  });
+
+  it("F-277 F-278: an archived task restored elsewhere is neither deleted nor stopped from its old sheet", async () => {
+    const { client, gateway, rows } = await phone([
+      DISK_ROW,
+      { ...BACKUPS_ROW, archived: true, archivedAt: 5 },
+    ]);
+    const drawn = await draw(client);
+    await press(one(drawn, "archived-toggle"));
+    await settle(() => all(drawn, `archived-task-${BACKUPS}`).length === 1);
+    await press(one(drawn, `archived-task-${BACKUPS}`));
+    const sheet = native.sheets.at(-1)!;
+    // Restored on another device, and a run started there.
+    const back = { ...rows.get(BACKUPS)!, archived: false, archivedAt: null, hasActiveRun: true };
+    rows.set(BACKUPS, back);
+    gateway.emit("sessions.changed", { ...back, sessionKey: BACKUPS });
+    await settle(() => all(drawn, `task-${BACKUPS}`).length === 1);
+    await choose(sheet, "Delete…");
+    expect(native.alerts).toEqual([]);
+    expect(writes(gateway)).toEqual([]);
+    expect(gateway.calls("chat.abort")).toEqual([]);
+    expect(notice(drawn)).toBe(CHANGED);
+    client.stop();
+  });
+
+  it("F-278: a delete answered after the key was made again keeps the new session's draft and its open chat", async () => {
+    const { client, gateway, rows } = await phone();
+    // The gateway deletes at once; its answer arrives late.
+    const reply = deferred<void>();
+    const remove = gateway.handlers["sessions.delete"]!;
+    gateway.handlers["sessions.delete"] = (params) => {
+      const done = remove(params);
+      return reply.promise.then(() => done);
+    };
+    const drawn = await draw(client, { openKey: DISK });
+    const disk = draftKey({ gatewayId: "gateway-a", target: client.state.connection.target }, DISK);
+    await drawn.drafts.ready;
+    await choose((await hold(drawn, DISK))!, "Delete…");
+    await answer("Delete");
+    await settle(() => gateway.calls("sessions.delete").length === 1);
+    // Before the answer, the task is made again under the key, and a draft written in it.
+    const again: Row = {
+      key: DISK,
+      agentId: "otto",
+      sessionId: "s-again",
+      label: "Disk space",
+      updatedAt: 50,
+    };
+    rows.set(DISK, again);
+    gateway.emit("sessions.changed", { ...again, sessionKey: DISK });
+    await settle(
+      () => client.state.tasksByBot.otto?.find((t) => t.key === DISK)?.sessionId === "s-again",
+    );
+    drawn.drafts.set(disk, "Words for the new task");
+    reply.resolve();
+    await settle(() => native.announced.includes("Deleted Disk space."));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(drawn.drafts.get(disk)).toBe("Words for the new task");
+    expect(drawn.gone).toEqual([]);
+    client.stop();
+  });
+});
+
+describe("every word handed to the system is scrubbed", () => {
+  it("a task whose title holds a credential shows none in the sheet, the questions, VoiceOver's actions, the rename field or what is announced", async () => {
+    const { client } = await phone([
+      { ...DISK_ROW, label: `Disk ${SECRET}` },
+      { ...BACKUPS_ROW, hasActiveRun: true, label: `Backups ${SECRET}` },
+    ]);
+    const drawn = await draw(client);
+    const sheet = (await hold(drawn, DISK))!;
+    expect(sheet.options.title).toBe(`Disk ${REDACTED}`);
+    expect(JSON.stringify(row(drawn, DISK).props.accessibilityActions)).not.toContain(SECRET);
+    await choose(sheet, "Delete…");
+    await choose((await hold(drawn, BACKUPS))!, "Stop and archive…");
+    expect(native.alerts.map((each) => each.title)).toEqual([
+      `Delete “Disk ${REDACTED}”?`,
+      `Stop and archive “Backups ${REDACTED}”?`,
+    ]);
+    expect(JSON.stringify(native.alerts)).not.toContain(SECRET);
+    await choose((await hold(drawn, DISK))!, "Rename");
+    expect(one(drawn, "rename-field").props).toMatchObject({
+      value: `Disk ${REDACTED}`,
+      placeholder: `Disk ${REDACTED}`,
+    });
+    // Unchanged as shown, it sends nothing: the scrubbed title is never sent as a name.
+    await press(one(drawn, "rename-save"));
+    expect(all(drawn, "rename-sheet")).toHaveLength(0);
+    await choose((await hold(drawn, DISK))!, "Archive");
+    await settle(() => native.announced.length > 0);
+    expect(native.announced).toEqual([`Archived Disk ${REDACTED}.`]);
+    client.stop();
+  });
+
+  it("an Archived group that can't be read says so in the composer's bounded, scrubbed words", async () => {
+    const { client } = await phone();
+    const drawn = await draw(client, {
+      refuse: (command) =>
+        command.type === "listArchived"
+          ? new Error(`no list for ${SECRET} ${"x".repeat(9000)}`)
+          : null,
+    });
+    await press(one(drawn, "archived-toggle"));
+    await settle(
+      () =>
+        all(drawn, "archived-note").length === 1 &&
+        textOf(one(drawn, "archived-note")).startsWith("Couldn't"),
+    );
+    const words = textOf(one(drawn, "archived-note"));
+    expect(words).toMatch(
+      new RegExp(`^Couldn't read the archived tasks\\. no list for ${REDACTED} x+$`),
+    );
+    expect(words).not.toContain(SECRET);
+    expect(words.length).toBeLessThan(9000);
+    client.stop();
+  });
+});
+
+describe("nothing a person presses does nothing without saying so", () => {
+  it("F-277: the Restore line after an archive that stopped a run goes once the task is listed again, and after the desktop's time", async () => {
+    const { client, gateway, rows } = await phone();
+    const stopped = { stoppedRun: true };
+    const drawn = await draw(client, {
+      answer: (command, result) => (command.type === "archiveTask" ? stopped : result),
+    });
+    await choose((await hold(drawn, DISK))!, "Archive");
+    await settle(() => all(drawn, "task-notice-restore").length === 1);
+    expect(notice(drawn)).toBe("Archived. A run that had just started was stopped.");
+    // Restored on another device: the line goes, and its Restore with it.
+    const back = { ...rows.get(DISK)!, archived: false, archivedAt: null };
+    rows.set(DISK, back);
+    gateway.emit("sessions.changed", { ...back, sessionKey: DISK });
+    await settle(() => all(drawn, "task-notice").length === 0);
+
+    // Archived again: the line goes by itself after the desktop's time.
+    await choose((await hold(drawn, DISK))!, "Archive");
+    await settle(() => all(drawn, "task-notice-restore").length === 1);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 1700)));
+    expect(all(drawn, "task-notice")).toHaveLength(0);
+    client.stop();
+  });
+
+  it("F-277: Restore from the line restores that archive", async () => {
+    const { client, gateway } = await phone();
+    const drawn = await draw(client, {
+      answer: (command, result) => (command.type === "archiveTask" ? { stoppedRun: true } : result),
+    });
+    await choose((await hold(drawn, DISK))!, "Archive");
+    await settle(() => all(drawn, "task-notice-restore").length === 1);
+    await press(one(drawn, "task-notice-restore"));
+    await settle(() => all(drawn, `task-${DISK}`).length === 1);
+    expect(gateway.calls("sessions.patch").at(-1)).toEqual({
+      key: DISK,
+      archived: false,
+      expectedSessionId: "s-disk",
+    });
+    client.stop();
+  });
+
+  it("a hold while the app is behind other apps says why, and opens nothing", async () => {
+    const { client } = await phone();
+    const drawn = await draw(client);
+    native.appState = "background";
+    expect(await hold(drawn, DISK)).toBeUndefined();
+    expect(notice(drawn)).toBe(CONNECTION);
     client.stop();
   });
 });
