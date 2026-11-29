@@ -2,6 +2,7 @@
 // with a development gateway instance of this run's own. On Windows, where no
 // development gateway runs, the tests that need one are skipped.
 import type { DesktopUpdates } from "../packages/core/src/desktop-updates.ts";
+import { CHAT_LINK_SCHEME } from "../packages/core/src/chat-link.ts";
 import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -377,6 +378,87 @@ test("hands a second launch to the running app instead of starting another", asy
   expect(code, "the second launch's exit code").toBe(0);
   expect(() => process.kill(APP_PID, 0), "the first app is still running").not.toThrow();
   await page.waitForTimeout(500);
+  expect(browser.contexts().flatMap((context) => context.pages())).toHaveLength(1);
+});
+
+test("F-248: the system opens Clawtrate's links with this app, by the command the app reads", () => {
+  if (!WINDOWS) {
+    // macOS reads the scheme from the bundle and hands each link over as `open-url`.
+    const types = execFileSync(
+      "plutil",
+      ["-extract", "CFBundleURLTypes", "json", "-o", "-", join(APP, "Contents/Info.plist")],
+      { encoding: "utf8" },
+    );
+    expect(JSON.parse(types)).toEqual([
+      {
+        CFBundleURLName: "Clawtrate link",
+        CFBundleTypeRole: "Editor",
+        CFBundleURLSchemes: [CHAT_LINK_SCHEME],
+      },
+    ]);
+    return;
+  }
+  // Only the installer registers it (installer.nsh); a folder that was never installed has none.
+  test.skip(
+    !existsSync(join(APP, "Uninstall Clawtrate.exe")),
+    "the app in win-unpacked was never installed",
+  );
+  const key = `HKCU\\Software\\Classes\\${CHAT_LINK_SCHEME}`;
+  /** A string value under the key, or null when it isn't there. */
+  const value = (path: string, name: string | null): string | null => {
+    const read = spawnSync("reg", ["query", path, ...(name === null ? ["/ve"] : ["/v", name])], {
+      encoding: "utf8",
+    });
+    if (read.status !== 0) return null;
+    return /\sREG_SZ(?: {4}(.*?))?\r?$/m.exec(read.stdout)?.[1] ?? "";
+  };
+  expect(value(key, null)).toBe("URL:Clawtrate link");
+  expect(value(key, "URL Protocol")).toBe("");
+  const command = value(`${key}\\shell\\open\\command`, null);
+  // The app, quoted, then `--` and the link: what `linkArgument` reads (src/main/links.ts).
+  const parts = /^"([^"]+)" -- "%1"$/.exec(command ?? "");
+  expect(parts, `the registered command: ${command}`).not.toBeNull();
+  expect(realpathSync.native(parts![1]!).toLowerCase()).toBe(
+    realpathSync.native(packagedExecutable(APP)).toLowerCase(),
+  );
+});
+
+test("F-248: a link given to a second launch reaches the running app's window, which says why it can't open it", async () => {
+  // As the registered command starts the app for a link, `"<app>" -- "<link>"`, with the run's own
+  // data folder and sandbox before its `--`, so the second launch hands it to the running app.
+  const place = launchPlace(process.env.CLAWTRATE_PACKAGED_PLACE!);
+  const handOver = async (link: string) => {
+    const second = spawn(
+      packagedExecutable(APP),
+      [`--user-data-dir=${USER_DATA}`, `--clawtrate-setup-sandbox=${SANDBOX}`, "--", link],
+      { cwd: place.cwd, env: place.env, stdio: "ignore" },
+    );
+    const exited = new Promise<number | null>((resolve) => second.once("exit", resolve));
+    const code = await Promise.race([
+      exited,
+      new Promise<"running">((resolve) => setTimeout(() => resolve("running"), 15_000)),
+    ]);
+    if (code === "running") second.kill();
+    expect(code, "the second launch's exit code").toBe(0);
+  };
+  const link = `${CHAT_LINK_SCHEME}://chat?bot=otto&gateway=${"a".repeat(64)}&text=Review%20the%20intro`;
+  const card = page.getByRole("alertdialog", { name: "Can't open link" });
+  // Valid, but the app is on its connect screen: no gateway to open it on.
+  await handOver(link);
+  await expect(card).toHaveAccessibleDescription(
+    "Clawtrate isn't connected to a gateway. Connect to the right gateway, then open the link again.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(0);
+  // A field the scheme has none of makes the whole link invalid.
+  await handOver(`${link}&send=1`);
+  await expect(card).toHaveAccessibleDescription(
+    "This Clawtrate link is invalid. Ask for a new link.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(0);
+  // The page was given the link's values or that it was invalid, never the link itself.
+  expect(await page.content()).not.toContain("Review the intro");
   expect(browser.contexts().flatMap((context) => context.pages())).toHaveLength(1);
 });
 
