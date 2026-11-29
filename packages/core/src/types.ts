@@ -12,6 +12,7 @@ import type { TaskActivity } from "./runs.ts";
 import type { SkillNote } from "./skill-notes.ts";
 import type { StartTasks } from "./start-tasks.ts";
 import type { SetupState } from "./setup.ts";
+import type { ComputerUseUndo } from "./not-run.ts";
 import type { CheckInsState } from "./check-ins.ts";
 import type { SidebarState } from "./sidebar.ts";
 import type { ComputerState } from "./computer.ts";
@@ -438,6 +439,11 @@ export type TranscriptItem = {
    */
   idempotencyKey?: string;
   /**
+   * The gateway stored this user row as the owner's (`__openclaw.senderIsOwner`, both versions:
+   * a connection with admin, or the owner in a chat app). Present and true only then.
+   */
+  owner?: true;
+  /**
    * An assistant item whose first row names no run (neither `__openclaw.runId` nor
    * `openclawAbort.runId`), such as a row the gateway appends after a turn: not a run's reply,
    * so never a stopped or failed run's last text. Present and true only then. It goes by the run
@@ -566,7 +572,29 @@ export type Transcript = TaskActivity & {
   cut?: string[];
   /** Epoch ms of the latest successful history load. */
   loadedAt: number | null;
+  /**
+   * The task's row as the list held it when this history was asked for: the history holds
+   * whatever made that row (`historyHoldsRow`). Absent until the first read.
+   */
+  listedAs?: ListedRow;
 };
+
+/** A task's list row, as far as a read of its history is checked against it. */
+export type ListedRow = { updatedAt: number | null; preview: string | null };
+
+/**
+ * The quiet lines a task's history ends with (`quietEnd`, F-560, F-590). `readFrom`: the time a
+ * viewer must have read the task at to have read it through, 0 for any read, null for none.
+ * `shown`: the latest text before them, its preview in a list; null when none was read.
+ */
+export type QuietEnd = { readFrom: number | null; shown: string | null };
+
+/**
+ * A read of a task's last rows (`quiet-tails.ts`) on the gateway `gatewayId`, asked for while the
+ * list held this row, and the quiet lines it ended with, or null when it didn't end with any or the
+ * read failed.
+ */
+export type QuietTail = ListedRow & { gatewayId: string; end: QuietEnd | null };
 
 /** Loading bots and tasks after each connect, separate from the socket's own state. */
 export type DiscoveryState = {
@@ -583,6 +611,7 @@ export type DiscoveryState = {
 
 export type ClawtrateState = {
   connection: ConnectionState;
+  computerUseUndo?: ComputerUseUndo;
   discovery: DiscoveryState;
   bots: Bot[];
   tasksByBot: Record<string, Task[]>;
@@ -674,15 +703,26 @@ export type ClawtrateState = {
    */
   usage?: UsageState;
   /**
-   * Names bots wrote for themselves that wait for the person (`bot-names.ts`): one card each in
-   * that bot's conversation. Absent until the first.
+   * Names bots wrote for themselves (`bot-names.ts`): one line each in that bot's conversation,
+   * what happened and Undo. Absent until the first.
    */
-  botNames?: NameProposal[];
+  botNames?: NameLine[];
+  /**
+   * The record of changes as last read from the gateway, for Undo in a bot's settings; absent
+   * when this connection has none to read.
+   */
+  botNameRecord?: { stamp: GatewayStamp; changes: NameRecordChange[] } | null;
   /**
    * Updating OpenClaw from Clawtrate (`openclaw-update.ts`): the run followed, the press being
    * sent, and why the gateway can't update itself. Absent until the first.
    */
   openclawUpdating?: OpenClawUpdateState;
+  /**
+   * On a connection that doesn't write, the reads of the last rows of tasks whose preview may be a
+   * quiet line and whose history isn't held (`quiet-tails.ts`), by task: each for the row it was
+   * read for. Gone with the rest of the state when the host is pointed at another gateway.
+   */
+  quietTails?: Record<string, QuietTail>;
   /**
    * Devices waiting for approval, as an admin connection lists them, or a notice of them on a
    * connection without admin (`device-approval.ts`). Absent until the first hello.
@@ -693,20 +733,61 @@ export type ClawtrateState = {
 };
 
 /**
- * A bot's IDENTITY.md names it otherwise than the gateway's config does (#424): the card in
- * its conversation, whose Rename saves `name` with `agents.update`.
+ * What a run read before it wrote a bot's name, when its steps say: a web page, a file (the bot's
+ * own IDENTITY.md included), another conversation's history or results, a tool's output, or the
+ * files the person's message carried.
  */
-export type NameProposal = {
+export type NameSource = "web" | "file" | "conversation" | "tool" | "attachment" | null;
+
+/**
+ * Whose a rename was, as the device that applied it judged it (`judgeRename`), and as every device
+ * shows it: shown to be the person's own ask (`person`); written by the run, but not shown to be
+ * the person's (`bot`); or picked up from the file with no write by the run seen (`file`).
+ */
+export type NameWhose = "person" | "bot" | "file";
+
+/**
+ * A bot's IDENTITY.md named it otherwise than the gateway's config did (F-552): one line in that
+ * bot's conversation, saying what happened, with Undo (`bot-names.ts`).
+ */
+export type NameLine = {
   botId: string;
-  /** The file's name made plain, exactly as Rename saves it (`plainName`). */
-  name: string;
-  /** The bot's name when the file was read; Rename sends nothing once the bot is named otherwise. */
+  /** The name before and the name the bot wrote, made plain (`plainName`). */
   from: string;
-  /** Where the file was read (`gatewayStamp`): Rename sends only there. */
+  to: string;
+  /** Where the file was read (`gatewayStamp`): Undo sends only there. */
   stamp: GatewayStamp;
-  /** `renaming` while Rename is out; `failed` with `error` when it didn't land. */
-  status: "open" | "renaming" | "failed";
+  /** The record's tag for the run (`runTag`), naming its change in the record of changes. */
+  run: string;
+  whose: NameWhose;
+  source: NameSource;
+  status: "renaming" | "renamed" | "undoing" | "undone" | "not-done" | "failed";
+  /**
+   * Why a rename wasn't made: a name another bot has, a name before that another bot has too (so
+   * Undo couldn't put it back), the day's limit, no room, no admin, no record.
+   */
+  reason: "taken" | "claimed" | "shared" | "limit" | "full" | "no-admin" | "no-record" | null;
+  /** After Undo: the bot's name as the gateway's bot list gave it back, or null before. */
+  after: string | null;
   error: string | null;
+};
+
+/** One change in the record of changes on the gateway (`users.prefs`): a bot's name only. */
+export type NameRecordChange = {
+  bot: string;
+  field: "name";
+  from: string;
+  to: string;
+  at: number;
+  run: string;
+  whose: NameWhose;
+  source: NameSource;
+  /** The record's tag for IDENTITY.md as it was read (`runTag` of its text): what Undo declines. */
+  file: string;
+  /** When the bot list confirmed the rename; a claim without it never landed, as far as known. */
+  done?: number;
+  /** When Undo put the name back, from any device. */
+  undone?: number;
 };
 
 /**
@@ -741,6 +822,11 @@ export type TaskCreation = {
    * of that same start, which holds its idempotency record.
    */
   gatewayBootId: string | null;
+  /**
+   * The identity of the gateway the task was asked of, null until it is sent. Its first message is
+   * written for that gateway, also when the task is found created after its answer was lost.
+   */
+  gatewayId: string | null;
 };
 
 export const initialScopeUpgrade: ScopeUpgradeState = {

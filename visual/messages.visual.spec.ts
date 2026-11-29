@@ -3,6 +3,7 @@
 // a message and its replies (parity F-066, F-067, F-283). The gateway's half
 // is proven in e2e/preview.spec.ts.
 import { test, type Locator, type Page } from "@playwright/test";
+import type { ClawtrateState, MessageReaction } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
@@ -60,6 +61,157 @@ const names = (locator: Locator) =>
 
 const shown = (locator: Locator) =>
   locator.evaluate((el) => Number(getComputedStyle(el).opacity) === 1);
+
+/**
+ * The points of a control's 44 px touch area, across it from its centre out to its edges, where a
+ * touch does not reach the control, each with what it reaches instead: a neighbour whose own area
+ * lies over part of it fails.
+ */
+const unreached = (control: Locator) =>
+  control.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const across = [-21.5, -11, 0, 11, 21.5];
+    return across.flatMap((dy) =>
+      across.flatMap((dx) => {
+        const hit = document.elementFromPoint(
+          box.left + box.width / 2 + dx,
+          box.top + box.height / 2 + dy,
+        );
+        if (el.contains(hit)) return [];
+        const other = hit?.closest("button, [aria-label]");
+        const name = other?.getAttribute("aria-label") ?? other?.textContent ?? hit?.tagName;
+        return [`${dx},${dy}: ${name ?? "nothing"}`];
+      }),
+    );
+  });
+
+const ownedLinkPoints = (link: Locator) =>
+  link.evaluate((el) =>
+    [...el.getClientRects()].flatMap((box) =>
+      [box.top + 1, (box.top + box.bottom) / 2, box.bottom - 1].flatMap((y) =>
+        [box.left + 1, (box.left + box.right) / 2, box.right - 1]
+          .filter((x) => el.contains(document.elementFromPoint(x, y)))
+          .map((x) => ({ x, y })),
+      ),
+    ),
+  );
+
+const lostLinkPoints = (link: Locator, points: Array<{ x: number; y: number }>) =>
+  link.evaluate(
+    (el, points) => points.filter(({ x, y }) => !el.contains(document.elementFromPoint(x, y))),
+    points,
+  );
+
+/** Set the reactions on messages of the open task, by row, as the gateway's next event would. */
+async function react(page: Page, reactions: Record<string, MessageReaction[]>): Promise<void> {
+  await page.evaluate((reactions) => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+      }
+    ).clawtrateFixture;
+    fixture.setState((state) => {
+      const task = "agent:otto:disk-space";
+      const transcript = state.transcripts[task]!;
+      const all = { ...transcript.reactions, ...reactions };
+      return {
+        ...state,
+        transcripts: { ...state.transcripts, [task]: { ...transcript, reactions: all } },
+      };
+    });
+  }, reactions);
+}
+
+/** A message's reaction pills, in view, each reaching every point of its 44 px touch area. */
+async function pillsReach(page: Page, row: string, count: number): Promise<void> {
+  const message = page.locator(`[data-message="${row}"]`);
+  const pills = message.getByTestId("reaction");
+  await expect(pills).toHaveCount(count);
+  await message.getByTestId("reactions").evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await settle(page);
+  for (const pill of await pills.all()) expect(await unreached(pill)).toEqual([]);
+}
+
+/** Otto's progress bubble, a row of its own: on a phone its bar has no room beside it. */
+const progress = (page: Page) =>
+  page.getByTestId("message").filter({ hasText: "I'll write that down so I don't forget." });
+
+/** Touch and hold a message's last bubble until its actions open, then lift. */
+async function holdOn(
+  message: Locator,
+  target = message.locator(".msg > .bubble").last(),
+  offset = { x: 30, y: 20 },
+): Promise<void> {
+  const box = (await target.boundingBox())!;
+  const at = {
+    pointerType: "touch",
+    isPrimary: true,
+    clientX: box.x + offset.x,
+    clientY: box.y + offset.y,
+  };
+  await target.dispatchEvent("pointerdown", at);
+  await expect(message.getByTestId("message-actions")).toHaveAttribute("data-open", "true", {
+    timeout: 3000,
+  });
+  await target.dispatchEvent("pointerup", at);
+}
+
+/**
+ * Messages at the end of the open task, each with the gateway's id of its row, followed there by
+ * the transcript. The browser reports that scroll in the next frame, and only then does the
+ * transcript count them as seen: a check that scrolls away sooner leaves them new, and Jump to
+ * latest shows at the foot of the transcript. So this waits for the last row and two drawn frames
+ * (see settle: the page's own requestAnimationFrame runs on the fake clock).
+ */
+async function addMessages(
+  page: Page,
+  add: Array<{ id: string; role: "user" | "assistant"; text: string }>,
+): Promise<void> {
+  await page.evaluate((add) => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+      }
+    ).clawtrateFixture;
+    fixture.setState((state) => {
+      const task = "agent:otto:disk-space";
+      const transcript = state.transcripts[task]!;
+      const at = transcript.items.at(-1)!.timestamp ?? 0;
+      const items = add.map(({ id, role, text }, index) => ({
+        id: `${id}:1`,
+        role,
+        timestamp: at + 60_000 * (index + 1),
+        blocks: [
+          { kind: "text" as const, text, ...(role === "assistant" ? { messageId: id } : {}) },
+        ],
+        model: null,
+        messageId: id,
+      }));
+      return {
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [task]: { ...transcript, items: [...transcript.items, ...items] },
+        },
+      };
+    });
+  }, add);
+  await page.locator(`[data-message="${add.at(-1)!.id}"]`).waitFor();
+  await settle(page);
+}
+
+/** Scroll the transcript until a bubble's top is at a height on the screen. */
+const topAt = (bubble: Locator, y: number) =>
+  bubble.evaluate((el, y) => {
+    el.closest(".transcript")!.scrollTop += el.getBoundingClientRect().top - y;
+  }, y);
+
+/** Four reactions, each a pill of its own. */
+const FOUR: MessageReaction[] = ["👍", "❤️", "🎉", "👀"].map((emoji) => ({
+  emoji,
+  count: 1,
+  mine: false,
+}));
 
 /**
  * Fingers on the screen, through the browser's own touch input, so that they drift, scroll and
@@ -693,43 +845,6 @@ test.describe("message actions on a phone", () => {
     await expect(actions).not.toHaveAttribute("data-open", "true");
   });
 
-  test("F-066: touch and hold on a message shows its actions, each with a 44 px hit area", async ({
-    page,
-  }) => {
-    await open(page);
-    const turn = answer(page);
-    await turn.scrollIntoViewIfNeeded();
-    const bubble = turn.locator(".msg > .bubble").last();
-    const box = (await bubble.boundingBox())!;
-    const actions = turn.getByTestId("message-actions");
-    const x = box.x + 30;
-    const y = box.y + 20;
-    await page.touchscreen.tap(x, y);
-    expect(await shown(actions)).toBe(false);
-    // Held: a pointer down that lasts past the long press.
-    await bubble.dispatchEvent("pointerdown", {
-      pointerType: "touch",
-      isPrimary: true,
-      clientX: x,
-      clientY: y,
-    });
-    await expect(actions).toHaveAttribute("data-open", "true", { timeout: 3000 });
-    await bubble.dispatchEvent("pointerup", { pointerType: "touch", clientX: x, clientY: y });
-    await expect.poll(() => shown(actions)).toBe(true);
-    for (const button of await actions.getByRole("button").all()) {
-      const size = await button.evaluate((el) => {
-        const after = getComputedStyle(el, "::after");
-        return [parseFloat(after.width), parseFloat(after.height)];
-      });
-      expect(size[0]).toBeGreaterThanOrEqual(44);
-      expect(size[1]).toBeGreaterThanOrEqual(44);
-    }
-    // Within the screen.
-    const bar = (await actions.boundingBox())!;
-    expect(bar.x).toBeGreaterThanOrEqual(0);
-    expect(bar.x + bar.width).toBeLessThanOrEqual(PHONE.width);
-  });
-
   test("F-066: touch and hold shows a message's actions though the finger drifts a few px", async ({
     page,
   }) => {
@@ -941,6 +1056,35 @@ test.describe("message actions on a phone", () => {
     await expect(turn.getByTestId("message-actions")).toHaveCSS("pointer-events", "auto");
   });
 
+  test("F-066: a mouse still over a message once a touch and hold on it ends has its actions where a mouse has them", async ({
+    page,
+  }) => {
+    await open(page);
+    // Your message before Otto's progress bubble, which has no room beside it on a phone, its top
+    // 10 px under the header: a mouse's actions lie above it, and a finger's below it.
+    const message = page.locator('[data-message="row-3"]');
+    const bubble = message.locator(".msg > .bubble");
+    const header = (await page.locator(".conversation-header").boundingBox())!;
+    await topAt(bubble, header.y + header.height + 10);
+    await settle(page);
+    const actions = message.getByTestId("message-actions");
+    const box = (await bubble.boundingBox())!;
+    await page.mouse.move(box.x + 30, box.y + 20);
+    await expect.poll(() => shown(actions)).toBe(true);
+    const mouses = (await actions.boundingBox())!;
+    await holdOn(message);
+    await expect.poll(async () => (await actions.boundingBox())!.y).toBeGreaterThan(mouses.y);
+    // The mouse moves on within the message, and a finger taps elsewhere.
+    await page.mouse.move(box.x + 40, box.y + 24);
+    await page.locator(".conversation-header").dispatchEvent("pointerdown", {
+      pointerType: "touch",
+      isPrimary: true,
+    });
+    await expect(actions).not.toHaveAttribute("data-open", "true");
+    await expect.poll(() => shown(actions)).toBe(true);
+    await expect.poll(() => actions.boundingBox()).toEqual(mouses);
+  });
+
   test("F-066: a tap on a message leaves its actions hidden", async ({ page }) => {
     await open(page);
     const turn = answer(page);
@@ -953,6 +1097,371 @@ test.describe("message actions on a phone", () => {
     await expect(turn.getByTestId("message-actions")).toHaveCSS("pointer-events", "none");
   });
 });
+
+for (const width of [320, 390]) {
+  test.describe(`touch areas on a ${width}px phone`, () => {
+    test.use(contextFor({ ...PHONE, width }, "light"));
+    const longText = Array.from({ length: 24 }, (_, i) => `Line ${i + 1}.`).join("\n\n");
+
+    test("F-066: touch and hold on a message shows its actions, each with a 44 px hit area of its own", async ({
+      page,
+    }) => {
+      await open(page);
+      const turn = answer(page);
+      await turn.scrollIntoViewIfNeeded();
+      const bubble = turn.locator(".msg > .bubble").last();
+      const box = (await bubble.boundingBox())!;
+      const actions = turn.getByTestId("message-actions");
+      const x = box.x + 30;
+      const y = box.y + 20;
+      await page.touchscreen.tap(x, y);
+      expect(await shown(actions)).toBe(false);
+      // Held: a pointer down that lasts past the long press.
+      await bubble.dispatchEvent("pointerdown", {
+        pointerType: "touch",
+        isPrimary: true,
+        clientX: x,
+        clientY: y,
+      });
+      await expect(actions).toHaveAttribute("data-open", "true", { timeout: 3000 });
+      await bubble.dispatchEvent("pointerup", { pointerType: "touch", clientX: x, clientY: y });
+      await expect.poll(() => shown(actions)).toBe(true);
+      const buttons = actions.getByRole("button");
+      await expect(buttons).toHaveCount(3);
+      for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
+      // Within the screen.
+      const bar = (await actions.boundingBox())!;
+      expect(bar.x).toBeGreaterThanOrEqual(0);
+      expect(bar.x + bar.width).toBeLessThanOrEqual(width);
+    });
+
+    test("F-283: reaction pills that wrap onto a second row each keep a 44 px hit area of their own", async ({
+      page,
+    }) => {
+      await open(page);
+      // Otto's report takes six reactions with three-digit counts: more than one row holds.
+      await react(page, {
+        "row-9": ["👍", "❤️", "😂", "🎉", "👀", "🙏"].map((emoji, i) => ({
+          emoji,
+          count: 120 + i,
+          mine: i === 0,
+        })),
+      });
+      await pillsReach(page, "row-9", 6);
+      const rows = await page
+        .locator('[data-message="row-9"]')
+        .getByTestId("reaction")
+        .evaluateAll((all) => new Set(all.map((each) => each.getBoundingClientRect().top)).size);
+      expect(rows).toBe(2);
+    });
+
+    test("F-283: a reaction pill keeps its 44 px hit area over the replies link under it", async ({
+      page,
+    }) => {
+      await open(page);
+      // Otto's first answer has a reply, so its replies link is under the reaction it takes here.
+      await react(page, { "row-2": [{ emoji: "👀", count: 1, mine: false }] });
+      await pillsReach(page, "row-2", 1);
+    });
+
+    test("F-283: narrow reaction pills side by side each keep a 44 px hit area of their own", async ({
+      page,
+    }) => {
+      await open(page);
+      // Glyphs narrower than an emoji, with one reaction each: drawn, their pills are under 44 px.
+      await react(page, {
+        "row-9": ["☹", "☺"].map((emoji) => ({ emoji, count: 1, mine: false })),
+      });
+      await pillsReach(page, "row-9", 2);
+    });
+
+    test("F-066: a held message just under the header, with no room beside it or above it, shows its actions where each button keeps its 44 px hit area", async ({
+      page,
+    }) => {
+      await open(page);
+      const message = progress(page);
+      const bubble = message.locator(".msg > .bubble");
+      // Its top 10 px under the header: above it, the bar would lie under the header.
+      const header = (await page.locator(".conversation-header").boundingBox())!;
+      await bubble.evaluate(
+        (el, top) => {
+          el.closest(".transcript")!.scrollTop += el.getBoundingClientRect().top - top;
+        },
+        header.y + header.height + 10,
+      );
+      await settle(page);
+      await holdOn(message);
+      const actions = message.getByTestId("message-actions");
+      await expect.poll(() => shown(actions)).toBe(true);
+      const buttons = actions.getByRole("button");
+      await expect(buttons).toHaveCount(3);
+      for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
+    });
+
+    test("F-066: when write access comes back while a held message's actions show, the wider bar moves so each button keeps its 44 px hit area", async ({
+      page,
+    }) => {
+      await open(page, "message-actions-read");
+      const message = progress(page);
+      await message.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await settle(page);
+      await holdOn(message);
+      const actions = message.getByTestId("message-actions");
+      await expect(actions.getByRole("button")).toHaveCount(1);
+      await page.evaluate(() => {
+        const fixture = (
+          window as unknown as {
+            clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+          }
+        ).clawtrateFixture;
+        fixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, canWrite: true },
+        }));
+      });
+      const buttons = actions.getByRole("button");
+      await expect(buttons).toHaveCount(3);
+      for (const button of await buttons.all())
+        await expect.poll(() => unreached(button)).toEqual([]);
+    });
+
+    for (const role of ["user", "assistant"] as const) {
+      const whose = role === "user" ? "of yours" : "of Otto's";
+      /** A short message, with room beside it, and a long one after it to scroll by. */
+      const shortThenLong = (page: Page) =>
+        addMessages(page, [
+          { id: "row-short", role, text: "Done." },
+          {
+            id: "row-long",
+            role: role === "user" ? "assistant" : "user",
+            text: longText,
+          },
+        ]);
+
+      test(`F-066: a short held message ${whose} at the transcript's foot keeps its actions beside it and on screen, each button with its 44 px hit area`, async ({
+        page,
+      }) => {
+        await open(page);
+        await shortThenLong(page);
+        const message = page.locator('[data-message="row-short"]');
+        const bubble = message.locator(".msg > .bubble");
+        // Its top 30 px above the transcript's foot: beside its top, the bar would reach past it.
+        const view = (await page.getByTestId("transcript").boundingBox())!;
+        await topAt(bubble, view.y + view.height - 30);
+        await settle(page);
+        await expect(page.getByTestId("jump-latest")).toHaveCount(0);
+        await holdOn(message);
+        const actions = message.getByTestId("message-actions");
+        const buttons = actions.getByRole("button");
+        await expect(buttons).toHaveCount(3);
+        for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
+        // Beside the bubble, where there is room for it: moved up, not across.
+        const bar = (await actions.boundingBox())!;
+        const box = (await bubble.boundingBox())!;
+        if (role === "user") expect(bar.x + bar.width).toBeLessThanOrEqual(box.x);
+        else expect(bar.x).toBeGreaterThanOrEqual(box.x + box.width);
+      });
+
+      test(`F-066 F-283: a held message ${whose} just under the header keeps its actions off its four reaction pills, each button and pill with its 44 px hit area`, async ({
+        page,
+      }) => {
+        await open(page);
+        // Your message before Otto's progress bubble, or that bubble: on a phone, neither has room
+        // beside it.
+        const row = role === "user" ? "row-3" : "row-4-1";
+        await react(page, { [row]: FOUR });
+        const message = page.locator(`[data-message="${row}"]`);
+        const pills = message.getByTestId("reaction");
+        await expect(pills).toHaveCount(4);
+        const header = (await page.locator(".conversation-header").boundingBox())!;
+        await topAt(message.locator(".msg > .bubble"), header.y + header.height + 10);
+        await settle(page);
+        for (const pill of await pills.all()) expect(await unreached(pill)).toEqual([]);
+        await holdOn(message);
+        const buttons = message.getByTestId("message-actions").getByRole("button");
+        await expect(buttons).toHaveCount(3);
+        for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
+        for (const pill of await pills.all()) expect(await unreached(pill)).toEqual([]);
+      });
+
+      test(`F-066 F-283: a held message ${whose} between links keeps both links, four reactions and its actions tappable`, async ({
+        page,
+      }) => {
+        await open(page);
+        await addMessages(page, [
+          {
+            id: "row-held",
+            role,
+            text: "[The whole first line is this link](https://example.com/one)\n\nPlain words held below it.",
+          },
+          {
+            id: "row-next",
+            role,
+            text: "[A link right after the pills](https://example.com/two) and more.",
+          },
+          {
+            id: "row-long",
+            role: role === "user" ? "assistant" : "user",
+            text: longText,
+          },
+        ]);
+        await react(page, { "row-held": FOUR });
+        const message = page.locator('[data-message="row-held"]');
+        const header = (await page.locator(".conversation-header").boundingBox())!;
+        await topAt(message.locator(".msg > .bubble"), header.y + header.height + 10);
+        await settle(page);
+
+        const links = [
+          message.getByRole("link"),
+          page.locator('[data-message="row-next"]').getByRole("link"),
+        ];
+        const points = await Promise.all(links.map(ownedLinkPoints));
+        for (const owned of points) expect(owned.length).toBeGreaterThan(0);
+        const pills = message.getByTestId("reaction");
+        await expect(pills).toHaveCount(4);
+        for (const pill of await pills.all()) expect(await unreached(pill)).toEqual([]);
+
+        await holdOn(message, message.getByText("Plain words held below it."), { x: 30, y: 4 });
+        for (const [index, link] of links.entries())
+          expect(await lostLinkPoints(link, points[index]!)).toEqual([]);
+        for (const pill of await pills.all()) expect(await unreached(pill)).toEqual([]);
+        const buttons = message.getByTestId("message-actions").getByRole("button");
+        await expect(buttons).toHaveCount(3);
+        for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
+      });
+
+      test(`F-066: a short held message ${whose} just under the status strip keeps its actions where the transcript shows, off Retry, each button and Retry with its 44 px hit area`, async ({
+        page,
+      }) => {
+        await open(page);
+        await shortThenLong(page);
+        // The gateway can't be reached: the strip shows, with Retry, and write access stays.
+        await page.evaluate(() => {
+          const fixture = (
+            window as unknown as {
+              clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+            }
+          ).clawtrateFixture;
+          fixture.setState((state) => ({
+            ...state,
+            connection: { ...state.connection, status: "error" },
+          }));
+        });
+        const strip = page.getByTestId("status-strip");
+        const retry = strip.getByRole("button", { name: "Retry now" });
+        await expect(retry).toBeVisible();
+        const message = page.locator('[data-message="row-short"]');
+        // Its top 6 px under the strip: clear of what the strip draws, not of what Retry takes.
+        const drawn = (await strip.boundingBox())!;
+        await topAt(message.locator(".msg > .bubble"), drawn.y + drawn.height + 6);
+        await settle(page);
+        await expect(page.getByTestId("jump-latest")).toHaveCount(0);
+        expect(await unreached(retry)).toEqual([]);
+        await holdOn(message);
+        const buttons = message.getByTestId("message-actions").getByRole("button");
+        await expect(buttons).toHaveCount(3);
+        for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
+        expect(await unreached(retry)).toEqual([]);
+        // And where they show: past the fade the transcript's mask draws under the strip.
+        const shown = await page.getByTestId("transcript").evaluate((el) => {
+          const stops = [...getComputedStyle(el).maskImage.matchAll(/([\d.]+)px/g)];
+          return el.getBoundingClientRect().top + Number(stops.at(-1)![1]);
+        });
+        for (const button of await buttons.all()) {
+          const box = (await button.boundingBox())!;
+          expect(box.y + box.height / 2 - 22).toBeGreaterThanOrEqual(shown);
+        }
+      });
+    }
+
+    test("F-066 F-283: when four reactions come to a held message of yours just under the header, its actions move off them, each button and pill with its 44 px hit area", async ({
+      page,
+    }) => {
+      await open(page);
+      // Your message before Otto's progress bubble: on a phone it has no room beside it, and under
+      // the header none above it, so its actions show below it, where its reactions are to come.
+      const message = page.locator('[data-message="row-3"]');
+      const bubble = message.locator(".msg > .bubble");
+      await expect(message.getByTestId("reactions")).toHaveCount(0);
+      const header = (await page.locator(".conversation-header").boundingBox())!;
+      await topAt(bubble, header.y + header.height + 10);
+      await settle(page);
+      await holdOn(message);
+      const actions = message.getByTestId("message-actions");
+      await expect.poll(() => shown(actions)).toBe(true);
+      const box = (await bubble.boundingBox())!;
+      expect((await actions.boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height);
+      // The gateway's next event, while the actions show.
+      await react(page, { "row-3": FOUR });
+      const pills = message.getByTestId("reaction");
+      await expect(pills).toHaveCount(4);
+      for (const pill of await pills.all()) await expect.poll(() => unreached(pill)).toEqual([]);
+      await expect(actions).toHaveAttribute("data-open", "true");
+      const buttons = actions.getByRole("button");
+      await expect(buttons).toHaveCount(3);
+      for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
+      for (const pill of await pills.all()) expect(await unreached(pill)).toEqual([]);
+    });
+
+    if (width === 320) {
+      test("F-066: a held one-letter message at the foot keeps its actions on screen and off a 4 px link", async ({
+        page,
+      }) => {
+        await open(page);
+        await addMessages(page, [
+          {
+            id: "row-before",
+            role: "assistant",
+            text: "A short note with [i](https://example.com/i) and a few words.",
+          },
+          { id: "row-held", role: "user", text: "k" },
+          {
+            id: "row-long",
+            role: "assistant",
+            text: longText,
+          },
+        ]);
+        const message = page.locator('[data-message="row-held"]');
+        const bubble = message.locator(".msg > .bubble");
+        const view = (await page.getByTestId("transcript").boundingBox())!;
+        await topAt(bubble, view.y + view.height - 8);
+        await settle(page);
+        await expect(page.getByTestId("jump-latest")).toHaveCount(0);
+
+        const link = page
+          .locator('[data-message="row-before"]')
+          .getByRole("link", { name: "i", exact: true });
+        await link.evaluate(
+          (el: HTMLElement, y) => {
+            Object.assign(el.style, {
+              display: "inline-block",
+              width: "4px",
+              position: "relative",
+            });
+            const box = el.getBoundingClientRect();
+            el.style.left = `${139.4 - box.left}px`;
+            el.style.top = `${y - box.top}px`;
+          },
+          view.y + view.height - 47,
+        );
+        const points = await ownedLinkPoints(link);
+        expect(points).toHaveLength(9);
+
+        expect(
+          await bubble.evaluate((el) => {
+            const box = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(box.left + 18, box.top + 4));
+          }),
+        ).toBe(true);
+        await holdOn(message, bubble, { x: 18, y: 4 });
+        expect(await lostLinkPoints(link, points)).toEqual([]);
+        const buttons = message.getByTestId("message-actions").getByRole("button");
+        await expect(buttons).toHaveCount(3);
+        for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
+      });
+    }
+  });
+}
 
 for (const size of SIZES) {
   for (const theme of THEMES) {
