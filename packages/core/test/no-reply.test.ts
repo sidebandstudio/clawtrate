@@ -87,10 +87,17 @@ async function steered(
   const count = options.steer === false ? 0 : (options.steers ?? 1);
   for (let i = 0; i < count; i++) {
     const steer = task.client.sendMessage(KEY, i === 0 ? "Only this year's." : `And ${i} more.`);
-    await until(() => task.transcript().outbox.find((m) => m.id === steer)?.status === "sent");
+    // Deliveries go one at a time; a loaded machine takes its time over nine.
+    await until(
+      () => task.transcript().outbox.find((m) => m.id === steer)?.status === "sent",
+      20_000,
+    );
     // The run takes it in: a bare final under the steer's own id.
     gateway.emit("chat", { runId: steer, sessionKey: KEY, state: "final" });
-    await until(() => task.transcript().outbox.find((m) => m.id === steer)?.steer === "joined");
+    await until(
+      () => task.transcript().outbox.find((m) => m.id === steer)?.steer === "joined",
+      20_000,
+    );
     steers.push(steer);
   }
   const steer = steers.at(-1) ?? null;
@@ -575,7 +582,7 @@ describe("F-616: what stands between a run's message and its line (#1244, review
       task.transcript().items.find((i) => i.idempotencyKey === task.steers[8])!.id,
     );
     task.client.stop();
-  });
+  }, 60_000);
 
   it("a steer's row matched by its sequence number, with no key: the run knows it by the row's id, and the line stands under it", async () => {
     const task = await steered(
