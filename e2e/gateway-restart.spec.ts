@@ -362,13 +362,19 @@ async function settle(page: Page, left: () => number, signal: AbortSignal) {
 }
 
 type Strip = { text: string; lost: boolean };
-type Seen = { lostAt: number | null; strips: Strip[]; offlineWhileUp: string[] };
+type Seen = {
+  lostAt: number | null;
+  strips: Strip[];
+  offlineWhileUp: string[];
+  offlineWhileLost: string[];
+};
 
 /**
  * Start watching the window, if it reads as connected and settled now (`settledNow`). From then
  * on: when it first read as lost, every strip it showed and whether the window read as lost then,
- * and anything that said offline or reconnecting while the connection was up. Returns whether it
- * was connected and settled.
+ * anything that said offline or reconnecting while the connection was up, and, while it was lost,
+ * a missing strip or a strip or footer that said offline. Returns whether it was connected and
+ * settled.
  */
 function watchWindow(): boolean {
   if (
@@ -377,7 +383,7 @@ function watchWindow(): boolean {
     )
   )
     return false;
-  const seen: Seen = { lostAt: null, strips: [], offlineWhileUp: [] };
+  const seen: Seen = { lostAt: null, strips: [], offlineWhileUp: [], offlineWhileLost: [] };
   (window as unknown as { seen: Seen }).seen = seen;
   const look = () => {
     const lost = !!document.querySelector('.app[data-connection="lost"]');
@@ -385,7 +391,14 @@ function watchWindow(): boolean {
     const text = document.querySelector('[data-testid="status-strip"]')?.textContent;
     const last = seen.strips.at(-1);
     if (text && (last?.text !== text || last.lost !== lost)) seen.strips.push({ text, lost });
-    if (lost) return;
+    if (lost) {
+      // The gateway said it was restarting, so until its next hello the strip says so (#913).
+      if (!text) seen.offlineWhileLost.push("no strip");
+      const footer = document.querySelector(".rail-footer .gateway-pill-text")?.textContent;
+      for (const words of [text, footer])
+        if (words && /Offline/.test(words)) seen.offlineWhileLost.push(words);
+      return;
+    }
     const placeholder = document
       .querySelector('[data-testid="composer-input"]')
       ?.getAttribute("placeholder");
@@ -524,6 +537,16 @@ test("#592: the gateway restarted with the app connected: the app recovers by it
           strips.some(({ text }) => /Couldn't load/.test(text)),
           stripLine(strips),
         ).toBe(false);
+        // The gateway said it was restarting, so the strip said that, not "Reconnecting" (#913).
+        expect(
+          strips.some(({ text }) => text.includes("Restarting OpenClaw")),
+          stripLine(strips),
+        ).toBe(true);
+        expect(
+          strips.some(({ text }) => text.includes("Reconnecting")),
+          stripLine(strips),
+        ).toBe(false);
+        expect((await seen()).offlineWhileLost, stripLine(strips)).toEqual([]);
         stripsBefore = strips.length;
         await expect(page.getByTestId("bot")).toHaveCount(SEEDED_BOTS, { timeout: left() });
         await expect(
