@@ -56,7 +56,12 @@ import {
   READ_DEADLINE_MS,
   WORKER_EXIT_MS,
 } from "../src/setup/settings-reader.ts";
-import { KEEPER_ASKS, KEEPER_LET_GO_MS } from "../src/setup/attempt-lock.ts";
+import {
+  KEEPER_ASKS,
+  KEEPER_GONE_CHECK_MS,
+  KEEPER_GONE_CHECKS,
+  KEEPER_LET_GO_MS,
+} from "../src/setup/attempt-lock.ts";
 import { AGE_SCAN_ENTRIES, LEGACY_QUIET_MS } from "../src/setup/install.ts";
 
 const docs = readFileSync(new URL("../../../docs/decisions.md", import.meta.url), "utf8");
@@ -386,6 +391,10 @@ it("F-502: the install attempt's lock documents its bounds", () => {
   // Two hours of asks a tenth of a second apart.
   expect(KEEPER_ASKS / 10 / 3600).toBe(2);
   expect(lastCell("Attempt lock let-go wait")).toBe(written(KEEPER_LET_GO_MS));
+  expect(lastCell("Attempt lock keeper checks")).toBe(written(KEEPER_GONE_CHECKS));
+  expect(lastCell("Attempt lock keeper check wait")).toBe(written(KEEPER_GONE_CHECK_MS));
+  // Ten seconds of checks.
+  expect(KEEPER_GONE_CHECKS * KEEPER_GONE_CHECK_MS).toBe(10_000);
   expect(lastCell("Attempt lock quiet time")).toBe(written(LEGACY_QUIET_MS));
   expect(lastCell("Attempt lock age scan")).toBe(written(AGE_SCAN_ENTRIES));
 });

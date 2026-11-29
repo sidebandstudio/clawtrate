@@ -1425,9 +1425,11 @@ Why: the owner asked for one place to change OpenClaw's settings, and every row 
 
 Each command of an install attempt is watched by a keeper that holds a shared lock while the command's process group has a member (`docs/design/setup.md` §10), with three exceptions: the service manager's checks, which touch none of the attempt's files; every command when Clawtrate's app data isn't on this computer's own disk, where a lock can't be trusted; and a command whose keeper fails to start, whose record then drops `lock`, so a later look holds the attempt by the 16-minute rule. These are its bounds.
 
-| Owner                    | What it limits                                                                                | Limit   |
-| ------------------------ | --------------------------------------------------------------------------------------------- | ------- |
-| Attempt lock keeper asks | Asks, a tenth of a second apart, before a keeper lets go: two hours, which no install reaches | 72,000  |
-| Attempt lock let-go wait | Milliseconds a lock check waits for a keeper whose group has ended to let go                  | 1,000   |
-| Attempt lock quiet time  | Milliseconds an attempt the lock can't speak for must be unchanged before it is offered       | 960,000 |
-| Attempt lock age scan    | Entries of an attempt (nested ones included) the age check reads on a look                    | 50,000  |
+| Owner                          | What it limits                                                                                                                                                                                               | Limit   |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| Attempt lock keeper asks       | Asks, a tenth of a second apart, before a keeper lets go: two hours, which no install reaches                                                                                                                | 72,000  |
+| Attempt lock let-go wait       | Milliseconds a taker of the whole lock tries again while it is held, and a host without a runner's word waits                                                                                                | 1,000   |
+| Attempt lock keeper checks     | Checks, counted rather than timed so a sleep spends none, that this app's keepers whose groups have ended are gone, before the lock is taken for held: ten seconds, which a keeper told to end doesn't reach | 500     |
+| Attempt lock keeper check wait | Milliseconds between those checks; the first comes at once                                                                                                                                                   | 20      |
+| Attempt lock quiet time        | Milliseconds an attempt the lock can't speak for must be unchanged before it is offered                                                                                                                      | 960,000 |
+| Attempt lock age scan          | Entries of an attempt (nested ones included) the age check reads on a look                                                                                                                                   | 50,000  |

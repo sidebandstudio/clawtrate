@@ -14,7 +14,8 @@ import { isAbsolute } from "node:path";
 import {
   holdShared,
   KEEPER_ASKS,
-  KEEPER_LET_GO_MS,
+  KEEPER_GONE_CHECK_MS,
+  KEEPER_GONE_CHECKS,
   openShared,
   startKeeper,
   type HeldLock,
@@ -134,8 +135,11 @@ export class InstallRunner {
   private readonly platform: NodeJS.Platform;
   private readonly keeperImpl: typeof startKeeper;
   private readonly keeperAsks: number;
+  private readonly keeperChecks: number;
   /** Keepers whose group has ended, until each has let go: at most one per command just run. */
   private readonly lettingGo = new Set<Promise<void>>();
+  /** Keepers whose count ran out with their group still there, since the last wait said so. */
+  private notLetGo = 0;
   private closed = false;
 
   constructor(
@@ -151,11 +155,14 @@ export class InstallRunner {
       startKeeper?: typeof startKeeper;
       /** For the host's tests: fewer asks before a keeper lets go (`KEEPER_ASKS`). */
       keeperAsks?: number;
+      /** For the host's tests: fewer checks that a keeper whose group has ended is gone. */
+      keeperChecks?: number;
     } = {},
   ) {
     this.spawnImpl = options.spawn ?? nodeSpawn;
     this.keeperImpl = options.startKeeper ?? startKeeper;
     this.keeperAsks = options.keeperAsks ?? KEEPER_ASKS;
+    this.keeperChecks = options.keeperChecks ?? KEEPER_GONE_CHECKS;
     this.platform = options.platform ?? process.platform;
     this.timing = {
       alive: options.alive ?? groupAlive,
@@ -302,9 +309,15 @@ export class InstallRunner {
             // moment before what it started (its pause, its ask), which shares its descriptor.
             started.once("exit", () => {
               const id = started.pid;
-              const until = Date.now() + KEEPER_LET_GO_MS;
               void (async () => {
-                while (id !== undefined && groupAlive(id) && Date.now() < until) await pause(5);
+                for (
+                  let checks = 0;
+                  id !== undefined && groupAlive(id) && checks < this.keeperChecks;
+                  checks += 1
+                )
+                  await pause(KEEPER_GONE_CHECK_MS);
+                // Its count spent with its group still there: the next wait says so.
+                if (id !== undefined && groupAlive(id)) this.notLetGo += 1;
                 done();
               })();
             });
@@ -483,13 +496,17 @@ export class InstallRunner {
    * is forgotten, so this turns false once every one has ended.
    */
   /**
-   * Resolves once every keeper of a group that has ended has let go, within `KEEPER_LET_GO_MS`:
-   * a lock check that comes straight after a command then sees only someone else's hold.
+   * Resolves once every keeper of a group that has ended has let go, checked at once and then
+   * up to `KEEPER_GONE_CHECKS` times `KEEPER_GONE_CHECK_MS` apart (counted, not timed, so a sleep
+   * doesn't spend it): a lock check that comes straight after a command then sees only someone
+   * else's hold. Says whether they all have: false once the count has run out.
    */
-  async keepersLetGo(): Promise<void> {
-    const waiting = [...this.lettingGo];
-    if (waiting.length === 0) return;
-    await Promise.race([Promise.all(waiting), pause(KEEPER_LET_GO_MS)]);
+  async keepersLetGo(): Promise<boolean> {
+    for (let checks = 0; this.lettingGo.size > 0 && checks < this.keeperChecks; checks += 1)
+      await pause(KEEPER_GONE_CHECK_MS);
+    const all = this.lettingGo.size === 0 && this.notLetGo === 0;
+    this.notLetGo = 0;
+    return all;
   }
 
   stillRunning(): boolean {

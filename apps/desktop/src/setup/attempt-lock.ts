@@ -51,6 +51,14 @@ export const KEEPER_ASKS = 72_000;
  * past its next ask, a tenth of a second, with room for a busy computer.
  */
 export const KEEPER_LET_GO_MS = 1_000;
+/**
+ * How many times, 20 ms apart (`KEEPER_GONE_CHECK_MS`), this app checks that its own keepers
+ * whose groups have ended are gone: ten seconds of waiting, counted rather than timed against the
+ * clock, so a Mac that sleeps through the wait checks again once it wakes, after the dying
+ * keeper has had its turn. The first check comes at once.
+ */
+export const KEEPER_GONE_CHECKS = 500;
+export const KEEPER_GONE_CHECK_MS = 20;
 const LOOKUP_MS = 5_000;
 
 /** `free`: nothing holds it. `held`: a keeper (a program of an attempt) or a clean-up does. `unknown`: it couldn't be tried. */

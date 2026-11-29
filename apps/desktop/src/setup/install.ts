@@ -67,6 +67,7 @@ import { pipeline } from "node:stream/promises";
 import type { InstallPins, InstallTarget } from "./install-pins.ts";
 import { safeValue, type InstallRequest, type InstallResult } from "./install-runner.ts";
 import {
+  KEEPER_GONE_CHECKS,
   KEEPER_LET_GO_MS,
   onLocalDisk,
   takeLock,
@@ -1182,7 +1183,7 @@ export type InstallOptions = {
    * Resolves once the keepers of commands this app has just run have let go (the app's runner,
    * `InstallRunner.keepersLetGo`): a lock check then sees only someone else's hold.
    */
-  keepersLetGo?: () => Promise<void>;
+  keepersLetGo?: () => Promise<boolean>;
   /** For the host's tests: the system whose lock is taken (this computer's). */
   lockPlatform?: NodeJS.Platform;
   /** For the host's tests: whether Clawtrate's app data is on this computer's own disk. */
@@ -1608,7 +1609,7 @@ export class Installer {
     // A keeper whose group has just ended lets go at its next ask. This app's runner says when
     // its own have; without it, a held lock is tried again, bounded, before it counts.
     const known = this.options.keepersLetGo;
-    if (known) await known();
+    if (known) await this.ownKeepersLetGo();
     let state = await testLock(this.lockFile, this.lockPlatform);
     const until = Date.now() + KEEPER_LET_GO_MS;
     while (!known && state === "held" && Date.now() < until) {
@@ -1619,6 +1620,16 @@ export class Installer {
     // A lock that can't be tried (Linux without `flock`) tells nothing either.
     if (state === "unknown") return (await unfinished()) && (await this.changedLately());
     return kept?.lock !== 1 && (await unfinished()) && (await this.changedLately());
+  }
+
+  /**
+   * Waits for this app's own keepers whose groups have ended (`keepersLetGo`). One that hasn't
+   * let go by the end of the count leaves the lock held, as it is: the host's log says so.
+   */
+  private async ownKeepersLetGo(): Promise<void> {
+    const known = this.options.keepersLetGo;
+    if (known && !(await known()))
+      this.log(`a keeper had not let go after ${KEEPER_GONE_CHECKS} waits`);
   }
 
   private onLocalDisk(): Promise<boolean> {
@@ -1662,7 +1673,7 @@ export class Installer {
     // Nothing is taken off this computer's own disk (past the check above, the moves go on).
     // Taken in every case on this computer's own disk, made and locked in one step where the
     // file isn't there: a clean-up that saw nothing still keeps out a command that starts now.
-    await this.options.keepersLetGo?.();
+    await this.ownKeepersLetGo();
     const lock: HeldLock | string = (await this.onLocalDisk())
       ? await takeLock(this.lockFile, this.lockPlatform)
       : { release: async () => {} };

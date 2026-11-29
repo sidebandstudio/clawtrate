@@ -65,13 +65,19 @@ import {
   type InstallOptions,
 } from "../src/setup/install.ts";
 import { installTarget, PINS } from "../src/setup/install-pins.ts";
-import { takeLock, testLock, type HeldLock } from "../src/setup/attempt-lock.ts";
+import {
+  KEEPER_GONE_CHECKS,
+  takeLock,
+  testLock,
+  type HeldLock,
+} from "../src/setup/attempt-lock.ts";
 import {
   InstallRunner,
   type InstallRequest,
   type InstallResult,
 } from "../src/setup/install-runner.ts";
 import { standIn, type StandIn } from "./fixtures/install-stand-in.ts";
+import { lingeringKeeper } from "./fixtures/lingering-keeper.ts";
 
 let open: StandIn[] = [];
 afterEach(async () => {
@@ -2286,9 +2292,59 @@ describe.skipIf(
       expect(line).toMatch(
         /^\[install\] command (user-manager|service-check|unit-state|service-start|service-manager|onboard|status|discovery|service-install|unpack-node|unpack-openclaw|installer|node-check) took \d+ ms \(lock: \d+ ms before, \d+ ms after\)$/,
       );
+    expect(lines.some((line) => line.includes("had not let go"))).toBe(false);
     // No path, argument or user name reaches it.
     expect(timed.join("\n")).not.toContain(stand.root);
   });
+
+  /** The install's own runner, with one kind of command on a runner whose keepers linger. */
+  function lingeringAt(stand: StandIn, which: "installer" | "discovery", slow: InstallRunner) {
+    const lines: string[] = [];
+    const lingers = (request: InstallRequest) =>
+      which === "installer"
+        ? request.program === stand.place.bash && request.args[0] !== "-c"
+        : request.args.length === QUIET_DISCOVERY_ARGS.length &&
+          request.args.every((arg, at) => arg === QUIET_DISCOVERY_ARGS[at]);
+    const install = locking(stand, {
+      log: (line) => lines.push(line),
+      run: (request, check, lock, unwatched) =>
+        (lingers(request) ? slow : runner).run(request, check, lock, unwatched),
+      keepersLetGo: async () => (await runner.keepersLetGo()) && (await slow.keepersLetGo()),
+    });
+    return { install, lines };
+  }
+  const RAN_OUT = `[install] a keeper had not let go after ${KEEPER_GONE_CHECKS} waits`;
+
+  it("F-502: a keeper whose group outlives a second after it was ended doesn't end an install, after the installer or after its settings", async () => {
+    // The two checks of the service that follow a command: before onboarding, and before the
+    // service's install.
+    for (const which of ["installer", "discovery"] as const) {
+      const stand = await make();
+      const { install, lines } = lingeringAt(
+        stand,
+        which,
+        new InstallRunner({ startKeeper: lingeringKeeper(1.5) }),
+      );
+      // Without the fix: the lock read held a second on, and setup ended with "changed".
+      expect((await runAll(install)).outcome, which).toMatchObject({ ok: true });
+      expect(lines.filter((line) => line === RAN_OUT)).toEqual([]);
+    }
+  }, 60_000);
+
+  it("F-502: a keeper still there when the count runs out stops the install as before, nothing moved, and the host's log says so once", async () => {
+    const stand = await make();
+    const { install, lines } = lingeringAt(
+      stand,
+      "installer",
+      new InstallRunner({ startKeeper: lingeringKeeper(3), keeperChecks: 5 }),
+    );
+    expect((await runAll(install)).outcome).toMatchObject({
+      ok: false,
+      failure: { kind: "changed" },
+    });
+    expect(lines.filter((line) => line === RAN_OUT)).toHaveLength(1);
+    expect(existsSync(stand.place.programDir)).toBe(true);
+  }, 60_000);
 
   it("F-502: a clean-up that finds neither an attempt nor a lock file still keeps out a command that starts while it runs", async () => {
     const stand = await make();
