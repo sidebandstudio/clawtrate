@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import type * as AttemptLock from "../src/setup/attempt-lock.ts";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 
@@ -6,7 +7,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 // the test lets finish when it chooses.
 const held = vi.hoisted(() => ({ release: null as null | (() => void), asked: false }));
 vi.mock("../src/setup/attempt-lock.ts", async (original) => ({
-  ...(await original<typeof import("../src/setup/attempt-lock.ts")>()),
+  ...(await original<typeof AttemptLock>()),
   holdShared: async () => ({
     release: () => {
       held.asked = true;
