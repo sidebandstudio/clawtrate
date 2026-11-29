@@ -12,6 +12,7 @@ import type { TaskActivity } from "./runs.ts";
 import type { SkillNote } from "./skill-notes.ts";
 import type { StartTasks } from "./start-tasks.ts";
 import type { SetupState } from "./setup.ts";
+import type { ComputerUseUndo } from "./not-run.ts";
 import type { CheckInsState } from "./check-ins.ts";
 import type { SidebarState } from "./sidebar.ts";
 import type { ComputerState } from "./computer.ts";
@@ -137,6 +138,11 @@ export type ConnectionState = {
   retryAt: number | null;
   /** Epoch ms of the latest hello: what was loaded before it is not yet in sync. */
   connectedAt: number | null;
+  /**
+   * The gateway said it is restarting (its `shutdown` event with `restartExpectedMs`):
+   * "restarting" until the next hello, "late" once `RESTART_WAIT_MS` has passed without one.
+   */
+  restart: "restarting" | "late" | null;
   /** True once this device holds a device token for the current gateway. */
   paired: boolean;
   /**
@@ -571,7 +577,29 @@ export type Transcript = TaskActivity & {
   cut?: string[];
   /** Epoch ms of the latest successful history load. */
   loadedAt: number | null;
+  /**
+   * The task's row as the list held it when this history was asked for: the history holds
+   * whatever made that row (`historyHoldsRow`). Absent until the first read.
+   */
+  listedAs?: ListedRow;
 };
+
+/** A task's list row, as far as a read of its history is checked against it. */
+export type ListedRow = { updatedAt: number | null; preview: string | null };
+
+/**
+ * The quiet lines a task's history ends with (`quietEnd`, F-560, F-590). `readFrom`: the time a
+ * viewer must have read the task at to have read it through, 0 for any read, null for none.
+ * `shown`: the latest text before them, its preview in a list; null when none was read.
+ */
+export type QuietEnd = { readFrom: number | null; shown: string | null };
+
+/**
+ * A read of a task's last rows (`quiet-tails.ts`) on the gateway `gatewayId`, asked for while the
+ * list held this row, and the quiet lines it ended with, or null when it didn't end with any or the
+ * read failed.
+ */
+export type QuietTail = ListedRow & { gatewayId: string; end: QuietEnd | null };
 
 /** Loading bots and tasks after each connect, separate from the socket's own state. */
 export type DiscoveryState = {
@@ -588,6 +616,7 @@ export type DiscoveryState = {
 
 export type ClawtrateState = {
   connection: ConnectionState;
+  computerUseUndo?: ComputerUseUndo;
   discovery: DiscoveryState;
   bots: Bot[];
   tasksByBot: Record<string, Task[]>;
@@ -693,6 +722,12 @@ export type ClawtrateState = {
    * sent, and why the gateway can't update itself. Absent until the first.
    */
   openclawUpdating?: OpenClawUpdateState;
+  /**
+   * On a connection that doesn't write, the reads of the last rows of tasks whose preview may be a
+   * quiet line and whose history isn't held (`quiet-tails.ts`), by task: each for the row it was
+   * read for. Gone with the rest of the state when the host is pointed at another gateway.
+   */
+  quietTails?: Record<string, QuietTail>;
   /**
    * Devices waiting for approval, as an admin connection lists them, or a notice of them on a
    * connection without admin (`device-approval.ts`). Absent until the first hello.
@@ -831,6 +866,7 @@ export const initialConnectionState: ConnectionState = {
   error: null,
   retryAt: null,
   connectedAt: null,
+  restart: null,
   paired: false,
   sendLimits: null,
 };

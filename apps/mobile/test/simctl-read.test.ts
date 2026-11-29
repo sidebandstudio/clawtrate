@@ -148,6 +148,18 @@ describe("appLog", () => {
     expect(runs[2]).toEqual(runs[0]);
   });
 
+  it("gives compact lines, or JSON records, the app's warnings among them, when it's asked for those", () => {
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    const styles: string[][] = [];
+    const run = (args: string[]) => {
+      styles.push(args.slice(args.indexOf("--style") + 1, args.indexOf("--predicate")));
+      return answer("");
+    };
+    appLog(45, undefined, run);
+    appLog(45, undefined, run, undefined, undefined, "ndjson");
+    expect(styles).toEqual([["compact"], ["ndjson", "--info"]]);
+  });
+
   /**
    * `appLog(45, limit)` against a stand-in that gives these results in turn, where each run takes
    * `takes` ms and each pause its own length, with the limit each run was given.

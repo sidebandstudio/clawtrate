@@ -42,6 +42,7 @@ import {
 } from "./sidebar.ts";
 import { MAX_TASK_LABEL_CHARS, type ArchivedList, type ArchiveResult } from "./task-actions.ts";
 import { MAX_MESSAGE_LINE_CHARS } from "./state-bounds.ts";
+import type { ComputerUseChange } from "./not-run.ts";
 import type { ClawtrateState, GatewayStamp, TranscriptItem } from "./types.ts";
 import type { MissingStep } from "./accounts.ts";
 import type { InstallAction, SetupHost, SetupOffer } from "./setup.ts";
@@ -58,13 +59,13 @@ import {
   MAX_ROUTINE_TEXT_CHARS,
   type BotRoutines,
   type CalendarRuns,
+  type RoutineRuns,
   type GatewayHooks,
   type NewRoutine,
   type Routine,
   type RoutineFields,
   type RoutineRevision,
   type RoutineRemove,
-  type RoutineRun,
   type RoutineRunNow,
   type RoutineSchedule,
   type RoutineSaveCheck,
@@ -181,6 +182,10 @@ export type BridgeCommand =
   | { type: "setShowGatewayBot"; on: boolean }
   /** What the composer's "/" or "@" menu lists for a task: read now, kept nowhere (F-071, F-070). */
   | { type: "readComposerMenu"; key: string; trigger: "/" | "@" }
+  /** Attach the person's own library skill a "/" row offers to the task, at that revision (F-071). */
+  | { type: "attachLibrarySkill"; key: string; skillId: string; revision: string }
+  /** Take a library skill off the task again: the attach line's Undo (F-071). */
+  | { type: "detachLibrarySkill"; key: string; skillId: string }
   | { type: "retryMessage"; key: string; messageId: string }
   | { type: "deleteMessage"; key: string; messageId: string }
   | { type: "cancelQueued"; key: string; messageId: string }
@@ -189,6 +194,16 @@ export type BridgeCommand =
   | { type: "takeBackMessage"; key: string; messageId: string }
   /** Send a held message's words and files again as a new message (Try again on a failed turn). */
   | { type: "sendAgain"; key: string; messageId: string }
+  | { type: "retryNotRun" | "dismissNotRun"; key: string; runId: string; stamp?: GatewayStamp }
+  | {
+      type: "changeNotRunComputerUse";
+      key: string;
+      runId: string;
+      restore: boolean;
+      stamp: GatewayStamp;
+      /** "Turn it back on": a new write of `true` when the card has no Put back. */
+      turnOn?: boolean;
+    }
   /** A new task under a bot with its first message. The viewer then has it open. */
   | { type: "createTask"; botId: string; text: string; label: string | null }
   | { type: "stopRun"; key: string; runId: string }
@@ -293,8 +308,8 @@ export type BridgeCommand =
   | { type: "refreshRoutines" }
   /** One bot's routines, when the kept list is missing some of the gateway's. */
   | { type: "readBotRoutines"; botId: string }
-  /** A routine's runs in the gateway's order, newest finished first, at most `MAX_ROUTINE_RUNS`. */
-  | { type: "readRoutineRuns"; id: string }
+  /** A page of a routine's runs in the gateway's order, newest finished first, from `offset`. */
+  | { type: "readRoutineRuns"; id: string; offset: number }
   /** Every routine's runs that started from `from` to `to` (epoch ms), for the calendar. */
   | { type: "readCalendarRuns"; from: number; to: number }
   /** One run's conversation, when the gateway keeps it; the run by its id, else its start. */
@@ -378,7 +393,15 @@ export type BridgeCommand =
   | { type: "chooseSignInAccount"; profileId: string }
   /** An API key the person typed. Sent once to the gateway and kept nowhere. */
   /** `stamp` is where Connect was opened: a key goes only to that gateway. */
-  | { type: "saveApiKey"; provider: string; key: string; botId: string | null; stamp: GatewayStamp }
+  /** `signInId`: the screen's own id, carried by the key's sign-in when one runs (`request`). */
+  | {
+      type: "saveApiKey";
+      provider: string;
+      key: string;
+      botId: string | null;
+      stamp: GatewayStamp;
+      signInId?: string;
+    }
   | { type: "setAccountLabel"; profileId: string; label: string }
   /** `stamp` is where the confirmation was opened: another gateway can have the same profile id. */
   | { type: "disconnectAccount"; profileId: string; stamp: GatewayStamp }
@@ -652,13 +675,19 @@ export type BridgeResultFor<C extends BridgeCommand> = C extends {
       ? DeviceListRead
       : BridgeResultStart<C>;
 
-type BridgeResultStart<C extends BridgeCommand> = C extends { type: "readBotDelete" }
-  ? BotDeleteRead
-  : C extends { type: "deleteBot" }
-    ? BotDeleteOutcome
-    : C extends { type: "undoSkillChange" }
-      ? { undone: boolean }
-      : BridgeResultRest<C>;
+type BridgeResultStart<C extends BridgeCommand> = C extends { type: "changeNotRunComputerUse" }
+  ? ComputerUseChange
+  : C extends { type: "readBotDelete" }
+    ? BotDeleteRead
+    : C extends { type: "deleteBot" }
+      ? BotDeleteOutcome
+      : C extends { type: "undoSkillChange" }
+        ? { undone: boolean }
+        : C extends { type: "attachLibrarySkill" }
+          ? { command: string | null }
+          : C extends { type: "detachLibrarySkill" }
+            ? { detached: boolean }
+            : BridgeResultRest<C>;
 
 type BridgeResultRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
   ? { messageId: string }
@@ -691,7 +720,7 @@ type BridgeResultRest<C extends BridgeCommand> = C extends { type: "sendMessage"
                             : C extends { type: "readBotRoutines" }
                               ? BotRoutines
                               : C extends { type: "readRoutineRuns" }
-                                ? RoutineRun[]
+                                ? RoutineRuns
                                 : C extends { type: "readCalendarRuns" }
                                   ? CalendarRuns
                                   : C extends { type: "readRunConversation" }
@@ -1371,7 +1400,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readBotRoutines":
       return { type: "readBotRoutines", botId: botId(command.botId) };
     case "readRoutineRuns":
-      return { type: "readRoutineRuns", id: id(command.id, "routine id") };
+      return {
+        type: "readRoutineRuns",
+        id: id(command.id, "routine id"),
+        offset: count(command.offset, Number.MAX_SAFE_INTEGER, "offset"),
+      };
     case "readRunConversation":
       return {
         type: "readRunConversation",
@@ -1603,6 +1636,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: secretText(command.key),
         botId: command.botId === null || command.botId === undefined ? null : botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
+        ...(command.signInId === undefined ? {} : { signInId: id(command.signInId, "sign-in") }),
       };
     case "chooseSignInAccount":
       return { type: "chooseSignInAccount", profileId: profileId(command.profileId) };
@@ -1787,6 +1821,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readComposerMenu":
       if (command.trigger !== "/" && command.trigger !== "@") throw new Error("invalid menu");
       return { type: "readComposerMenu", key: sessionKey(command.key), trigger: command.trigger };
+    case "attachLibrarySkill":
+      return {
+        type: "attachLibrarySkill",
+        key: sessionKey(command.key),
+        skillId: id(command.skillId, "skill id"),
+        revision: id(command.revision, "skill revision"),
+      };
+    case "detachLibrarySkill":
+      return {
+        type: "detachLibrarySkill",
+        key: sessionKey(command.key),
+        skillId: id(command.skillId, "skill id"),
+      };
     case "setReaction": {
       const emoji = command.emoji;
       if (typeof emoji !== "string" || emoji.length === 0 || emoji.length > 64)
@@ -1799,6 +1846,25 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         remove: command.remove === undefined ? false : flag(command.remove),
       };
     }
+    case "changeNotRunComputerUse":
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        runId: id(command.runId, "run id"),
+        restore: flag(command.restore),
+        stamp: gatewayStampOf(command.stamp),
+        ...(command.turnOn === undefined ? {} : { turnOn: flag(command.turnOn) }),
+      };
+    case "retryNotRun":
+    case "dismissNotRun":
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        runId: id(command.runId, "run id"),
+        ...(command.type === "retryNotRun" && command.stamp !== undefined
+          ? { stamp: gatewayStampOf(command.stamp) }
+          : {}),
+      };
     case "retryMessage":
     case "deleteMessage":
     case "cancelQueued":
@@ -2391,7 +2457,7 @@ class ViewerSession implements BridgeSession {
     return { ...list, models };
   }
 
-  private routineResult(result: BotRoutines | RoutineRun[] | CalendarRuns | RunConversation) {
+  private routineResult(result: BotRoutines | RoutineRuns | CalendarRuns | RunConversation) {
     const max = this.policy.maxResultChars;
     if (max !== undefined && JSON.stringify(result).length > max)
       throw new RangeError("The gateway returned more routine data than this view can receive.");
@@ -2464,7 +2530,7 @@ class ViewerSession implements BridgeSession {
       case "readBotRoutines":
         return this.routineResult(await client.readBotRoutines(command.botId));
       case "readRoutineRuns":
-        return this.routineResult(await client.readRoutineRuns(command.id));
+        return this.routineResult(await client.readRoutineRuns(command.id, command.offset));
       case "readCalendarRuns":
         return this.routineResult(await client.readCalendarRuns(command.from, command.to));
       case "readRunConversation":
@@ -2527,7 +2593,13 @@ class ViewerSession implements BridgeSession {
       case "chooseSignInAccount":
         return client.chooseSignInAccount(command.profileId);
       case "saveApiKey":
-        return client.saveApiKey(command.provider, command.key, command.botId, command.stamp);
+        return client.saveApiKey(
+          command.provider,
+          command.key,
+          command.botId,
+          command.stamp,
+          command.signInId,
+        );
       case "setAccountLabel":
         return client.setAccountLabel(command.profileId, command.label);
       case "disconnectAccount":
@@ -2664,6 +2736,20 @@ class ViewerSession implements BridgeSession {
         return client.sendQueuedNow(this.mine(command.key), command.messageId);
       case "sendAgain":
         return { messageId: client.sendAgain(this.mine(command.key), command.messageId) };
+      case "changeNotRunComputerUse":
+        return client.changeNotRunComputerUse(
+          this.mine(command.key),
+          command.runId,
+          command.restore,
+          command.stamp,
+          this.open.get(command.key),
+          command.turnOn === true,
+        );
+      case "retryNotRun":
+        client.retryNotRun(this.mine(command.key), command.runId, command.stamp);
+        return;
+      case "dismissNotRun":
+        return client.dismissNotRun(this.mine(command.key), command.runId);
       case "takeBackMessage": {
         const key = this.mine(command.key);
         if (!policy.attachments) {
@@ -2704,6 +2790,10 @@ class ViewerSession implements BridgeSession {
         return client.setShowGatewayBot(command.on);
       case "readComposerMenu":
         return client.readComposerMenu(this.mine(command.key), command.trigger);
+      case "attachLibrarySkill":
+        return client.attachLibrarySkill(this.mine(command.key), command.skillId, command.revision);
+      case "detachLibrarySkill":
+        return client.detachLibrarySkill(this.mine(command.key), command.skillId);
       case "setReaction":
         return client.setReaction(
           this.mine(command.key),

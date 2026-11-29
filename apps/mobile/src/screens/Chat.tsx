@@ -6,20 +6,34 @@
 // message (a picture is read once it is on screen), the bot's markdown, the files
 // it handed over under the message that carried them (Save, F-115), each of
 // its actions as one quiet line in the engine's words, and what a running task
-// is doing follow. Jump to latest takes a reader who is not at the end there,
-// and where the composer will be is the read-only explanation. Nothing shown
+// is doing follow, with your messages core holds until history has them and
+// how a run you stopped ended (presentation/outbox.ts). Jump to latest takes a
+// reader who is not at the end there. At the foot, above the keyboard, is the
+// composer where the connection writes, and until then the read-only
+// explanation with its request for access (`Access`). Nothing shown
 // carries a credential the gateway sent back. When the chat changes width
 // (iPhone Duo folding, unfolding or turning), the reader stays at the same
 // message (presentation/reading-place.ts). Beside the list with no task open,
-// the chat pane says so (`NoChat`).
+// the chat pane says so (`NoChat`). A task whose reload or live updates failed says
+// which, with Try again: above what was loaded, or in the status strip after a drop
+// (`failureInChat`), one place at a time. Pressed, it says "Retrying…" there until
+// the task settles. The note coming or going keeps the reader at the same message.
 
-import type { Bot, ClawtrateState, Task } from "@clawtrate/core";
 import {
-  CONVERSATION_WORDS as W,
-  emptyBody,
-  readOnlyWords,
-} from "../presentation/conversation-words.ts";
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+  LIVE_UPDATES_NOT_STARTED,
+  type Bot,
+  type ClawtrateState,
+  type Task,
+} from "@clawtrate/core";
+import { CONVERSATION_WORDS as W, emptyBody } from "../presentation/conversation-words.ts";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+} from "react";
 import {
   finishesReturn,
   keptPlace,
@@ -29,24 +43,40 @@ import {
   type Returning,
   type RowBox,
 } from "../presentation/reading-place.ts";
-import { Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
+import {
+  KeyboardAvoidingView,
+  Pressable,
+  ScrollView,
+  View,
+  type LayoutChangeEvent,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { BotFiles } from "../components/BotFiles.tsx";
+import { Composer } from "../components/Composer.tsx";
+import { Outgoing } from "../components/Outgoing.tsx";
 import { GatewayEvent } from "../components/GatewayEvent.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { SentFiles } from "../components/SentFiles.tsx";
-import { EyeIcon } from "../components/icons.tsx";
+import { Access } from "../components/Access.tsx";
+import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Button, Dot, Txt } from "../components/ui.tsx";
+import { useGatewayRead, useOpenedOn } from "../gateway-read.ts";
+import { sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { canLoadFiles } from "../presentation/bot-files.ts";
 import { rowsOnScreen } from "../presentation/sent-files.ts";
+import { failureInChat, refreshNoteShown, refreshNoteWords } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
-import { chatRows, runningWords, type ChatRow } from "../transcript.ts";
+import { chatRows, runningWords } from "../transcript.ts";
+import { withOutgoing, type OutgoingRow, type ShownRow } from "../presentation/outbox.ts";
 
 /** A row's words with any credential this host holds scrubbed out. */
-function redactRow(row: ChatRow, redact: (text: string) => string): ChatRow {
+function redactRow(row: ShownRow, redact: (text: string) => string): ShownRow {
+  if (row.kind === "outgoing")
+    return { ...row, text: redact(row.text), reason: row.reason && redact(row.reason) };
   if (row.kind === "action") return { ...row, text: redact(row.text), spoken: redact(row.spoken) };
   if (row.kind === "user")
     return {
@@ -66,7 +96,9 @@ const NEAR_END = 96;
 
 /** The title's key among the rows whose places are kept. */
 const TASK_LINE = "task-line";
-const rowKey = (row: ChatRow) => `${row.kind}:${row.id}`;
+const rowKey = (row: ShownRow) => `${row.kind}:${row.id}`;
+/** Your messages, in history or still in the outbox. */
+const mine = (row: ShownRow) => row.kind === "user" || row.kind === "outgoing";
 
 /**
  * An event the reader opened, whether they were following the end when they
@@ -80,6 +112,19 @@ type OpenedEvent = {
   newBelow: boolean;
 };
 
+/** Your message in the outbox, with core's commands under it. */
+function MessageOut({ row, taskKey }: { row: OutgoingRow; taskKey: string }) {
+  const { send } = useRuntime();
+  return (
+    <Outgoing
+      row={row}
+      onAction={(command) =>
+        void send({ type: command, key: taskKey, messageId: row.id }).catch(() => {})
+      }
+    />
+  );
+}
+
 function RowView({
   row,
   taskKey = "",
@@ -87,7 +132,7 @@ function RowView({
   files,
   onEventDisclosureChange,
 }: {
-  row: ChatRow;
+  row: ShownRow;
   taskKey?: string;
   /** The row has come on screen: its pictures are read. */
   onScreen?: boolean;
@@ -140,6 +185,19 @@ function RowView({
         </View>
       );
     }
+    case "outgoing":
+      return <MessageOut row={row} taskKey={taskKey} />;
+    case "ending":
+      return (
+        <Txt
+          testID="stop-note"
+          size={S["text-sm"]}
+          color="text-faint"
+          style={{ paddingHorizontal: 14 }}
+        >
+          {row.text}
+        </Txt>
+      );
     case "bot":
       return (
         <View
@@ -287,39 +345,6 @@ function Empty({
   );
 }
 
-/** The read-only explanation, in the composer's place at the foot (visual-language.md, section 8). */
-function ReadOnly({ botName }: { botName: string }) {
-  const { c } = useTheme();
-  const { redact } = useRuntime();
-  const words = readOnlyWords(botName);
-  return (
-    <View
-      testID="read-only"
-      accessible
-      accessibilityLabel={redact(`${words.lead}${words.rest}`)}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: S["space-2"],
-        marginHorizontal: S["space-4"],
-        marginBottom: S["space-2"],
-        paddingHorizontal: S["space-4"],
-        paddingVertical: S["space-3"],
-        borderRadius: 24,
-        backgroundColor: c["bg-bubble"],
-      }}
-    >
-      <EyeIcon color={c["text-muted"]} />
-      <Txt size={S["text-sm"]} color="text-muted" style={{ flex: 1 }}>
-        <Txt size={S["text-sm"]} weight="medium">
-          {redact(words.lead)}
-        </Txt>
-        {redact(words.rest)}
-      </Txt>
-    </View>
-  );
-}
-
 /** Jump to latest (conversation.md, section 18): while a run goes on, its phrase; else the words. */
 function JumpToLatest({ phrase, onPress }: { phrase: string | null; onPress: () => void }) {
   const { c, scheme } = useTheme();
@@ -364,6 +389,7 @@ export function Chat({
   now,
   onBack,
   onRead,
+  autoFocus = false,
 }: {
   state: ClawtrateState;
   bot: Bot;
@@ -372,6 +398,8 @@ export function Chat({
   onBack: () => void;
   /** The task has been read as of what it now shows. */
   onRead: (task: Task) => void;
+  /** The composer has focus as the chat opens: a task just created. */
+  autoFocus?: boolean;
 }) {
   const { send, redact, readOn } = useRuntime();
   const { c } = useTheme();
@@ -413,24 +441,59 @@ export function Chat({
     };
   }, [send, task.key]);
 
-  // What is on screen has been read.
+  // What is on screen has been read: on the gateway too, once the connection writes (F-022).
   const ready = transcript?.status === "ready";
   useEffect(() => {
     if (ready) onRead(task);
   }, [ready, task, onRead]);
+  useGatewayRead(state.connection, task, ready, send);
+  // The gateway this chat was opened on: Send and Resend go only to it (`sendWait`).
+  const opened = useOpenedOn(state.connection);
+  const wait = sendWait(opened, state);
 
-  const reload = () => {
-    void send({ type: "closeSession", key: task.key })
-      .then(() => send({ type: "openSession", key: task.key }))
-      .catch(() => {});
-  };
+  // The strip's phase: after a drop it says what failed, and the chat doesn't repeat it.
+  const phase = useSyncPhase(state, task.key);
+  // The one Try again, shared with the strip; `failed` is the task as its failure is said.
+  const retry = useTaskRetry(task.key, transcript, online);
+  const failed = retry.shown;
+  const inChat = failureInChat(state, phase);
+  const tryAgain = (testID: string) => (
+    <Button
+      label={retry.pending ? W.retrying : W.tryAgain}
+      busy={retry.pending}
+      onPress={retry.retry}
+      testID={testID}
+    />
+  );
 
   const items = transcript?.items.length ?? 0;
   const rows = transcript
-    ? chatRows(task, transcript, bot.name, now, link).map((row) => redactRow(row, redact))
+    ? withOutgoing(
+        chatRows(task, transcript, bot.name, now, link),
+        transcript,
+        online,
+        bot.name,
+        canWrite(state.connection) && wait === null,
+      ).map((row) => redactRow(row, redact))
     : [];
-  const hasConversation = items > 0 || rows.some((row) => row.kind === "bot");
+  const hasConversation =
+    items > 0 || rows.some((row) => row.kind === "bot" || row.kind === "outgoing");
   const running = rows.find((row) => row.kind === "running");
+  const note = refreshNoteShown(state, phase, failed) ? refreshNoteWords(failed) : null;
+  // The note is above every row: when it comes, goes or changes, the rows move at the same width,
+  // and the reader goes back to the same place as after a change of width. Before the rows
+  // report where they moved, so the first of them already goes back.
+  const shownNote = useRef(note);
+  useLayoutEffect(() => {
+    if (shownNote.current === note) return;
+    shownNote.current = note;
+    returning.current = nextReturning(returning.current, {
+      kind: "moved-above",
+      width: extent.current.width,
+      following: following.current,
+      place: place.current,
+    });
+  }, [note]);
   const laidOut = (): RowBox[] =>
     [TASK_LINE, ...rows.map(rowKey)].flatMap((key) => {
       const box = boxes.current.get(key);
@@ -537,6 +600,17 @@ export function Chat({
         {last && <RowView row={redactRow({ kind: "running", id: "running", ...last }, redact)} />}
       </View>
     );
+  } else if (transcript && failed?.status === "error" && (!hasConversation || rows.length === 0)) {
+    // Its history may have loaded empty while its live updates didn't start (#592), or hold only
+    // items that draw nothing, such as thinking. After a drop the strip offers Try again.
+    body = (
+      <Empty
+        title={failed.error === LIVE_UPDATES_NOT_STARTED ? W.liveNotStarted : W.loadFailed}
+        body={failed.error === null ? null : redact(failed.error)}
+      >
+        {inChat && tryAgain("chat-try-again")}
+      </Empty>
+    );
   } else if (!transcript || (transcript.status === "loading" && !hasConversation)) {
     body = (
       <View
@@ -571,15 +645,6 @@ export function Chat({
         />
       </View>
     );
-  } else if (transcript.status === "error" && !hasConversation) {
-    body = (
-      <Empty
-        title={W.loadFailed}
-        body={transcript.error === null ? null : redact(transcript.error)}
-      >
-        <Button label={W.tryAgain} onPress={reload} testID="chat-try-again" />
-      </Empty>
-    );
   } else if (rows.length === 0) {
     body = <Empty title={W.emptyTitle} body={redact(emptyBody(bot.name))} />;
   } else {
@@ -591,8 +656,9 @@ export function Chat({
           returnToPlace();
         }}
       >
-        {transcript.status === "error" && (
+        {note !== null && (
           <View
+            testID="refresh-note"
             accessibilityRole="alert"
             style={{
               backgroundColor: c["danger-soft"],
@@ -601,17 +667,15 @@ export function Chat({
               gap: S["space-2"],
             }}
           >
-            <Txt size={S["text-sm"]}>{W.refreshFailed}</Txt>
-            <Button label={W.tryAgain} onPress={reload} />
+            <Txt size={S["text-sm"]}>{note}</Txt>
+            {tryAgain("refresh-try-again")}
           </View>
         )}
         {rows.map((row, index) => {
           const previous = rows[index - 1];
           // 16 points when the sender changes, 4 within one sender.
           const changes =
-            previous !== undefined &&
-            previous.kind !== "stamp" &&
-            (previous.kind === "user") !== (row.kind === "user");
+            previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row);
           return (
             <View
               key={rowKey(row)}
@@ -649,6 +713,9 @@ export function Chat({
           ref={scroller}
           testID="transcript"
           accessibilityLabel="Conversation"
+          // A drag puts the keyboard away; a tap on a message's button acts at once.
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             paddingTop: PROTECTED_BAND,
             paddingHorizontal: S["space-4"],
@@ -681,6 +748,9 @@ export function Chat({
             const { width, height } = nativeEvent.layout;
             setViewHeight(height);
             const was = extent.current.width;
+            // The keyboard or a taller composer took room: a reader at the end stays there.
+            if (height !== extent.current.view && following.current)
+              scroller.current?.scrollToEnd({ animated: false });
             extent.current = { ...extent.current, width, view: height };
             // A new width rewraps every message: go back to the reader's place.
             returning.current = nextReturning(returning.current, {
@@ -754,11 +824,34 @@ export function Chat({
           overlay
           state={state}
           taskKey={task.key}
+          retry={retry}
           bot={bot}
           left={<BackButton label={redact(`Back to ${bot.name}'s tasks`)} onPress={onBack} />}
         />
       </View>
-      <ReadOnly botName={bot.name} />
+      <KeyboardAvoidingView behavior="padding">
+        {canWrite(state.connection) ? (
+          <Composer
+            bot={bot}
+            taskKey={task.key}
+            transcript={transcript}
+            connected={online}
+            connection={state.connection}
+            opened={opened}
+            wait={wait}
+            draft={task.key}
+            autoFocus={autoFocus}
+            onSent={toEnd}
+          />
+        ) : (
+          <Access
+            connection={state.connection}
+            botName={bot.name}
+            testID="read-only"
+            style={{ marginHorizontal: S["space-4"], marginBottom: S["space-2"] }}
+          />
+        )}
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

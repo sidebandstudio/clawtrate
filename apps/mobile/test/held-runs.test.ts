@@ -4,7 +4,8 @@
 // Maestro limits of its own flows, read here from the same flows the checks run.
 
 import { describe, expect, it } from "vitest";
-import { waitGone, type Step } from "../simulator/harness.ts";
+import { STREAM_HOLD_LIMIT_MS } from "../../../tools/dev-gateway/src/fake-provider.ts";
+import { MOVES_LIMIT_MS, waitGone, type Step } from "../simulator/harness.ts";
 import {
   CLI_PAST_TIMEOUT_S,
   F017_RUN,
@@ -75,6 +76,31 @@ describe("a run a check holds open", () => {
     "%s: its --timeout is never shorter than the one every check used before",
     (_, run) => {
       expect(runLimit(run).timeoutS).toBeGreaterThanOrEqual(MIN_TIMEOUT_S);
+    },
+  );
+
+  // Each look can take all of its limit on a slow runner (#500), and F-017 looks twice.
+  it.each(HELD_RUNS.map((run) => [run.name, run] as const))(
+    "%s: its --timeout has its looks' limit for each look at an avatar",
+    (_, run) => {
+      const without = runLimit({ ...run, looks: 0 });
+      expect(runLimit(run).marginMs - without.marginMs).toBe((run.looks ?? 0) * MOVES_LIMIT_MS);
+    },
+  );
+
+  it("looks once in F-020's first run and twice in F-017's", () => {
+    expect(HELD_RUNS.map((run) => run.looks ?? 0)).toEqual([1, 0, 2]);
+  });
+
+  // The scripted model ends a held stream by itself after its own limit: one shorter than a
+  // check's hold ends the run while the check still expects it held (#1164). A check can hold
+  // a run no longer than its --timeout, the run's limit on the gateway.
+  it.each(HELD_RUNS.map((run) => [run.name, run] as const))(
+    "%s: the scripted model keeps its stream open as long as the check may hold it",
+    (name, run) => {
+      expect(STREAM_HOLD_LIMIT_MS, `${name}'s --timeout`).toBeGreaterThanOrEqual(
+        runLimit(run).timeoutS * 1000,
+      );
     },
   );
 

@@ -223,6 +223,25 @@ class WriteRetired extends Error {
   }
 }
 
+/** The new conversation's catalogue answered, and offers no model for the chosen account. */
+class AccountModelRefused extends Error {}
+
+/**
+ * A catalogue answer that can say no: it has rows, its refresh didn't fail, and it isn't still
+ * finding the provider's models. One that is only incomplete leaves the account to be checked again.
+ */
+function catalogueComplete(answer: unknown, provider: string): boolean {
+  const reply = asRecord(answer);
+  const rows = reply?.models;
+  const pending = reply?.pendingProviders;
+  return (
+    Array.isArray(rows) &&
+    rows.length > 0 &&
+    reply?.refreshFailed !== true &&
+    !(Array.isArray(pending) && pending.includes(provider))
+  );
+}
+
 /** A creation's steps after the bot is made, in the order they are written: one string, not a collection kept. */
 const STEP_ORDER = "identity preference fallbacks listed task account-model";
 
@@ -1514,7 +1533,11 @@ export class AccountsEngine {
     const before = this.accountsOf(signIn.provider);
     this.forgetSecrets();
     if (key !== null) this.holdSecret(key);
-    ctx.update((a) => ({ ...a, signIn: { ...signIn, known: before } }));
+    ctx.update((a) => ({
+      ...a,
+      // The starting screen's own id, so it can tell this sign-in from another screen's.
+      signIn: { ...signIn, known: before, ...(named ? { request: named } : {}) },
+    }));
     try {
       if (signIn.flow === "token") {
         if (!(await this.startSetupSignIn(signIn))) return;
@@ -2284,6 +2307,7 @@ export class AccountsEngine {
     provider: string,
     key: string,
     botId: string | null,
+    request?: string,
   ): Promise<{ profileId: string | null }> {
     this.requireAdmin("Connecting an account");
     if (typeof key !== "string" || key.trim().length === 0 || key.length > MAX_SECRET_CHARS)
@@ -2318,6 +2342,7 @@ export class AccountsEngine {
         },
         key,
         true,
+        request,
       );
       const after = this.ctx.get().signIn;
       return { profileId: after?.id === id ? (after.result?.added[0] ?? null) : null };
@@ -2766,12 +2791,10 @@ export class AccountsEngine {
         slow: false,
         botId: null,
         error: null,
-        ...(input.verifyAccountModel && !retrying
-          ? {
-              accountCheck: "checking" as const,
-              ...(ref.account ? { accountChecked: ref.account } : {}),
-            }
-          : {}),
+        ...(input.verifyAccountModel && !retrying ? { accountCheck: "checking" as const } : {}),
+        // First setup's attempt names its account, a retry's too: the sheet shows the account the
+        // retry sends, which is the first attempt's.
+        ...(input.verifyAccountModel && ref.account ? { accountChecked: ref.account } : {}),
         missing: [],
         uncertain: false,
       },
@@ -2798,7 +2821,16 @@ export class AccountsEngine {
         mark.gatewayId !== null &&
         this.ctx.gatewayNow() === null &&
         this.ctx.target() === mark.target;
-      return this.creationFailed(unidentified ? this.ctx : ctx, error, uncertain, accountCheck);
+      // The check ended with the host's target moved on (a Disconnect, the Mac going to sleep):
+      // nothing was written, and the bound update would be dropped, leaving the Create "creating"
+      // and every later one refused. It is released here, as a check that couldn't finish.
+      const moved = accountCheck && mark.target !== null && this.ctx.target() !== mark.target;
+      return this.creationFailed(
+        unidentified || moved ? this.ctx : ctx,
+        error,
+        uncertain,
+        accountCheck,
+      );
     };
     if (input.verifyAccountModel && !retrying) {
       const check = await this.checkFirstBotAccount(ctx, ref);
@@ -3055,6 +3087,9 @@ export class AccountsEngine {
         failed("task", "its first task was not made", error);
       }
     }
+    // Whether the catalogue said no for the account, rather than a check that didn't complete
+    // (a timeout, a dropped request): only a refusal needs another account to finish.
+    let refused = false;
     if (steps.includes("account-model")) {
       try {
         if (!plan || missing.includes("task"))
@@ -3062,10 +3097,11 @@ export class AccountsEngine {
         await this.confirmFirstBotModel(ctx, botId, plan.ref, plan.effort, owns);
       } catch (error) {
         if (error instanceof WriteRetired) throw cut(error, "account-model");
+        refused = error instanceof AccountModelRefused;
         failed("account-model", "the gateway could not confirm a model for its account", error);
       }
     }
-    return this.settleCreation(ctx, name, botId, missing, errors, mark);
+    return this.settleCreation(ctx, name, botId, missing, errors, mark, refused);
   }
 
   /** Project the selected account into the new empty conversation for one catalogue read. */
@@ -3077,11 +3113,16 @@ export class AccountsEngine {
     owns: () => boolean,
   ): Promise<void> {
     const key = `agent:${botId}:main`;
+    let failed = false;
+    let failure: unknown;
     try {
       await ctx.request("sessions.patch", { key, model: formatModelRef(ref) });
       const answer = await ctx.request("models.list", { sessionKey: key, provider: ref.provider });
       const selected = modelForAccount(answer, ref);
-      if (!selected) throw new Error("Choose another account or check again.");
+      if (!selected)
+        throw catalogueComplete(answer, ref.provider)
+          ? new AccountModelRefused("Choose another account or check again.")
+          : new Error("The gateway's catalogue wasn't complete yet: check again.");
       if (selected.id !== ref.model) {
         const next = { ...ref, model: selected.id };
         const nextEffort = selected.defaultLevel ?? null;
@@ -3096,10 +3137,18 @@ export class AccountsEngine {
         if (owns() && this.planned?.botId === botId)
           this.planned.effort = selected.defaultLevel ?? null;
       }
-    } finally {
-      // The conversation follows its bot's settings after this read.
-      await ctx.request("sessions.patch", { key, model: null });
+    } catch (error) {
+      failed = true;
+      failure = error;
     }
+    // The conversation follows its bot's settings after this read. The catalogue's refusal is kept
+    // apart from this clean-up: one that fails too still leaves the refused account needing another.
+    try {
+      await ctx.request("sessions.patch", { key, model: null });
+    } catch (error) {
+      if (!(failure instanceof AccountModelRefused)) throw error;
+    }
+    if (failed) throw failure;
   }
 
   /**
@@ -3157,6 +3206,7 @@ export class AccountsEngine {
     missing: MissingStep[],
     errors: string[],
     mark: WriteMark,
+    refused = false,
   ): Promise<CreatedBot> {
     // The timer is the Create's that owns the creation: one retired by a reset, settling late,
     // leaves the timer of a Create begun since.
@@ -3186,7 +3236,11 @@ export class AccountsEngine {
             ? this.scrub(`${name} was created, but ${errors.join(", and ")}.`)
             : null,
         missing,
-        ...(missing.includes("account-model") && account ? { accountChecked: account } : {}),
+        // Named only when the catalogue refused it: Finish then needs another account. A check
+        // that didn't complete is tried again on the same account.
+        ...(refused && missing.includes("account-model") && account
+          ? { accountChecked: account }
+          : {}),
         uncertain: false,
       },
     }));
@@ -3261,7 +3315,15 @@ export class AccountsEngine {
       throw new Error("That bot has nothing left to finish.");
     if (this.finishing === creation) throw new Error("That bot is already being finished.");
     const steps = [...creation.missing];
-    if (creation.accountChecked && !steps.includes("task")) {
+    // Another account for a check left to Finish: the one the catalogue refused (named in
+    // `accountChecked`) always needs one; after a check that didn't complete, Finish tries the
+    // same account again unless another is chosen.
+    const other = account !== undefined && account !== this.planned?.ref.account;
+    if (
+      steps.includes("account-model") &&
+      !steps.includes("task") &&
+      (creation.accountChecked !== undefined || other)
+    ) {
       const shared = ctx.get().accounts.find((row) => row.id === account && row.keptBy === null);
       const candidate = ctx.get().firstBotModels?.find((row) => row.provider === shared?.provider);
       if (!account || account === creation.accountChecked || !candidate || !this.planned)

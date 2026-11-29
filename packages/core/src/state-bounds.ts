@@ -184,6 +184,7 @@ import {
   type CheckInSetting,
   type CheckInsState,
 } from "./check-ins.ts";
+import type { ComputerUseUndo } from "./not-run.ts";
 import { MAX_ACTION_FACTS_CHARS } from "./actions.ts";
 import { MAX_RECORD_CHANGES } from "./bot-names.ts";
 import type {
@@ -192,6 +193,9 @@ import type {
   ConnectionError,
   ConnectionState,
   GatewayStamp,
+  ListedRow,
+  QuietEnd,
+  QuietTail,
   ReadStamp,
   DiscoveryState,
   MessageReaction,
@@ -459,6 +463,7 @@ export const RUN: Bound = flagged<Run>()({
   textEarlier: FLAG,
   followed: object<NonNullable<Run["followed"]>>()({ call: ID, items: NUMBER }),
   textAfter: object<NonNullable<Run["textAfter"]>>()({ call: ID }),
+  endUnread: FLAG,
   textComplete: FLAG,
   steps: list(MAX_STEPS_PER_TASK, STEP, { pool: "steps" }),
   pendingCards: list(MAX_PENDING_CARDS, pendingCard),
@@ -466,6 +471,7 @@ export const RUN: Bound = flagged<Run>()({
   closedCards: list(MAX_CLOSED_CARDS_PER_RUN, closedCard),
   startedAt: NUMBER,
   reportedStartAt: NUMBER,
+  snapshotStartAt: NUMBER,
   endedAt: NUMBER,
   error: runError,
   stopRequestedAt: NUMBER,
@@ -486,6 +492,10 @@ export const RUN: Bound = flagged<Run>()({
   unansweredInHistory: FLAG,
   answeredInHistory: FLAG,
   anchorKeyed: FLAG,
+  retryFiles: ENUM,
+  retryGatewayChanged: FLAG,
+  computerUseGatewayChanged: FLAG,
+  computerUseReadback: ENUM,
   preambles: list(MAX_PREAMBLES_PER_RUN, preamble),
   reasoningAnchor: ID,
   nextReasoning: NUMBER,
@@ -513,6 +523,8 @@ const attachmentInfo = object<OutgoingAttachmentInfo>()({
 });
 export const OUTGOING: Bound = object<OutgoingMessage>()({
   id: ID,
+  retryGatewayId: ID,
+  notSentReason: ENUM,
   text: text(MAX_MESSAGE_JSON_CHARS),
   mode: ENUM,
   status: ENUM,
@@ -523,6 +535,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   error: text(MAX_ERROR_JSON_CHARS),
   attachments: list(MAX_FILES_PER_MESSAGE, attachmentInfo),
   replyToId: ID,
+  sessionId: ID,
   steer: ENUM,
   unmarked: FLAG,
   gatewayId: ID,
@@ -742,6 +755,7 @@ const interSession = flagged<InterSessionMessage>()({
   senderLabel: NAME,
   senderAgentId: NAME,
   timestamp: NUMBER,
+  runId: ID,
 });
 const linkedRun = object<LinkedRun>()({
   id: ID,
@@ -753,6 +767,8 @@ const linkedRun = object<LinkedRun>()({
   endedAt: NUMBER,
 });
 const caughtUp = object<CaughtUp>()({ reason: ENUM, at: NUMBER });
+/** A task's list row, as a read of its history is checked against it: its time and preview. */
+const listedRow = { updatedAt: NUMBER, preview: text(MAX_TASK_LINE_CHARS) };
 export const TRANSCRIPT: Bound = flagged<Transcript>()({
   runs: list(MAX_RUN_LIST, RUN, { pools: { steps: MAX_STEPS_PER_TASK } }),
   outbox: list(MAX_OUTBOX, OUTGOING),
@@ -765,6 +781,7 @@ export const TRANSCRIPT: Bound = flagged<Transcript>()({
   caughtUp,
   questionsOmitted: NUMBER,
   runsOmitted: NUMBER,
+  sessionId: ID,
   sessionKey: ID,
   status: ENUM,
   items: list(MAX_HISTORY_ITEMS, item, {
@@ -777,6 +794,7 @@ export const TRANSCRIPT: Bound = flagged<Transcript>()({
   }),
   error: text(MAX_MESSAGE_LINE_CHARS),
   hasMore: FLAG,
+  listedAs: object<ListedRow>()(listedRow),
   live: object<NonNullable<Transcript["live"]>>()({ runId: ID, text: text(MAX_RUN_TEXT_CHARS) }),
   linkedRuns: map(MAX_LINKED_RUNS, MAX_ID_CHARS, linkedRun),
   interSession: list(MAX_INTER_SESSION, interSession),
@@ -838,6 +856,7 @@ const connection = object<ConnectionState>()({
   error: connectionError,
   retryAt: NUMBER,
   connectedAt: NUMBER,
+  restart: ENUM,
   target: NUMBER,
   paired: FLAG,
   sendLimits: object<SendLimits>()({
@@ -940,6 +959,7 @@ export const DEVICE_REQUESTS: Bound = object<DeviceRequestsState>()({
       blocked: ENUM,
       choices: list(PAIR_CODE_CHOICES, ENUM),
       spent: FLAG,
+      deciding: FLAG,
     }),
   ),
   omitted: NUMBER,
@@ -1357,6 +1377,7 @@ const signIn = object<SignInState>()({
   known: list(MAX_ACCOUNTS, ID),
   cancelUnknown: FLAG,
   unsure: FLAG,
+  request: ID,
 });
 const botCreation = object<BotCreationState>()({
   name: NAME,
@@ -1625,6 +1646,12 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   computer: COMPUTER,
   setup,
   checkIns: CHECK_INS,
+  computerUseUndo: object<ComputerUseUndo>()({
+    taskKey: ID,
+    runId: ID,
+    previous: FLAG,
+    expiresAt: NUMBER,
+  }),
   turnLimitMinutes: NUMBER,
   showChannelChats: FLAG,
   voiceChanges: NUMBER,
@@ -1637,6 +1664,15 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     changes: list(MAX_RECORD_CHANGES, nameRecordChange),
   }),
   openclawUpdating,
+  quietTails: map(
+    MAX_LISTED_TASKS,
+    MAX_ID_CHARS,
+    object<QuietTail>()({
+      ...listedRow,
+      gatewayId: text(MAX_ID_CHARS),
+      end: object<QuietEnd>()({ readFrom: NUMBER, shown: text(MAX_TASK_LINE_CHARS) }),
+    }),
+  ),
   deviceRequests: DEVICE_REQUESTS,
 });
 /** The listed-tasks pool, applied over the whole state. */

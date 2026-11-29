@@ -512,6 +512,11 @@ export type SignInState = {
    * can't read, or went on without asking until Clawtrate stopped following it.
    */
   unsure: boolean;
+  /**
+   * The id the screen that started it sent (`startSignIn`'s `signInId`): how that screen tells
+   * its own sign-in from one begun on another screen or device. Absent when none was sent.
+   */
+  request?: string;
 };
 
 /**
@@ -535,7 +540,10 @@ export type BotCreationState = {
   botId: string | null;
   error: string | null;
   accountCheck?: "checking" | "unusable" | "unchecked";
-  /** The last account checked for the first bot. */
+  /**
+   * The first bot's account: the one its attempt is made with (kept through a retry), and on a
+   * partial creation the one the new conversation's catalogue refused.
+   */
   accountChecked?: string;
   /** What a partial creation lacks, each finished by the bot's id. */
   missing: MissingStep[];
