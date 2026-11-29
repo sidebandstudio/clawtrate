@@ -875,6 +875,9 @@ export class AccountsEngine {
       }>(() => {
         const { seq, out } = this.statusRead(this.ctx, chunk, () => {
           const settings = readConfig();
+          // Awaited only once a status answers: a refusal before then would go unhandled. The
+          // awaits below still see it.
+          settings.catch(() => {});
           return Promise.allSettled(
             chunk.map((agentId) =>
               this.ctx
