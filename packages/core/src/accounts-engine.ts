@@ -255,10 +255,24 @@ class ConfirmationEnded extends Error {
   }
 }
 
+/**
+ * A confirmation's read the gateway didn't answer before the bound: taken as one that isn't
+ * ready (#1253), so it settles as "Signed in, not confirmed" with Clawtrate's words.
+ */
+const NO_ANSWER_IN_TIME = {
+  providers: [],
+  unavailable: {
+    code: "CLAWTRATE_NO_ANSWER_IN_TIME",
+    message: "The gateway didn't answer in time.",
+  },
+};
+
 /** The reads that confirm a sign-in, and what ends them (`beginConfirmation`). */
 type Confirmation = {
   /** Stopped by the person's Cancel: it ends as not confirmed. */
   cancelled: () => boolean;
+  /** Milliseconds left of `ACCOUNT_STATUS_WAIT_MS`. */
+  left: () => number;
   stopped: () => boolean;
   waits: AbortSignal;
   owned: () => boolean;
@@ -2066,6 +2080,7 @@ export class AccountsEngine {
     const waits = new AbortController();
     const endWaits = () => waits.abort();
     stop.signal.addEventListener("abort", endWaits, { once: true });
+    const deadline = ctx.now() + ACCOUNT_STATUS_WAIT_MS;
     const bound = setTimeout(endWaits, ACCOUNT_STATUS_WAIT_MS);
     const owned = () => {
       const now = ctx.readStamp();
@@ -2096,6 +2111,7 @@ export class AccountsEngine {
       });
     return {
       cancelled: () => cancelled,
+      left: () => deadline - ctx.now(),
       stopped: () => stop.signal.aborted,
       waits: waits.signal,
       owned,
@@ -2151,10 +2167,18 @@ export class AccountsEngine {
           ctx.readAgain(
             () =>
               owned()
-                ? ctx.request("models.authStatus", {
-                    ...(ctx.bots().length > 0 ? { agentId } : {}),
-                    refresh: true,
-                  })
+                ? // Each read has the time left, not a request's own 60 s: one the gateway never
+                  // answers (a gateway restarting) ends with the bound, as a read not ready (#1253).
+                  ctx
+                    .request(
+                      "models.authStatus",
+                      { ...(ctx.bots().length > 0 ? { agentId } : {}), refresh: true },
+                      { timeoutMs: Math.max(1, confirmation.left()) },
+                    )
+                    .catch((error: unknown) => {
+                      if (owned() && confirmation.left() <= 0) return NO_ANSWER_IN_TIME;
+                      throw error;
+                    })
                 : Promise.reject(new ConfirmationEnded()),
             owned,
             {

@@ -334,7 +334,7 @@ describe("#1008: every other status read reads as before", () => {
  * sign-in on, as nothing but the engine's own checks can see.
  */
 async function engineConfirming(
-  answer: (agentId: string, n: number) => "ready" | "not-ready" | Promise<void>,
+  answer: (agentId: string, n: number) => "ready" | "not-ready" | "silent" | Promise<void>,
 ) {
   const real = await confirming(
     onMain(() => new GatewayError({ code: "INVALID_REQUEST", message: "unknown agent" })),
@@ -353,14 +353,24 @@ async function engineConfirming(
   expect(state.signIn?.stage).toBe("unverified");
   let stamp = { gatewayId: "gateway-a" as string | null, target: 1, connectedAt: 1 };
   const sent: string[] = [];
+  const deadlines: Array<number | undefined> = [];
   const ctx = {
-    request: async (method: string, params: unknown) => {
+    request: async (method: string, params: unknown, options?: { timeoutMs?: number }) => {
       if (method === "models.authStatus") {
         const { agentId } = params as { agentId: string };
         const n = sent.filter((each) => each === agentId).length;
         sent.push(agentId);
+        deadlines.push(options?.timeoutMs);
         const how = answer(agentId, n);
         if (how === "not-ready") return NOT_READY;
+        // Never answered: the client's own deadline fails it, as the real client's does.
+        if (how === "silent")
+          return new Promise((_, reject) =>
+            setTimeout(
+              () => reject(new Error("gateway request timeout for models.authStatus")),
+              options?.timeoutMs ?? 60_000,
+            ),
+          );
         if (how instanceof Promise) await how;
         return status(params);
       }
@@ -380,7 +390,7 @@ async function engineConfirming(
     readStamp: () => stamp,
     gatewayNow: () => stamp.gatewayId,
     target: () => stamp.target,
-    now: () => 10,
+    now: () => Date.now(),
     randomId: () => "id-1",
     log: () => {},
   } as unknown as AccountsContext;
@@ -392,7 +402,7 @@ async function engineConfirming(
       state = { ...state, signIn: { ...state.signIn!, id: "another-sign-in" } };
     },
   };
-  return { engine, sent, changes, state: () => state };
+  return { engine, sent, deadlines, changes, state: () => state };
 }
 
 describe("#1008: each read of a confirmation goes out only while it is still its own", () => {
@@ -478,6 +488,27 @@ describe("#1008: a confirmation stopped ends at once and leaves nothing behind",
     await confirmed;
     expect(vi.getTimerCount()).toBe(0);
     expect(sent).toEqual(["main"]);
+    vi.useRealTimers();
+  });
+});
+
+describe("#1253: a confirmation's read the gateway never answers ends with the bound", () => {
+  it("each read has the time left, not 60 s, and one never answered settles at the bound", async () => {
+    // Only the confirmation's read: the load after it reads as usual.
+    const { engine, sent, deadlines, state } = await engineConfirming((agentId, n) =>
+      agentId === "main" && n === 0 ? "silent" : "ready",
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const began = Date.now();
+    const confirmed = engine.recheckSignIn();
+    for (let step = 0; step < 200 && state().signIn?.result == null; step += 1)
+      await vi.advanceTimersByTimeAsync(100);
+    await confirmed;
+    expect(state().signIn).toMatchObject({ stage: "unverified", result: { readFailed: true } });
+    expect(Date.now() - began).toBeLessThanOrEqual(ACCOUNT_STATUS_WAIT_MS + 200);
+    expect(sent[0]).toBe("main");
+    expect(deadlines[0]).toBeLessThanOrEqual(ACCOUNT_STATUS_WAIT_MS);
+    expect(vi.getTimerCount()).toBe(0);
     vi.useRealTimers();
   });
 });
