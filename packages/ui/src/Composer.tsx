@@ -35,7 +35,8 @@ import {
   type SendMode,
 } from "./live.ts";
 import { Menu, type MenuEntry } from "./Menu.tsx";
-import { LINK_ADDED, LINK_REPLACED } from "./chat-links.ts";
+import { LINK_ADDED, replaceWords } from "./chat-links.ts";
+import { Dialog } from "./bots/Dialog.tsx";
 
 /** The gateway's limits, checked as files are added (conversation.md, section 15). */
 const MIB = 1024 * 1024;
@@ -215,9 +216,9 @@ export function Composer({
   focusRef: React.RefObject<HTMLTextAreaElement | null>;
   /** What the gateway said one message may carry; Clawtrate's own ceilings until it has. */
   limits: SendLimits | null;
-  /** A Clawtrate link's text for this draft, put in once (docs/design/links.md, section 2). */
+  /** A Clawtrate link's text for this draft (docs/design/links.md, section 2). */
   linkText?: LinkText | null;
-  /** The link's text is in the draft. */
+  /** The link is settled: its text is in the draft, or the person kept the draft. */
   onLinkApplied?: ((id: number) => void) | undefined;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
@@ -276,38 +277,61 @@ export function Composer({
   const modeRef = useRef<HTMLButtonElement>(null);
   const sendRef = useRef<HTMLButtonElement>(null);
 
-  // A Clawtrate link's text (links.md, section 2) goes in place of the draft, unsent, with the
-  // caret at its end; files and chips stay. A draft it replaced is kept for "Put it back" until
-  // the person edits, sends or leaves the chat. The line, a live region, is there only while it
-  // has this to say, and says it a frame after it appears, so that it is heard.
-  const [linkLine, setLinkLine] = useState<{
-    id: number;
-    text: string;
-    earlier: string | null;
-    spoken: boolean;
-  } | null>(null);
+  // A Clawtrate link's text (links.md, section 2). Into an empty draft it goes at once, unsent,
+  // with the caret at its end. A draft holding anything, words (spaces too), files or a chosen
+  // skill or command, stays exactly as it is while the person is asked, and after Keep draft or
+  // Escape. Replace draft puts the link's text in place of its words; its files and skill stay.
+  // The line, a live region, is there only while it has this to say, and says it a frame after
+  // it appears, so that it is heard.
+  const [linkLine, setLinkLine] = useState<{ id: number; text: string; spoken: boolean } | null>(
+    null,
+  );
   if (linkLine && text !== linkLine.text) setLinkLine(null);
-  const appliedLink = useRef<number | null>(null);
+  /** The latest link put in or let go here: it is not asked about or put in again. */
+  const [settledLink, setSettledLink] = useState<number | null>(null);
+  const settling = useRef<number | null>(null);
   const lineFrame = useRef(0);
+  const populated = text !== "" || files.length > 0 || tokens.length > 0;
+  /** The link waiting on the person's choice; gone with the link (another chat, a refusal). */
+  const linkChoice = linkText && settledLink !== linkText.id && populated ? linkText : null;
   /** When the latest link's text went in: a send needs an activation begun after it. */
   const linkedAt = useRef<number | null>(null);
+  const putIn = useCallback(
+    (link: LinkText) => {
+      settling.current = link.id;
+      setSettledLink(link.id);
+      // Now, on the clock input events are stamped with.
+      linkedAt.current = new Event("link").timeStamp;
+      setLinkLine({ id: link.id, text: link.text, spoken: false });
+      setText(link.text);
+      setPicker(null);
+      setMenuState(null);
+      caretAt.current = link.text.length;
+      focusRef.current?.focus();
+      cancelAnimationFrame(lineFrame.current);
+      lineFrame.current = requestAnimationFrame(() =>
+        setLinkLine((line) => (line?.id === link.id ? { ...line, spoken: true } : line)),
+      );
+      onLinkApplied?.(link.id);
+    },
+    [setText, focusRef, onLinkApplied],
+  );
+  /** Keep draft, or Escape: the draft as it was, and the link let go. */
+  const keepDraft = (link: LinkText) => {
+    settling.current = link.id;
+    setSettledLink(link.id);
+    onLinkApplied?.(link.id);
+  };
+  /** Once the choice has closed and given focus back: the draft, with the caret at its end. */
+  const focusDraft = () => {
+    const field = focusRef.current;
+    field?.focus();
+    field?.setSelectionRange(field.value.length, field.value.length);
+  };
   useLayoutEffect(() => {
-    if (!linkText || appliedLink.current === linkText.id) return;
-    const { id } = linkText;
-    appliedLink.current = id;
-    // Now, on the clock input events are stamped with.
-    linkedAt.current = new Event("link").timeStamp;
-    setLinkLine({ id, text: linkText.text, earlier: text === "" ? null : text, spoken: false });
-    setText(linkText.text);
-    setPicker(null);
-    caretAt.current = linkText.text.length;
-    focusRef.current?.focus();
-    cancelAnimationFrame(lineFrame.current);
-    lineFrame.current = requestAnimationFrame(() =>
-      setLinkLine((line) => (line?.id === id ? { ...line, spoken: true } : line)),
-    );
-    onLinkApplied?.(id);
-  }, [linkText, text, setText, focusRef, onLinkApplied]);
+    if (!linkText || populated || settling.current === linkText.id) return;
+    putIn(linkText);
+  }, [linkText, populated, putIn]);
   useEffect(() => () => cancelAnimationFrame(lineFrame.current), []);
   /**
    * When each pointer now down, or just let go, was pressed, and when each key now down went
@@ -379,15 +403,6 @@ export function Composer({
     }
     const key = keyNow.current;
     return key ? !key.repeat && fresh(key.since) : true;
-  };
-  /** "Put it back": the draft the link replaced, exactly, and the link's text gone. */
-  const putBack = () => {
-    const earlier = linkLine?.earlier;
-    if (earlier == null) return;
-    setLinkLine(null);
-    setText(earlier);
-    caretAt.current = earlier.length;
-    focusRef.current?.focus();
   };
 
   const runId = transcript?.runs.find((run) => run.state !== "queued" && isLive(run))?.id ?? null;
@@ -556,9 +571,11 @@ export function Composer({
 
   // Window-wide keys: ⌘. stops, ⌘↵ sends from anywhere except inside a card
   // that answers it, ⌘I focuses the field, ⌘L adds the selected text.
+  // While a link's choice is open, none of them acts on the draft behind it.
+  const choosing = linkChoice !== null;
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (!command(event) || event.defaultPrevented) return;
+      if (!command(event) || event.defaultPrevented || choosing) return;
       if (!reachable(focusRef.current)) return;
       const target = event.target as Element | null;
       if (event.key === "." && !event.shiftKey) {
@@ -583,7 +600,7 @@ export function Composer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, stop, sendAs, focusRef, setText, text, freshKey]);
+  }, [view, stop, sendAs, focusRef, setText, text, choosing, freshKey]);
 
   // The "/" and "@" menus (F-071, F-070): what the words before the caret open, read once per opening.
   const shownRows =
@@ -980,18 +997,43 @@ export function Composer({
         </div>
         {linkLine && (
           <p className="link-line" role="status" aria-live="polite" data-testid="link-line">
-            {linkLine.spoken &&
-              (linkLine.earlier === null ? (
-                LINK_ADDED
-              ) : (
-                <>
-                  {LINK_REPLACED}{" "}
-                  <button type="button" className="link-button" onClick={putBack}>
-                    Put it back
-                  </button>
-                </>
-              ))}
+            {linkLine.spoken && LINK_ADDED}
           </p>
+        )}
+        {linkChoice && (
+          <Dialog
+            kind="confirm"
+            labelledBy="link-replace-title"
+            describedBy="link-replace-text"
+            onClose={() => keepDraft(linkChoice)}
+            onFocusReturned={focusDraft}
+            role="alertdialog"
+            testId="link-replace"
+          >
+            <div className="b-confirm">
+              <h2 id="link-replace-title">Replace your draft?</h2>
+              <p id="link-replace-text">{replaceWords(bot.name, files.length, tokens.length)}</p>
+              <div className="b-actions">
+                <button
+                  type="button"
+                  className="button"
+                  data-variant="quiet"
+                  onClick={() => keepDraft(linkChoice)}
+                  data-b-focus=""
+                >
+                  Keep draft
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  data-variant="primary"
+                  onClick={() => putIn(linkChoice)}
+                >
+                  Replace draft
+                </button>
+              </div>
+            </div>
+          </Dialog>
         )}
         <div className="composer-box" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
           {pickerOpen && (

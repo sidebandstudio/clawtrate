@@ -25,7 +25,23 @@ export const LINK_REFUSALS: Record<LinkRefusal, string> = {
 
 /** What the status line above the composer says once a link's text is in it. */
 export const LINK_ADDED = "Link text added to your draft. Nothing was sent.";
-export const LINK_REPLACED = "Replaced your draft. Nothing was sent.";
+
+/**
+ * What "Replace your draft?" says (links.md, section 2): Replace draft puts the link's text in
+ * place of the draft's words, and its files and its chosen skill or command stay.
+ */
+export function replaceWords(bot: string, files: number, chips: number): string {
+  const attached = files === 1 ? "attached file" : "attached files";
+  const kept =
+    files > 0 && chips > 0
+      ? ` Its ${attached} and its skill or command stay.`
+      : files > 0
+        ? ` Its ${attached} ${files === 1 ? "stays" : "stay"}.`
+        : chips > 0
+          ? " Its skill or command stays."
+          : "";
+  return `You already have a draft in this chat with ${bot}. Replacing it puts the link's text in place of its words.${kept}`;
+}
 
 export type LinkOutcome =
   { kind: "wait" } | { kind: "refuse"; refusal: LinkRefusal } | { kind: "open"; botId: string };

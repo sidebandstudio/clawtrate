@@ -6,7 +6,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { LINK_REFUSALS, linkOutcome } from "../src/chat-links.ts";
+import { LINK_REFUSALS, linkOutcome, replaceWords } from "../src/chat-links.ts";
 
 const GATEWAY = "a".repeat(64);
 const LINK: ChatLink = { bot: "otto", gateway: GATEWAY, text: "Review the intro" };
@@ -142,5 +142,22 @@ describe("F-248: where a validated link leads", () => {
     const reasons = Object.values(LINK_REFUSALS);
     expect(new Set(reasons).size).toBe(reasons.length);
     for (const reason of reasons) expect(reason).not.toMatch(/clawtrate:|Review the intro/);
+  });
+});
+
+describe("F-248: what the choice before replacing a draft says", () => {
+  const lead =
+    "You already have a draft in this chat with Otto. Replacing it puts the link's text in place of its words.";
+  it("F-248: names the bot, says only the words are replaced, and what else of the draft stays", () => {
+    expect(replaceWords("Otto", 0, 0)).toBe(lead);
+    expect(replaceWords("Otto", 1, 0)).toBe(`${lead} Its attached file stays.`);
+    expect(replaceWords("Otto", 3, 0)).toBe(`${lead} Its attached files stay.`);
+    expect(replaceWords("Otto", 0, 1)).toBe(`${lead} Its skill or command stays.`);
+    expect(replaceWords("Otto", 1, 1)).toBe(
+      `${lead} Its attached file and its skill or command stay.`,
+    );
+    expect(replaceWords("Otto", 2, 1)).toBe(
+      `${lead} Its attached files and its skill or command stay.`,
+    );
   });
 });

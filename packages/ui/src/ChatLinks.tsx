@@ -52,7 +52,7 @@ export function useChatLinks(state: ClawtrateState, info: HostInfo, shellShown: 
     pending?.status === "valid" && outcome?.kind === "open" && shellShown
       ? { id: pending.id, botId: outcome.botId, text: pending.link.text }
       : null;
-  /** The shell put the link's text in the composer: it is let go. */
+  /** The composer put the link's text in, or the person kept their draft: it is let go. */
   const opened = useCallback(
     (id: number) => setPending((now) => (now?.id === id ? null : now)),
     [],

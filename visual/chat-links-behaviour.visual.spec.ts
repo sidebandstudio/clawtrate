@@ -3,7 +3,8 @@
 // does, and drives the interface as a person does. What these prove is the interface: the gateway
 // identity a link names is the `gateway.identity.get` deviceId (its form is checked against a
 // development gateway in e2e/preview.spec.ts), and the system's registration of the scheme is
-// checked on the packaged app (e2e-packaged/launch.spec.ts). No screenshot is compared here.
+// checked on the packaged app (e2e-packaged/launch.spec.ts). No screenshot is compared here; the
+// last check keeps pictures of each state for review.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { contextFor, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
@@ -17,7 +18,6 @@ type Fixture = {
 };
 
 const ADDED = "Link text added to your draft. Nothing was sent.";
-const REPLACED = "Replaced your draft. Nothing was sent.";
 const TEXT = "Review the intro <b>now</b> **please** /stop https://example.com";
 
 const field = (page: Page) => page.getByTestId("composer-input");
@@ -81,6 +81,57 @@ async function openOtto(page: Page, extra = "") {
   await expect(field(page)).toBeVisible();
 }
 
+/** Otto's chat in the scene whose composer sends and lists skills, on a connection that writes. */
+async function openComposer(page: Page) {
+  await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`, "light");
+  await expect(field(page)).toBeVisible();
+}
+
+/** "Replace your draft?": the choice a link brings to a draft that holds anything. */
+const choice = (page: Page) => page.getByRole("alertdialog", { name: "Replace your draft?" });
+const fileChip = (page: Page) => page.locator(".composer .attachments li.chip");
+
+/** A file in the composer, held by the host. */
+async function addFile(page: Page) {
+  await page.locator(".composer input[type=file]").setInputFiles({
+    name: "notes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("plain notes"),
+  });
+  await expect(fileChip(page)).toContainText("notes.txt");
+  await expect(fileChip(page)).not.toHaveAttribute("aria-busy", "true");
+}
+
+/** The /weather skill chosen from the "/" menu: a chip sent before the words. */
+async function addSkill(page: Page) {
+  await field(page).click();
+  await page.keyboard.type("/");
+  await page.getByRole("option", { name: /\/weather/ }).click();
+  await expect(page.getByTestId("token-chip")).toHaveCount(1);
+  await expect(field(page)).toHaveValue("");
+}
+
+/** Every file the composer lets go of on the host, recorded as it asks. */
+async function watchReleases(page: Page): Promise<() => Promise<Command[]>> {
+  await page.evaluate(() => {
+    const w = window as unknown as { clawtrateFixture: Fixture; released: Command[] };
+    w.released = [];
+    const send = w.clawtrateFixture.send.bind(w.clawtrateFixture);
+    w.clawtrateFixture.send = (command) => {
+      if (command.type === "releaseAttachments") w.released.push(command);
+      return send(command);
+    };
+  });
+  return () => page.evaluate(() => (window as unknown as { released: Command[] }).released);
+}
+
+/** The mouse pressed on a control, and held. */
+async function pressOn(page: Page, target: Locator) {
+  const box = (await target.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+}
+
 test.describe("F-248: a link puts its text in a chat's draft", () => {
   test("F-248: opens the bot's chat from another bot, fills the empty draft focused at its end, and sends nothing", async ({
     page,
@@ -110,62 +161,6 @@ test.describe("F-248: a link puts its text in a chat's draft", () => {
     expect(await sends()).toEqual([]);
   });
 
-  test("F-248: an existing draft, whitespace too, is replaced at once, and Put it back restores it exactly", async ({
-    page,
-  }) => {
-    for (const earlier of ["  Keep this\n  second line  ", "   "]) {
-      await openOtto(page);
-      const sends = await watchSends(page);
-      await field(page).fill(earlier);
-      await deliver(page, await linkFor(page, "otto"));
-      await expect(field(page)).toHaveValue(TEXT);
-      await expect(line(page)).toContainText(REPLACED);
-      const putBack = line(page).getByRole("button", { name: "Put it back" });
-      await expect(putBack).toBeVisible();
-      // Reached from the field by the keyboard: the line is just above the composer.
-      await expect(field(page)).toBeFocused();
-      const focused = () => putBack.evaluate((el) => el === document.activeElement);
-      for (let presses = 0; presses < 4 && !(await focused()); presses += 1)
-        await page.keyboard.press("Shift+Tab");
-      await expect(putBack).toBeFocused();
-      await page.keyboard.press("Enter");
-      await expect(field(page)).toHaveValue(earlier);
-      await expect(field(page)).toBeFocused();
-      await expect(line(page)).toHaveCount(0);
-      await settle(page);
-      expect(await sends()).toEqual([]);
-    }
-  });
-
-  test("F-248: an edit lets the earlier draft go, and so does leaving the chat", async ({
-    page,
-  }) => {
-    await openOtto(page);
-    await field(page).fill("My own words");
-    await deliver(page, await linkFor(page, "otto"));
-    await expect(line(page)).toContainText(REPLACED);
-    await field(page).press("End");
-    await field(page).pressSequentially(" more");
-    await expect(line(page)).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Put it back" })).toHaveCount(0);
-
-    await field(page).fill("Second draft");
-    await deliver(page, await linkFor(page, "otto"));
-    await expect(line(page)).toContainText(REPLACED);
-    // Leaving and coming back: the link's text is the draft, kept; the earlier one is gone.
-    await page
-      .getByTestId("bot-list")
-      .getByRole("button", { name: /^Pip\b/ })
-      .click();
-    await page
-      .getByTestId("bot-list")
-      .getByRole("button", { name: /^Otto\b/ })
-      .click();
-    await expect(field(page)).toHaveValue(TEXT);
-    await expect(line(page)).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Put it back" })).toHaveCount(0);
-  });
-
   test("F-248: only the chat a link opens takes its text: another chat's draft stays as it was", async ({
     page,
   }) => {
@@ -182,55 +177,171 @@ test.describe("F-248: a link puts its text in a chat's draft", () => {
     await expect(field(page)).toHaveValue("Otto's own draft");
     await expect(line(page)).toHaveCount(0);
   });
+});
 
-  test("F-248: a later link replaces the earlier one's text, and Put it back gives the earlier link's", async ({
+test.describe("F-248: a link asks before it replaces a draft", () => {
+  test("F-248: a draft with words, spaces too, is asked about first, and Keep draft or Escape leaves it exactly as it was", async ({
+    page,
+  }) => {
+    for (const earlier of ["  Keep this\n  second line  ", "   "]) {
+      for (const keep of ["Keep draft", "Escape"] as const) {
+        await openOtto(page);
+        const sends = await watchSends(page);
+        await field(page).fill(earlier);
+        await deliver(page, await linkFor(page, "otto"));
+        const asked = choice(page);
+        await expect(asked).toBeVisible();
+        await expect(asked).toHaveAccessibleDescription(
+          "You already have a draft in this chat with Otto. Replacing it puts the link's text in place of its words.",
+        );
+        // The safe choice first, and Tab stays between the two.
+        await expect(asked.getByRole("button", { name: "Keep draft" })).toBeFocused();
+        await page.keyboard.press("Tab");
+        await expect(asked.getByRole("button", { name: "Replace draft" })).toBeFocused();
+        await page.keyboard.press("Tab");
+        await expect(asked.getByRole("button", { name: "Keep draft" })).toBeFocused();
+        // While asked, the draft is as it was, and the send keys don't reach it.
+        await expect(field(page)).toHaveValue(earlier);
+        // The window's send shortcut, outside the choice's own buttons.
+        await page.evaluate(() =>
+          document.body.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "Enter",
+              ctrlKey: true,
+              metaKey: true,
+              bubbles: true,
+            }),
+          ),
+        );
+        await expect(asked).toBeVisible();
+        expect(await sends()).toEqual([]);
+        if (keep === "Escape") await page.keyboard.press("Escape");
+        else await page.keyboard.press("Enter");
+        await expect(asked).toHaveCount(0);
+        await expect(field(page)).toHaveValue(earlier);
+        await expect(field(page)).toBeFocused();
+        await expect(line(page)).toHaveCount(0);
+        // The link is let go: it doesn't ask again.
+        await settle(page);
+        await expect(choice(page)).toHaveCount(0);
+        await expect(field(page)).toHaveValue(earlier);
+        expect(await sends()).toEqual([]);
+      }
+    }
+  });
+
+  test("F-248: a draft of only a file, or only a skill, is asked about too, and kept whole", async ({
+    page,
+  }) => {
+    await openComposer(page);
+    const released = await watchReleases(page);
+    await addFile(page);
+    await deliver(page, await linkFor(page, "otto"));
+    await expect(choice(page)).toHaveAccessibleDescription(
+      "You already have a draft in this chat with Otto. Replacing it puts the link's text in place of its words. Its attached file stays.",
+    );
+    await choice(page).getByRole("button", { name: "Keep draft" }).click();
+    await expect(choice(page)).toHaveCount(0);
+    await expect(fileChip(page)).toContainText("notes.txt");
+    await expect(field(page)).toHaveValue("");
+    await expect(line(page)).toHaveCount(0);
+    expect(await released()).toEqual([]);
+
+    await openComposer(page);
+    await addSkill(page);
+    await deliver(page, await linkFor(page, "otto"));
+    await expect(choice(page)).toHaveAccessibleDescription(
+      "You already have a draft in this chat with Otto. Replacing it puts the link's text in place of its words. Its skill or command stays.",
+    );
+    await page.keyboard.press("Escape");
+    await expect(choice(page)).toHaveCount(0);
+    await expect(page.getByTestId("token-chip")).toHaveText(/\/weather/);
+    await expect(field(page)).toHaveValue("");
+  });
+
+  test("F-248: Replace draft, from the keyboard, puts the link's text in place of the words; its file and skill stay and nothing is sent", async ({
+    page,
+  }) => {
+    await openComposer(page);
+    const sends = await watchSends(page);
+    const released = await watchReleases(page);
+    await addSkill(page);
+    await addFile(page);
+    await field(page).fill("My own words");
+    await deliver(page, await linkFor(page, "otto"));
+    await expect(choice(page)).toHaveAccessibleDescription(
+      "You already have a draft in this chat with Otto. Replacing it puts the link's text in place of its words. Its attached file and its skill or command stay.",
+    );
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(choice(page)).toHaveCount(0);
+    await expect(field(page)).toHaveValue(TEXT);
+    await expect(field(page)).toBeFocused();
+    expect(
+      await field(page).evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd]),
+    ).toEqual([TEXT.length, TEXT.length]);
+    await expect(line(page)).toHaveText(ADDED);
+    await expect(fileChip(page)).toContainText("notes.txt");
+    await expect(page.getByTestId("token-chip")).toHaveText(/\/weather/);
+    await settle(page);
+    expect(await sends()).toEqual([]);
+    expect(await released()).toEqual([]);
+  });
+
+  test("F-248: a link into a draft that holds an earlier link's text asks too, and the choice takes the latest link", async ({
     page,
   }) => {
     await openOtto(page);
     await deliver(page, await linkFor(page, "otto", "First link"));
     await expect(field(page)).toHaveValue("First link");
     await deliver(page, await linkFor(page, "otto", "Second link"));
-    await expect(field(page)).toHaveValue("Second link");
-    await expect(line(page)).toContainText(REPLACED);
-    await line(page).getByRole("button", { name: "Put it back" }).click();
+    await expect(choice(page)).toBeVisible();
     await expect(field(page)).toHaveValue("First link");
+    // A later link while asked: the same choice, for its own text.
+    await deliver(page, await linkFor(page, "otto", "Third link"));
+    await expect(choice(page)).toBeVisible();
+    await choice(page).getByRole("button", { name: "Replace draft" }).click();
+    await expect(field(page)).toHaveValue("Third link");
+    await expect(field(page)).toBeFocused();
   });
 
-  test("F-248: the composer's files and chips stay through the link and Put it back", async ({
+  test("F-248: the choice goes with its link: a later link that can't open, or a lost connection, shows its card and the draft stays", async ({
     page,
   }) => {
     await openOtto(page);
-    await page.evaluate(() => {
-      const w = window as unknown as { clawtrateFixture: Fixture; released: Command[] };
-      w.released = [];
-      const send = w.clawtrateFixture.send.bind(w.clawtrateFixture);
-      w.clawtrateFixture.send = (command) => {
-        if (command.type === "releaseAttachments") w.released.push(command);
-        return send(command);
-      };
-    });
-    await page.locator(".composer input[type=file]").setInputFiles({
-      name: "notes.txt",
-      mimeType: "text/plain",
-      buffer: Buffer.from("plain notes"),
-    });
-    const chip = page.locator(".composer .attachments li.chip");
-    await expect(chip).toContainText("notes.txt");
-    await expect(chip).not.toHaveAttribute("aria-busy", "true");
-    await field(page).fill("Words with a file");
+    const sends = await watchSends(page);
+    await field(page).fill("Still mine");
     await deliver(page, await linkFor(page, "otto"));
-    await expect(field(page)).toHaveValue(TEXT);
-    await expect(chip).toContainText("notes.txt");
-    await line(page).getByRole("button", { name: "Put it back" }).click();
-    await expect(field(page)).toHaveValue("Words with a file");
-    await expect(chip).toContainText("notes.txt");
-    expect(
-      await page.evaluate(() => (window as unknown as { released: Command[] }).released),
-    ).toEqual([]);
+    await expect(choice(page)).toBeVisible();
+    await deliver(page, linkTo("0".repeat(64), "otto"));
+    await expect(card(page)).toHaveAccessibleDescription(
+      "This link is for a different gateway. Connect to that gateway, then open the link again.",
+    );
+    await expect(choice(page)).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(card(page)).toHaveCount(0);
+    await expect(field(page)).toHaveValue("Still mine");
+
+    await deliver(page, await linkFor(page, "otto"));
+    await expect(choice(page)).toBeVisible();
+    await page.evaluate(() =>
+      (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...(state.connection as object), status: "disconnected" },
+      })),
+    );
+    await expect(card(page)).toHaveAccessibleDescription(
+      "Clawtrate isn't connected to a gateway. Connect to the right gateway, then open the link again.",
+    );
+    await expect(choice(page)).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(field(page)).toHaveValue("Still mine");
+    await expect(line(page)).toHaveCount(0);
+    expect(await sends()).toEqual([]);
   });
 });
 
-test.describe("F-248: nothing begun before a link sends its text", () => {
+test.describe("F-248: only an activation of its own sends a link's text", () => {
   test("F-248: Send held from before the link, then a key pressed meanwhile, sends nothing on release; a new click sends", async ({
     page,
   }) => {
@@ -239,9 +350,7 @@ test.describe("F-248: nothing begun before a link sends its text", () => {
     const send = page.getByTestId("send");
     // An empty draft: Send is off, and a press on it still goes on.
     await expect(send).toBeDisabled();
-    const box = (await send.boundingBox())!;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
+    await pressOn(page, send);
     await deliver(page, await linkFor(page, "otto"));
     await expect(field(page)).toHaveValue(TEXT);
     await expect(send).toBeEnabled();
@@ -256,6 +365,42 @@ test.describe("F-248: nothing begun before a link sends its text", () => {
     await expect
       .poll(sends)
       .toEqual([expect.objectContaining({ type: "sendMessage", text: TEXT })]);
+  });
+
+  test("F-248: Send held across the choice, then Replace draft from the keyboard: the release sends nothing, files and skill included; a new click sends them once", async ({
+    page,
+  }) => {
+    await openComposer(page);
+    const sends = await watchSends(page);
+    const released = await watchReleases(page);
+    await addSkill(page);
+    await addFile(page);
+    await field(page).fill("My own words");
+    const send = page.getByTestId("send");
+    await expect(send).toBeEnabled();
+    await pressOn(page, send);
+    await deliver(page, await linkFor(page, "otto"));
+    await expect(choice(page)).toBeVisible();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(field(page)).toHaveValue(TEXT);
+    await page.keyboard.press("Shift");
+    await page.mouse.up();
+    await settle(page);
+    expect(await sends()).toEqual([]);
+    expect(await released()).toEqual([]);
+    await expect(fileChip(page)).toContainText("notes.txt");
+    await expect(page.getByTestId("token-chip")).toHaveText(/\/weather/);
+    await send.click();
+    await expect.poll(sends).toEqual([
+      expect.objectContaining({
+        type: "sendMessage",
+        text: `/weather ${TEXT}`,
+        attachmentIds: [expect.any(String)],
+      }),
+    ]);
+    await settle(page);
+    expect(await sends()).toHaveLength(1);
   });
 
   test("F-248: Enter held in the field from before sends nothing as it repeats; a new Enter sends", async ({
@@ -278,6 +423,20 @@ test.describe("F-248: nothing begun before a link sends its text", () => {
     await expect
       .poll(sends)
       .toEqual([expect.objectContaining({ type: "sendMessage", text: TEXT })]);
+  });
+
+  test("F-248: Enter or Space on Send, pressed after the link, sends", async ({ page }) => {
+    for (const key of ["Enter", "Space"]) {
+      await openOtto(page);
+      const sends = await watchSends(page);
+      await deliver(page, await linkFor(page, "otto"));
+      await expect(field(page)).toHaveValue(TEXT);
+      await page.getByTestId("send").focus();
+      await page.keyboard.press(key);
+      await expect
+        .poll(sends)
+        .toEqual([expect.objectContaining({ type: "sendMessage", text: TEXT })]);
+    }
   });
 
   test("F-248: a click no press or key led to, as a screen reader gives, sends", async ({
@@ -560,4 +719,50 @@ test.describe("F-248: a link that can't open says why, and changes nothing", () 
     await settle(page);
     await expect(field(page)).toBeFocused();
   });
+});
+
+// Pictures of each state for a reviewer, written to the test's output folder, which CI keeps with
+// the visual run's results. Nothing compares them: the checks above say what each state does.
+test.describe("F-248: the link's states, drawn for review", () => {
+  for (const size of [SIZES.find((s) => s.name === "1440")!, SIZES.find((s) => s.phone)!]) {
+    test(`F-248: at ${size.name}, a draft before a link, the choice, the draft kept and replaced, an empty draft filled and a refusal`, async ({
+      browser,
+    }) => {
+      const context = await browser.newContext(contextFor(size, "light"));
+      const page = await context.newPage();
+      const shot = async (name: string) => {
+        await settle(page);
+        await page.screenshot({
+          path: test.info().outputPath(`f248-${size.name}-${name}.png`),
+          animations: "disabled",
+          caret: "hide",
+          scale: "css",
+        });
+      };
+      await openComposer(page);
+      await addSkill(page);
+      await addFile(page);
+      await field(page).fill("My own words");
+      await page.locator(".conversation h1").first().focus();
+      await shot("1-draft-before-link");
+      await deliver(page, await linkFor(page, "otto", "Review the intro"));
+      await expect(choice(page)).toBeVisible();
+      await shot("2-asked");
+      await choice(page).getByRole("button", { name: "Keep draft" }).click();
+      await expect(field(page)).toHaveValue("My own words");
+      await shot("3-kept");
+      await deliver(page, await linkFor(page, "otto", "Review the intro"));
+      await choice(page).getByRole("button", { name: "Replace draft" }).click();
+      await expect(line(page)).toHaveText(ADDED);
+      await shot("4-replaced");
+      await openOtto(page);
+      await deliver(page, await linkFor(page, "pip", "Review the intro"));
+      await expect(line(page)).toHaveText(ADDED);
+      await shot("5-empty-draft-filled");
+      await deliver(page, linkTo("0".repeat(64), "pip"));
+      await expect(card(page)).toBeVisible();
+      await shot("6-refused");
+      await context.close();
+    });
+  }
 });
