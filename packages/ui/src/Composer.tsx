@@ -254,6 +254,8 @@ export function Composer({
   } | null>(null);
   /** The latest menu read; an earlier one's answer is not shown. */
   const menuRead = useRef(0);
+  /** What the latest menu read was for. */
+  const menuTrigger = useRef<"/" | "@" | null>(null);
   const [active, setActive] = useState(0);
   /** Where the caret goes once the field shows the text just set, if somewhere. */
   const caretAt = useRef<number | null>(null);
@@ -516,6 +518,7 @@ export function Composer({
       shownRows.length > 0);
   /** Read what `trigger` lists. Only the latest read's answer is shown. */
   const readMenu = (trigger: "/" | "@") => {
+    menuTrigger.current = trigger;
     const asked = ++menuRead.current;
     setMenuRows({ trigger, rows: null, error: null });
     void bridge.invoke({ type: "readComposerMenu", key: taskKey, trigger }).then(
@@ -638,9 +641,9 @@ export function Composer({
         );
         // A chip still waiting to send it would run nothing now.
         setTokens((current) => current.filter((token) => token.insert !== insert));
-        // The task's list changed: read it again, which also drops a read from before the detach
-        // that may still list the skill as the task's.
-        readMenu("/");
+        // The task's "/" list changed: read it again, which also drops a read from before the
+        // detach that may still list the skill as the task's. An "@" list doesn't hold skills.
+        if (menuTrigger.current === "/") readMenu("/");
       },
       (error: unknown) => {
         setDetaching(null);

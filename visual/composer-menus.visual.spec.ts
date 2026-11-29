@@ -442,6 +442,42 @@ test.describe("the composer's menus", () => {
     await expect(page.getByTestId("token-chip")).toHaveCount(0);
   });
 
+  test("F-071: Undo finishing leaves an open @ menu as it is", async ({ page }) => {
+    await open(page);
+    await offerAttach(page);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: { invoke: (command: unknown) => Promise<unknown> };
+        detached?: (answer: unknown) => void;
+      };
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      w.clawtrateFixture.invoke = (command) =>
+        (command as { type: string }).type === "detachLibrarySkill"
+          ? new Promise((done) => (w.detached = done))
+          : invoke(command);
+    });
+    await field(page).click();
+    await page.keyboard.type("/moon");
+    await page.keyboard.press("Enter");
+    const line = page.getByTestId("skill-attached");
+    await expect(line).toHaveText(/Attached moon-phase to this task\./);
+    await line.getByRole("button", { name: "Undo: attached moon-phase to this task" }).click();
+    await field(page).click();
+    await page.keyboard.press("Backspace");
+    await page.keyboard.type("@");
+    const bots = page
+      .getByRole("listbox", { name: "Mention a bot or routine" })
+      .getByRole("option");
+    await expect(bots.first()).toBeVisible();
+    const shown = await bots.count();
+    await page.evaluate(() =>
+      (window as unknown as { detached: (answer: unknown) => void }).detached({ detached: true }),
+    );
+    await expect(page.getByTestId("token-chip")).toHaveCount(0);
+    await expect(bots).toHaveCount(shown);
+    await expect(page.getByText("Loading bots and routines…")).toHaveCount(0);
+  });
+
   test("F-071: Undo waits while a message with the skill's chip is on its way", async ({
     page,
   }) => {
