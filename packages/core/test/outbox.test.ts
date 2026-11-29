@@ -562,13 +562,17 @@ describe("queued messages (F-421, F-420)", () => {
     client.stop();
   });
 
-  it("cancels queued messages when the task is deleted", async () => {
+  it("keeps queued messages Not sent, with their words, when the task is deleted (F-420, #157)", async () => {
     const { client, gateway, transcript } = await openTask();
     start(gateway);
     await until(() => transcript().runs.length === 1);
     client.sendMessage(KEY, "later", { mode: "queue" });
     gateway.emit("sessions.changed", { sessionKey: KEY, reason: "delete" });
-    await until(() => transcript().outbox[0]?.status === "cancelled");
+    await until(() => transcript().outbox[0]?.status === "not-sent");
+    expect(transcript().outbox[0]).toMatchObject({ text: "later", notSentReason: "task-gone" });
+    gateway.emit("agent", agentEvent("run-x", 2, "lifecycle", { phase: "end" }));
+    await sleep(30);
+    expect(gateway.calls("chat.send")).toEqual([]);
     client.stop();
   });
 });

@@ -35,6 +35,10 @@ import {
   type SendMode,
 } from "./live.ts";
 import { Menu, type MenuEntry } from "./Menu.tsx";
+import { holdWhileSending } from "./selection.ts";
+
+/** The longest a send keeps its task on screen waiting for the state to show its message. */
+const SHOWN_WAIT_MS = 15_000;
 
 /** The gateway's limits, checked as files are added (conversation.md, section 15). */
 const MIB = 1024 * 1024;
@@ -312,6 +316,43 @@ export function Composer({
   // One submit sends once: while a send is on its way, another does nothing.
   const submitting = useRef(false);
 
+  // A send keeps this task on screen until the state shows its message (#157), even if the host
+  // said the task left the list before it took the send: then the message's own state keeps it
+  // there (`waitsOnScreen`). Let go once shown, after `SHOWN_WAIT_MS` at most, or when this view
+  // goes.
+  const unseen = useRef(new Map<string, () => void>());
+  const shownOutbox = useRef(transcript?.outbox);
+  const letGoShown = useCallback(() => {
+    for (const [id, release] of unseen.current) {
+      if (!shownOutbox.current?.some((message) => message.id === id)) continue;
+      unseen.current.delete(id);
+      release();
+    }
+  }, []);
+  useEffect(() => {
+    shownOutbox.current = transcript?.outbox;
+    letGoShown();
+  }, [transcript, letGoShown]);
+  useEffect(
+    () => () => {
+      for (const release of unseen.current.values()) release();
+      unseen.current.clear();
+    },
+    [],
+  );
+  const awaitShown = useCallback(
+    (id: string, release: () => void) => {
+      unseen.current.set(id, release);
+      letGoShown();
+      setTimeout(() => {
+        if (unseen.current.get(id) !== release) return;
+        unseen.current.delete(id);
+        release();
+      }, SHOWN_WAIT_MS);
+    },
+    [letGoShown],
+  );
+
   /**
    * The one send operation: Enter, Send and the menu all come here. The send
    * takes the draft and its files at once, so the field is free for the next
@@ -383,13 +424,21 @@ export function Composer({
           onAnnounce("Started as a new task");
           return;
         }
-        await bridge.invoke({
-          type: "sendMessage",
-          key: taskKey,
-          text: body,
-          mode: how === "queue" ? "queue" : "auto",
-          attachmentIds,
-        });
+        const release = holdWhileSending(taskKey);
+        let sent: { messageId: string };
+        try {
+          sent = await bridge.invoke({
+            type: "sendMessage",
+            key: taskKey,
+            text: body,
+            mode: how === "queue" ? "queue" : "auto",
+            attachmentIds,
+          });
+        } catch (error) {
+          release();
+          throw error;
+        }
+        awaitShown(sent.messageId, release);
         // A pending question holds every message, however it was sent.
         if (view.mode === "hold") onAnnounce("Held until you answer");
         else if (how === "queue" || view.stopping) onAnnounce("Queued");
@@ -427,6 +476,7 @@ export function Composer({
       view,
       stop,
       runId,
+      awaitShown,
     ],
   );
 
@@ -698,6 +748,7 @@ export function Composer({
         key={message.id}
         message={message}
         taskKey={taskKey}
+        onAnnounce={onAnnounce}
         stopping={view.stopping}
         asking={asking}
         act={act}
@@ -1129,9 +1180,12 @@ export function ShelfRow({
   act,
   onTakenBack,
   onNotice,
+  onAnnounce,
 }: {
   message: OutgoingMessage;
   taskKey: string;
+  /** The task's bot. The host finds it from the task; a new task started with a message goes to it. */
+  botId?: string;
   stopping: boolean;
   asking: boolean;
   /** Runs an action whose control then goes away, keeping focus somewhere useful. */
@@ -1139,10 +1193,32 @@ export function ShelfRow({
   /** Edit: the held message's words and files, held again, back where it was written. */
   onTakenBack: (back: { text: string; attachments: AttachmentInfo[] }) => void;
   onNotice: (notice: Omit<Notice, "id">) => void;
+  onAnnounce?: (text: string) => void;
 }) {
   const bridge = useBridge();
-  const send = (type: "retryMessage" | "deleteMessage" | "cancelQueued" | "sendQueuedNow") =>
-    act(() => bridge.send({ type, key: taskKey, messageId: message.id }));
+  const send = (
+    type: "retryMessage" | "sendAsFollowUp" | "deleteMessage" | "cancelQueued" | "sendQueuedNow",
+  ) => act(() => bridge.send({ type, key: taskKey, messageId: message.id }));
+  // Its task is gone, started over or archived (#157): it goes nowhere unless the person starts a
+  // new task with it. The host moves it, words and files, and it leaves this task only once the
+  // new one holds it; a second press joins the first, and nothing opens the new task here.
+  const taskGone =
+    message.notSentReason === "task-gone" ||
+    message.notSentReason === "task-reset" ||
+    message.notSentReason === "task-archived";
+  // A steer whose turn isn't running: it goes only as a new message, if the person says so.
+  const turnEnded = message.notSentReason === "turn-ended";
+  const startNew = async () => {
+    try {
+      await bridge.invoke({ type: "startTaskFromMessage", key: taskKey, messageId: message.id });
+      onAnnounce?.("Started as a new task");
+    } catch (error) {
+      onNotice({
+        title: "Couldn't start a new task.",
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
   if (message.status === "not-sent") {
     return (
       <div
@@ -1156,8 +1232,23 @@ export function ShelfRow({
           <b>Not sent</b> {message.error && <span>{message.error}</span>}{" "}
           <span>{message.text}</span>
         </span>
+        {taskGone && (
+          <button type="button" className="button" data-size="sm" onClick={() => act(startNew)}>
+            Start a new task with this message
+          </button>
+        )}
+        {turnEnded && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            onClick={() => send("sendAsFollowUp")}
+          >
+            Send as a new message
+          </button>
+        )}
         {/* Its files are gone: Send could only fail. The words say how to send it again. */}
-        {message.notSentReason !== "files-unavailable" && (
+        {message.notSentReason !== "files-unavailable" && !taskGone && !turnEnded && (
           <button
             type="button"
             className="button"

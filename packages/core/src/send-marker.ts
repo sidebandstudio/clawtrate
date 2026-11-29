@@ -72,7 +72,11 @@ const TRAILING_PUNCTUATION = /[.!?！？…,，。;；:：'"’”)\]}]+$/u;
  * (`normalizeAbortTriggerText`).
  */
 export function isAbortWord(text: string): boolean {
-  const read = text
+  return ABORT_WORDS.has(abortRead(text));
+}
+
+const abortRead = (text: string) =>
+  text
     .normalize("NFC")
     .replace(CONTROL_CHARACTERS, "")
     .trim()
@@ -81,7 +85,40 @@ export function isAbortWord(text: string): boolean {
     .replace(/\s+/g, " ")
     .replace(TRAILING_PUNCTUATION, "")
     .trim();
-  return ABORT_WORDS.has(read);
+
+/**
+ * Whether the gateway handles this text as a stop rather than a turn, as OpenClaw 2026.10.6 reads
+ * it (`isAbortRequestText`): a stop word, or the command body (`normalizeCommandBody`) read as a
+ * stop word is `/stop`. Its stop path starts no task, and it checks an expected row without the
+ * allowance an ordinary send has for one that names none, so a stop goes without the session
+ * check (`chatSendParams`). `/stop` is the stop command's one alias and takes no arguments:
+ * - `/stop`, `/STOP`, `/stop:` and `/stop: ` are the command, and so is `/stop` above more lines:
+ *   the gateway drops a known command's other lines.
+ * - `/stop` with words after it is the command body as written: a stop only when those words are
+ *   one run of the punctuation a stop word may end with (`/stop !`), never with other lines kept.
+ * - Anything else that starts `/stop` (`/stop.`, `/stop@bot`) is no known command, and keeps its
+ *   other lines: a stop only as a single line that reads as `/stop` (`/stop.`), so `/stop.` above
+ *   another line is an ordinary message, and goes checked.
+ * Commands that keep their arguments' lines (`/btw`, `/goal`, `/loop`, `/steer`) never read as
+ * `/stop`, so the lines are split for every command alike.
+ */
+export function isStopRequest(text: string): boolean {
+  const trimmed = text.normalize("NFC").replace(CONTROL_CHARACTERS, "").trim();
+  if (!trimmed.startsWith("/")) return ABORT_WORDS.has(abortRead(trimmed));
+  const newline = trimmed.indexOf("\n");
+  const firstLine = newline === -1 ? trimmed : trimmed.slice(0, newline).trim();
+  const body = firstLine.replace(
+    /^\/([^\s:]+)\s*:([\s\S]*)$/,
+    (_, command: string, rest: string) => {
+      const after = rest.trimStart();
+      return after ? `/${command}${/^\s/.test(after) ? "" : " "}${after}` : `/${command}`;
+    },
+  );
+  if (body.toLowerCase() === "/stop") return true;
+  const token = /^\/(\S+)(?:\s+([\s\S]+))?$/.exec(body);
+  if (!token) return false;
+  if (token[1]!.toLowerCase() === "stop") return !token[2] || abortRead(body) === "/stop";
+  return newline === -1 && abortRead(body) === "/stop";
 }
 
 /**

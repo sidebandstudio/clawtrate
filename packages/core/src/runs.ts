@@ -740,9 +740,19 @@ export type OutgoingMessage = {
   /**
    * Why a Not sent message waits, when it is about its files: `another-gateway`, they were
    * attached for a gateway this connection isn't, and are kept for it (Send works there again);
-   * `files-unavailable`, they are gone, so it can only be written again with them.
+   * `files-unavailable`, they are gone, so it can only be written again with them. Or about its
+   * task (#157): the session it was written for is gone from the key (`task-gone`, deleted), was
+   * started over (`task-reset`, as this client read it) or the task is archived (`task-archived`),
+   * so it goes only to a new task the person starts with it; or it was a steer whose turn isn't
+   * running any more (`turn-ended`), so it goes only as a new message the person chooses to send.
    */
-  notSentReason?: "another-gateway" | "files-unavailable";
+  notSentReason?:
+    | "another-gateway"
+    | "files-unavailable"
+    | "task-gone"
+    | "task-reset"
+    | "task-archived"
+    | "turn-ended";
   text: string;
   /**
    * How it was delivered: a new run, a steer into the active run, or queued

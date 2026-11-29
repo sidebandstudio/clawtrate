@@ -117,6 +117,9 @@ describe.each(["2026.10.6", "2026.11.10"])(
         idempotencyKey: create!.idempotencyKey,
         queueMode: "followup",
         workContext: MARK,
+        // Only into the session the creation answered with (#157, F-616).
+        sessionId: "117d0ea4-3792-489d-ae25-c603c455ad8f",
+        expectedLeafEntryId: null,
       });
       // Its run is the gateway's run for that key.
       expect(client.state.transcripts[NEW_KEY]!.runs[0]).toMatchObject({
