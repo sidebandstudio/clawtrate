@@ -511,6 +511,12 @@ export type Run = {
    * (`replyRow`). Absent otherwise.
    */
   textAfter?: { call: string | null };
+  /**
+   * A live end of the run (`chat` final, aborted or error, `lifecycle` end or error) came, and no
+   * history read asked since has landed: the rows the gateway wrote of it may not be read yet, so
+   * its reply is drawn from the engine (`replyAwaited`, #912). Each such end schedules that read.
+   */
+  endUnread?: true;
   /** True once the gateway reported the reply complete. */
   textComplete: boolean;
   steps: Step[];
@@ -3253,6 +3259,66 @@ export function replyRow(
       return block.gatewayRow || block.afterCall ? null : { itemId: item.id, block: i };
   }
   return null;
+}
+
+/**
+ * A run a live event ended whose reply history may not hold yet (`Run.endUnread`), the place its
+ * row comes in still empty: right after the call the reply followed (`Run.textAfter`), or after
+ * the run's last call, or after the person's message when it made none. The gateway writes that
+ * row when the message ends, before the run's end, so the read asked after the end fills that
+ * place. Until it lands the reply is drawn from the run, stopped, failed or completed, and it never
+ * leaves the screen (#912). Any bot row history holds at that place, the reply's or another, ends
+ * the wait, so a row history already draws is never drawn twice. A person's row there, a steer's,
+ * or a system row is never the reply's and doesn't.
+ */
+export function replyAwaited(run: Run, items: readonly TranscriptItem[]): boolean {
+  if (!run.endUnread || !run.text.trim() || textPlaced(run)) return false;
+  const call = run.textAfter
+    ? run.textAfter.call
+    : (run.steps.findLast((step) => step.kind === "tool" && step.toolCallId)?.toolCallId ?? null);
+  const repliedAfter = (i: number) => items.slice(i + 1).some((each) => each.role === "assistant");
+  if (call !== null) {
+    for (let i = 0; i < items.length; i++) {
+      const blocks = items[i]!.blocks;
+      const at = blocks.findIndex((b) => b.kind === "tool-call" && b.callId === call);
+      if (at === -1) continue;
+      return (
+        !repliedAfter(i) &&
+        !blocks
+          .slice(at + 1)
+          .some((b) => b.kind === "tool-call" || (b.kind === "text" && b.text.trim()))
+      );
+    }
+    // The call's own row isn't read yet, so neither is the reply's after it.
+    return true;
+  }
+  const anchor = items.findIndex((each) => each.id === run.anchorItemId);
+  return anchor === -1 || !repliedAfter(anchor);
+}
+
+/** `Run.endUnread` on each run that the live event taking `before` to `after` ended. */
+export function markEndsUnread(before: TaskActivity, after: TaskActivity): TaskActivity {
+  if (after.runs === before.runs) return after;
+  let changed = false;
+  const runs = after.runs.map((run) => {
+    if (run.endUnread || !isTerminal(run.state)) return run;
+    const was = findRun(before, run.id);
+    // An end this client only inferred gives way to the gateway's real end, and that end is new.
+    if (was && isTerminal(was.state) && (was.outcomeKnown || !run.outcomeKnown)) return run;
+    changed = true;
+    return { ...run, endUnread: true as const };
+  });
+  return changed ? { ...after, runs } : after;
+}
+
+/** A history read asked after these runs' live ends landed: it holds what the gateway wrote of them. */
+export function endsRead(runs: Run[], asked: ReadonlySet<string>): Run[] {
+  if (asked.size === 0) return runs;
+  return runs.map((run) => {
+    if (!run.endUnread || !asked.has(run.id)) return run;
+    const { endUnread: _read, ...rest } = run;
+    return rest;
+  });
 }
 
 /** Text beside a tool call: its updates replace its text in place; `end` ends it. */
