@@ -1,12 +1,18 @@
-// What a Retry does with OpenClaw 2026.11.12's answers to a send under an id it already holds
-// (#1299): "stopped before it ran" (`details.reason: "chat-input-cancelled"`) and "still queued,
-// send the same again" (`UNAVAILABLE`, retryable). 2026.10.6, 2026.11.10 and 2026.11.11 give
+// What a Resend does with OpenClaw 2026.11.12's answers to a send under an id it already holds
+// (#1299): "stopped before it ran" (`INVALID_REQUEST`, `details.reason: "chat-input-cancelled"`)
+// and "send the same again" (`UNAVAILABLE`, retryable). 2026.10.6, 2026.11.10 and 2026.11.11 give
 // neither, and a plain refusal of a resend is Failed, as before.
 
 import { describe, expect, it } from "vitest";
-import { STOPPED_BEFORE_IT_RAN, UNCONFIRMED_ERROR, type OutgoingMessage } from "../src/runs.ts";
+import type { ClientOptions } from "../src/client.ts";
+import {
+  STOPPED_BEFORE_IT_REACHED,
+  UNCONFIRMED_ERROR,
+  UNKNOWN_ERROR,
+  type OutgoingMessage,
+} from "../src/runs.ts";
 import { READ_AGAIN_TRIES } from "../src/read-again.ts";
-import { KEY, openTask } from "./client-harness.ts";
+import { agentEvent, KEY, openTask } from "./client-harness.ts";
 import { deferred, GatewayError, sleep, until } from "./fake-gateway.ts";
 
 type Send = { message: string; idempotencyKey: string; attachments?: unknown[] };
@@ -25,6 +31,13 @@ const STILL_QUEUED = {
     "Chat input is still queued, but its delivery cannot be confirmed. Retry the same request.",
   retryable: true,
 };
+/** The gateway's refusal while it restarts (`respondChatSendAdmissionError`). */
+const RESTARTING = {
+  code: "UNAVAILABLE",
+  message: "Gateway is restarting; retry after reconnecting",
+  retryable: true,
+  details: { reason: "gateway-restarting" },
+};
 const PLAIN = { code: "INVALID_REQUEST", message: "send blocked by session policy" };
 
 const FILE = { type: "file", fileName: "a.txt", mimeType: "text/plain", content: "Zmlyc3Q=" };
@@ -38,21 +51,32 @@ const refuse =
   };
 
 /**
- * A task whose `chat.send` gives these answers in turn, then `started`; its first message is sent
- * and accepted with no run named, so history not holding it leaves it Unconfirmed.
+ * A task whose `chat.send` gives these answers in turn, then `started`. Its first message is
+ * Unconfirmed (accepted with no run named, and not in history) or, with `unknown`, Unknown (its
+ * answer lost with the connection, and not in history).
  */
-async function unconfirmed(answers: Answer[], files: (typeof FILE)[] = []) {
-  const task = await openTask();
-  const queue = [accepted, ...answers];
+async function sentOnce(
+  answers: Answer[],
+  options: { files?: (typeof FILE)[]; unknown?: boolean; client?: ClientOptions } = {},
+) {
+  const task = await openTask(options.client ? { client: options.client } : {});
+  // The first send is accepted with no run named, or its answer is lost with the connection.
+  const lost: Answer = () => {
+    task.gateway.dropAll();
+    return new Promise(() => {});
+  };
+  const queue = [options.unknown ? lost : accepted, ...answers];
   task.gateway.handlers["chat.send"] = (params) => (queue.shift() ?? started)(params as Send);
   let rows: unknown[] = [];
   let reads = 0;
+  let history: () => unknown = () => ({ messages: rows, hasMore: false });
   task.gateway.handlers["chat.history"] = () => {
     reads += 1;
-    return { messages: rows, hasMore: false };
+    return history();
   };
-  const id = task.client.sendMessage(KEY, "Read this.", { attachments: files });
-  await until(() => task.transcript().outbox[0]?.status === "unconfirmed");
+  const id = task.client.sendMessage(KEY, "Read this.", { attachments: options.files ?? [] });
+  const first = options.unknown ? "unknown" : "unconfirmed";
+  await until(() => task.transcript().outbox[0]?.status === first, 5_000);
   // Every status the message passes through from here on.
   const seen: OutgoingMessage["status"][] = [];
   const unsubscribe = task.client.store.subscribe(() => {
@@ -74,6 +98,9 @@ async function unconfirmed(answers: Answer[], files: (typeof FILE)[] = []) {
         },
       ];
     },
+    historyAnswers: (next: () => unknown) => {
+      history = next;
+    },
     done: () => {
       unsubscribe();
       task.client.stop();
@@ -81,16 +108,31 @@ async function unconfirmed(answers: Answer[], files: (typeof FILE)[] = []) {
   };
 }
 
-describe("Retry on a message the gateway says was stopped before it ran (#1299)", () => {
-  it("goes on under one new id, with its text, files and gateway, and ends sent", async () => {
-    const task = await unconfirmed([refuse(CANCELLED)], [FILE]);
+describe("Resend on a message the gateway says was stopped before it ran (#1299)", () => {
+  it("leaves it Not sent in Clawtrate's words, sending nothing more; the next press sends it once under a new id, with its gateway, text and files", async () => {
+    const task = await sentOnce([refuse(CANCELLED)], { files: [FILE] });
     const stamp = task.transcript().outbox[0]!.gatewayId;
     expect(stamp).toBe("gateway-test");
+    task.client.retryMessage(KEY, task.id);
+    await until(() => task.transcript().outbox[0]?.status === "not-sent");
+    expect(task.transcript().outbox[0]).toMatchObject({
+      id: task.id,
+      steer: "withdrawn",
+      runId: null,
+      error: STOPPED_BEFORE_IT_REACHED,
+    });
+    expect(STOPPED_BEFORE_IT_REACHED).toBe(
+      "Stopped before it reached the bot. Send it again if you still want it.",
+    );
+    // Its own run never started: none is left under its id.
+    expect(task.transcript().runs.some((run) => run.id === task.id)).toBe(false);
+    await sleep(100);
+    expect(task.sends().map((send) => send.idempotencyKey)).toEqual([task.id, task.id]);
+    // The next press: a new id, once.
     task.client.retryMessage(KEY, task.id);
     await until(() => task.transcript().outbox[0]?.status === "sent");
     const sends = task.sends();
     expect(sends).toHaveLength(3);
-    expect(sends.slice(0, 2).map((send) => send.idempotencyKey)).toEqual([task.id, task.id]);
     const again = sends[2]!;
     expect(again.idempotencyKey).not.toBe(task.id);
     expect(again.message).toBe("Read this.");
@@ -102,68 +144,116 @@ describe("Retry on a message the gateway says was stopped before it ran (#1299)"
       error: null,
       gatewayId: stamp,
     });
-    // Never shown as failed, and nothing goes again.
     expect(task.seen).not.toContain("failed");
-    await sleep(50);
-    expect(task.sends()).toHaveLength(3);
-    // History holding the new id settles it.
     task.holds(again.idempotencyKey);
     task.gateway.emit("chat", { runId: again.idempotencyKey, sessionKey: KEY, state: "final" });
     await until(() => task.transcript().outbox.length === 0);
-    task.done();
-  });
-
-  it("a second refusal under the new id is Failed in the ordinary way, and nothing more is sent", async () => {
-    const task = await unconfirmed([refuse(CANCELLED), refuse(PLAIN)]);
-    task.client.retryMessage(KEY, task.id);
-    await until(() => task.transcript().outbox[0]?.status === "failed");
-    expect(task.sends()).toHaveLength(3);
-    expect(task.transcript().outbox[0]!.error).toBe("send blocked by session policy");
-    await sleep(50);
     expect(task.sends()).toHaveLength(3);
     task.done();
   });
 
-  it("a second 'stopped before it ran' in the same press takes no third id: Failed, in Clawtrate's words", async () => {
-    const task = await unconfirmed([refuse(CANCELLED), refuse(CANCELLED), refuse(CANCELLED)]);
-    task.client.retryMessage(KEY, task.id);
-    await until(() => task.transcript().outbox[0]?.status === "failed");
-    await sleep(50);
-    const sends = task.sends();
-    expect(sends).toHaveLength(3);
-    expect(new Set(sends.map((send) => send.idempotencyKey)).size).toBe(2);
-    expect(task.transcript().outbox[0]!.error).toBe(STOPPED_BEFORE_IT_RAN);
-    expect(STOPPED_BEFORE_IT_RAN).toBe("Stopped before it was sent on. Resend sends it again.");
-    // Its Resend is a new press: refused the same way, it goes on under a new id once more.
-    task.client.retryMessage(KEY, sends[2]!.idempotencyKey);
-    await until(() => task.transcript().outbox[0]?.status === "sent");
-    const later = task.sends().slice(3);
-    expect(later.map((send) => send.idempotencyKey)[0]).toBe(sends[2]!.idempotencyKey);
-    expect(later).toHaveLength(2);
-    expect([task.id, sends[2]!.idempotencyKey]).not.toContain(later[1]!.idempotencyKey);
-    task.done();
-  });
+  for (const [what, event] of [
+    ["deleted", { sessionKey: KEY, reason: "delete" }],
+    ["archived", { sessionKey: KEY, session: { archived: true } }],
+  ] as const) {
+    it(`sends nothing more when the task is ${what} while the answer is on its way`, async () => {
+      const answer = deferred<unknown>();
+      const task = await sentOnce([() => answer.promise]);
+      task.client.retryMessage(KEY, task.id);
+      await until(() => task.sends().length === 2);
+      task.gateway.emit("sessions.changed", event);
+      await sleep(50);
+      answer.reject(new GatewayError(CANCELLED));
+      await sleep(200);
+      expect(task.sends()).toHaveLength(2);
+      task.done();
+    });
+  }
 
-  it("stopped by the person while the answer was on its way, it goes nowhere: Failed, in Clawtrate's words", async () => {
+  it("sends nothing more after a Stop pressed while the answer is on its way", async () => {
     const answer = deferred<unknown>();
-    const task = await unconfirmed([() => answer.promise]);
+    const task = await sentOnce([() => answer.promise]);
     task.client.retryMessage(KEY, task.id);
     await until(() => task.sends().length === 2);
     await until(() => task.transcript().runs.some((run) => run.id === task.id));
     void task.client.stopRun(KEY, task.id);
     await until(() => task.transcript().runs.some((run) => run.state === "stopping"));
     answer.reject(new GatewayError(CANCELLED));
+    await until(() => task.transcript().outbox[0]?.status === "not-sent");
+    await sleep(200);
+    expect(task.sends()).toHaveLength(2);
+    expect(task.transcript().outbox[0]!.error).toBe(STOPPED_BEFORE_IT_REACHED);
+    task.done();
+  });
+
+  it("a message queued after it keeps its place: it goes once, and the stopped one waits before it", async () => {
+    const answer = deferred<unknown>();
+    const task = await sentOnce([() => answer.promise]);
+    task.client.retryMessage(KEY, task.id);
+    await until(() => task.sends().length === 2);
+    await until(() => task.transcript().runs.some((run) => run.id === task.id));
+    const later = task.client.sendMessage(KEY, "Later words.", { mode: "queue" });
+    await until(() => task.transcript().outbox[1]?.status === "queued");
+    answer.reject(new GatewayError(CANCELLED));
+    await until(() => task.sends().length === 3);
+    await sleep(200);
+    const sends = task.sends();
+    expect(sends.map((send) => send.message)).toEqual(["Read this.", "Read this.", "Later words."]);
+    expect(sends[2]!.idempotencyKey).toBe(later);
+    // The stopped one waits, Not sent, before it; the later one was taken.
+    const [stopped, taken] = task.transcript().outbox;
+    expect([stopped?.id, stopped?.status]).toEqual([task.id, "not-sent"]);
+    expect(taken?.id).toBe(later);
+    expect(["sent", "unconfirmed"]).toContain(taken?.status);
+    task.done();
+  });
+
+  it("an UNAVAILABLE that names the same reason is not taken for it: Failed, as any refusal", async () => {
+    const task = await sentOnce([
+      refuse({ code: "UNAVAILABLE", message: "x", details: { reason: "chat-input-cancelled" } }),
+    ]);
+    task.client.retryMessage(KEY, task.id);
     await until(() => task.transcript().outbox[0]?.status === "failed");
+    expect(task.transcript().outbox[0]!.steer).toBeUndefined();
     await sleep(50);
     expect(task.sends()).toHaveLength(2);
-    expect(task.transcript().outbox[0]!.error).toBe(STOPPED_BEFORE_IT_RAN);
     task.done();
+  });
+
+  it("the new id leaves nothing of the old: no steer alias, no sequence number", async () => {
+    const task = await openTask();
+    let calls = 0;
+    task.gateway.handlers["chat.send"] = (params) => {
+      calls += 1;
+      const send = params as Send;
+      if (calls === 1) return { runId: send.idempotencyKey, status: "started", messageSeq: 7 };
+      if (calls === 2) throw new GatewayError(CANCELLED);
+      return { runId: send.idempotencyKey, status: "started" };
+    };
+    // Sent as a steer into a run, with a sequence number, and not in history when the run ends.
+    task.gateway.emit("agent", agentEvent("run-x", 1, "lifecycle", { phase: "start" }));
+    await until(() => task.transcript().runs.some((run) => run.id === "run-x"));
+    const id = task.client.sendMessage(KEY, "Only the notes folder.");
+    await until(() => task.transcript().outbox[0]?.status === "sent");
+    expect(task.transcript().outbox[0]!.messageSeq).toBe(7);
+    expect(Object.hasOwn(task.transcript().steerAliases, id)).toBe(true);
+    task.gateway.emit("agent", agentEvent("run-x", 2, "lifecycle", { phase: "end" }));
+    await until(() => task.transcript().outbox[0]?.status === "unconfirmed");
+    task.client.retryMessage(KEY, id);
+    await until(() => task.transcript().outbox[0]?.status === "not-sent");
+    task.client.retryMessage(KEY, id);
+    await until(() => calls === 3);
+    const fresh = task.transcript().outbox[0]!;
+    expect(fresh.id).not.toBe(id);
+    expect(fresh.messageSeq).toBeNull();
+    expect(Object.hasOwn(task.transcript().steerAliases, id)).toBe(false);
+    task.client.stop();
   });
 });
 
-describe("Retry on a message the gateway says is still queued (#1299)", () => {
-  it("stays Unconfirmed, is read again, and settles as sent once history holds it", async () => {
-    const task = await unconfirmed([refuse(STILL_QUEUED)]);
+describe("Resend on a message the gateway asks to send the same again (#1299)", () => {
+  it("an Unconfirmed one stays Unconfirmed, is read again, and settles as sent once history holds it", async () => {
+    const task = await sentOnce([refuse(STILL_QUEUED)]);
     const before = task.reads();
     task.client.retryMessage(KEY, task.id);
     await until(() => task.sends().length === 2);
@@ -172,7 +262,6 @@ describe("Retry on a message the gateway says is still queued (#1299)", () => {
       status: "unconfirmed",
       error: UNCONFIRMED_ERROR,
     });
-    // The gateway runs it, and history holds it: it leaves the outbox.
     task.holds(task.id);
     await until(() => task.transcript().outbox.length === 0);
     expect(task.seen).not.toContain("failed");
@@ -180,8 +269,27 @@ describe("Retry on a message the gateway says is still queued (#1299)", () => {
     task.done();
   });
 
-  it("not found within the bound, it stays Unconfirmed with Resend and Delete, read no more and sent no more", async () => {
-    const task = await unconfirmed([refuse(STILL_QUEUED), started]);
+  for (const [what, answer] of [
+    ["still queued", STILL_QUEUED],
+    ["restarting", RESTARTING],
+  ] as const) {
+    it(`an Unknown one stays Unknown when the gateway says it is ${what}`, async () => {
+      const task = await sentOnce([refuse(answer)], { unknown: true });
+      task.client.retryMessage(KEY, task.id);
+      await until(() => task.sends().length === 2);
+      await until(() => task.seen.length >= 2 && task.transcript().outbox[0]?.status === "unknown");
+      expect(task.transcript().outbox[0]).toMatchObject({
+        status: "unknown",
+        error: UNKNOWN_ERROR,
+      });
+      expect(task.seen).not.toContain("unconfirmed");
+      expect(task.seen).not.toContain("failed");
+      task.done();
+    });
+  }
+
+  it("not settled within the count, it stays Unconfirmed with Resend and Delete, read no more and sent no more", async () => {
+    const task = await sentOnce([refuse(STILL_QUEUED), started]);
     const before = task.reads();
     task.client.retryMessage(KEY, task.id);
     await until(() => task.reads() === before + 1 + READ_AGAIN_TRIES);
@@ -192,33 +300,56 @@ describe("Retry on a message the gateway says is still queued (#1299)", () => {
       status: "unconfirmed",
       error: UNCONFIRMED_ERROR,
     });
-    expect(task.seen).not.toContain("failed");
     expect(task.sends().map((send) => send.idempotencyKey)).toEqual([task.id, task.id]);
-    // Resend goes again under its own id, and Delete takes it away.
+    // Resend goes again under its own id.
     task.client.retryMessage(KEY, task.id);
     await until(() => task.transcript().outbox[0]?.status === "sent");
     expect(task.sends().map((send) => send.idempotencyKey)).toEqual([task.id, task.id, task.id]);
     task.done();
   });
 
-  it("Delete during the reads ends them", async () => {
-    const task = await unconfirmed([refuse(STILL_QUEUED)]);
+  it("every read refused, retryably: no more history requests than the stated count", async () => {
+    const task = await sentOnce([refuse(STILL_QUEUED)]);
+    const before = task.reads();
+    task.historyAnswers(() => {
+      throw new GatewayError(STILL_QUEUED as ConstructorParameters<typeof GatewayError>[0]);
+    });
     task.client.retryMessage(KEY, task.id);
-    await until(
-      () => task.transcript().outbox[0]?.status === "unconfirmed" && task.sends().length === 2,
-    );
-    task.client.deleteMessage(KEY, task.id);
-    const reads = task.reads();
-    await sleep(200);
-    expect(task.reads()).toBeLessThanOrEqual(reads + 1);
-    expect(task.transcript().outbox).toEqual([]);
+    await until(() => task.reads() === before + 1 + READ_AGAIN_TRIES);
+    await sleep(300);
+    expect(task.reads()).toBe(before + 1 + READ_AGAIN_TRIES);
     task.done();
   });
+
+  for (const what of ["deleted", "pressed again", "settled"] as const) {
+    it(`${what} during a wait, it gets no further read`, async () => {
+      const answer = deferred<unknown>();
+      const task = await sentOnce(
+        [refuse(STILL_QUEUED), ...(what === "pressed again" ? [() => answer.promise] : [])],
+        { client: { readAgainMs: 300 } },
+      );
+      const before = task.reads();
+      task.client.retryMessage(KEY, task.id);
+      await until(() => task.reads() === before + 1);
+      await until(() => task.transcript().outbox[0]?.status === "unconfirmed");
+      if (what === "deleted") task.client.deleteMessage(KEY, task.id);
+      if (what === "pressed again") task.client.retryMessage(KEY, task.id);
+      if (what === "settled") {
+        task.holds(task.id);
+        task.gateway.emit("chat", { runId: task.id, sessionKey: KEY, state: "final" });
+        await until(() => task.transcript().outbox.length === 0);
+      }
+      const reads = task.reads();
+      await sleep(1_000);
+      expect(task.reads()).toBe(reads);
+      task.done();
+    });
+  }
 });
 
 describe("answers OpenClaw 2026.10.6, 2026.11.10 and 2026.11.11 give a resend: as before (#1299)", () => {
   it("a plain refusal of a resend is Failed, with the gateway's words, and nothing more is sent", async () => {
-    const task = await unconfirmed([refuse(PLAIN)]);
+    const task = await sentOnce([refuse(PLAIN)]);
     task.client.retryMessage(KEY, task.id);
     await until(() => task.transcript().outbox[0]?.status === "failed");
     await sleep(50);
