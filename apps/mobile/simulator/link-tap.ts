@@ -242,8 +242,9 @@ type Asked = {
 };
 
 /**
- * Ask the device, in this order: whether Safari runs, what the screen shows of the link, and what
- * the app's log since `tapped` says of opening it. Then save the screen as `shot` under the
+ * Ask the device, in this order: what the screen shows of the link, whether Safari runs, and what
+ * the app's log since `tapped` says of opening it. The screen comes first, so a Safari it shows in
+ * front is running by the time the process list is read. Then save the screen as `shot` under the
  * steps' own folder, where the failed job's artifact keeps it.
  */
 async function ask(
@@ -253,8 +254,8 @@ async function ask(
   name: string,
   shot: string,
 ): Promise<Asked> {
-  const safari = await bounded(device.safari, bounds.safariMs);
   const front = await bounded(device.front, bounds.screenMs, true);
+  const safari = await bounded(device.safari, bounds.safariMs);
   const since = Math.ceil((device.now() - tapped) / 1000) + LOG_BEFORE_TAP_S;
   const read = await bounded((limit) => device.log(since, limit), bounds.logMs);
   const log: Read<string[]> = read.ok ? { ok: true, value: openingLines(read.value) } : read;
@@ -303,7 +304,8 @@ function said({ safari, front, log, shot, file }: Asked): string[] {
  * from when the tap's steps end. A second miss fails, with what the device said both times and the
  * screenshots' paths, and so does a move that fails at once. A GET that came is said in a notice
  * too, with how long it took. A Maestro failure of the first tap is thrown as it was; of the
- * second, with what the device said. Resolves with the number of taps made. The app is the process
+ * second, with what the device said, unless the GET came meanwhile: from the first tap, with Safari
+ * over the link. Resolves with the number of taps that Maestro completed. The app is the process
  * it was before the first tap, since it was in front for the second, so the caller's `leaving()`
  * from then still holds.
  */
@@ -370,6 +372,10 @@ export async function opensInSafari(
     try {
       await device.tap(`${link.steps}-again`);
     } catch (error) {
+      if (device.got()) {
+        await notice("Safari's GET came while the second tap's steps ran, and they failed.");
+        return 1;
+      }
       const maestro = error instanceof Error ? error.message : String(error);
       throw failure([missed, "Tapping it once more failed:", maestro], error);
     }
@@ -397,13 +403,15 @@ const left = (deadline: number) => Math.max(1, Math.ceil(deadline - performance.
 const readWithin = (args: string[], ms: number) =>
   simctlRead(args, undefined, undefined, { ms, now: () => performance.now() });
 
-/** The screen as a PNG within `ms`: on iPhone Duo, of the display in use, as `shoot` takes it. */
-function screenshotWithin(file: string, ms: number) {
+/** The screen as a PNG by `deadline`: on iPhone Duo, of the display in use, as `shoot` takes it. */
+function screenshotBy(file: string, deadline: number) {
   mkdirSync(dirname(file), { recursive: true });
   const active =
-    process.env.CLAWTRATE_IOS_FORM === "duo" ? displays().find((d) => d.active) : undefined;
+    process.env.CLAWTRATE_IOS_FORM === "duo"
+      ? displays(left(deadline)).find((d) => d.active)
+      : undefined;
   const display = active ? [`--display=${active.id}`] : [];
-  readWithin(["io", env.device, "screenshot", ...display, file], ms);
+  readWithin(["io", env.device, "screenshot", ...display, file], left(deadline));
 }
 
 /**
@@ -426,7 +434,7 @@ export function linkOnSimulator(
     front: async ({ signal, deadline }) =>
       linkOnScreen(await screenText(signal, deadline), pattern),
     log: (sinceSeconds, { deadline }) => appLog(sinceSeconds, left(deadline)),
-    screenshot: (file, { deadline }) => screenshotWithin(file, left(deadline)),
+    screenshot: (file, { deadline }) => screenshotBy(file, deadline),
     annotate,
     now: Date.now,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

@@ -105,10 +105,10 @@ function standIn({
     tap: async (name) => {
       calls.push(`tap ${name}`);
       taps.push(clock);
-      if (tapFails.includes(taps.length))
-        throw new Error(`Steps "${name}" failed:\nTap on point... FAILED`);
-      if (get?.tap === taps.length) gotAt = clock + get.after;
+      const fails = tapFails.includes(taps.length);
+      if (!fails && get?.tap === taps.length) gotAt = clock + get.after;
       clock += 2_000;
+      if (fails) throw new Error(`Steps "${name}" failed:\nTap on point... FAILED`);
     },
     got: () => clock >= gotAt,
     safari: (limit) => {
@@ -146,8 +146,8 @@ const ok = <T>(value: T): Read<T> => ({ ok: true, value });
 const unread: Read<never> = { ok: false, why: "threw" };
 /** The reads after the first bound, in order. */
 const ASKED = [
-  "safari 30 s",
   "front 60 s",
+  "safari 30 s",
   expect.stringMatching(/^log since \d+ s, 60 s$/),
   "screenshot 30 s",
 ];
@@ -262,7 +262,7 @@ describe("opensInSafari", () => {
     ]);
   });
 
-  it("asks Safari, the screen and the log in that order, and taps once more, saying so, while the app shows the link", async () => {
+  it("asks the screen, Safari and the log in that order, and taps once more, saying so, while the app shows the link", async () => {
     const run = standIn({ get: { tap: 2, after: 3_000 }, safari: [true], front: ["link"] });
     await expect(opensInSafari(LINK, run.device)).resolves.toBe(2);
     expect(run.calls).toEqual(["tap open-link", ...ASKED, "tap open-link-again"]);
@@ -370,9 +370,9 @@ describe("opensInSafari", () => {
     );
     expect(run.calls).toEqual([
       "tap open-link",
-      "safari 0 s",
       "front 0 s",
       "front stopped",
+      "safari 0 s",
       expect.stringMatching(/^log since \d+ s, 60 s$/),
       "screenshot 30 s",
     ]);
@@ -428,6 +428,15 @@ describe("opensInSafari", () => {
       /^Steps "open-link" failed:\nTap on point\.\.\. FAILED$/,
     );
     expect(run.calls).toEqual(["tap open-link"]);
+  });
+
+  it("passes when the GET came while the second tap's steps ran, though they failed, and says so", async () => {
+    const run = standIn({ get: { tap: 1, after: 67_000 }, tapFails: [2] });
+    await expect(opensInSafari(LINK, run.device)).resolves.toBe(1);
+    expect(run.calls).toEqual(["tap open-link", ...ASKED, "tap open-link-again"]);
+    expect(run.notices[1]).toBe(
+      "The link written as its address: Safari's GET came while the second tap's steps ran, and they failed.",
+    );
   });
 
   it("fails with what the device said when the second tap's steps fail", async () => {
