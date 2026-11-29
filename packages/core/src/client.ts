@@ -12505,10 +12505,6 @@ export class ClawtrateClient {
     // Quiet ends this read may settle: those that ended before it was asked (#680), and those an
     // earlier read failed for (#767).
     const quietBefore = quietToRead(this.state.transcripts[key]?.runs ?? []);
-    // Live ends this read was asked after: it holds the rows the gateway wrote of those runs (#912).
-    const endsBefore = new Set(
-      (this.state.transcripts[key]?.runs ?? []).filter((run) => run.endUnread).map((run) => run.id),
-    );
     // The task's live events come only through its subscription: asked again like the reads.
     // A subscription that failed for good stays failed through later history reads, and each of
     // them tries it again; only one that succeeds clears it.
@@ -12528,8 +12524,15 @@ export class ClawtrateClient {
         );
         if (stale()) return;
       }
-      const { asked, askedOutbox, held, history } = await this.readAgain(
+      const { asked, askedOutbox, endsBefore, held, history } = await this.readAgain(
         async () => {
+          // Live ends this attempt is asked after: it holds the rows the gateway wrote of those
+          // runs (#912).
+          const endsBefore = new Set(
+            (this.state.transcripts[key]?.runs ?? [])
+              .filter((run) => run.endUnread)
+              .map((run) => run.id),
+          );
           // The row as listed as this attempt is asked: its history holds whatever made the row.
           const held = Object.values(this.state.tasksByBot)
             .flat()
@@ -12547,7 +12550,7 @@ export class ClawtrateClient {
             sessionKey: key,
             limit: HISTORY_LIMIT,
           });
-          return { asked, askedOutbox, held, history: asRecord(raw) };
+          return { asked, askedOutbox, endsBefore, held, history: asRecord(raw) };
         },
         () => !stale(),
       );
@@ -12609,6 +12612,11 @@ export class ClawtrateClient {
           .filter((message) => message.status === "sending" || message.status === "awaiting-access")
           .map((message) => message.id),
       );
+      // A run this read paired with its send's id was renamed to it (`registerRunAlias`).
+      const aliases = this.state.transcripts[key]?.queueAliases ?? {};
+      const askedEnds = new Set(
+        [...endsBefore].flatMap((id) => (aliases[id] === undefined ? [id] : [id, aliases[id]])),
+      );
       const runs = endsRead(
         settleQuietEnds(
           settleUnboundStops(
@@ -12626,7 +12634,7 @@ export class ClawtrateClient {
             this.state.transcripts[key]?.queueAliases ?? {},
           ),
         ),
-        endsBefore,
+        askedEnds,
       );
       // A Stop asked before the gateway named its run: the run in flight under the send's id
       // is that run, named now, and is stopped; so is one settled earlier with no known outcome.

@@ -749,8 +749,29 @@ describe("#912: a reply stays on screen from the run's end until history's row o
     expect(historyFirst.map((each) => count(shown(each), answer))).toEqual([1, 1, 1]);
   });
 
+  it("a steer history holds before the reply's row: the reply is drawn once in every state, with a call or without", () => {
+    const answer = "Your notes are in the drawer.";
+    const steer = { role: "user", content: "Only this year's.", __openclaw: { id: "u2", seq: 3 } };
+    const plain = [...start, ...said("m:0", answer)];
+    const withCall = [...start, ...call("c1"), ...said("m:1", answer)];
+    const callRow = row("a1", 2, [toolCall("c1")]);
+    const reply = row("a2", 4, [text(answer)]);
+    const plainStates = [
+      transcriptOf(plain, [user, steer]),
+      transcriptOf([...plain, ...end], [user, steer]),
+      read(transcriptOf([...plain, ...end], [user, steer, reply])),
+    ].map(keyed);
+    const callStates = [
+      transcriptOf(withCall, [user, callRow, steer]),
+      transcriptOf([...withCall, ...end], [user, callRow, steer]),
+      read(transcriptOf([...withCall, ...end], [user, callRow, steer, reply])),
+    ].map(keyed);
+    expect(plainStates.map((each) => count(shown(each), answer))).toEqual([1, 1, 1]);
+    expect(callStates.map((each) => count(shown(each), answer))).toEqual([1, 1, 1]);
+  });
+
   it("after a read that subscribes again, the reply is drawn once from the run's end to the read that holds its row", () => {
-    // Nothing ties the reply's row to it, so the hold ends at anything after the run's last call.
+    // Nothing ties the reply's row to it, so the hold ends at any bot row after the run's last call.
     const reply = "Both logs are clean.";
     const events = [...start, ...call("c1"), ...said("m:1", reply)];
     const callRow = row("a1", 2, [toolCall("c1")]);
