@@ -10,8 +10,8 @@ function stamp(path: string) {
  * handoff itself reads a private unlinked copy held since inspection. The file, not its
  * folder, is watched: on macOS a folder's watch is an FSEvents stream, and closing one
  * blocks this thread until fseventsd answers, seconds when it is busy (#940). A file's is
- * a kqueue descriptor. A new hard link to the file fires nothing on macOS, so the next
- * read finds it instead. */
+ * a kqueue descriptor. A new hard link to the file fires nothing on macOS, nor does a
+ * rename of its parent folder, so the next read finds it instead. */
 export function watchUpdateFile(path: string, changed: () => void) {
   const original = stamp(path);
   if (!original) throw Error("Changed file");

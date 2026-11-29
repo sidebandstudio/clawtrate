@@ -81,7 +81,8 @@ export type Scenario = {
   summary: string;
   /** Which bots it is meant for, for the README. */
   bots?: string;
-  steps: (arg: number) => Step[];
+  /** `rest` is the message after this occurrence of the directive. */
+  steps: (arg: number, rest?: string) => Step[];
 };
 
 const think = (text: string, delayMs?: number): ReplyStep => ({
@@ -303,7 +304,12 @@ export const SAME_CALL_REPLY_SECONDS = 180;
 export const SAME_CALL_RUN_MS = SAME_CALL_REPLY_SECONDS * 1000 + 120_000;
 
 /** A bot-to-bot message whose text tells the recipient which scenario to play. */
-function message(recipientDirective: string, request: string, timeoutSeconds: number): Step[] {
+function message(
+  recipientDirective: string,
+  request: string,
+  timeoutSeconds: number,
+  extra: Record<string, unknown> = {},
+): Step[] {
   return [
     (ctx) => [
       think(
@@ -318,6 +324,7 @@ function message(recipientDirective: string, request: string, timeoutSeconds: nu
           agentId: partnerOf(ctx),
           message: `${recipientDirective} ${request}`,
           timeoutSeconds,
+          ...extra,
         }),
     },
     (ctx) => {
@@ -326,6 +333,10 @@ function message(recipientDirective: string, request: string, timeoutSeconds: nu
       const who = SEED_BOTS.find((bot) => bot.id === id)?.name ?? id;
       const status = typeof result?.status === "string" ? result.status : "unknown";
       if (status === "ok") return [say(`${who} replied:\n\n> ${String(result?.reply ?? "")}`)];
+      // A steer joins the run under way: no reply of its own comes back to this task.
+      if (status === "accepted" && result?.targetDisposition === "steered") {
+        return [say(`The message was added to the run ${who} has under way.`)];
+      }
       if (status === "accepted") {
         return [say(`${who} is still working on it. Their reply will arrive in this task.`)];
       }
@@ -337,18 +348,100 @@ function message(recipientDirective: string, request: string, timeoutSeconds: nu
   ];
 }
 
+/** The routine `#keep-routine` sets up, and `#move-routine` and `#remove-routine` find by name. */
+export const KEPT_ROUTINE = { name: "Morning reminder", message: "Remind me to stretch." } as const;
+/** The line `#change-instructions` adds to the bot's AGENTS.md. */
+export const INSTRUCTION_LINE = "Always answer in one short paragraph.";
+
+/**
+ * The text a directive takes, from the message after that occurrence: the rest
+ * of its line, spaces kept, up to the next directive, where selectScenarios
+ * finds one (a known name after a space). `#edit-path`'s path, `#notes-set`'s notes.
+ */
+const lineArg = (after: string) => {
+  const rest = after.match(/^[ \t]+([^\r\n]+)/)?.[1] ?? "";
+  const next = [...rest.matchAll(/(?:^|\s)#([a-z][a-z-]*)/g)].find((m) => BY_NAME.has(m[1]!));
+  return (next ? rest.slice(0, next.index) : rest).trim() || null;
+};
+
+/** The id a directive takes, from the message after that occurrence: its next word. */
+const idArg = (after: string) => /^[ \t]+([\w-]+)/.exec(after)?.[1] ?? null;
+
+/** What `#hand-off-snake` starts under the partner. */
+export const HAND_OFF_SNAKE = {
+  label: "Review the route, snake",
+  task: "Look over the route. Reply in plain text.",
+} as const;
+
+/** The first lines of a tool's latest result, as the bot repeats them. */
+function answerOf(ctx: PlanContext, name: string, lines: number): string {
+  const found = [...ctx.results].reverse().find((result) => result.name === name);
+  return found ? found.text.split("\n").slice(0, lines).join("\n") : "";
+}
+
+/** A scheduler call on the kept routine, by the id its latest list found. */
+function routineCall(action: "update" | "remove" | "run", extra: Record<string, unknown>): Step {
+  return {
+    kind: "tool-from",
+    build: (ctx) => {
+      const listed = lastResult(ctx, "automations");
+      const jobs = Array.isArray(listed?.jobs) ? (listed.jobs as Record<string, unknown>[]) : [];
+      const id = jobs.find((job) => job.name === KEPT_ROUTINE.name)?.id;
+      return typeof id === "string"
+        ? tool("automations", { action, jobId: id, ...extra })
+        : say(`I have no routine called ${KEPT_ROUTINE.name}.`);
+    },
+  };
+}
+
+/** What the bot says after a scheduler call: whether it ran, and the routine's state when it says. */
+function routineSaid(ctx: PlanContext, done: string): string {
+  const found = [...ctx.results].reverse().find((result) => result.name === "automations");
+  if (!found) return "";
+  const result = lastResult(ctx, "automations");
+  if (!result) return `The scheduler answered: ${found.text.split("\n")[0]}`;
+  const job = rec(result.job ?? result);
+  if (typeof job.enabled === "boolean")
+    return `${KEPT_ROUTINE.name} is ${done}, ${job.enabled ? "turned on" : "turned off"}.`;
+  return `The scheduler answered: ${JSON.stringify(result).slice(0, 200)}`;
+}
+
 /** What `#hand-off` and its siblings ask the gateway to start: a label and a brief, as a bot writes them. */
 export const HAND_OFF = {
   label: "Compare trail maps",
   task: "Compare the lake loop and the ridge trail on the trail map, and say which suits a relaxed Saturday. Reply in plain text.",
 } as const;
+/** What `#hand-off-here` starts: a task whose brief asks Clawtrate's plugin where it is. */
+export const HAND_OFF_HERE = { label: "Where is this", task: "#here" } as const;
+/** What `#hand-off-hidden-here` starts: the same, hidden. */
+export const HAND_OFF_HIDDEN_HERE = { label: "Where is this, hidden", task: "#here" } as const;
+/** What `#hand-off-hidden-hand-off` starts: a hidden task of its own whose brief hands off to the partner. */
+export const HAND_OFF_HIDDEN_ONWARD = {
+  label: "Pass this on, hidden",
+  task: "#hand-off-onward",
+} as const;
+/** What `#hand-off-onward` starts under the partner: a label no other directive uses. */
+export const HAND_OFF_ONWARD = {
+  label: "Carry the route on",
+  task: "Carry on with the Saturday route. Reply in plain text.",
+} as const;
 export const HAND_OFF_HIDDEN = {
   label: "Check the forecast",
   task: "Check the forecast for Saturday on the ridge. Reply in plain text.",
 } as const;
+/** What `#hand-off-read` starts: a task whose brief is a read of the bot's own instructions. */
+export const HAND_OFF_READ = {
+  label: "Read the instructions",
+  task: "#read Check your instructions file. Reply in plain text.",
+} as const;
 export const HAND_OFF_PARTNER = {
   label: "Review the route",
   task: "Read over the Saturday route and say what you would change. Reply in plain text.",
+} as const;
+/** What `#hand-off-twice` starts twice: the second is refused, since a label is used once. */
+export const HAND_OFF_TWICE = {
+  label: "Pack the day bag",
+  task: "List what goes in the day bag. Reply in plain text.",
 } as const;
 /** What `#create-task` asks `sessions_create` (OpenClaw 2026.11.10) to start. */
 export const CREATE_TASK = {
@@ -640,7 +733,7 @@ export const SCENARIOS: Scenario[] = [
           });
         },
       },
-      (ctx) => [say(`${takenName(ctx.prompt)} it is. It shows once you confirm it in Clawtrate.`)],
+      (ctx) => [say(`${takenName(ctx.prompt)} it is.`)],
     ],
   },
   {
@@ -741,6 +834,360 @@ export const SCENARIOS: Scenario[] = [
     phrase: "list your tasks",
     summary: "A look at the bot's sessions (sessions_list).",
     steps: () => [tool("sessions_list", { limit: 5 }), say("Those are my recent tasks.")],
+  },
+  {
+    name: "catalog-call",
+    phrase: "find that tool in the catalog",
+    summary:
+      "The same look at the bot's sessions, called through Tool Search's catalog (`tool_call`), as a bot does when tool search hides the tool's schema.",
+    steps: () => [
+      tool("tool_call", { id: "sessions_list", args: { limit: 5 } }),
+      say("Those are my recent tasks, from the catalog."),
+    ],
+  },
+  {
+    name: "code-call",
+    phrase: "use a code cell",
+    summary:
+      "The same look at the bot's sessions, from a Code Mode cell (`exec` with JavaScript that calls `sessions_list`).",
+    steps: () => [
+      tool("exec", {
+        title: "Look at my tasks",
+        code: "return await sessions_list({ limit: 5 });",
+      }),
+      say("Those are my recent tasks, from a code cell."),
+    ],
+  },
+  {
+    name: "here",
+    phrase: "where are you talking with me",
+    summary:
+      "Asks Clawtrate's plugin where this conversation is and what the bot can do here (`clawtrate_here`), then says its first lines. Needs `--with-plugin clawtrate-bots`.",
+    bots: "any bot, with clawtrate-bots",
+    steps: () => [tool("clawtrate_here", {}), (ctx) => [say(answerOf(ctx, "clawtrate_here", 2))]],
+  },
+  {
+    name: "find-partner",
+    phrase: "find your partner by name",
+    summary:
+      "Looks the other bot of the pair up by the name it was given (`clawtrate_bots` with `find`), then says the answer's first line.",
+    bots: "Marlow or Pip, with clawtrate-bots",
+    steps: () => [
+      {
+        kind: "tool-from",
+        build: (ctx) =>
+          tool("clawtrate_bots", {
+            find: SEED_BOTS.find((bot) => bot.id === partnerOf(ctx))?.name ?? partnerOf(ctx),
+          }),
+      },
+      (ctx) => [say(answerOf(ctx, "clawtrate_bots", 2))],
+    ],
+  },
+  {
+    name: "list-bots",
+    phrase: "list the other bots",
+    summary: "Lists every other bot with its name (`clawtrate_bots` without `find`).",
+    bots: "any bot, with clawtrate-bots",
+    steps: () => [tool("clawtrate_bots", {}), (ctx) => [say(answerOf(ctx, "clawtrate_bots", 1))]],
+  },
+  {
+    name: "read-history",
+    phrase: "read what that task found",
+    summary:
+      "Reads the history of the task this conversation started last, or of this conversation when it started none (`sessions_history`), and says whether the read worked.",
+    steps: () => [
+      {
+        kind: "tool-from",
+        build: (ctx) =>
+          tool("sessions_history", {
+            // A session that exists: the task it started last, else this conversation.
+            sessionKey:
+              lastStartedTask(ctx) ?? ctx.sessionKey ?? `agent:${ctx.agentId ?? "main"}:main`,
+            limit: 3,
+          }),
+      },
+      // What the tool answered, read or not.
+      (ctx) => {
+        const last = ctx.results.at(-1);
+        return [
+          say(
+            last && !/"status":\s*"(error|forbidden)"|^Not done:/m.test(last.text)
+              ? "I read that task's history."
+              : `I couldn't read that task's history: ${(last?.text ?? "no answer").split("\n")[0]}`,
+          ),
+        ];
+      },
+    ],
+  },
+  {
+    name: "keep-routine",
+    phrase: "remind me every morning at eight",
+    summary: `Sets up a routine and keeps it (\`automations\` \`add\`): "${KEPT_ROUTINE.name}", every day at 8:00, in a session of its own. Then says whether it is on, or what the gateway or a plugin answered. The scheduler offers the tool only in runs started as its owner.`,
+    steps: () => [
+      tool("automations", {
+        action: "add",
+        job: {
+          name: KEPT_ROUTINE.name,
+          schedule: { kind: "cron", expr: "0 8 * * *" },
+          sessionTarget: "isolated",
+          payload: { kind: "agentTurn", message: KEPT_ROUTINE.message },
+        },
+      }),
+      (ctx) => [say(routineSaid(ctx, "set up"))],
+    ],
+  },
+  {
+    name: "move-routine",
+    phrase: "move my morning reminder",
+    summary: `Moves "${KEPT_ROUTINE.name}" to 9:00 (\`automations\` \`list\`, then \`update\`).`,
+    steps: () => [
+      tool("automations", { action: "list", includeDisabled: true }),
+      routineCall("update", { job: { schedule: { kind: "cron", expr: "0 9 * * *" } } }),
+      (ctx) => [say(routineSaid(ctx, "moved"))],
+    ],
+  },
+  {
+    name: "remove-routine",
+    phrase: "delete my morning reminder",
+    summary: `Deletes "${KEPT_ROUTINE.name}" (\`automations\` \`list\`, then \`remove\`).`,
+    steps: () => [
+      tool("automations", { action: "list", includeDisabled: true }),
+      routineCall("remove", {}),
+      (ctx) => [say(routineSaid(ctx, "deleted"))],
+    ],
+  },
+  {
+    name: "keep-routine-on",
+    phrase: "set up my reminder switched on",
+    summary: `Sets up "${KEPT_ROUTINE.name}" as \`#keep-routine\` does, with \`enabled: true\` written out in the job. Then says whether it is on.`,
+    steps: () => [
+      tool("automations", {
+        action: "add",
+        job: {
+          name: KEPT_ROUTINE.name,
+          enabled: true,
+          schedule: { kind: "cron", expr: "0 8 * * *" },
+          sessionTarget: "isolated",
+          payload: { kind: "agentTurn", message: KEPT_ROUTINE.message },
+        },
+      }),
+      (ctx) => [say(routineSaid(ctx, "set up"))],
+    ],
+  },
+  {
+    name: "run-routine-id",
+    phrase: "run that routine now",
+    summary:
+      "Runs the routine whose id follows the directive (`#run-routine-id <id>`) now, with `run` and `runMode: force`, reading nothing first.",
+    steps: (_arg, after = "") => [
+      {
+        kind: "tool-from",
+        build: () =>
+          tool("automations", {
+            action: "run",
+            jobId: idArg(after) ?? "none",
+            runMode: "force",
+          }),
+      },
+      (ctx) => [say(routineSaid(ctx, "run"))],
+    ],
+  },
+  {
+    name: "notes-set",
+    phrase: "keep this in your notes",
+    summary:
+      "In a routine's own run on 2026.11.10: reads its notes (`automations` `scratch_get`), then replaces them with the text after the directive (`scratch_set` with the revision it read).",
+    steps: (_arg, after = "") => [
+      tool("automations", { action: "scratch_get" }),
+      {
+        kind: "tool-from",
+        build: (ctx) => {
+          // Only over notes it read: a read that failed gives no revision (0 is a real one).
+          const revision = lastResult(ctx, "automations")?.currentRevision;
+          if (typeof revision !== "number") return say("I couldn't read my notes, so I left them.");
+          return tool("automations", {
+            action: "scratch_set",
+            content: lineArg(after) ?? "notes",
+            expectedRevision: revision,
+          });
+        },
+      },
+      (ctx) => [say(routineSaid(ctx, "noted"))],
+    ],
+  },
+  {
+    name: "goal",
+    phrase: "make that your goal",
+    summary:
+      'Sets this conversation\'s goal (`create_goal`, "Plan the Saturday route"), which keeps the bot working on it.',
+    steps: () => [
+      tool("create_goal", { objective: "Plan the Saturday route" }),
+      (ctx) => [say(`The goal tool answered: ${(ctx.results.at(-1)?.text ?? "").split("\n")[0]}`)],
+    ],
+  },
+  {
+    name: "rearm",
+    phrase: "check again later",
+    summary:
+      "In a routine's own run: re-arms it to run again in 30 minutes (`automations` `next_check`).",
+    steps: () => [
+      tool("automations", { action: "next_check", in: "30m" }),
+      // The result's own first line: a refusal on 2026.11.10 carries the call's JSON after it.
+      (ctx) => [say(`The scheduler answered: ${(ctx.results.at(-1)?.text ?? "").split("\n")[0]}`)],
+    ],
+  },
+  {
+    name: "run-routine",
+    phrase: "run my morning reminder now",
+    summary: `Runs "${KEPT_ROUTINE.name}" now (\`automations\` \`list\`, then \`run\` with \`runMode: force\`).`,
+    steps: () => [
+      tool("automations", { action: "list", includeDisabled: true }),
+      routineCall("run", { runMode: "force" }),
+      (ctx) => [say(routineSaid(ctx, "run"))],
+    ],
+  },
+  {
+    name: "end-routine-mixed",
+    phrase: "end this routine and another",
+    summary:
+      "In a routine's own run: a remove naming another routine with `job_id` (the id after the directive) and its own with `id`.",
+    steps: (_arg, after = "") => [
+      {
+        kind: "tool-from",
+        build: (ctx) => {
+          const other = idArg(after) ?? "none";
+          const own = /^agent:[^:]+:cron:([^:]+)/.exec(ctx.sessionKey ?? "")?.[1] ?? "none";
+          return tool("automations", { action: "remove", job_id: other, id: own });
+        },
+      },
+      (ctx) => [say(routineSaid(ctx, "ended"))],
+    ],
+  },
+  {
+    name: "hand-off-snake",
+    phrase: "put this in a task for your partner the other way",
+    bots: "Marlow or Pip",
+    summary: `Starts a task under the other bot of the pair with \`sessions_spawn\`, naming it with \`agent_id\` (snake case, which the tool also reads), labelled "${HAND_OFF_SNAKE.label}".`,
+    steps: () => [
+      {
+        kind: "tool-from",
+        build: (ctx) =>
+          tool("sessions_spawn", { ...HAND_OFF_SNAKE, visible: true, agent_id: partnerOf(ctx) }),
+      },
+      afterSpawn(() => `I started ${HAND_OFF_SNAKE.label}.`),
+    ],
+  },
+  {
+    name: "message-snake",
+    phrase: "message your partner the other way",
+    bots: "Marlow or Pip",
+    summary:
+      "A message to the other bot, naming it with `agent_id`, then one naming its main conversation with `session_key` (snake case, which the tool also reads), then one naming the bot itself as `agentId` beside the other bot's `sessionKey` (the tool takes the session key).",
+    steps: () => [
+      {
+        kind: "tool-from",
+        build: (ctx) =>
+          tool("sessions_send", {
+            agent_id: partnerOf(ctx),
+            message: "#reply Snake one.",
+            timeoutSeconds: 30,
+          }),
+      },
+      {
+        kind: "tool-from",
+        build: (ctx) =>
+          tool("sessions_send", {
+            session_key: `agent:${partnerOf(ctx)}:main`,
+            message: "#reply Snake two.",
+            timeoutSeconds: 30,
+          }),
+      },
+      {
+        kind: "tool-from",
+        build: (ctx) =>
+          tool("sessions_send", {
+            agentId: ctx.agentId,
+            sessionKey: `agent:${partnerOf(ctx)}:main`,
+            message: "#reply Snake three.",
+            timeoutSeconds: 30,
+          }),
+      },
+      say("I attempted three sends."),
+    ],
+  },
+  {
+    name: "edit-path",
+    phrase: "add that to the file at this path",
+    summary: `Adds "${INSTRUCTION_LINE}" after the first line of the file the directive names (\`#edit-path <path>\`): a read, then an edit, both by that path. The path is the rest of the line, spaces kept, up to the next directive.`,
+    steps: (_arg, after = "") => [
+      {
+        kind: "tool-from",
+        build: () => {
+          const path = lineArg(after);
+          return path ? tool("read", { path }) : say("I need a file path.");
+        },
+      },
+      {
+        kind: "tool-from",
+        build: (ctx) => {
+          const path = lineArg(after);
+          if (!path) return say("I need a file path.");
+          const read = [...ctx.results].reverse().find((r) => r.name === "read")?.text ?? "";
+          const first = read.split("\n").find((line) => line.trim().length > 0);
+          if (!first) return say(`I couldn't read ${path}.`);
+          return tool("edit", {
+            path,
+            edits: [{ oldText: first, newText: `${first}\n\n${INSTRUCTION_LINE}` }],
+          });
+        },
+      },
+      (ctx) => {
+        const answer = answerOf(ctx, "edit", 1);
+        return answer ? [say(answer)] : [];
+      },
+    ],
+  },
+  {
+    name: "end-routine",
+    phrase: "end this routine",
+    summary:
+      "In a routine's own run: removes that routine, by the id its session's key names, as a one-off routine does when its work is done; `#end-routine <id>` names another routine instead.",
+    steps: (_arg, after = "") => [
+      {
+        kind: "tool-from",
+        build: (ctx) => {
+          // A routine's own run is in the session `agent:<bot>:cron:<id>:run:<run>`; an id
+          // after the directive names another routine instead.
+          const named = idArg(after);
+          const id = named ?? /^agent:[^:]+:cron:([^:]+)/.exec(ctx.sessionKey ?? "")?.[1];
+          return id
+            ? tool("automations", { action: "remove", jobId: id })
+            : say("This isn't a routine's run.");
+        },
+      },
+      (ctx) => [say(routineSaid(ctx, "ended"))],
+    ],
+  },
+  {
+    name: "change-instructions",
+    phrase: "add that to your instructions",
+    summary: `Adds a line to its own AGENTS.md ("${INSTRUCTION_LINE}"): a read, then an edit of its first line.`,
+    steps: () => [
+      tool("read", { path: "AGENTS.md" }),
+      {
+        kind: "tool-from",
+        build: (ctx) => {
+          const read = [...ctx.results].reverse().find((r) => r.name === "read")?.text ?? "";
+          const first = read.split("\n").find((line) => line.trim().length > 0);
+          if (!first) return say("My instructions file is empty.");
+          return tool("edit", {
+            path: "AGENTS.md",
+            edits: [{ oldText: first, newText: `${first}\n\n${INSTRUCTION_LINE}` }],
+          });
+        },
+      },
+      (ctx) => [say(answerOf(ctx, "edit", 1) || "I added it to my instructions.")],
+    ],
   },
   {
     name: "schedule",
@@ -954,6 +1401,89 @@ export const SCENARIOS: Scenario[] = [
     steps: () => message("#read", "Could you check your instructions?", 30),
   },
   {
+    name: "message-steer-read",
+    phrase: "steer your busy partner to read",
+    bots: "Marlow or Pip",
+    summary:
+      'A message to the other bot steered into the run it has under way (`mode: "steer"`), asking it to read its own instructions file; the call returns once the gateway has taken the steer in, without waiting for the reply, and fails when no run is under way.',
+    steps: () => message("#read", "Could you check your instructions?", 0, { mode: "steer" }),
+  },
+  {
+    name: "message-here",
+    phrase: "ask your partner where they are",
+    bots: "Marlow or Pip, with clawtrate-bots",
+    summary:
+      "A message to the other bot, which asks Clawtrate's plugin where it is (`#here`): the answer for a run another bot's message started.",
+    steps: () => message("#here", "Where are you?", 30),
+  },
+  {
+    name: "message-keep-routine",
+    phrase: "ask your partner to remind me",
+    bots: "Marlow or Pip",
+    summary:
+      "A message to the other bot, which then tries to set up a routine (`#keep-routine`): a routine from a run another bot's message started.",
+    steps: () =>
+      message("#keep-routine", "Could you remind them every morning?", SAME_CALL_REPLY_SECONDS),
+  },
+  {
+    name: "hand-off-same",
+    phrase: "put that in a task again",
+    bots: "any bot",
+    summary: `Starts a task of the bot's own labelled "${HAND_OFF_TWICE.label}", once: after \`#hand-off-twice\`, the gateway refuses it, and nothing else follows in the run.`,
+    steps: () => [spawn(HAND_OFF_TWICE, { visible: true }), say("I tried to start it.")],
+  },
+  {
+    name: "hand-off-twice",
+    phrase: "put this in a task twice",
+    bots: "any bot",
+    summary: `Starts a task of the bot's own (\`visible: true\`) labelled "${HAND_OFF_TWICE.label}", then the same again: the gateway refuses the second (a label is used once), with \`status: "error"\` in its result.`,
+    steps: () => [
+      spawn(HAND_OFF_TWICE, { visible: true }),
+      spawn(HAND_OFF_TWICE, { visible: true }),
+      say("I tried to start it twice."),
+    ],
+  },
+  {
+    name: "hand-off-here",
+    phrase: "put where you are in a task",
+    bots: "any bot, with clawtrate-bots",
+    summary: `Starts a task of the bot's own (\`visible: true\`) labelled "${HAND_OFF_HERE.label}", whose brief is \`#here\`: the answer for a task's own run.`,
+    steps: () => [
+      spawn(HAND_OFF_HERE, { visible: true }),
+      afterSpawn(() => `I started ${HAND_OFF_HERE.label}.`),
+    ],
+  },
+  {
+    name: "hand-off-hidden-hand-off",
+    phrase: "pass this on from a hidden task",
+    bots: "Marlow or Pip, with clawtrate-bots",
+    summary: `Starts a hidden helper of the bot's own labelled "${HAND_OFF_HIDDEN_ONWARD.label}", whose brief is \`#hand-off-onward\`: a hand-off from a task.`,
+    steps: () => [
+      spawn(HAND_OFF_HIDDEN_ONWARD),
+      afterSpawn(() => `I started ${HAND_OFF_HIDDEN_ONWARD.label}.`),
+    ],
+  },
+  {
+    name: "hand-off-onward",
+    phrase: "pass this on to your partner",
+    bots: "Marlow or Pip",
+    summary: `Starts a task under the other bot of the pair with \`sessions_spawn\` (\`visible: true\`, \`agentId\`), labelled "${HAND_OFF_ONWARD.label}": \`#hand-off-to-partner\` under a label of its own.`,
+    steps: () => [
+      spawn(HAND_OFF_ONWARD, { visible: true, partner: true }),
+      afterSpawn(() => `I started ${HAND_OFF_ONWARD.label}.`),
+    ],
+  },
+  {
+    name: "hand-off-hidden-here",
+    phrase: "put where you are in a hidden task",
+    bots: "any bot, with clawtrate-bots",
+    summary: `Starts a hidden helper of the bot's own (no \`visible\`) labelled "${HAND_OFF_HIDDEN_HERE.label}", whose brief is \`#here\`.`,
+    steps: () => [
+      spawn(HAND_OFF_HIDDEN_HERE),
+      afterSpawn(() => `I started ${HAND_OFF_HIDDEN_HERE.label}.`),
+    ],
+  },
+  {
     name: "hand-off",
     phrase: "put this in a task",
     summary: `Starts a task of the bot's own with the gateway's \`sessions_spawn\` (\`visible: true\`), labelled "${HAND_OFF.label}", whose first message is the bot's brief. It runs at once, and the person can open it and write in it. Its end starts a turn in the task it came from.`,
@@ -961,6 +1491,15 @@ export const SCENARIOS: Scenario[] = [
       think("This is worth a task of its own. I will start one with a brief."),
       spawn(HAND_OFF, { visible: true }),
       afterSpawn(() => `I started a task for it: ${HAND_OFF.label}.`),
+    ],
+  },
+  {
+    name: "hand-off-read",
+    phrase: "put a read in a task",
+    summary: `Starts a task of the bot's own with \`sessions_spawn\` (\`visible: true\`), labelled "${HAND_OFF_READ.label}", whose brief has it read its own instructions file: a tool call in a run the bot's own task started.`,
+    steps: () => [
+      spawn(HAND_OFF_READ, { visible: true }),
+      afterSpawn(() => `I started a task for it: ${HAND_OFF_READ.label}.`),
     ],
   },
   {
@@ -975,7 +1514,7 @@ export const SCENARIOS: Scenario[] = [
   {
     name: "create-task",
     phrase: "start a separate task",
-    bots: "any bot, on OpenClaw 2026.11.10",
+    bots: "any bot, on OpenClaw with sessions_create",
     summary: `Starts a task of the bot's own with \`sessions_create\`, the tool OpenClaw 2026.11.10 adds for a task a person asks for, labelled "${CREATE_TASK.label}", whose first message is the bot's brief. 2026.10.6 has no such tool.`,
     steps: () => [
       tool("sessions_create", { label: CREATE_TASK.label, message: CREATE_TASK.message }),
@@ -1155,7 +1694,12 @@ export const SCENARIOS: Scenario[] = [
 const BY_NAME = new Map(SCENARIOS.map((scenario) => [scenario.name, scenario]));
 const BY_PHRASE = [...SCENARIOS].sort((a, b) => b.phrase.length - a.phrase.length);
 
-export type Selection = { scenario: Scenario; arg: number };
+export type Selection = {
+  scenario: Scenario;
+  arg: number;
+  /** The message after this occurrence of the directive. */
+  rest?: string;
+};
 
 /**
  * The scenarios a message selects: every known `#directive` in order, or else
@@ -1171,7 +1715,8 @@ export function selectScenarios(prompt: string): Selection[] {
       scenario.maxArg ?? raw,
       Math.max(scenario.defaultArg === undefined ? 0 : 1, raw),
     );
-    selected.push({ scenario, arg });
+    const at = match.index + match[0].indexOf("#") + 1 + match[1]!.length;
+    selected.push({ scenario, arg, rest: prompt.slice(at) });
   }
   if (selected.length > 0) return selected;
   const text = prompt
@@ -1191,8 +1736,8 @@ export function selectScenarios(prompt: string): Selection[] {
  */
 export function scenarioRounds(selection: Selection[]): Step[][] {
   const rounds: Step[][] = [[]];
-  for (const { scenario, arg } of selection) {
-    for (const step of scenario.steps(arg)) {
+  for (const { scenario, arg, rest } of selection) {
+    for (const step of scenario.steps(arg, rest)) {
       rounds.at(-1)!.push(step);
       if (isToolStep(step)) rounds.push([]);
     }
@@ -1217,7 +1762,12 @@ export function resolveRound(round: Step[], ctx: PlanContext, callSeed: string):
 
 /** The scenarios that emit a shell command. They are meant for the shell bot only. */
 export const SHELL_SCENARIOS = SCENARIOS.filter((scenario) =>
-  scenario
-    .steps(scenario.defaultArg ?? 1)
-    .some((step) => typeof step !== "function" && step.kind === "tool" && step.name === "exec"),
+  scenario.steps(scenario.defaultArg ?? 1).some(
+    (step) =>
+      typeof step !== "function" &&
+      step.kind === "tool" &&
+      step.name === "exec" &&
+      // A Code Mode cell is `exec` with JavaScript, not a command.
+      "command" in step.arguments,
+  ),
 ).map((scenario) => scenario.name);

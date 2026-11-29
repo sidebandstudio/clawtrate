@@ -3,7 +3,7 @@ import { PassThrough } from "node:stream";
 import { fstatSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
-import { linkSync, watch, type FSWatcher, type WatchListener } from "node:fs";
+import { linkSync, watch } from "node:fs";
 import { macInstaller } from "../../src/main/mac-install.ts";
 import type { UpdateInstaller } from "../../src/main/update/install.ts";
 import type { DesktopUpdateReply, DesktopUpdateSnapshot } from "@clawtrate/core";
@@ -23,20 +23,19 @@ vi.mock(import("node:child_process"), async (original) => {
   vi.spyOn(cp, "spawn");
   return cp;
 });
-// The download's watch is a stand-in that keeps its listener, so a test can fire an event
-// or emit "error" on it. On macOS a folder's watch is an FSEvents stream, and closing it
-// blocks the thread until fseventsd answers: 1.7 s on average and up to 6.2 s per close on a
-// busy Mac (#677). The stand-in blocks as long as that when a folder's watch is closed; a
-// file's watch is a kqueue descriptor and closes at once (#940).
+// The stand-in keeps the listener so watchEvent can deliver a change. On macOS,
+// a folder watch can take seconds to close while fseventsd is busy (#940).
+// Simulate that delay for folder watches and let file watches close immediately.
 const watchCloses = vi.hoisted(() => ({ folderMs: 2000, blockedMs: [] as number[] }));
 vi.mock(import("node:fs"), async (original) => {
   const fs = { ...(await original()) };
   const { EventEmitter } = await import("node:events");
-  vi.spyOn(fs, "watch").mockImplementation(((target: string, _options: unknown, listener) => {
-    const folder = fs.statSync(target).isDirectory();
+  vi.spyOn(fs, "watch").mockImplementation((...args: unknown[]) => {
+    const folder = fs.statSync(args[0] as string).isDirectory();
+    const listener = args.find((arg) => typeof arg === "function") as
+      ((event: string, filename: string | null) => void) | undefined;
     let closed = false;
     const watcher = Object.assign(new EventEmitter(), {
-      listener,
       close() {
         if (closed) return;
         closed = true;
@@ -48,11 +47,22 @@ vi.mock(import("node:fs"), async (original) => {
       },
       ref: () => watcher,
       unref: () => watcher,
+      /** What a real watch does on a change in its folder: nothing once closed. */
+      fire(event: string, filename: string | null) {
+        if (!closed) listener?.(event, filename);
+      },
     });
     return watcher as unknown as ReturnType<typeof fs.watch>;
-  }) as typeof fs.watch);
+  });
   return fs;
 });
+/** Sends a change in the download folder to the newest watch, as `fs.watch` would. */
+function watchEvent(event: "change" | "rename", filename: string) {
+  const watcher = vi.mocked(watch).mock.results.at(-1)!.value as {
+    fire(event: string, filename: string | null): void;
+  };
+  watcher.fire(event, filename);
+}
 
 import type * as FileSystem from "node:fs/promises";
 import { open, rename } from "node:fs/promises";
@@ -1410,9 +1420,47 @@ it("withdraws Restart when the already inspected download is replaced", async ()
   expect(service.get().install).toMatchObject({ reason: "artifact-changed" });
   expect((await service.restart(id)).outcome).toBe("stale");
 });
+it("withdraws Restart on the watch's event for the changed file, with no read asked for", async () => {
+  const installer = { ...installStandIn(), retire: vi.fn() };
+  const service = await start({ installer });
+  const id = await offer(service);
+  await service.download(id);
+  expect(service.get().install).toEqual({ kind: "restart-available", offerId: id });
+  installer.retire.mockClear();
+  const folder = join(updates, id),
+    name = readdirSync(folder)[0]!;
+  writeFileSync(join(folder, name), Buffer.alloc(fixture.body.length, 7));
+  snapshots.length = 0;
+  // Nothing reads the service between the change and this event: no get, check or Restart.
+  watchEvent("change", name);
+  expect(snapshots).toEqual([
+    expect.objectContaining({
+      state: { kind: "failed", stage: "download", reason: "artifact-changed", retry: "check" },
+      install: { kind: "unavailable-in-this-build", reason: "artifact-changed" },
+    }),
+  ]);
+  expect(installer.retire).toHaveBeenCalledTimes(1);
+  expect((await service.restart(id)).outcome).toBe("stale");
+  expect(installer.launch).not.toHaveBeenCalled();
+});
+it("keeps Restart on the watch's event for another file in the download folder", async () => {
+  const installer = { ...installStandIn(), retire: vi.fn() };
+  const service = await start({ installer });
+  const id = await offer(service);
+  await service.download(id);
+  const offered = service.get();
+  expect(offered.install).toEqual({ kind: "restart-available", offerId: id });
+  installer.retire.mockClear();
+  const folder = join(updates, id);
+  writeFileSync(join(folder, "other.partial"), "other");
+  snapshots.length = 0;
+  watchEvent("rename", "other.partial");
+  watchEvent("change", "other.partial");
+  expect(snapshots).toEqual([]);
+  expect(installer.retire).not.toHaveBeenCalled();
+  expect(service.get()).toBe(offered);
+});
 
-const lastWatch = () =>
-  vi.mocked(watch).mock.results.at(-1)!.value as FSWatcher & { listener: WatchListener<string> };
 const changeFile = (path: string) => writeFileSync(path, Buffer.alloc(fixture.body.length, 7));
 
 it("a watch event for the changed download withdraws Restart without reading it again", async () => {
@@ -1423,7 +1471,7 @@ it("a watch event for the changed download withdraws Restart without reading it 
     name = readdirSync(folder)[0]!;
   expect(snapshots.at(-1)!.install).toEqual({ kind: "restart-available", offerId: id });
   changeFile(join(folder, name));
-  lastWatch().listener("change", name);
+  watchEvent("change", name);
   expect(snapshots.at(-1)).toMatchObject({
     state: { kind: "failed", reason: "artifact-changed" },
     install: { kind: "unavailable-in-this-build", reason: "artifact-changed" },
@@ -1436,7 +1484,7 @@ it("a watch event for another file beside the download leaves Restart offered", 
   const id = await offer(service);
   await service.download(id);
   writeFileSync(join(updates, id, "other"), "other");
-  lastWatch().listener("rename", "other");
+  watchEvent("rename", "other");
   expect(snapshots.at(-1)!.install).toEqual({ kind: "restart-available", offerId: id });
   expect(service.get().install).toEqual({ kind: "restart-available", offerId: id });
 });
@@ -1452,7 +1500,7 @@ it.each<[string, WatchCloseSite]>([
     "a watch event",
     (_, path) => {
       changeFile(path);
-      lastWatch().listener("change", basename(path));
+      watchEvent("change", basename(path));
     },
   ],
   [

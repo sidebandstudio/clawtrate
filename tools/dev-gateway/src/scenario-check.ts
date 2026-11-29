@@ -71,6 +71,7 @@ import { shape, toolJson } from "./versions.ts";
 import { OFFERED_TOOLS_PATH, QUIET_TURNS_PATH } from "./fake-provider.ts";
 import { COMPUTER_CHECKS } from "./computer-checks.ts";
 import { RULES_CHECKS } from "./rules-checks.ts";
+import { BOTS_CHECKS } from "./bots-checks.ts";
 
 type JsonRecord = Record<string, unknown>;
 const rec = (value: unknown): JsonRecord =>
@@ -3521,7 +3522,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
     },
   },
   {
-    name: "a task a bot starts with sessions_create, on OpenClaw 2026.11.10 only",
+    name: "a task a bot starts with sessions_create when the gateway offers it",
     covers: ["#create-task"],
     run: async (h) => {
       const key = await h.session("pip", "create-task");
@@ -4666,7 +4667,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
           title: "Edit in IDENTITY.md",
         },
       ]);
-      view.expectEnd("final", "Johnny it is. It shows once you confirm it in Clawtrate.");
+      view.expectEnd("final", "Johnny it is.");
       const file = await workspaceFile(h, "marlow", "IDENTITY.md");
       expect(/^- \*\*Name:\*\* Johnny$/m.test(file), `IDENTITY.md after the edit: ${file}`);
       // The edit leaves the listed name as it was, whatever it was: only Rename changes it.
@@ -4677,10 +4678,13 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
 
 /** Directives of the scripted model that no scenario check claims to send. */
 export function uncoveredDirectives(): string[] {
-  // The browser directives are sent by the computer checks, and #message-read
-  // by the rules checks, each on an instance of their own.
+  // The browser directives are sent by the computer checks, #message-read
+  // by the rules checks, and the bots plugin's by the bots checks, each on an
+  // instance of their own.
   const covered = new Set(
-    [...SCENARIO_CHECKS, ...COMPUTER_CHECKS, ...RULES_CHECKS].flatMap((check) => check.covers),
+    [...SCENARIO_CHECKS, ...COMPUTER_CHECKS, ...RULES_CHECKS, ...BOTS_CHECKS].flatMap(
+      (check) => check.covers,
+    ),
   );
   return SCENARIOS.map((s) => `#${s.name}`).filter((directive) => !covered.has(directive));
 }

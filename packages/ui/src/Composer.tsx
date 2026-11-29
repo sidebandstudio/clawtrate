@@ -569,6 +569,36 @@ export function Composer({
         }
       }
     }
+    // Up in an empty field brings back the person's latest message in this task, to edit and send
+    // again (after a Stop, say). In a draft it moves the caret, as ever.
+    if (
+      event.key === "ArrowUp" &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !command(event) &&
+      !event.nativeEvent.isComposing &&
+      text === "" &&
+      tokens.length === 0 &&
+      files.length === 0
+    ) {
+      // A sent message not in history yet is the newest; one on the shelf keeps its own Edit.
+      const shelf = shelfMessages(transcript);
+      const last = (
+        transcript?.outbox.filter((message) => !shelf.includes(message)).at(-1)?.text ??
+        transcript?.items
+          .findLast((item) => item.role === "user")
+          ?.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : []))
+          .join("\n")
+      )?.trim();
+      if (last) {
+        event.preventDefault();
+        setText(last);
+        const field = event.currentTarget;
+        requestAnimationFrame(() => field.setSelectionRange(last.length, last.length));
+        onAnnounce("Last message back in the field");
+        return;
+      }
+    }
     if (
       event.key === "Backspace" &&
       tokens.length > 0 &&
@@ -1115,19 +1145,28 @@ export function ShelfRow({
     act(() => bridge.send({ type, key: taskKey, messageId: message.id }));
   if (message.status === "not-sent") {
     return (
-      <div className="shelf-row" data-kind="not-sent" data-testid="shelf-row">
+      <div
+        className="shelf-row"
+        data-kind="not-sent"
+        data-testid="shelf-row"
+        {...(message.notSentReason ? { "data-reason": message.notSentReason } : {})}
+      >
         <span className="glyph" data-state="stopped" aria-hidden="true" />
         <span className="shelf-text">
-          <b>Not sent</b> <span>{message.text}</span>
+          <b>Not sent</b> {message.error && <span>{message.error}</span>}{" "}
+          <span>{message.text}</span>
         </span>
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          onClick={() => send("retryMessage")}
-        >
-          Send
-        </button>
+        {/* Its files are gone: Send could only fail. The words say how to send it again. */}
+        {message.notSentReason !== "files-unavailable" && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            onClick={() => send("retryMessage")}
+          >
+            Send
+          </button>
+        )}
         <button
           type="button"
           className="button"
