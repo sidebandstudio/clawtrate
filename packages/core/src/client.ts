@@ -7849,9 +7849,12 @@ export class ClawtrateClient {
         const open = await this.questionListed(questionId);
         holds(false);
         if (!open) {
-          this.updateActivity(key, (activity) =>
-            applyQuestionResolved(activity, { id: questionId, status: "closed" }),
-          );
+          // Closed here only if it is still pending: an outcome that came during the read stands.
+          const now = this.state.transcripts[key]?.questions.find((each) => each.id === questionId);
+          if (now?.status === "pending")
+            this.updateActivity(key, (activity) =>
+              applyQuestionResolved(activity, { id: questionId, status: "closed" }),
+            );
           throw new Error("That question is no longer open.");
         }
       }
@@ -7893,10 +7896,15 @@ export class ClawtrateClient {
     }
   }
 
-  /** Whether the gateway's `question.list` lists this question as pending. */
+  /**
+   * Whether the gateway's `question.list` lists this question as pending. A reply without its list
+   * is a failed read, not an empty list.
+   */
   private async questionListed(questionId: string): Promise<boolean> {
     const listed = asRecord(await this.request("question.list", {}));
-    return (Array.isArray(listed?.questions) ? listed.questions : []).some((entry) => {
+    if (!Array.isArray(listed?.questions))
+      throw new Error("Clawtrate couldn't read the gateway's open questions. Try again.");
+    return listed.questions.some((entry) => {
       const record = asRecord(entry);
       return (
         typeof record?.id === "string" &&

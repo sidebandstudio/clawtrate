@@ -164,6 +164,61 @@ describe("an answer stamped with the gateway its card was shown on (#57)", () =>
     client.stop();
   });
 
+  it("the read before Try again leaves an answer that came meanwhile as it is", async () => {
+    const { client, gateway, open, card, stamp } = await asked();
+    const take = gateway.handlers["question.resolve"]!;
+    gateway.handlers["question.resolve"] = () => {
+      throw new GatewayError({ code: "UNAVAILABLE", message: "Try later" });
+    };
+    await expect(
+      client.answerQuestion(KEY, ASK, { color: ["Teal"] }, { stamp: stamp() }),
+    ).rejects.toThrow();
+    gateway.handlers["question.resolve"] = take;
+    const listed = deferred<void>();
+    gateway.handlers["question.list"] = async () => {
+      await listed.promise;
+      return { questions: [...open.values()] };
+    };
+    const retry = client.answerQuestion(KEY, ASK, { color: ["Teal"] }, { stamp: stamp() });
+    await until(() => gateway.calls("question.list").length > 0 && card().submitting);
+    // Another device answers while the list is read, and the list no longer has it.
+    open.clear();
+    gateway.emit("question.resolved", {
+      id: ASK,
+      status: "answered",
+      answers: { answers: { color: ["Red"] } },
+    });
+    await until(() => card().status === "answered");
+    listed.resolve();
+    await expect(retry).rejects.toThrow("That question is no longer open.");
+    expect(card()).toMatchObject({ status: "answered", answers: { color: ["Red"] } });
+    expect(gateway.calls("question.resolve")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("a list read that brings no list is a failed read: the card stays open and nothing is sent", async () => {
+    const { client, gateway, open, card, stamp } = await asked();
+    const take = gateway.handlers["question.resolve"]!;
+    gateway.handlers["question.resolve"] = () => {
+      throw new GatewayError({ code: "UNAVAILABLE", message: "Try later" });
+    };
+    await expect(
+      client.answerQuestion(KEY, ASK, { color: ["Teal"] }, { stamp: stamp() }),
+    ).rejects.toThrow();
+    gateway.handlers["question.resolve"] = take;
+    gateway.handlers["question.list"] = () => ({});
+    await expect(
+      client.answerQuestion(KEY, ASK, { color: ["Teal"] }, { stamp: stamp() }),
+    ).rejects.toThrow("couldn't read the gateway's open questions");
+    expect(card()).toMatchObject({ status: "pending", submitting: false });
+    expect(card().error).toContain("couldn't read");
+    expect(gateway.calls("question.resolve")).toHaveLength(1);
+    gateway.handlers["question.list"] = () => ({ questions: [...open.values()] });
+    await client.answerQuestion(KEY, ASK, { color: ["Teal"] }, { stamp: stamp() });
+    expect(card().status).toBe("answered");
+    client.stop();
+  });
+
   it("after a dismissal's reply was lost, Try again goes once the gateway's list shows the question still open", async () => {
     const { client, gateway, open, card, stamp } = await asked();
     const take = gateway.handlers["question.resolve"]!;
