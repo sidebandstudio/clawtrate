@@ -39,7 +39,7 @@ const launch = vi.hoisted(() =>
   vi.fn((program: string, argv: string[]) => {
     const windows = program.endsWith("powershell.exe");
     const pid = windows
-      ? Number(/OpenProcess\(0x1000, \$false, (\d+)\)/.exec(argv[4] ?? "")?.[1])
+      ? Number(/OpenProcess\(0x101000, \$false, (\d+)\)/.exec(argv[4] ?? "")?.[1])
       : Number(argv[5]);
     const stdout = (windows ? machine.windows : machine.posix).get(pid);
     return { error: undefined, status: stdout === undefined ? 1 : 0, stdout: stdout ?? "" };

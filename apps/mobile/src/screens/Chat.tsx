@@ -63,6 +63,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { BotFiles } from "../components/BotFiles.tsx";
 import { Composer } from "../components/Composer.tsx";
+import { useOutside } from "../components/ComposerMenu.tsx";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { GatewayEvent } from "../components/GatewayEvent.tsx";
 import { Markdown } from "../components/Markdown.tsx";
@@ -572,6 +573,8 @@ export function Chat({
   const link = { connected: online, closed: state.connection.status === "disconnected" };
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const writes = canWrite(state.connection);
+  // A touch on the chat above the composer closes its "/" or "@" menu.
+  const outside = useOutside();
   // A task opens at its start, its title in view; the reader follows the end
   // once they reach it, as section 18 has it.
   const following = useRef(false);
@@ -1010,7 +1013,7 @@ export function Chat({
       edges={["top", "bottom", "left", "right"]}
       style={{ flex: 1, backgroundColor: c.bg }}
     >
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1 }} onTouchStart={outside.tap}>
         <ScrollView
           ref={scroller}
           testID="transcript"
@@ -1048,6 +1051,8 @@ export function Chat({
             heading.current = false;
           }}
           onScrollBeginDrag={() => {
+            // A drag on the way to the end stops the following now, not at the next scroll event.
+            if (heading.current) following.current = false;
             heading.current = false;
             openedEvent.current = null;
             bringCard.current = false;
@@ -1159,6 +1164,7 @@ export function Chat({
             autoFocus={autoFocus}
             replyToId={actions.replying?.messageId ?? null}
             quote={actions.replying}
+            outside={outside}
             onSent={(replied, messageId, chosen) => {
               toEnd();
               if (replied) actions.clearReply(replied);

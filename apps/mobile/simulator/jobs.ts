@@ -49,6 +49,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, a bot whose tasks the gateway failed", // 6 (5 to 10)
     "F-557:", // 12 (8 to 15)
     "F-112 F-113 F-114 F-292 F-302 F-303:", // new, not timed yet
+    "F-070 F-071:", // new, not timed yet
   ],
   [
     "on iPhone, a paired gateway that repeats", // 12 (8 to 16)
@@ -81,6 +82,7 @@ export const OWN_START: readonly string[] = [
   "F-022 F-056 F-277 F-278:", // pairs with write at a protected address of its own
   "F-112 F-113 F-114 F-292 F-302 F-303:", // pairs with write at a protected address of its own
   "F-243 F-260 F-283:", // pairs with write at a protected address of its own
+  "F-070 F-071:", // pairs with write at a protected address of its own
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */

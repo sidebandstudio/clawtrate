@@ -59,13 +59,13 @@ import {
   MAX_ROUTINE_TEXT_CHARS,
   type BotRoutines,
   type CalendarRuns,
+  type RoutineRuns,
   type GatewayHooks,
   type NewRoutine,
   type Routine,
   type RoutineFields,
   type RoutineRevision,
   type RoutineRemove,
-  type RoutineRun,
   type RoutineRunNow,
   type RoutineSchedule,
   type RoutineSaveCheck,
@@ -180,8 +180,11 @@ export type BridgeCommand =
   | { type: "setShowOtherToolSessions"; on: boolean }
   /** "Show the gateway's own bot": list the gateway's default bot beside the others, or not. */
   | { type: "setShowGatewayBot"; on: boolean }
-  /** What the composer's "/" or "@" menu lists for a task: read now, kept nowhere (F-071, F-070). */
-  | { type: "readComposerMenu"; key: string; trigger: "/" | "@" }
+  /**
+   * What the composer's "/" or "@" menu lists for a task: read now, kept nowhere (F-071, F-070).
+   * `key` null is a new task not made yet, which only "@" lists for: what "/" lists is the task's.
+   */
+  | { type: "readComposerMenu"; key: string | null; trigger: "/" | "@" }
   /** Attach the person's own library skill a "/" row offers to the task, at that revision (F-071). */
   | { type: "attachLibrarySkill"; key: string; skillId: string; revision: string }
   /** Take a library skill off the task again: the attach line's Undo (F-071). */
@@ -313,8 +316,8 @@ export type BridgeCommand =
   | { type: "refreshRoutines" }
   /** One bot's routines, when the kept list is missing some of the gateway's. */
   | { type: "readBotRoutines"; botId: string }
-  /** A routine's runs in the gateway's order, newest finished first, at most `MAX_ROUTINE_RUNS`. */
-  | { type: "readRoutineRuns"; id: string }
+  /** A page of a routine's runs in the gateway's order, newest finished first, from `offset`. */
+  | { type: "readRoutineRuns"; id: string; offset: number }
   /** Every routine's runs that started from `from` to `to` (epoch ms), for the calendar. */
   | { type: "readCalendarRuns"; from: number; to: number }
   /** One run's conversation, when the gateway keeps it; the run by its id, else its start. */
@@ -734,7 +737,7 @@ type BridgeResultRest<C extends BridgeCommand> = C extends { type: "sendMessage"
                             : C extends { type: "readBotRoutines" }
                               ? BotRoutines
                               : C extends { type: "readRoutineRuns" }
-                                ? RoutineRun[]
+                                ? RoutineRuns
                                 : C extends { type: "readCalendarRuns" }
                                   ? CalendarRuns
                                   : C extends { type: "readRunConversation" }
@@ -1414,7 +1417,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readBotRoutines":
       return { type: "readBotRoutines", botId: botId(command.botId) };
     case "readRoutineRuns":
-      return { type: "readRoutineRuns", id: id(command.id, "routine id") };
+      return {
+        type: "readRoutineRuns",
+        id: id(command.id, "routine id"),
+        offset: count(command.offset, Number.MAX_SAFE_INTEGER, "offset"),
+      };
     case "readRunConversation":
       return {
         type: "readRunConversation",
@@ -1830,7 +1837,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: "setShowGatewayBot", on: command.on };
     case "readComposerMenu":
       if (command.trigger !== "/" && command.trigger !== "@") throw new Error("invalid menu");
-      return { type: "readComposerMenu", key: sessionKey(command.key), trigger: command.trigger };
+      return {
+        type: "readComposerMenu",
+        key: command.key === null && command.trigger === "@" ? null : sessionKey(command.key),
+        trigger: command.trigger,
+      };
     case "attachLibrarySkill":
       return {
         type: "attachLibrarySkill",
@@ -2474,7 +2485,7 @@ class ViewerSession implements BridgeSession {
     return { ...list, models };
   }
 
-  private routineResult(result: BotRoutines | RoutineRun[] | CalendarRuns | RunConversation) {
+  private routineResult(result: BotRoutines | RoutineRuns | CalendarRuns | RunConversation) {
     const max = this.policy.maxResultChars;
     if (max !== undefined && JSON.stringify(result).length > max)
       throw new RangeError("The gateway returned more routine data than this view can receive.");
@@ -2547,7 +2558,7 @@ class ViewerSession implements BridgeSession {
       case "readBotRoutines":
         return this.routineResult(await client.readBotRoutines(command.botId));
       case "readRoutineRuns":
-        return this.routineResult(await client.readRoutineRuns(command.id));
+        return this.routineResult(await client.readRoutineRuns(command.id, command.offset));
       case "readCalendarRuns":
         return this.routineResult(await client.readCalendarRuns(command.from, command.to));
       case "readRunConversation":
@@ -2806,7 +2817,11 @@ class ViewerSession implements BridgeSession {
       case "setShowGatewayBot":
         return client.setShowGatewayBot(command.on);
       case "readComposerMenu":
-        return client.readComposerMenu(this.mine(command.key), command.trigger);
+        // "@" lists the gateway's bots and routines, for a new task too; "/" an open task's.
+        return client.readComposerMenu(
+          command.key === null ? null : this.mine(command.key),
+          command.trigger,
+        );
       case "attachLibrarySkill":
         return client.attachLibrarySkill(this.mine(command.key), command.skillId, command.revision);
       case "detachLibrarySkill":
