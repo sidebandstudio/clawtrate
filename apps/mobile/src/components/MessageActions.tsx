@@ -30,6 +30,7 @@ import {
   View,
   type AccessibilityActionEvent,
   type AccessibilityActionInfo,
+  type PressableProps,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
@@ -233,6 +234,28 @@ const HeldText = createContext<Spoken | null>(null);
 
 export const useHeldText = () => useContext(HeldText);
 
+/** A held bubble's press: how long, and what the finger going down and staying does. */
+type Press = Pick<PressableProps, "delayLongPress" | "onPressIn" | "onLongPress">;
+const HeldPress = createContext<Press | null>(null);
+
+/**
+ * The content of a sideways scroller in a bot's bubble that can be held (a table, a code block):
+ * it takes the hold itself. React Native's iOS scroll view doesn't scroll while a view above it
+ * holds the touch (`_shouldDisableScrollInteraction`), so the touch is held below the scroller: a
+ * sideways drag scrolls it and cancels the hold, and a hold there opens the menu. Elsewhere it is
+ * a plain view.
+ */
+export function HeldContent({ style, children }: { style?: ViewStyle; children: ReactNode }) {
+  const press = useContext(HeldPress);
+  return press ? (
+    <Pressable accessible={false} {...press} style={style}>
+      {children}
+    </Pressable>
+  ) : (
+    <View style={style}>{children}</View>
+  );
+}
+
 /**
  * A bubble that can be held, drawn with `style`: a message with the gateway's id of its row, in
  * a chat with its transcript. Its reactions come under it. Any other bubble is drawn as it is.
@@ -320,6 +343,16 @@ export function HeldMessage({
         act: () => act(action),
       })),
     );
+  const press: Press = {
+    delayLongPress: HOLD_MS,
+    onPressIn: () => {
+      heldAt.current = env.scrolls.current;
+    },
+    onLongPress: () => {
+      // The conversation moved under the finger: no menu, and it stays where it went.
+      if (heldAt.current === env.scrolls.current) openMenu();
+    },
+  };
   const spoken: Spoken = {
     accessibilityActions: actions.map((action) => ({ name: action, label: W[action] })),
     onAccessibilityAction: ({ nativeEvent }) => {
@@ -335,17 +368,12 @@ export function HeldMessage({
         // Your message is one element; a bot's keeps its parts, each with the same actions.
         accessible={side === "user"}
         {...(side === "user" ? spoken : {})}
-        delayLongPress={HOLD_MS}
-        onPressIn={() => {
-          heldAt.current = env.scrolls.current;
-        }}
-        onLongPress={() => {
-          // The conversation moved under the finger: no menu, and it stays where it went.
-          if (heldAt.current === env.scrolls.current) openMenu();
-        }}
+        {...press}
         style={style}
       >
-        <HeldText.Provider value={side === "bot" ? spoken : null}>{children}</HeldText.Provider>
+        <HeldText.Provider value={side === "bot" ? spoken : null}>
+          <HeldPress.Provider value={side === "bot" ? press : null}>{children}</HeldPress.Provider>
+        </HeldText.Provider>
       </Pressable>
       <Reactions shown={shown} side={side} reacts={reacts} onPress={react} />
       {refused && (

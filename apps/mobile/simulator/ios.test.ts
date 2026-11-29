@@ -1137,6 +1137,8 @@ describe("the iOS app", () => {
         },
       },
       see(lit(FAR_CELL)),
+      // A swipe that scrolls the table never opens the message's menu.
+      notSee("Select Text"),
     ]);
     await shoot("transcript-table");
     await steps("read-own-rest", [
@@ -3001,6 +3003,9 @@ describe("the iOS app", () => {
     const answer = "The disk is 61% full, and the backups ran at noon.";
     const reply = "Which backups?";
     await inject(key, answer);
+    // A code block scrolls sideways in its bubble, and its content takes the hold.
+    const code = "df -h /";
+    await inject(key, `\`\`\`\n${code}\n\`\`\``);
     type Row = {
       role?: string;
       content?: unknown;
@@ -3063,6 +3068,13 @@ describe("the iOS app", () => {
       // Copy: the message's text, as it was written. A placeholder, read back first, makes a
       // Copy that did nothing fail the check.
       await steps("held-menu-close", [tap("Cancel"), waitGone("Select Text", 10_000)]);
+      await steps("held-code", [
+        scrollTo({ text: lit(code) }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        { longPressOn: { text: lit(code) } },
+        waitFor("Select Text", 10_000),
+        tap("Cancel"),
+        waitGone("Select Text", 10_000),
+      ]);
       setPasteboard("Clawtrate held message check: before Copy");
       expect(pasteboard()).toBe("Clawtrate held message check: before Copy");
       await holdAnswer("held-copy", "Copy");
