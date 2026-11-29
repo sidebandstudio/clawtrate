@@ -164,11 +164,13 @@ for (const size of [WIDE, PHONE]) {
         await expect(page).toHaveScreenshot(`long-message-notice-${theme}-${size.name}.png`);
         await notice.getByRole("button", { name: "Show all" }).click();
         await expect(notice.getByTestId("cut-failed")).toBeVisible();
-        await settle(page);
+        await toNotice(page);
         await expect(page).toHaveScreenshot(`long-message-failed-${theme}-${size.name}.png`);
         await open(page, "message-long", theme);
         await (await toNotice(page)).getByRole("button", { name: "Show all" }).click();
         await expect(answer(page)).toContainText(END);
+        // The message's end, which the conversation did not hold before.
+        await page.getByText(END).evaluate((el) => el.scrollIntoView({ block: "center" }));
         await settle(page);
         await expect(page).toHaveScreenshot(`long-message-whole-${theme}-${size.name}.png`);
       });
