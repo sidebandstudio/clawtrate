@@ -232,6 +232,50 @@ describe("#1008: reads asked again go one at a time", () => {
   });
 });
 
+describe("#1008: a read refused while a save is out", () => {
+  it("a load's read sent before the save and refused during it is asked again only after the save answered", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    const status = fake.gateway.handlers["models.authStatus"]!;
+    const next = fake.gateway.handlers["wizard.next"]!;
+    const saving = deferred<void>();
+    const sent = deferred<void>();
+    fake.gateway.handlers["wizard.next"] = async (params) => {
+      if ((params as { answer?: { value?: unknown } }).answer?.value === KEY) {
+        sent.resolve();
+        await saving.promise;
+      }
+      return next(params);
+    };
+    // Pip's read of the load is held until the key is sent, then refused as superseded.
+    const pip: string[] = [];
+    let held = true;
+    fake.gateway.handlers["models.authStatus"] = async (params) => {
+      const { agentId } = params as { agentId: string };
+      if (agentId !== "pip") return status(params);
+      pip.push(held ? "first" : "again");
+      if (held) {
+        held = false;
+        await sent.promise;
+        throw new GatewayError(SUPERSEDED);
+      }
+      return status(params);
+    };
+    const loaded = client.refreshAccounts();
+    await until(() => pip.length === 1);
+    const signedIn = client.saveApiKey("acme", KEY, null);
+    await sent.promise;
+    await sleep(200);
+    expect(pip).toEqual(["first"]);
+    saving.resolve();
+    await loaded;
+    await signedIn;
+    // Asked again once the save answered (the reads after the sign-in read Pip again too).
+    expect(pip.slice(0, 2)).toEqual(["first", "again"]);
+    expect(accounts().status).toBe("ready");
+    client.stop();
+  });
+});
+
 describe("#1008: the machines page's read of a bot's accounts", () => {
   it("not ready, then ready: the accounts are shown, not unavailable", async () => {
     const { client, fake } = await accountsClient();
