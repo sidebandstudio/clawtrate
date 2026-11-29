@@ -45,7 +45,7 @@ import {
   READ_AGAIN_TRIES,
   type ReadAgainOptions,
 } from "./read-again.ts";
-import { fromBase64, randomId, toBase64 } from "./bytes.ts";
+import { fromBase64, randomId, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
 import { goesUnmarked, markerRefusal } from "./send-marker.ts";
 import { askedToSendAgain, stoppedBeforeItRan } from "./resend-answers.ts";
 import { chatSendParams, sendRefusal } from "./send-size.ts";
@@ -222,7 +222,14 @@ import {
   type RawRecord,
 } from "./mapping.ts";
 import { holdsUpdateNotice, mainToReadAgain } from "./update-notice.ts";
-import { SKILL_REVIEW_RUN_PREFIX } from "./skill-notes.ts";
+import {
+  MAX_SKILL_CHANGES,
+  reviewNotes,
+  reviewWrote,
+  SKILL_REVIEW_RUN_PREFIX,
+  skillNoteOf,
+  type SkillNote,
+} from "./skill-notes.ts";
 import {
   MAX_SEARCHES_IN_FLIGHT,
   searchFiles,
@@ -784,6 +791,16 @@ const SESSION_LIST_PARAMS = {
   excludeSubagents: true,
 };
 const HISTORY_LIMIT = 200;
+/** The skill notes one task keeps a verdict for: at most one per row of its history read. */
+export const MAX_SKILL_VERDICTS = HISTORY_LIMIT;
+/** How long a history read waits for the list of skill changes before it shows without it. */
+export const SKILL_REVIEWS_WAIT_MS = 2_000;
+/**
+ * What a skill note's verdict is kept under: the whole note a review is said to have written, so
+ * a later row naming the same review in other words, or for another bot, isn't taken for it.
+ */
+const verdictKey = (note: SkillNote, text: string) =>
+  sha256Hex(utf8Bytes(`${note.reviewId}\0${note.agentId ?? ""}\0${text}`));
 
 /** Whether a history read lists a turn the gateway holds to run. One it withdrew stays listed as `cancelled`. */
 function holdsInput(history: RawRecord | null): boolean {
@@ -2028,6 +2045,13 @@ export class ClawtrateClient {
    * from its last history read: what a picture with no copy here is read back by.
    */
   private readonly sentSources = new Map<string, Map<string, string>>();
+  /**
+   * Each followed task's skill notes from its last history read, by review id: whether the
+   * gateway's list of skill changes showed the review wrote that note (#875), on this connection
+   * (`endConnection`). A note without a verdict is read for once; a failed or slow read gives
+   * none, so the next history read asks again.
+   */
+  private readonly skillVerdicts = new Map<string, Map<string, boolean>>();
   /**
    * Each followed task's last history read: the session it was read in, when known, the
    * connection (`epoch`) and, once that connection names it, the gateway; `rereading` while a
@@ -3441,6 +3465,7 @@ export class ClawtrateClient {
     // this device, and they show there once more. Their own bound lets them go. Its references
     // come back with its next history read.
     this.sentSources.delete(key);
+    this.skillVerdicts.delete(key);
     this.historyReads.delete(key);
     this.recipients.delete(key);
     for (const readKey of [...this.approvalReads.keys()])
@@ -7404,6 +7429,52 @@ export class ClawtrateClient {
   }
 
   /**
+   * The notes the task's background reviews wrote, by review id (`reviewNotes`), read from the
+   * gateway's list of its bot's skill changes (`skills.workshop.changes`, `operator.read` on both
+   * versions) when a skill note in `rows` has no verdict yet: undefined when none needs it, null
+   * when the read failed or took longer than `SKILL_REVIEWS_WAIT_MS`. The gateway records a
+   * review's changes before it writes its note, so a read after the note's row came holds them.
+   */
+  private async readSkillReviews(
+    key: string,
+    rows: unknown,
+  ): Promise<Map<string, string> | null | undefined> {
+    const bot = botIdFromSessionKey(key);
+    const verdicts = this.skillVerdicts.get(key);
+    const marked = this.marksSkillNotes();
+    const unsettled =
+      Array.isArray(rows) &&
+      rows.some((row) => {
+        let unread = false;
+        skillNoteOf(row, marked, (note, text) => {
+          unread = verdicts?.get(verdictKey(note, text)) === undefined;
+          return true;
+        });
+        return unread;
+      });
+    if (!bot || !unsettled) return undefined;
+    let waited: ReturnType<typeof setTimeout> | undefined;
+    try {
+      // The history waits for this list, so a slow one only leaves its notes messages for now.
+      const answer = await Promise.race([
+        this.request("skills.workshop.changes", { agentId: bot, limit: MAX_SKILL_CHANGES }),
+        new Promise<never>((_, reject) => {
+          waited = setTimeout(
+            () => reject(new Error(`No answer in ${SKILL_REVIEWS_WAIT_MS} ms.`)),
+            SKILL_REVIEWS_WAIT_MS,
+          );
+        }),
+      ]);
+      return reviewNotes(answer, key);
+    } catch (error) {
+      this.logFailure("warn", "skills.workshop.changes", error);
+      return null;
+    } finally {
+      clearTimeout(waited);
+    }
+  }
+
+  /**
    * Read the reactions on a task's messages (`session.reactions.list`, `operator.read`) once its
    * history loads, keeping those of the messages it shows. Later changes come as
    * `session.reaction` events. A failed read leaves what was shown before (F-283).
@@ -8363,6 +8434,8 @@ export class ClawtrateClient {
         startedAt: startedTaskSince(history),
         gatewayEvents: this.writesEvents(),
         skillNotesMarked: this.marksSkillNotes(),
+        skillNoteConfirmed: (note, text) =>
+          this.skillVerdicts.get(key)?.get(verdictKey(note, text)) === true,
       }).find((item) => item.id === itemId) ?? null
     );
   }
@@ -11459,6 +11532,7 @@ export class ClawtrateClient {
     this.readBackPictures.clear();
     this.readBackBytes = 0;
     this.sentSources.clear();
+    this.skillVerdicts.clear();
     this.historyReads.clear();
     this.outboxOrigins.clear();
     this.unnamedSends.clear();
@@ -13005,6 +13079,9 @@ export class ClawtrateClient {
         historyTries,
       );
       if (stale()) return;
+      // Asked before the history shows, so a real note is drawn folded from the start.
+      const reviews = await this.readSkillReviews(key, history?.messages);
+      if (stale()) return;
       // A resync starts every stream of this task again from what the gateway sends next.
       if (resync) this.streams.retire(key);
       // A queued turn's two ids, as history pairs them, whatever this client holds: kept, so a
@@ -13150,11 +13227,22 @@ export class ClawtrateClient {
         this.keepSentPictures(message);
       }
       const activity = markUnconfirmed(reconciled);
+      const verdicts = this.skillVerdicts.get(key);
+      const settled = new Map<string, boolean>();
       const items = mapHistory(messages, {
         startedAt: startedTaskSince(history),
         gatewayEvents: this.writesEvents(),
         skillNotesMarked: this.marksSkillNotes(),
+        skillNoteConfirmed: (note, text) => {
+          const verdict =
+            verdicts?.get(verdictKey(note, text)) ??
+            (reviews ? reviewWrote(reviews, botIdFromSessionKey(key), note, text) : undefined);
+          if (verdict !== undefined) settled.set(verdictKey(note, text), verdict);
+          return verdict === true;
+        },
       });
+      if (settled.size > 0) this.skillVerdicts.set(key, settled);
+      else this.skillVerdicts.delete(key);
       this.sentSources.set(key, sentSources(messages));
       // The session the reply says it read, else the row's when it was asked (a row that moved
       // since is another session's, and takes no title from this read); with that row's revision
@@ -14298,6 +14386,9 @@ export class ClawtrateClient {
   private endConnection(): void {
     this.connectionEnded.abort();
     this.connectionEnded = new AbortController();
+    // A verdict is what one connection's list said: a new socket, perhaps to another gateway at
+    // the same address, reads the list again.
+    this.skillVerdicts.clear();
     // Messages written before it named its gateway are named by no later connection.
     this.unnamedSends.clear();
   }
