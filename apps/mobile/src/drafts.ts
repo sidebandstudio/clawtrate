@@ -57,8 +57,11 @@ export type Drafts = {
    * on a later launch.
    */
   drop(key: string): void;
-  /** Forget every draft and held word: the gateway is forgotten. */
-  forget(): void;
+  /**
+   * Forget every draft and held word: the gateway is forgotten. Settles once the store keeps none
+   * of them, and rejects when it couldn't delete them; called again, it tries again.
+   */
+  forget(): Promise<void>;
   /** Called after each change to what `get`, `returned` and `lostFiles` give. */
   subscribe(listener: () => void): () => void;
   /** Settles once the drafts kept from an earlier launch have been read. */
@@ -165,13 +168,20 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     for (const listener of listeners) listener();
   };
 
-  const write = () => {
-    if (!read || writing) {
-      again = true;
-      return;
-    }
+  // Whoever waits for the next write to land: true once the store has it, false when it failed.
+  let waiting: Array<(stored: boolean) => void> = [];
+  /** Write what is kept now, once any write on its way has landed; whether the store took it. */
+  const write = () =>
+    new Promise<boolean>((settle) => {
+      waiting.push(settle);
+      if (!read || writing) again = true;
+      else flush();
+    });
+  const flush = () => {
     again = false;
     writing = true;
+    const settling = waiting;
+    waiting = [];
     // Held words whose gateway hasn't named itself go once it has, under its name.
     const holding = held.filter((each) => !each.key.startsWith(LOCAL));
     const done =
@@ -189,13 +199,16 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
             }),
           )
         : store.delete(DRAFTS_KEY);
+    const landed = (stored: boolean) => {
+      writing = false;
+      for (const settle of settling) settle(stored);
+      if (again) flush();
+    };
     // A draft that can't be kept still lives while the app runs.
-    void done
-      .catch(() => {})
-      .finally(() => {
-        writing = false;
-        if (again) write();
-      });
+    void done.then(
+      () => landed(true),
+      () => landed(false),
+    );
   };
 
   const put = (key: string, text: string) => {
@@ -242,11 +255,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       // Sent before iOS ended the app and not known to have gone: back ahead of the draft, in
       // the order they were sent, and their files said to be gone.
       const back = new Map<string, string[]>();
+      // Each one, the same words sent twice included: equal words aren't the same send.
       for (const [key, text, files] of kept.held) {
         if (files > 0) loseFiles(key);
-        if (text === "") continue;
-        const texts = back.get(key) ?? [];
-        if (!texts.includes(text)) back.set(key, [...texts, text]);
+        if (text !== "") back.set(key, [...(back.get(key) ?? []), text]);
       }
       for (const [key, texts] of back) {
         const now = get(key);
@@ -255,7 +267,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       }
       early.clear();
       read = true;
-      if (again || kept.held.length > 0) write();
+      if (again || kept.held.length > 0) void write();
       notify();
     });
 
@@ -320,7 +332,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         transcript?.status === "ready" && loadedFrom.get(transcript.items) === gatewayOf(each.key)
       );
     });
-    if (changed || moved || held.length !== before) write();
+    if (changed || moved || held.length !== before) void write();
     if (changed) notify();
   };
 
@@ -336,7 +348,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       // Emptied: the line about files that weren't kept goes with the words it was about.
       if (text === "") lost.delete(key);
       assign(key, text);
-      if (!key.startsWith(LOCAL)) write();
+      if (!key.startsWith(LOCAL)) void write();
       notify();
     },
     place: (connection, task) => {
@@ -362,7 +374,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       // The draft goes in the same store change, with how many files went: no write keeps the
       // words twice, or the words without their files.
       assign(key, "");
-      write();
+      void write();
       notify();
       return {
         sent: (task, id) => {
@@ -371,7 +383,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         },
         release: () => {
           held = held.filter((other) => other !== each);
-          write();
+          void write();
         },
         tracked: () => each.recorded && held.includes(each),
       };
@@ -380,7 +392,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       assign(key, "");
       lost.delete(key);
       held = held.filter((each) => each.key !== key);
-      write();
+      void write();
       notify();
     },
     forget: () => {
@@ -392,8 +404,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       lost.clear();
       early.clear();
       held = [];
-      write();
       notify();
+      return write().then((stored) => {
+        if (!stored) throw new Error("The drafts could not be deleted from this iPhone.");
+      });
     },
     subscribe: (listener) => {
       listeners.add(listener);
