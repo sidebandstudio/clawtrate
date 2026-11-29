@@ -278,7 +278,7 @@ describe("a waiting message goes only to the gateway it was written for (F-287, 
     client.stop();
   });
 
-  it("F-287: one written before its gateway could be named is sent there by Try again, once it is", async () => {
+  it("F-075: one written before its gateway could be named is sent there by Try again, once it is", async () => {
     const gateway = grantingGateway();
     gateway.handlers["gateway.identity.get"] = () => {
       throw new Error("unavailable");
@@ -335,7 +335,7 @@ describe("a waiting message goes only to the gateway it was written for (F-287, 
     }
   });
 
-  it("F-287: one queued before its gateway could be named takes the name its own connection gives later, and goes", async () => {
+  it("F-106: one queued before its gateway could be named takes the name its own connection gives later, and goes", async () => {
     const gateway = unnamed();
     const { client, transcript } = await openTask({ gateway });
     try {
@@ -352,6 +352,126 @@ describe("a waiting message goes only to the gateway it was written for (F-287, 
       await until(() => ["failed", "sent"].includes(transcript().outbox[0]?.status ?? ""));
       expect(transcript().outbox[0]?.status).toBe("sent");
       expect(sentTexts(gateway)).toEqual(["After this turn"]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("#1175: the record of a message written before its gateway could be named goes with the message, and with its connection", async () => {
+    const gateway = unnamed();
+    const { client, transcript } = await openTask({ gateway });
+    const unnamedSends = () =>
+      (client as unknown as { unnamedSends: Map<string, unknown> }).unnamedSends;
+    try {
+      gateway.emit("agent", agentEvent("active", 1, "lifecycle", { phase: "start" }));
+      await until(() => transcript().runs.some((run) => run.id === "active"));
+      const id = client.sendMessage(KEY, "After this turn", { mode: "queue" });
+      expect(unnamedSends().size).toBe(1);
+      client.takeBack(KEY, id);
+      client.deleteMessage(KEY, id);
+      expect(transcript().outbox).toEqual([]);
+      expect(unnamedSends().size).toBe(0);
+      client.sendMessage(KEY, "After this turn", { mode: "queue" });
+      expect(unnamedSends().size).toBe(1);
+      gateway.dropAll();
+      await until(() => client.state.connection.status !== "connected");
+      expect(unnamedSends().size).toBe(0);
+    } finally {
+      client.stop();
+    }
+  });
+
+  /**
+   * Written offline for "gateway-test": the connection comes back, access is held, and the read
+   * of who answered is still out when that connection drops.
+   */
+  const dropsBeforeTheSend = async () => {
+    const { client, gateway, transcript } = await openTask();
+    await until(() => client.state.connection.gatewayId === "gateway-test");
+    gateway.refuseConnections = true;
+    gateway.dropAll();
+    await until(() => client.state.connection.status !== "connected");
+    const id = client.sendMessage(KEY, "Written offline");
+    const reads = gateway.calls("gateway.identity.get").length;
+    gateway.handlers["gateway.identity.get"] = () => new Promise(() => {});
+    gateway.refuseConnections = false;
+    await until(() => gateway.calls("gateway.identity.get").length > reads, 4_000);
+    await sleep(30);
+    return { client, gateway, transcript, id };
+  };
+
+  it("#1175: a connection that drops before the send, and comes back as the same gateway, sends it once with no press", async () => {
+    const { client, gateway, transcript, id } = await dropsBeforeTheSend();
+    try {
+      gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-test" });
+      gateway.dropAll();
+      await until(
+        () => gateway.calls("chat.send").length > 0 || transcript().outbox[0]?.status === "failed",
+        4_000,
+      );
+      await sleep(100);
+      expect(sentTexts(gateway)).toEqual(["Written offline"]);
+      expect(gateway.calls("chat.send")[0]).toMatchObject({ idempotencyKey: id });
+      expect(transcript().outbox[0]?.status).not.toBe("failed");
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("#1175: a connection that drops before the send, and comes back as another gateway, sends it nothing and says why", async () => {
+    const { client, gateway, transcript, id } = await dropsBeforeTheSend();
+    try {
+      gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-x" });
+      gateway.dropAll();
+      await until(() => transcript().outbox[0]?.status === "failed", 4_000);
+      expect(transcript().outbox[0]).toMatchObject({ id, error: ANOTHER });
+      expect(gateway.calls("chat.send")).toEqual([]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("#1175: a queued message whose turn comes before its reconnected gateway says who it is, on a connection that then drops, goes once it does", async () => {
+    const { client, gateway, transcript } = await openTask();
+    try {
+      await until(() => client.state.connection.gatewayId === "gateway-test");
+      gateway.emit("agent", agentEvent("active", 1, "lifecycle", { phase: "start" }));
+      await until(() => transcript().runs.some((run) => run.id === "active"));
+      const id = client.sendMessage(KEY, "After this turn", { mode: "queue" });
+      expect(transcript().outbox[0]?.gatewayId).toBe("gateway-test");
+      // The gateway restarts and is slow to say who it is; the turn ends meanwhile.
+      gateway.handlers["gateway.identity.get"] = () => new Promise(() => {});
+      gateway.dropAll();
+      await until(() => client.state.connection.status === "connected", 4_000);
+      gateway.emit("agent", agentEvent("active", 2, "lifecycle", { phase: "end" }));
+      await until(() => transcript().outbox[0]?.status !== "queued");
+      await sleep(30);
+      // That connection drops before it answers; the next says it is the same gateway.
+      gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-test" });
+      gateway.dropAll();
+      await until(
+        () => gateway.calls("chat.send").length > 0 || transcript().outbox[0]?.status === "failed",
+        4_000,
+      );
+      await sleep(100);
+      expect(sentTexts(gateway)).toEqual(["After this turn"]);
+      expect(gateway.calls("chat.send")[0]).toMatchObject({ idempotencyKey: id });
+      expect(transcript().outbox[0]?.status).not.toBe("failed");
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("#1175: a connection that drops before the send and doesn't come back leaves it waiting, not failed", async () => {
+    const { client, gateway, transcript } = await dropsBeforeTheSend();
+    try {
+      gateway.refuseConnections = true;
+      gateway.dropAll();
+      await until(() => client.state.connection.status !== "connected");
+      await sleep(300);
+      expect(["sending", "awaiting-access"]).toContain(transcript().outbox[0]?.status);
+      expect(transcript().outbox[0]?.error).toBeNull();
+      expect(gateway.calls("chat.send")).toEqual([]);
     } finally {
       client.stop();
     }
