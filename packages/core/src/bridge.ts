@@ -180,8 +180,11 @@ export type BridgeCommand =
   | { type: "setShowOtherToolSessions"; on: boolean }
   /** "Show the gateway's own bot": list the gateway's default bot beside the others, or not. */
   | { type: "setShowGatewayBot"; on: boolean }
-  /** What the composer's "/" or "@" menu lists for a task: read now, kept nowhere (F-071, F-070). */
-  | { type: "readComposerMenu"; key: string; trigger: "/" | "@" }
+  /**
+   * What the composer's "/" or "@" menu lists for a task: read now, kept nowhere (F-071, F-070).
+   * `key` null is a new task not made yet, which only "@" lists for: what "/" lists is the task's.
+   */
+  | { type: "readComposerMenu"; key: string | null; trigger: "/" | "@" }
   /** Attach the person's own library skill a "/" row offers to the task, at that revision (F-071). */
   | { type: "attachLibrarySkill"; key: string; skillId: string; revision: string }
   /** Take a library skill off the task again: the attach line's Undo (F-071). */
@@ -207,14 +210,19 @@ export type BridgeCommand =
   /** A new task under a bot with its first message. The viewer then has it open. */
   | { type: "createTask"; botId: string; text: string; label: string | null }
   | { type: "stopRun"; key: string; runId: string }
-  /** Each answer is text as typed, or a shown option named by its original place (`{option}`). */
+  /**
+   * Each answer is text as typed, or a shown option named by its original place (`{option}`).
+   * `stamp` is where the card was shown: with it, nothing goes to another gateway, and an earlier
+   * answer whose outcome wasn't read back is read first (`ClawtrateClient.answerQuestion`).
+   */
   | {
       type: "answerQuestion";
       key: string;
       questionId: string;
       answers: Record<string, QuestionAnswer[]>;
+      stamp?: GatewayStamp;
     }
-  | { type: "dismissQuestion"; key: string; questionId: string }
+  | { type: "dismissQuestion"; key: string; questionId: string; stamp?: GatewayStamp }
   /**
    * Allow once, deny, or a standing allow; `expiresInDays` only with
    * `allow-always`. An approval whose text was cut is allowed only with the
@@ -549,7 +557,8 @@ export type BridgeCommand =
    * listed the task: a restored copy has the same keys, so nothing goes anywhere else.
    */
   | { type: "archiveTask"; key: string; stop: boolean; stamp: GatewayStamp }
-  | { type: "restoreTask"; key: string }
+  /** Restore an archived task; with `stamp` (where the list was read), as for archiving. */
+  | { type: "restoreTask"; key: string; stamp?: GatewayStamp }
   /** Delete a task and its transcript, stopping an active run first. `stamp` as for archiving. */
   | { type: "deleteTask"; key: string; stamp: GatewayStamp }
   /** A bot's archived tasks, read now. */
@@ -1820,7 +1829,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: "setShowGatewayBot", on: command.on };
     case "readComposerMenu":
       if (command.trigger !== "/" && command.trigger !== "@") throw new Error("invalid menu");
-      return { type: "readComposerMenu", key: sessionKey(command.key), trigger: command.trigger };
+      return {
+        type: "readComposerMenu",
+        key: command.key === null && command.trigger === "@" ? null : sessionKey(command.key),
+        trigger: command.trigger,
+      };
     case "attachLibrarySkill":
       return {
         type: "attachLibrarySkill",
@@ -1903,12 +1916,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         questionId: id(command.questionId, "question id"),
         answers: answers(command.answers),
+        ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
       };
     case "dismissQuestion":
       return {
         type: "dismissQuestion",
         key: sessionKey(command.key),
         questionId: id(command.questionId, "question id"),
+        ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
       };
     case "resolveApproval": {
       const decision = command.decision;
@@ -2127,7 +2142,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     case "restoreTask":
-      return { type: command.type, key: sessionKey(command.key) };
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
+      };
     case "computerShow":
       return { type: "computerShow", key: sessionKey(command.key) };
     case "computerLeave":
@@ -2789,7 +2808,11 @@ class ViewerSession implements BridgeSession {
       case "setShowGatewayBot":
         return client.setShowGatewayBot(command.on);
       case "readComposerMenu":
-        return client.readComposerMenu(this.mine(command.key), command.trigger);
+        // "@" lists the gateway's bots and routines, for a new task too; "/" an open task's.
+        return client.readComposerMenu(
+          command.key === null ? null : this.mine(command.key),
+          command.trigger,
+        );
       case "attachLibrarySkill":
         return client.attachLibrarySkill(this.mine(command.key), command.skillId, command.revision);
       case "detachLibrarySkill":
@@ -2802,12 +2825,17 @@ class ViewerSession implements BridgeSession {
           command.remove,
           { owner },
         );
+      // A stamped answer is the task's opening's: leaving the chat ends one that hasn't gone.
       case "answerQuestion":
         return client.answerQuestion(this.mine(command.key), command.questionId, command.answers, {
-          owner,
+          owner: command.stamp ? (this.open.get(command.key) ?? owner) : owner,
+          ...(command.stamp ? { stamp: command.stamp } : {}),
         });
       case "dismissQuestion":
-        return client.dismissQuestion(this.mine(command.key), command.questionId, { owner });
+        return client.dismissQuestion(this.mine(command.key), command.questionId, {
+          owner: command.stamp ? (this.open.get(command.key) ?? owner) : owner,
+          ...(command.stamp ? { stamp: command.stamp } : {}),
+        });
       case "resolveApproval":
         return client.resolveApproval(
           this.mine(command.key),
@@ -2915,7 +2943,10 @@ class ViewerSession implements BridgeSession {
       case "archiveTask":
         return client.archiveTask(command.key, { stop: command.stop, owner, stamp: command.stamp });
       case "restoreTask":
-        return client.restoreTask(command.key, { owner });
+        return client.restoreTask(command.key, {
+          owner,
+          ...(command.stamp === undefined ? {} : { stamp: command.stamp }),
+        });
       case "deleteTask":
         return client.deleteTask(command.key, { owner, stamp: command.stamp });
       case "listArchived":

@@ -11,6 +11,8 @@ import { join } from "node:path";
 import {
   AVATAR_BALL,
   AVATAR_COLORS,
+  contentText,
+  MAX_STEP_BODY_CHARS,
   SHELLFOLK_CREAM,
   avatarScene,
   avatarVariation,
@@ -51,6 +53,7 @@ import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-fil
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
+import { reactionName } from "../../../packages/ui/src/message-words.ts";
 import { DETAIL_SHOWN_CHARS, detailText } from "../../../packages/ui/src/strip-detail.ts";
 import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
 import { WebSocket, WebSocketServer } from "ws";
@@ -121,6 +124,7 @@ import {
   shoot,
   stampPattern,
   steps,
+  still,
   stillWords,
   switcherSnapshot,
   tap,
@@ -1069,7 +1073,8 @@ describe("the iOS app", () => {
       waitGone({ id: "status-strip" }, 120_000),
       tap({ id: "jump-to-latest" }),
       waitGone({ id: "jump-to-latest" }, 20_000),
-      scrollTo({ text: "Read AGENTS\\.md.*", id: "action-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+      // The card's line is a container; its words are its accessible name.
+      scrollTo({ text: "Read AGENTS\\.md.*" }, "UP", TRANSCRIPT_SCROLL_MS),
       tap({ id: "back" }),
       waitFor({ id: "bot-tasks-otto" }, 20_000),
       tap({ id: "back" }),
@@ -1135,6 +1140,8 @@ describe("the iOS app", () => {
         },
       },
       see(lit(FAR_CELL)),
+      // A swipe that scrolls the table never opens the message's menu.
+      notSee("Select Text"),
     ]);
     await shoot("transcript-table");
     await steps("read-own-rest", [
@@ -1183,11 +1190,15 @@ describe("the iOS app", () => {
     await shoot("transcript-links");
     const lookalikeText = `${lit(lookalike().text)}${beside(`${lit(new URL(browserUrl).host)}, this iPhone`)}`;
     await steps("not-links", [
-      // A mailto address is its text: a tap does nothing, and touch and hold shows no address.
+      // A mailto address is its text: a tap does nothing, and touch and hold shows no address,
+      // only the message's own actions, which Cancel puts away.
       scrollTo({ text: lit("Write to the team for a copy.") }, "DOWN", TRANSCRIPT_SCROLL_MS),
       tap({ text: lit("Write to the team for a copy.") }),
       { longPressOn: { text: lit("Write to the team for a copy.") } },
+      waitFor("Select Text", 10_000),
       notSee(lit(LINK_WORDS.outside)),
+      tap("Cancel"),
+      waitGone("Select Text", 10_000),
       see({ id: "transcript" }),
       // The token the bot repeated is not shown.
       scrollTo({ text: lit("The setup token was •••.") }, "DOWN", TRANSCRIPT_SCROLL_MS),
@@ -2991,6 +3002,641 @@ describe("the iOS app", () => {
       await front?.close();
       await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
     }
+  });
+
+  it("F-070 F-071: on iPhone, paired with write, @ in a task's composer lists the bots and puts the chosen name where it was typed, and / at its start lists the gateway's commands, tagged, the chosen one a chip that stays with the draft", async () => {
+    const { key } = await gatewayTask("marlow", "Menus check");
+    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
+    try {
+      // Paired with write at a protected address of its own, as F-002 pairs.
+      front = await protectedFront(Number(new URL(env.gateway).port));
+      launch({ fresh: true, devGateway: front.url });
+      await steps("menus-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the app's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      await steps("menus-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "bot-marlow" }, 60_000),
+        tap({ id: "bot-marlow" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "composer-field" }, 120_000),
+      ]);
+      // "@": the bot by name, put where it was typed.
+      await steps("menus-mention", [
+        typeInto("composer-field", "Ask @Mar"),
+        waitFor({ id: "composer-menu-row", text: "@Marlow, Bot" }, 30_000),
+        tap({ id: "composer-menu-row", text: "@Marlow, Bot" }),
+        waitGone({ id: "composer-menu" }, 10_000),
+        see({ id: "composer-field", text: "Ask @Marlow ?" }),
+      ]);
+      // "/": the gateway's commands, tagged; the chosen one a chip, kept with the draft.
+      await steps("menus-slash", [
+        typeInto("composer-field", "/stat"),
+        waitFor({ id: "composer-menu-row", text: "/status, Command.*" }, 30_000),
+      ]);
+      await shoot("menus-slash");
+      await steps("menus-chip", [
+        tap({ id: "composer-menu-row", text: "/status, Command.*" }),
+        waitFor({ id: "token-chip", text: "Command, /status" }, 10_000),
+        notSee({ id: "composer-menu" }),
+        tap({ id: "back", text: "Back to Marlow's tasks" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "token-chip", text: "Command, /status" }, 20_000),
+      ]);
+      await shoot("menus-chip");
+    } finally {
+      await front?.close();
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    }
+  });
+
+  it("F-112 F-113 F-114 F-292 F-302 F-303: on iPhone, paired with write, a bot's question is a card with its lettered options, their grey second lines, Dismiss and Type your own answer while the chat says Waiting for you; a tap answers it and the card folds to the letter and the answer, several answers go together, a typed answer goes as typed with the field and its Send above the keyboard, and Dismiss folds the card to Dismissed", async () => {
+    const { key } = await gatewayTask("pip", "Question check");
+    const route = "Which route should I plan for Saturday?";
+    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
+    /** Pip asks: the card comes, and its title is brought into view. */
+    const ask = (directive: string): Step[] => [
+      typeInto("composer-field", directive),
+      tap({ id: "send" }),
+      waitFor({ id: "question-card" }, 180_000),
+      scrollTo({ id: "question-title" }, "UP"),
+      still,
+    ];
+    try {
+      // Paired with write at a protected address of its own, as F-002 pairs.
+      front = await protectedFront(Number(new URL(env.gateway).port));
+      launch({ fresh: true, devGateway: front.url });
+      await steps("questions-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the app's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      await steps("questions-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "bot-pip" }, 60_000),
+        tap({ id: "bot-pip" }),
+        waitFor({ id: "bot-tasks-pip" }, 20_000),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "composer-field" }, 120_000),
+      ]);
+      // Where the composer rests with no keyboard, before the first message opens one: once the
+      // keyboard is up, the composer sits on it, well above this.
+      const resting = (await layout()).get("composer")?.[0];
+      expect(resting).toBeDefined();
+
+      // One question that takes one answer: shown in full, and the chat waits for you.
+      await steps("questions-ask", [
+        ...ask("#ask"),
+        see({ id: "question-title", text: lit(route) }),
+        see({ id: "question-dismiss", text: "Dismiss Pip's question" }),
+        scrollTo(
+          { id: "question-option-A", text: lit("A, Lake loop, 3 miles, mostly flat") },
+          "DOWN",
+        ),
+        scrollTo(
+          { id: "question-option-B", text: lit("B, Ridge trail, 6 miles, one steep climb") },
+          "DOWN",
+        ),
+        scrollTo({ id: "question-option-C", text: "C, Town walk" }, "DOWN"),
+        scrollTo({ id: "question-own" }, "DOWN"),
+        scrollTo({ id: "running-text", text: "Waiting for you" }, "DOWN"),
+      ]);
+      await shoot("question-pending");
+
+      // A tap answers it: the card folds to the letter and the answer, and the run goes on to its end.
+      await steps("questions-answer", [
+        scrollTo({ id: "question-option-A" }, "UP"),
+        still,
+        tap({ id: "question-option-A" }),
+        waitFor({ id: "question-folded", text: lit(`${route} Answered A, Lake loop.`) }, 60_000),
+        notSee({ id: "question-card" }),
+        waitGone({ id: "running" }, 180_000),
+        scrollTo({ id: "question-folded", text: lit(`${route} Answered A, Lake loop.`) }, "UP"),
+      ]);
+      await shoot("question-answered");
+
+      // Several answers: two chosen, then sent together.
+      await steps("questions-multi", [
+        ...ask("#ask-multi"),
+        scrollTo({ id: "question-hint", text: lit("Choose all that apply.") }, "DOWN"),
+        scrollTo({ id: "question-option-A", text: "A, Rain shell" }, "DOWN"),
+        still,
+        tap({ id: "question-option-A" }),
+        scrollTo({ id: "question-progress", text: "1 chosen" }, "DOWN"),
+        scrollTo({ id: "question-option-D", text: "D, Map" }, "UP"),
+        still,
+        tap({ id: "question-option-D" }),
+        scrollTo({ id: "question-progress", text: "2 chosen" }, "DOWN"),
+        scrollTo({ id: "question-send", text: "Send answer" }, "DOWN"),
+        still,
+      ]);
+      await shoot("question-multi");
+      await steps("questions-multi-send", [
+        tap({ id: "question-send" }),
+        waitFor(
+          {
+            id: "question-folded",
+            text: lit("What should go on the packing list? Answered A, Rain shell; D, Map."),
+          },
+          60_000,
+        ),
+        waitGone({ id: "running" }, 180_000),
+      ]);
+
+      // A typed answer goes as typed, from the keyboard's Send. While the keyboard is up, the
+      // field and its round Send are above it, over the composer, which sits on the keyboard.
+      await steps("questions-typed-ask", [
+        ...ask("#ask-text"),
+        scrollTo({ id: "question-own" }, "DOWN"),
+      ]);
+      await steps("questions-typed", [typeInto("question-own", "Coast weekend")]);
+      let seen = "";
+      await until(
+        () => `the card's field and Send above the keyboard: ${seen}`,
+        async () => {
+          const at = await layout();
+          seen = `${whereAre(at, "question-own", "composer")} ${whereAre(at, "question-send-own", "composer")}`;
+          const field = at.get("question-own")?.[0];
+          const send = at.get("question-send-own")?.[0];
+          const composer = at.get("composer")?.[0];
+          const keyboard = composer && resting!.y2 - composer.y2 > resting!.y2 * 0.2;
+          return keyboard && field && send && Math.max(field.y2, send.y2) <= composer.y1
+            ? true
+            : null;
+        },
+      );
+      await shoot("question-typing");
+      await steps("questions-typed-send", [
+        { pressKey: "Enter" },
+        waitFor(
+          {
+            id: "question-folded",
+            text: lit("What should I call this trip? Type any name. Answered Coast weekend."),
+          },
+          60_000,
+        ),
+        waitGone({ id: "running" }, 180_000),
+      ]);
+
+      // Dismissed: no answer is sent, the card folds to Dismissed, and the run goes on.
+      await steps("questions-dismiss", [
+        ...ask("#ask"),
+        tap({ id: "question-dismiss" }),
+        waitFor({ id: "question-folded", text: lit(`${route} Dismissed.`) }, 60_000),
+        waitGone({ id: "running" }, 180_000),
+      ]);
+      await shoot("question-dismissed");
+
+      // The gateway took each answer as given.
+      const history = await gatewayCall<{ messages?: unknown[] }>("chat.history", {
+        sessionKey: key,
+        limit: 80,
+      });
+      const text = JSON.stringify(history.messages ?? []);
+      for (const answer of [
+        "route: Lake loop",
+        "packing: Rain shell, Map",
+        "trip_name: Coast weekend",
+      ])
+        expect(text).toContain(answer);
+    } finally {
+      await front?.close();
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    }
+  });
+
+  it("F-243 F-260 F-283: on iPhone, paired with write, touching and holding a message offers Reply, React, Copy and Select Text; Copy copies it, a reaction shows as a badge under it and goes when pressed again, a reply names the message above the composer and then above the reply, and Select Text's Add to Chat quotes it in the composer, sent as a block quote", async () => {
+    const { key } = await gatewayTask("marlow", "Held message check");
+    const answer = "The disk is 61% full, and the backups ran at noon.";
+    const reply = "Which backups?";
+    // A code block scrolls sideways in its bubble, and its content takes the hold.
+    const code = "df -h /";
+    type Row = {
+      role?: string;
+      content?: unknown;
+      __openclaw?: { id?: string; replyToId?: string };
+    };
+    const history = async () =>
+      (await gatewayCall<{ messages?: Row[] }>("chat.history", { sessionKey: key, limit: 40 }))
+        .messages ?? [];
+    // The gateway's reactions in the task, by the id of the message each is on.
+    const reactions = async () =>
+      (
+        await gatewayCall<{
+          reactions?: Record<string, Array<{ emoji: string; count: number }>>;
+        }>("session.reactions.list", { sessionKey: key })
+      ).reactions ?? {};
+    // Touch and hold the bot's message: the system's sheet with what applies.
+    const holdAnswer = (name: string, choice: string) =>
+      steps(name, [
+        // The title above it: the message itself counts as in view under the header's band.
+        scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+        still,
+        { longPressOn: { text: lit(answer) } },
+        waitFor("Select Text", 10_000),
+        tap(choice),
+      ]);
+    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
+    try {
+      // Inside the try: the task is deleted whatever fails after it was made.
+      await inject(key, answer);
+      await inject(key, `\`\`\`\n${code}\n\`\`\``);
+      // Paired with write at a protected address of its own, as F-002 pairs.
+      front = await protectedFront(Number(new URL(env.gateway).port));
+      launch({ fresh: true, devGateway: front.url });
+      await steps("held-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the app's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      await steps("held-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "bot-marlow" }, 60_000),
+        tap({ id: "bot-marlow" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "composer-field" }, 120_000),
+        waitFor({ text: lit(answer) }, 60_000),
+      ]);
+      await steps("held-menu", [
+        { longPressOn: { text: lit(answer) } },
+        waitFor("Select Text", 10_000),
+        see("Reply"),
+        see("React"),
+        see("Copy"),
+        see("Cancel"),
+      ]);
+      await shoot("held-menu");
+
+      // Copy: the message's text, as it was written. A placeholder, read back first, makes a
+      // Copy that did nothing fail the check.
+      await steps("held-menu-close", [tap("Cancel"), waitGone("Select Text", 10_000)]);
+      await steps("held-code", [
+        scrollTo({ text: lit(code) }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        { longPressOn: { text: lit(code) } },
+        waitFor("Select Text", 10_000),
+        tap("Cancel"),
+        waitGone("Select Text", 10_000),
+      ]);
+      setPasteboard("Clawtrate held message check: before Copy");
+      expect(pasteboard()).toBe("Clawtrate held message check: before Copy");
+      await holdAnswer("held-copy", "Copy");
+      await steps("held-copied", [waitGone("Select Text", 10_000), see({ id: "transcript" })]);
+      expect(pasteboard()).toBe(answer);
+
+      // React: a badge under the message with its count, on the gateway too, on that message's
+      // row; pressed again, it goes from both.
+      const answerId = await until(
+        "the answer's row",
+        async () =>
+          (await history()).find(
+            (m) => m.role === "assistant" && JSON.stringify(m).includes(answer),
+          )?.__openclaw?.id,
+      );
+      const badge = reactionName({ emoji: "👍", count: 1, mine: true }, true);
+      await holdAnswer("held-react", "React");
+      await steps("held-reacted", [
+        tap(".*Thumbs up"),
+        waitFor({ id: "reaction", text: lit(badge) }, 30_000),
+        notSee({ id: "reaction-refused" }),
+      ]);
+      await until("the reaction on the answer's row on the gateway", async () => {
+        const listed = await reactions();
+        return (
+          Object.keys(listed).join() === answerId &&
+          listed[answerId]?.length === 1 &&
+          listed[answerId][0]!.emoji === "👍" &&
+          listed[answerId][0]!.count === 1
+        );
+      });
+      await shoot("held-reacted");
+      await steps("held-unreacted", [
+        tap({ id: "reaction", text: lit(badge) }),
+        waitGone({ id: "reaction" }, 30_000),
+      ]);
+      await until(
+        "the reaction gone from the gateway",
+        async () => ((await reactions())[answerId] ?? []).length === 0,
+      );
+
+      // Reply: the bar names the message with Clear; sent, the reply carries the gateway's
+      // reference to it, and the line above the reply names it.
+      await holdAnswer("held-reply", "Reply");
+      await steps("held-replying", [
+        waitFor({ id: "reply-bar" }, 10_000),
+        see({ id: "reply-clear" }),
+      ]);
+      await shoot("held-replying");
+      await steps("held-replied", [
+        typeInto("composer-field", reply),
+        tap({ id: "send" }),
+        waitGone({ id: "reply-bar" }, 30_000),
+        waitFor({ id: "reply-quote" }, 60_000),
+      ]);
+      const answered = await until("the reply in history", async () => {
+        const rows = await history();
+        const target = rows.find(
+          (m) => m.role === "assistant" && JSON.stringify(m).includes(answer),
+        );
+        const sent = rows.find((m) => m.role === "user" && JSON.stringify(m).includes(reply));
+        return target?.__openclaw?.id && sent ? { target, sent } : undefined;
+      });
+      expect(answered.sent.__openclaw?.replyToId).toBe(answered.target.__openclaw?.id);
+      await shoot("held-replied");
+
+      // Select Text: the text to select, and Add to Chat puts it in the composer as a quote,
+      // sent as a block quote.
+      await holdAnswer("held-select", "Select Text");
+      await steps("held-selecting", [
+        waitFor({ id: "select-text-field" }, 10_000),
+        see({ id: "add-to-chat" }),
+        see({ id: "select-copy" }),
+      ]);
+      await shoot("held-select-text");
+      await steps("held-quoted", [
+        tap({ id: "add-to-chat" }),
+        waitGone({ id: "select-text-field" }, 10_000),
+        waitFor({ id: "send" }, 10_000),
+        tap({ id: "send" }),
+        waitFor({ id: "sent-quote" }, 60_000),
+      ]);
+      await until("the quote in history", async () =>
+        (await history()).some(
+          (m) => m.role === "user" && JSON.stringify(m.content).includes(`> ${answer}`),
+        ),
+      );
+      await shoot("held-quote-sent");
+    } finally {
+      await front?.close();
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    }
+  });
+
+  it("F-022 F-056 F-277 F-278: on iPhone, paired with write, touching and holding a task offers Rename, Mark as unread, Archive and Delete; a rename shows in the list and on the gateway, Mark as unread marks it there, Archive moves it into the bot's Archived group and Restore brings it back, and Delete asks first in the desktop's words and removes it", async () => {
+    const { key, title } = await gatewayTask("marlow", "Task actions check");
+    const renamed = `${title} renamed`;
+    type Session = { sessionId?: string; label?: string; unread?: boolean; archived?: boolean };
+    // The gateway's row for the task, or null only when it answers that it has none: a read that
+    // fails fails the check, and is never taken for a task gone or restored.
+    const described = async (): Promise<Session | null> => {
+      const answer = await gatewayCall<{ session?: Session | null }>("sessions.describe", { key });
+      if (answer.session === null) return null;
+      if (!answer.session) throw new Error(`sessions.describe answered no row for ${key}`);
+      return answer.session;
+    };
+    // Read inside the clean-up below, so a read that fails still removes the task.
+    let sessionId: string | undefined;
+    // The same session, there and not archived.
+    const listedAgain = async () => {
+      const found = await described();
+      return found !== null && found.sessionId === sessionId && found.archived !== true;
+    };
+    let deleted = false;
+    let failed = false;
+    const row = { id: `task-${lit(key)}` };
+    // Touch and hold the task's row: the system's sheet with what applies.
+    const holdTask = (name: string, choice: string) =>
+      steps(name, [{ longPressOn: row }, waitFor("Mark as (un)?read", 10_000), tap(choice)]);
+    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
+    try {
+      sessionId = (await described())?.sessionId;
+      if (!sessionId) throw new Error(`The gateway gave no session for ${key}`);
+      // Paired with write at a protected address of its own, as F-002 pairs.
+      front = await protectedFront(Number(new URL(env.gateway).port));
+      launch({ fresh: true, devGateway: front.url });
+      await steps("task-actions-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the app's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      await steps("task-actions-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "bot-marlow" }, 60_000),
+        tap({ id: "bot-marlow" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        waitFor(row, 60_000),
+      ]);
+      await steps("task-actions-menu", [
+        { longPressOn: row },
+        waitFor("Mark as unread", 10_000),
+        see("Rename"),
+        see("Archive"),
+        see(lit("Delete…")),
+        see("Cancel"),
+      ]);
+      await shoot("task-actions-menu");
+      await steps("task-actions-menu-close", [tap("Cancel"), waitGone("Mark as unread", 10_000)]);
+
+      // Rename: the title in a field; saved, the list and the gateway have the new name.
+      await holdTask("task-actions-rename", "Rename");
+      await steps("task-actions-renaming", [
+        waitFor({ id: "rename-field" }, 10_000),
+        see({ id: "rename-save" }),
+        see({ id: "rename-cancel" }),
+        typeInto("rename-field", renamed),
+      ]);
+      await shoot("task-actions-rename");
+      await steps("task-actions-renamed", [
+        tap({ id: "rename-save" }),
+        waitGone({ id: "rename-field" }, 10_000),
+        waitFor({ id: `task-title-${lit(key)}`, text: lit(renamed) }, 30_000),
+      ]);
+      await until(
+        "the new name on the gateway",
+        async () => (await described())?.label === renamed,
+      );
+
+      // Mark as unread: the gateway has it unread, and the sheet then offers Mark as read.
+      await holdTask("task-actions-unread", "Mark as unread");
+      await until(
+        "the task unread on the gateway",
+        async () => (await described())?.unread === true,
+      );
+      await steps("task-actions-read-offered", [
+        { longPressOn: row },
+        waitFor("Mark as read", 10_000),
+        tap("Cancel"),
+        waitGone("Mark as read", 10_000),
+      ]);
+
+      // Archive: the task leaves the list for the bot's Archived group; Restore brings it back.
+      await holdTask("task-actions-archive", "Archive");
+      await steps("task-actions-archived", [
+        waitGone(row, 30_000),
+        scrollTo({ id: "archived-toggle" }, "DOWN"),
+        still,
+        tap({ id: "archived-toggle" }),
+        waitFor({ id: `archived-task-${lit(key)}` }, 30_000),
+      ]);
+      await until(
+        "the task archived on the gateway",
+        async () => (await described())?.archived === true,
+      );
+      await shoot("task-actions-archived");
+      await steps("task-actions-restore", [
+        tap({ id: `archived-task-${lit(key)}` }),
+        waitFor("Restore", 10_000),
+        tap("Restore"),
+        waitGone({ id: `archived-task-${lit(key)}` }, 30_000),
+        scrollTo(row, "UP"),
+      ]);
+      await until("the same task restored on the gateway", listedAgain);
+
+      // Delete: asked first, in the desktop's words; Cancel keeps it, Delete removes it.
+      await holdTask("task-actions-delete", lit("Delete…"));
+      await steps("task-actions-delete-asked", [
+        waitFor(lit(`Delete “${renamed}”?`), 10_000),
+        see(".*It can't be undone.*"),
+      ]);
+      await shoot("task-actions-delete");
+      await steps("task-actions-delete-cancel", [tap("Cancel"), see(row)]);
+      // Cancel kept it: the same session, still there.
+      expect(await listedAgain()).toBe(true);
+      await holdTask("task-actions-delete-again", lit("Delete…"));
+      await steps("task-actions-deleted", [
+        waitFor(lit(`Delete “${renamed}”?`), 10_000),
+        tap("Delete"),
+        waitGone(row, 30_000),
+      ]);
+      await until(
+        "the gateway's answer that the task is gone",
+        async () => (await described()) === null,
+      );
+      deleted = true;
+    } catch (error) {
+      failed = true;
+      throw error;
+    } finally {
+      await front?.close();
+      // A task the check didn't delete is removed, and a removal that fails shows: it fails a
+      // check that passed, and is logged after the error of one that didn't.
+      if (!deleted)
+        await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(
+          (cleanup: unknown) => {
+            if (!failed) throw cleanup;
+            console.error(`Couldn't remove the check's task ${key}:`, cleanup);
+          },
+        );
+    }
+  });
+
+  it("F-091 F-093 F-293 F-429 F-430 F-431: on iPhone, an action is a card the column's width that opens where it was tapped to its readable view, with Raw a tab further, stays open after leaving the task and coming back, and touch and hold copies exactly the result it shows", async () => {
+    const key = "agent:otto:disk-space";
+    // The seeded task's read of Otto's own instructions, as its card's line starts.
+    const read = "Read AGENTS\\.md.*";
+    type Row = { role?: string; toolCallId?: string; content?: unknown };
+    // What the gateway's history holds of the read's result: what the card shows and copies.
+    const received = await until("the read's result in history", async () => {
+      const rows =
+        (await gatewayCall<{ messages?: Row[] }>("chat.history", { sessionKey: key, limit: 40 }))
+          .messages ?? [];
+      const row = rows.find((m) => m.role === "toolResult" && m.toolCallId === "call_otto_read_1");
+      return row ? contentText(row.content) : undefined;
+    });
+    // Short enough that the card holds all of it, so what it copies is all of it.
+    expect(received.length).toBeGreaterThan(0);
+    expect(received.length).toBeLessThan(MAX_STEP_BODY_CHARS);
+    const readLine = async () =>
+      (await layout()).get("action-line")?.find((box) => /^Read AGENTS\.md/.test(box.text));
+    await steps("action-card", [
+      tap({ id: "bot-otto" }),
+      waitFor({ id: "bot-tasks-otto" }, 20_000),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor({ id: "turn-bot" }, 60_000),
+      // From the title at the top, so that the line comes up from below: a line under the header's
+      // band counts as in view.
+      scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+      scrollTo({ text: read }, "DOWN", TRANSCRIPT_SCROLL_MS),
+      still,
+      notSee({ id: "action-readable" }),
+    ]);
+    await shoot("action-closed");
+    const at = await layout();
+    const view = at.get("transcript")![0]!;
+    const closed = (await readLine())!;
+    // F-430: a card the column's width, never less than a touch target tall.
+    expect(closed.y2 - closed.y1).toBeGreaterThanOrEqual(TOUCH.taskRow);
+    expect(closed.x1).toBeLessThan(view.x1 + 24);
+    expect(closed.x2).toBeGreaterThan(view.x2 - 24);
+
+    // F-431: touch and hold offers Copy result, which copies exactly the result. A placeholder,
+    // read back first, makes a Copy that did nothing fail the check.
+    setPasteboard("Clawtrate action check: before Copy result");
+    expect(pasteboard()).toBe("Clawtrate action check: before Copy result");
+    await steps("action-hold", [{ longPressOn: { text: read } }, waitFor("Copy result", 10_000)]);
+    await shoot("action-hold");
+    await steps("action-copied", [
+      tap("Copy result"),
+      waitGone("Copy result", 10_000),
+      see({ id: "transcript" }),
+    ]);
+    expect(pasteboard()).toBe(received);
+
+    // F-293: a tap opens it in place, and the line stays where it was tapped.
+    await steps("action-open", [tap({ text: read })]);
+    const open = (await readLine())!;
+    expect(Math.abs(open.y1 - closed.y1)).toBeLessThanOrEqual(1);
+    await steps("action-readable", [
+      scrollTo({ id: "action-result" }, "DOWN"),
+      see({ id: "action-readable" }),
+    ]);
+    await shoot("action-open");
+
+    // F-093: Raw, what the gateway sent, with the call's ids.
+    await steps("action-raw", [
+      scrollTo({ id: "action-tab-raw" }, "UP"),
+      still,
+      tap({ id: "action-tab-raw" }),
+      waitFor({ id: "action-raw" }, 10_000),
+      scrollTo({ text: "call_otto_read_1" }, "DOWN"),
+      see({ text: "Identifiers" }),
+    ]);
+    await shoot("action-raw");
+
+    // F-429: leaving the task and coming back, it is still open, on Raw.
+    await steps("action-kept", [
+      tap({ id: "back" }),
+      waitFor({ id: "bot-tasks-otto" }, 20_000),
+      tap({ id: `task-${lit(key)}` }),
+      // The open card fills the screen, with the bot's words below it.
+      waitFor({ id: "action-line", text: read }, 60_000),
+      scrollTo({ text: "call_otto_read_1" }, "DOWN", TRANSCRIPT_SCROLL_MS),
+      see({ id: "action-raw" }),
+    ]);
+
+    await steps("action-home", [
+      tap({ id: "back" }),
+      waitFor({ id: "bot-tasks-otto" }, 20_000),
+      tap({ id: "back" }),
+      waitFor({ id: "home" }, 20_000),
+    ]);
   });
 });
 

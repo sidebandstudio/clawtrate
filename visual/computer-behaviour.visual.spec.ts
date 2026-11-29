@@ -851,17 +851,180 @@ test.describe("the computer button, recovery and the machine", () => {
   }) => {
     await openFixture(page, `${OTTO_COMPUTER}&computer=desktop`, "light");
     const machine = computerPanel(page).getByTestId("computer-machine");
-    await expect(machine).toContainText(
-      "The gateway's desktop isn't available. No display is attached.",
+    const line = machine.getByTestId("computer-desktop");
+    await expect(line.getByRole("alert")).toHaveText(
+      "The gateway's desktop isn't available. Prepare it again",
+    );
+    // The gateway's reason is behind the "i".
+    await expect(machine.locator("#computer-desktop-unavailable-why")).toHaveText(
+      "No display is attached.",
     );
     const reads = await sentOf(page, "readMachine");
     expect(reads.length).toBeGreaterThan(0);
     expect(reads.every((each) => each.probe === false)).toBe(true);
     await machine.getByRole("button", { name: "Prepare it again" }).click();
-    await expect(machine).not.toContainText("The gateway's desktop isn't available.");
+    // A prepare that worked: nothing is wrong, so nothing is said.
+    await expect(machine.getByTestId("computer-desktop")).toHaveCount(0);
+    await expect(machine.getByTestId("computer-prepare-failed")).toHaveCount(0);
     expect((await sentOf(page, "readMachine")).filter((each) => each.probe === true)).toHaveLength(
       1,
     );
+  });
+
+  test("F-150: a prepare that fails says what it found, with its own reason, and is offered again beside it once the tab is opened again, the gateway now silent about the reason", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=desktopfail`, "light");
+    const machine = computerPanel(page).getByTestId("computer-machine");
+    await machine.getByRole("button", { name: "Prepare it again" }).click();
+    const failed = machine.getByTestId("computer-prepare-failed");
+    await expect(failed.getByRole("alert")).toHaveText("Couldn't prepare the gateway's desktop.");
+    // The prepare's own reason, its code and its command dropped: not the earlier read's.
+    await expect(machine.locator("#computer-desktop-prepare-failed-why")).toHaveText(
+      "The display didn't start in time.",
+    );
+    await expect(machine.getByRole("button", { name: "Prepare it again" })).toHaveCount(0);
+    await expect(machine.getByTestId("computer-desktop")).toHaveCount(0);
+    expect((await sentOf(page, "readMachine")).filter((each) => each.probe === true)).toHaveLength(
+      1,
+    );
+    // Opened again: the gateway retired the desktop and gives no reason now, so the read on
+    // reopening finds it idle. The statement stays, and Prepare it again is offered beside it.
+    const plain = async () =>
+      (await sentOf(page, "readMachine")).filter((each) => each.probe === false).length;
+    const before = await plain();
+    await page.getByRole("tab", { name: "Details" }).click();
+    await page.getByRole("tab", { name: "Computer" }).click();
+    await expect.poll(plain).toBeGreaterThan(before);
+    const again = computerPanel(page).getByTestId("computer-machine");
+    await expect(again.getByTestId("computer-prepare-failed").getByRole("alert")).toHaveText(
+      "Couldn't prepare the gateway's desktop. Prepare it again",
+    );
+    await expect(again.locator("#computer-desktop-prepare-failed-why")).toHaveText(
+      "The display didn't start in time.",
+    );
+    await again.getByRole("button", { name: "Prepare it again" }).click();
+    await expect
+      .poll(
+        async () =>
+          (await sentOf(page, "readMachine")).filter((each) => each.probe === true).length,
+      )
+      .toBe(2);
+    // Failed once more in this showing: no button again.
+    await expect(again.getByRole("button", { name: "Prepare it again" })).toHaveCount(0);
+  });
+
+  test("F-150: a prepare that works while a read is out ends the older unavailable line", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=desktopholdok`, "light");
+    const machine = computerPanel(page).getByTestId("computer-machine");
+    await machine.getByRole("button", { name: "Prepare it again" }).click();
+    await expect(machine.getByRole("button", { name: "Preparing…" })).toBeDisabled();
+    // A read made while the prepare is out (the connection's time changes, as on a reconnect),
+    // which finds the desktop as it was: not available.
+    const plain = async () =>
+      (await sentOf(page, "readMachine")).filter((each) => each.probe === false).length;
+    const before = await plain();
+    await page.evaluate(() => {
+      type S = { connection: { connectedAt: number | null } };
+      (
+        window as unknown as { clawtrateFixture: { setState(change: (s: S) => S): void } }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, connectedAt: (state.connection.connectedAt ?? 0) + 1 },
+      }));
+    });
+    await expect.poll(plain).toBeGreaterThan(before);
+    const after = await plain();
+    await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { releasePrepare(): void } }
+      ).clawtrateFixture.releasePrepare(),
+    );
+    // The prepare worked: a fresh read, begun after it, finds the desktop available.
+    await expect.poll(plain).toBeGreaterThan(after);
+    await expect(machine.getByTestId("computer-desktop")).toHaveCount(0);
+    await expect(machine.getByTestId("computer-prepare-failed")).toHaveCount(0);
+    await expect(machine.getByRole("button", { name: /Prepare it again|Preparing…/ })).toHaveCount(
+      0,
+    );
+  });
+
+  test("F-150: a prepare the gateway refuses says it couldn't prepare the desktop, with the refusal behind the i", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=desktoprefused`, "light");
+    const machine = computerPanel(page).getByTestId("computer-machine");
+    await machine.getByRole("button", { name: "Prepare it again" }).click();
+    const failed = machine.getByTestId("computer-prepare-failed");
+    await expect(failed.getByRole("alert")).toHaveText("Couldn't prepare the gateway's desktop.");
+    await expect(machine.locator("#computer-desktop-prepare-failed-why")).toHaveText(
+      "The gateway refused to prepare its desktop.",
+    );
+    await expect(machine.getByRole("button", { name: "Prepare it again" })).toHaveCount(0);
+  });
+
+  test("F-150: while a prepare is out it can't be pressed again, a read meanwhile doesn't lose its result, and a newer status that is fine ends it", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=desktophold`, "light");
+    const machine = computerPanel(page).getByTestId("computer-machine");
+    await machine.getByRole("button", { name: "Prepare it again" }).click();
+    const preparing = machine.getByRole("button", { name: "Preparing…" });
+    await expect(preparing).toBeDisabled();
+    await preparing.click({ force: true });
+    const probes = async () =>
+      (await sentOf(page, "readMachine")).filter((each) => each.probe === true).length;
+    expect(await probes()).toBe(1);
+    // A read made while the prepare is out (the connection's time changes, as on a reconnect).
+    const plain = async () =>
+      (await sentOf(page, "readMachine")).filter((each) => each.probe === false).length;
+    const before = await plain();
+    const bump = () =>
+      page.evaluate(() => {
+        type S = { connection: { connectedAt: number | null } };
+        (
+          window as unknown as { clawtrateFixture: { setState(change: (s: S) => S): void } }
+        ).clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, connectedAt: (state.connection.connectedAt ?? 0) + 1 },
+        }));
+      });
+    await bump();
+    await expect.poll(plain).toBeGreaterThan(before);
+    await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { releasePrepare(): void } }
+      ).clawtrateFixture.releasePrepare(),
+    );
+    const failed = machine.getByTestId("computer-prepare-failed");
+    await expect(failed.getByRole("alert")).toHaveText("Couldn't prepare the gateway's desktop.");
+    await expect(machine.locator("#computer-desktop-prepare-failed-why")).toHaveText(
+      "The display didn't start in time.",
+    );
+    expect(await probes()).toBe(1);
+    // The desktop comes up, and a newer read says so: the failure is no longer said.
+    await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { desktopUp(): void } }
+      ).clawtrateFixture.desktopUp(),
+    );
+    await bump();
+    await expect(failed).toHaveCount(0);
+    await expect(machine.getByTestId("computer-desktop")).toHaveCount(0);
+  });
+
+  test("F-150: an idle desktop, not prepared and with no reason from the gateway, says nothing", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=desktopidle`, "light");
+    const machine = computerPanel(page).getByTestId("computer-machine");
+    await expect(machine.getByTestId("computer-node")).toContainText("Connected");
+    await expect.poll(async () => (await sentOf(page, "readMachine")).length).toBeGreaterThan(0);
+    await expect(machine.getByTestId("computer-desktop")).toHaveCount(0);
+    await expect(machine.getByRole("button", { name: "Prepare it again" })).toHaveCount(0);
+    await expect(machine).not.toContainText("desktop");
   });
 
   test("F-147: a setting the gateway hasn't resolved says so as it is stored, never the gateway's machine", async ({
@@ -1435,12 +1598,133 @@ test.describe("closing edits", () => {
 
     await page.goto("about:blank");
     await openFixture(page, `${COMPUTER}&computer=noplugin`, "light");
-    const absent = computerPanel(page).getByTestId("computer-noplugin");
-    await expect(absent).toContainText(
-      "Watching is available on a Clawtrate development gateway configured for this bot.",
+    const tab = computerPanel(page);
+    await expect(tab.getByTestId("computer-actions")).toBeVisible();
+    await expect(tab).not.toContainText("installs");
+    await expect(tab.getByRole("button", { name: "What the plugin adds" })).toHaveCount(0);
+  });
+
+  test("F-141: without the plugin, watching isn't offered or explained, and rows with nothing to report are left out", async ({
+    page,
+  }) => {
+    await openFixture(page, `${COMPUTER}&computer=noplugin`, "light");
+    const tab = computerPanel(page);
+    // What the gateway reports: the task's browser actions.
+    await expect(tab.getByTestId("computer-actions")).toContainText("Opened");
+    await expect(tab.getByRole("heading", { name: "Screen" })).toHaveCount(0);
+    await expect(tab.getByRole("button", { name: /Watch/ })).toHaveCount(0);
+    for (const words of ["Watching", "development gateway", "Not reported", "not set", "plugin"])
+      await expect(tab).not.toContainText(words);
+    // Juniper's machine has nothing to report on this gateway: no section at all.
+    await expect(tab.getByRole("heading", { name: "Machine" })).toHaveCount(0);
+    await expect(tab.getByTestId("computer-browser-failed")).toHaveCount(0);
+    await expect(tab.getByTestId("computer-nothing")).toHaveCount(0);
+  });
+
+  test("F-141 F-154: without the plugin, a browser that couldn't be used is said once, the gateway's reason behind an i, and failures that read the same are one row", async ({
+    page,
+  }) => {
+    await openFixture(page, `${COMPUTER}&computer=nopluginfailed`, "light");
+    const tab = computerPanel(page);
+    const failed = tab.getByTestId("computer-browser-failed");
+    await expect(failed.getByRole("alert")).toHaveText("Juniper couldn't use the browser.");
+    await expect(failed.getByRole("button", { name: "About the gateway's reason" })).toBeVisible();
+    // The first sentence only: the terminal command after it is never shown.
+    await expect(tab.locator("#computer-browser-why")).toHaveText(
+      "Can't reach the browser control service.",
     );
-    await expect(absent).not.toContainText("installs");
-    await expect(absent.getByRole("button", { name: "What the plugin adds" })).toHaveCount(0);
+    // Nothing in the app fixes it: no button but the "i".
+    await expect(failed.getByRole("button")).toHaveCount(1);
+    const rows = tab.getByTestId("computer-actions").getByRole("button");
+    await expect(rows.first()).toHaveAccessibleName(
+      /^Couldn't use the browser, 4 times, \d+:\d\d (AM|PM)\. Show in chat$/,
+    );
+    await expect(rows.first()).toHaveText(/Couldn't use the browser 4 times$/);
+    await expect(rows).toHaveCount(3);
+  });
+
+  test("F-154: focus on a grouped row's Show in chat stays when another failure that reads the same arrives", async ({
+    page,
+  }) => {
+    await openFixture(page, `${COMPUTER}&computer=nopluginfailed`, "light");
+    const rows = computerPanel(page).getByTestId("computer-actions").getByRole("button");
+    await rows.first().focus();
+    await expect(rows.first()).toBeFocused();
+    // One more failure that reads the same, newest: the row's count goes up, the row stays.
+    await page.evaluate(() => {
+      type S = {
+        transcripts: Record<string, { runs: Array<{ steps: Array<Record<string, unknown>> }> }>;
+      };
+      const fixture = (
+        window as unknown as { clawtrateFixture: { setState(change: (s: S) => S): void } }
+      ).clawtrateFixture;
+      fixture.setState((state) => {
+        const transcripts = { ...state.transcripts };
+        for (const [key, transcript] of Object.entries(transcripts)) {
+          const at = transcript.runs.findIndex((run) =>
+            run.steps.some((step) => String(step.id).endsWith("f4")),
+          );
+          if (at < 0) continue;
+          const runs = [...transcript.runs];
+          const steps = runs[at]!.steps;
+          const last = steps.find((step) => String(step.id).endsWith("f4"))!;
+          const later = (value: unknown) => (typeof value === "number" ? value + 5_000 : value);
+          const added = {
+            ...last,
+            id: String(last.id).replace(/f4$/, "f5"),
+            startedAt: later(last.startedAt),
+            endedAt: later(last.endedAt),
+          };
+          runs[at] = { ...runs[at]!, steps: [...steps, added] };
+          transcripts[key] = { ...transcript, runs };
+        }
+        return { ...state, transcripts };
+      });
+    });
+    await expect(rows.first()).toHaveAccessibleName(/^Couldn't use the browser, 5 times, /);
+    await expect(rows.first()).toBeFocused();
+  });
+
+  test("F-141: without the plugin, a desktop that isn't available is shown, and there is no Nothing to show yet above it", async ({
+    page,
+  }) => {
+    await openFixture(page, `${COMPUTER}&computer=nopluginemptydesktop`, "light");
+    const tab = computerPanel(page);
+    await expect(tab.getByTestId("computer-desktop").getByRole("alert")).toHaveText(
+      "The gateway's desktop isn't available. Prepare it again",
+    );
+    await expect(tab.getByTestId("computer-nothing")).toHaveCount(0);
+  });
+
+  test("F-141 F-148: without the plugin, a first read that fails is said, and there is no Nothing to show yet; read again, nothing is left to say but that", async ({
+    page,
+  }) => {
+    await openFixture(page, `${COMPUTER}&computer=nopluginemptyfail`, "light");
+    const tab = computerPanel(page);
+    const failed = tab.getByTestId("computer-machine-failed");
+    await expect(failed).toContainText("Couldn't read this.");
+    await expect(tab.getByTestId("computer-nothing")).toHaveCount(0);
+    await failed.getByRole("button", { name: "Check again" }).click();
+    await expect(failed).toHaveCount(0);
+    await expect(tab.getByRole("heading", { name: "Machine" })).toHaveCount(0);
+    await expect(tab.getByTestId("computer-nothing").getByRole("heading")).toHaveText(
+      "Nothing to show yet",
+    );
+  });
+
+  test("F-141: without the plugin, a task with no browser or command action says there is nothing to show yet, and nothing else", async ({
+    page,
+  }) => {
+    await openFixture(page, `${COMPUTER}&computer=nopluginempty`, "light");
+    const tab = computerPanel(page);
+    const nothing = tab.getByTestId("computer-nothing");
+    await expect(nothing.getByRole("heading")).toHaveText("Nothing to show yet");
+    await expect(nothing).toContainText(
+      "When Juniper uses the browser or runs a command in this task, it shows here.",
+    );
+    await expect(tab.getByRole("heading", { name: "Machine" })).toHaveCount(0);
+    await expect(tab.getByRole("heading", { name: "Screen" })).toHaveCount(0);
+    await expect(tab.getByRole("heading", { name: "Recent actions" })).toHaveCount(0);
   });
 
   test("F-144: Show the question brings that question's own card into view and focuses it, even with a later answered card below it", async ({

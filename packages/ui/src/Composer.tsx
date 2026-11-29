@@ -1,8 +1,5 @@
 import {
-  fileRefusal,
   isStopNow,
-  sendRefusal,
-  type SendShape,
   type AttachmentInfo,
   type Bot,
   type MenuRow,
@@ -24,6 +21,7 @@ import {
   type ReactNode,
 } from "react";
 import { useBridge } from "./bridge.tsx";
+import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
 import { ArrowUpIcon, ChevronIcon, CloseIcon, FileIcon, PlusIcon } from "./icons.tsx";
 import {
   composerFor,
@@ -35,63 +33,22 @@ import {
   type SendMode,
 } from "./live.ts";
 import { Menu, type MenuEntry } from "./Menu.tsx";
+import {
+  chosenText,
+  matches,
+  MAX_SHOWN,
+  MENU_WORDS,
+  menuAt,
+  sentText,
+  shown,
+  TAG,
+} from "./menu-rows.ts";
 import { drawable, previewOf } from "./picture-preview.ts";
 
-/** The gateway's limits, checked as files are added (conversation.md, section 15). */
-const MIB = 1024 * 1024;
-/**
- * Clawtrate's own ceilings, used until the gateway has said its own (`SendLimits`): each image
- * up to 6 MiB, each other file up to 20 MiB, the encoded request up to 25 MiB, 20 files.
- */
-export const DEFAULT_LIMITS: SendLimits = {
-  imageBytes: 6 * MIB,
-  fileBytes: 20 * MIB,
-  payloadBytes: 25 * MIB,
-  files: 20,
-};
-/** The tag each kind of "/" or "@" row carries (F-071, F-070): whose a skill is, in words. */
-const TAG: Record<MenuRow["kind"], string> = {
-  "your-skill": "Your skill",
-  "team-skill": "Team skill",
-  skill: "Bot skill",
-  command: "Command",
-  bot: "Bot",
-  routine: "Routine",
-};
-
-/**
- * What a row and its chip show: a library skill by its slug, since the generated command name it
- * inserts (`/skill s_tide_tabl_…`) means nothing to a person; anything else by what it inserts.
- */
-const shown = (row: MenuRow) =>
-  row.kind === "your-skill" || row.kind === "team-skill" ? row.name : row.insert;
+export { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
 
 /** How long a touch on Send is held before its menu opens. */
 const LONG_PRESS_MS = 500;
-
-/** "8.2 MB", "640 KB". */
-export function size(bytes: number): string {
-  if (bytes >= MIB) return `${(bytes / MIB).toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
-
-/** A limit as a person reads it: "6 MB", "18.6 MB". */
-function limit(bytes: number): string {
-  const mb = bytes / MIB;
-  return Number.isInteger(mb) ? `${mb} MB` : size(bytes);
-}
-
-/**
- * A size past a limit, and the limit, in words that tell them apart: "8.2 MB" and "6 MB", or the
- * exact bytes when rounding would make them read the same.
- */
-function past(bytes: number, ceiling: number): [string, string] {
-  const shown = size(bytes);
-  const most = limit(ceiling);
-  if (shown !== most && shown !== `${most.replace(" MB", ".0 MB")}`) return [shown, most];
-  const exact = (n: number) => `${n.toLocaleString("en-US")} bytes`;
-  return [exact(bytes), exact(ceiling)];
-}
 
 type Attached = {
   /** Local key for the chip. */
@@ -114,45 +71,6 @@ type Attached = {
    */
   drawing: File | null;
 };
-
-/** A file the gateway would refuse, said before anything is sent (the engine's `fileRefusal`). */
-export function refusalFor(
-  file: { size: number; type: string; name?: string },
-  limits: SendLimits = DEFAULT_LIMITS,
-): string | null {
-  const refused = fileRefusal(
-    { fileName: file.name ?? "file", mimeType: file.type, bytes: file.size },
-    limits,
-  );
-  if (!refused) return null;
-  const [shown, most] = past(refused.bytes, refused.limit);
-  return `${shown}. ${refused.kind === "image" ? "Images" : "Files"} can be up to ${most}.`;
-}
-
-/**
- * Why this message cannot go as one request, or null: the engine's own check (`sendRefusal`),
- * over the request exactly as it would be sent, against the gateway's current policy. A file
- * over its own ceiling is said on its chip.
- */
-export function messageRefusal(
-  shape: SendShape,
-  limits: SendLimits = DEFAULT_LIMITS,
-): string | null {
-  const refused = sendRefusal(shape, limits);
-  if (!refused) return null;
-  if (refused.kind === "count")
-    return `${refused.count} files attached. A message can carry up to ${refused.limit} files.`;
-  if (refused.kind === "frame") {
-    const [shown, most] = past(refused.bytes, refused.limit);
-    return `${shown} to send with its files. A message can carry up to ${most}.`;
-  }
-  return null;
-}
-
-/** The words as a message sends them: each chosen chip's text in front, then what was typed. */
-function sentText(chips: MenuRow[], words: string): string {
-  return [...chips.map((chip) => chip.insert), words.trim()].filter(Boolean).join(" ");
-}
 
 // Drafts are the person's unsent words: kept per gateway and task for this
 // viewer, in memory and, where the browser allows it, across reloads.
@@ -505,14 +423,9 @@ export function Composer({
           .filter((row) => {
             // While Undo takes a skill off, nothing is attached: its late answer would undo that too.
             if (row.attach && detaching !== null) return false;
-            const query = picker.query.toLowerCase();
-            return (
-              !query ||
-              row.name.toLowerCase().includes(query) ||
-              row.insert.toLowerCase().includes(query)
-            );
+            return matches(row, picker.query);
           })
-          .slice(0, 50)
+          .slice(0, MAX_SHOWN)
       : [];
   const pickerOpen =
     picker !== null &&
@@ -546,27 +459,16 @@ export function Composer({
     if (openMenu.current === "/") readMenu("/");
   };
   const watchCaret = (value: string, caret: number) => {
-    const before = value.slice(0, caret);
-    const found = /(^|\s)([/@])([^\s/@]*)$/.exec(before);
-    if (!found) {
+    // "/" only at the start, and only while no skill or command is chosen (`menuAt`).
+    const at = menuAt(value.slice(0, caret), tokens.length > 0);
+    if (!at) {
       setPicker(null);
       return;
     }
-    const trigger = found[2] as "/" | "@";
-    // "/" opens the menu only at the start of the message, as a command is written, and only
-    // while no skill or command is chosen: the gateway runs one per message, so a second is
-    // never offered.
-    if (
-      trigger === "/" &&
-      (before.slice(0, before.length - found[3]!.length - 1).trim() !== "" || tokens.length > 0)
-    ) {
-      setPicker(null);
-      return;
-    }
-    const start = before.length - found[3]!.length - 1;
+    const { trigger, start } = at;
     const opening = !picker || picker.trigger !== trigger;
     if (!picker || picker.trigger !== trigger || picker.start !== start) setActive(0);
-    setPicker({ trigger, query: found[3]!, start });
+    setPicker(at);
     // Read each time a menu opens, so a skill saved meanwhile is listed, and when the trigger
     // changes.
     if (opening || menuRows?.trigger !== trigger) readMenu(trigger);
@@ -574,21 +476,17 @@ export function Composer({
   const choose = (row: MenuRow) => {
     if (!picker) return;
     const caret = focusRef.current?.selectionStart ?? text.length;
-    if (row.kind === "bot" || row.kind === "routine") {
-      // A mention stays where it was typed, as text: the gateway's mentions are people only.
-      const inserted = `${row.insert} `;
-      const next = text.slice(0, picker.start) + inserted + text.slice(caret).replace(/^\s+/, "");
-      setText(next);
-      // The caret goes after the name as the new text is drawn, before any later key lands.
-      caretAt.current = picker.start + inserted.length;
-    } else {
-      // The typed trigger and query leave the words; the skill or command becomes a chip.
-      setText((text.slice(0, picker.start) + text.slice(caret)).replace(/^\s+/, ""));
+    // A mention stays where it was typed, as text; a skill or command becomes a chip (`chosenText`).
+    const chosen = chosenText(text, picker, caret, row);
+    setText(chosen.text);
+    // The caret goes after a mention as the new text is drawn, before any later key lands.
+    if (chosen.caret !== null) caretAt.current = chosen.caret;
+    else {
       setTokens((current) => [...current, row]);
       if (row.attach) attach(row, row.attach);
     }
     setPicker(null);
-    onAnnounce(`${shown(row)} added`);
+    onAnnounce(MENU_WORDS.added(row));
     focusRef.current?.focus();
   };
   // The person chose the skill, so it is attached without asking; its chip sends the command the
@@ -757,7 +655,7 @@ export function Composer({
       event.preventDefault();
       const last = tokens.at(-1)!;
       setTokens((current) => current.slice(0, -1));
-      onAnnounce(`${last.name} removed`);
+      onAnnounce(MENU_WORDS.removed(last));
       return;
     }
     if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -1075,21 +973,17 @@ export function Composer({
             <div className="composer-menu" data-testid="composer-menu">
               {menuRows?.trigger !== picker!.trigger || menuRows.rows === null ? (
                 <p className="composer-menu-note" aria-busy="true">
-                  {picker!.trigger === "/"
-                    ? "Loading skills and commands…"
-                    : "Loading bots and routines…"}
+                  {MENU_WORDS.loading[picker!.trigger]}
                 </p>
               ) : menuRows.error ? (
                 <p className="composer-menu-note" role="alert">
-                  Couldn't load the list: {menuRows.error}
+                  {MENU_WORDS.failed(menuRows.error)}
                 </p>
               ) : (
                 <ul
                   id="composer-menu"
                   role="listbox"
-                  aria-label={
-                    picker!.trigger === "/" ? "Skills and commands" : "Mention a bot or routine"
-                  }
+                  aria-label={MENU_WORDS.label[picker!.trigger]}
                 >
                   {shownRows.map((row, index) => (
                     <li
@@ -1130,7 +1024,7 @@ export function Composer({
                   <button
                     type="button"
                     className="chip-remove"
-                    aria-label={`Remove ${shown(token)}`}
+                    aria-label={MENU_WORDS.remove(token)}
                     onClick={() => {
                       setTokens((current) => current.filter((_, at) => at !== index));
                       focusRef.current?.focus();

@@ -38,7 +38,7 @@ import {
   type HelloOk,
 } from "@openclaw/gateway-client/browser";
 import { isRefusedDecision } from "./approval-refusals.ts";
-import { answerKind, readAgain, READ_AGAIN_TRIES } from "./read-again.ts";
+import { answerKind, readAgain, READ_AGAIN_TRIES, type ReadAgainOptions } from "./read-again.ts";
 import { fromBase64, randomId, toBase64 } from "./bytes.ts";
 import { goesUnmarked, markerRefusal } from "./send-marker.ts";
 import { chatSendParams, sendRefusal } from "./send-size.ts";
@@ -2126,7 +2126,7 @@ export class ClawtrateClient {
       if (!this.protocol) return Promise.reject(new NotSentError());
       return this.protocol.request(method, params, options);
     },
-    readAgain: (read, current) => this.readAgain(read, current),
+    readAgain: (read, current, options) => this.readAgain(read, current, undefined, options),
     get: () => this.state.accounts,
     update: (change) =>
       this.store.update((state) => ({ ...state, accounts: change(state.accounts) })),
@@ -7306,18 +7306,20 @@ export class ClawtrateClient {
   /**
    * What the composer's "/" or "@" menu lists for a task (`composer-menus.ts`), read now and
    * kept nowhere (F-071, F-070). Each read is `operator.read`, `skills.library.list` included.
+   * "@" reads no task, so a new task not made yet (`key` null) has it too.
    */
-  async readComposerMenu(key: string, trigger: "/" | "@"): Promise<MenuRow[]> {
+  async readComposerMenu(key: string | null, trigger: "/" | "@"): Promise<MenuRow[]> {
     if (this.state.connection.status !== "connected")
       throw new Error("Not connected to the gateway.");
-    if (trigger === "@") {
+    if (trigger === "@" || key === null) {
+      if (trigger !== "@") throw new Error("Only a task has skills and commands to list.");
       const generation = this.generation;
       const routines = await this.request("cron.list", {}).catch(() => null);
       // The bots are read now: from the gateway the routines came from, or not at all.
       if (generation !== this.generation)
         throw new Error("The gateway changed while the list was read.");
       // The bots the sidebar lists (F-562).
-      return mentionRows(listedBots(this.state), routines);
+      return mentionRows(listedBots(this.state), routines, (text) => this.scrub(text));
     }
     const agentId = botIdFromSessionKey(key);
     const [skills, metadata, library] = await Promise.all([
@@ -7329,7 +7331,7 @@ export class ClawtrateClient {
     if (skills === null && metadata === null && library === null)
       throw new Error("The gateway did not list them.");
     const canAttach = !this.options.readOnly && this.state.connection.canWrite;
-    return slashRows(skills, metadata, library, canAttach);
+    return slashRows(skills, metadata, library, canAttach, (text) => this.scrub(text));
   }
 
   /**
@@ -7829,13 +7831,15 @@ export class ClawtrateClient {
    * option named by its original place (`{option: index}`). An option is sent
    * by its identity, the gateway's value for it or else its label, read whole
    * from `question.list` at that place, never matched by the text shown.
+   * `stamp` binds it to the gateway the card was shown on (`resolveQuestion`).
    */
   async answerQuestion(
     key: string,
     questionId: string,
     answers: Record<string, QuestionAnswer[]>,
-    options: { owner?: object } = {},
+    options: { owner?: object; stamp?: GatewayStamp } = {},
   ): Promise<void> {
+    if (options.stamp) this.requireShownGateway(options.stamp);
     const question = this.pendingQuestion(key, questionId);
     const entries = Object.entries(answers);
     if (entries.length === 0) throw new Error("Choose or type an answer.");
@@ -7853,10 +7857,16 @@ export class ClawtrateClient {
         return option;
       });
     }
-    await this.resolveQuestion(key, questionId, options.owner ?? null, async () => ({
-      id: questionId,
-      answers: { answers: await this.optionAnswers(question, chosen) },
-    }));
+    await this.resolveQuestion(
+      key,
+      questionId,
+      options.owner ?? null,
+      async () => ({
+        id: questionId,
+        answers: { answers: await this.optionAnswers(question, chosen) },
+      }),
+      options.stamp,
+    );
   }
 
   /**
@@ -7910,13 +7920,31 @@ export class ClawtrateClient {
   async dismissQuestion(
     key: string,
     questionId: string,
-    options: { owner?: object } = {},
+    options: { owner?: object; stamp?: GatewayStamp } = {},
   ): Promise<void> {
+    if (options.stamp) this.requireShownGateway(options.stamp);
     this.pendingQuestion(key, questionId);
-    await this.resolveQuestion(key, questionId, options.owner ?? null, () => ({
-      id: questionId,
-      cancel: true,
-    }));
+    await this.resolveQuestion(
+      key,
+      questionId,
+      options.owner ?? null,
+      () => ({ id: questionId, cancel: true }),
+      options.stamp,
+    );
+  }
+
+  /**
+   * Refuse at once, before anything is marked, an answer whose card was shown on another gateway
+   * or target than the one connected now, or one asked for while not connected: the card of the
+   * gateway connected now is left as it is, even when its task and question have the same ids.
+   */
+  private requireShownGateway(stamp: GatewayStamp): void {
+    this.requireSameTarget(stamp);
+    if (stamp.gatewayId === null) throw new Error(UNNAMED_GATEWAY);
+    const connection = this.state.connection;
+    if (connection.status !== "connected") throw new Error("Not connected to the gateway.");
+    if (connection.gatewayId === null) throw new Error(IDENTITY_UNREAD);
+    if (connection.gatewayId !== stamp.gatewayId) throw new Error(ANOTHER_GATEWAY);
   }
 
   private pendingQuestion(key: string, questionId: string) {
@@ -7931,19 +7959,55 @@ export class ClawtrateClient {
    * Send an answer or dismissal. The card is marked as being answered before
    * anything is awaited, so a second answer is refused at once; what is sent
    * is built after access is held, and the card is checked again just before.
+   *
+   * With `stamp`, where the card was shown (checked first by `requireShownGateway`), it is bound
+   * to that gateway's connection and to this opening of the task: checked again after each wait
+   * and before the reply is applied, so nothing goes to, or is applied from, another. And an
+   * earlier send of it that failed is settled on this gateway before another goes, since its
+   * outcome may not be known (the connection was lost before the reply): the gateway's list is
+   * read, and a question it no longer lists is closed here, how it ended not known, and nothing
+   * is sent.
    */
   private async resolveQuestion(
     key: string,
     questionId: string,
     owner: object | null,
     build: () => RawRecord | Promise<RawRecord>,
+    stamp?: GatewayStamp,
   ): Promise<void> {
+    const earlier = this.state.transcripts[key]?.questions.find((each) => each.id === questionId);
+    const settleFirst = stamp !== undefined && earlier?.sent != null && earlier.error !== null;
+    const incarnation = this.incarnations.get(key);
+    const sameConnection = stamp ? this.sameConnection(stamp) : null;
+    const holds = (sent: boolean) => {
+      if (!sameConnection) return;
+      sameConnection(sent);
+      if (this.incarnations.get(key) !== incarnation)
+        throw new Error(sent ? CONNECTION_CHANGED_AFTER_SEND : CONNECTION_CHANGED);
+    };
     this.updateActivity(key, (activity) =>
       markQuestion(activity, questionId, { submitting: true, error: null }),
     );
     try {
-      await this.ensureScope(QUESTIONS_SCOPE, owner);
+      if (stamp) await this.requireSameGateway(stamp);
+      // A stamped answer's access is asked of its own gateway only (`resumeUpgrade`).
+      await this.ensureScope(QUESTIONS_SCOPE, owner, stamp?.gatewayId ?? null);
+      holds(false);
+      if (settleFirst) {
+        const open = await this.questionListed(questionId);
+        holds(false);
+        if (!open) {
+          // Closed here only if it is still pending: an outcome that came during the read stands.
+          const now = this.state.transcripts[key]?.questions.find((each) => each.id === questionId);
+          if (now?.status === "pending")
+            this.updateActivity(key, (activity) =>
+              applyQuestionResolved(activity, { id: questionId, status: "closed" }),
+            );
+          throw new Error("That question is no longer open.");
+        }
+      }
       const params = await build();
+      holds(false);
       this.checkNotWithdrawn(owner);
       const now = this.state.transcripts[key]?.questions.find((each) => each.id === questionId);
       if (!now || now.status !== "pending") throw new Error("That question is no longer open.");
@@ -7954,7 +8018,10 @@ export class ClawtrateClient {
           sent: { method: "question.resolve", params },
         }),
       );
+      // A listener of that update can close the task and open it again: nothing goes then.
+      holds(false);
       const reply = await this.request("question.resolve", params);
+      holds(true);
       const result = asRecord(reply);
       // Apply the answer at once; `question.resolved` repeats it. The reply is kept as sent.
       this.updateActivity(key, (activity) =>
@@ -7969,12 +8036,32 @@ export class ClawtrateClient {
         ),
       );
     } catch (error) {
-      this.updateActivity(key, (activity) =>
-        markQuestion(activity, questionId, { submitting: false, error: errorMessage(error) }),
-      );
+      // One bound to an earlier opening of the task leaves this opening's card as it is.
+      if (!stamp || this.incarnations.get(key) === incarnation)
+        this.updateActivity(key, (activity) =>
+          markQuestion(activity, questionId, { submitting: false, error: errorMessage(error) }),
+        );
       this.noteMissingScope(error);
       throw error;
     }
+  }
+
+  /**
+   * Whether the gateway's `question.list` lists this question as pending. A reply without its list
+   * is a failed read, not an empty list.
+   */
+  private async questionListed(questionId: string): Promise<boolean> {
+    const listed = asRecord(await this.request("question.list", {}));
+    if (!Array.isArray(listed?.questions))
+      throw new Error("Clawtrate couldn't read the gateway's open questions. Try again.");
+    return listed.questions.some((entry) => {
+      const record = asRecord(entry);
+      return (
+        typeof record?.id === "string" &&
+        capId(record.id, MAX_ID_CHARS) === questionId &&
+        (record.status === undefined || record.status === "pending")
+      );
+    });
   }
 
   /**
@@ -11529,7 +11616,8 @@ export class ClawtrateClient {
       : null;
     this.voiceAdvertised = listed === null ? null : listed.includes(VOICE_GET);
     this.setupAuthAdvertised = listed?.includes(SETUP_AUTH_START) ?? false;
-    this.computer.hello(listed ?? []);
+    // A hello without a method list says nothing about the plugin: unknown, never absent.
+    this.computer.hello(listed);
     if (!this.isSetup(this.settings?.url)) this.deviceApprovals.onHello();
     const reason =
       this.pendingResync ?? (wasConnected && !this.quietReconnect ? "reconnect" : null);
@@ -13396,9 +13484,11 @@ export class ClawtrateClient {
       return result;
     };
     // "Prepare it again" asks the gateway to prepare its own desktop; everything else only reads.
-    if (probe) await request("computer.status", { probe: true }).catch(() => null);
-    same();
-    const facts = await readMachine(request, botId, nodes, this.now());
+    // The desktop's reason is the gateway's text: no credential this client holds reaches a
+    // screen. It is scrubbed whole, before it is cut to length.
+    const facts = await readMachine(request, botId, nodes, this.now(), probe, (text) =>
+      this.scrub(text),
+    );
     same();
     return facts;
   }
@@ -13749,8 +13839,12 @@ export class ClawtrateClient {
     });
   }
 
-  async restoreTask(key: string, options: { owner?: object } = {}): Promise<void> {
-    await restoreTask(this.actionContext(options.owner ?? null), key);
+  /** With `stamp`, as for `archiveTask`. */
+  async restoreTask(
+    key: string,
+    options: { owner?: object; stamp?: GatewayStamp } = {},
+  ): Promise<void> {
+    await restoreTask(await this.settleTaskWrite(options.owner ?? null, options.stamp), key);
   }
 
   /** With `stamp`, as for `archiveTask`. */
@@ -13978,8 +14072,14 @@ export class ClawtrateClient {
   // Helpers --------------------------------------------------------------------
 
   /** `readAgain` with this client's first wait: `READ_AGAIN_MS` unless a test shortens it. */
-  private readAgain<T>(read: () => Promise<T>, current: () => boolean, tries?: number): Promise<T> {
+  private readAgain<T>(
+    read: () => Promise<T>,
+    current: () => boolean,
+    tries?: number,
+    options: ReadAgainOptions<T> = {},
+  ): Promise<T> {
     return readAgain(read, current, {
+      ...options,
       tries,
       firstMs: this.options.readAgainMs,
       ended: this.connectionEnded.signal,
