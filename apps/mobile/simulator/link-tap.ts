@@ -12,7 +12,7 @@ import {
   displays,
   env,
   screenText,
-  simctlWithin,
+  simctlRead,
   steps,
   transcriptLinkTap,
   within,
@@ -393,20 +393,17 @@ export async function opensInSafari(
 /** The milliseconds left before `deadline`, for a synchronous read's own limit. */
 const left = (deadline: number) => Math.max(1, Math.ceil(deadline - performance.now()));
 
+/** A simctl read with `ms` in all, across its attempts. One that had no answer in time throws. */
+const readWithin = (args: string[], ms: number) =>
+  simctlRead(args, undefined, undefined, { ms, now: () => performance.now() });
+
 /** The screen as a PNG within `ms`: on iPhone Duo, of the display in use, as `shoot` takes it. */
 function screenshotWithin(file: string, ms: number) {
   mkdirSync(dirname(file), { recursive: true });
   const active =
     process.env.CLAWTRATE_IOS_FORM === "duo" ? displays().find((d) => d.active) : undefined;
-  const args = [
-    "io",
-    env.device,
-    "screenshot",
-    ...(active ? [`--display=${active.id}`] : []),
-    file,
-  ];
-  const result = simctlWithin(args, ms);
-  if (result.status !== 0) throw new Error(`simctl io screenshot: ${result.stderr}`);
+  const display = active ? [`--display=${active.id}`] : [];
+  readWithin(["io", env.device, "screenshot", ...display, file], ms);
 }
 
 /**
@@ -422,11 +419,10 @@ export function linkOnSimulator(
   return {
     tap: async (name) => steps(name, [await transcriptLinkTap(pattern)]),
     got,
-    safari: ({ deadline }) => {
-      const result = simctlWithin(["spawn", env.device, "launchctl", "list"], left(deadline));
-      if (result.status !== 0) throw new Error(`simctl spawn launchctl list: ${result.stderr}`);
-      return result.stdout.includes(`UIKitApplication:${SAFARI}`);
-    },
+    safari: ({ deadline }) =>
+      readWithin(["spawn", env.device, "launchctl", "list"], left(deadline)).includes(
+        `UIKitApplication:${SAFARI}`,
+      ),
     front: async ({ signal, deadline }) =>
       linkOnScreen(await screenText(signal, deadline), pattern),
     log: (sinceSeconds, { deadline }) => appLog(sinceSeconds, left(deadline)),
