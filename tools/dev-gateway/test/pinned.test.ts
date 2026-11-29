@@ -3,6 +3,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -14,12 +15,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join, relative, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { delimiter, dirname, join, parse, relative, resolve } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   NODE_VERSION,
   OPENCLAW_VERSION,
   nodeArchive,
+  nodeTar,
   openclawProgram,
   openclawReady,
   programVersion,
@@ -32,6 +34,8 @@ import {
 
 const dirs: string[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 const temp = () => {
@@ -161,6 +165,23 @@ describe("the development gateway's OpenClaw (#597)", () => {
     ).rejects.toThrow(`OPENCLAW_NODE names ${resolve("/no/such/node")}, which does not exist.`);
   });
 
+  it.skipIf(process.platform !== "win32")(
+    "rejects a standalone Windows Node without bundled npm before staging OpenClaw",
+    async () => {
+      const root = realpathSync(temp());
+      const node = join(root, "node.exe");
+      copyFileSync(process.execPath, node);
+      const dir = join(root, "tool");
+      const cli = join(root, "node_modules", "npm", "bin", "npm-cli.js");
+      const install = () => setupOpenclaw(dir, { OPENCLAW_NODE: node }, () => {});
+      await expect(install()).rejects.toThrow(`No npm CLI file at ${cli}. Set OPENCLAW_NODE`);
+      expect(readdirSync(dir)).toEqual(["setup.lock"]);
+      mkdirSync(cli, { recursive: true });
+      await expect(install()).rejects.toThrow("Set OPENCLAW_NODE to node.exe from a full Node.js");
+      expect(readdirSync(dir)).toEqual(["setup.lock"]);
+    },
+  );
+
   it("gives npm and the install scripts no token or key from the caller's shell", () => {
     // A home folder of the test's own; the repository names no real one.
     const home = temp();
@@ -210,6 +231,7 @@ describe("the development gateway's OpenClaw (#597)", () => {
     // A setup with both already in place installs nothing, and clears the leftovers first.
     const ready = realpathSync(setUp(true));
     mkdirSync(stagingFor(ready, `openclaw-${OPENCLAW_VERSION}`));
+    mkdirSync(stagingFor(ready, "npm"));
     await setupOpenclaw(ready, { OPENCLAW_NODE: process.execPath }, () => {});
     expect(readdirSync(ready).filter((name) => name.includes(".partial"))).toEqual([]);
     expect(existsSync(join(ready, `openclaw-${OPENCLAW_VERSION}`))).toBe(true);
@@ -229,6 +251,51 @@ describe("the development gateway's OpenClaw (#597)", () => {
     expect(() => nodeArchive("win32", "ia32")).toThrow(/set OPENCLAW_NODE/);
     expect(() => nodeArchive("freebsd", "x64")).toThrow(/set OPENCLAW_NODE/);
   });
+
+  it.skipIf(process.platform !== "win32")(
+    "extracts a zip with Windows tar despite decoys in SystemRoot and on PATH",
+    () => {
+      const root = temp();
+      const spoofedRoot = join(root, "fake-windows");
+      const fakeSystem = join(spoofedRoot, "System32");
+      mkdirSync(fakeSystem, { recursive: true });
+      for (const folder of [root, fakeSystem]) writeFileSync(join(folder, "tar.exe"), "decoy");
+      vi.stubEnv("SystemRoot", spoofedRoot);
+      vi.stubEnv("PATH", root);
+      const tar = nodeTar();
+      writeFileSync(join(root, "hello"), "zip entry");
+      mkdirSync(join(root, "out"));
+      for (const args of [
+        ["-acf", "fixture.zip", "hello"],
+        ["-xzf", "fixture.zip", "-C", "out"],
+      ]) {
+        const result = spawnSync(tar, args, { cwd: root, encoding: "utf8" });
+        expect(result.status, result.error?.message ?? result.stderr).toBe(0);
+      }
+      expect(readFileSync(join(root, "out", "hello"), "utf8")).toBe("zip entry");
+    },
+  );
+
+  it.skipIf(process.platform !== "win32")(
+    "uses the reported Windows system directory and refuses to fall back when tar is missing",
+    () => {
+      const system = temp();
+      const tar = join(system, "tar.exe");
+      const report = process.report as typeof process.report & { excludeNetwork: boolean };
+      const flags = [report.excludeEnv, report.excludeNetwork];
+      const getReport = vi.spyOn(report, "getReport").mockImplementation(() => {
+        expect(report.excludeEnv).toBe(true);
+        expect(report.excludeNetwork).toBe(true);
+        return { sharedObjects: [join(system, "KERNEL32.DLL")] };
+      });
+      writeFileSync(tar, "placeholder");
+      expect(nodeTar()).toBe(tar);
+      rmSync(tar);
+      expect(() => nodeTar()).toThrow("needs tar.exe in the Windows system directory");
+      expect(getReport).toHaveBeenCalledTimes(2);
+      expect([report.excludeEnv, report.excludeNetwork]).toEqual(flags);
+    },
+  );
 
   it("runs the Node it set up from where that platform's archive puts it", () => {
     const dir = setUp(false);
@@ -259,9 +326,20 @@ describe("the development gateway's OpenClaw (#597)", () => {
     writeFileSync(join(source, "package", "openclaw.mjs"), "");
     writeFileSync(
       join(source, "package", "report.cjs"),
-      'require("fs").writeFileSync(require("path").join(__dirname, "report.json"), JSON.stringify({ node: process.execPath, home: require("os").homedir(), keys: Object.keys(process.env) }));\n',
+      `const { existsSync, writeFileSync } = require("node:fs");
+const { homedir, tmpdir } = require("node:os");
+const { join } = require("node:path");
+const env = process.env;
+writeFileSync(join(__dirname, "report.json"), JSON.stringify({
+  node: process.execPath, home: homedir(), temp: tmpdir(), keys: Object.keys(env),
+  homePaths: [env.HOME, env.USERPROFILE, env.HOMEDRIVE + env.HOMEPATH],
+  tempPaths: [env.TEMP, env.TMP, env.TMPDIR],
+  cache: env.npm_config_cache, cacheExists: existsSync(env.npm_config_cache),
+  userConfig: env.npm_config_userconfig, globalConfig: env.npm_config_globalconfig,
+}));
+`,
     );
-    const packed = spawnSync("tar", ["-czf", "openclaw.tgz", "package"], { cwd: source });
+    const packed = spawnSync(nodeTar(), ["-czf", "openclaw.tgz", "package"], { cwd: source });
     expect(packed.status).toBe(0);
     const tarball = join(source, "openclaw.tgz");
     const integrity = `sha512-${createHash("sha512").update(readFileSync(tarball)).digest("base64")}`;
@@ -272,6 +350,7 @@ describe("the development gateway's OpenClaw (#597)", () => {
 import { createServer } from "node:http";
 const manifest = ${JSON.stringify(manifest)};
 const server = createServer((request, response) => {
+  if (request.headers.authorization) return response.writeHead(403).end("Fixture auth leaked");
   const tarball = "http://127.0.0.1:" + server.address().port + "/openclaw.tgz";
   const dist = { tarball, integrity: ${JSON.stringify(integrity)} };
   if (request.url === "/openclaw")
@@ -290,32 +369,94 @@ server.listen(0, "127.0.0.1", () => console.log(server.address().port));
         registry.stdout.once("data", (data) => done(String(data).trim())),
       );
       const dir = join(realpathSync(temp()), "tool");
-      await setupOpenclaw(
-        dir,
-        {
-          PATH: process.env.PATH,
-          HOME: home,
-          USERPROFILE: home,
-          OPENCLAW_NODE: process.execPath,
-          npm_config_registry: `http://127.0.0.1:${port}/`,
-          npm_config_cache: join(home, "npm-cache"),
-          GH_TOKEN: "ghp_secret",
-          // Either would change how npm and the install scripts run, if it reached them.
-          NODE_OPTIONS: `--require ${join(home, "missing.cjs")}`,
-          NODE_V8_COVERAGE: join(home, "coverage"),
-        },
-        () => {},
-      );
+      const env = {
+        PATH: process.env.PATH,
+        HOME: home,
+        USERPROFILE: home,
+        TMPDIR: tmpdir(),
+        OPENCLAW_NODE: process.execPath,
+        npm_config_registry: `http://127.0.0.1:${port}/`,
+        GH_TOKEN: "ghp_secret",
+        NODE_OPTIONS: `--require ${join(home, "missing.cjs")}`,
+        NODE_V8_COVERAGE: join(home, "coverage"),
+      };
+      if (process.platform === "win32") {
+        const profile = join(home, "profile");
+        const parentTemp = join(home, "parent-temp");
+        const userConfig = join(home, "parent-user.npmrc");
+        const globalConfig = join(home, "parent-global.npmrc");
+        mkdirSync(profile);
+        mkdirSync(parentTemp);
+        const sentinel = `//127.0.0.1:${port}/:_authToken=fixture-only\nscript-shell=missing-shell.exe\n`;
+        for (const file of [
+          join(home, ".npmrc"),
+          join(profile, ".npmrc"),
+          userConfig,
+          globalConfig,
+        ])
+          writeFileSync(file, sentinel);
+        const parent = {
+          ...env,
+          USERPROFILE: profile,
+          HOMEDRIVE: parse(profile).root.slice(0, -1),
+          HOMEPATH: profile.slice(parse(profile).root.length - 1),
+          TMPDIR: parentTemp,
+          TEMP: parentTemp,
+          TMP: parentTemp,
+          APPDATA: profile,
+          LOCALAPPDATA: profile,
+          npm_config_userconfig: userConfig,
+          npm_config_globalconfig: globalConfig,
+        };
+        const module = new URL("../src/pinned.ts", import.meta.url).href;
+        const script = `import { setupOpenclaw } from ${JSON.stringify(module)};
+await setupOpenclaw(${JSON.stringify(dir)}, {
+  ...process.env,
+  NODE_OPTIONS: ${JSON.stringify(env.NODE_OPTIONS)},
+  NODE_V8_COVERAGE: ${JSON.stringify(env.NODE_V8_COVERAGE)},
+});`;
+        const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+          cwd: home,
+          env: { ...parent, NODE_OPTIONS: undefined, NODE_V8_COVERAGE: undefined },
+          encoding: "utf8",
+          timeout: 30_000,
+        });
+        expect(result.status, result.error?.message ?? result.stderr).toBe(0);
+        expect(readdirSync(profile)).toEqual([".npmrc"]);
+        expect(readdirSync(parentTemp)).toEqual([]);
+      } else {
+        await setupOpenclaw(dir, { ...env, npm_config_cache: join(home, "npm-cache") }, () => {});
+      }
       const pkg = join(dir, `openclaw-${OPENCLAW_VERSION}`, "node_modules", "openclaw");
       expect(existsSync(join(pkg, "openclaw.mjs"))).toBe(true);
       expect(readdirSync(dir).sort()).toEqual([`openclaw-${OPENCLAW_VERSION}`, "setup.lock"]);
       const report = JSON.parse(readFileSync(join(pkg, "report.json"), "utf8")) as {
         node: string;
         home: string;
+        temp: string;
+        homePaths: string[];
+        tempPaths: string[];
+        cache: string;
+        cacheExists: boolean;
+        userConfig: string;
+        globalConfig: string;
         keys: string[];
       };
       expect(realpathSync(report.node)).toBe(realpathSync(process.execPath));
-      expect(report.home).toBe(home);
+      if (process.platform === "win32") {
+        const scratch = dirname(report.home);
+        expect(dirname(scratch)).toBe(dir);
+        expect(report.home).toBe(join(scratch, "home"));
+        expect(report.homePaths).toEqual(Array<string>(3).fill(report.home));
+        expect(report.temp).toBe(join(scratch, "temp"));
+        expect(report.tempPaths).toEqual(Array<string>(3).fill(report.temp));
+        expect(report.cache).toBe(join(scratch, "cache"));
+        expect(report.cacheExists).toBe(true);
+        expect(report.userConfig).toBe(join(scratch, "user.npmrc"));
+        expect(report.globalConfig).toBe(join(scratch, "global.npmrc"));
+      } else {
+        expect(report.home).toBe(home);
+      }
       const keys = report.keys.map((key) => key.toUpperCase());
       for (const key of ["GH_TOKEN", "NODE_OPTIONS", "NODE_V8_COVERAGE"])
         expect(keys).not.toContain(key);

@@ -16,9 +16,10 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, parse, resolve } from "node:path";
 import { withLock } from "./lock.ts";
 import {
   isOpenclawVersion,
@@ -156,7 +157,6 @@ export function nodeArchive(
  */
 export const SETUP_ENV = [
   "HOME",
-  // Windows' HOME.
   "USERPROFILE",
   "TMPDIR",
   "LANG",
@@ -174,19 +174,77 @@ export const SETUP_ENV = [
 const NPM_SETTING = /^npm_config_(?:cache|registry|proxy|https_proxy|noproxy|cafile|strict_ssl)$/i;
 
 /**
- * The environment setup runs npm and tar with, from the caller's: an allowlist, nothing else. On
- * Windows, Node's libuv also copies HOMEDRIVE, HOMEPATH, LOGONSERVER, SYSTEMDRIVE, SYSTEMROOT,
- * TEMP, USERDOMAIN, USERNAME, USERPROFILE and WINDIR from this process when they are missing
- * (`required_vars` in its src/win/process.c). TEMP and USERNAME are Windows' TMPDIR and USER.
+ * The caller's allowed settings for npm and tar. Windows npm replaces the home and temp paths
+ * separately, including the ones libuv fills from the parent when absent.
  */
 export function setupEnv(source: NodeJS.ProcessEnv, nodeBin: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     PATH: `${nodeBin}${delimiter}${source.PATH ?? "/usr/bin:/bin"}`,
   };
-  for (const [key, value] of Object.entries(source))
-    if (value && ((SETUP_ENV as readonly string[]).includes(key) || NPM_SETTING.test(key)))
-      env[key] = value;
+  for (const key of Object.keys(source)) {
+    if (!(SETUP_ENV as readonly string[]).includes(key) && !NPM_SETTING.test(key)) continue;
+    const value = source[key];
+    if (value) env[key] = value;
+  }
   return env;
+}
+
+/** Windows loads kernel32.dll from its system directory, independently of the shell's settings. */
+export function nodeTar(): string {
+  if (process.platform !== "win32") return "tar";
+  const report = process.report as typeof process.report & { excludeNetwork: boolean };
+  const { excludeEnv, excludeNetwork } = report;
+  const message =
+    "Windows development gateway setup needs tar.exe in the Windows system directory.";
+  try {
+    report.excludeEnv = true;
+    report.excludeNetwork = true;
+    const { sharedObjects } = report.getReport() as { sharedObjects: string[] };
+    const systemModules = sharedObjects.filter(
+      (path) => /^[a-z]:[/\\]/i.test(path) && basename(path).toLowerCase() === "kernel32.dll",
+    );
+    if (systemModules.length === 1) {
+      const tar = join(dirname(systemModules[0]!), "tar.exe");
+      if (statSync(tar, { throwIfNoEntry: false })?.isFile()) return tar;
+    }
+  } catch (error) {
+    throw new Error(message, { cause: error });
+  } finally {
+    report.excludeEnv = excludeEnv;
+    report.excludeNetwork = excludeNetwork;
+  }
+  throw new Error(message);
+}
+
+function bundledNpmCli(node: string): string {
+  const cli = join(dirname(node), "node_modules", "npm", "bin", "npm-cli.js");
+  if (!statSync(cli, { throwIfNoEntry: false })?.isFile())
+    throw new Error(
+      `Windows development gateway setup needs Node with bundled npm. No npm CLI file at ${cli}. Set OPENCLAW_NODE to node.exe from a full Node.js distribution.`,
+    );
+  return cli;
+}
+
+function windowsNpmEnv(env: NodeJS.ProcessEnv, scratch: string): NodeJS.ProcessEnv {
+  const home = join(scratch, "home");
+  const temp = join(scratch, "temp");
+  mkdirSync(home);
+  mkdirSync(temp);
+  const drive = parse(home).root.slice(0, -1);
+  if (!Object.keys(env).some((key) => key.toLowerCase() === "npm_config_cache"))
+    env.npm_config_cache = join(scratch, "cache");
+  return {
+    ...env,
+    HOME: home,
+    USERPROFILE: home,
+    HOMEDRIVE: drive,
+    HOMEPATH: home.slice(drive.length),
+    TEMP: temp,
+    TMP: temp,
+    TMPDIR: temp,
+    npm_config_userconfig: join(scratch, "user.npmrc"),
+    npm_config_globalconfig: join(scratch, "global.npmrc"),
+  };
 }
 
 /** A staging folder of this run's own: a run killed part-way never leaves one another reuses. */
@@ -223,6 +281,7 @@ export async function setupOpenclaw(
         throw new Error(`OPENCLAW_NODE names ${node}, which does not exist.`);
       if (!existsSync(node)) {
         const { file: name, sha256 } = nodeArchive();
+        const tar = nodeTar();
         log(`Downloading Node ${NODE_VERSION} for OpenClaw ${OPENCLAW_VERSION}…`);
         const response = await fetch(`https://nodejs.org/dist/v${NODE_VERSION}/${name}`);
         if (!response.ok) throw new Error(`Node's download answered ${response.status}`);
@@ -234,11 +293,7 @@ export async function setupOpenclaw(
         const file = join(staging, name);
         writeFileSync(file, archive);
         run(
-          // Windows' own tar reads the .zip. Git's, which can come first on PATH there, can't, and
-          // takes the `C:` of a path for a remote host.
-          process.platform === "win32"
-            ? join(env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
-            : "tar",
+          tar,
           ["-xzf", file, "-C", staging, "--strip-components", "1"],
           setupEnv(env, "/usr/bin"),
         );
@@ -247,34 +302,34 @@ export async function setupOpenclaw(
         renameSync(staging, join(dir, `node-${NODE_VERSION}`));
       }
       if (!existsSync(entryIn(dir))) {
+        const npmCli = process.platform === "win32" ? bundledNpmCli(node) : undefined;
         log(`Installing OpenClaw ${OPENCLAW_VERSION} for the development gateway, in ${dir}…`);
-        const staging = stagingFor(dir, `openclaw-${OPENCLAW_VERSION}`);
-        mkdirSync(staging);
-        // On Windows npm is a .cmd, which Node starts only through a shell; its script, beside
-        // node.exe in Node's Windows layout, runs on the gateway's Node instead.
-        const npm =
-          process.platform === "win32"
-            ? {
-                command: node,
-                args: [join(dirname(node), "node_modules", "npm", "bin", "npm-cli.js")],
-              }
-            : { command: "npm", args: [] };
-        run(
-          npm.command,
-          [
-            ...npm.args,
-            "install",
-            "--prefix",
-            staging,
-            "--no-save",
-            "--no-audit",
-            "--no-fund",
-            "--no-package-lock",
-            `openclaw@${OPENCLAW_VERSION}`,
-          ],
-          // npm and the install scripts run on the gateway's Node, with nothing secret.
-          setupEnv(env, dirname(node)),
-        );
+        const staging = stagingFor(npmCli ? resolve(dir) : dir, `openclaw-${OPENCLAW_VERSION}`);
+        const scratch = npmCli ? stagingFor(resolve(dir), "npm") : undefined;
+        const childEnv = setupEnv(env, dirname(node));
+        if (scratch) mkdirSync(scratch);
+        try {
+          const installEnv = scratch ? windowsNpmEnv(childEnv, scratch) : childEnv;
+          mkdirSync(staging);
+          run(
+            npmCli ? node : "npm",
+            [
+              ...(npmCli ? [npmCli] : []),
+              "install",
+              "--prefix",
+              staging,
+              "--no-save",
+              "--no-audit",
+              "--no-fund",
+              "--no-package-lock",
+              `openclaw@${OPENCLAW_VERSION}`,
+            ],
+            installEnv,
+            scratch,
+          );
+        } finally {
+          if (scratch) rmSync(scratch, { recursive: true, force: true });
+        }
         rmSync(join(dir, `openclaw-${OPENCLAW_VERSION}`), { recursive: true, force: true });
         renameSync(staging, join(dir, `openclaw-${OPENCLAW_VERSION}`));
       }
