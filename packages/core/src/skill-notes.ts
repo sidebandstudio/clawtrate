@@ -277,6 +277,19 @@ export function reviewNotes(answer: unknown, key: string): Map<string, string> {
 }
 
 /**
+ * Whether `reviews` (`reviewNotes` of a task of bot `bot`) shows the note's review wrote exactly
+ * its text, and, when the note names a bot, that it is the task's.
+ */
+export function reviewWrote(
+  reviews: Map<string, string>,
+  bot: string | null,
+  note: SkillNote,
+  text: string,
+): boolean {
+  return reviews.get(note.reviewId) === text && (note.agentId === null || note.agentId === bot);
+}
+
+/**
  * What the run line says for its folded notes, in the notes' own words: "Saved a skill: <name>"
  * for a skill a note created, "Changed a skill: <name>" for one it updated, archived or restored,
  * and the plural with every name when there are more.

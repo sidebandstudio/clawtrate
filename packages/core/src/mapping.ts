@@ -841,7 +841,10 @@ export function mapHistory(
      * by its reported version): a row without the mark is then never the note (`skillNoteOf`).
      */
     skillNotesMarked?: boolean;
-    /** Whether the gateway's list of skill changes confirms a skill note (`skillNoteOf`'s `confirmed`). */
+    /**
+     * Whether the gateway's list of skill changes confirms a skill note (`skillNoteOf`'s
+     * `confirmed`). Left out, none is confirmed: a row in the note's form is a message.
+     */
     skillNoteConfirmed?: (note: SkillNote, text: string) => boolean;
   } = {},
 ): TranscriptItem[] {
@@ -985,7 +988,7 @@ export function mapHistory(
           const skillNote = skillNoteOf(
             message,
             options.skillNotesMarked === true,
-            options.skillNoteConfirmed,
+            options.skillNoteConfirmed ?? (() => false),
           );
           if (skillNote)
             item.skillNote = before !== null ? { ...skillNote, after: before } : skillNote;

@@ -217,6 +217,7 @@ import { holdsUpdateNotice, mainToReadAgain } from "./update-notice.ts";
 import {
   MAX_SKILL_CHANGES,
   reviewNotes,
+  reviewWrote,
   SKILL_REVIEW_RUN_PREFIX,
   skillNoteOf,
   type SkillNote,
@@ -772,6 +773,8 @@ const SESSION_LIST_PARAMS = {
 const HISTORY_LIMIT = 200;
 /** The skill notes one task keeps a verdict for: at most one per row of its history read. */
 export const MAX_SKILL_VERDICTS = HISTORY_LIMIT;
+/** How long a history read waits for the list of skill changes before it shows without it. */
+export const SKILL_REVIEWS_WAIT_MS = 2_000;
 /**
  * What a skill note's verdict is kept under: the whole note a review is said to have written, so
  * a later row naming the same review in other words, or for another bot, isn't taken for it.
@@ -1991,8 +1994,9 @@ export class ClawtrateClient {
   private readonly sentSources = new Map<string, Map<string, string>>();
   /**
    * Each followed task's skill notes from its last history read, by review id: whether the
-   * gateway's list of skill changes showed the review wrote that note (#875). A note without a
-   * verdict is read for once; a failed read gives none, so the next history read asks again.
+   * gateway's list of skill changes showed the review wrote that note (#875), on this connection
+   * (`endConnection`). A note without a verdict is read for once; a failed or slow read gives
+   * none, so the next history read asks again.
    */
   private readonly skillVerdicts = new Map<string, Map<string, boolean>>();
   /**
@@ -7206,8 +7210,8 @@ export class ClawtrateClient {
    * The notes the task's background reviews wrote, by review id (`reviewNotes`), read from the
    * gateway's list of its bot's skill changes (`skills.workshop.changes`, `operator.read` on both
    * versions) when a skill note in `rows` has no verdict yet: undefined when none needs it, null
-   * when the read failed. The gateway records a review's changes before it writes its note, so a
-   * read after the note's row came holds them.
+   * when the read failed or took longer than `SKILL_REVIEWS_WAIT_MS`. The gateway records a
+   * review's changes before it writes its note, so a read after the note's row came holds them.
    */
   private async readSkillReviews(
     key: string,
@@ -7227,15 +7231,24 @@ export class ClawtrateClient {
         return unread;
       });
     if (!bot || !unsettled) return undefined;
+    let waited: ReturnType<typeof setTimeout> | undefined;
     try {
-      const answer = await this.request("skills.workshop.changes", {
-        agentId: bot,
-        limit: MAX_SKILL_CHANGES,
-      });
+      // The history waits for this list, so a slow one only leaves its notes messages for now.
+      const answer = await Promise.race([
+        this.request("skills.workshop.changes", { agentId: bot, limit: MAX_SKILL_CHANGES }),
+        new Promise<never>((_, reject) => {
+          waited = setTimeout(
+            () => reject(new Error(`No answer in ${SKILL_REVIEWS_WAIT_MS} ms.`)),
+            SKILL_REVIEWS_WAIT_MS,
+          );
+        }),
+      ]);
       return reviewNotes(answer, key);
     } catch (error) {
       this.logFailure("warn", "skills.workshop.changes", error);
       return null;
+    } finally {
+      clearTimeout(waited);
     }
   }
 
@@ -12737,10 +12750,7 @@ export class ClawtrateClient {
         skillNoteConfirmed: (note, text) => {
           const verdict =
             verdicts?.get(verdictKey(note, text)) ??
-            (reviews
-              ? reviews.get(note.reviewId) === text &&
-                (note.agentId === null || note.agentId === botIdFromSessionKey(key))
-              : undefined);
+            (reviews ? reviewWrote(reviews, botIdFromSessionKey(key), note, text) : undefined);
           if (verdict !== undefined) settled.set(verdictKey(note, text), verdict);
           return verdict === true;
         },
@@ -13852,6 +13862,9 @@ export class ClawtrateClient {
   private endConnection(): void {
     this.connectionEnded.abort();
     this.connectionEnded = new AbortController();
+    // A verdict is what one connection's list said: a new socket, perhaps to another gateway at
+    // the same address, reads the list again.
+    this.skillVerdicts.clear();
   }
 
   private request(
