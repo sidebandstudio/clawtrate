@@ -30,6 +30,7 @@ import { CONVERSATION_WORDS } from "../src/presentation/conversation-words.ts";
 import { GATEWAY_APPEARANCE, gatewayState } from "../src/presentation/gateway-state.ts";
 import {
   DETAIL_MAX_SHARE,
+  DETAIL_TOGGLE,
   type DETAIL_TOGGLE_SLOP,
   failureInChat,
   refreshNoteShown,
@@ -990,5 +991,42 @@ describe("#652: the iPhone strip for VoiceOver and at large text sizes", () => {
     const action = byId(buttons, "status-strip-action")!;
     expect(flat(action.props.style)).toMatchObject({ minHeight: STRIP_BUTTON_HEIGHT });
     expect(flat(action.props.style).height).toBeUndefined();
+  });
+
+  it("at the larger sizes keeps the dot beside the first line and grows the chevron with the text, as tall as the action", () => {
+    const parts = (fontScale: number) => {
+      WINDOW.fontScale = fontScale;
+      const row = stripRow(afterDrop());
+      const [stateLine] = Children.toArray(byId(row, "status-strip-text")!.props.children).filter(
+        isValidElement<Props>,
+      );
+      const [dot, text] = Children.toArray(stateLine!.props.children).filter(isValidElement<Props>);
+      const toggle = byId(row, "status-strip-detail-toggle")!;
+      return {
+        line: flat(stateLine!.props.style),
+        dot: flat(dot!.props.style),
+        text: flat(text!.props.style).lineHeight as number,
+        toggle: restStyle(toggle),
+        chevron: all(toggle, (e) => e.type === "ChevronIcon")[0]!.props.size,
+      };
+    };
+    const usual = parts(1);
+    expect(usual.line.alignItems).toBe("center");
+    expect(usual.dot).toEqual({});
+    expect(usual.toggle).toMatchObject(DETAIL_TOGGLE);
+    expect(usual.chevron).toBe(14);
+    for (const fontScale of [1.41, 2, 3.12]) {
+      const { line, dot, text, toggle, chevron } = parts(fontScale);
+      // Centred on a box as tall as the first line, however many lines the state takes.
+      expect(line.alignItems).toBe("flex-start");
+      expect(dot).toMatchObject({ height: text * fontScale, justifyContent: "center" });
+      expect(toggle.height).toBeCloseTo(Math.max(STRIP_BUTTON_HEIGHT, text * fontScale));
+      expect(toggle.width! / toggle.height!).toBeCloseTo(
+        DETAIL_TOGGLE.width / DETAIL_TOGGLE.height,
+      );
+      expect(chevron).toBeCloseTo(14 * fontScale);
+      // The chevron stays inside its button.
+      expect(chevron as number).toBeLessThan(toggle.height!);
+    }
   });
 });

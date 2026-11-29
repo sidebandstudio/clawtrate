@@ -34,7 +34,7 @@ import { AccessibilityInfo, Pressable, ScrollView, useWindowDimensions, View } f
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, useTheme } from "../theme/index.ts";
 import { ChevronIcon } from "./icons.tsx";
-import { Dot, Txt, type DotTone } from "./ui.tsx";
+import { Dot, lineHeight, Txt, type DotTone } from "./ui.tsx";
 
 /** Dropped from the moment the connection is lost until everything has loaded again, then synced for four seconds. */
 export function useSyncPhase(state: ClawtrateState, taskKey: string | null): SyncPhase {
@@ -126,6 +126,8 @@ export function StatusStrip({
   const { c } = useTheme();
   const { height, fontScale } = useWindowDimensions();
   const large = stacked(fontScale);
+  // A line of the strip's text at the larger sizes: the dot's, and the action's own height.
+  const line = lineHeight(S["text-sm"]) * fontScale;
   const phase = useSyncPhase(state, taskKey);
   // While a Try again is under way, the strip says what it said when it was pressed.
   const shown =
@@ -177,6 +179,10 @@ export function StatusStrip({
       hitSlop={DETAIL_TOGGLE_SLOP}
       style={({ pressed }) => ({
         ...DETAIL_TOGGLE,
+        ...(large && {
+          width: DETAIL_TOGGLE.width * Math.max(1, line / DETAIL_TOGGLE.height),
+          height: Math.max(DETAIL_TOGGLE.height, line),
+        }),
         marginRight: strip.action ? DETAIL_TOGGLE_CLEAR : 0,
         borderRadius: 999,
         alignItems: "center",
@@ -186,7 +192,7 @@ export function StatusStrip({
     >
       {/* Down while closed, up while the message shows under the strip. */}
       <View style={{ transform: [{ rotate: open ? "-90deg" : "90deg" }] }}>
-        <ChevronIcon color={c.text} size={14} />
+        <ChevronIcon color={c.text} size={large ? 14 * fontScale : 14} />
       </View>
     </Pressable>
   );
@@ -246,9 +252,17 @@ export function StatusStrip({
           style={large ? { gap: 4 } : { flexDirection: "row", alignItems: "center", flexShrink: 1 }}
         >
           <View
-            style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"], flexShrink: 1 }}
+            style={{
+              flexDirection: "row",
+              alignItems: large ? "flex-start" : "center",
+              gap: S["space-2"],
+              flexShrink: 1,
+            }}
           >
-            <Dot tone={TONE[strip.tone]} />
+            {/* At the larger sizes the state can wrap: the dot stays beside its first line. */}
+            <View style={large && { height: line, justifyContent: "center" }}>
+              <Dot tone={TONE[strip.tone]} />
+            </View>
             <Txt size={S["text-sm"]} weight="medium" style={{ flexShrink: 1 }}>
               {text}
             </Txt>
