@@ -121,6 +121,9 @@ describe("F-616: a run's ending comes after every message sent into it (#1244)",
   });
 });
 
+/** The steer before the gateway said where it went. */
+const { steer: _joined, ...unjoined } = steer;
+
 describe("F-616: where the ending goes, and what it speaks for (#1244, review)", () => {
   it("a failed run whose steer is still a bubble: its ending in the foot, and its error row not drawn twice", () => {
     const run = finished("failed", ["steer-1"]);
@@ -145,11 +148,11 @@ describe("F-616: where the ending goes, and what it speaks for (#1244, review)",
   it("a steer that became a run of its own is not drawn above the earlier run's ending", () => {
     const own = newRun("steer-1", { state: "running", origin: "gateway", bound: true }, NOW);
     // Its id names a run of its own, whatever alias a history read left beside it.
-    const t: Transcript = transcript(finished("failed"), false, [{ ...steer, steer: undefined }]);
+    const t: Transcript = transcript(finished("failed"), false, [unjoined]);
     t.runs = [...t.runs, own];
     expect(steersOutside(t.runs[0]!, t)).toEqual([]);
     // Still the run's while it is its alias: the frame left and the gateway hasn't said yet.
-    const pending = transcript(finished("failed"), false, [{ ...steer, steer: undefined }]);
+    const pending = transcript(finished("failed"), false, [unjoined]);
     expect(steersOutside(pending.runs[0]!, pending).map((message) => message.id)).toEqual([
       "steer-1",
     ]);

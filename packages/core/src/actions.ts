@@ -458,12 +458,13 @@ const subagentWork = (action: string) =>
 export function handsBack(name: string, argumentsText?: string): boolean {
   const kind = TABLE[name];
   if (name === "subagents") {
-    let action: unknown = null;
+    let args: { action?: unknown } | null;
     try {
-      action = (JSON.parse(argumentsText ?? "") as { action?: unknown } | null)?.action;
+      args = JSON.parse(argumentsText ?? "") as { action?: unknown } | null;
     } catch {
       return true;
     }
+    const action = args?.action;
     return typeof action !== "string" || !subagentWork(action);
   }
   return (
