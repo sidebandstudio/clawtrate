@@ -1833,18 +1833,24 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
             (ok) => ({ ok }),
             (error: { gatewayCode?: string; details?: unknown }) => ({ error }),
           );
+      const from = h.op("plain").lastSeq;
       expect("ok" in (await send()), "the queued message is taken");
       // Still queued, its sender still connected: the gateway says it is under way.
       const again = await send();
       same(again, { ok: { runId: params.idempotencyKey, status: "in_flight" } }, "sent again");
-      same(
-        await h.op("plain").request("chat.abort", { sessionKey: key }),
-        { ok: true, aborted: true, runIds: [first.runId] },
-        "chat.abort result",
-      );
+      // The stop ends the run and, where the gateway says so, the input queued behind it.
+      const stop = await h.op("plain").request("chat.abort", { sessionKey: key });
+      const stoppedIds = Array.isArray(stop.runIds) ? stop.runIds : [];
+      expect(stop.aborted === true && stoppedIds.includes(first.runId), "the stop ends the run");
+      if (shape().resendStoppedRefused)
+        expect(stoppedIds.includes(params.idempotencyKey), "the stop ends the queued input");
       await h.wait(first, 30_000);
       first.expectCalls([]);
       first.expectEnd("aborted", null);
+      // The queued input never runs: it ends aborted, under its own id.
+      const queued = await h.wait(new RunView(h.op("plain"), params.idempotencyKey, key, from));
+      queued.expectCalls([]);
+      queued.expectEnd("aborted", null);
       // Stopped before it ran: 2026.11.12 refuses the id; earlier versions answer the first send.
       const stopped = await send();
       if (shape().resendStoppedRefused) {
