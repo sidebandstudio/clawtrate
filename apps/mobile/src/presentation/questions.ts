@@ -14,10 +14,12 @@ import {
   activeRun,
   askUserQuestionId,
   callFromStep,
+  gatewayStamp,
   isTerminal,
   lineOf,
   readingContextOf,
   type ConnectionState,
+  type GatewayStamp,
   type QuestionCard,
   type QuestionOption,
   type Run,
@@ -32,6 +34,7 @@ import {
 import { oldestPending, placeCards } from "../../../../packages/ui/src/cards/placement.ts";
 import { itemTitle } from "../../../../packages/ui/src/cards/question-draft.ts";
 import { shelfMessages } from "../../../../packages/ui/src/live.ts";
+import { elsewhere } from "./composer.ts";
 import type { ShownRow } from "./outbox.ts";
 
 /** A question card among the chat's rows. */
@@ -190,12 +193,22 @@ export function withQuestions(
   return out;
 }
 
-/** A question this connection can answer is drawn in the chat: a message held meanwhile says to answer it there. */
+/**
+ * A question this connection can answer is drawn in the chat: a message held meanwhile says to
+ * answer it there. Not while another gateway is named than the one the chat was opened on, whose
+ * card isn't drawn.
+ */
 export function answersHere(
   transcript: Transcript | undefined,
-  connection: Pick<ConnectionState, "canAnswer">,
+  connection: Pick<ConnectionState, "canAnswer" | "gatewayId" | "target">,
+  opened: GatewayStamp,
 ): boolean {
-  return connection.canAnswer && transcript !== undefined && cardToShow(transcript) !== null;
+  return (
+    connection.canAnswer &&
+    !elsewhere(opened, gatewayStamp(connection)) &&
+    transcript !== undefined &&
+    cardToShow(transcript) !== null
+  );
 }
 
 /**

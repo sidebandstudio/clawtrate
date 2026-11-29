@@ -399,6 +399,11 @@ describe("a payload that can't freeze the chat on iPhone", () => {
     const lineOf200 = "y".repeat(199);
     const long = Array.from({ length: 100 }, () => lineOf200).join("\n");
     for (const piece of piecesOf(long)) expect(piece.length).toBeLessThanOrEqual(PIECE_CHARS);
+    // A character at the boundary goes whole to the next piece, in the preview too.
+    const emoji = `${"a".repeat(PIECE_CHARS - 1)}😀b`;
+    expect(piecesOf(emoji)).toEqual(["a".repeat(PIECE_CHARS - 1), "😀b"]);
+    const lead = `${emoji}\n${"line\n".repeat(12)}`;
+    expect(blockShown(lead, false).pieces).toEqual(["a".repeat(PIECE_CHARS - 1)]);
     expect(piecesOf(long).join("\n")).toBe(long);
     expect(piecesOf("")).toEqual([""]);
     // One piece is the text exactly, its final line break with it.

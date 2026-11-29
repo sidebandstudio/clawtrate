@@ -320,10 +320,16 @@ export function listToCopy(calls: readonly ActionCall[], ctx: ReadingContext): s
 export const PIECE_LINES = 200;
 export const PIECE_CHARS = 8_000;
 
+/** Where to cut `text` at `at`, or one before, so no character's surrogate pair is split. */
+function whole(text: string, at: number): number {
+  const before = text.charCodeAt(at - 1);
+  return at > 0 && at < text.length && before >= 0xd800 && before <= 0xdbff ? at - 1 : at;
+}
+
 /**
  * A block's text in pieces of at most `PIECE_LINES` lines and `PIECE_CHARS` characters, each
  * drawn as a text of its own: one very tall text draws blank on iOS. A line longer than a piece
- * continues in the next.
+ * continues in the next, a character that a cut would split whole in the next.
  */
 export function piecesOf(text: string): string[] {
   const pieces: string[] = [];
@@ -336,7 +342,7 @@ export function piecesOf(text: string): string[] {
       const lineEnd = next === -1 ? text.length : next + 1;
       if (lineEnd - start > PIECE_CHARS) {
         // Full: the piece ends after its last whole line, or, with none, within the line.
-        if (lines === 0) end = start + PIECE_CHARS;
+        if (lines === 0) end = whole(text, start + PIECE_CHARS);
         break;
       }
       end = lineEnd;
@@ -364,7 +370,7 @@ export function blockShown(
     // The first eight lines, read without splitting the whole text, and never more than a piece.
     let end = -1;
     for (let line = 0; line < CLIP_LINES; line += 1) end = text.indexOf("\n", end + 1);
-    const head = text.slice(0, Math.min(end, PIECE_CHARS));
+    const head = text.slice(0, whole(text, Math.min(end, PIECE_CHARS)));
     return { pieces: [head], clipped: true, scrolls: false, more: moreWords(all, lines) };
   }
   return {

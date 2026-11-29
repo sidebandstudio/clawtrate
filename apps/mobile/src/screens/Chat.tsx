@@ -642,7 +642,7 @@ export function Chat({
   );
 
   const items = transcript?.items.length ?? 0;
-  const here = answersHere(transcript, state.connection);
+  const here = answersHere(transcript, state.connection, opened);
   const rows: ChatShownRow[] = transcript
     ? withQuestions(
         withOutgoing(

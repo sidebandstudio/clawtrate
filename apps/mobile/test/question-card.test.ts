@@ -1077,6 +1077,20 @@ describe("while a question is open (F-292)", () => {
     client.stop();
   });
 
+  it("says Answer above only while the card is for this chat's gateway: with another named at its address, the computer", async () => {
+    const { client, gateway } = await asked([ROUTE]);
+    const drawn = await draw(client);
+    expect(one(drawn, "composer-field").props.placeholder).toBe("Answer above, or ask Otto");
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "another-gateway" });
+    gateway.dropAll();
+    await settle(() => client.state.connection.gatewayId === "another-gateway");
+    await act(() => sleep(20));
+    expect(one(drawn, "composer-field").props.placeholder).toBe(
+      "Answer on your computer, or ask Otto",
+    );
+    client.stop();
+  });
+
   it("a message sent while the question is open is held, shows as held, and goes once it is answered", async () => {
     const { client, gateway, transcript } = await asked([ROUTE]);
     const drawn = await draw(client);
