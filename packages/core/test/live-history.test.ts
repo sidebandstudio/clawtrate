@@ -1921,6 +1921,62 @@ describe.each([
   },
 );
 
+describe("a message Not sent for its files' gateway, sent again there once that gateway holds the task in another session (F-278)", () => {
+  it("keeps the gateway it was written for, waits for no reason, is bound to the new session, and its key confirms it after one send", async () => {
+    const gateway = grantingGateway();
+    let gatewayId = "first-gateway";
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: gatewayId });
+    const history: { sessionId: string; messages: unknown[] } = {
+      sessionId: "s-A",
+      messages: FIRST,
+    };
+    gateway.handlers["chat.history"] = () => ({ ...history, hasMore: false });
+    gateway.handlers["chat.send"] = (params) => {
+      const { idempotencyKey } = params as { idempotencyKey: string };
+      history.messages = [...REPLACEMENT, keyedInB(idempotencyKey)];
+      return { runId: "run-1", status: "started", messageSeq: 4 };
+    };
+    const { client, transcript } = await openTask({ gateway });
+    await until(() => client.state.connection.gatewayId === "first-gateway");
+    // Written in A for the first gateway while the connection is down; the address then answers
+    // as another gateway, which takes none of it.
+    gateway.refuseConnections = true;
+    gateway.dropAll();
+    await until(() => client.state.connection.status !== "connected");
+    const id = client.sendMessage(KEY, "Free some space.", {
+      attachments: [{ type: "file", fileName: "a.txt", mimeType: "text/plain", content: "YQ==" }],
+    });
+    const message = () => transcript().outbox.find((each) => each.id === id);
+    const sends = () =>
+      (
+        gateway.calls("chat.send") as Array<{ idempotencyKey: string; attachments?: unknown[] }>
+      ).filter((send) => send.idempotencyKey === id);
+    gatewayId = "second-gateway";
+    gateway.refuseConnections = false;
+    await until(() => message()?.status === "not-sent");
+    expect(message()).toMatchObject({
+      notSentReason: "another-gateway",
+      gatewayId: "first-gateway",
+      sessionId: "s-A",
+    });
+    // The first gateway answers again, and holds the task in another session now.
+    history.sessionId = "s-B";
+    history.messages = REPLACEMENT;
+    gatewayId = "first-gateway";
+    gateway.dropAll();
+    await until(() => client.state.connection.gatewayId === "first-gateway");
+    await until(() => transcript().sessionId === "s-B");
+    client.retryMessage(KEY, id);
+    expect(message()).toMatchObject({ gatewayId: "first-gateway", sessionId: "s-B" });
+    expect(message()).not.toHaveProperty("notSentReason");
+    await until(() => message() === undefined);
+    await sleep(100);
+    expect(sends()).toHaveLength(1);
+    expect(sends()[0]?.attachments).toHaveLength(1);
+    client.stop();
+  });
+});
+
 describe("a send whose answer names a run, read with history that holds another message's row (F-075, F-278)", () => {
   it.each([
     ["the id of a message history confirmed already", true],
