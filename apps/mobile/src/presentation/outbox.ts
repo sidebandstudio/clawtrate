@@ -65,8 +65,10 @@ export const OUTBOX_WORDS = {
   notSent: "Not sent",
   queued: "Queued",
   held: "Held until you answer",
-  /** The phone draws no question: where one is answered. */
+  /** Where a question this phone doesn't answer, or an approval, is answered. */
   answerElsewhere: "Answer it in Clawtrate on your computer.",
+  /** A question this phone can answer is drawn above (`answersHere`). */
+  answerAbove: "Answer the question above.",
   steer: "Steer",
   steerAsked: "Steer requested",
   checkingTask: "No answer from the gateway yet. Checking whether the task was created…",
@@ -79,26 +81,30 @@ const RESEND: OutgoingAction[] = [
   { label: "Delete", command: "deleteMessage" },
 ];
 
-/** One message of the outbox as the chat draws it; `writes` false keeps only what takes it away. */
+/**
+ * One message of the outbox as the chat draws it; `writes` false keeps only what takes it away.
+ * A held one says where to answer: above, when `answersHere`, else on the computer.
+ */
 export function outgoingRow(
   message: OutgoingMessage,
   connected: boolean,
   writes = true,
+  answersHere = false,
 ): OutgoingRow {
-  const row = drawnRow(message, connected);
+  const row = drawnRow(message, connected, answersHere);
   const W = OUTBOX_WORDS;
   return {
     ...row,
     status: row.accepted
       ? W.sent
       : message.status === "held"
-        ? `${W.held}. ${W.answerElsewhere}`
+        ? `${W.held}. ${answersHere ? W.answerAbove : W.answerElsewhere}`
         : (row.caption ?? W.sending),
     actions: writes ? row.actions : row.actions.filter((a) => a.command !== "retryMessage"),
   };
 }
 
-function drawnRow(message: OutgoingMessage, connected: boolean): OutgoingRow {
+function drawnRow(message: OutgoingMessage, connected: boolean, answersHere: boolean): OutgoingRow {
   const row: OutgoingRow = {
     kind: "outgoing",
     id: message.id,
@@ -155,7 +161,7 @@ function drawnRow(message: OutgoingMessage, connected: boolean): OutgoingRow {
       return {
         ...row,
         caption: W.held,
-        reason: W.answerElsewhere,
+        reason: answersHere ? W.answerAbove : W.answerElsewhere,
         actions: [{ label: "Cancel", command: "cancelQueued" }],
       };
     default:
@@ -174,8 +180,9 @@ export function spokenState(
   connected: boolean,
   said: string | null,
   historyRead: boolean,
+  answersHere = false,
 ): string | null {
-  if (message) return outgoingRow(message, connected).status;
+  if (message) return outgoingRow(message, connected, true, answersHere).status;
   const W = OUTBOX_WORDS;
   const onItsWay = said === W.sending || said === W.reconnect || said === W.checking;
   if (onItsWay && !historyRead) return said;
@@ -272,11 +279,12 @@ export function withOutgoing(
   connected: boolean,
   bot: string,
   writes = true,
+  answersHere = false,
 ): ShownRow[] {
   const active = activeRun(transcript);
   const bubbles = outgoingBubbles(transcript);
   const steers = bubbles.filter((m) => m.mode === "steer" && active && m.runId === active.id);
-  const row = (message: OutgoingMessage) => outgoingRow(message, connected, writes);
+  const row = (message: OutgoingMessage) => outgoingRow(message, connected, writes, answersHere);
   const running = rows.findIndex((each) => each.kind === "running");
   const end = running < 0 ? rows.length : running;
   const live = rows.findIndex((each) => each.id.startsWith("live:"));

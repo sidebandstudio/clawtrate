@@ -18,10 +18,12 @@ import {
   foldLineOf,
   groupFeed,
   lineOf,
+  questionPending,
   readingContextOf,
   replyRow,
   type FeedEntry,
   type ChatFile,
+  type ReplyReference,
   type Run,
   type SentAttachment,
   type Step,
@@ -45,8 +47,12 @@ export type ChatRow =
       messageKey: string | null;
       /** The files the person sent with it, in the order sent. */
       files: readonly SentAttachment[];
+      /** The gateway's id of its row, what its actions name (`MessageActions`). */
+      messageId?: string;
+      /** The message it replies to, as the gateway's history says. */
+      replyTo?: ReplyReference;
     }
-  | { kind: "bot"; id: string; text: string }
+  | { kind: "bot"; id: string; text: string; messageId?: string }
   /** The files a bot handed over that aren't pictures, under the message that carried them (F-115). */
   | { kind: "files"; id: string; files: readonly ChatFile[] }
   | {
@@ -73,9 +79,9 @@ export type ChatRow =
   /**
    * A run going on now: what it is doing, in the status line's words. `tone` is
    * the connection's: live while connected, lost while it reconnects, off when
-   * the person closed it.
+   * the person closed it. `warn` while it waits for you, in the warning colour.
    */
-  | { kind: "running"; id: string; text: string; tone: "live" | "lost" | "off" };
+  | { kind: "running"; id: string; text: string; tone: "live" | "lost" | "off"; warn?: true };
 
 /** How the connection stands, for what a run is said to be doing. */
 export type Link = { connected: boolean; closed: boolean };
@@ -133,13 +139,14 @@ export function runningWords(
   transcript: Transcript | undefined,
   botName: string,
   link: Link,
-): { text: string; tone: "live" | "lost" | "off" } | null {
+): { text: string; tone: "live" | "lost" | "off"; warn?: true } | null {
   const tone = link.connected ? "live" : link.closed ? "off" : "lost";
   const run = transcript ? activeRun(transcript) : null;
   if (run && transcript) {
     const view = statusLineFor(run, transcript, {
       connected: link.connected,
-      interactive: false,
+      // A question card shows here and waits for you (F-292); an approval card doesn't yet.
+      interactive: questionPending(transcript, run),
     });
     // Text that streams with no tool running is the bot writing, not thinking.
     const writing =
@@ -150,7 +157,11 @@ export function runningWords(
     const phrase = link.closed
       ? view.phrase.replace(/^Reconnecting\./, "Disconnected.")
       : view.phrase;
-    return { text: writing ? actionWords.PHRASES.writing : phrase, tone };
+    return {
+      text: writing ? actionWords.PHRASES.writing : phrase,
+      tone,
+      ...(view.tone === "warn" ? { warn: true as const } : {}),
+    };
   }
   if (task.status !== "running") return null;
   // The gateway's row says it runs before this client has seen the run. That is
@@ -241,6 +252,8 @@ export function chatRows(
           text,
           messageKey: item.idempotencyKey ?? item.messageId ?? null,
           files,
+          ...(item.messageId ? { messageId: item.messageId } : {}),
+          ...(item.replyTo ? { replyTo: item.replyTo } : {}),
         });
       rows.push(...noteRow(item));
       continue;
@@ -253,7 +266,12 @@ export function chatRows(
     for (const group of groupFeed(entriesOf(item, index, given), ctx)) {
       if (group.type === "bubble") {
         if (group.ref.messageId) rowOf.set(group.ref.messageId, turn.length);
-        turn.push({ kind: "bot", id: group.key, text: group.ref.text });
+        turn.push({
+          kind: "bot",
+          id: group.key,
+          text: group.ref.text,
+          ...(group.ref.messageId ? { messageId: group.ref.messageId } : {}),
+        });
       } else if (group.type === "action") {
         const line = lineOf(group.call, ctx);
         turn.push({

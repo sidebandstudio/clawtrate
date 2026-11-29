@@ -8,7 +8,6 @@
 import {
   MAX_OUTBOX,
   namesOutgoing,
-  type MessageReaction,
   type OutgoingMessage,
   type Transcript,
   type TranscriptItem,
@@ -32,16 +31,19 @@ import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
+import {
+  itemText,
+  messageOf,
+  REACTIONS,
+  reactionName,
+  reactionRefused,
+  reactionSaid,
+  replyQuoteWords,
+  type MessageRef,
+} from "./message-words.ts";
 
-/** The reactions offered by the react button: one emoji each, as the gateway takes them. */
-export const REACTIONS: Array<{ emoji: string; name: string }> = [
-  { emoji: "👍", name: "Thumbs up" },
-  { emoji: "❤️", name: "Heart" },
-  { emoji: "😂", name: "Laughing" },
-  { emoji: "🎉", name: "Party" },
-  { emoji: "👀", name: "Looking" },
-  { emoji: "🙏", name: "Thank you" },
-];
+// The words and the message a Copy takes live in `message-words.ts`, which the phone reads too.
+export { itemText, messageOf, REACTIONS, type MessageRef };
 
 /** How long a touch on a message is held before its actions show. */
 const LONG_PRESS_MS = 500;
@@ -69,12 +71,6 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
 const useMessages = () => useContext(MessageContext);
 
 /**
- * One message the person can act on: a bubble and the gateway's id of the row it shows. A bot's
- * turn of several rows is several of them, so each action names the bubble it was chosen on.
- */
-export type MessageRef = { messageId: string; role: "user" | "assistant"; text: string };
-
-/**
  * A bubble with what can be done with it: its reactions under it, its replies link, and react,
  * reply and more beside it. Without the gateway's id of its row it is the bubble alone.
  */
@@ -95,30 +91,6 @@ export function MessageUnit({
       <MessageActions message={message} unitRef={ref} />
     </div>
   );
-}
-
-/** The text a message shows, for Copy text. */
-export function itemText(item: TranscriptItem): string {
-  return item.blocks
-    .map((block) => (block.kind === "text" ? block.text : ""))
-    .filter((text) => text.trim())
-    .join("\n\n");
-}
-
-/**
- * The message a transcript shows under an id: the user's item, or the bot's bubble whose row it
- * is. Null when the loaded history does not show it.
- */
-export function messageOf(transcript: Transcript, messageId: string): MessageRef | null {
-  for (const item of transcript.items) {
-    if (item.role === "user" && item.messageId === messageId)
-      return { messageId, role: "user", text: itemText(item) };
-    if (item.role !== "assistant") continue;
-    for (const block of item.blocks)
-      if (block.kind === "text" && block.messageId === messageId)
-        return { messageId, role: "assistant", text: block.text };
-  }
-  return null;
 }
 
 /** What a touch acts on: a link, a button, a field or a disclosure. */
@@ -500,9 +472,8 @@ export function MessageActions({
       void bridge
         .invoke({ type: "setReaction", key: env.taskKey, messageId, emoji, remove: mine === true })
         .then(
-          () => env.announce(mine ? `Removed ${emoji}` : `Reacted ${emoji}`),
-          (error: unknown) =>
-            env.announce(`Couldn't react: ${error instanceof Error ? error.message : error}`),
+          () => env.announce(reactionSaid(emoji, mine === true)),
+          (error: unknown) => env.announce(reactionRefused(error)),
         );
     },
   }));
@@ -605,15 +576,6 @@ export function MessageActions({
   );
 }
 
-/** A reaction's name: what it is, how many, and what choosing it does. */
-function reactionName(reaction: MessageReaction, canWrite: boolean): string {
-  const count = `${reaction.count} ${reaction.count === 1 ? "reaction" : "reactions"}`;
-  if (!canWrite) return `${reaction.emoji} ${count}`;
-  return reaction.mine
-    ? `${reaction.emoji} ${count}, yours among them. Remove yours`
-    : `${reaction.emoji} ${count}. Add yours`;
-}
-
 /** The reactions on a message, as small emoji badges under it. */
 function Reactions({ message }: { message: MessageRef }) {
   const env = useMessages();
@@ -650,14 +612,8 @@ function Reactions({ message }: { message: MessageRef }) {
                   remove: reaction.mine,
                 })
                 .then(
-                  () =>
-                    env.announce(
-                      reaction.mine ? `Removed ${reaction.emoji}` : `Reacted ${reaction.emoji}`,
-                    ),
-                  (error: unknown) =>
-                    env.announce(
-                      `Couldn't react: ${error instanceof Error ? error.message : error}`,
-                    ),
+                  () => env.announce(reactionSaid(reaction.emoji, reaction.mine)),
+                  (error: unknown) => env.announce(reactionRefused(error)),
                 )
             }
           >
@@ -730,7 +686,7 @@ export function ReplyQuote({ item }: { item: TranscriptItem }) {
   const { id, text, sender } = item.replyTo;
   // Open when the message is shown, or when the gateway gave its text with the reference.
   const open = messageOf(env.transcript, id) !== null || text !== null;
-  const words = `${sender ?? "A message"}: ${text ?? "a message no longer shown"}`;
+  const words = replyQuoteWords({ text, sender });
   return (
     <button
       type="button"
