@@ -223,12 +223,14 @@ describe("Resend on a message the gateway says was stopped before it ran (#1299)
   it("the new id leaves nothing of the old: no steer alias, no sequence number", async () => {
     const task = await openTask();
     let calls = 0;
+    // The new id's answer is held: what the row carries is checked before it comes.
+    const third = deferred<unknown>();
     task.gateway.handlers["chat.send"] = (params) => {
       calls += 1;
       const send = params as Send;
       if (calls === 1) return { runId: send.idempotencyKey, status: "started", messageSeq: 7 };
       if (calls === 2) throw new GatewayError(CANCELLED);
-      return { runId: send.idempotencyKey, status: "started" };
+      return third.promise;
     };
     // Sent as a steer into a run, with a sequence number, and not in history when the run ends.
     task.gateway.emit("agent", agentEvent("run-x", 1, "lifecycle", { phase: "start" }));
@@ -247,6 +249,7 @@ describe("Resend on a message the gateway says was stopped before it ran (#1299)
     expect(fresh.id).not.toBe(id);
     expect(fresh.messageSeq).toBeNull();
     expect(Object.hasOwn(task.transcript().steerAliases, id)).toBe(false);
+    third.resolve({ runId: fresh.id, status: "started" });
     task.client.stop();
   });
 });
