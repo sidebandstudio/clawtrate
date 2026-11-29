@@ -13,6 +13,7 @@ import {
   parseExecApproval,
   RawTable,
   retryPlan,
+  STOPPED_BEFORE_IT_REACHED,
   type ApprovalCard,
   type BridgeCommand,
   type ClawtrateState,
@@ -61,6 +62,7 @@ export const LIVE_SCENES = [
   "send-failed",
   "send-unknown",
   "stopped-not-sent",
+  "not-sent-stopped-before-it-ran",
   "not-sent-another-gateway",
   "not-sent-files-unavailable",
   "queued-refused",
@@ -986,6 +988,32 @@ export function liveScene(
                 mode: "queue",
                 status: "not-sent",
                 runId: null,
+              }),
+            ],
+          },
+        ),
+        steps: [],
+      };
+    // A message sent again while the bot worked, which the gateway says was stopped before it ran
+    // (#1299): Not sent, as a withdrawn steer, with Clawtrate's words.
+    case "not-sent-stopped-before-it-ran":
+      return {
+        initial: withRun(
+          base,
+          now,
+          {
+            state: "stopped",
+            stopRequestedAt: now - 3 * SECOND,
+            endedAt: now - 2 * SECOND,
+            text: REPLY,
+          },
+          {
+            outbox: [
+              message("msg-3", "Then send me a summary.", now - 3 * SECOND, {
+                status: "not-sent",
+                steer: "withdrawn",
+                runId: null,
+                error: STOPPED_BEFORE_IT_REACHED,
               }),
             ],
           },
