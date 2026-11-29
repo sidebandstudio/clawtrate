@@ -1659,8 +1659,7 @@ export class Installer {
       }
     }
     if (await this.attemptHeld()) return "held";
-    // Nothing is taken off this computer's own disk (past the check above, the moves go on),
-    // nor where neither an attempt nor its lock file is there: nothing to move, nothing made.
+    // Nothing is taken off this computer's own disk (past the check above, the moves go on).
     // Taken in every case on this computer's own disk, made and locked in one step where the
     // file isn't there: a clean-up that saw nothing still keeps out a command that starts now.
     await this.options.keepersLetGo?.();
