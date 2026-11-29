@@ -48,6 +48,11 @@ export type Drafts = {
   returned(key: string): boolean;
   /** Keep words being sent from this draft; `bot` for a new task's first message. */
   hold(key: string, text: string, bot?: string): Held;
+  /**
+   * A deleted task's draft (`draftKey`) and the words held from it go: none is sent or brought back
+   * on a later launch.
+   */
+  drop(key: string): void;
   /** Forget every draft and held word: the gateway is forgotten. */
   forget(): void;
   /** Called after each change to what `get` and `returned` give. */
@@ -306,6 +311,12 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         },
         tracked: () => each.recorded && held.includes(each),
       };
+    },
+    drop: (key) => {
+      assign(key, "");
+      held = held.filter((each) => each.key !== key);
+      write();
+      notify();
     },
     forget: () => {
       forgotten = true;

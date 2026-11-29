@@ -1,0 +1,235 @@
+// What touching and holding a task offers on iPhone, apart from how it is drawn: the desktop's
+// menu as packages/ui/src/task-menu.ts decides it, its words, the sheet, whether a sheet still
+// belongs to its gateway, a rename's title, F-424's Main, and a deleted task's draft.
+// held-tasks.test.ts draws them over the real client.
+
+import type { ArchivedTask, Task } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { memoryStorage } from "../../../packages/core/test/fake-gateway.ts";
+import {
+  archivedMenuItems,
+  deleteQuestion,
+  stopAndArchiveQuestion,
+  taskMenuItems,
+} from "../../../packages/ui/src/task-menu.ts";
+import { createDrafts, DRAFTS_KEY } from "../src/drafts.ts";
+import {
+  archivedSheet,
+  asLabel,
+  heldTaskActions,
+  leavesNoTask,
+  pendingRenames,
+  shownArchived,
+  shownTitle,
+  stillOn,
+  taskSheet,
+  type Renaming,
+} from "../src/presentation/task-actions.ts";
+
+const task = (change: Partial<Task> = {}): Task => ({
+  key: "agent:otto:disk",
+  botId: "otto",
+  sessionId: "s-disk",
+  title: "Disk space",
+  preview: null,
+  updatedAt: 1,
+  status: "idle",
+  unread: false,
+  ...change,
+});
+
+describe("a held task's choices, as the desktop's menu decides them", () => {
+  it("F-056 F-022 F-277 F-278: where the connection writes, Rename, Mark as unread, Archive and Delete, in the desktop's order; pins and the conversation ID stay the desktop's", () => {
+    expect(taskMenuItems(task(), true)).toEqual([
+      "rename",
+      "pin",
+      "mark",
+      "copy",
+      "archive",
+      "delete",
+    ]);
+    expect(heldTaskActions(task(), true)).toEqual(["rename", "mark", "archive", "delete"]);
+  });
+
+  it("on a connection that only reads, nothing: each would be refused", () => {
+    expect(heldTaskActions(task(), false)).toEqual([]);
+    expect(archivedMenuItems(false)).toEqual([]);
+  });
+
+  it("F-424: a bot's main task is neither archived nor deleted, so neither is offered", () => {
+    expect(heldTaskActions(task({ key: "agent:otto:main", isMain: true }), true)).toEqual([
+      "rename",
+      "mark",
+    ]);
+  });
+
+  it("the sheet: the whole title, the choices and Cancel, Delete in red, and what Archive does when it doesn't ask", () => {
+    const idle = task({ title: "A long title that a row cuts short at the default size" });
+    expect(taskSheet(idle, heldTaskActions(idle, true), false)).toEqual({
+      title: "A long title that a row cuts short at the default size",
+      message: "Archive: ends anything running in this task.",
+      options: ["Rename", "Mark as unread", "Archive", "Delete…", "Cancel"],
+      cancelButtonIndex: 4,
+      destructiveButtonIndex: 3,
+    });
+    // Unread, it is Mark as read; working, Archive asks first and its note goes.
+    const working = task({ status: "running", unread: true });
+    expect(taskSheet(working, heldTaskActions(working, true), true)).toEqual({
+      title: "Disk space",
+      options: ["Rename", "Mark as read", "Stop and archive…", "Delete…", "Cancel"],
+      cancelButtonIndex: 4,
+      destructiveButtonIndex: 3,
+    });
+    for (const status of ["waiting", "queued"] as const)
+      expect(taskSheet(task({ status }), ["archive"], false).options[0]).toBe("Stop and archive…");
+    // The main task's sheet has no Delete, so nothing in red.
+    const main = task({ key: "agent:otto:main", isMain: true });
+    expect(taskSheet(main, heldTaskActions(main, true), false)).toEqual({
+      title: "Disk space",
+      options: ["Rename", "Mark as unread", "Cancel"],
+      cancelButtonIndex: 2,
+    });
+  });
+
+  it("an archived task's sheet: Restore, then Delete in red", () => {
+    const archived: ArchivedTask = {
+      key: "agent:otto:old",
+      botId: "otto",
+      sessionId: "s-old",
+      title: "Old work",
+      preview: null,
+      archivedAt: 5,
+      updatedAt: 4,
+    };
+    expect(archivedSheet(archived, archivedMenuItems(true))).toEqual({
+      title: "Old work",
+      message: "Archived",
+      options: ["Restore", "Delete…", "Cancel"],
+      cancelButtonIndex: 2,
+      destructiveButtonIndex: 1,
+    });
+  });
+
+  it("F-277 F-278: the questions are the desktop's", () => {
+    expect(stopAndArchiveQuestion("Disk space", "Otto")).toEqual({
+      title: "Stop and archive “Disk space”?",
+      body: ["Otto is still working on this task. Archiving it stops its run first."],
+      confirm: "Stop and archive",
+    });
+    expect(deleteQuestion("Disk space", "Otto", true)).toEqual({
+      title: "Delete “Disk space”?",
+      body: [
+        "This removes the task and its conversation from the gateway. It can't be undone. What Otto saved to memory during it stays.",
+        "Its run is stopped first.",
+      ],
+      confirm: "Delete",
+    });
+    expect(deleteQuestion("Disk space", "Otto", false).body).toHaveLength(1);
+  });
+});
+
+describe("a sheet bound to the gateway its list was read on", () => {
+  it("stays while the same gateway is connected, or while a reconnect has it say who it is again", () => {
+    const opened = { gatewayId: "gateway-a", target: 7 };
+    expect(stillOn(opened, { gatewayId: "gateway-a", target: 7 })).toBe(true);
+    expect(stillOn(opened, { gatewayId: null, target: 7 })).toBe(true);
+    expect(stillOn({ gatewayId: null, target: 7 }, { gatewayId: "gateway-a", target: 7 })).toBe(
+      true,
+    );
+  });
+
+  it("goes once another gateway answers at the address, or the phone connects to another", () => {
+    const opened = { gatewayId: "gateway-a", target: 7 };
+    expect(stillOn(opened, { gatewayId: "gateway-b", target: 7 })).toBe(false);
+    expect(stillOn(opened, { gatewayId: "gateway-a", target: 8 })).toBe(false);
+    expect(stillOn(opened, { gatewayId: null, target: 8 })).toBe(false);
+  });
+});
+
+describe("a rename's title", () => {
+  const sending: Renaming = {
+    key: "agent:otto:disk",
+    label: "Disk check",
+    from: "Disk space",
+    status: "sending",
+  };
+
+  it("F-056: the new name shows at once and stays until the list has it", () => {
+    expect(shownTitle(task(), [sending])).toBe("Disk check");
+    const sent = { ...sending, status: "sent" as const };
+    expect(shownTitle(task(), [sent])).toBe("Disk check");
+    expect(pendingRenames([sent], [task()])).toEqual([sent]);
+    // The list caught up: the rename is let go.
+    const caught = task({ title: "Disk check" });
+    expect(shownTitle(caught, [sent])).toBe("Disk check");
+    expect(pendingRenames([sent], [caught])).toEqual([]);
+  });
+
+  it("a rename made elsewhere after this one shows as it is", () => {
+    const sent = { ...sending, status: "sent" as const };
+    expect(shownTitle(task({ title: "Renamed on the desktop" }), [sent])).toBe(
+      "Renamed on the desktop",
+    );
+    // While this phone's is on its way, its own name shows.
+    expect(shownTitle(task({ title: "Renamed on the desktop" }), [sending])).toBe("Disk check");
+    expect(pendingRenames([sending], [])).toEqual([sending]);
+  });
+
+  it("a name is one line, trimmed, as the gateway keeps it", () => {
+    expect(asLabel("  Disk\n check  ")).toBe("Disk check");
+    expect(asLabel("   ")).toBe("");
+  });
+});
+
+describe("after a task leaves the list", () => {
+  it("F-424: the bot left with none gets its Main; one with another task doesn't", () => {
+    expect(leavesNoTask([task()], "agent:otto:disk")).toBe(true);
+    expect(leavesNoTask([], "agent:otto:disk")).toBe(true);
+    expect(leavesNoTask([task(), task({ key: "agent:otto:b" })], "agent:otto:disk")).toBe(false);
+  });
+
+  it("F-277: an archived task this phone restored or deleted goes from the group at once, until it is archived again", () => {
+    const row = (archivedAt: number): ArchivedTask => ({
+      key: "agent:otto:old",
+      botId: "otto",
+      sessionId: "s",
+      title: "Old",
+      preview: null,
+      archivedAt,
+      updatedAt: 1,
+    });
+    const gone = new Map([["agent:otto:old", 5]]);
+    expect(shownArchived([row(5)], gone)).toEqual([]);
+    expect(shownArchived([row(9)], gone)).toEqual([row(9)]);
+  });
+});
+
+describe("a deleted task's draft", () => {
+  it("F-278: goes with its unsent words, here and on the next launch; other tasks' stay", async () => {
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage);
+    await drafts.ready;
+    drafts.set("gateway-a|agent:otto:disk", "Check the disk");
+    drafts.set("gateway-a|agent:otto:other", "Another draft");
+    drafts.set("gateway-b|agent:otto:disk", "The same task on another gateway");
+    // Words handed to core and not yet taken by the gateway.
+    drafts.hold("gateway-a|agent:otto:disk", "Sent before the delete");
+    await Promise.resolve();
+    drafts.drop("gateway-a|agent:otto:disk");
+    expect(drafts.get("gateway-a|agent:otto:disk")).toBe("");
+    expect(drafts.get("gateway-a|agent:otto:other")).toBe("Another draft");
+    expect(drafts.get("gateway-b|agent:otto:disk")).toBe("The same task on another gateway");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const kept = JSON.parse(storage.data.get(DRAFTS_KEY)!) as {
+      drafts: Record<string, string>;
+      held: Array<[string, string]>;
+    };
+    expect(kept.drafts["gateway-a|agent:otto:disk"]).toBeUndefined();
+    expect(kept.held).toEqual([]);
+    // The next launch brings none of them back.
+    const next = createDrafts(storage);
+    await next.ready;
+    expect(next.get("gateway-a|agent:otto:disk")).toBe("");
+    expect(next.returned("gateway-a|agent:otto:disk")).toBe(false);
+  });
+});
