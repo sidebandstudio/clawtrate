@@ -5,13 +5,16 @@
 // the gateway has it; later, a new reply while the chat is open is read again, one another device
 // marked unread stays so, and a refresh that changes neither sends nothing. A reply that lands
 // while a read is out leaves the task unread with no marker, as it was: once that read lands, the
-// task is read again if it has something newer than the read was sent for.
+// task is read again if it has something newer than the read was sent for. A chat opened before
+// the gateway had named itself belongs to the first name that connection gives (`useOpenedOn`),
+// which is also the one gateway its Send goes to.
 
 import {
   gatewayStamp,
   sameStamp,
   type BridgeCommand,
   type ConnectionState,
+  type GatewayStamp,
   type Task,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -24,6 +27,26 @@ const onAppState = (changed: () => void) => {
 };
 const inForeground = () => AppState.currentState === "active";
 
+/**
+ * The gateway a screen was opened on: the connection's stamp then, or, opened before the gateway
+ * had named itself, the first name that same connection gives.
+ */
+export function useOpenedOn(
+  connection: Pick<ConnectionState, "gatewayId" | "target">,
+): GatewayStamp {
+  const [opened, setOpened] = useState(() => gatewayStamp(connection));
+  if (
+    opened.gatewayId === null &&
+    connection.gatewayId !== null &&
+    connection.target === opened.target
+  ) {
+    const named = gatewayStamp(connection);
+    setOpened(named);
+    return named;
+  }
+  return opened;
+}
+
 export function useGatewayRead(
   connection: ConnectionState,
   task: Task,
@@ -31,8 +54,7 @@ export function useGatewayRead(
   send: (command: BridgeCommand) => Promise<unknown>,
 ): void {
   const foreground = useSyncExternalStore(onAppState, inForeground);
-  // Where the chat was opened: tasks are listed only once the gateway has named itself.
-  const [openedOn] = useState(() => gatewayStamp(connection));
+  const openedOn = useOpenedOn(connection);
   const may =
     ready &&
     foreground &&

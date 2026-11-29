@@ -5,9 +5,11 @@
 // While a connection says who its gateway is again (each reconnect), the draft shown is still
 // that of the gateway it last confirmed in this launch (`place`): the same one back, nothing
 // moves; another, its own draft shows, and the first keeps what was typed meanwhile.
-// Words handed to core stay kept until the gateway accepts them or history holds them (`hold`):
-// if iOS ends the app first, they come back to their field on the next launch, never sent by
-// themselves, marked as maybe sent already (`returned`). Use another gateway forgets them all.
+// Words handed to core leave the draft and stay kept, in the same change, until the gateway
+// accepts them, they are cancelled, or the task's history read from the gateway they were written
+// for no longer has them waiting (`hold`): if iOS ends the app first, they come back to their
+// field on the next launch in the order they were sent, never sent by themselves, marked as
+// maybe sent already (`returned`). Use another gateway forgets them all.
 // The kept drafts are one stored item, written again after each change, one write at a time, so
 // a later draft is never overwritten by an earlier one.
 
@@ -34,16 +36,10 @@ export type Drafts = {
   /** Keep a draft; an empty one is removed. */
   set(key: string, text: string): void;
   /**
-   * Where a task's draft is on this connection, and whether Send waits: the connection is saying
-   * who its gateway is again, and the draft shown is the gateway's it last confirmed.
+   * Where a task's draft is on this connection: while the connection is saying who its gateway is
+   * again, the draft of the gateway it last confirmed.
    */
-  place(
-    connection: Pick<ConnectionState, "gatewayId" | "target">,
-    task: string,
-  ): {
-    key: string;
-    waits: boolean;
-  };
+  place(connection: Pick<ConnectionState, "gatewayId" | "target">, task: string): { key: string };
   /** The draft holds words sent before iOS ended the app, not known to have gone. */
   returned(key: string): boolean;
   /** Keep words being sent from this draft; `bot` for a new task's first message. */
@@ -125,6 +121,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
   const early = new Map<string, string>();
   let read = false;
   let forgotten = false;
+  /** The gateway each task history shown was read from: the one named when it was first seen. */
+  const loadedFrom = new WeakMap<object, string | null>();
   /** The gateway this launch last confirmed, and the connection target it was confirmed on. */
   let confirmed: { target: number; gatewayId: string } | null = null;
   let writing = false;
@@ -197,13 +195,16 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       for (const [key, text] of kept.drafts) put(key, text);
       for (const key of kept.returned) if (drafts.has(key)) returned.add(key);
       for (const [key, text] of early) put(key, text);
-      // Sent before iOS ended the app and not known to have gone: back ahead of the draft.
-      const back = new Set<string>();
+      // Sent before iOS ended the app and not known to have gone: back ahead of the draft, in
+      // the order they were sent.
+      const back = new Map<string, string[]>();
       for (const [key, text] of kept.held) {
-        if (back.has(`${key}\n${text}`)) continue;
-        back.add(`${key}\n${text}`);
+        const texts = back.get(key) ?? [];
+        if (!texts.includes(text)) back.set(key, [...texts, text]);
+      }
+      for (const [key, texts] of back) {
         const now = get(key);
-        put(key, now.trim() ? `${text}\n${now}` : text);
+        put(key, [...texts, ...(now.trim() ? [now] : [])].join("\n"));
         returned.add(key);
       }
       early.clear();
@@ -215,6 +216,9 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
   /** Who the gateway is, and what became of each send. */
   const follow = () => {
     const { connection, transcripts, creations } = state!.get();
+    for (const transcript of Object.values(transcripts))
+      if (transcript && !loadedFrom.has(transcript.items))
+        loadedFrom.set(transcript.items, connection.gatewayId);
     if (connection.gatewayId !== null)
       confirmed = { target: connection.target, gatewayId: connection.gatewayId };
     let changed = false;
@@ -261,8 +265,14 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         each.key = `${gatewayOf(each.key)}|${each.task}`;
         moved = true;
       }
-      const message = transcripts[each.task]?.outbox.find((m) => m.id === each.id);
-      return !!message && message.status !== "sent" && message.status !== "unconfirmed";
+      const transcript = transcripts[each.task];
+      const message = transcript?.outbox.find((m) => m.id === each.id);
+      if (message) return !["sent", "unconfirmed", "cancelled"].includes(message.status);
+      // Gone from the outbox: history holds it, or it was taken away here, but only where that
+      // task's history is loaded from the gateway the words were written for.
+      return !(
+        transcript?.status === "ready" && loadedFrom.get(transcript.items) === gatewayOf(each.key)
+      );
     });
     if (changed || moved || held.length !== before) write();
     if (changed) notify();
@@ -285,16 +295,16 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       const shown =
         connection.gatewayId ??
         (confirmed?.target === connection.target ? confirmed.gatewayId : null);
-      return {
-        key: draftKey({ gatewayId: shown, target: connection.target }, task),
-        waits: connection.gatewayId === null && shown !== null,
-      };
+      return { key: draftKey({ gatewayId: shown, target: connection.target }, task) };
     },
     returned: (key) => returned.has(key),
     hold: (key, text, bot) => {
       const each: Holding = { key, text, bot: bot ?? null, id: null, task: null, recorded: false };
       held.push(each);
+      // The draft goes in the same store change: no write keeps the words twice.
+      assign(key, "");
       write();
+      notify();
       return {
         sent: (task, id) => {
           each.task = task;

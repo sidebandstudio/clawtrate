@@ -824,6 +824,31 @@ describe("unread on iPhone", () => {
     expect(reads()).toBe(1);
   });
 
+  it("a chat opened before the gateway names itself reads its task there once it has", async () => {
+    const { gateway, reads, client, session } = await withTask(PROTECTED);
+    await client.start();
+    await client.connect({ url: PROTECTED, token: SHARED });
+    await listed(client);
+    // A reconnect whose gateway hasn't said who it is yet.
+    const named = deferred<unknown>();
+    gateway.handlers["gateway.identity.get"] = () => named.promise;
+    gateway.dropAll();
+    await until(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.gatewayId === null,
+    );
+    await session.apply({ type: "openSession", key: task.key });
+    const chat = openChat(client, session, task.key);
+    await until(() => client.state.transcripts[task.key]?.status === "ready");
+    await sleep(50);
+    expect(reads()).toBe(0);
+    named.resolve({ deviceId: "gateway-1" });
+    await until(() => reads() === 1);
+    chat.close();
+    client.stop();
+  });
+
   it("a chat left open across a Connect to another gateway reads nothing there, whatever its task's key", async () => {
     const { reads, client, session } = await withTask(PROTECTED);
     await client.start();
