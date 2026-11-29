@@ -337,7 +337,7 @@ function Field({
   testID: string;
   onSubmit: () => void;
 }) {
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
   return (
     <TextInput
       testID={testID}
@@ -346,6 +346,7 @@ function Field({
       onChangeText={onChange}
       placeholder={placeholder}
       placeholderTextColor={c["text-faint"]}
+      keyboardAppearance={scheme}
       secureTextEntry={secret}
       autoCapitalize="none"
       autoCorrect={false}

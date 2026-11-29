@@ -11,6 +11,7 @@
     "test/question-card.test.ts",
     "test/held-messages.test.ts",
     "test/questions-with-actions.test.ts",
+    "test/keyboard-appearance.test.ts",
     "src/env.d.ts"
   ]
 }
