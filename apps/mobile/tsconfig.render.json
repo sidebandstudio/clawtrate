@@ -6,6 +6,7 @@
     "test/gateway-event.test.ts",
     "test/settings.test.ts",
     "test/composer.test.ts",
+    "test/question-card.test.ts",
     "src/env.d.ts"
   ]
 }

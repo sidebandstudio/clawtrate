@@ -1,6 +1,7 @@
 // The read-only line and its one request for more (`presentation/access.ts`): where the composer
-// goes in a chat, and in Settings. Nothing is shown once the connection writes. Asking is a
-// person's tap, and nothing here carries a credential this host holds.
+// goes in a chat, and in Settings. Nothing is shown once the connection writes. In a question card
+// this connection can't answer, the same line asks for answering (`need`). Asking is a person's
+// tap, and nothing here carries a credential this host holds.
 
 import type { ConnectionState } from "@clawtrate/core";
 import { View, type StyleProp, type ViewStyle } from "react-native";
@@ -9,6 +10,7 @@ import {
   accessWords,
   phoneAccess,
   shownCommand,
+  type Need,
 } from "../presentation/access.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, useTheme } from "../theme/index.ts";
@@ -18,21 +20,23 @@ import { Button, Txt } from "./ui.tsx";
 export function Access({
   connection,
   botName,
+  need = "write",
   testID,
   style,
 }: {
   connection: ConnectionState;
   botName?: string;
+  need?: Need;
   testID: string;
   style?: StyleProp<ViewStyle>;
 }) {
   const { c } = useTheme();
   const { send, redact } = useRuntime();
-  const words = accessWords(connection, botName);
+  const words = accessWords(connection, botName, need);
   if (!words) return null;
   const upgrade = connection.upgrade;
-  const waiting = phoneAccess(connection) === "waiting";
-  const command = shownCommand(connection, redact);
+  const waiting = phoneAccess(connection, need) === "waiting";
+  const command = shownCommand(connection, redact, need);
   return (
     <View style={[{ gap: S["space-2"] }, style]}>
       <View

@@ -20,6 +20,7 @@ import {
   taskState,
   taskTime,
   TASK_WORDS,
+  waitingWords,
   type RunState,
 } from "./presentation/summary.ts";
 import { isUnread, type SeenMap } from "../../../packages/ui/src/unread.ts";
@@ -60,10 +61,12 @@ export const TASKS_FAILED = "Couldn't load tasks";
 
 /**
  * A task as a row on this phone may say it: a run counts as present only while
- * connected with discovery ready, and this read-only connection cannot answer
- * what a task waits for.
+ * connected with discovery ready. A task that waits for an answer to a bot's
+ * question waits for you, as the card in its chat does (F-292); one that waits
+ * for an approval doesn't say so, since this phone shows no approval card.
  */
 function rowTask(task: Task, current: boolean): Task {
+  if (task.status === "waiting" && current && task.waitingFor === "question") return task;
   if (task.status === "waiting" || (!current && task.status === "running"))
     return { ...task, status: "idle" };
   return task;
@@ -96,7 +99,7 @@ export function botRow(state: ClawtrateState, bot: Bot, seen: SeenMap, now: numb
         : unknown
           ? TASK_WORDS.loading
           : botPreview(tasks, summary, state.discovery.status === "loading"),
-    waiting: false,
+    waiting: waitingWords(tasks) !== null,
     unread: summary.unread,
     state: summary.state,
     spoken: unknown

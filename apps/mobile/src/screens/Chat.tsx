@@ -18,6 +18,9 @@
 // which, with Try again: above what was loaded, or in the status strip after a drop
 // (`failureInChat`), one place at a time. Pressed, it says "Retrying…" there until
 // the task settles. The note coming or going keeps the reader at the same message.
+// A bot's questions are cards among the rows (presentation/questions.ts); opening a
+// task that waits for an answer brings its card into view once, unless the reader
+// moved first, and a question that comes while the chat is open moves nothing.
 
 import {
   LIVE_UPDATES_NOT_STARTED,
@@ -59,6 +62,7 @@ import { GatewayEvent } from "../components/GatewayEvent.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { SentFiles } from "../components/SentFiles.tsx";
 import { Access } from "../components/Access.tsx";
+import { QuestionCard } from "../components/QuestionCard.tsx";
 import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Button, Dot, Txt } from "../components/ui.tsx";
@@ -71,6 +75,7 @@ import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { chatRows, runningWords } from "../transcript.ts";
 import { draftKey } from "../drafts.ts";
 import { withOutgoing, type ShownRow } from "../presentation/outbox.ts";
+import { cardToShow, withQuestions, type ChatShownRow } from "../presentation/questions.ts";
 
 /** A row's words with any credential this host holds scrubbed out. */
 function redactRow(row: ShownRow, redact: (text: string) => string): ShownRow {
@@ -95,9 +100,9 @@ const NEAR_END = 96;
 
 /** The title's key among the rows whose places are kept. */
 const TASK_LINE = "task-line";
-const rowKey = (row: ShownRow) => `${row.kind}:${row.id}`;
+const rowKey = (row: ChatShownRow) => `${row.kind}:${row.id}`;
 /** Your messages, in history or still in the outbox. */
-const mine = (row: ShownRow) => row.kind === "user" || row.kind === "outgoing";
+const mine = (row: ChatShownRow) => row.kind === "user" || row.kind === "outgoing";
 
 /**
  * An event the reader opened, whether they were following the end when they
@@ -257,7 +262,7 @@ function RowView({
             tone={row.tone === "live" ? "connected" : row.tone === "lost" ? "connecting" : "off"}
             testID={`running-dot-${row.tone}`}
           />
-          <Txt testID="running-text" size={S["text-sm"]} color="text-muted">
+          <Txt testID="running-text" size={S["text-sm"]} color={row.warn ? "warn" : "text-muted"}>
             {row.text}
           </Txt>
         </View>
@@ -455,16 +460,26 @@ export function Chat({
   );
 
   const items = transcript?.items.length ?? 0;
-  const rows = transcript
-    ? withOutgoing(
-        chatRows(task, transcript, bot.name, now, link),
+  const rows: ChatShownRow[] = transcript
+    ? withQuestions(
+        withOutgoing(
+          chatRows(task, transcript, bot.name, now, link),
+          transcript,
+          online,
+          bot.name,
+        ).map((row) => redactRow(row, redact)),
         transcript,
-        online,
-        bot.name,
-      ).map((row) => redactRow(row, redact))
+      )
     : [];
+  // The question opening brings into view: only when the task waited for an answer as it opened.
+  const bringCard = useRef(
+    (task.status === "waiting" && task.waitingFor === "question") ||
+      (transcript !== undefined && cardToShow(transcript) !== null),
+  );
+  const shownCard = transcript ? cardToShow(transcript) : null;
   const hasConversation =
-    items > 0 || rows.some((row) => row.kind === "bot" || row.kind === "outgoing");
+    items > 0 ||
+    rows.some((row) => row.kind === "bot" || row.kind === "outgoing" || row.kind === "question");
   const running = rows.find((row) => row.kind === "running");
   const note = refreshNoteShown(state, phase, failed) ? refreshNoteWords(failed) : null;
   // The note is above every row: when it comes, goes or changes, the rows move at the same width,
@@ -514,6 +529,23 @@ export function Chat({
     boxes.current.set(key, { y, height });
     returnToPlace();
     look();
+    bringIntoView();
+  };
+  /** Once laid out, the card goes under the header band, as far as the content allows; then never again. */
+  const bringIntoView = () => {
+    const key = shownCard === null ? null : `question:${shownCard}`;
+    if (!bringCard.current || key === null || !boxes.current.has(key) || extent.current.view === 0)
+      return;
+    bringCard.current = false;
+    requestAnimationFrame(() => {
+      const box = boxes.current.get(key);
+      if (!box) return;
+      const { view, content } = extent.current;
+      const top = bodyTop.current + box.y;
+      const y = Math.max(0, Math.min(content - view, top - PROTECTED_BAND - S["space-2"]));
+      scroller.current?.scrollTo({ y, animated: false });
+      scrollY.current = y;
+    });
   };
   /** Mark the messages with files that are on screen now; a message once seen stays so. */
   const look = () => {
@@ -660,22 +692,34 @@ export function Chat({
         )}
         {rows.map((row, index) => {
           const previous = rows[index - 1];
-          // 16 points when the sender changes, 4 within one sender.
+          // 16 points when the sender changes or a card comes or ends, 4 within one sender.
           const changes =
-            previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row);
+            (previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row)) ||
+            row.kind === "question" ||
+            previous?.kind === "question";
           return (
             <View
               key={rowKey(row)}
               style={{ marginTop: changes ? 12 : 0 }}
               onLayout={(event) => measure(rowKey(row), event)}
             >
-              <RowView
-                row={row}
-                taskKey={task.key}
-                onScreen={onScreen.has(rowKey(row))}
-                files={files}
-                onEventDisclosureChange={eventDisclosureChanged}
-              />
+              {row.kind === "question" ? (
+                <QuestionCard
+                  card={row.card}
+                  botName={bot.name}
+                  taskKey={task.key}
+                  connection={state.connection}
+                  run={transcript?.runs.find((run) => run.id === row.card.runId)}
+                />
+              ) : (
+                <RowView
+                  row={row}
+                  taskKey={task.key}
+                  onScreen={onScreen.has(rowKey(row))}
+                  files={files}
+                  onEventDisclosureChange={eventDisclosureChanged}
+                />
+              )}
             </View>
           );
         })}
@@ -729,6 +773,7 @@ export function Chat({
           }}
           onScrollBeginDrag={() => {
             openedEvent.current = null;
+            bringCard.current = false;
             returning.current = nextReturning(returning.current, { kind: "reader-scrolled" });
           }}
           onLayout={({ nativeEvent }) => {
@@ -751,6 +796,7 @@ export function Chat({
             returnToPlace();
             settle();
             look();
+            bringIntoView();
           }}
           onContentSizeChange={(contentWidth, height) => {
             setContentHeight(height);
