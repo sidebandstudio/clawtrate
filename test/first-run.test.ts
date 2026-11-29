@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   assertPublic,
   FIRST_MESSAGE,
@@ -25,6 +25,12 @@ import {
   screenOf,
 } from "../e2e-packaged/first-run/screens.ts";
 import { tempDir } from "./temp-dir.ts";
+import {
+  emptySaveRecord,
+  saveDuringRestart,
+  saveFailure,
+  watchGatewayProcess,
+} from "../e2e-packaged/first-run/account-save.ts";
 import { releaseDigest } from "../e2e-packaged/first-run/release-digest.ts";
 import {
   settingsReadCounts,
@@ -206,6 +212,21 @@ function rawResult(): RawResult {
       secondsAvailable: 3,
     },
     accountProbe: { checkingScreenObserved: true, scriptedResponses: 1 },
+    accountSave: {
+      saved: true,
+      attempts: 2,
+      totalMs: 6400,
+      status: 0,
+      signal: null,
+      ms: 2900,
+      failure: null,
+      leadMs: 3100,
+      tries: [
+        { startedAt: -6200, endedAt: -3100, failure: "gateway-owns-state" },
+        { startedAt: -3000, endedAt: 3300, failure: null },
+      ],
+      gatewayProcess: { oldLastSeenAt: 250, newFirstSeenAt: 4500, samples: 30 },
+    },
     accountTiming: {
       configAt: 120,
       savedAt: 121,
@@ -444,6 +465,308 @@ const picker = [
   { role: "AXButton", text: "Close" },
   { role: "AXStaticText", text: "127.0.0.1:49271" },
 ];
+
+describe("Packaged first run account save", () => {
+  // The refusal OpenClaw 2026.11.10 and 2026.11.11 print while a gateway owns the state.
+  const REFUSAL =
+    "--profile-id is not supported by models.authSetApiKey. Omit --profile-id to use the Gateway's API-key profile, or stop the Gateway through its service owner and rerun this command.";
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /**
+   * A gateway that gives up its state for `gap` ms after the config write, and a command that
+   * takes `lead` ms to look at the owner and ends as it looks. The app sees Connected at
+   * `connected` ms after the config write.
+   */
+  function restart(options: {
+    lead: number;
+    gap: [number, number];
+    connected: number;
+    maxRunning?: number;
+    waitForReturn?: () => Promise<number>;
+  }) {
+    const t0 = Date.now();
+    const now = () => Date.now() - t0;
+    let configAt: number | null = null;
+    let running = 0;
+    let mostRunning = 0;
+    const started: number[] = [];
+    const record = emptySaveRecord();
+    const done = saveDuringRestart({
+      attempt: async () => {
+        started.push(now());
+        running += 1;
+        mostRunning = Math.max(mostRunning, running);
+        await wait(options.lead);
+        running -= 1;
+        const since = configAt === null ? -Infinity : now() - configAt;
+        const free = since >= options.gap[0] && since < options.gap[1];
+        return free
+          ? { status: 0, signal: null, ms: options.lead, failure: null }
+          : { status: 1, signal: null, ms: options.lead, failure: "gateway-owns-state" };
+      },
+      applyConfig: () => {
+        configAt = now();
+      },
+      waitForReturn:
+        options.waitForReturn ??
+        (async () => {
+          await wait(options.connected);
+          return now();
+        }),
+      now,
+      record,
+      ...(options.maxRunning === undefined ? {} : { maxRunning: options.maxRunning }),
+    });
+    return {
+      record,
+      started,
+      configAt: () => configAt!,
+      mostRunning: () => mostRunning,
+      settle: async () => {
+        void done.catch(() => undefined);
+        await vi.advanceTimersByTimeAsync(120_000);
+        return done;
+      },
+    };
+  }
+
+  it("lands a look in a short gap a slow command would miss one attempt after another", async () => {
+    // Four seconds from a command's start to its look; the state is free for 0.8 s, from 1.8 s.
+    const scenario = { lead: 4000, gap: [1800, 2600] as [number, number], connected: 6000 };
+    const stream = restart(scenario);
+    const result = await stream.settle();
+    expect(result).toMatchObject({ stop: null });
+    expect(result.savedAt! - stream.configAt()).toBe(2000);
+    expect(stream.record).toMatchObject({
+      saved: true,
+      leadMs: 4000,
+      status: 0,
+      failure: null,
+    });
+    // The lead was refused by the running gateway, and that is not a failure.
+    expect(stream.record.tries[0]).toEqual({
+      startedAt: -8000,
+      endedAt: -4000,
+      failure: "gateway-owns-state",
+    });
+    expect(stream.record.tries).toContainEqual({ startedAt: -2000, endedAt: 2000, failure: null });
+    // The first save ends the stream.
+    for (const at of stream.started) expect(at).toBeLessThanOrEqual(result.savedAt!);
+    // One after another, the same runner misses the gap.
+    const oneByOne = restart({ ...scenario, maxRunning: 1 });
+    expect(await oneByOne.settle()).toMatchObject({ stop: "account-save-failed" });
+  });
+
+  it("runs at most three attempts at once, starts none after Connected, and keeps the numbers", async () => {
+    const save = restart({ lead: 10_000, gap: [0, 0], connected: 9000 });
+    const result = await save.settle();
+    expect(result).toMatchObject({ stop: "account-save-failed", savedAt: null });
+    expect(save.mostRunning()).toBe(3);
+    const connected = result.connectedAt - save.configAt();
+    expect(connected).toBe(9000);
+    for (const { startedAt } of save.record.tries) expect(startedAt).toBeLessThan(connected);
+    expect(save.started.every((at) => at < result.connectedAt)).toBe(true);
+    expect(save.record).toMatchObject({
+      saved: false,
+      attempts: save.started.length,
+      status: 1,
+      signal: null,
+      ms: 10_000,
+      failure: "gateway-owns-state",
+      leadMs: 10_000,
+    });
+    expect(save.record.tries.every(({ endedAt }) => endedAt !== null)).toBe(true);
+  });
+
+  it("stops as the fixture's failure when the save succeeds only after Connected", async () => {
+    // The state is free only after the app has seen Connected; a look still on its way lands then.
+    const save = restart({ lead: 3000, gap: [6500, 60_000], connected: 6000 });
+    const result = await save.settle();
+    expect(result).toMatchObject({ stop: "account-saved-after-reconnect" });
+    expect(result.savedAt!).toBeGreaterThan(result.connectedAt);
+    expect(save.started.every((at) => at < result.connectedAt)).toBe(true);
+  });
+
+  it("starts no attempt once the reconnect wait gives up", async () => {
+    const t0 = Date.now();
+    let gaveUpAt = 0;
+    const save = restart({
+      lead: 3000,
+      gap: [0, 0],
+      connected: 0,
+      waitForReturn: async () => {
+        await wait(5000);
+        gaveUpAt = Date.now() - t0;
+        throw new Error("Connected was not seen after Reconnecting.");
+      },
+    });
+    await expect(save.settle()).rejects.toThrow("Connected was not seen");
+    expect(save.started.length).toBeGreaterThan(2);
+    for (const at of save.started) expect(at).toBeLessThan(gaveUpAt);
+  });
+
+  it("counts an attempt that could not run as other, and goes on", async () => {
+    const record = emptySaveRecord();
+    let calls = 0;
+    const done = saveDuringRestart({
+      attempt: async () => {
+        calls += 1;
+        await wait(1000);
+        throw new Error("spawn failed");
+      },
+      applyConfig: () => undefined,
+      waitForReturn: async () => {
+        await wait(3000);
+        return Date.now();
+      },
+      now: () => Date.now(),
+      record,
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await done).toMatchObject({ stop: "account-save-failed" });
+    expect(calls).toBeGreaterThan(1);
+    expect(record).toMatchObject({ saved: false, failure: "other", attempts: calls });
+  });
+
+  it("records when the gateway's process went and when the next one came", async () => {
+    const t0 = Date.now();
+    const now = () => Date.now() - t0;
+    // The old process until 3 s, none until 7 s, then a new one.
+    const watch = watchGatewayProcess(async () => {
+      const at = now();
+      return at < 3000 ? 100 : at < 7000 ? null : 200;
+    }, now);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const watchStopped = watch.stop();
+    await vi.advanceTimersByTimeAsync(250);
+    await watchStopped;
+    expect(watch.change(2000)).toEqual({ oldLastSeenAt: 750, newFirstSeenAt: 5000, samples: 41 });
+    expect(watch.change(null)).toBeNull();
+    const blind = watchGatewayProcess(async () => {
+      throw new Error("launchctl is not there");
+    }, now);
+    await vi.advanceTimersByTimeAsync(2000);
+    const blindStopped = blind.stop();
+    await vi.advanceTimersByTimeAsync(250);
+    await blindStopped;
+    expect(blind.change(0)).toBeNull();
+  });
+
+  it("names why an attempt failed from how it ended and what it said", () => {
+    const ended = { status: 1, timedOut: false, started: true, output: "" };
+    expect(saveFailure({ ...ended, status: 0, output: REFUSAL })).toBeNull();
+    expect(saveFailure({ ...ended, output: `[proxy] routing\n${REFUSAL}\n` })).toBe(
+      "gateway-owns-state",
+    );
+    expect(
+      saveFailure({
+        ...ended,
+        output:
+          "Cannot admit models.authSetApiKey for system/agent credentials in state root /state: Gateway lock owner identity could not be verified. No local mutation was attempted.",
+      }),
+    ).toBe("owner-unavailable");
+    expect(
+      saveFailure({
+        ...ended,
+        output: "Failed to update auth profile store; the auth store lock may be busy.",
+      }),
+    ).toBe("store-busy");
+    expect(saveFailure({ ...ended, status: null, timedOut: true, output: REFUSAL })).toBe(
+      "timed-out",
+    );
+    expect(saveFailure({ ...ended, status: null, started: false })).toBe("not-started");
+    expect(saveFailure({ ...ended, output: seeded("Something else") })).toBe("other");
+  });
+
+  it("publishes the save's numbers and fixed ids, at most 24 attempts, and refuses its own words", () => {
+    const raw = rawResult();
+    const tries = Array.from({ length: 30 }, (_, index) => ({
+      startedAt: index * 1000 - 4000,
+      endedAt: index * 1000 - 1000,
+      failure: "gateway-owns-state",
+    }));
+    raw.accountSave = {
+      saved: false,
+      attempts: 30,
+      totalMs: 33_000,
+      status: 1,
+      signal: null,
+      ms: 3000,
+      failure: "gateway-owns-state",
+      leadMs: 3100,
+      tries,
+      gatewayProcess: { oldLastSeenAt: 2250, newFirstSeenAt: 9750, samples: 120 },
+    };
+    const result = assertPublic(publicResult(raw));
+    expect(result.accountSave!.tries).toEqual(tries.slice(0, 24));
+    expect(result.accountSave).toMatchObject({
+      attempts: 30,
+      leadMs: 3100,
+      gatewayProcess: { oldLastSeenAt: 2250, newFirstSeenAt: 9750, samples: 120 },
+    });
+    raw.accountSave = {
+      ...raw.accountSave,
+      status: null,
+      signal: "SIGKILL",
+      failure: "timed-out",
+      tries: [{ startedAt: -3000, endedAt: null, failure: null }],
+      gatewayProcess: null,
+    };
+    expect(assertPublic(publicResult(raw)).accountSave).toMatchObject({
+      signal: "SIGKILL",
+      failure: "timed-out",
+      tries: [{ startedAt: -3000, endedAt: null, failure: null }],
+      gatewayProcess: null,
+    });
+    // Free text never reaches the result: reasons and signals fall back to "other".
+    raw.accountSave = {
+      ...raw.accountSave,
+      failure: REFUSAL,
+      signal: seeded("SIG"),
+      status: TOKEN as never,
+      tries: [{ startedAt: TOKEN as never, endedAt: 1, failure: seeded("refused") }],
+      gatewayProcess: { oldLastSeenAt: EMAIL as never, newFirstSeenAt: 1, samples: TOKEN as never },
+    };
+    const text = JSON.stringify(assertPublic(publicResult(raw)));
+    expect(text).not.toContain("profile-id");
+    for (const value of SEEDED) expect(text).not.toContain(value);
+    expect(publicResult(raw).accountSave).toMatchObject({
+      failure: "other",
+      signal: "other",
+      status: null,
+      tries: [{ startedAt: null, endedAt: 1, failure: "other" }],
+      gatewayProcess: { oldLastSeenAt: null, newFirstSeenAt: 1, samples: 0 },
+    });
+    // And the check's own last guard refuses it if it got there anyway.
+    const checked = publicResult(rawResult());
+    const save = checked.accountSave!;
+    for (const failure of [REFUSAL, seeded("refused")]) {
+      expect(() => assertPublic({ ...checked, accountSave: { ...save, failure } })).toThrow(
+        /unlisted value at result\.accountSave\.failure/,
+      );
+      expect(() =>
+        assertPublic({
+          ...checked,
+          accountSave: { ...save, tries: [{ startedAt: 0, endedAt: 1, failure }] },
+        }),
+      ).toThrow(/unlisted value at result\.accountSave\.tries\[0\]\.failure/);
+    }
+    expect(() => assertPublic({ ...checked, accountSave: { ...save, signal: "SIGWHAT" } })).toThrow(
+      /unlisted value at result\.accountSave\.signal/,
+    );
+    const long = Array.from({ length: 25 }, () => ({ startedAt: 0, endedAt: 1, failure: null }));
+    expect(() => assertPublic({ ...checked, accountSave: { ...save, tries: long } })).toThrow(
+      /too long a list at result\.accountSave\.tries/,
+    );
+  });
+});
 
 describe("Packaged first run pictures", () => {
   it("recognises the screens the walk captures, a sheet before what is under it", () => {
