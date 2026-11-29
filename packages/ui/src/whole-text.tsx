@@ -5,7 +5,7 @@
 // read is kept here, outside the state, for the open conversation only, at most
 // `MAX_WHOLE_ITEMS` items, and let go with the conversation.
 
-import { GATEWAY_CUT_NOTE, type TranscriptItem } from "@clawtrate/core";
+import { GATEWAY_CUT_NOTE, OVERSIZED_PLACEHOLDER, type TranscriptItem } from "@clawtrate/core";
 import {
   createContext,
   useContext,
@@ -213,11 +213,22 @@ export function useWholeReads(
 const withoutNote = (text: string, clipped: boolean | undefined) =>
   clipped && text.endsWith(GATEWAY_CUT_NOTE) ? text.slice(0, -GATEWAY_CUT_NOTE.length) : text;
 
+/** Text blocks joined as a message shows them: the non-blank ones, a blank line between. */
+const joined = (blocks: Array<{ text: string; clipped?: boolean | undefined }>) => ({
+  text: blocks
+    .map((block) => block.text)
+    .filter((each) => each.trim())
+    .join("\n\n"),
+  clipped: blocks.some((block) => block.clipped === true),
+});
+
 /**
  * A message's words in an item read whole: for a person's message all its text; for a bot's
- * bubble the block of its row that the shown text begins (the gateway's note left out of the
- * comparison when the gateway marked the text cut). `clipped` when the gateway cut what the
- * read gave too. Null when the item no longer holds it.
+ * bubble the block at its place in its row (`part`), still beginning with the shown text (the
+ * gateway's note left out of the comparison when the gateway marked the text cut). A row the
+ * gateway left out shows only its placeholder, which the words read are not expected to begin
+ * with: it is the row by its item and id, all of its text. `clipped` when the gateway cut what
+ * the read gave too. Null when the item no longer holds it.
  */
 export function wholeOf(
   whole: TranscriptItem,
@@ -226,24 +237,26 @@ export function wholeOf(
     text: string;
     messageId?: string | undefined;
     clipped?: boolean | undefined;
+    part?: number | undefined;
   },
 ): { text: string; clipped: boolean } | null {
   const texts = whole.blocks.flatMap((block) => (block.kind === "text" ? [block] : []));
   const start = withoutNote(shown.text, shown.clipped);
+  const leftOut = shown.clipped === true && shown.text === OVERSIZED_PLACEHOLDER;
   if (shown.role === "user") {
-    const text = texts
-      .map((block) => block.text)
-      .filter((each) => each.trim())
-      .join("\n\n");
-    return text.startsWith(start.trimEnd())
-      ? { text, clipped: texts.some((block) => block.clipped === true) }
-      : null;
+    const all = joined(texts);
+    return leftOut || all.text.startsWith(start.trimEnd()) ? all : null;
   }
-  const found = texts.find(
-    (block) =>
-      (shown.messageId === undefined || block.messageId === shown.messageId) &&
-      block.text.startsWith(start),
+  const row = texts.filter(
+    (block) => shown.messageId === undefined || block.messageId === shown.messageId,
   );
+  if (leftOut) return row.length > 0 ? joined(row) : null;
+  const found =
+    shown.part === undefined
+      ? row.find((block) => block.text.startsWith(start))
+      : row[shown.part]?.text.startsWith(start)
+        ? row[shown.part]
+        : undefined;
   return found ? { text: found.text, clipped: found.clipped === true } : null;
 }
 
@@ -267,6 +280,7 @@ export async function wholeMessageText(
     ...message,
     messageId: cut.messageId,
     clipped: cut.clipped,
+    part: cut.part,
   });
   if (whole === null) throw new Error(CUT_WORDS.gone);
   if (whole.clipped) throw new Error(CUT_WORDS.gatewayCut);
@@ -305,7 +319,13 @@ function useShown(
   const state = cut ? reads?.get(cut.itemId) : undefined;
   const read =
     state?.status === "read" && cut
-      ? wholeOf(state.item, { role, text, messageId: cut.messageId, clipped: cut.clipped })
+      ? wholeOf(state.item, {
+          role,
+          text,
+          messageId: cut.messageId,
+          clipped: cut.clipped,
+          part: cut.part,
+        })
       : null;
   return {
     text: read?.text ?? text,
