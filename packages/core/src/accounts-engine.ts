@@ -827,11 +827,11 @@ export class AccountsEngine {
                 }),
               current,
             ).then(async (answer) => {
-                // The bot's own provider first, so its account stays within the caps (#823).
-                const view = readBotView(answer, providerOf(entryOf(await config, agentId)));
-                if (agentId && !view.unavailable) await arrived(agentId, view, seq);
-                return view;
-              }),
+              // The bot's own provider first, so its account stays within the caps (#823).
+              const view = readBotView(answer, providerOf(entryOf(await config, agentId)));
+              if (agentId && !view.unavailable) await arrived(agentId, view, seq);
+              return view;
+            }),
           ),
         ),
       );
@@ -2033,8 +2033,8 @@ export class AccountsEngine {
       const other = ctx.bots().find((bot) => bot.id !== signIn.forBot)?.id ?? null;
       // Neither read is shown as the bot's order, but one that fails is its newest attempt, as
       // a failed Check now: a press begun before it sends nothing after it. One after the other,
-      // never at once: on OpenClaw 2026.11.10 a refreshed read replaces the account catalogue
-      // another refreshed read is reading, which then fails (#1008).
+      // never at once, and only after the save has answered: OpenClaw refreshes its accounts
+      // after a save behind every refreshing read in flight (#1008).
       const read = async (agentId: string) => {
         const { seq, out } = this.statusRead(ctx, [agentId], (seq) =>
           this.untilReady(

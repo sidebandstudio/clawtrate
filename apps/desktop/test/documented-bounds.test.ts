@@ -36,6 +36,7 @@ import {
 import { readFileSync } from "node:fs";
 import { assert, describe, expect, it } from "vitest";
 import {
+  ACCOUNT_STATUS_WAIT_MS,
   FIRST_BOT_ACCOUNT_CHECK_MS,
   FIRST_BOT_PROBE_MS,
 } from "../../../packages/core/src/accounts.ts";
@@ -80,6 +81,10 @@ it("F-504: the first bot's setup documents its waiting limits", () => {
   expect(lastCell("First-bot setup sheet")).toBe(written(FIRST_BOT_RECONNECT_WAIT_MS));
   expect(lastCell("First-bot reconnect re-read")).toBe(written(FIRST_BOT_REREAD_MS));
   expect(lastCell("First-bot later re-read")).toBe(written(FIRST_BOT_REREAD_SLOW_MS));
+});
+
+it("#1008: a bot's account status that isn't ready yet documents its wait", () => {
+  expect(lastCell("Account status read again")).toBe(written(ACCOUNT_STATUS_WAIT_MS));
 });
 
 /** The bound at `path` beneath `bound`: field names, `item` for a list's item, `value` for a map's. */

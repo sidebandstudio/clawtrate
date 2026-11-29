@@ -43,10 +43,10 @@ export const MAX_LOCK_CHECKS = 32;
 export const ACCOUNT_READ_CONCURRENCY = 4;
 /**
  * How long a read of a bot's account status waits, in all, while the gateway answers that the
- * status isn't ready yet (#1008): OpenClaw 2026.11.10 rebuilds its account catalogue after an
- * account changes, and answers the reads meanwhile as not ready. The read's own waits are
- * `readAgain`'s; past them it settles on the last answer, and a sign-in says "Signed in, not
- * confirmed".
+ * status isn't ready yet (#1008): OpenClaw rebuilds its account catalogue after an account
+ * changes, and 2026.11.10 and later refuse a refreshed read whose catalogue was replaced under it.
+ * The read's own waits are `readAgain`'s; past them it settles on the last answer, and a sign-in
+ * says "Signed in, not confirmed".
  */
 export const ACCOUNT_STATUS_WAIT_MS = READ_AGAIN_WAIT_MS;
 /** A label: trimmed, 1 to 32 characters (bots.md section 22). */
