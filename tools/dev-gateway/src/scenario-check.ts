@@ -1807,6 +1807,57 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
     },
   },
   {
+    // #1299: Clawtrate sends a message again under its own id; the gateway answers by its input.
+    name: "a queued message sent again under its own id, then after a stop",
+    covers: ["#slow"],
+    run: async (h) => {
+      const key = await h.session("main", "resend-same-id");
+      const first = await h.start("plain", key, "#slow 12");
+      await h
+        .op("plain")
+        .waitFor(
+          "the first run's reasoning",
+          (e) => isAgent("thinking")(e) && rec(e.payload).runId === first.runId,
+        );
+      const params = {
+        sessionKey: key,
+        message: "#text",
+        idempotencyKey: `resend-${Date.now().toString(36)}`,
+        queueMode: "followup",
+      };
+      const send = () =>
+        h
+          .op("plain")
+          .request("chat.send", params)
+          .then(
+            (ok) => ({ ok }),
+            (error: { gatewayCode?: string; details?: unknown }) => ({ error }),
+          );
+      expect("ok" in (await send()), "the queued message is taken");
+      // Still queued, its sender still connected: the gateway says it is under way.
+      const again = await send();
+      same(again, { ok: { runId: params.idempotencyKey, status: "in_flight" } }, "sent again");
+      same(
+        await h.op("plain").request("chat.abort", { sessionKey: key }),
+        { ok: true, aborted: true, runIds: [first.runId] },
+        "chat.abort result",
+      );
+      await h.wait(first, 30_000);
+      first.expectCalls([]);
+      first.expectEnd("aborted", null);
+      // Stopped before it ran: 2026.11.12 refuses the id; earlier versions answer the first send.
+      const stopped = await send();
+      if (shape().resendStoppedRefused) {
+        const error = "error" in stopped ? stopped.error : {};
+        same(
+          [error.gatewayCode, rec(error.details).reason],
+          ["INVALID_REQUEST", "chat-input-cancelled"],
+          "sent again after the stop",
+        );
+      } else expect("ok" in stopped, "sent again after the stop, it is answered");
+    },
+  },
+  {
     name: "a steer into a slow tool",
     covers: ["#slow-tool"],
     run: async (h) => {
