@@ -1,0 +1,45 @@
+// The send menu on iPhone (conversation.md, section 15, "The menu" and "Phone"): the desktop's
+// items, in the system's sheet, from the mode word during a run and from a touch and hold on
+// Send, and as VoiceOver's actions on both. During a run: "Request a steer", or "Hold until you
+// answer" while a question is pending, then "Queue after this turn" and "Start as new task", the
+// current mode marked; with no run, "Send" and "Start as new task". A new task takes no files
+// (core's `createTask` carries none), so with files the sheet leaves it out and says why, in the
+// desktop's words. Pure, so the unit tests cover it.
+
+import { sendName, type ComposerView, type SendMode } from "../../../../packages/ui/src/live.ts";
+
+/** What an item does: send as that mode, or start a new task with the message. */
+export type SendChoice = SendMode | "new-task";
+export type SendItem = { choice: SendChoice; label: string; checked: boolean };
+
+export const SEND_MENU_WORDS = {
+  title: "How to send",
+  /** The mode word's name, as the desktop's: "How to send: Steer". */
+  modeWord: (word: string) => `How to send: ${word}`,
+  newTask: "Start as new task",
+  noFiles: "A new task can't take files yet. Send them in this task, or remove them first.",
+  notStarted: "Couldn't start a new task.",
+  started: "Started as a new task",
+  cancel: "Cancel",
+} as const;
+
+/** The widest the mode word's pill is: its word shrinks to fit, so the composer stays one row. */
+export const MODE_WORD_MAX = 80;
+
+/** The menu's items, the desktop's (`Composer.tsx`, `menuEntries`); `files`: the draft has some. */
+export function sendMenu(view: Pick<ComposerView, "menu" | "mode">, files: boolean): SendItem[] {
+  const items: SendItem[] =
+    view.menu === "idle"
+      ? [{ choice: "send", label: sendName("send"), checked: false }]
+      : [
+          view.menu === "hold"
+            ? { choice: "hold", label: sendName("hold"), checked: true }
+            : { choice: "steer", label: sendName("steer"), checked: view.mode === "steer" },
+          { choice: "queue", label: sendName("queue"), checked: view.mode === "queue" },
+        ];
+  if (files) return items;
+  return [...items, { choice: "new-task", label: SEND_MENU_WORDS.newTask, checked: false }];
+}
+
+/** An item as the sheet shows it: the current mode marked. */
+export const sheetLabel = (item: SendItem) => (item.checked ? `✓ ${item.label}` : item.label);

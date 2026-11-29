@@ -40,6 +40,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-020 F-323:", // 16 (9 to 20)
     "F-002:", // new, not timed yet
     "F-022 F-056 F-277 F-278:", // new, not timed yet
+    "F-061 F-096 F-280 F-281 F-282:", // new, not timed yet
   ],
   [
     "on iPhone at the largest text size", // 12 (7 to 15), with the job's pairing
@@ -82,6 +83,7 @@ export const OWN_START: readonly string[] = [
   "F-112 F-113 F-114 F-292 F-302 F-303:", // pairs with write at a protected address of its own
   "F-243 F-260 F-283:", // pairs with write at a protected address of its own
   "F-070 F-071:", // pairs with write at a protected address of its own
+  "F-061 F-096 F-280 F-281 F-282:", // pairs with write at a protected address of its own
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */

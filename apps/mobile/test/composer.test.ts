@@ -69,6 +69,7 @@ vi.mock("react-native", async () => {
     }),
     KeyboardAvoidingView: "KeyboardAvoidingView",
     useWindowDimensions: () => native.window,
+    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       sendAccessibilityEvent: (node: unknown, event: string) => {

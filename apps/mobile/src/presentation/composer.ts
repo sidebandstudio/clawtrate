@@ -41,14 +41,15 @@ export function newTaskBody(bot: string): string {
   return `Say what you need, and ${bot} will take it from there.`;
 }
 
-/** The composer during a run, with the iPhone's placeholder. */
+/** The composer during a run, with the iPhone's placeholder; `chosen`, the mode the menu set. */
 export function composerView(
   transcript: Transcript | undefined,
   bot: string,
   connected: boolean,
   answersHere = false,
+  chosen: "steer" | "queue" | null = null,
 ): ComposerView {
-  const view = composerFor(transcript, { bot, connected, chosen: null });
+  const view = composerFor(transcript, { bot, connected, chosen });
   if (view.placeholder === `Message ${bot}`) return { ...view, placeholder: `Ask ${bot}` };
   if (view.placeholder === `Answer above, or message ${bot}`)
     return {

@@ -128,7 +128,7 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     expect(online("queued")).toBe("waiting | Queued | Cancel=cancelQueued");
     // The phone draws no question: the row says where it is answered.
     expect(online("held")).toBe(
-      "waiting | Held until you answer | Answer it in Clawtrate on your computer. | Cancel=cancelQueued",
+      "waiting | Held until you answer | Answer it in Clawtrate on your computer. | Edit=takeBackMessage,Cancel=cancelQueued",
     );
   });
 
@@ -199,6 +199,25 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     );
     expect(shown.map((row) => (row.kind === "outgoing" ? said(row) : row.kind))).toEqual([
       "waiting | Failed to send | danger | Delete=deleteMessage",
+    ]);
+  });
+
+  it("F-280, F-421: a queued one offers Send now only while its run goes on, not while it stops; held, Edit; where the connection doesn't write, only Cancel", () => {
+    const shelf = (state: Run["state"], status: OutgoingStatus, writes = true) =>
+      withOutgoing(
+        [],
+        transcript({ runs: [run(state)], outbox: [message(status, { mode: "queue" })] }),
+        true,
+        "Otto",
+        writes,
+      ).map((row) => (row.kind === "outgoing" ? said(row) : row.kind));
+    expect(shelf("running", "queued")).toEqual([
+      "waiting | Queued | Send now=sendQueuedNow,Cancel=cancelQueued",
+    ]);
+    expect(shelf("stopping", "queued")).toEqual(["waiting | Queued | Cancel=cancelQueued"]);
+    expect(shelf("running", "queued", false)).toEqual(["waiting | Queued | Cancel=cancelQueued"]);
+    expect(shelf("running", "held", false)).toEqual([
+      "waiting | Held until you answer | Answer it in Clawtrate on your computer. | Cancel=cancelQueued",
     ]);
   });
 

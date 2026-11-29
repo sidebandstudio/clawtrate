@@ -81,6 +81,7 @@ vi.mock("react-native", async () => {
     ),
     KeyboardAvoidingView: "KeyboardAvoidingView",
     useWindowDimensions: () => native.window,
+    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
       announceForAccessibilityWithOptions: () => {},
       sendAccessibilityEvent: () => {},
@@ -282,6 +283,7 @@ function fakePickers(): FakePickers {
       if (pickers.unreadable.has(uri)) throw new Error("The file is gone.");
       return pickers.content.get(uri)!;
     },
+    write: async () => "file:///cache/Edited/1",
     remove: (uri) => void pickers.removed.push(uri),
     sweep: () => {},
   };

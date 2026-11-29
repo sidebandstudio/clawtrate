@@ -8,7 +8,8 @@
 // its actions as a card in the engine's words that opens in place (`ActionCard`),
 // the reader's place held while it opens, and what a running task
 // is doing follow, with your messages core holds until history has them and
-// how a run you stopped ended (presentation/outbox.ts). Jump to latest takes a
+// how a run you stopped ended (presentation/outbox.ts), a waiting one's buttons
+// acting where the chat was opened (`useShelf`). Jump to latest takes a
 // reader who is not at the end there. At the foot, above the keyboard, is the
 // composer where the connection writes, and until then the read-only
 // explanation with its request for access (`Access`). Nothing shown
@@ -65,6 +66,7 @@ import { BotFiles } from "../components/BotFiles.tsx";
 import { Composer } from "../components/Composer.tsx";
 import { useOutside } from "../components/ComposerMenu.tsx";
 import { Outgoing } from "../components/Outgoing.tsx";
+import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { GatewayEvent } from "../components/GatewayEvent.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import {
@@ -157,17 +159,18 @@ type OpenedEvent = {
   newBelow: boolean;
 };
 
-/** Your message in the outbox, with its files and core's commands under it. */
+/** Your message in the outbox, with its files and core's commands under it (`useShelf`). */
 function MessageOut({
   row,
   taskKey,
   onScreen,
+  shelf,
 }: {
   row: OutgoingRow;
   taskKey: string;
   onScreen: boolean;
+  shelf: Shelf | undefined;
 }) {
-  const { send } = useRuntime();
   return (
     <Outgoing
       row={row}
@@ -176,9 +179,8 @@ function MessageOut({
           <SentFiles taskKey={taskKey} messageKey={row.id} files={row.files} onScreen={onScreen} />
         )
       }
-      onAction={(command) =>
-        void send({ type: command, key: taskKey, messageId: row.id }).catch(() => {})
-      }
+      note={shelf?.notes.get(row.id) ?? null}
+      onAction={(command) => shelf?.act(row.id, command)}
     />
   );
 }
@@ -235,9 +237,12 @@ function RowView({
   cards,
   column = { above: false, below: false },
   onEventDisclosureChange,
+  shelf,
 }: {
   row: ShownRow;
   taskKey?: string;
+  /** What a waiting message's buttons do (`useShelf`). */
+  shelf?: Shelf;
   /** The row has come on screen: its pictures are read. */
   onScreen?: boolean;
   /** For a bot's files: where the history they come from was read, and whether this connection loads them. */
@@ -337,7 +342,7 @@ function RowView({
       return (
         <>
           <OutboxQuote env={actions} messageId={row.id} />
-          <MessageOut row={row} taskKey={taskKey} onScreen={onScreen} />
+          <MessageOut row={row} taskKey={taskKey} onScreen={onScreen} shelf={shelf} />
         </>
       );
     case "ending":
@@ -633,6 +638,20 @@ export function Chat({
     opened,
   });
   const cards = useActionCards(task.key, transcript, state.connection, opened, taskOpen);
+  // A waiting message's buttons; Edit puts it back in the field, with its reply, and the focus.
+  const [edited, setEdited] = useState(0);
+  const shelf = useShelf({
+    taskKey: task.key,
+    transcript,
+    botName: bot.name,
+    connection: state.connection,
+    opened,
+    replying: actions.replying,
+    onEdited: (quote) => {
+      if (quote) actions.env?.reply(quote);
+      setEdited((count) => count + 1);
+    },
+  });
 
   // The strip's phase: after a drop it says what failed, and the chat doesn't repeat it.
   const phase = useSyncPhase(state, task.key);
@@ -989,6 +1008,7 @@ export function Chat({
                       cards={cards}
                       column={{ above, below }}
                       onEventDisclosureChange={eventDisclosureChanged}
+                      shelf={shelf}
                     />
                   ),
                 )
@@ -1162,7 +1182,9 @@ export function Chat({
             autoFocus={autoFocus}
             replyToId={actions.replying?.messageId ?? null}
             quote={actions.replying}
+            focusAt={edited}
             outside={outside}
+            onStarted={() => actions.clearReply()}
             onSent={(replied, messageId, chosen) => {
               toEnd();
               if (replied) actions.clearReply(replied);

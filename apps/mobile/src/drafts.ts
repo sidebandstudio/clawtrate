@@ -17,11 +17,14 @@
 // A skill or command chosen from "/" is the draft's chip (`chip`), kept with its words under the
 // same key, across launches too, and only for a gateway that has named itself. Words handed to
 // core take the chip with them, as the text it sends in front (`sentText`); a send refused brings
-// both back.
+// both back. What each send was pressed with (its words apart from its chip, the chip, and the
+// message it replied to) is kept with it in memory only, while it is held, so Edit puts back
+// exactly that (`pressed`).
 // The kept drafts are one stored item, written again after each change, one write at a time, so
 // a later draft is never overwritten by an earlier one.
 
 import type { ClawtrateState, ConnectionState, KeyValueStore, MenuRow } from "@clawtrate/core";
+import type { ReplyTarget } from "./presentation/message-actions.ts";
 
 /** The stored item that holds every draft, oldest first. */
 export const DRAFTS_KEY = "drafts";
@@ -40,6 +43,9 @@ export type Held = {
    */
   tracked(): boolean;
 };
+
+/** What a Send was pressed with: the words apart from their chip, the chip, and the reply's quote. */
+export type Pressed = { words: string; chip: MenuRow | null; quote: ReplyTarget | null };
 
 export type Drafts = {
   /** The draft for a key (`draftKey`): "" when there is none, or until `ready`. */
@@ -63,7 +69,9 @@ export type Drafts = {
    * Keep words being sent from this draft, its chip's text in front; `bot` for a new task's first
    * message, `files` the number of files sent with them. The words and the chip leave the draft.
    */
-  hold(key: string, text: string, bot?: string, files?: number): Held;
+  hold(key: string, text: string, bot?: string, files?: number, pressed?: Pressed): Held;
+  /** What the message `id`, still held here, was pressed with (`hold`); null when not known. */
+  pressed(id: string): Pressed | null;
   /**
    * A deleted task's draft (`draftKey`) and the words held from it go: none is sent or brought back
    * on a later launch.
@@ -177,6 +185,8 @@ type Holding = {
   files: number;
   /** Forget or Drop ended the draft they came from: nothing of them comes back. */
   ended: boolean;
+  /** What Send was pressed with; in memory only. */
+  pressed: Pressed | null;
 };
 
 export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts {
@@ -425,8 +435,9 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       return { key: draftKey({ gatewayId: shown, target: connection.target }, task) };
     },
     returned: (key) => returned.has(key),
+    pressed: (id) => held.find((each) => each.id === id)?.pressed ?? null,
     lostFiles: (key) => lost.has(key),
-    hold: (key, text, bot, files = 0) => {
+    hold: (key, text, bot, files = 0, pressed) => {
       const each: Holding = {
         key,
         text,
@@ -436,6 +447,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         recorded: false,
         files,
         ended: false,
+        pressed: pressed ?? null,
       };
       held.push(each);
       const lostAt = lost.delete(key) ? clears : null;

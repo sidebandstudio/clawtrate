@@ -3060,6 +3060,114 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-061 F-096 F-280 F-281 F-282: on iPhone, paired with write, during a run the mode word opens the send menu in the system's sheet; Queue after this turn waits as Queued, Send now steers it into the run, Cancel takes one away, and Start as new task starts one under the same bot while this chat stays open", async () => {
+    const { key } = await gatewayTask("marlow", "Send modes check");
+    const queued = "Queued from the iPhone";
+    const cancelled = "Cancelled from the iPhone";
+    const started = "A new task from the iPhone";
+    const before = new Set((await sessions()).map((row) => row.key));
+    let created: string | null = null;
+    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
+    /** Open the mode word's sheet and choose in it. */
+    const menu = (choice: string): Step[] => [
+      tap({ id: "mode-word" }),
+      waitFor(lit(choice), 10_000),
+      tap(lit(choice)),
+    ];
+    const unhold = holdStreamCompletion(key);
+    onTestFinished(unhold);
+    try {
+      // Paired with write at a protected address of its own, as F-002 pairs.
+      front = await protectedFront(Number(new URL(env.gateway).port));
+      launch({ fresh: true, devGateway: front.url });
+      await steps("modes-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the app's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      await steps("modes-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "bot-marlow" }, 60_000),
+        tap({ id: "bot-marlow" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "composer-field" }, 120_000),
+      ]);
+      // A run held open until the check ends; with words, the mode word reads Steer.
+      await steps("modes-queue", [
+        typeInto("composer-field", "#stream 20"),
+        tap({ id: "send" }),
+        waitFor({ id: "stop", text: "Stop Marlow" }, 120_000),
+        typeInto("composer-field", queued),
+        waitFor({ id: "mode-word", text: "How to send: Steer" }, 10_000),
+        ...menu("Queue after this turn"),
+        waitFor({ id: "mode-word", text: "How to send: Queue" }, 10_000),
+        tap({ id: "send" }),
+        waitFor({ id: "outgoing-caption", text: "Queued" }, 30_000),
+        see({ id: "outgoing-sendQueuedNow", text: "Send now" }),
+      ]);
+      await shoot("modes-queued");
+      // Send now: a steer into the run. The mode holds, so the next one waits too, and Cancel
+      // takes it away.
+      await steps("modes-send-now", [
+        tap({ id: "outgoing-sendQueuedNow" }),
+        waitGone({ id: "outgoing-sendQueuedNow" }, 30_000),
+        typeInto("composer-field", cancelled),
+        tap({ id: "send" }),
+        waitFor({ id: "outgoing-cancelQueued" }, 30_000),
+        tap({ id: "outgoing-cancelQueued" }),
+        waitGone({ text: lit(cancelled) }, 30_000),
+      ]);
+      // Start as new task: this chat stays, its draft clears, and the task is the bot's.
+      await steps("modes-new-task", [
+        typeInto("composer-field", started),
+        ...menu("Start as new task"),
+        waitGone({ id: "send" }, 30_000),
+        see({ id: "transcript" }),
+        notSee({ text: lit(started) }),
+      ]);
+      created = await until("the task Start as new task made", async () => {
+        for (const row of await sessions()) {
+          if (before.has(row.key) || !row.key.startsWith("agent:marlow:")) continue;
+          if (
+            await storedAt(row.key, started).then(
+              () => true,
+              () => false,
+            )
+          )
+            return row.key;
+        }
+        return null;
+      });
+      // Once the run ends, its history holds the steer, and never the cancelled one.
+      unhold();
+      await until(
+        "the steer in the task's history",
+        () =>
+          storedAt(key, queued).then(
+            () => true,
+            () => null,
+          ),
+        120_000,
+      );
+      await expect(storedAt(key, cancelled)).rejects.toThrow();
+    } finally {
+      unhold();
+      await front?.close();
+      for (const each of [key, created])
+        if (each)
+          await gatewayCall("sessions.delete", { key: each, deleteTranscript: true }).catch(
+            () => {},
+          );
+    }
+  });
+
   it("F-112 F-113 F-114 F-292 F-302 F-303: on iPhone, paired with write, a bot's question is a card with its lettered options, their grey second lines, Dismiss and Type your own answer while the chat says Waiting for you; a tap answers it and the card folds to the letter and the answer, several answers go together, a typed answer goes as typed with the field and its Send above the keyboard, and Dismiss folds the card to Dismissed", async () => {
     const { key } = await gatewayTask("pip", "Question check");
     const route = "Which route should I plan for Saturday?";
