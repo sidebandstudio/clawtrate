@@ -57,6 +57,7 @@ import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.
 import { WebSocket, WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
+import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
 import { LINK_WORDS } from "../src/markdown.ts";
@@ -143,7 +144,7 @@ import {
   type ReportLine,
   type Step,
 } from "./harness.ts";
-import { F017_RUN, f020Runs, startHeld, type HeldRun } from "./held-runs.ts";
+import { F017_RUN, f020Runs, startHeld, triedAgain, type HeldRun } from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
@@ -1283,7 +1284,10 @@ describe("the iOS app", () => {
       home.get("home")![0]!.x2,
       (line) => void annotate(line),
     );
-    await steps("open-run", runs.first.held["open-run"]);
+    const opened = await steps("open-run", runs.first.held["open-run"]);
+    // Whether the first open needed Try again (#843), said in the run's report.
+    const retried = triedAgain(opened);
+    if (retried) await annotate(retried.message, retried.type);
     await shoot("running");
 
     // Disconnected by the person while the run goes on: the chat says so, in the off colour.
@@ -2896,6 +2900,99 @@ describe("the iOS app", () => {
       await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
         () => {},
       );
+    }
+  });
+
+  it("F-068 F-073 F-097 F-106: on iPhone, paired with write, a message typed in a task's chat is sent, shows once and gets the bot's reply, a draft stays with its task, and Stop stops a run going on and says that it stopped", async () => {
+    const { key } = await gatewayTask("marlow", "Composer check");
+    const hello = "Hello from the iPhone check";
+    const draft = "A draft kept for later";
+    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
+    try {
+      // Paired with write at a protected address of its own, as F-002 pairs.
+      front = await protectedFront(Number(new URL(env.gateway).port));
+      launch({ fresh: true, devGateway: front.url });
+      await steps("composer-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the app's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      await steps("composer-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "bot-marlow" }, 60_000),
+        tap({ id: "bot-marlow" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "transcript" }, 20_000),
+      ]);
+      await steps("composer-ready", [
+        waitFor({ id: "composer-field" }, 120_000),
+        notSee({ id: "read-only" }),
+        notSee({ id: "send" }),
+      ]);
+      await shoot("composer-empty");
+
+      // Sent: it shows at once, then once as history holds it, and the bot answers.
+      await steps("composer-send", [
+        typeInto("composer-field", hello),
+        waitFor({ id: "send" }, 10_000),
+        tap({ id: "send" }),
+        waitFor({ text: lit(hello) }, 30_000),
+        // The reply's words are on the bubble's child, not on `turn-bot` itself.
+        waitFor({ text: `${lit(NO_REPLY_WRITTEN)}.*` }, 180_000),
+        waitGone({ id: "outgoing" }, 60_000),
+        notSee({ id: "send" }),
+      ]);
+      const history = await gatewayCall<{ messages?: Array<{ role?: string }> }>("chat.history", {
+        sessionKey: key,
+        limit: 40,
+      });
+      expect(
+        (history.messages ?? []).filter(
+          (m) => m.role === "user" && JSON.stringify(m).includes(hello),
+        ),
+      ).toHaveLength(1);
+      await shoot("composer-replied");
+
+      // A draft stays with its task: Back and in again, it is still in the field.
+      await steps("composer-draft", [
+        typeInto("composer-field", draft),
+        tap({ id: "back", text: "Back to Marlow's tasks" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "composer-field", text: lit(draft) }, 20_000),
+      ]);
+
+      // Stop: beside Send while the run goes on; pressed, the run stops and the chat says so.
+      // "Stopping…" lasts only as long as the gateway's abort, too short to wait for here; the
+      // unit tests see it (composer.test.ts, F-097).
+      const unhold = holdStreamCompletion(key);
+      onTestFinished(unhold);
+      await steps("composer-run", [
+        typeInto("composer-field", "#stream 20"),
+        tap({ id: "send" }),
+        waitFor({ id: "stop", text: "Stop Marlow" }, 120_000),
+        waitFor({ id: "running" }, 60_000),
+      ]);
+      await shoot("composer-running");
+      await steps("composer-stop", [
+        tap({ id: "stop" }),
+        waitFor({ text: "Stopped.*Completed actions are not undone\\." }, 120_000),
+        waitFor({ id: "stop-note" }),
+        notSee({ id: "stop" }),
+        notSee({ id: "stopping" }),
+      ]);
+      unhold();
+      await shoot("composer-stopped");
+    } finally {
+      await front?.close();
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
     }
   });
 });
