@@ -5,7 +5,7 @@
 // read is kept here, outside the state, for the open conversation only, at most
 // `MAX_WHOLE_ITEMS` items, and let go with the conversation.
 
-import { GATEWAY_CUT_NOTE, type TranscriptItem } from "@clawtrate/core";
+import { type TranscriptItem } from "@clawtrate/core";
 import {
   createContext,
   useContext,
@@ -17,25 +17,10 @@ import {
 } from "react";
 import { useBridge } from "./bridge.tsx";
 import { Markdown } from "./Markdown.tsx";
-import { cutOf, type CutRef } from "./message-words.ts";
+import { CUT_WORDS, wholeOf, type CutRef } from "./message-words.ts";
 
 // A message's cut mark lives in `message-words.ts`, beside the message a Copy takes.
-export { cutOf, type CutRef };
-
-/** The words beside a message shown only in part. */
-export const CUT_WORDS = {
-  notice: "Only the start of this message is shown.",
-  showAll: "Show all",
-  /** After it, the reason in Clawtrate's words: core's, or the gateway's own answer as said. */
-  readFailed: "Couldn't read the rest:",
-  copyFailed: "Couldn't copy:",
-  gone: "The gateway no longer has this message.",
-  /** A whole read the gateway cut too: past what any read gives, or a row it leaves out. */
-  gatewayCut: "The gateway sends only the start of this message.",
-  /** A read whose answer came after the conversation changed. */
-  changed: "This conversation changed before the gateway answered. Try again.",
-  live: "Only the start shows until the reply ends.",
-} as const;
+export { CUT_WORDS, cutOf, wholeMessageText, type CutRef } from "./message-words.ts";
 
 /** Items a conversation keeps read whole, or failed, at once; one more lets the oldest go. */
 export const MAX_WHOLE_ITEMS = 8;
@@ -207,70 +192,6 @@ export function useWholeReads(
   useEffect(() => reads.setSource(source), [reads, source]);
   useEffect(() => () => reads.close(), [reads]);
   return reads;
-}
-
-/** A text as shown, without the note the gateway put after a text it cut, when it is there. */
-const withoutNote = (text: string, clipped: boolean | undefined) =>
-  clipped && text.endsWith(GATEWAY_CUT_NOTE) ? text.slice(0, -GATEWAY_CUT_NOTE.length) : text;
-
-/**
- * A message's words in an item read whole: for a person's message all its text; for a bot's
- * bubble the block of its row that the shown text begins (the gateway's note left out of the
- * comparison when the gateway marked the text cut). `clipped` when the gateway cut what the
- * read gave too. Null when the item no longer holds it.
- */
-export function wholeOf(
-  whole: TranscriptItem,
-  shown: {
-    role: "user" | "assistant";
-    text: string;
-    messageId?: string | undefined;
-    clipped?: boolean | undefined;
-  },
-): { text: string; clipped: boolean } | null {
-  const texts = whole.blocks.flatMap((block) => (block.kind === "text" ? [block] : []));
-  const start = withoutNote(shown.text, shown.clipped);
-  if (shown.role === "user") {
-    const text = texts
-      .map((block) => block.text)
-      .filter((each) => each.trim())
-      .join("\n\n");
-    return text.startsWith(start.trimEnd())
-      ? { text, clipped: texts.some((block) => block.clipped === true) }
-      : null;
-  }
-  const found = texts.find(
-    (block) =>
-      (shown.messageId === undefined || block.messageId === shown.messageId) &&
-      block.text.startsWith(start),
-  );
-  return found ? { text: found.text, clipped: found.clipped === true } : null;
-}
-
-/**
- * What Copy takes of a message: its text, or for one drawn in part its whole text, read first.
- * Rejects with the reason, in words, when it can't be read whole: nothing shortened is copied
- * instead.
- */
-export async function wholeMessageText(
-  message: {
-    role: "user" | "assistant";
-    text: string;
-    cut?: CutRef | undefined;
-  },
-  reads: Pick<WholeReads, "read"> | null,
-): Promise<string> {
-  const cut = message.cut;
-  if (!cut) return message.text;
-  if (!reads) throw new Error(CUT_WORDS.gone);
-  const whole = wholeOf(await reads.read(cut.itemId), {
-    ...message,
-    messageId: cut.messageId,
-    clipped: cut.clipped,
-  });
-  if (whole === null) throw new Error(CUT_WORDS.gone);
-  if (whole.clipped) throw new Error(CUT_WORDS.gatewayCut);
-  return whole.text;
 }
 
 const WholeReadsContext = createContext<WholeReads | null>(null);

@@ -1202,6 +1202,57 @@ describe("the iOS app", () => {
     ]);
   });
 
+  it("F-243: on iPhone, Copy and Select Text read the whole of a shortened message", async () => {
+    const holdLine = "Here is the end of the start.";
+    const tail = "Here is the rest of the message.";
+    const start = LONG_MESSAGE.slice(0, MAX_TEXT_BLOCK_CHARS - 90).trimEnd();
+    const message = [start, holdLine, LONG_MESSAGE.slice(0, 150).trimEnd(), tail].join("\n\n");
+    const long = await gatewayTask(MAIN_BOT, "Long message check");
+    const openMenu = [
+      still,
+      { longPressOn: { text: lit(holdLine) } },
+      waitFor("Select Text", 10_000),
+    ];
+    try {
+      await inject(long.key, message);
+      setPasteboard("Before Copy");
+      await steps("read-long", [
+        tap({ id: `bot-${MAIN_BOT}` }),
+        waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
+        waitFor({ id: `task-${lit(long.key)}` }, 60_000),
+        tap({ id: `task-${lit(long.key)}` }),
+        // A bubble this tall is mostly off screen. Jump to its note and the last visible lines.
+        waitFor({ id: "jump-to-latest" }, 60_000),
+        tap({ id: "jump-to-latest" }),
+        waitFor(
+          {
+            id: "shortened-note",
+            text: `(${lit(CONVERSATION_WORDS.shortened)}|${lit(CONVERSATION_WORDS.truncated)})`,
+          },
+          20_000,
+        ),
+        ...openMenu,
+        tap("Copy"),
+      ]);
+      await until("Copy has the whole message", async () => pasteboard() === message);
+      setPasteboard("Before Select Text Copy");
+      await steps("select-long", [
+        ...openMenu,
+        tap("Select Text"),
+        waitFor({ id: "select-text-field" }, 20_000),
+        tap({ id: "select-copy" }),
+        tap({ id: "select-text-done" }),
+        tap({ id: "back" }),
+        waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
+        tap({ id: "back" }),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+      await until("Select Text Copy has the whole message", async () => pasteboard() === message);
+    } finally {
+      await gatewayCall("sessions.delete", { key: long.key, deleteTranscript: true });
+    }
+  });
+
   it("F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and each action as one line in the engine's words", async ({
     annotate,
   }) => {
@@ -1295,35 +1346,6 @@ describe("the iOS app", () => {
     const browserText = `${lit(browserUrl)}${beside("this iPhone")}`;
     const laterAt = await storedAt(reading.key, LATER_NOTE);
     expect(laterAt - firstNoteAt).toBeGreaterThan(10 * 60_000);
-    // A message longer than the phone keeps whole was cut, by the engine to its bound or by the
-    // gateway, and says so at its end. It is many screens tall, so it is in a task of its own.
-    const long = await gatewayTask(MAIN_BOT, "Long message check");
-    try {
-      await inject(long.key, LONG_MESSAGE);
-      await steps("read-long", [
-        tap({ id: `bot-${MAIN_BOT}` }),
-        waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
-        waitFor({ id: `task-${lit(long.key)}` }, 60_000),
-        tap({ id: `task-${lit(long.key)}` }),
-        // Not the message's own bubble: Maestro leaves out of the screen what shows less than a
-        // tenth of itself, and the message is about 17 screens tall. The button comes with it.
-        waitFor({ id: "jump-to-latest" }, 60_000),
-        tap({ id: "jump-to-latest" }),
-        waitFor(
-          {
-            id: "shortened-note",
-            text: `(${lit(CONVERSATION_WORDS.shortened)}|${lit(CONVERSATION_WORDS.truncated)})`,
-          },
-          20_000,
-        ),
-        tap({ id: "back" }),
-        waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
-        tap({ id: "back" }),
-        waitFor({ id: "home" }, 20_000),
-      ]);
-    } finally {
-      await gatewayCall("sessions.delete", { key: long.key, deleteTranscript: true });
-    }
     await steps("read-own", [
       tap({ id: `bot-${MAIN_BOT}` }),
       waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),

@@ -170,6 +170,7 @@ export type ShownLine = {
   /** The working mark takes the icon's place. */
   working: boolean;
   detail: string;
+  uncut?: string;
   /** The detail is a command line. */
   mono: boolean;
   /** "exit 1", after the detail. */
@@ -192,6 +193,7 @@ export function callLine(call: ActionCall, ctx: ReadingContext): ShownLine {
     icon: line.icon,
     working: isOpenOutcome(line.outcome) && line.outcome !== "waiting" && !line.leaves,
     detail: line.detail,
+    ...(line.uncut !== undefined ? { uncut: line.uncut } : {}),
     mono: line.mono,
     exit: line.exit,
     detailTone: null,

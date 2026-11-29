@@ -606,6 +606,30 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     client.stop();
   });
 
+  it("F-293: opening a failed action in a fold shows the whole scrubbed reason", async () => {
+    const reason = `${"The operation could not finish. ".repeat(5)}Details: ${SECRET}.`;
+    const rows = HISTORY.map((row) =>
+      "toolCallId" in row && row.toolCallId === "c3"
+        ? result("c3", "read", 6, reason, { isError: true })
+        : row,
+    );
+    const { client, task } = await opened({ rows: () => rows });
+    const drawn = await draw(client, { task });
+    try {
+      await press(card(drawn, "Read 1 file"));
+      const row = all(drawn, "action-row", one(drawn, "action-rows"))[1]!;
+      const detail = () => one(drawn, "action-detail", row);
+      expect(textOf(detail())).toMatch(/…$/);
+      expect(detail().props.numberOfLines).toBe(1);
+      await press(row);
+      expect(textOf(detail())).toBe(redact(reason));
+      expect(detail().props.numberOfLines).toBeUndefined();
+    } finally {
+      await act(async () => drawn.renderer.unmount());
+      client.stop();
+    }
+  });
+
   it("F-093: Raw shows what the gateway sent for the call, in monospace and selectable, scrubbed, read whole only once Raw shows", async () => {
     const { client, task } = await opened();
     const drawn = await draw(client, { task });
