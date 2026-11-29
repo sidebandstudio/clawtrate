@@ -609,7 +609,23 @@ export type ModelDefaults = {
   reloadOff: boolean;
   /** The list did not fit in a gateway frame's worth of retained state. */
   backupsUnread?: boolean;
+  /**
+   * The config doesn't write the backup list itself (an `$include` on the way to it, or something
+   * other than a list where it stands), so it can't be edited here; read from `config.get`'s
+   * `parsed`. Absent when the list is written in the config, or when the read had no `parsed`.
+   */
+  backupsFrom?: DefaultsBackupsSource;
 };
+
+/**
+ * Where an indirect backup list comes from: a file the config includes (`$include`), a variable
+ * (`${NAME}`), or another form. `from` is the include's path or the variable's name, as written,
+ * cut to `MAX_BACKUPS_SOURCE_CHARS`; null when the form names neither.
+ */
+export type DefaultsBackupsSource = { kind: "file" | "variable" | "other"; from: string | null };
+
+/** The longest include path or variable name kept for an indirect backup list. */
+export const MAX_BACKUPS_SOURCE_CHARS = 512;
 
 /** The settings a Models change sets: each is written, or `null` to take it out of the config. */
 export type DefaultsValues = {
@@ -1463,6 +1479,53 @@ export function readModelDefaults(root: unknown): ModelDefaults {
     thinking: str(defaults.thinkingDefault),
     reloadOff: asRecord(asRecord(config.gateway)?.reload)?.mode === "off",
   };
+}
+
+/**
+ * Where the backup list comes from when the config as written (`config.get`'s `parsed`) doesn't
+ * write it itself, or null when it does: no `$include` on the way to it, and a list, or nothing,
+ * where it stands. An edit of an indirect list would replace what the config points to.
+ */
+export function readBackupsSource(parsed: unknown): DefaultsBackupsSource | null {
+  const cut = (value: string) => value.slice(0, MAX_BACKUPS_SOURCE_CHARS);
+  const include = (value: unknown): DefaultsBackupsSource => {
+    const paths = (Array.isArray(value) ? value : [value]).filter(
+      (each): each is string => typeof each === "string" && each.length > 0,
+    );
+    return { kind: "file", from: paths.length > 0 ? cut(paths.join(", ")) : null };
+  };
+  const other = (value: unknown): DefaultsBackupsSource => {
+    const names =
+      typeof value === "string"
+        ? [...value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map((match) => match[1]!)
+        : [];
+    return names.length > 0
+      ? { kind: "variable", from: cut(names.join(", ")) }
+      : { kind: "other", from: null };
+  };
+  let node: unknown = parsed;
+  for (const key of ["agents", "defaults", "model"]) {
+    const record = asRecord(node);
+    if (!record) return node === undefined || node === null ? null : other(node);
+    if (Object.hasOwn(record, "$include")) return include(record.$include);
+    node = record[key];
+  }
+  if (node === undefined || node === null || typeof node === "string") return null;
+  const model = asRecord(node);
+  if (!model) return other(node);
+  if (Object.hasOwn(model, "$include")) return include(model.$include);
+  const list = model.fallbacks;
+  if (list === undefined || list === null || Array.isArray(list)) return null;
+  const included = asRecord(list);
+  return included && Object.hasOwn(included, "$include") ? include(included.$include) : other(list);
+}
+
+/** The defaults one `config.get` answer shows, with where an indirect backup list comes from. */
+export function readDefaultsOfAnswer(answer: unknown): ModelDefaults {
+  const read = asRecord(answer) ?? {};
+  const defaults = readModelDefaults(read.config);
+  const from = Object.hasOwn(read, "parsed") ? readBackupsSource(read.parsed) : null;
+  return from ? { ...defaults, backupsFrom: from } : defaults;
 }
 
 /** The raw model field whose shape determines how a merge patch will apply. */

@@ -49,6 +49,8 @@ const SCENES: Scene[] = [
     ready: models,
   },
   { name: "settings-openclaw-long-backups", query: `${ADMIN}&models=long`, ready: models },
+  // The backups come from a file the config includes: read-only, saying so.
+  { name: "settings-openclaw-indirect-backups", query: `${ADMIN}&models=indirect`, ready: models },
   // What a change replaced was too long to keep: the line says why there is no Put back.
   { name: "settings-openclaw-cut", query: `${ADMIN}&models=cut`, ready: models },
   // Save and restart failed before it was sent: why, beside the same two buttons.

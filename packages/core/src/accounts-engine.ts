@@ -58,6 +58,8 @@ import {
   readKeyProviders,
   readMethods,
   readModelConfig,
+  readBackupsSource,
+  readDefaultsOfAnswer,
   readModelDefaults,
   defaultsValues,
   sameDefaults,
@@ -271,25 +273,6 @@ export const MAX_CREATE_AVATAR_CHARS = MAX_PICTURE_CHARS;
 /** The most steps one sign-in is followed through before Clawtrate stops it. */
 export const MAX_SIGNIN_STEPS = 64;
 const MAX_SIGNIN_CANCEL_ID_CHARS = 512;
-
-/**
- * Whether the backup list is written in the config itself: no `$include` on the way to it, and a
- * list, or nothing, where it stands. Otherwise an edit would replace what the config points to.
- */
-function backupsWrittenHere(written: unknown): boolean {
-  let node: unknown = written;
-  for (const key of ["agents", "defaults", "model"]) {
-    const record = asRecord(node);
-    if (!record) return node === undefined || node === null;
-    if (Object.hasOwn(record, "$include")) return false;
-    node = record[key];
-  }
-  if (node === undefined || node === null || typeof node === "string") return true;
-  const model = asRecord(node);
-  if (!model || Object.hasOwn(model, "$include")) return false;
-  const list = model.fallbacks;
-  return list === undefined || list === null || Array.isArray(list);
-}
 
 /** Said when confirming a held Models change sent nothing: it can be tried again as it is. */
 export const DEFAULTS_NOT_SENT = "Nothing reached OpenClaw, so nothing changed. Try again.";
@@ -939,7 +922,7 @@ export class AccountsEngine {
       this.kinds,
       mainShared && views.size === 1 ? (views.has("main") ? "main" : "") : null,
     );
-    const modelDefaults = readModelDefaults(root);
+    const modelDefaults = readDefaultsOfAnswer(config);
     const roster = this.ctx.bots();
     const defaultModelAccounts = accounts
       .filter(
@@ -4062,7 +4045,7 @@ export class AccountsEngine {
     assertReady();
     if (!read?.config || read.valid === false || typeof read.hash !== "string" || !read.hash)
       throw new Error("OpenClaw didn't provide a configuration revision to save against.");
-    const found = readModelDefaults(read.config);
+    const found = readDefaultsOfAnswer(read);
     const authored = Object.hasOwn(read, "parsed") ? readModelDefaults(read.parsed) : found;
     const undoing = previous?.status === "saved" || previous?.putBack === true;
     if (!undoing) this.checkDefaults(edit ? {} : requested, edit, found.primary);
@@ -4078,7 +4061,7 @@ export class AccountsEngine {
     if (
       editingBackups &&
       (written.length !== list.length ||
-        (Object.hasOwn(read, "parsed") && !backupsWrittenHere(read.parsed)))
+        (Object.hasOwn(read, "parsed") && readBackupsSource(read.parsed) !== null))
     )
       throw new Error(
         "OpenClaw supplies the backup list indirectly. The backup list can't be edited here.",
@@ -4223,6 +4206,16 @@ export class AccountsEngine {
             this.setDefaultsChange(previous);
           throw new Error(DEFAULTS_NOT_SENT, { cause: error });
         }
+        // The re-read's values are shown by their read's number, whoever has the line now; the
+        // failed record only while this change still has it.
+        const fresh =
+          latest?.config &&
+          !retired() &&
+          ctx.connected() &&
+          named() &&
+          epoch === ctx.socketEpoch?.()
+            ? readDefaultsOfAnswer(latest)
+            : null;
         if (!retired() && ctx.get().defaultsChange?.id === change.id) {
           const failed: DefaultsChange = {
             ...change,
@@ -4232,10 +4225,9 @@ export class AccountsEngine {
               : this.scrub(said),
             at: ctx.now(),
           };
-          if (latest?.config && ctx.connected() && named() && epoch === ctx.socketEpoch?.())
-            this.publishDefaults(readModelDefaults(latest.config), failed, latestSeq);
+          if (fresh) this.publishDefaults(fresh, failed, latestSeq, change.id);
           else this.setDefaultsChange(failed);
-        }
+        } else if (fresh) this.showDefaults(fresh, latestSeq);
         throw error;
       }
     }
@@ -4314,12 +4306,19 @@ export class AccountsEngine {
         named() &&
         epoch === ctx.socketEpoch?.()
       ) {
-        const found = readModelDefaults(read.config);
+        const found = readDefaultsOfAnswer(read);
         // Another change is the screen's now (a newer save, or one refused): this save's values
         // still reach the screen, unless a read sent after this one is shown; its line doesn't.
         if (ctx.get().defaultsChange?.id !== change.id) {
           this.showDefaults(found, seq);
           return;
+        }
+        // A read sent after this one is on screen: the line follows what is shown, so this
+        // read decides nothing and the next one is sent.
+        if (seq < this.defaultsShown) {
+          pending = null;
+          await pause();
+          continue;
         }
         const matches =
           !(found.backupsUnread && "fallbacks" in expected) &&
@@ -4360,7 +4359,13 @@ export class AccountsEngine {
     }
     if (retired() || ctx.get().defaultsChange?.id !== change.id) return;
     const at = ctx.now();
-    if (pending && ctx.connected() && named() && ctx.socketEpoch?.() === pending.epoch) {
+    if (
+      pending &&
+      pending.seq >= this.defaultsShown &&
+      ctx.connected() &&
+      named() &&
+      ctx.socketEpoch?.() === pending.epoch
+    ) {
       this.publishDefaults(
         pending.defaults,
         { ...change, status: "notApplied", at },

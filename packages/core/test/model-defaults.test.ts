@@ -1268,4 +1268,188 @@ describe("F-569: Settings › Models: the defaults every bot uses", () => {
     const named: BridgeCommand = { type: "putBackModelDefaults", stamp, changeId: "change-1" };
     expect(parseBridgeCommand(named)).toEqual({ ...named, restart: false });
   });
+
+  it("a refused save's re-read shows its values though another change has the line now", async () => {
+    const { client, fake, stamp, accounts } = await models();
+    const patch = fake.gateway.handlers["config.patch"]!;
+    const get = fake.gateway.handlers["config.get"]!;
+    const reading = deferred<void>();
+    const answer = deferred<void>();
+    const sending = deferred<void>();
+    const send = deferred<void>();
+    fake.gateway.handlers["config.patch"] = () => {
+      // Another device wrote since this save's read: its hash is stale.
+      (fake.config.agents as { defaults: Record<string, unknown> }).defaults.model = {
+        primary: "acme/dev-3",
+      };
+      fake.revision += 1;
+      // The refused save's re-read is out while another save takes the line.
+      fake.gateway.handlers["config.get"] = async (params) => {
+        fake.gateway.handlers["config.get"] = get;
+        const read = get(params);
+        reading.resolve();
+        await answer.promise;
+        return read;
+      };
+      fake.gateway.handlers["config.patch"] = async (params) => {
+        fake.gateway.handlers["config.patch"] = patch;
+        sending.resolve();
+        await send.promise;
+        return patch(params);
+      };
+      throw new GatewayError({
+        code: "INVALID_REQUEST",
+        message: "config changed since last load; re-run config.get and retry",
+      });
+    };
+    const refused = expect(
+      client.setModelDefaults({ primary: "acme/dev-2" }, false, stamp),
+    ).rejects.toThrow();
+    await reading.promise;
+    const other = client.setModelDefaults({ primary: "acme/dev-1@acme:home" }, false, stamp);
+    try {
+      await sending.promise;
+      const line = accounts().defaultsChange;
+      expect(line?.status).toBe("saving");
+      answer.resolve();
+      await refused;
+      // The newest read shown is the re-read: its values, and the other change keeps its line.
+      expect(accounts().defaults?.primary).toBe("acme/dev-3");
+      expect(accounts().defaultModel).toBe("acme/dev-3");
+      expect(accounts().defaultsChange).toEqual(line);
+    } finally {
+      answer.resolve();
+      send.resolve();
+      await other;
+    }
+  });
+
+  it("a save whose read-back read is older than a refresh says what the refresh shows", async () => {
+    const { client, fake, stamp, accounts } = await models();
+    const patch = fake.gateway.handlers["config.patch"]!;
+    const get = fake.gateway.handlers["config.get"]!;
+    const started = deferred<void>();
+    const release = deferred<void>();
+    fake.gateway.handlers["config.patch"] = (params) => {
+      fake.gateway.handlers["config.patch"] = patch;
+      const response = patch(params);
+      fake.gateway.handlers["config.get"] = async (params) => {
+        fake.gateway.handlers["config.get"] = get;
+        const read = get(params);
+        started.resolve();
+        await release.promise;
+        return read;
+      };
+      return response;
+    };
+    const saving = client.setModelDefaults({ primary: "acme/dev-2" }, false, stamp);
+    await started.promise;
+    try {
+      (fake.config.agents as { defaults: Record<string, unknown> }).defaults.model = {
+        primary: "acme/dev-3",
+      };
+      fake.revision += 1;
+      await client.refreshAccounts();
+      release.resolve();
+      await saving;
+      // The read that found this save's value is older than the one shown: the line doesn't say
+      // "now acme/dev-2" beside acme/dev-3, nor offer to put it back.
+      expect(accounts().defaults?.primary).toBe("acme/dev-3");
+      expect(accounts().defaultsChange).toMatchObject({
+        status: "changedSince",
+        current: { primary: "acme/dev-3" },
+      });
+    } finally {
+      release.resolve();
+      await saving;
+    }
+  });
+
+  it("saved but not applied isn't said once a newer read is on screen", async () => {
+    const fake = withLookup(new AccountsGateway());
+    fake.config.gateway = { reload: { mode: "off" } };
+    const run = await accountsClient({ gateway: fake });
+    (
+      run.client as unknown as { accounts: { ctx: { restartWaitMs?: number } } }
+    ).accounts.ctx.restartWaitMs = 50;
+    const stamp = gatewayStamp(run.client.state.connection);
+    const get = fake.gateway.handlers["config.get"]!;
+    const patch = fake.gateway.handlers["config.patch"]!;
+    const applied = fake.revision;
+    const notApplied = (params: unknown) => ({
+      ...(get(params) as object),
+      appliedConfigHash: `r${applied}`,
+    });
+    fake.gateway.handlers["config.get"] = notApplied;
+    const readBack = deferred<void>();
+    fake.gateway.handlers["config.patch"] = (params) => {
+      fake.gateway.handlers["config.patch"] = patch;
+      const response = patch(params);
+      // The read-back's first read finds it saved and not applied.
+      fake.gateway.handlers["config.get"] = (params) => {
+        fake.gateway.handlers["config.get"] = get;
+        const read = notApplied(params);
+        readBack.resolve();
+        return read;
+      };
+      return response;
+    };
+    const saving = run.client.setModelDefaults({ primary: "acme/dev-2" }, true, stamp);
+    await readBack.promise;
+    // A refresh shows a newer read before the wait ends: "not applied" would describe an older one.
+    await run.client.refreshAccounts();
+    await saving;
+    expect(run.accounts().defaults?.primary).toBe("acme/dev-2");
+    expect(run.accounts().defaultsChange?.status).toBe("unconfirmed");
+  });
+
+  it("reads where an indirect backup list comes from, and keeps it through a save", async () => {
+    const model = { primary: "acme/dev-1", fallbacks: ["acme/dev-2"] };
+    const cases: Array<[unknown, unknown]> = [
+      [{ $include: "openclaw.base.json5" }, { kind: "file", from: "openclaw.base.json5" }],
+      [
+        { agents: { $include: ["agents.json5", "more.json5"] } },
+        { kind: "file", from: "agents.json5, more.json5" },
+      ],
+      [
+        { agents: { defaults: { $include: "defaults.json5" } } },
+        { kind: "file", from: "defaults.json5" },
+      ],
+      [
+        { agents: { defaults: { model: { $include: "model.json5" } } } },
+        { kind: "file", from: "model.json5" },
+      ],
+      [
+        {
+          agents: {
+            defaults: { model: { primary: "acme/dev-1", fallbacks: { $include: "b.json5" } } },
+          },
+        },
+        { kind: "file", from: "b.json5" },
+      ],
+      [
+        { agents: { defaults: { model: { primary: "acme/dev-1", fallbacks: "${BACKUP_LIST}" } } } },
+        { kind: "variable", from: "BACKUP_LIST" },
+      ],
+      [{ agents: { defaults: { model } } }, undefined],
+    ];
+    for (const [parsed, from] of cases) {
+      const fake = withLookup(new AccountsGateway());
+      fake.config.agents = { ...(fake.config.agents as object), defaults: { model } };
+      const get = fake.gateway.handlers["config.get"]!;
+      fake.gateway.handlers["config.get"] = (params) => ({ ...(get(params) as object), parsed });
+      const { client, accounts } = await accountsClient({ gateway: fake });
+      expect(accounts().defaults?.backupsFrom).toEqual(from);
+      expect(accounts().defaults?.fallbacks).toEqual(["acme/dev-2"]);
+      if (from === undefined) continue;
+      // A save of the default model reads back with where the list comes from still said.
+      await client.setModelDefaults(
+        { primary: "acme/dev-1@acme:home" },
+        false,
+        gatewayStamp(client.state.connection),
+      );
+      expect(accounts().defaults?.primary).toBe("acme/dev-1@acme:home");
+      expect(accounts().defaults?.backupsFrom).toEqual(from);
+    }
+  });
 });

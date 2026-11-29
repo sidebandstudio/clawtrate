@@ -41,6 +41,7 @@ import {
   type AccountsState,
   type AccountWrite,
   type DefaultsChange,
+  MAX_BACKUPS_SOURCE_CHARS,
   MAX_DEFAULT_BACKUPS_JSON,
   type DefaultsValues,
   type ModelDefaults,
@@ -1398,6 +1399,10 @@ const modelDefaults = object<ModelDefaults>()({
   primary: ID,
   fallbacks: { kind: "json", max: MAX_DEFAULT_BACKUPS_JSON },
   backupsUnread: FLAG,
+  backupsFrom: object<NonNullable<ModelDefaults["backupsFrom"]>>()({
+    kind: ENUM,
+    from: text(MAX_BACKUPS_SOURCE_CHARS),
+  }),
   thinking: ENUM,
   reloadOff: FLAG,
 });
