@@ -148,6 +148,27 @@ const allClosed = async (page: Page, least: number) => {
   expect(closed).toBe(made);
 };
 
+/** Sends are held until `refuseSend`, which refuses the one held. */
+const holdSends = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as {
+      clawtrateFixture: { invoke: (command: unknown) => Promise<unknown> };
+      refuse: () => void;
+    };
+    const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+    w.clawtrateFixture.invoke = (command) =>
+      (command as { type: string }).type === "sendMessage"
+        ? new Promise((_, reject) => (w.refuse = () => reject(new Error("Not now."))))
+        : invoke(command);
+  });
+const refuseSend = (page: Page) =>
+  page.evaluate(() => (window as unknown as { refuse: () => void }).refuse());
+const send = async (page: Page) => {
+  await expect(page.locator(".attachments .chip[aria-busy=true]")).toHaveCount(0);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(chips(page)).toHaveCount(0);
+};
+
 test.describe("an attached picture's thumbnail", () => {
   test.use(contextFor(WIDE));
 
@@ -343,6 +364,57 @@ test.describe("an attached picture's thumbnail", () => {
     await allClosed(page, 4);
     // Two pictures, two bitmaps each, never more than one decode running.
     expect(await bitmaps(page)).toMatchObject({ asked: 4, most: 1 });
+  });
+
+  test("F-074: pictures sent before they are drawn, and refused, come back as tiles that are drawn, each from the picture kept for it", async ({
+    page,
+  }) => {
+    await watchBitmaps(page);
+    await open(page);
+    await holdSends(page);
+    await holdDecodes(page);
+    await attach(page, [HARBOUR, SKETCH]);
+    await send(page);
+    await refuseSend(page);
+    await expect(tiles(page)).toHaveCount(2);
+    // The host already holds both files; the second, still to be drawn, is drawn all the same.
+    await openDecodes(page);
+    await expect(tiles(page).getByTestId("chip-preview")).toHaveCount(2);
+    await allClosed(page, 4);
+  });
+
+  test("F-074: a picture whose thumbnail finishes while its send is out, and the send is refused, comes back as its tile with its picture", async ({
+    page,
+  }) => {
+    await watchBitmaps(page);
+    await open(page);
+    await holdSends(page);
+    await holdDecodes(page);
+    await attach(page, [HARBOUR]);
+    await send(page);
+    // Drawn while the send is out, with no tile to go to.
+    await openDecodes(page);
+    await expect.poll(async () => (await bitmaps(page)).closed).toBe(2);
+    await refuseSend(page);
+    const back = chip(page, "harbour.png");
+    await expect(back).toHaveAttribute("data-preview", "");
+    await expect(back.getByTestId("chip-preview")).toBeVisible();
+    await allClosed(page, 4);
+  });
+
+  test("F-074: two pictures, the first removed while it is decoding: the second is drawn", async ({
+    page,
+  }) => {
+    await watchBitmaps(page);
+    await open(page);
+    await holdDecodes(page);
+    await attach(page, [HARBOUR, SKETCH]);
+    await expect(tiles(page).getByTestId("chip-drawing")).toHaveCount(2);
+    await chip(page, "harbour.png").getByRole("button", { name: "Remove harbour.png" }).click();
+    await openDecodes(page);
+    await expect(chip(page, "sketch.png").getByTestId("chip-preview")).toBeVisible();
+    await expect(chips(page)).toHaveCount(1);
+    await allClosed(page, 4);
   });
 
   test("F-074: removing a picture's tile lets its thumbnail go, drawn or still being made", async ({

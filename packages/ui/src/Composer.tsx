@@ -108,8 +108,11 @@ type Attached = {
   error: string | null;
   /** A picture's thumbnail (`previewOf`): it is shown as a tile, not a chip. */
   preview: string | null;
-  /** Its thumbnail is being made: the tile holds its place until it is drawn. */
-  drawing: boolean;
+  /**
+   * The picture whose thumbnail is still to be made: the tile holds its place until it is drawn.
+   * Kept apart from `file`, which is let go once the host holds it.
+   */
+  drawing: File | null;
 };
 
 /** A file the gateway would refuse, said before anything is sent (the engine's `fileRefusal`). */
@@ -304,7 +307,7 @@ export function Composer({
   // A picture is a tile: its thumbnail, with its name and size read, not printed. One refused says
   // why, so it stays a chip, as does one that can't be drawn.
   const asTile = (file: Attached) =>
-    (file.preview !== null || file.drawing) && refusalOf(file) === null;
+    (file.preview !== null || file.drawing !== null) && refusalOf(file) === null;
   const uploading = files.some(pending);
   const hasContent = text.trim().length > 0 || files.length > 0 || tokens.length > 0;
   const canSend = hasContent && !refused && !uploading;
@@ -629,15 +632,6 @@ export function Composer({
     else void sendAs(view.mode);
   };
 
-  // Pictures are drawn one at a time, in the order added: a decode at full size can be large.
-  // Each waits for the one before; one whose tile is gone by its turn (removed, sent, or the
-  // conversation left) is skipped.
-  const drawing = useRef(Promise.resolve());
-  const listed = useRef(files);
-  useEffect(() => {
-    listed.current = files;
-  }, [files]);
-  useEffect(() => () => void (listed.current = []), []);
   const addFiles = useCallback((list: FileList | File[]) => {
     const added = [...list].map((file): Attached => ({
       key: `${file.name}:${file.size}:${Math.random().toString(36).slice(2)}`,
@@ -648,24 +642,30 @@ export function Composer({
       info: null,
       error: null,
       preview: null,
-      drawing: drawable(file),
+      drawing: drawable(file) ? file : null,
     }));
     setFiles((current) => [...current, ...added]);
-    // A picture's thumbnail joins its tile when it is drawn; a tile removed or sent by then, or a
-    // composer gone with its conversation, takes nothing. One that can't be drawn is a chip.
-    for (const { key, file, drawing: waits } of added) {
-      if (!file || !waits) continue;
-      const drawn = (preview: string | null) =>
-        setFiles((current) =>
-          current.map((each) => (each.key === key ? { ...each, preview, drawing: false } : each)),
-        );
-      drawing.current = drawing.current.then(() =>
-        listed.current.some((each) => each.key === key)
-          ? previewOf(file).then(drawn, () => drawn(null))
-          : undefined,
-      );
-    }
   }, []);
+
+  // Pictures are drawn one at a time, in the order they are listed: a decode at full size can be
+  // large. The next is taken whenever the list changes and none is being drawn, so a picture whose
+  // send was refused is drawn again when it comes back; one removed, sent or left takes nothing.
+  const drawingOne = useRef(false);
+  useEffect(() => {
+    if (drawingOne.current) return;
+    const next = files.find((each) => each.drawing);
+    if (!next?.drawing) return;
+    drawingOne.current = true;
+    const { key } = next;
+    void previewOf(next.drawing)
+      .catch(() => null)
+      .then((preview) => {
+        drawingOne.current = false;
+        setFiles((current) =>
+          current.map((each) => (each.key === key ? { ...each, preview, drawing: null } : each)),
+        );
+      });
+  }, [files]);
 
   // The host takes a file once the gateway's limits admit it: at once when it is chosen, or
   // after a reconnect brings a policy that does.
@@ -753,7 +753,7 @@ export function Composer({
               info,
               error: null,
               preview: null,
-              drawing: false,
+              drawing: null,
             })),
           ]);
         }}
