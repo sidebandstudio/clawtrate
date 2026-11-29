@@ -11,6 +11,7 @@ import {
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
+import { gatewayOwnsUnread } from "./presentation/access.ts";
 import { arrange, fromSidebar, type RosterPrefs } from "./presentation/arrangement.ts";
 import {
   botLabel,
@@ -71,12 +72,13 @@ function rowTask(task: Task, current: boolean): Task {
 }
 
 /**
- * What this phone read, for unread. Its connection is read-only (`runtime.ts`), so the gateway
- * never hears its reads: its own memory, past the quiet lines the gateway vouches for, as the
- * desktop's on a read-only connection (`unreadSeenOf`, F-560, F-590).
+ * What this phone read, for unread: nothing on a connection that writes, where the gateway's
+ * marks alone count, as the desktop's (`gatewayOwnsUnread`); else its own memory, past the quiet
+ * lines the gateway vouches for, as the desktop's on a read-only connection (`unreadSeenOf`,
+ * F-560, F-590).
  */
 export function unreadSeenOnPhone(state: ClawtrateState, seen: SeenMap): SeenMap {
-  return unreadSeenOf(seen, false, state);
+  return unreadSeenOf(seen, gatewayOwnsUnread(state.connection), state);
 }
 
 export function botRow(

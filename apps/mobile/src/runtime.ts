@@ -16,6 +16,7 @@ import {
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 import type { ShownStamp } from "../../../packages/ui/src/stamp.ts";
 import { historyStamps } from "./bot-files.ts";
+import { PHONE_CLIENT } from "./client-options.ts";
 import { createIosHost } from "./host/index.ts";
 import type { DevGatewayHint } from "./host/dev-gateway.ts";
 import type { ShareFile } from "./host/share.ts";
@@ -41,9 +42,8 @@ export type Runtime = {
 let runtime: Runtime | null = null;
 
 /**
- * The app's one client. The connection is read-only: this build has no
- * command that writes, so it pins the client to `operator.read` and never
- * asks for more (`readOnly`).
+ * The app's one client, with the phone's options (`PHONE_CLIENT`): it asks for the
+ * interactive tier at most, at a first pairing or when the person asks for it.
  */
 export function startRuntime(): Runtime {
   if (runtime) return runtime;
@@ -51,7 +51,7 @@ export function startRuntime(): Runtime {
   // A gateway saved by an earlier install of the app is kept, not reopened: the
   // welcome screen offers it as a choice.
   const client = new ClawtrateClient(host, {
-    readOnly: true,
+    ...PHONE_CLIENT,
     readQuietTail: (gatewayId, key) => hasRead(READS_STORE, gatewayId, key),
   });
   const session = createBridgeSession(client);

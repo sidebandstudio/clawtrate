@@ -1,8 +1,9 @@
 // Settings, a sheet over the shell, with the desktop's Gateway pane in its words
 // (`presentation/gateway-state.ts`): the address, the state and its dot, this
 // device, the scopes the connection can use, the gateway's version, the error when
-// there is one; Disconnect, which keeps the pairing, Reconnect, and Use another
-// gateway, which forgets this one. Conversation and Advanced hold device settings.
+// there is one, and while the connection only reads, its request for access (`Access`);
+// Disconnect, which keeps the pairing, Reconnect, and Use another gateway, which
+// forgets this one. Conversation and Advanced hold device settings.
 
 import type { ClawtrateState } from "@clawtrate/core";
 import { isCleartext, scopeWords } from "../presentation/connect-words.ts";
@@ -22,6 +23,7 @@ import {
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Modal, Pressable, ScrollView, Switch, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { Access } from "../components/Access.tsx";
 import { BackIcon, CloseIcon } from "../components/icons.tsx";
 import { FONT_LICENSES } from "../font-licenses.ts";
 import { Cleartext, UseAnotherGateway } from "./Connect.tsx";
@@ -283,6 +285,7 @@ export function Settings({
                 </Fact>
               )}
             </View>
+            <Access connection={connection} testID="settings-access" cleartextShown />
             {problem && (
               <View
                 testID="gateway-problem"
