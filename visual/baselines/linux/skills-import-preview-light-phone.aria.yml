@@ -1,23 +1,39 @@
 - status
 - dialog "Settings":
-  - navigation "Settings":
-    - heading "Settings" [level=2]
+  - region "Skills":
     - button "Close settings"
-    - button "Gateway"
-    - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
-    - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
-    - button "Updates"
-    - button "Advanced"
+    - button "Back to settings"
+    - heading "Skills" [level=3]
+    - paragraph:
+      - text: Skills in your gateway library are available to new tasks across your bots. Import a local
+      - code: SKILL.md
+      - text: to save a copy here.
+    - button "Import SKILL.md…"
+    - button "Refresh"
+    - region "Import skill preview":
+      - heading "Import skill" [level=4]
+      - text: SKILL.md · 254 B
+      - term: Name
+      - definition: Harbour Tide Check
+      - term: Description
+      - definition: Use when checking high and low water before leaving harbour.
+      - text: Library slug
+      - textbox "Library slug": harbour-tide-check
+      - text: "Instructions # Harbour Tide Check 1. Read the harbour tide table for the requested day. 2. Report high and low water with <strong>exact</strong> local times."
+      - paragraph: Saves a copy to your gateway skill library for new tasks. Existing tasks keep their pinned revisions until you refresh them.
+      - button "Save to library"
+      - button "Choose another file"
+      - button "Cancel"
+    - paragraph: Library
+    - list:
+      - listitem:
+        - text: deploy-checklist Your skill
+        - paragraph: Checks release notes, tests and logs before deploying a build.
+      - listitem:
+        - text: incident-handoff Team skill
+        - paragraph: Summarises open incidents and next steps at shift handoff.
   - status
 - region "Conversation":
-  - status "Reconnecting in 4s · showing saved messages":
-    - strong: Reconnecting in 4s
-    - text: · showing saved messages
-    - button "Retry now"
   - button "Back to bots"
   - button "Otto, Disk almost full on the media box. Show details.": Otto
   - button "Show work panel"
@@ -82,6 +98,8 @@
       - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
     - status
-  - region "Access": Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - status

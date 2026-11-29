@@ -10,33 +10,46 @@
     - button "Usage"
     - button "Machines"
     - button "Check-ins"
+    - button "Skills"
     - button "Updates"
     - button "Advanced"
-  - region "Gateway":
+  - region "Skills":
     - button "Close settings"
-    - heading "Gateway" [level=3]
-    - term: Address
-    - definition: ws://127.0.0.1:18789
-    - term: State
-    - definition: Offline
-    - term: This device
-    - definition: Clawtrate Web · a41c9e02
-    - term: Granted scopes
-    - definition: None while not connected
-    - term: Gateway
-    - definition: OpenClaw 2026.10.6 · protocol 4
-    - alert:
-      - strong: Can't reach the gateway
-      - text: Nothing answered at 127.0.0.1:18789. Check that the gateway is running and that the address is right.
-    - button "Reconnect"
-    - button "Disconnect"
-    - button "Use another gateway"
-    - paragraph: 127.0.0.1:18789 keeps this device's pairing while it is disconnected. This device reads. Re-pair to ask for sending, stopping and answering.
+    - heading "Skills" [level=3]
+    - paragraph:
+      - text: Skills in your gateway library are available to new tasks across your bots. Import a local
+      - code: SKILL.md
+      - text: to save a copy here.
+    - button "Import SKILL.md…"
+    - button "Refresh"
+    - region "Import skill preview":
+      - heading "Import skill" [level=4]
+      - text: SKILL.md · 254 B
+      - term: Name
+      - definition: Harbour Tide Check
+      - term: Description
+      - definition: Use when checking high and low water before leaving harbour.
+      - text: Library slug
+      - textbox "Library slug": harbour-tide-check
+      - text: "Instructions # Harbour Tide Check 1. Read the harbour tide table for the requested day. 2. Report high and low water with <strong>exact</strong> local times."
+      - paragraph: Saves a copy to your gateway skill library for new tasks. Existing tasks keep their pinned revisions until you refresh them.
+      - button "Save to library"
+      - button "Choose another file"
+      - button "Cancel"
+    - paragraph: Library
+    - list:
+      - listitem:
+        - text: deploy-checklist Your skill
+        - paragraph: Checks release notes, tests and logs before deploying a build.
+      - listitem:
+        - text: incident-handoff Team skill
+        - paragraph: Summarises open incidents and next steps at shift handoff.
   - status
 - navigation "Bots":
   - button "Routines"
   - 'button "Sort bots: Recent activity"'
   - button "Search"
+  - button "New"
   - list:
     - listitem:
       - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
@@ -55,6 +68,10 @@
           - button "Printer offline again"
         - listitem:
           - button "Show all 14"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
@@ -64,13 +81,9 @@
     - listitem:
       - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
   - status
-  - button "127.0.0.1:18789, reconnecting. Open the gateway menu."
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
 - region "Conversation":
-  - status "Reconnecting in 4s · showing saved messages":
-    - strong: Reconnecting in 4s
-    - text: · showing saved messages
-    - button "Retry now"
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"
   - region "Transcript":
@@ -134,6 +147,8 @@
       - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
     - status
-  - region "Access": Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - status

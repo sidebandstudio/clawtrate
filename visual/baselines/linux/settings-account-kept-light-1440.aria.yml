@@ -10,6 +10,7 @@
     - button "Usage"
     - button "Machines"
     - button "Check-ins"
+    - button "Skills"
     - button "Updates"
     - button "Advanced"
   - region "Anthropic · Pip's key":
