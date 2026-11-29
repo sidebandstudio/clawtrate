@@ -7,7 +7,7 @@ import {
   type OutgoingMessage,
   type Task,
 } from "@clawtrate/core";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { readIdSet, readPreference, writeIdSet, writePreference } from "./preferences.ts";
 import { isUnread, markSeen, unreadSeenOf, type SeenMap } from "./unread.ts";
 
@@ -30,8 +30,8 @@ export function linkTarget(
 
 /**
  * Whether a task that left the list keeps its place on screen (#157): a message of its is on its
- * way or held for a question, so the gateway may still refuse it, or waits after the gateway
- * refused it because the task is gone or archived.
+ * way or held, so it may still be refused, or waits Not sent because its task is gone, started
+ * over or archived, with the choice of a new task.
  */
 export function waitsOnScreen(outbox: OutgoingMessage[] | undefined): boolean {
   return (outbox ?? []).some(
@@ -40,10 +40,54 @@ export function waitsOnScreen(outbox: OutgoingMessage[] | undefined): boolean {
       message.status === "awaiting-access" ||
       message.status === "checking" ||
       message.status === "held" ||
+      message.status === "queued" ||
       (message.status === "not-sent" &&
-        (message.notSentReason === "task-gone" || message.notSentReason === "task-archived")),
+        (message.notSentReason === "task-gone" ||
+          message.notSentReason === "task-reset" ||
+          message.notSentReason === "task-archived")),
   );
 }
+
+/**
+ * Sends this page has handed to the host whose message the state it shows doesn't hold yet, by
+ * task key (#157). The host may have told the page the task left the list before it took the
+ * send, and a task the page leaves is closed, with the send's words out of sight: until the state
+ * shows the message, its task stays on screen as one whose message waits.
+ */
+const sendsUnderWay = new Map<string, number>();
+const sendListeners = new Set<() => void>();
+let sendsVersion = 0;
+
+function sendsChanged(): void {
+  sendsVersion += 1;
+  for (const listener of sendListeners) listener();
+}
+
+/** Keep `key` on screen while a send to it is under way; the function given back lets go, once. */
+export function holdWhileSending(key: string): () => void {
+  sendsUnderWay.set(key, (sendsUnderWay.get(key) ?? 0) + 1);
+  sendsChanged();
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    const left = (sendsUnderWay.get(key) ?? 1) - 1;
+    if (left > 0) sendsUnderWay.set(key, left);
+    else sendsUnderWay.delete(key);
+    sendsChanged();
+  };
+}
+
+/** Whether a send to `key` from this page is under way (`holdWhileSending`). */
+export const sendUnderWay = (key: string) => sendsUnderWay.has(key);
+
+const subscribeSends = (listener: () => void) => {
+  sendListeners.add(listener);
+  return () => {
+    sendListeners.delete(listener);
+  };
+};
+const readSendsVersion = () => sendsVersion;
 
 /** Rows shown under an unfolded bot before "Show all". */
 export const TASK_CAP = 6;
@@ -323,16 +367,18 @@ export function useSelection(
     state.tasksByBot[linked.task.botId]?.some((t) => t.key === linked.task.key)
   )
     setLinked(null);
-  // The task on screen when it leaves the list stays on screen while a message of its waits there
-  // (#157), so a message the gateway refused because the task was deleted or archived elsewhere is
-  // seen, with the choice to start a new task with it, rather than left out of sight.
+  // The task on screen when it leaves the list stays on screen while a message of its waits there,
+  // or a send to it is still on its way to the host (#157), so a message that won't go because the
+  // task was deleted or archived elsewhere is seen, with the choice to start a new task with it,
+  // rather than left out of sight.
   const [lastShown, setLastShown] = useState<{ task: Task; gatewayId: string | null } | null>(null);
+  useSyncExternalStore(subscribeSends, readSendsVersion, readSendsVersion);
   const leftList =
     lastShown?.gatewayId === gatewayId &&
     lastShown.task.botId === bot?.id &&
     (remembered === undefined || remembered === lastShown.task.key) &&
     !tasks.some((t) => t.key === lastShown.task.key) &&
-    waitsOnScreen(transcripts[lastShown.task.key]?.outbox)
+    (waitsOnScreen(transcripts[lastShown.task.key]?.outbox) || sendUnderWay(lastShown.task.key))
       ? lastShown.task
       : null;
   const task =

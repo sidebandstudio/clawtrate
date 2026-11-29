@@ -1376,7 +1376,6 @@ export function Conversation({
           bot={bot}
           gateway={connection.gatewayUrl}
           taskKey={task.key}
-          sessionId={task.sessionId}
           transcript={transcript}
           connected={online}
           limits={connection.sendLimits}
