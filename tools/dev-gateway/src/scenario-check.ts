@@ -57,7 +57,7 @@ import {
   HAND_OFF_HIDDEN,
   HAND_OFF_PARTNER,
 } from "./scenarios.ts";
-import { startedTaskReply } from "./scripts.ts";
+import { NO_REPLY_WRITTEN, startedTaskReply } from "./scripts.ts";
 import { FILES_BOT, PICTURE_PATH, trailMap } from "./seed-files.ts";
 import {
   ATTACH_NOTE,
@@ -1617,6 +1617,24 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       view.expectCalls([]);
       view.expectEnd("error", null);
       same(view.terminal.errorMessage, shape().emptyReplyError, "the error message");
+    },
+  },
+  {
+    name: "the silent token alone",
+    covers: ["#say-nothing"],
+    run: async (h) => {
+      const view = await h.run("plain", await h.session("main", "say-nothing"), "#say-nothing");
+      view.expectCalls([]);
+      if (shape().silentReplyEndsTurn) {
+        // The gateway takes the silent token as the answer: one model call, an end with no message.
+        same(view.lifecycle("start").length, 1, "model attempts in the run");
+        view.expectEnd("final", "");
+      } else {
+        // The gateway asks the model again for a visible answer; that ask has no script.
+        expect(view.lifecycle("start").length > 1, "the gateway asked again");
+        view.expectEnd("final", null);
+        expect(view.finalText().startsWith(NO_REPLY_WRITTEN), "the answer to the second ask");
+      }
     },
   },
   {

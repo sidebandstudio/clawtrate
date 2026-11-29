@@ -82,6 +82,12 @@ export type Shape = {
    * tells no client; its answer to the steer's `chat.send` can come before the run has it.
    */
   steerTakenEvent: boolean;
+  /**
+   * A person's turn whose answer is exactly the silent token `NO_REPLY` ends with no message
+   * ("Human WebChat turns honor that explicit silence", docs/web/webchat.md). 2026.10.6 asks the
+   * model again for a visible answer: a silent token cannot complete such a turn.
+   */
+  silentReplyEndsTurn: boolean;
   /** A task's row reports a context figure (`totalTokens`) while its first run is still going. */
   contextWhileRunning: boolean;
   /** A picture image_generate made arrives in a turn of the gateway's own, with its text. */
@@ -150,6 +156,7 @@ const SHAPE_2026_11_10: Omit<Shape, "version"> = {
   queuedFinalMessage: false,
   queuedTurnOwnId: false,
   steerTakenEvent: true,
+  silentReplyEndsTurn: true,
   contextWhileRunning: true,
   reportsPersonsRun: true,
   reportsFollowUpRun: false,
@@ -190,6 +197,7 @@ const SHAPES: Record<OpenclawVersion, Shape> = {
     queuedFinalMessage: true,
     queuedTurnOwnId: true,
     steerTakenEvent: false,
+    silentReplyEndsTurn: false,
     contextWhileRunning: false,
     reportsPersonsRun: false,
     reportsFollowUpRun: true,
