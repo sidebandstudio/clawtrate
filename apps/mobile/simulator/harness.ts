@@ -342,6 +342,12 @@ export const scrollTo = (selector: Selector, direction: "UP" | "DOWN", ms = 30_0
   scrollUntilVisible: { element: selector, direction, timeout: ms },
 });
 
+/**
+ * Until the screen is still, 5 s at most. After a drag a list glides on, and the keyboard it put
+ * away still goes: iOS takes a touch then as the end of the glide, and what is under it gets none.
+ */
+export const still: Step = { waitForAnimationToEnd: { timeout: 5_000 } };
+
 /** What a `typeInto` step meant to type, for the failure's message. */
 type Typing = { field: string; text: string; secret: boolean; label: string };
 const typings = new WeakMap<object, Typing>();

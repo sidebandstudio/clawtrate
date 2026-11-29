@@ -122,6 +122,7 @@ import {
   shoot,
   stampPattern,
   steps,
+  still,
   stillWords,
   switcherSnapshot,
   tap,
@@ -3019,6 +3020,7 @@ describe("the iOS app", () => {
     const holdAnswer = (name: string, choice: string) =>
       steps(name, [
         scrollTo({ text: lit(answer) }, "UP", TRANSCRIPT_SCROLL_MS),
+        still,
         { longPressOn: { text: lit(answer) } },
         waitFor("Select Text", 10_000),
         tap(choice),
