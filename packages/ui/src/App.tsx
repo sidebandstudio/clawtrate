@@ -147,9 +147,9 @@ export function App({
   }, []);
   // A newer OpenClaw's line, in a bot's settings or near the Model menu, links here (#590).
   const openOpenClawUpdates = useCallback(() => openSettings("updates", true), [openSettings]);
-  // Clawtrate links (F-248): a chat opens in the shell once Settings no longer covers it; the card
-  // for a link that can't open shows over either screen.
-  const links = useChatLinks(state, info, screen === "shell" && !settingsOpen);
+  // Clawtrate links (F-248): a chat opens in the shell, once Settings no longer covers it (the
+  // shell's `inert`); the card for a link that can't open shows over either screen.
+  const links = useChatLinks(state, info, screen === "shell");
   return (
     <ThisComputerStage.Provider value={setStaged}>
       <div className="app" data-connection={lost ? "lost" : undefined}>
