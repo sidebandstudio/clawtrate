@@ -6,7 +6,7 @@ import {
   mentionRows,
   slashRows,
 } from "../src/composer-menus.ts";
-import { createBridgeSession } from "../src/bridge.ts";
+import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import { KEY, openTask, URL_B } from "./client-harness.ts";
 import { deferred, until } from "./fake-gateway.ts";
 
@@ -406,6 +406,37 @@ describe("the @ menu's read", () => {
     void client.connect({ url: URL_B, token: "t" }).catch(() => {});
     routines.resolve({ jobs: [] });
     await expect(reading).rejects.toThrow("The gateway changed while the list was read.");
+    client.stop();
+  });
+
+  it("F-070: a new task, not made yet, reads @ through the bridge with no task; / stays a task's", async () => {
+    const { client, gateway } = await openTask();
+    gateway.handlers["cron.list"] = () => ({ jobs: [{ displayName: "Morning disk check" }] });
+    const session = createBridgeSession(client);
+    expect(
+      (await session.apply({ type: "readComposerMenu", key: null, trigger: "@" })).map(
+        (row) => row.insert,
+      ),
+    ).toEqual(["@Juniper", "@Morning disk check"]);
+    await expect(
+      session.apply({ type: "readComposerMenu", key: null, trigger: "/" }),
+    ).rejects.toThrow();
+    await expect(client.readComposerMenu(null, "/")).rejects.toThrow(
+      "Only a task has skills and commands to list.",
+    );
+    // A host that checks each command lets a missing task through for "@" only.
+    expect(parseBridgeCommand({ type: "readComposerMenu", key: null, trigger: "@" })).toEqual({
+      type: "readComposerMenu",
+      key: null,
+      trigger: "@",
+    });
+    expect(() => parseBridgeCommand({ type: "readComposerMenu", key: null, trigger: "/" })).toThrow(
+      "invalid session key",
+    );
+    // A task's menu is still read only for a task open in this view.
+    await expect(
+      session.apply({ type: "readComposerMenu", key: KEY, trigger: "@" }),
+    ).rejects.toThrow("This task is not open in this view.");
     client.stop();
   });
 });
