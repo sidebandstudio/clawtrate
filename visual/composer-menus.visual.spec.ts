@@ -387,7 +387,7 @@ test.describe("the composer's menus", () => {
     expect(attaches).toBe(1);
   });
 
-  test("F-071: a / read that started before Undo took a skill off doesn't list it after", async ({
+  test("F-071: a / read that started before Undo took a skill off doesn't list it after, and the menu reads again", async ({
     page,
   }) => {
     await open(page);
@@ -398,14 +398,16 @@ test.describe("the composer's menus", () => {
         clawtrateFixture: { invoke: (command: unknown) => Promise<unknown> };
         detached?: (answer: unknown) => void;
         answerMenu?: (rows: unknown) => void;
-        holdMenu?: boolean;
+        menu?: "held" | "empty";
       };
       const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
       w.clawtrateFixture.invoke = (command) => {
         const type = (command as { type: string }).type;
         if (type === "detachLibrarySkill") return new Promise((done) => (w.detached = done));
-        if (type === "readComposerMenu" && w.holdMenu)
+        if (type === "readComposerMenu" && w.menu === "held")
           return new Promise((done) => (w.answerMenu = done));
+        // After the detach the task lists no moon-phase at all.
+        if (type === "readComposerMenu" && w.menu === "empty") return Promise.resolve([]);
         return invoke(command);
       };
     });
@@ -417,11 +419,13 @@ test.describe("the composer's menus", () => {
     await line.getByRole("button", { name: "Undo: attached moon-phase to this task" }).click();
     await field(page).click();
     await page.keyboard.press("Backspace");
-    await page.evaluate(() => ((window as unknown as { holdMenu: boolean }).holdMenu = true));
+    await page.evaluate(() => ((window as unknown as { menu: string }).menu = "held"));
     await page.keyboard.type("/moon");
-    await page.evaluate(() =>
-      (window as unknown as { detached: (answer: unknown) => void }).detached({ detached: true }),
-    );
+    await page.evaluate(() => {
+      const w = window as unknown as { menu: string; detached: (answer: unknown) => void };
+      w.menu = "empty";
+      w.detached({ detached: true });
+    });
     // The held read answers as the task was before the detach: the skill is its own.
     await page.evaluate(() =>
       (window as unknown as { answerMenu: (rows: unknown) => void }).answerMenu([
@@ -433,6 +437,7 @@ test.describe("the composer's menus", () => {
         },
       ]),
     );
+    await expect(page.getByText("Loading skills and commands…")).toHaveCount(0);
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("token-chip")).toHaveCount(0);
   });

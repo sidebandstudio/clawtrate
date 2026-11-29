@@ -514,6 +514,24 @@ export function Composer({
       menuRows.rows === null ||
       menuRows.error !== null ||
       shownRows.length > 0);
+  /** Read what `trigger` lists. Only the latest read's answer is shown. */
+  const readMenu = (trigger: "/" | "@") => {
+    const asked = ++menuRead.current;
+    setMenuRows({ trigger, rows: null, error: null });
+    void bridge.invoke({ type: "readComposerMenu", key: taskKey, trigger }).then(
+      (rows) => {
+        if (asked === menuRead.current) setMenuRows({ trigger, rows, error: null });
+      },
+      (error: unknown) => {
+        if (asked === menuRead.current)
+          setMenuRows({
+            trigger,
+            rows: [],
+            error: error instanceof Error ? error.message : String(error),
+          });
+      },
+    );
+  };
   const watchCaret = (value: string, caret: number) => {
     const before = value.slice(0, caret);
     const found = /(^|\s)([/@])([^\s/@]*)$/.exec(before);
@@ -537,24 +555,8 @@ export function Composer({
     if (!picker || picker.trigger !== trigger || picker.start !== start) setActive(0);
     setPicker({ trigger, query: found[3]!, start });
     // Read each time a menu opens, so a skill saved meanwhile is listed, and when the trigger
-    // changes. Only the latest read's answer is shown.
-    if (opening || menuRows?.trigger !== trigger) {
-      const asked = ++menuRead.current;
-      setMenuRows({ trigger, rows: null, error: null });
-      void bridge.invoke({ type: "readComposerMenu", key: taskKey, trigger }).then(
-        (rows) => {
-          if (asked === menuRead.current) setMenuRows({ trigger, rows, error: null });
-        },
-        (error: unknown) => {
-          if (asked === menuRead.current)
-            setMenuRows({
-              trigger,
-              rows: [],
-              error: error instanceof Error ? error.message : String(error),
-            });
-        },
-      );
-    }
+    // changes.
+    if (opening || menuRows?.trigger !== trigger) readMenu(trigger);
   };
   const choose = (row: MenuRow) => {
     if (!picker) return;
@@ -636,9 +638,9 @@ export function Composer({
         );
         // A chip still waiting to send it would run nothing now.
         setTokens((current) => current.filter((token) => token.insert !== insert));
-        // A "/" read that started before may still list it as the task's.
-        menuRead.current += 1;
-        setMenuRows(null);
+        // The task's list changed: read it again, which also drops a read from before the detach
+        // that may still list the skill as the task's.
+        readMenu("/");
       },
       (error: unknown) => {
         setDetaching(null);
