@@ -84,6 +84,7 @@ vi.mock("react-native", () => ({
   Text: "Text",
   View: "View",
   ScrollView: "ScrollView",
+  KeyboardAvoidingView: "KeyboardAvoidingView",
   useWindowDimensions: () => WINDOW,
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
@@ -104,7 +105,10 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   useSyncPhase: () => state.phase,
 }));
 // Its reads on the gateway are checked in access.test.ts.
-vi.mock("../src/gateway-read.ts", () => ({ useGatewayRead: () => {} }));
+vi.mock("../src/gateway-read.ts", async () => ({
+  useGatewayRead: () => {},
+  useOpenedOn: (await import("@clawtrate/core")).gatewayStamp,
+}));
 vi.mock("../src/runtime.ts", () => ({
   useRuntime: () => ({ send, redact, readOn: () => null }),
 }));
