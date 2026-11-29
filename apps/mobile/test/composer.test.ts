@@ -457,11 +457,15 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
     await sendText(drawn, "And the backups");
     await at(1_500, 3_500);
     await act(async () => view().onScrollBeginDrag());
-    await left(1_400, 3_500);
+    // At once: what comes in before the drag's first scroll event moves nothing.
+    scroll.scrollToEnd.mockClear();
+    await grow(3_550);
+    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+    await left(1_400, 3_550);
     await sendText(drawn, "And the rest");
-    await at(1_500, 3_600);
+    await at(1_500, 3_650);
     await act(async () => view().onMomentumScrollEnd());
-    await left(1_400, 3_600);
+    await left(1_400, 3_650);
     client.stop();
   });
 });
