@@ -54,6 +54,8 @@ import { BotNames, CLAIM_DELAY_MS, NAME_RECORD_KEY } from "./bot-names.ts";
 import {
   SETUP_AUTH_START,
   SETUP_TOKEN_SIGN_IN_ENABLED,
+  type ChosenDefaults,
+  type DefaultsBackupEdit,
   type ModelList,
   type ModelRefresh,
   type OrderClear,
@@ -2046,6 +2048,7 @@ export class ClawtrateClient {
     refreshBots: async () => void (await this.refreshBots()),
     gateway: () => this.readGatewayIdentity(),
     gatewayNow: () => this.state.connection.gatewayId,
+    socketEpoch: () => this.epoch,
     readStamp: () => ({
       gatewayId: this.state.connection.gatewayId,
       target: this.target,
@@ -7670,6 +7673,28 @@ export class ClawtrateClient {
     if (stamp === undefined) return this.accounts.setModel(botId, model, effort);
     await this.requireSameGateway(stamp);
     return this.accounts.setModel(botId, model, effort, this.sameConnection(stamp));
+  }
+
+  /** Settings › Models (gateway-settings.md section 4.1): only to the gateway the screen showed. */
+  async setModelDefaults(
+    values: ChosenDefaults,
+    restart: boolean,
+    stamp: GatewayStamp,
+    edit?: DefaultsBackupEdit,
+    changeId?: string,
+  ): Promise<void> {
+    await this.requireSameGateway(stamp);
+    return this.accounts.setDefaults(values, restart, this.sameConnection(stamp), edit, changeId);
+  }
+
+  /** Put back what the last Models change replaced, while its settings still match (section 6). */
+  async putBackModelDefaults(
+    stamp: GatewayStamp,
+    changeId?: string,
+    restart = false,
+  ): Promise<void> {
+    await this.requireSameGateway(stamp);
+    return this.accounts.putBackDefaults(this.sameConnection(stamp), changeId, restart);
   }
 
   /** Put back the model a setup sign-in gave a bot, on the gateway `stamp` names (#932). */
