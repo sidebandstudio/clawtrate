@@ -725,6 +725,9 @@ export function buildLive(
       (run === active || heldByEngine(run, transcript) || run.anchorItemId === null),
   );
   for (const run of transcript.runs) {
+    // Wherever the run's card is drawn, so search, which leaves out the same rows, agrees (#723).
+    const said = saidErrorRow(run);
+    if (said) echoes.add(said);
     if (footRuns.includes(run) || run.anchorItemId === null) continue;
     // A finished run that history holds: its ending sits under its turn.
     const at = nextUser(run.anchorItemId);
@@ -810,8 +813,6 @@ export function buildLive(
       if (message.mode === "steer" && message.runId === run.id) bubble(message.id);
     }
     if (run !== active) {
-      const said = saidErrorRow(run);
-      if (said) echoes.add(said);
       // A finished run the engine still draws folds the notes after its message, as above.
       const anchor = run.anchorItemId;
       foot.push(

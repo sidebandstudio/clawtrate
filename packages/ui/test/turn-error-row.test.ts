@@ -120,6 +120,24 @@ describe("#723: a failed turn's stored error, once", () => {
     expect(replies(timedOut)).toEqual(["a-2:1"]);
   });
 
+  it("F-033 F-102: a row followed by another run's reply is left out of the conversation and of search alike", () => {
+    const transcript = reloaded([
+      user("u-1", 1, "run-a:user"),
+      errorRow("a-2", "run-a", 2, "provider down, see https://status.example.com"),
+      {
+        role: "assistant",
+        content: "Done.",
+        stopReason: "stop",
+        timestamp: T0 + 3,
+        __openclaw: { id: "a-3", seq: 3, runId: "run-b" },
+      },
+    ]);
+    expect(transcript.runs.find((run) => run.id === "run-a")!.anchorItemId).toBe("u-1:0");
+    expect(replies(transcript)).toEqual(["a-3:2"]);
+    expect(messageOf(withoutSaidErrors(transcript), "a-2")).toBeNull();
+    expect(messageOf(withoutSaidErrors(transcript), "a-3")).not.toBeNull();
+  });
+
   it("F-033 F-102: search finds no link or message in a row the card stands in for", () => {
     const transcript = reloaded([
       user("u-1", 1),
