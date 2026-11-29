@@ -17,6 +17,7 @@ import {
   defaultAvatar,
   firstChoice,
   INBOUND_MEDIA_ROUTE,
+  INTERACTIVE_SCOPES,
   pictureWithChoice,
   plainPreview,
   READ_AGAIN_TRIES,
@@ -39,6 +40,7 @@ import {
   CONNECT_WORDS,
   pairingLede,
   PRODUCT_NAME,
+  scopeWords,
   SLOGAN,
 } from "../src/presentation/connect-words.ts";
 import { ENSEMBLE } from "../src/presentation/ensemble.ts";
@@ -262,6 +264,8 @@ async function creaturesAtFoot(screenId: string): Promise<boolean> {
 }
 
 const hostOf = (url: string) => url.replace(/^ws:\/\//, "");
+/** What a first pairing at a protected address asks for: the interactive tier, in its order. */
+const INTERACTIVE = [...INTERACTIVE_SCOPES];
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /**
  * How long a scroll in a chat's transcript may take (#570). What it looks for can be several
@@ -2823,6 +2827,67 @@ describe("the iOS app", () => {
       ]);
       await until("the second shared file deleted", async () => !sharedFolders().includes(again!));
       expect(containerHits([inPdf])).toEqual([0]);
+    } finally {
+      await front?.close();
+      await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
+        () => {},
+      );
+    }
+  });
+
+  it("F-002: on iPhone, a first pairing at a protected address asks once for what sending needs and nothing at the admin tier, lists those scopes, and once approved holds them: Settings asks for nothing more, and a task's chat has no read-only line", async () => {
+    const own = await gatewayTask("pip", "Write check");
+    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
+    try {
+      front = await protectedFront(Number(new URL(env.gateway).port));
+      launch({ fresh: true, devGateway: front.url });
+      await steps("write-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      const request = await until("the app's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      // One request: the interactive tier, in its order, and neither admin nor device access.
+      expect(request.scopes).toEqual(INTERACTIVE);
+      await steps("write-pairing", [
+        ...INTERACTIVE.map((scope) =>
+          scrollTo({ id: `scope-${lit(scope)}`, text: lit(scopeWords(scope)) }, "DOWN"),
+        ),
+        notSee({ id: "scope-operator.admin" }),
+        notSee({ id: "scope-operator.pairing" }),
+        notSee({ id: "scopes-differ" }),
+      ]);
+      await shoot("pairing-write");
+      devGateway("approve");
+      await steps("write-home", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "bot-pip" }, 60_000),
+      ]);
+      const paired = (await devices()).paired.find((d) => d.deviceId === request.deviceId);
+      expect(paired?.scopes).toEqual(INTERACTIVE);
+      await steps("write-settings", [
+        tap({ id: "settings-button" }),
+        waitFor({ id: "settings" }, 20_000),
+        see({ id: "granted-scopes", text: lit(INTERACTIVE.join(", ")) }),
+        notSee({ id: "settings-access" }),
+        notSee({ id: "settings-access-ask" }),
+        tap({ id: "settings-close" }),
+        waitGone({ id: "settings" }, 20_000),
+      ]);
+      await steps("write-chat", [
+        tap({ id: "bot-pip" }),
+        waitFor({ id: `task-${lit(own.key)}` }, 60_000),
+        tap({ id: `task-${lit(own.key)}` }),
+        waitFor({ id: "transcript" }, 30_000),
+        notSee({ id: "read-only" }),
+        notSee({ id: "read-only-ask" }),
+      ]);
+      await shoot("chat-write");
+      // Holding what it asked for, the app asked the gateway's owner for nothing more.
+      expect((await devices()).pending.filter((r) => r.deviceId === request.deviceId)).toEqual([]);
     } finally {
       await front?.close();
       await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(

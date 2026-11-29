@@ -46,11 +46,3 @@ export const CONVERSATION_WORDS = {
 export function emptyBody(botName: string): string {
   return `Messages between you and ${botName} in this task will appear here.`;
 }
-
-/** The read-only explanation where the composer goes, on a host that only reads. */
-export function readOnlyWords(botName: string): { lead: string; rest: string } {
-  return {
-    lead: "Read-only.",
-    rest: ` You can follow ${botName}'s work here. Approvals and questions aren't shown on this connection.`,
-  };
-}
