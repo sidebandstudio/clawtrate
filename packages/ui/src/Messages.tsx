@@ -8,7 +8,6 @@
 import {
   MAX_OUTBOX,
   namesOutgoing,
-  textBlockCut,
   type MessageReaction,
   type OutgoingMessage,
   type Transcript,
@@ -36,6 +35,7 @@ import {
   CUT_WORDS,
   CutMarkdown,
   CutNotice,
+  cutOf,
   useWholeReadsContext,
   wholeMessageText,
   type CutRef,
@@ -90,9 +90,9 @@ export type MessageRef = {
 
 /** A person's message drawn only in part: any of its text blocks cut. */
 export function userCut(item: TranscriptItem): CutRef | undefined {
-  return item.blocks.some((_, index) => textBlockCut(item, index))
-    ? { itemId: item.id }
-    : undefined;
+  const cuts = item.blocks.map((_, index) => cutOf(item, index)).filter((each) => each);
+  if (cuts.length === 0) return undefined;
+  return { itemId: item.id, ...(cuts.some((each) => each!.clipped) ? { clipped: true } : {}) };
 }
 
 /**
@@ -137,12 +137,7 @@ export function messageOf(transcript: Transcript, messageId: string): MessageRef
     if (item.role !== "assistant") continue;
     for (const [index, block] of item.blocks.entries())
       if (block.kind === "text" && block.messageId === messageId)
-        return {
-          messageId,
-          role: "assistant",
-          text: block.text,
-          cut: textBlockCut(item, index) ? { itemId: item.id, messageId } : undefined,
-        };
+        return { messageId, role: "assistant", text: block.text, cut: cutOf(item, index) };
   }
   return null;
 }
@@ -725,14 +720,25 @@ const accepted = (message: OutgoingMessage) =>
  * names the message. Only what the gateway has counts as a reply (`count`).
  */
 export function repliesTo(transcript: Transcript, messageId: string) {
-  const history: Array<{ key: string; role: "user" | "assistant"; text: string }> = [];
+  // Each with its cut mark (#1257): a reply drawn in part says so in the thread too.
+  const history: Array<{
+    key: string;
+    role: "user" | "assistant";
+    text: string;
+    cut?: CutRef | undefined;
+  }> = [];
   for (const item of transcript.items) {
     if (item.role === "user" && item.replyTo?.id === messageId)
-      history.push({ key: item.id, role: "user", text: itemText(item) });
+      history.push({ key: item.id, role: "user", text: itemText(item), cut: userCut(item) });
     if (item.role !== "assistant") continue;
     item.blocks.forEach((block, index) => {
       if (block.kind === "text" && block.replyToId === messageId)
-        history.push({ key: `${item.id}:${index}`, role: "assistant", text: block.text });
+        history.push({
+          key: `${item.id}:${index}`,
+          role: "assistant",
+          text: block.text,
+          cut: cutOf(item, index),
+        });
     });
   }
   const pending = transcript.outbox.filter(

@@ -7,7 +7,7 @@ import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { messageOf, userCut } from "../src/Messages.tsx";
+import { messageOf, repliesTo, userCut } from "../src/Messages.tsx";
 import {
   CUT_WORDS,
   CutMarkdown,
@@ -15,8 +15,10 @@ import {
   LiveCutNotice,
   WholeReadsProvider,
   wholeMessageText,
+  WholeTextReads,
   type WholeReads,
 } from "../src/whole-text.tsx";
+import { GATEWAY_CUT_NOTE } from "@clawtrate/core";
 
 const WHOLE = `${"The report covers the disk, the logs and the backups. ".repeat(400)}The end.`;
 const SHOWN = WHOLE.slice(0, 16_000);
@@ -46,6 +48,8 @@ function reads(state: State, answer?: TranscriptItem | Error) {
     holdPlace: () => {},
     focusWhenRead: () => {},
     takeFocus: () => false,
+    subscribe: () => () => {},
+    version: () => 0,
   };
   return { value, asked };
 }
@@ -154,5 +158,128 @@ describe("Copy and the thread on a message drawn only in part (#1257)", () => {
     const { value, asked } = reads(undefined);
     await expect(wholeMessageText(message, value)).resolves.toBe("Short.");
     expect(asked).toEqual([]);
+  });
+});
+
+describe("what the gateway cut counts as cut (#1257)", () => {
+  /** A bot's reply the gateway sent only the start of: its note at its end, the block marked. */
+  const clipped = (text: string): TranscriptItem => ({
+    id: "assistant-1",
+    role: "assistant",
+    timestamp: 1,
+    model: null,
+    messageId: "row-assistant",
+    truncated: true,
+    blocks: [
+      {
+        kind: "text",
+        text: `${text}${GATEWAY_CUT_NOTE}`,
+        messageId: "row-assistant",
+        clipped: true,
+      },
+    ],
+  });
+  const transcript = (each: TranscriptItem) =>
+    ({ items: [each], outbox: [], runs: [] }) as unknown as Parameters<typeof messageOf>[0];
+
+  it("a reply the gateway cut, though within the bound, says so and is never copied as whole", async () => {
+    const message = messageOf(transcript(clipped(WHOLE.slice(0, 8_000))), "row-assistant")!;
+    expect(message.cut).toEqual({
+      itemId: "assistant-1",
+      messageId: "row-assistant",
+      clipped: true,
+    });
+    const html = drawn(message.text, message.cut!, undefined);
+    expect(html).toContain(`<span>${CUT_WORDS.notice}</span>`);
+    // Read whole, the rest comes: Copy takes it, without the gateway's note.
+    const { value } = reads(undefined, item("assistant", WHOLE, false));
+    await expect(wholeMessageText(message, value)).resolves.toBe(WHOLE);
+  });
+
+  it("a whole read the gateway cut too keeps the notice, and Copy says so and copies nothing", async () => {
+    const message = messageOf(transcript(clipped(WHOLE.slice(0, 8_000))), "row-assistant")!;
+    const again = clipped(WHOLE.slice(0, 12_000));
+    const html = drawn(message.text, message.cut!, { status: "read", item: again });
+    expect(html).toContain(`<span>${CUT_WORDS.notice}</span>`);
+    expect(html).toContain(
+      "Couldn&#x27;t read the rest: The gateway sends only the start of this message.",
+    );
+    const { value } = reads(undefined, again);
+    await expect(wholeMessageText(message, value)).rejects.toThrow(CUT_WORDS.gatewayCut);
+  });
+
+  it("the gateway's placeholder for a row it left out is cut", () => {
+    const placeholder: TranscriptItem = {
+      ...clipped(""),
+      blocks: [
+        {
+          kind: "text",
+          text: "[chat.history omitted: message too large]",
+          messageId: "row-assistant",
+          clipped: true,
+        },
+      ],
+    };
+    const message = messageOf(transcript(placeholder), "row-assistant")!;
+    expect(message.cut).toMatchObject({ itemId: "assistant-1", clipped: true });
+  });
+});
+
+describe("a whole read belongs to its opening (#1257)", () => {
+  const answering = () => {
+    let answer!: (item: TranscriptItem | null) => void;
+    const ask = () => new Promise<TranscriptItem | null>((resolve) => (answer = resolve));
+    return { ask, answer: (item: TranscriptItem | null) => answer(item) };
+  };
+
+  it("an answer that comes after the history shown changed is dropped, and Copy copies nothing", async () => {
+    const { ask, answer } = answering();
+    const store = new WholeTextReads(ask, "task\u0000s-A");
+    const message = { role: "assistant" as const, text: SHOWN, cut };
+    const copying = wholeMessageText(message, store);
+    store.setSource("task\u0000s-B");
+    answer(item("assistant", WHOLE, false));
+    await expect(copying).rejects.toThrow(CUT_WORDS.changed);
+    expect(store.get("assistant-1")).toBeUndefined();
+  });
+
+  it("an answer that comes after the conversation was left is dropped", async () => {
+    const { ask, answer } = answering();
+    const store = new WholeTextReads(ask, "task\u0000s-A");
+    const read = store.read("assistant-1");
+    store.close();
+    answer(item("assistant", WHOLE, false));
+    await expect(read).rejects.toThrow(CUT_WORDS.changed);
+  });
+
+  it("in its own opening, one read for many asks, and the item kept", async () => {
+    const { ask, answer } = answering();
+    let asked = 0;
+    const store = new WholeTextReads(() => ((asked += 1), ask()), "task\u0000s-A");
+    const first = store.read("assistant-1");
+    const second = store.read("assistant-1");
+    answer(item("assistant", WHOLE, false));
+    await expect(first).resolves.toMatchObject({ id: "assistant-1" });
+    await expect(second).resolves.toMatchObject({ id: "assistant-1" });
+    expect(asked).toBe(1);
+    expect(store.get("assistant-1")?.status).toBe("read");
+  });
+});
+
+describe("a thread's replies keep their cut mark (#1257)", () => {
+  it("a cut reply in a thread is marked, a bot's and a person's", () => {
+    const bot: TranscriptItem = {
+      ...item("assistant", SHOWN, true),
+      blocks: [{ kind: "text", text: SHOWN, messageId: "row-assistant", replyToId: "root" }],
+    };
+    const own: TranscriptItem = {
+      ...item("user", SHOWN, true),
+      replyTo: { id: "root", text: null, sender: null },
+    };
+    const { history } = repliesTo(
+      { items: [bot, own], outbox: [], runs: [] } as unknown as Parameters<typeof repliesTo>[0],
+      "root",
+    );
+    expect(history.map((each) => each.cut)).toEqual([cut, { itemId: "user-1" }]);
   });
 });

@@ -14,7 +14,6 @@ import {
   isTerminal,
   lastSaidItem,
   LIVE_UPDATES_NOT_STARTED,
-  textBlockCut,
   updateNoticeLine,
   updateNoticeScope,
 } from "@clawtrate/core";
@@ -76,7 +75,7 @@ import {
   ThreadView,
   userCut,
 } from "./Messages.tsx";
-import { CutMarkdown, CutNotice, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
+import { CutMarkdown, CutNotice, cutOf, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
 import { SentFiles } from "./SentFiles.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
@@ -124,7 +123,7 @@ function Turn({
         >
           {item.blocks.map((block, i) => {
             if (block.kind !== "text" || !block.text.trim()) return null;
-            const cut = textBlockCut(item, i) ? { itemId: item.id } : undefined;
+            const cut = cutOf(item, i);
             return (
               <Fragment key={i}>
                 <div className="msg" data-role={role}>
@@ -455,7 +454,7 @@ function TranscriptView({
     following.current = false;
     setAtEnd(false);
   }, [pinAt]);
-  const wholeReads = useWholeReads(task.key, holdPlace);
+  const wholeReads = useWholeReads(task.key, transcript.sessionId, holdPlace);
 
   const jumpToLatest = useCallback(() => {
     following.current = true;

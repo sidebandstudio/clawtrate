@@ -28,7 +28,6 @@ import {
   type Thought,
   segmentFromStep,
   replyRow,
-  textBlockCut,
   textPlaced,
   type FeedEntry,
   type FeedGroup,
@@ -63,7 +62,7 @@ import {
 import { fullDate } from "../format.ts";
 import { Markdown } from "../Markdown.tsx";
 import { MessageUnit } from "../Messages.tsx";
-import { CutMarkdown, CutNotice, type CutRef } from "../whole-text.tsx";
+import { CutMarkdown, CutNotice, cutOf, type CutRef } from "../whole-text.tsx";
 import { BotFiles } from "../BotFiles.tsx";
 import { Pictures } from "../Pictures.tsx";
 import {
@@ -358,9 +357,7 @@ function itemEntries(
             text: block.text,
             title: item.timestamp === null ? undefined : fullDate(item.timestamp),
             messageId: block.messageId,
-            cut: textBlockCut(item, i)
-              ? { itemId: item.id, messageId: block.messageId }
-              : undefined,
+            cut: cutOf(item, i),
           },
         });
     } else if (block.kind === "reasoning") {
