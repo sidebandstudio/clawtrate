@@ -193,6 +193,7 @@ function runtimeOf(client: ClawtrateClient) {
   const commands: BridgeCommand[] = [];
   const refusals: Error[] = [];
   const runtime = {
+    client,
     send: (command: BridgeCommand) => {
       commands.push(command);
       const refused = command.type === "answerQuestion" ? refusals.shift() : undefined;

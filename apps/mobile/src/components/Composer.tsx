@@ -20,7 +20,6 @@
 
 import {
   isStopNow,
-  sameStamp,
   type Bot,
   type ConnectionState,
   type GatewayStamp,
@@ -42,6 +41,7 @@ import {
   composerView,
   fieldMaxHeight,
   refusalWords,
+  sendWait,
   type SendWait,
 } from "../presentation/composer.ts";
 import { ATTACH_WORDS } from "../presentation/attachments.ts";
@@ -139,7 +139,7 @@ export function Composer({
   /** The first message created this task. */
   onCreated?: (key: string) => void;
 }) {
-  const { send, redact, readOn, drafts, attached } = useRuntime();
+  const { client, send, redact, readOn, drafts, attached } = useRuntime();
   const { c, scheme } = useTheme();
   const { fontScale, height } = useWindowDimensions();
   const field = useRef<ComponentRef<typeof TextInput>>(null);
@@ -182,12 +182,6 @@ export function Composer({
   const hasContent = text.trim() !== "" || attach.count > 0;
   // Files go only into a named gateway's draft: one named later doesn't take them along.
   const attaches = taskKey !== null && named(draftKey);
-  // Send's wait and the gateway the screen was opened on, as they are now: checked again once a
-  // message's files have been read.
-  const latest = useRef({ wait, opened });
-  useEffect(() => {
-    latest.current = { wait, opened };
-  });
   // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
   // task just created follows its first message.
   const told = useRef<Map<string, string> | null>(null);
@@ -264,9 +258,10 @@ export function Composer({
       if (taskKey) {
         // The files leave the draft with the words, and come back with them if refused.
         const { messageId } = await attached.send(where, (attachmentIds) => {
-          // Files take a moment to read: they go only if Send still goes, to where it was pressed.
-          const { wait: waits, opened: on } = latest.current;
-          if (waits !== null || !sameStamp(on, pressedOn)) throw new Error(W[waits ?? "elsewhere"]);
+          // Files take a moment to read: they go only if core says Send still goes now, to the
+          // gateway it was pressed on, whether or not this chat is still on screen.
+          const waits = sendWait(pressedOn, client.store.get());
+          if (waits !== null) throw new Error(W[waits]);
           return send({
             type: "sendMessage",
             key: taskKey,

@@ -139,6 +139,7 @@ function runtimeOf(
   const session = createBridgeSession(client);
   const commands: BridgeCommand[] = [];
   const runtime = {
+    client,
     send: (command: BridgeCommand) => {
       commands.push(command);
       const refused = refuse?.(command);

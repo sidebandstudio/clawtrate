@@ -221,6 +221,7 @@ async function draw(client: ClawtrateClient): Promise<Drawn> {
   const pickers = fakePickers();
   const commands: BridgeCommand[] = [];
   const runtime = {
+    client,
     send: (command: BridgeCommand) => {
       commands.push(command);
       return session.apply(command);

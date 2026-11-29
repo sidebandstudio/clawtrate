@@ -344,6 +344,7 @@ async function draw(
   const commands: BridgeCommand[] = [];
   const attached = createAttached(store, pickers);
   const runtime = {
+    client,
     send: (command: BridgeCommand) => {
       commands.push(command);
       const refused = options.refuse?.(command);
@@ -1035,6 +1036,26 @@ describe("files follow their draft", () => {
     expect(drawn.drafts.get(mine)).toBe("Here is the report");
     expect(drawn.attached.get(mine).map((chip) => chip.name)).toEqual(["report.txt"]);
     expect(drawn.store.available()).toBe(32 * MIB);
+    client.stop();
+  });
+
+  it("a chat left while its files are read sends nothing once another gateway is named: core's state decides, not the chat's last look", async () => {
+    const { client, gateway } = await openTask();
+    const drawn = await draw(client);
+    const mine = draftKey(client.state.connection, KEY);
+    await type(drawn, "Sent as I left");
+    await choose(drawn, "files", files(chosen(drawn.pickers, "large.txt", "text/plain", NOTES)));
+    const reading = deferred<void>();
+    drawn.pickers.hold = reading.promise;
+    await press(one(drawn, "send"));
+    await act(async () => drawn.renderer.unmount());
+    const answer = await reconnecting(client, gateway);
+    await answer("another-gateway");
+    await act(async () => reading.resolve());
+    await settle(() => drawn.attached.get(mine).length === 1);
+    expect(sends(gateway)).toEqual([]);
+    expect(drawn.commands.filter((each) => each.type === "sendMessage")).toEqual([]);
+    expect(drawn.drafts.get(mine)).toBe("Sent as I left");
     client.stop();
   });
 
