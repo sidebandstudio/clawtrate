@@ -227,6 +227,7 @@ function RowView({
           <HeldMessage
             env={actions}
             messageId={row.messageId}
+            text={row.text}
             side="user"
             testID="turn-user"
             style={{
@@ -238,7 +239,12 @@ function RowView({
               paddingHorizontal: 14,
             }}
           >
-            <SentText text={row.text} color="bubble-user-text" />
+            {/* Held, Select Text selects it; with no id to hold it by, the system does. */}
+            <SentText
+              text={row.text}
+              color="bubble-user-text"
+              selectable={row.messageId === undefined}
+            />
           </HeldMessage>
         );
       const quote = row.replyTo && <ReplyQuote reference={row.replyTo} />;
@@ -285,6 +291,7 @@ function RowView({
         <HeldMessage
           env={actions}
           messageId={row.messageId}
+          text={row.text}
           side="bot"
           testID="turn-bot"
           style={{

@@ -1,8 +1,8 @@
 // Select Text (F-243): a message's text in a sheet of its own, to select with the system's
 // handles, with Copy and, where the connection writes, Add to Chat, which puts what is selected
 // (all of it when nothing is) into the composer as a block quote (F-260). What it shows is what
-// the chat shows: any credential this device holds is scrubbed out. Under Reduce Motion the
-// sheet fades in rather than sliding.
+// the chat shows: any credential this device holds is scrubbed out. Under Reduce Motion, and
+// until it is known to be off, the sheet fades in rather than sliding.
 
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useState } from "react";
@@ -21,8 +21,9 @@ export async function copyAndSay(text: string): Promise<void> {
   });
 }
 
-function useReduceMotion(): boolean {
-  const [reduce, setReduce] = useState(false);
+/** Whether Reduce Motion is on; null until iOS has said. */
+function useReduceMotion(): boolean | null {
+  const [reduce, setReduce] = useState<boolean | null>(null);
   useEffect(() => {
     let open = true;
     const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduce);
@@ -54,7 +55,7 @@ export function SelectText({
   return (
     <Modal
       visible
-      animationType={reduce ? "fade" : "slide"}
+      animationType={reduce === false ? "slide" : "fade"}
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >

@@ -422,7 +422,8 @@ export function carriesCredential(url: string, redact: (text: string) => string)
  * A message's text as its bubble may show it, for Copy, Select Text and a reply's line: its
  * Markdown as written, every credential this device holds scrubbed out, and each link, picture or
  * link definition whose address carries one (`carriesCredential`) cut to what the bubble shows of
- * it: a link's own text, a picture's description, nothing of a definition.
+ * it: a link's own text, with each picture in it cut as any other, a picture's description as
+ * decoded and scrubbed, nothing of a definition.
  */
 export function shownSource(text: string, redact: (text: string) => string): string {
   const source = redact(text);
@@ -438,12 +439,19 @@ export function shownSource(text: string, redact: (text: string) => string): str
     ) {
       const first = node.type === "link" ? node.children[0]?.position : undefined;
       const last = node.type === "link" ? node.children.at(-1)?.position : undefined;
-      const kept =
-        node.type === "image"
-          ? (node.alt ?? "")
-          : first?.start.offset !== undefined && last?.end.offset !== undefined
-            ? source.slice(first.start.offset, last.end.offset)
-            : "";
+      if (
+        node.type === "link" &&
+        first?.start.offset !== undefined &&
+        last?.end.offset !== undefined
+      ) {
+        // The link's own text stays, and a picture in it is cut as any other.
+        cuts.push({ start: at.start.offset, end: first.start.offset, kept: "" });
+        for (const child of node.children) walk(child);
+        cuts.push({ start: last.end.offset, end: at.end.offset, kept: "" });
+        return;
+      }
+      // A description is decoded from its character references: scrubbed again once decoded.
+      const kept = node.type === "image" ? redact(node.alt ?? "") : "";
       cuts.push({ start: at.start.offset, end: at.end.offset, kept });
       return;
     }

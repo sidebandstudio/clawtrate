@@ -12,7 +12,8 @@
 // gone or left the front, or one that writes once the connection no longer does or isn't known to
 // be with the gateway it was opened on, does nothing, and leaving the chat or its gateway puts an
 // open sheet away. What Copy, Select Text and a reply's line take of a message is what
-// its bubble shows (`shownSource`).
+// its bubble shows (`shownSource`): the bubble's own text, where a row of the gateway's shows
+// several bubbles, while the row's id stays what a reply and a reaction name.
 
 import {
   gatewayStamp,
@@ -21,7 +22,15 @@ import {
   type GatewayStamp,
   type Transcript,
 } from "@clawtrate/core";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   AccessibilityInfo,
   AppState,
@@ -35,7 +44,6 @@ import {
 } from "react-native";
 import { shownSource } from "../markdown.ts";
 import {
-  messageOf,
   REACTIONS,
   reactionName,
   reactionRefused,
@@ -79,6 +87,11 @@ export type MessageEnv = {
   /** How many times the conversation has scrolled: a hold it scrolled during opens nothing. */
   scrolls: { readonly current: number };
   reply: (target: ReplyTarget) => void;
+  /**
+   * What each reply chosen here names, by the gateway's id of its row: the bubble it was chosen
+   * on, of a row that shows several, for the line above it while it is in the outbox.
+   */
+  quoted: ReadonlyMap<string, ReplyTarget>;
   select: (text: string) => void;
   /** Show the system's sheet, titled when `title` isn't empty; a choice acts only where opened. */
   sheet: (title: string, choices: SheetChoice[]) => void;
@@ -124,7 +137,8 @@ export function useMessageActions({
   // The owner of this chat's sheets: putting them away never closes the task list's.
   const owner = useRef({});
   const dismiss = () => dismissSheet(owner.current);
-  useEffect(() => {
+  // During the commit, so a sheet's choice made before the passive effects run sees this one.
+  useLayoutEffect(() => {
     latest.current = { taskKey, connection, opened, writes };
   });
   useEffect(() => {
@@ -174,6 +188,7 @@ export function useMessageActions({
   };
   const [replying, setReplying] = useState<{ draft: string; target: ReplyTarget } | null>(null);
   const [selecting, setSelecting] = useState<{ draft: string; text: string } | null>(null);
+  const [quoted, setQuoted] = useState<ReadonlyMap<string, ReplyTarget>>(() => new Map());
   // The composer's draft, where the chat is now; asked only while a reply or the sheet is open.
   const here = () => drafts.place(connection, taskKey).key;
   const open = selecting && selecting.draft === here() ? selecting : null;
@@ -184,7 +199,11 @@ export function useMessageActions({
         botName,
         writes,
         scrolls,
-        reply: (target) => setReplying({ draft: here(), target }),
+        reply: (target) => {
+          setQuoted((all) => new Map(all).set(target.messageId, target));
+          setReplying({ draft: here(), target });
+        },
+        quoted,
         select: (text) => setSelecting({ draft: here(), text }),
         sheet,
       }
@@ -255,10 +274,12 @@ export function HeldContent({ style, children }: { style?: ViewStyle; children: 
 /**
  * A bubble that can be held, drawn with `style`: a message with the gateway's id of its row, in
  * a chat with its transcript. Its reactions come under it. Any other bubble is drawn as it is.
+ * `text` is what this bubble shows, which Copy, Select Text and Reply take.
  */
 export function HeldMessage({
   env,
   messageId,
+  text: bubbleText,
   side,
   testID,
   style,
@@ -266,6 +287,7 @@ export function HeldMessage({
 }: {
   env: MessageEnv | null | undefined;
   messageId: string | undefined;
+  text: string;
   side: "user" | "bot";
   testID: string;
   style: StyleProp<ViewStyle>;
@@ -287,7 +309,7 @@ export function HeldMessage({
   const shown = shownReactions(env.transcript.reactions?.[messageId], pending);
   const reacts = env.writes && reactsIn(env.transcript);
   const actions = messageActions({ writes: env.writes, reacts: reactsIn(env.transcript) });
-  const text = () => shownSource(messageOf(env.transcript, messageId)?.text ?? "", redact);
+  const text = () => shownSource(bubbleText, redact);
 
   const react = (emoji: string) => {
     const remove = shown.some((reaction) => reaction.emoji === emoji && reaction.mine);
@@ -320,12 +342,7 @@ export function HeldMessage({
   const act = (action: MessageAction) => {
     if (action === "reply") {
       const target = replyTarget(env.transcript, messageId, env.botName);
-      if (target)
-        env.reply({
-          ...target,
-          sender: redact(target.sender),
-          text: shownSource(target.text, redact),
-        });
+      if (target) env.reply({ ...target, sender: redact(target.sender), text: text() });
     } else if (action === "react") chooseReaction();
     else if (action === "copy") void copyAndSay(text());
     else env.select(text());
@@ -519,8 +536,15 @@ export function OutboxQuote({
   const replyToId = env?.transcript.outbox.find((each) => each.id === messageId)?.replyToId;
   if (!env || !replyToId) return null;
   const shown = (text: string) => shownSource(text, redact);
+  const chosen = env.quoted.get(replyToId);
   return (
-    <QuoteLine words={redact(outboxQuoteWords(env.transcript, replyToId, env.botName, shown))} />
+    <QuoteLine
+      words={redact(
+        chosen
+          ? replyQuoteWords(chosen)
+          : outboxQuoteWords(env.transcript, replyToId, env.botName, shown),
+      )}
+    />
   );
 }
 

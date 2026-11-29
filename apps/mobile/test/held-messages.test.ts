@@ -12,7 +12,7 @@ import {
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
-import { createElement, useSyncExternalStore, type ReactElement } from "react";
+import { createElement, useLayoutEffect, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -54,6 +54,8 @@ const native = vi.hoisted(() => ({
   copied: [] as string[],
   copies: true,
   reduceMotion: false,
+  /** iOS's answer on Reduce Motion, when a test holds it; else `reduceMotion` at once. */
+  reduceMotionAnswer: null as Promise<boolean> | null,
   /** The app in the foreground, or not. */
   appState: "active",
   /** Times the app put an open sheet away. */
@@ -91,7 +93,8 @@ vi.mock("react-native", async () => {
         if (event === "focus") native.focused.push(node);
       },
       addEventListener: () => ({ remove: () => {} }),
-      isReduceMotionEnabled: async () => native.reduceMotion,
+      isReduceMotionEnabled: () =>
+        native.reduceMotionAnswer ?? Promise.resolve(native.reduceMotion),
     },
   };
 });
@@ -211,6 +214,7 @@ beforeEach(() => {
   native.copied = [];
   native.copies = true;
   native.reduceMotion = false;
+  native.reduceMotionAnswer = null;
   native.appState = "active";
   native.dismissed = 0;
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
@@ -226,6 +230,8 @@ type Screen = {
   task?: Task;
   dark?: boolean;
   state?: (state: ClawtrateState) => ClawtrateState;
+  /** Run in the commit that draws this screen, before its passive effects. */
+  during?: () => void;
 };
 type Drawn = {
   renderer: ReactTestRenderer;
@@ -266,6 +272,11 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
       onRead: () => {},
     });
   }
+  /** After the chat in the tree: its layout effect runs once the chat's have, in the commit. */
+  function During({ during }: { during?: (() => void) | undefined }) {
+    useLayoutEffect(() => during?.());
+    return null;
+  }
   const tree = (each: Screen) =>
     createElement(
       RuntimeContext.Provider,
@@ -274,6 +285,7 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
         ThemeContext.Provider,
         { value: themeFor(each.dark ? "dark" : "light") },
         createElement(Live, each),
+        each.during ? createElement(During, { during: each.during }) : null,
       ),
     );
   let renderer!: ReactTestRenderer;
@@ -326,14 +338,18 @@ function sheet() {
   expect(options[cancelButtonIndex!]).toBe("Cancel");
   return { title, choices: options.filter((_, index) => index !== cancelButtonIndex) };
 }
-/** Choose in the last sheet by the words on its button. */
-async function choose(label: string | RegExp) {
+/** Choose in the last sheet by the words on its button, at once, outside React's act. */
+function chooseNow(label: string | RegExp) {
   const last = native.sheets.at(-1)!;
   const index = last.options.options.findIndex((each) =>
     typeof label === "string" ? each === label : label.test(each),
   );
   expect(index, String(label)).toBeGreaterThanOrEqual(0);
-  await act(async () => last.choose(index));
+  last.choose(index);
+}
+/** Choose in the last sheet by the words on its button. */
+async function choose(label: string | RegExp) {
+  await act(async () => chooseNow(label));
 }
 const field = (drawn: Drawn) => one(drawn, "composer-field");
 const type = (drawn: Drawn, text: string) => act(async () => field(drawn).props.onChangeText(text));
@@ -466,6 +482,21 @@ describe("touching and holding a message on iPhone (#54)", () => {
     client.stop();
   });
 
+  it("Select Text fades in until iOS has said Reduce Motion is off, and slides once it has", async () => {
+    const answer = deferred<boolean>();
+    native.reduceMotionAnswer = answer.promise;
+    const { client } = await opened();
+    const drawn = await draw(client);
+    await hold(drawn, theirs(drawn));
+    await choose("Select Text");
+    const modal = () => drawn.renderer.root.findByType("Modal" as never);
+    // The sheet is shown with the motion iOS starts it with, before the answer comes.
+    expect(modal().props).toMatchObject({ visible: true, animationType: "fade" });
+    await act(async () => answer.resolve(false));
+    expect(modal().props.animationType).toBe("slide");
+    client.stop();
+  });
+
   it("F-243: Select Text on a connection that reads only has Copy and no Add to Chat, and Done closes it", async () => {
     const { client } = await opened({ readOnly: true });
     const drawn = await draw(client);
@@ -499,6 +530,88 @@ describe("touching and holding a message on iPhone (#54)", () => {
     const drawn = await draw(client);
     expect(all(drawn, "sent-quote").map(textOf)).toEqual(["The disk is fine.\nMostly."]);
     expect(textOf(yours(drawn))).toBe("The disk is fine.\nMostly.Are you sure?");
+    client.stop();
+  });
+
+  it("your message with no id from the gateway, which can't be held, keeps the system's own selection", async () => {
+    const { client } = await opened({
+      rows: [
+        { role: "user", content: "Is the disk full?", timestamp: AT, __openclaw: { seq: 1 } },
+        { role: "user", content: "And now?", timestamp: AT, __openclaw: { id: "u2", seq: 2 } },
+      ],
+    });
+    const drawn = await draw(client);
+    const bubbles = all(drawn, "turn-user");
+    expect(bubbles).toHaveLength(2);
+    const words = (bubble: ReactTestInstance) =>
+      bubble.find((node) => (node.type as unknown) === "Text");
+    // No id: no hold, and the system selects it. Held: Select Text does.
+    expect(bubbles[0]!.props.onLongPress).toBeUndefined();
+    expect(words(bubbles[0]!).props.selectable).toBe(true);
+    expect(bubbles[1]!.props.onLongPress).toBeTypeOf("function");
+    expect(words(bubbles[1]!).props.selectable).toBe(false);
+    client.stop();
+  });
+
+  it("on the second bubble of a row of two around a tool call, Copy, Select Text, Reply and VoiceOver take that bubble's text; the reply and the reaction still name the row", async () => {
+    const first = "First I'll look at the disk.";
+    const second = `It is 91% full, ${SECRET}.`;
+    const { client, gateway, transcript } = await opened({
+      rows: [
+        {
+          role: "assistant",
+          content: [
+            { type: "text", text: first },
+            { type: "toolCall", id: "c1", name: "exec", arguments: { command: "df -h /" } },
+            { type: "text", text: second },
+          ],
+          timestamp: AT,
+          __openclaw: { id: "b1", seq: 1 },
+        },
+      ],
+    });
+    gateway.handlers["session.reactions.set"] = () => ({
+      messageId: "b1",
+      reactions: summary("👍", "me"),
+    });
+    const drawn = await draw(client);
+    const bubbles = all(drawn, "turn-bot");
+    expect(bubbles.map(textOf)).toEqual([first, second.replace(SECRET, REDACTED)]);
+    const shown = `It is 91% full, ${REDACTED}.`;
+    await hold(drawn, bubbles[1]!);
+    await choose("Copy");
+    await settle(() => native.copied.length === 1);
+    expect(native.copied).toEqual([shown]);
+    await hold(drawn, all(drawn, "turn-bot")[1]!);
+    await choose("Select Text");
+    expect(one(drawn, "select-text-field").props.value).toBe(shown);
+    await press(one(drawn, "select-text-done"));
+    // VoiceOver's Copy on a part of it.
+    const part = all(drawn, "turn-bot")[1]!.find(
+      (node) => typeof node.type === "string" && Array.isArray(node.props.accessibilityActions),
+    );
+    await act(async () =>
+      part.props.onAccessibilityAction({ nativeEvent: { actionName: "copy" } }),
+    );
+    await settle(() => native.copied.length === 2);
+    expect(native.copied[1]).toBe(shown);
+    // Reply: the bar and the line above the reply in the outbox say this bubble; the reply names
+    // the row.
+    await hold(drawn, all(drawn, "turn-bot")[1]!);
+    await choose("Reply");
+    expect(one(drawn, "reply-bar-text").children.join("")).toBe(shown);
+    await type(drawn, "Clean it up");
+    await press(one(drawn, "send"));
+    await settle(() => gateway.calls("chat.send").length === 1);
+    expect((gateway.calls("chat.send")[0] as { replyToId?: string }).replyToId).toBe("b1");
+    await settle(() => transcript().outbox[0]?.status === "sent");
+    expect(one(drawn, "reply-quote").props.accessibilityLabel).toBe(`Replying to Otto: ${shown}`);
+    // A reaction on it names the row.
+    await hold(drawn, all(drawn, "turn-bot")[1]!);
+    await choose("React");
+    await choose(/Thumbs up/);
+    await settle(() => gateway.calls("session.reactions.set").length === 1);
+    expect(gateway.calls("session.reactions.set")[0]).toMatchObject({ messageId: "b1" });
     client.stop();
   });
 
@@ -760,10 +873,12 @@ describe("touching and holding a message on iPhone (#54)", () => {
         holder = holder.parent;
       expect(holder).not.toBe(scroller);
       expect(holder!.props).toMatchObject({ accessible: false, delayLongPress: 500 });
+      const asked = native.sheets.length;
       await act(async () => {
         holder!.props.onPressIn();
         holder!.props.onLongPress();
       });
+      expect(native.sheets, word).toHaveLength(asked + 1);
       expect(sheet().choices).toEqual(["Reply", "React", "Copy", "Select Text"]);
       await choose("Cancel");
     }
@@ -859,6 +974,26 @@ describe("touching and holding a message on iPhone (#54)", () => {
     await choose("Copy");
     await act(() => sleep(20));
     expect(native.copied).toEqual([]);
+    expect(reactions()).toEqual([]);
+    client.stop();
+  });
+
+  it("a sheet's choice made in the very commit that leaves its task or gateway, before the passive effects, does nothing", async () => {
+    const { client } = await opened();
+    const drawn = await draw(client);
+    const reactions = () => drawn.commands.filter((command) => command.type === "setReaction");
+    await hold(drawn, theirs(drawn));
+    await choose("React");
+    await drawn.update({ task: OTHER, during: () => chooseNow(/Thumbs up/) });
+    await drawn.update({});
+    await hold(drawn, theirs(drawn));
+    await choose("React");
+    const replaced = (state: ClawtrateState): ClawtrateState => ({
+      ...state,
+      connection: { ...state.connection, gatewayId: "gateway-replacement" },
+    });
+    await drawn.update({ state: replaced, during: () => chooseNow(/Thumbs up/) });
+    await act(() => sleep(20));
     expect(reactions()).toEqual([]);
     client.stop();
   });
