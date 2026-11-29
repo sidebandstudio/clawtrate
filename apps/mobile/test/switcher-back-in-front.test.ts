@@ -217,14 +217,15 @@ const stamp = (ms: number) =>
 
 /**
  * The device's log as `log show --style ndjson` prints it: these records, each a second after the
- * app left unless `at` says when, and the count it ends with.
+ * app left unless `at` says when (`null` for no time of its own), and the count it ends with.
  */
-const deviceLog = (...records: Array<string | { message: string; at: number }>) =>
+const deviceLog = (...records: Array<string | { message: string; at: number | null }>) =>
   answer(
     [
       ...records.map((each) => {
         const { message, at } = typeof each === "string" ? { message: each, at: 1_000 } : each;
-        return JSON.stringify({ timestamp: stamp(SINCE + at), eventMessage: message });
+        const timestamp = at === null ? undefined : stamp(SINCE + at);
+        return JSON.stringify({ timestamp, eventMessage: message });
       }),
       JSON.stringify({ count: records.length, finished: 1 }),
     ].join("\n") + "\n",
@@ -775,6 +776,15 @@ describe("backWhereItWas", () => {
       `[app<${BUNDLE}((null))>:4242] Memory Limits: active 0 inactive 0`,
     );
     expect(await endedWith(log)).toBe(`${NO_REPORT} ${NO_RECORD}`);
+  });
+
+  it("takes no exit record without a time, and takes one at the moment the app left", async () => {
+    const untimed = { message: launchd(4242, 20, 1001), at: null };
+    expect(await endedWith(deviceLog(untimed))).toBe(`${NO_REPORT} ${NO_RECORD}`);
+    const then = { message: launchd(4242, 2, 9), at: 0 };
+    expect(await endedWith(deviceLog(untimed, then))).toBe(
+      `${NO_REPORT} ${logSays("domain signal (2), code 9")}`,
+    );
   });
 
   it("takes no exit record from before the app left, though `--start` is to the whole second", async () => {

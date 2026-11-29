@@ -1209,9 +1209,10 @@ function exitReason(pid: string, since: number, run: SimctlRunner): string {
     } catch {
       continue;
     }
-    // `--start` is to the whole second, and each record says its own time.
+    // `--start` is to the whole second, and each record says its own time. One that doesn't may be
+    // from before.
     const message = entry?.eventMessage;
-    if (typeof message !== "string" || logTime(entry?.timestamp) < since) continue;
+    if (typeof message !== "string" || !(logTime(entry?.timestamp) >= since)) continue;
     const found = EXIT_RECORDS.map((shape) => message.match(shape)?.groups).find(Boolean);
     if (found?.pid !== pid) continue;
     const { domain, code } =
