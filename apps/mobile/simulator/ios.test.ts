@@ -1081,6 +1081,7 @@ describe("the iOS app", () => {
       waitFor({ id: "home" }, 20_000),
       tap({ id: "search-button" }),
       waitFor({ id: "search-field" }, 20_000),
+      notSee({ id: "search-field", text: "transcode" }),
       notSee(message),
       still,
       tap({ id: "search-cancel" }),
@@ -3360,7 +3361,14 @@ describe("the iOS app", () => {
           ),
         120_000,
       );
-      await expect(storedAt(key, cancelled)).rejects.toThrow();
+      // Read whole: the history the steer is in has no message with the cancelled words.
+      const history = await gatewayCall<{ messages?: unknown[] }>("chat.history", {
+        sessionKey: key,
+        limit: 40,
+      });
+      const held = (history.messages ?? []).map((message) => JSON.stringify(message));
+      expect(held.some((message) => message.includes(queued))).toBe(true);
+      expect(held.filter((message) => message.includes(cancelled))).toEqual([]);
     } finally {
       unhold();
       await front?.close();
@@ -3964,10 +3972,12 @@ describe("the iOS app", () => {
       );
       await steps("status-line", run.held["status-line"]);
       await shoot("status-line");
-      // The avatar moves and the light crosses the phrase: frames of the line differ.
+      // The avatar moves: frames of its own place differ, whatever the light across the phrase does.
       const shown = await layout();
-      const look = await moves(shown.get("running")![0]!, shown.get("transcript")![0]!.x2);
-      void annotate(`The status line: ${lookWords(look)}`);
+      const avatar = shown.get("running-avatar-live")?.[0];
+      if (!avatar) throw new Error("The status line shows no working avatar.");
+      const look = await moves(avatar, shown.get("transcript")![0]!.x2);
+      void annotate(`The status line's avatar: ${lookWords(look)}`);
       if (look.answer === "still")
         throw new Error(stillWords(look, (await layout()).has("running-avatar-live")));
       held.release();

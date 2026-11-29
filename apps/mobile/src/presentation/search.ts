@@ -256,7 +256,8 @@ export function searchView(input: SearchInput): SearchView {
     const rows = Object.values(listedTasks(state, kept))
       .flat()
       .flatMap((task): SearchRow[] => {
-        const title = redact(task.title);
+        // Core cuts a title, perhaps through a credential, so its edges are scrubbed too.
+        const title = redactExcerpt(task.title);
         const mark = findIn(title, query);
         if (!mark) return [];
         const when = rowTime(task.updatedAt, now);
@@ -347,10 +348,10 @@ export function searchView(input: SearchInput): SearchView {
       if (!address.toLowerCase().includes(query.toLowerCase())) return [];
       const task = taskByKey.get(link.sessionKey);
       const botId = task?.botId ?? link.sessionKey.split(":")[1] ?? "";
-      const title = redact(task?.title ?? link.sessionKey);
+      const title = redactExcerpt(task?.title ?? link.sessionKey);
       return [
         {
-          key: `link:${link.sessionKey}:${link.messageId}:${link.address}`,
+          key: `link:${link.sessionKey}:${link.messageId}:${address}`,
           kind: "link",
           botId: null,
           first: link.host === null ? address : redact(link.host),

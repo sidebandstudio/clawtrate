@@ -263,7 +263,7 @@ export function Composer({
   const chosen = chosenMode && chosenMode.run === run?.id ? chosenMode : null;
   const view = composerView(transcript, bot.name, connected, answersHere, chosen?.mode ?? null);
   // What a press of Send now is for: it goes so, or is pressed again (`sendsAs`).
-  const pressedAs: SendAs = { mode: view.mode, chosen };
+  const pressedAs: SendAs = { mode: view.mode, chosen, run: run?.id ?? null };
   // The task's history, as shown, was read from the gateway its messages go to.
   const historyRead =
     transcript?.status === "ready" &&
@@ -653,9 +653,11 @@ export function Composer({
   /** A choice: a mode for the rest of this run, Send, or Start as new task. */
   const pick = (choice: SendChoice) => {
     if (choice === "new-task") return void startNewTask();
-    if (choice === "send") return submit({ mode: "send", chosen: null });
+    if (choice === "send") return submit({ mode: "send", chosen: null, run: run?.id ?? null });
     if ((choice === "steer" || choice === "queue") && run)
       setChosenMode({ run: run.id, mode: choice });
+    // Hold sends nothing now, so it only takes back a Queue chosen for this run.
+    if (choice === "hold") setChosenMode(null);
     field.current?.focus();
   };
   // Where the composer is now, and what a choice does now, for a sheet opened before: a choice

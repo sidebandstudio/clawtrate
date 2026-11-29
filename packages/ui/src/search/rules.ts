@@ -210,9 +210,12 @@ export function messagesGroup(
       ];
     });
     // A message already found never vanishes for asking more: the first search's hits in
-    // bots this pass did not ask (one out of view, F-562, or not asked yet) stay.
-    const asked = new Set(each.bots.map((bot) => bot.botId));
-    const earlier = reply.hits.filter((hit) => !asked.has(hit.botId));
+    // bots this pass did not ask (one out of view, F-562, or not asked yet) stay, and in a bot
+    // whose own search failed.
+    const answered = new Set(
+      each.bots.filter((bot) => bot.state === "done").map((bot) => bot.botId),
+    );
+    const earlier = reply.hits.filter((hit) => !answered.has(hit.botId));
     if (earlier.length) sections.push({ line: null, hits: earlier, reply });
     const actions: MessagesAction[] = [
       ...failed.map((bot): MessagesAction => ({

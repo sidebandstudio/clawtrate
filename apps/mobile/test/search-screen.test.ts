@@ -773,6 +773,15 @@ describe("the chat a message result opened", () => {
     expect(native.announced).toEqual([]);
   });
 
+  it("leaves the reader where they are after a drag that came before the content reported", async () => {
+    const { renderer } = await openedAt("content a frame late", (drawn) =>
+      one(drawn, "transcript").props.onScrollBeginDrag(),
+    );
+    expect(moves()).toEqual([]);
+    expect(all(renderer, "message-ring")).toEqual([]);
+    expect(native.announced).toEqual([]);
+  });
+
   it("brings the message into view by the smallest scroll, rings it, says where, and goes to it", async () => {
     const { renderer } = await openedAt();
     expect(moves()).toEqual([REVEAL]);

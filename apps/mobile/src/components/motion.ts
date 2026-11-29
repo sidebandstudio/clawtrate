@@ -40,8 +40,14 @@ export function useInFront(active: boolean): boolean {
   const [reported, setReported] = useState<string | null>(null);
   useEffect(() => {
     if (!active) return;
+    let live = true;
     const subscription = AppState.addEventListener("change", setReported);
+    // A change between drawing and listening isn't told again, but the state holds it.
+    void Promise.resolve().then(() => {
+      if (live) setReported(AppState.currentState ?? null);
+    });
     return () => {
+      live = false;
       subscription.remove();
       setReported(null);
     };

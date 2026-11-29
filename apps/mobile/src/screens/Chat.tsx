@@ -1357,6 +1357,8 @@ export function Chat({
             focusOnReveal.current = false;
             openedEvent.current = null;
             bringCard.current = false;
+            // A message opened from Search that hasn't been brought in yet stays where it is.
+            target.current = null;
             drags.current += 1;
             // With Reduce Motion the ring stays until the reader scrolls.
             if (reduce) setRinged(null);

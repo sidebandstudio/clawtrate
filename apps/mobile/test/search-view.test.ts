@@ -285,6 +285,16 @@ describe("what the message search returned", () => {
     ]);
   });
 
+  it("a bot whose own search failed keeps what the first search found in it, beside its Try again", () => {
+    const messages = {
+      ...done({ hits: [hit(1)], truncated: true }),
+      each: { bots: [{ botId: "otto", state: "failed", error: "busy" }] },
+    } as MessagesState;
+    const group = view({ messages }).groups.find((g) => g.id === "messages")!;
+    expect(rows(group).map((row) => row.second)).toContain("disk 1");
+    expect(group.actions.map((a) => a.first)).toContain("Try again for Otto");
+  });
+
   it("while it searches, says Searching… and draws no Messages group", () => {
     const shown = view({ messages: { status: "searching" } });
     expect(shown.groups.map((group) => group.id)).toEqual(["tasks"]);
@@ -381,6 +391,32 @@ describe("credentials the phone holds", () => {
     expect(JSON.stringify(failed)).not.toContain(SECRET);
   });
 
+  it("are scrubbed from a link's row, its key included, and the row is drawn", () => {
+    const leaky = state({
+      transcripts: {
+        [DISK.key]: history(DISK.key, "m-link", `https://disk.example/?t=${SECRET}`),
+      },
+    });
+    const shown = view({ query: "disk.example", state: leaky });
+    const links = shown.groups.find((g) => g.id === "links")!;
+    expect(rows(links).map((row) => row.address)).toEqual([`https://disk.example/?t=${REDACTED}`]);
+    expect(JSON.stringify(shown)).not.toContain(SECRET);
+  });
+
+  it("are scrubbed where core cut a task's title through one, in its row and its link's row", () => {
+    const cut = `Disk check ${SECRET.slice(0, 12)}`;
+    const leaky = state({
+      tasksByBot: { otto: [task(DISK.key, "otto", cut)] },
+      transcripts: { [DISK.key]: history(DISK.key, "m-link", "https://disk.example/") },
+    });
+    const shown = view({ query: "disk", state: leaky });
+    const [taskRow] = rows(shown.groups.find((g) => g.id === "tasks")!);
+    const [linkRow] = rows(shown.groups.find((g) => g.id === "links")!);
+    expect(taskRow!.first).toBe(`Disk check ${REDACTED}`);
+    expect(linkRow!.second).toContain(`Disk check ${REDACTED}`);
+    expect(JSON.stringify(shown)).not.toContain(SECRET.slice(0, 12));
+  });
+
   it("are scrubbed from the no-results line once, before it is drawn or said", () => {
     const shown = view({ query: `disk ${SECRET}` });
     expect(shown.status).toEqual([`No results for “disk ${REDACTED}”.`]);
@@ -406,6 +442,15 @@ describe("credentials the phone holds", () => {
       `${REDACTED} was the token`,
       "the disk is good",
     ]);
+  });
+  it("are scrubbed at an edge the gateway's spaced marker cut, and a spaced piece after a marker too", () => {
+    const own = createSecrets();
+    own.learn("deviceToken:wss://a.example", JSON.stringify({ token: "abcdefgh12345678" }));
+    own.learn("connection", JSON.stringify({ url: "wss://a.example", token: "k3y-start xyz" }));
+    expect(own.excerpt(" … efgh12345678 was it")).toBe(` … ${REDACTED} was it`);
+    expect(own.excerpt("the abcdefgh123 … ")).toBe(`the ${REDACTED} … `);
+    // The piece's own space makes it long enough to tell.
+    expect(own.excerpt("… xyz and more")).toBe(`…${REDACTED} and more`);
   });
 });
 

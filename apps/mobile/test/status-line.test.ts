@@ -33,6 +33,7 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { StatusLine, useRunAnnouncement } from "../src/components/StatusLine.tsx";
 import { StateMark } from "../src/components/StateMark.tsx";
+import { useInFront } from "../src/components/motion.ts";
 import { PROTECTED_BAND } from "../src/components/Top.tsx";
 import { createDrafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
@@ -768,6 +769,40 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
     expect(line(run(), { connected: false, closed: true }).text).toBe(
       "Disconnected. Last seen thinking",
     );
+    // A running action's card stays the one the line brings into view, offline too.
+    const working = run({
+      steps: [
+        {
+          id: "tool:c1",
+          kind: "tool",
+          title: "exec",
+          toolName: "exec",
+          toolCallId: "c1",
+          status: "running",
+          startedAt: 1,
+          endedAt: null,
+          argsText: null,
+          args: { command: "du -sh /srv" },
+          output: null,
+          result: null,
+          error: null,
+          approvalId: null,
+          failureKind: null,
+          truncated: false,
+          replaceable: false,
+          correction: 0,
+          continuation: null,
+          raw: null,
+          rawSize: null,
+        } as Run["steps"][number],
+      ],
+    });
+    expect(line(working).callId).toBe("c1");
+    for (const closed of [false, true])
+      expect(line(working, { connected: false, closed })).toMatchObject({
+        state: "blocked",
+        callId: "c1",
+      });
   });
 
   it("a confirmed end wins over an older row that says the task runs; the row speaks for a run the transcript hasn't seen", () => {
@@ -846,6 +881,34 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
     await unconfirmed(transcript([run({ id: "run-c" })]));
     await unconfirmed(transcript([ending("run-c", "failed", false)]));
     expect(native.announced).toEqual(["Otto is working"]);
+  });
+
+  it("is in front once the app came to the front between drawing and listening, which iOS doesn't tell again", async () => {
+    native.app = "background";
+    const seen: boolean[] = [];
+    function Front() {
+      seen.push(useInFront(true));
+      return null;
+    }
+    const listen = native.appListeners.add.bind(native.appListeners);
+    vi.spyOn(native.appListeners, "add").mockImplementationOnce((listener) => {
+      native.app = "active";
+      return listen(listener);
+    });
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(createElement(Front));
+    });
+    expect(seen.at(-1)).toBe(true);
+    act(() => renderer.unmount());
+  });
+
+  it("says nothing for a run the history shows once it loads after a failed first read", async () => {
+    const hear = await hearing({ ...transcript([]), status: "error" });
+    await hear(transcript([run({ id: "run-a" })]));
+    expect(native.announced).toEqual([]);
+    await hear(transcript([ending("run-a", "completed")]));
+    expect(native.announced).toEqual([expect.stringContaining("Otto")]);
   });
 
   it("says the wait in the line's words: Waiting for an answer where this phone can't answer", async () => {

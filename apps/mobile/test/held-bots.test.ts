@@ -382,9 +382,18 @@ describe("pinning and hiding a bot on Home, on a connection that writes", () => 
       cancelButtonIndex: 3,
     });
     expect(sheet.options.message).toBeUndefined();
+    // The gateway holds the write until the tile has been looked at.
+    const write = later();
+    const set = made.gateway.handlers["users.prefs.set"]!;
+    made.gateway.handlers["users.prefs.set"] = async (params) => {
+      await write.promise;
+      return set(params);
+    };
     await choose(sheet, "Pin");
     // At once, before the gateway has answered.
     expect(where(drawn)).toEqual({ pinned: ["otto"], rows: ["pip"] });
+    expect(made.kept.prefs).toBeUndefined();
+    write.release();
     await settle(() => made.client.state.sidebar?.prefs?.pins.includes("otto") === true);
     expect(made.kept.prefs).toMatchObject({ pins: ["otto"] });
     expect(drawn.commands.filter((c) => c.type === "changeSidebar")).toEqual([
@@ -488,6 +497,10 @@ describe("hiding a bot", () => {
     await settle(() => !has(drawn, "hidden-toggle"));
     expect(where(drawn)).toEqual({ pinned: [], rows: ["otto", "pip"] });
     expect(made.kept.prefs).toMatchObject({ hidden: [] });
+    // Hidden again, the section comes back folded.
+    await choose((await hold(drawn, "bot-otto"))!, "Hide from sidebar");
+    await settle(() => has(drawn, "hidden-toggle"));
+    expect(one(drawn, "hidden-toggle").props.accessibilityState).toEqual({ expanded: false });
   });
 
   it("F-027: with every bot hidden, Home shows Show hidden bots", async () => {

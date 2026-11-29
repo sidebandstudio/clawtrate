@@ -4,9 +4,9 @@
 // answer" while a question is pending, then "Queue after this turn" and "Start as new task", the
 // current mode marked; with no run, "Send" and "Start as new task". A new task takes no files
 // (core's `createTask` carries none), so with files the sheet leaves it out and says why, in the
-// desktop's words. A Send goes as it was pressed (`sendsAs`): what the composer said it would do
-// then, and a Queue chosen for that run, which core is asked for even while a question holds the
-// message. Pure, so the unit tests cover it.
+// desktop's words. A Send goes as it was pressed (`sendsAs`): in the run it was pressed in, as the
+// composer said it would then, and a Queue chosen for that run, which core is asked for even while
+// a question holds the message. Pure, so the unit tests cover it.
 
 import type { Transcript } from "@clawtrate/core";
 import {
@@ -58,8 +58,11 @@ export const sheetLabel = (item: SendItem) => (item.checked ? `✓ ${item.label}
 
 /** A mode chosen from the menu, for the run it was chosen in. */
 export type Chosen = { run: string; mode: "steer" | "queue" };
-/** A Send as it was pressed: what the composer said it would do, and the mode chosen then. */
-export type SendAs = { mode: SendMode; chosen: Chosen | null };
+/**
+ * A Send as it was pressed: what the composer said it would do, the mode chosen then, and the run
+ * it was pressed in, or null.
+ */
+export type SendAs = { mode: SendMode; chosen: Chosen | null; run: string | null };
 
 /**
  * How a Send pressed `as` goes now, in core's modes: queued when it was pressed to queue, a Queue
@@ -71,6 +74,8 @@ export function sendsAs(
   transcript: Transcript | undefined,
 ): { mode: "auto" | "queue" } | null {
   const run = currentRun(transcript);
+  // Another run is another press, though both would steer. A run gone is the mode's to judge.
+  if (run && as.run !== null && run.id !== as.run) return null;
   const chosen = as.chosen && as.chosen.run === run?.id ? as.chosen.mode : null;
   const now = composerFor(transcript, { bot: "", connected: true, chosen }).mode;
   if (now !== as.mode) return null;

@@ -559,6 +559,27 @@ describe("F-061 F-096: a Send goes as it was pressed", () => {
     client.stop();
   });
 
+  it("a steer with a file, its run ending and another starting while the file is read, sends nothing into the new run", async () => {
+    const { client, gateway, transcript } = await plain();
+    const drawn = await draw(client);
+    await working(drawn, transcript);
+    await type(drawn, "With the map");
+    await attachNotes(drawn);
+    expect(textOf(one(drawn, "mode-word"))).toBe("Steer");
+    const read = deferred<void>();
+    drawn.pickers.hold = read.promise;
+    await press(one(drawn, "send"));
+    gateway.emit("chat", { runId: "run-1", sessionKey: KEY, seq: 2, state: "final" });
+    await runStarts(gateway);
+    await settle(() => transcript().runs.some((run) => run.id === "run-x"));
+    await act(async () => read.resolve());
+    await settle(() => all(drawn, "composer-notice").length === 1);
+    expect(of(drawn, "sendMessage")).toHaveLength(1);
+    expect(texts(drawn, "composer-notice")).toEqual([CHANGED]);
+    expect(field(drawn).props.value).toBe("With the map");
+    client.stop();
+  });
+
   it("a Queue press that waits for the gateway to say who it is goes as Queue, whatever is chosen meanwhile", async () => {
     const { client, gateway, transcript } = await plain();
     const drawn = await draw(client);
@@ -592,6 +613,19 @@ describe("F-061 F-096: a Send goes as it was pressed", () => {
     await settle(() => transcript().outbox[0]?.status === "held");
     expect(of(drawn, "sendMessage")).toMatchObject([{ text: "Then pack", mode: "queue" }]);
     expect(transcript().outbox[0]).toMatchObject({ mode: "queue" });
+    client.stop();
+  });
+  it("Hold until you answer, chosen after Queue, takes the Queue back: the message is held, not queued", async () => {
+    const { client, transcript } = await asked();
+    const drawn = await draw(client);
+    await type(drawn, "Then pack");
+    await press(one(drawn, "mode-word"));
+    await choose("Queue after this turn");
+    await press(one(drawn, "mode-word"));
+    await choose("✓ Hold until you answer");
+    await press(one(drawn, "send"));
+    await settle(() => transcript().outbox[0]?.status === "held");
+    expect(of(drawn, "sendMessage")).toMatchObject([{ text: "Then pack", mode: "auto" }]);
     client.stop();
   });
 });
@@ -908,6 +942,56 @@ describe('Edit on a held message, its files and its reply (conversation.md, sect
     await press(one(drawn, "outgoing-takeBackMessage"));
     await settle(() => field(drawn).props.value === "Take the map");
     expect(all(drawn, "attached-file")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("files copied while the app left the front take nothing back: the message stays held, and Edit in front brings it back", async () => {
+    const { client, transcript } = await asked();
+    const drawn = await draw(client);
+    await type(drawn, "Take the map");
+    await attachNotes(drawn);
+    await press(one(drawn, "send"));
+    await settle(() => transcript().outbox[0]?.status === "held");
+    const copied = deferred<void>();
+    drawn.pickers.hold = copied.promise;
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    native.app.currentState = "background";
+    await act(async () => copied.resolve());
+    await act(() => sleep(20));
+    native.app.currentState = "active";
+    expect(of(drawn, "takeBackMessage")).toEqual([]);
+    expect(transcript().outbox[0]).toMatchObject({ status: "held" });
+    expect(field(drawn).props.value).toBe("");
+    expect(all(drawn, "attached-file")).toHaveLength(0);
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => field(drawn).props.value === "Take the map");
+    expect(all(drawn, "attached-file")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("a reply chosen while its files are copied stays the reply, and the words still come back", async () => {
+    const { client, transcript } = await asked();
+    const drawn = await draw(client);
+    const replyTo = (id: string) =>
+      act(async () => {
+        const bubble = one(drawn, id);
+        bubble.props.onPressIn();
+        bubble.props.onLongPress();
+      }).then(() => choose("Reply"));
+    await replyTo("turn-bot");
+    await type(drawn, "Take the ridge");
+    await attachNotes(drawn);
+    await press(one(drawn, "send"));
+    await settle(() => transcript().outbox[0]?.status === "held");
+    const copied = deferred<void>();
+    drawn.pickers.hold = copied.promise;
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await replyTo("turn-user");
+    await settle(() => all(drawn, "reply-bar").length === 1);
+    expect(textOf(one(drawn, "reply-bar"))).toContain("Plan Saturday");
+    await act(async () => copied.resolve());
+    await settle(() => field(drawn).props.value === "Take the ridge");
+    expect(textOf(one(drawn, "reply-bar"))).toContain("Plan Saturday");
     client.stop();
   });
 

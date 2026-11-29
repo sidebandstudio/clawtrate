@@ -261,7 +261,8 @@ export function useRunAnnouncement(
   const followed = useRef<string | null>(null);
   // The run whose end was said: it is said once, whatever its words become as history lands.
   const endHeard = useRef<string | null>(null);
-  const loaded = transcript !== undefined && transcript.status !== "loading";
+  // A failed read is no history: the opening stays quiet until one loads.
+  const loaded = transcript !== undefined && transcript.status === "ready";
   useEffect(() => {
     if (!transcript || !loaded) return;
     const said = lifecycleSaid(name, transcript, followed.current);
