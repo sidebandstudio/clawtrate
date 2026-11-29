@@ -118,6 +118,7 @@ import {
   shoot,
   stampPattern,
   steps,
+  still,
   stillWords,
   switcherSnapshot,
   tap,
@@ -3175,6 +3176,7 @@ describe("the iOS app", () => {
     const holdAnswer = (name: string, choice: string) =>
       steps(name, [
         scrollTo({ text: lit(answer) }, "UP", TRANSCRIPT_SCROLL_MS),
+        still,
         { longPressOn: { text: lit(answer) } },
         waitFor("Select Text", 10_000),
         tap(choice),
@@ -3406,6 +3408,7 @@ describe("the iOS app", () => {
       await steps("task-actions-archived", [
         waitGone(row, 30_000),
         scrollTo({ id: "archived-toggle" }, "DOWN"),
+        still,
         tap({ id: "archived-toggle" }),
         waitFor({ id: `archived-task-${lit(key)}` }, 30_000),
       ]);
