@@ -6240,7 +6240,7 @@ export class ClawtrateClient {
       let run: Run | undefined;
       if (expected.claimedBy) run = findRun(transcript, expected.claimedBy);
       else {
-        const from = findRun(transcript, expected.stopped)?.reportedStartAt ?? null;
+        const from = stopStart(findRun(transcript, expected.stopped));
         // Found by its keyed row, in the task's order: a turn that ended before it was read, with
         // no reply row, is no run, and only that row shows it (#842).
         const row = transcript.interSession.find((message) => {
@@ -6253,7 +6253,7 @@ export class ClawtrateClient {
           )
             return false;
           // Without a reported start, the row's own time is the one the gateway gave that turn.
-          const at = findRun(transcript, message.runId)?.reportedStartAt ?? message.timestamp;
+          const at = stopStart(findRun(transcript, message.runId)) ?? message.timestamp;
           return at !== null && from !== null && at > from;
         });
         if (!row?.runId) continue;
@@ -6264,7 +6264,7 @@ export class ClawtrateClient {
       if (!run || !isActive(run.state) || run.state === "stopping" || run.stopRequestedAt !== null)
         continue;
       // Claimed by its row's time alone: stopped only once the gateway gives its start.
-      if (run.reportedStartAt === null) continue;
+      if (stopStart(run) === null) continue;
       // Stopped only as the run its row started, so `steeredByPerson` reads what came after it.
       if (!startedBySend(transcript, run, sessionKey)) continue;
       if (transcript.linkedRuns[recipientRunId]?.state === "completed") continue;
@@ -14429,6 +14429,10 @@ export function hostLimit(value: number | undefined, max: number, name: string):
  * `performance.now()`, though React Native's types don't declare it.
  */
 const monotonic = () => (globalThis as { performance?: { now(): number } }).performance!.now();
+
+/** When the gateway says `run` started, history's snapshot included (#842). */
+const stopStart = (run: Run | undefined): number | null =>
+  run ? (run.reportedStartAt ?? run.snapshotStartAt ?? null) : null;
 
 /** A turn the gateway owes a task after a Stop of this client's stopped a recipient (#645). */
 type FollowUp = {

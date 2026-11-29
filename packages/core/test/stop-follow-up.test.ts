@@ -1052,7 +1052,9 @@ describe("the gateway's own turn at the edges (#842)", () => {
       gateway.emit("session.message", { sessionKey: KEY });
       await until(() => gateway.calls("chat.history").length > before);
       await until(() => abortsOf(gateway).some((each) => each.runId === "run-f"));
-      expect(run(opened, "run-f")!.reportedStartAt).toBe(1_500);
+      // A live run keeps the snapshot's time apart: it is no evidence the run started.
+      const made = run(opened, "run-f")!;
+      expect(live ? made.snapshotStartAt : made.reportedStartAt).toBe(1_500);
       client.stop();
     },
   );

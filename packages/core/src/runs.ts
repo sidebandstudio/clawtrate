@@ -525,6 +525,12 @@ export type Run = {
    * gateway has reported it; `startedAt` may be this client's own time.
    */
   reportedStartAt: number | null;
+  /**
+   * The history snapshot's start time for a run this client followed live with none of its own.
+   * Stop's follow-up goes by it (#842), but it is no evidence the run started (`startSeen`): the
+   * gateway keeps a snapshot for a message it then fails before running it.
+   */
+  snapshotStartAt?: number;
   endedAt: number | null;
   error: RunError | null;
   /** When the user pressed Stop. */
@@ -3897,7 +3903,11 @@ export function mergeHistoryRuns(
           : { anchorItemId: fromRun.anchorItemId }),
       model: current.model ?? fromRun.model,
       // A live event that made the run may carry no start time; history's snapshot can (#842).
-      reportedStartAt: current.reportedStartAt ?? fromRun.reportedStartAt,
+      ...(current.reportedStartAt === null &&
+      current.snapshotStartAt === undefined &&
+      fromRun.reportedStartAt !== null
+        ? { snapshotStartAt: fromRun.reportedStartAt }
+        : {}),
       ...mergedAnchor(current, fromRun, steps),
       reasoningRevision: current.reasoningRevision + (reasoningIdsChanged(current, steps) ? 1 : 0),
       // A row of the run in history is the gateway's word that it ran: kept once seen.
