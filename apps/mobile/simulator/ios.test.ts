@@ -63,6 +63,7 @@ import {
   backInFront,
   backWhereItWas,
   closeWithin,
+  CONNECT_FAILED_WARNING,
   containerHits,
   countAttempts,
   deadPort,
@@ -71,6 +72,7 @@ import {
   displays,
   echoingGateway,
   env,
+  expectWarning,
   gatewayCall,
   holdStreamCompletion,
   infoPlist,
@@ -488,6 +490,17 @@ describe("the iOS app", () => {
       notSee(`.*${lit(env.token)}.*`),
     ]);
     await shoot("credential-scrubbed");
+    // Nothing the app logged holds the token the echoing gateway sent back. The read also holds
+    // core's warning about the address nothing answered, two steps back, so it has the app's
+    // warnings: React Native writes them at Info, which the device keeps only for a while, hence
+    // a read this soon. Of the token checks, this one alone proves its read has them.
+    const log = timedAppLog(
+      Math.ceil((Date.now() - started) / 1000) + 30,
+      APP_LOG_TOTAL_MS,
+      (line) => void annotate(line),
+    );
+    expect(log).not.toContain(env.token);
+    expectWarning(log, CONNECT_FAILED_WARNING, "the address nothing answered");
 
     await steps("another-protocol", [
       ...anotherGateway(),
@@ -514,13 +527,6 @@ describe("the iOS app", () => {
       tap({ id: "choose-another" }),
       waitFor({ id: "address-field" }, 20_000),
     ]);
-    // Nothing the app logged holds the token the echoing gateway sent back.
-    const log = timedAppLog(
-      Math.ceil((Date.now() - started) / 1000) + 30,
-      APP_LOG_TOTAL_MS,
-      (line) => void annotate(line),
-    );
-    expect(log).not.toContain(env.token);
   });
 
   it("F-002 F-003 F-009: on iPhone, a read-only pairing lists the read scope this device signed with the dev tool's approve command to copy, an expired request and a rejected one are no longer pending, and approval opens Home by itself", async () => {
@@ -1145,6 +1151,9 @@ describe("the iOS app", () => {
       APP_LOG_TOTAL_MS,
       (line) => void annotate(line),
     );
+    // With the Info records, where React Native writes the app's warnings, as far as the device
+    // still kept them. This check causes no warning it is certain of, so it shows nothing of one
+    // the device dropped first; F-001's check proves a read like this one has them.
     expect(log).not.toContain(env.token);
   });
 
@@ -1737,6 +1746,9 @@ describe("the iOS app", () => {
         APP_LOG_TOTAL_MS,
         (line) => void annotate(line),
       );
+      // With the Info records, where React Native writes the app's warnings, as far as the device
+      // still kept them. This check causes no warning it is certain of, so it shows nothing of one
+      // the device dropped first; F-001's check proves a read like this one has them.
       expect(tokens.map((token) => log.includes(token))).toEqual([false, false]);
       expect(containerHits(tokens)).toEqual([0, 0]);
     } finally {
