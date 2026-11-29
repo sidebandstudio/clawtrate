@@ -59,13 +59,13 @@ import {
   MAX_ROUTINE_TEXT_CHARS,
   type BotRoutines,
   type CalendarRuns,
+  type RoutineRuns,
   type GatewayHooks,
   type NewRoutine,
   type Routine,
   type RoutineFields,
   type RoutineRevision,
   type RoutineRemove,
-  type RoutineRun,
   type RoutineRunNow,
   type RoutineSchedule,
   type RoutineSaveCheck,
@@ -182,6 +182,10 @@ export type BridgeCommand =
   | { type: "setShowGatewayBot"; on: boolean }
   /** What the composer's "/" or "@" menu lists for a task: read now, kept nowhere (F-071, F-070). */
   | { type: "readComposerMenu"; key: string; trigger: "/" | "@" }
+  /** Attach the person's own library skill a "/" row offers to the task, at that revision (F-071). */
+  | { type: "attachLibrarySkill"; key: string; skillId: string; revision: string }
+  /** Take a library skill off the task again: the attach line's Undo (F-071). */
+  | { type: "detachLibrarySkill"; key: string; skillId: string }
   | { type: "retryMessage"; key: string; messageId: string }
   | { type: "deleteMessage"; key: string; messageId: string }
   | { type: "cancelQueued"; key: string; messageId: string }
@@ -309,8 +313,8 @@ export type BridgeCommand =
   | { type: "refreshRoutines" }
   /** One bot's routines, when the kept list is missing some of the gateway's. */
   | { type: "readBotRoutines"; botId: string }
-  /** A routine's runs in the gateway's order, newest finished first, at most `MAX_ROUTINE_RUNS`. */
-  | { type: "readRoutineRuns"; id: string }
+  /** A page of a routine's runs in the gateway's order, newest finished first, from `offset`. */
+  | { type: "readRoutineRuns"; id: string; offset: number }
   /** Every routine's runs that started from `from` to `to` (epoch ms), for the calendar. */
   | { type: "readCalendarRuns"; from: number; to: number }
   /** One run's conversation, when the gateway keeps it; the run by its id, else its start. */
@@ -685,7 +689,11 @@ type BridgeResultStart<C extends BridgeCommand> = C extends { type: "changeNotRu
       ? BotDeleteOutcome
       : C extends { type: "undoSkillChange" }
         ? { undone: boolean }
-        : BridgeResultRest<C>;
+        : C extends { type: "attachLibrarySkill" }
+          ? { command: string | null }
+          : C extends { type: "detachLibrarySkill" }
+            ? { detached: boolean }
+            : BridgeResultRest<C>;
 
 type BridgeResultRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
   ? { messageId: string }
@@ -718,7 +726,7 @@ type BridgeResultRest<C extends BridgeCommand> = C extends { type: "sendMessage"
                             : C extends { type: "readBotRoutines" }
                               ? BotRoutines
                               : C extends { type: "readRoutineRuns" }
-                                ? RoutineRun[]
+                                ? RoutineRuns
                                 : C extends { type: "readCalendarRuns" }
                                   ? CalendarRuns
                                   : C extends { type: "readRunConversation" }
@@ -1398,7 +1406,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readBotRoutines":
       return { type: "readBotRoutines", botId: botId(command.botId) };
     case "readRoutineRuns":
-      return { type: "readRoutineRuns", id: id(command.id, "routine id") };
+      return {
+        type: "readRoutineRuns",
+        id: id(command.id, "routine id"),
+        offset: count(command.offset, Number.MAX_SAFE_INTEGER, "offset"),
+      };
     case "readRunConversation":
       return {
         type: "readRunConversation",
@@ -1815,6 +1827,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readComposerMenu":
       if (command.trigger !== "/" && command.trigger !== "@") throw new Error("invalid menu");
       return { type: "readComposerMenu", key: sessionKey(command.key), trigger: command.trigger };
+    case "attachLibrarySkill":
+      return {
+        type: "attachLibrarySkill",
+        key: sessionKey(command.key),
+        skillId: id(command.skillId, "skill id"),
+        revision: id(command.revision, "skill revision"),
+      };
+    case "detachLibrarySkill":
+      return {
+        type: "detachLibrarySkill",
+        key: sessionKey(command.key),
+        skillId: id(command.skillId, "skill id"),
+      };
     case "setReaction": {
       const emoji = command.emoji;
       if (typeof emoji !== "string" || emoji.length === 0 || emoji.length > 64)
@@ -2444,7 +2469,7 @@ class ViewerSession implements BridgeSession {
     return { ...list, models };
   }
 
-  private routineResult(result: BotRoutines | RoutineRun[] | CalendarRuns | RunConversation) {
+  private routineResult(result: BotRoutines | RoutineRuns | CalendarRuns | RunConversation) {
     const max = this.policy.maxResultChars;
     if (max !== undefined && JSON.stringify(result).length > max)
       throw new RangeError("The gateway returned more routine data than this view can receive.");
@@ -2517,7 +2542,7 @@ class ViewerSession implements BridgeSession {
       case "readBotRoutines":
         return this.routineResult(await client.readBotRoutines(command.botId));
       case "readRoutineRuns":
-        return this.routineResult(await client.readRoutineRuns(command.id));
+        return this.routineResult(await client.readRoutineRuns(command.id, command.offset));
       case "readCalendarRuns":
         return this.routineResult(await client.readCalendarRuns(command.from, command.to));
       case "readRunConversation":
@@ -2777,6 +2802,10 @@ class ViewerSession implements BridgeSession {
         return client.setShowGatewayBot(command.on);
       case "readComposerMenu":
         return client.readComposerMenu(this.mine(command.key), command.trigger);
+      case "attachLibrarySkill":
+        return client.attachLibrarySkill(this.mine(command.key), command.skillId, command.revision);
+      case "detachLibrarySkill":
+        return client.detachLibrarySkill(this.mine(command.key), command.skillId);
       case "setReaction":
         return client.setReaction(
           this.mine(command.key),
