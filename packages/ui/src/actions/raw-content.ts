@@ -73,6 +73,8 @@ export function rawContentOf(
         ...parts,
         ...(missing.length ? { missing } : {}),
         running: open,
+        // The gateway cut the result it returned.
+        ...(call.cut && call.text !== null ? { truncated: true } : {}),
         timing,
         ids,
         notes: ["From the history the gateway returned; this app keeps no more of this call."],

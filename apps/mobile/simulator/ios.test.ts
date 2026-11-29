@@ -3350,12 +3350,12 @@ describe("the iOS app", () => {
       if (!answer.session) throw new Error(`sessions.describe answered no row for ${key}`);
       return answer.session;
     };
-    const sessionId = (await described())?.sessionId;
-    if (!sessionId) throw new Error(`The gateway gave no session for ${key}`);
+    // Read inside the clean-up below, so a read that fails still removes the task.
+    let sessionId: string | undefined;
     // The same session, there and not archived.
     const listedAgain = async () => {
       const found = await described();
-      return found?.sessionId === sessionId && found.archived !== true;
+      return found !== null && found.sessionId === sessionId && found.archived !== true;
     };
     let deleted = false;
     let failed = false;
@@ -3365,6 +3365,8 @@ describe("the iOS app", () => {
       steps(name, [{ longPressOn: row }, waitFor("Mark as (un)?read", 10_000), tap(choice)]);
     let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
     try {
+      sessionId = (await described())?.sessionId;
+      if (!sessionId) throw new Error(`The gateway gave no session for ${key}`);
       // Paired with write at a protected address of its own, as F-002 pairs.
       front = await protectedFront(Number(new URL(env.gateway).port));
       launch({ fresh: true, devGateway: front.url });

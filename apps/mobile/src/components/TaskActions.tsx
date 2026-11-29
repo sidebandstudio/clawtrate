@@ -294,17 +294,17 @@ export function useTaskActions({
   };
 
   /**
-   * After a listed task left: unless its key is another session's now, its open chat goes back to
-   * the list with `words` (unless a line of its own already says what happened), and F-424's Main
-   * follows, on the same gateway only.
+   * After a listed task left: unless its key is another session's now, its chat goes back to the
+   * list, said with `words` when it was open (unless a line of its own already says what
+   * happened), and F-424's Main follows, on the same gateway only. Its chat goes even when the list
+   * left first and hid it, so a Restore doesn't reopen it.
    */
   const afterRemoval = async (held: HeldTask, at: GatewayStamp, words: string | null) => {
     const listed = listedNow();
     if (replacedSince(held, listed)) return;
-    if (latest.current.openKey === held.key) {
-      latest.current.onTaskGone(held.key);
-      if (words) tell({ text: words, tone: "info" });
-    }
+    const open = latest.current.openKey === held.key;
+    latest.current.onTaskGone(held.key);
+    if (open && words) tell({ text: words, tone: "info" });
     if (!leavesNoTask(listed, held.key)) return;
     if (notHere(at) || latest.current.state.connection.status !== "connected") return;
     await run(W.newMainFailed(bot.name), async () => {
@@ -368,7 +368,7 @@ export function useTaskActions({
     const why = changed(at, held);
     if (why) return tell({ text: why, tone: "danger" });
     void run(TASK_FAILED.restore(task.title), async () => {
-      await send({ type: "restoreTask", key: task.key });
+      await send({ type: "restoreTask", key: task.key, stamp: at });
       goneFromArchive(task);
       if (mounted.current) setNotice((was) => (was?.restore?.task.key === task.key ? null : was));
       say(TASK_SAID.restored(task.title));
@@ -396,6 +396,8 @@ export function useTaskActions({
             marked(task.key, false);
           }
           say(TASK_SAID.deleted(task.title));
+          // What this phone kept of its drafts read first: else that read would bring them back.
+          await drafts.ready;
           // The key is another session's now: its words and its chat are that one's, and stay.
           if (replacedSince(held, listedNow())) return;
           // Its draft, the words held from it, its question cards' answers and its chosen files,
@@ -496,25 +498,21 @@ export function useTaskActions({
           if (why) return why;
           setRenaming(null);
           setNotice(null);
-          setRenames((all) => [
-            ...all.filter((each) => each.key !== task.key),
-            { key: task.key, label, from: task.title, status: "sending" },
-          ]);
+          // This attempt, by itself: a later rename of the task takes its place, and what becomes
+          // of this one then changes nothing.
+          const attempt: Renaming = { key: task.key, label, from: task.title, status: "sending" };
+          setRenames((all) => [...all.filter((each) => each.key !== task.key), attempt]);
           void run(W.renameFailed(task.title), async () => {
             try {
               await send({ type: "renameTask", key: task.key, label, stamp: at });
             } catch (failure) {
               // Refused: the old name comes back, and the gateway's words say why.
-              if (mounted.current) setRenames((all) => all.filter((each) => each.key !== task.key));
+              if (mounted.current) setRenames((all) => all.filter((each) => each !== attempt));
               throw failure;
             }
             if (mounted.current)
               setRenames((all) =>
-                all.map((each) =>
-                  each.key === task.key && each.label === label
-                    ? { ...each, status: "sent" }
-                    : each,
-                ),
+                all.map((each) => (each === attempt ? { ...each, status: "sent" } : each)),
               );
             say(TASK_SAID.renamed(label));
           });

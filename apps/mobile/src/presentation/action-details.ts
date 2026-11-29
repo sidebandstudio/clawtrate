@@ -414,7 +414,7 @@ export function rawShown(raw: RawContent, redact: Redact): ShownRaw {
   if (raw.tool) parts.push({ type: "tool", label: RAW_WORDS.tool, name: raw.tool });
   missing(RAW_WORDS.arguments);
   if (raw.args !== undefined) block(raw.argsLabel ?? RAW_WORDS.arguments, raw.args);
-  if (raw.error) block(raw.resultLabel ?? RAW_WORDS.error, raw.error, true);
+  if (raw.error) block(raw.resultLabel ?? RAW_WORDS.error, raw.error, true, raw.truncated === true);
   else if (raw.result !== undefined && raw.result !== null)
     block(raw.resultLabel ?? RAW_WORDS.result, raw.result, false, raw.truncated === true);
   else if (raw.running) parts.push({ type: "running", text: RAW_WORDS.running });

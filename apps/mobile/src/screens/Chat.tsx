@@ -645,15 +645,18 @@ export function Chat({
     // A row wholly above the reader's place changed height (Raw that came late, output streaming
     // into an open card, a fold that changed): the rows under it move, so the reader goes back to
     // their place, as when the note above the rows comes or goes. A return under way has its own.
-    const at = place.current && boxes.current.get(place.current.key);
+    // Above is the rows' order, not where they were measured: the row at the place may report
+    // where it moved before this one does.
+    const order = [TASK_LINE, ...rows.map(rowKey)];
+    const at = place.current && boxes.current.has(place.current.key) ? place.current.key : null;
     if (
       was &&
       was.height !== height &&
       returning.current === null &&
-      at &&
-      place.current!.key !== TASK_LINE &&
-      key !== place.current!.key &&
-      was.y + was.height <= at.y
+      at !== null &&
+      at !== TASK_LINE &&
+      order.includes(key) &&
+      order.indexOf(key) < order.indexOf(at)
     ) {
       returning.current = nextReturning(
         nextReturning(null, {
