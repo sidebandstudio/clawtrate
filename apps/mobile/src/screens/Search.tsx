@@ -30,6 +30,7 @@ import { Avatar } from "../components/Avatar.tsx";
 import { LinkIcon, SearchIcon } from "../components/icons.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import {
+  drawnHere,
   placeLine,
   SCOPES,
   SEARCH_SCREEN_WORDS as W,
@@ -195,7 +196,7 @@ export function Search({
       letGo();
       return showOpening({ ...open, status: "gone", line: place });
     }
-    const outcome = openingOutcome(current, botName, open.hit);
+    const outcome = openingOutcome(current, botName, open.hit, drawnHere);
     if (outcome === null) return;
     if (outcome.status !== "open") {
       letGo();

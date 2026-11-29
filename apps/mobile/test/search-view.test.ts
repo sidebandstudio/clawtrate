@@ -11,12 +11,25 @@ import {
   type MessageSearch,
   type Task,
   type Transcript,
+  mapHistory,
+  RawTable,
+  runsFromHistory,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { rowTime } from "../../../packages/ui/src/format.ts";
-import { dayAndTime, type MessagesState } from "../../../packages/ui/src/search/rules.ts";
+import { withoutSaidErrors } from "../../../packages/ui/src/live.ts";
+import {
+  dayAndTime,
+  openingOutcome,
+  type MessagesState,
+} from "../../../packages/ui/src/search/rules.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
-import { searchView, type SearchInput, type SearchRow } from "../src/presentation/search.ts";
+import {
+  drawnHere,
+  searchView,
+  type SearchInput,
+  type SearchRow,
+} from "../src/presentation/search.ts";
 
 const SECRET = "device-token-7f3a9c2e";
 /** A credential with a run of white space in it, as a bootstrap token may be. */
@@ -208,6 +221,34 @@ describe("the rows", () => {
       `Task Disk plan for Pip, Pip, ${ago(1)}`,
       `Message in Disk almost full on the media box, from a user, ${dayAndTime(NOW - 60_000)}: Clear the cache`,
     ]);
+  });
+
+  it("find and open a failed run's error row, which this phone draws: no card says it here", () => {
+    const failed = [
+      { role: "user", content: "Check it", timestamp: 1, __openclaw: { id: "u-1", seq: 1 } },
+      {
+        role: "assistant",
+        content: "provider down, see https://status.example.com",
+        stopReason: "error",
+        errorMessage: "provider down, see https://status.example.com",
+        timestamp: 2,
+        __openclaw: { id: "a-2", seq: 2, runId: "run-a" },
+      },
+    ];
+    const transcript = {
+      ...history(DISK.key, "unused", ""),
+      items: mapHistory(failed),
+      runs: runsFromHistory(failed, null, { raw: new RawTable(), sessionKey: DISK.key, now: NOW }),
+    } as Transcript;
+    // The desktop leaves the row to its card: here it is drawn, so it is found and opens.
+    expect(withoutSaidErrors(transcript).items.map((item) => item.messageId)).not.toContain("a-2");
+    const now = state({ transcripts: { [DISK.key]: transcript } });
+    const links = view({ query: "status", state: now }).groups.find((g) => g.id === "links");
+    expect(links && rows(links).map((row) => row.first)).toEqual(["status.example.com"]);
+    const hit = { key: DISK.key, botId: "otto", messageId: "a-2", timestamp: 2 };
+    expect(
+      openingOutcome(now, (id) => id, { ...hit, sessionId: null, wasListed: true }, drawnHere),
+    ).toEqual({ status: "open" });
   });
 
   it("show a link's host, then its whole address, and a link that can't be handed over says why", () => {
