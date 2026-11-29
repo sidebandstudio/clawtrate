@@ -178,10 +178,10 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   endChecking: { max: T, each: ID, row: "bookkeeping" },
   endChecked: { max: T, each: ID + MAX_RUN_LIST * (ID + 1), row: "bookkeeping" },
   // Runs of tasks let go whose completion or steers this client saw: task and run ids, the flag,
-  // and the steers' ids (#1244).
+  // the gateway's id, the run's end, and the steers' ids (#1244).
   endsSeen: {
     max: MAX_ENDS_SEEN,
-    each: 2 * ID + N + MAX_STEERS_PER_RUN * (ID + 1),
+    each: 3 * ID + 2 * N + MAX_STEERS_PER_RUN * (ID + 1),
     row: "bookkeeping",
   },
   "endsSeen.*.steers": {

@@ -536,21 +536,31 @@ export function userMessageAfter(
  * Where a finished run that history holds draws its ending and its line: before the person's
  * next message after every message sent into it, its steers included (#1244), or last (null).
  */
-export function endingPlace(run: Run, transcript: Pick<Transcript, "items">): string | null {
+export function endingPlace(
+  run: Run,
+  transcript: Pick<Transcript, "items" | "runs" | "steerAliases" | "queueAliases">,
+): string | null {
   const last = steersInto(run, transcript).at(-1)?.id ?? run.anchorItemId;
   return last === null ? null : userMessageAfter(transcript.items, last);
 }
 
 /**
  * Steers the gateway accepted into `run` that history does not hold yet, drawn as bubbles: the
- * run's ending is drawn under them, in the foot, until history holds them (#1244).
+ * run's ending is drawn under them, in the foot, until history holds them (#1244). A steer is the
+ * run's while it is an alias of the run (through a rename, `queueAliases`), or once the gateway
+ * said it joined it; one that became a run of its own is not.
  */
 export function steersOutside(run: Run, transcript: Transcript): OutgoingMessage[] {
+  const alias = (id: string) => {
+    const target = transcript.steerAliases[id];
+    return target === undefined ? null : (transcript.queueAliases[target] ?? target);
+  };
   return outgoingBubbles(transcript).filter(
     (message) =>
       message.mode === "steer" &&
       message.status === "sent" &&
-      (message.runId === run.id || transcript.steerAliases[message.id] === run.id),
+      !transcript.runs.some((each) => each.id === message.id) &&
+      (alias(message.id) === run.id || (message.steer === "joined" && message.runId === run.id)),
   );
 }
 

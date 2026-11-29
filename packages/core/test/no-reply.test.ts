@@ -321,7 +321,7 @@ describe("F-616: a message the bot took and never answered (#1244)", () => {
       userRow("u2", "steer-1", "Only this year's."),
       {
         role: "custom",
-        customType: "openclaw:run-failed-before-reply",
+        customType: "run-failed-before-reply",
         content: "boom",
         display: false,
         __openclaw: { id: "c1", runId: "run-1" },

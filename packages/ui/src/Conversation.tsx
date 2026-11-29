@@ -143,6 +143,37 @@ function Turn({
   );
 }
 
+/**
+ * The row of a stopped or failed run that history holds, between its message and `at`, that its
+ * ending speaks for: its last text, when the gateway wrote the failure as that row (`echo`, the
+ * card says it once), or a reply the gateway had not reported complete (`incomplete`).
+ */
+export function cutRow(
+  run: Run,
+  items: readonly TranscriptItem[],
+  at: string | null,
+): { kind: "echo" | "incomplete"; itemId: string } | null {
+  if (run.state !== "stopped" && run.state !== "failed") return null;
+  const group = items.slice(
+    items.findIndex((item) => item.id === run.anchorItemId) + 1,
+    at === null ? undefined : items.findIndex((item) => item.id === at),
+  );
+  const last = [...group]
+    .reverse()
+    .find(
+      (item) =>
+        item.role === "assistant" &&
+        item.runless !== true &&
+        item.blocks.some((block) => block.kind === "text" && block.text.trim()),
+    );
+  if (!last) return null;
+  if (run.state === "failed" && echoesError(last, run))
+    return last.blocks.every((block) => block.kind === "text")
+      ? { kind: "echo", itemId: last.id }
+      : null;
+  return run.textComplete ? null : { kind: "incomplete", itemId: last.id };
+}
+
 /** A history item whose visible text is exactly a failed run's error: the gateway's own row of it. */
 export function echoesError(item: TranscriptItem, run: Run): boolean {
   // The row's text may escape punctuation for markdown ("fail\\."); the event's does not.
@@ -740,13 +771,17 @@ function buildLive(bot: Bot, task: Task, transcript: Transcript, options: LiveOp
   const afterSteers: Run[] = [];
   for (const run of transcript.runs) {
     if (footRuns.includes(run) || run.anchorItemId === null) continue;
+    // A finished run that history holds: its ending sits under its turn, after every message
+    // sent into it (#1244).
+    const at = endingPlace(run, transcript);
+    // Its rows' error echo and cut reply, wherever its ending is drawn.
+    const cut = cutRow(run, transcript.items, at);
+    if (cut?.kind === "echo") echoes.add(cut.itemId);
+    else if (cut?.kind === "incomplete") incomplete.add(cut.itemId);
     if (steersOutside(run, transcript).length > 0) {
       afterSteers.push(run);
       continue;
     }
-    // A finished run that history holds: its ending sits under its turn, after every message
-    // sent into it (#1244).
-    const at = endingPlace(run, transcript);
     const list = endingsBefore.get(at) ?? [];
     list.push(
       <RunEnding
@@ -767,25 +802,6 @@ function buildLive(bot: Bot, task: Task, transcript: Transcript, options: LiveOp
       />,
     );
     endingsBefore.set(at, list);
-    if (run.state === "stopped" || run.state === "failed") {
-      const group = transcript.items.slice(
-        transcript.items.findIndex((item) => item.id === run.anchorItemId) + 1,
-        at === null ? undefined : transcript.items.findIndex((item) => item.id === at),
-      );
-      const last = [...group]
-        .reverse()
-        .find(
-          (item) =>
-            item.role === "assistant" &&
-            item.runless !== true &&
-            item.blocks.some((block) => block.kind === "text" && block.text.trim()),
-        );
-      // The gateway writes a failure as the run's last row, its text the error itself: the
-      // card says it, once. Otherwise only a reply the gateway had not reported complete was cut.
-      if (last && run.state === "failed" && echoesError(last, run)) {
-        if (last.blocks.every((block) => block.kind === "text")) echoes.add(last.id);
-      } else if (last && !run.textComplete) incomplete.add(last.id);
-    }
   }
 
   const bubble = (id: string) => {

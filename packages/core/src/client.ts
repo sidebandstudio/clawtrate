@@ -214,7 +214,7 @@ import {
   titledByGateway,
   type RawRecord,
 } from "./mapping.ts";
-import { holdsUpdateNotice, mainToReadAgain } from "./update-notice.ts";
+import { holdsUpdateNotice, mainToReadAgain, rowIdempotencyKey } from "./update-notice.ts";
 import { SKILL_REVIEW_RUN_PREFIX } from "./skill-notes.ts";
 import {
   MAX_SEARCHES_IN_FLIGHT,
@@ -270,7 +270,9 @@ import {
   markUnconfirmed,
   parkAfterStop,
   markQuestion,
+  historyItemId,
   mergeHistoryRuns,
+  newRun,
   gatewayRunning,
   queueLocalRun,
   requeueLocalRun,
@@ -1822,11 +1824,16 @@ export class ClawtrateClient {
   private readonly endChecked = new Map<string, string>();
   /**
    * Runs of tasks this client has let go whose completion it saw (`outcomeKnown`), or that it saw
-   * take steers in (`Run.steers`), by task and run id, for the rest of the session. History keeps
-   * no row of a silent answer, so it can tell neither; a task opened again here takes them back
-   * (#1244). At most `MAX_ENDS_SEEN`, the oldest let go first.
+   * take steers in (`Run.steers`), by task and run id, for the rest of the session, with the
+   * gateway that said so and when the run ended. History keeps no row of a silent answer, so it can
+   * tell neither; a task opened again here, on the same gateway, takes them back (#1244). Nothing
+   * one gateway established is said of another: a change of gateway forgets them. At most
+   * `MAX_ENDS_SEEN`, the oldest let go first.
    */
-  private readonly endsSeen = new Map<string, { completed: boolean; steers: string[] }>();
+  private readonly endsSeen = new Map<
+    string,
+    { completed: boolean; steers: string[]; gatewayId: string; endedAt: number | null }
+  >();
   private readonly expiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /**
    * Runs of sessions no viewer has open, kept small, so a bot-to-bot card can
@@ -3387,22 +3394,68 @@ export class ClawtrateClient {
 
   /** Keep what this client saw of a finished run's end and steers, as its task is let go. */
   private keepEndSeen(key: string, run: Run): void {
-    if (!isTerminal(run.state)) return;
+    const gatewayId = this.state.connection.gatewayId;
+    if (!isTerminal(run.state) || gatewayId === null) return;
     const completed = run.state === "completed" && run.outcomeKnown;
     const steers = (run.steers ?? []).slice(-MAX_STEERS_PER_RUN);
     if (!completed && steers.length === 0) return;
     const id = `${key}\u0000${run.id}`;
     this.endsSeen.delete(id);
-    this.endsSeen.set(id, { completed, steers });
+    this.endsSeen.set(id, { completed, steers, gatewayId, endedAt: run.endedAt });
     for (const oldest of this.endsSeen.keys()) {
       if (this.endsSeen.size <= MAX_ENDS_SEEN) break;
       this.endsSeen.delete(oldest);
     }
   }
 
+  /** What this client saw of a run of the task it let go, said by the gateway it is on now. */
+  private endSeen(key: string, runId: string) {
+    const seen = this.endsSeen.get(`${key}\u0000${runId}`);
+    return seen && seen.gatewayId === this.state.connection.gatewayId ? seen : undefined;
+  }
+
+  /**
+   * The runs a history read rebuilt, with what this client saw of each one's end and steers
+   * (`endsSeen`); and a run it saw complete that history builds none of, because no row of it
+   * follows its message (a turn answered with silence alone), when the read holds that message:
+   * the message's own row, keyed by the run.
+   */
+  private withEndsSeen(key: string, runs: Run[], messages: unknown): Run[] {
+    const rebuilt = runs.map((run) => this.withEndSeen(key, run));
+    const rows = Array.isArray(messages) ? messages : [];
+    for (const id of this.endsSeen.keys()) {
+      const [task, runId] = id.split("\u0000") as [string, string];
+      const seen = task === key ? this.endSeen(key, runId) : undefined;
+      if (!seen?.completed || rebuilt.some((run) => run.id === runId)) continue;
+      if (this.state.transcripts[key]?.runs.some((run) => run.id === runId)) continue;
+      const index = rows.findIndex((entry) => {
+        const row = asRecord(entry);
+        const rowKey = row?.role === "user" ? rowIdempotencyKey(row) : null;
+        return rowKey === runId || rowKey === `${runId}:user`;
+      });
+      if (index < 0) continue;
+      rebuilt.push(
+        newRun(
+          runId,
+          {
+            state: "completed",
+            origin: "history",
+            bound: true,
+            anchorItemId: historyItemId(asRecord(rows[index])!, index),
+            anchorKeyed: true,
+            endedAt: seen.endedAt,
+            ...(seen.steers.length > 0 ? { steers: seen.steers } : {}),
+          },
+          null,
+        ),
+      );
+    }
+    return rebuilt;
+  }
+
   /** A run history rebuilt, with what this client saw of its end and its steers (`endsSeen`). */
   private withEndSeen(key: string, run: Run): Run {
-    const seen = this.endsSeen.get(`${key}\u0000${run.id}`);
+    const seen = this.endSeen(key, run.id);
     if (!seen) return run;
     return {
       ...run,
@@ -11282,6 +11335,7 @@ export class ClawtrateClient {
     this.foreign.clear();
     this.foreignReads.clear();
     this.endChecked.clear();
+    this.endsSeen.clear();
     this.listRequested.clear();
     this.listApplied.clear();
     this.toolReads.clear();
@@ -12884,7 +12938,7 @@ export class ClawtrateClient {
       const current = this.state.transcripts[key] ?? this.emptyTranscript(key);
       const merge = mergeHistoryRuns(
         current.runs,
-        fromHistory.map((run) => this.withEndSeen(key, run)),
+        this.withEndsSeen(key, fromHistory, messages),
         ctx,
         busy,
       );
@@ -12903,7 +12957,7 @@ export class ClawtrateClient {
       const askedEnds = new Set(
         [...endsBefore].flatMap((id) => (aliases[id] === undefined ? [id] : [id, aliases[id]])),
       );
-      const runs = endsRead(
+      const ended = endsRead(
         settleQuietEnds(
           settleUnboundStops(
             settleVanishedRuns(merge.runs, activeBefore, historyIds, inFlightId, ctx, busy),
@@ -12921,6 +12975,21 @@ export class ClawtrateClient {
           ),
         ),
         askedEnds,
+      );
+      // A finished run this read holds whole, its end read: what it shows after the run's
+      // messages is all the gateway wrote of it (#1244).
+      const whole = coveredRuns(
+        history,
+        new Set(
+          ended
+            .filter((run) => isTerminal(run.state) && !run.endUnread && !run.endReadWhole)
+            .map((run) => run.id),
+        ),
+        (id) => startOf(ended, id),
+        aliases,
+      );
+      const runs = ended.map((run) =>
+        whole.has(run.id) ? { ...run, endReadWhole: true as const } : run,
       );
       // A Stop asked before the gateway named its run: the run in flight under the send's id
       // is that run, named now, and is stopped; so is one settled earlier with no known outcome.

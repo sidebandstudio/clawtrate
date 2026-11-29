@@ -437,12 +437,35 @@ const TABLE: Record<string, ActionKind> = {
 };
 
 /**
+ * What a `subagents` call does that gives the person nothing: listing helpers, waiting on them,
+ * stopping one, or steering one (OpenClaw 2026.11.10: `list`, `wait`, `cancel`; 2026.10.6: `list`,
+ * `kill`, `steer`). Their results come back to the bot, not to the person.
+ */
+const subagentWork = (action: string) =>
+  action === "list" ||
+  action === "wait" ||
+  action === "cancel" ||
+  action === "kill" ||
+  action === "steer";
+
+/**
  * A call of this tool hands something back to the person, or will: a message to them or to
  * another bot (whose result comes back), a task or helper it starts, a question, a picture or
- * other media, a message in a chat. Every other call is work toward an answer, not one (#1244).
+ * other media, a message in a chat. Every other call is work toward an answer, not one (#1244). A
+ * `subagents` call is judged by its action (`argumentsText`, as history keeps its arguments): one
+ * that gives the person nothing is work; an action that can't be read counts as handing back.
  */
-export function handsBack(name: string): boolean {
+export function handsBack(name: string, argumentsText?: string): boolean {
   const kind = TABLE[name];
+  if (name === "subagents") {
+    let action: unknown = null;
+    try {
+      action = (JSON.parse(argumentsText ?? "") as { action?: unknown } | null)?.action;
+    } catch {
+      return true;
+    }
+    return typeof action !== "string" || !subagentWork(action);
+  }
   return (
     kind === "message" ||
     kind === "helper" ||

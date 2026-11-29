@@ -68,6 +68,7 @@ const finished = (state: "completed" | "failed" | "stopped", steers?: string[]):
       anchorItemId: "u1:0",
       anchorKeyed: true,
       endedAt: NOW,
+      endReadWhole: true,
       ...(steers ? { steers } : {}),
     },
     NOW - 9_000,
@@ -96,7 +97,8 @@ describe("F-616: a run's ending comes after every message sent into it (#1244)",
   });
 
   it("with no word that the steer joined, history places the ending as it can: above it", () => {
-    const t = transcript(finished("failed"), true);
+    // No record, no alias: the steer was let go with its task, and history marks nothing.
+    const t = { ...transcript(finished("failed"), true), steerAliases: {} };
     expect(endingPlace(t.runs[0]!, t)).toBe("u2:2");
   });
 

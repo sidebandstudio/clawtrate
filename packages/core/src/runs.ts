@@ -14,7 +14,12 @@ import {
   type SettlingRecord,
 } from "./approvals.ts";
 import { projectArgs, projectDetails } from "./actions.ts";
-import { asRecord, liveTextFromChatMessage, type RawRecord } from "./mapping.ts";
+import {
+  asRecord,
+  liveTextFromChatMessage,
+  RUN_FAILED_BEFORE_REPLY,
+  type RawRecord,
+} from "./mapping.ts";
 import { filePathsOf } from "./file-paths.ts";
 import { neverRan, notRunCause, startSeen } from "./not-run.ts";
 import type { TranscriptItem } from "./types.ts";
@@ -632,11 +637,18 @@ export type Run = {
   /**
    * The person's messages the gateway took into this run as steers, by their own ids, newest
    * last, at most `MAX_STEERS_PER_RUN`: each one's bare `chat` final came while it was an alias of
-   * this run (`steer: "joined"` on its outgoing message). History marks such a message
-   * (`TranscriptItem.steered`) only when a row of the run follows it; this record outlives the
-   * outbox for a steer no row followed (#1244). Absent until one joins.
+   * this run (`steer: "joined"` on its outgoing message). A steer whose row history matched by its
+   * sequence number, with no key, is known by that row's own id (`__openclaw.id`) instead. History
+   * marks such a message (`TranscriptItem.steered`) only when a row of the run follows it; this
+   * record outlives the outbox for a steer no row followed (#1244). Absent until one joins.
    */
   steers?: string[];
+  /**
+   * A history read asked after the run ended held every row of it (`historyCoversRun`): what
+   * history shows after its messages is all the gateway wrote of it. Only then is the run said to
+   * have given nothing back (`unansweredMessage`, #1244). Absent otherwise.
+   */
+  endReadWhole?: true;
   /**
    * The id of the request frame of the `chat.send` that started this run, as this client
    * set it: what "Copy request ID" copies and Raw shows (F-301). Absent for a run this
@@ -2007,11 +2019,14 @@ export function settleRunFromSendAnswer(
   });
 }
 
-/** The run a steer is an alias of keeps the steer's id, once the gateway took the steer in. */
+/**
+ * The run a steer is an alias of keeps the steer's id, once the gateway took the steer in: under
+ * the id it has now, through a rename to its send's id (`registerRunAlias`).
+ */
 function tookSteer(activity: TaskActivity, steerId: string): TaskActivity {
   const target = activity.steerAliases[steerId];
   if (target === undefined) return activity;
-  return updateRun(activity, target, (run) =>
+  return updateRun(activity, canonicalRunId(activity, target), (run) =>
     run.steers?.includes(steerId)
       ? run
       : { ...run, steers: [...(run.steers ?? []), steerId].slice(-MAX_STEERS_PER_RUN) },
@@ -3407,12 +3422,7 @@ export function throughRunAliases(
   return { messages: rows, inFlight: flight ? { ...inFlight, runId: flight } : inFlight };
 }
 
-/**
- * The `customType` of the row the gateway keeps in history for a message it failed before any run
- * of it started (OpenClaw 2026.10.6 and 2026.11.10): `content` says so, with the reason on
- * 2026.10.6; 2026.11.10 also sends it as `openclawRunError.summary`, often without the reason.
- */
-export const RUN_FAILED_BEFORE_REPLY = "run-failed-before-reply";
+export { RUN_FAILED_BEFORE_REPLY };
 
 /** The display id `mapHistory` gives a row, so runs can anchor to transcript items. */
 export function historyItemId(message: RawRecord, index: number): string {
@@ -4380,6 +4390,7 @@ export function reconcileOutbox(
     );
   const used = new Set<number>();
   const anchors = new Map<string, string>();
+  const matchedSteers = new Map<string, string>();
   const outbox = activity.outbox.filter((outgoing) => {
     if (
       outgoing.status !== "sending" &&
@@ -4420,10 +4431,18 @@ export function reconcileOutbox(
     if (!bySeq) return true;
     used.add(bySeq.index);
     anchors.set(outgoing.id, historyItemId(bySeq.message, bySeq.index));
+    // A steer's row matched by its sequence number carries no key of the steer's: the run that took
+    // it in knows it from now on by the row's own id (#1244).
+    const rowId = str(meta(bySeq.message).id);
+    if (bySeq !== byKey && outgoing.mode === "steer" && rowId !== null)
+      matchedSteers.set(outgoing.id, rowId);
     return false;
   });
   if (outbox.length === activity.outbox.length) return activity;
-  const runs = activity.runs.map((run) => {
+  const runs = activity.runs.map((each) => {
+    const steers = each.steers?.map((id) => matchedSteers.get(id) ?? id);
+    const run =
+      steers && steers.some((id, i) => id !== each.steers![i]) ? { ...each, steers } : each;
     const anchor = run.messageId ? anchors.get(run.messageId) : undefined;
     // This client's own message, matched by its key or the gateway's sequence number: keyed.
     return anchor
