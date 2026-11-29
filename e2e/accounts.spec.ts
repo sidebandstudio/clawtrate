@@ -59,6 +59,59 @@ async function view(bot: string, provider: string) {
   return status.providers?.find((each) => each.provider === provider);
 }
 
+/**
+ * The timing of #1008's two sightings, on purpose: refreshing status reads of bots other than
+ * main, as an accounts load sends them, kept out back to back until the gateway refuses one as
+ * superseded (an account was saved under it), then no more. `stop()` ends them and says how many
+ * were refused so. The gateway doesn't refuse every time a save lands under a read, so a run
+ * says which it met; what the sheet shows is checked against the host's result either way.
+ */
+function readsUnderTheSave(bots: string[]) {
+  let refused = 0;
+  let stopped = false;
+  const loops = bots.map(async (bot) => {
+    while (!stopped && refused === 0) {
+      await admin.request("models.authStatus", { agentId: bot, refresh: true }).catch((error) => {
+        if (/superseded/.test(String(error))) refused += 1;
+      });
+    }
+  });
+  return {
+    stop: async () => {
+      stopped = true;
+      await Promise.all(loops);
+      return refused;
+    },
+  };
+}
+
+/** Where the last sign-in the host published a result for landed, as the host said (#1008). */
+function lastLanded(): string | null {
+  for (let n = frames.length - 1; n >= 0; n -= 1) {
+    if (!frames[n]!.includes('"landed"')) continue;
+    const state = (JSON.parse(frames[n]!) as { state?: Json }).state;
+    const signIn = (state?.accounts as Json | undefined)?.signIn as Json | null | undefined;
+    const result = signIn?.result as Json | null | undefined;
+    if (result) return (result.landed as string | null) ?? null;
+  }
+  return null;
+}
+
+/**
+ * The line that says where it landed, as the host's result has it: none when the other bot's
+ * read was refused to the end (`unknown`), else `expected`. Says which, for the run's record.
+ */
+async function landedSaid(settings: ReturnType<typeof dialog>, refused: number, expected: RegExp) {
+  const landed = lastLanded();
+  test.info().annotations.push({
+    type: "#1008",
+    description: `reads refused under the save: ${refused}; landed: ${landed}`,
+  });
+  if (landed === "unknown") await expect(settings.getByTestId("landed")).toHaveCount(0);
+  else await expect(settings.getByTestId("landed")).toHaveText(expected);
+  return landed;
+}
+
 async function scripted<T = Json>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(`${providerUrl}${path}`, {
     method: body === undefined ? "GET" : "POST",
@@ -705,14 +758,34 @@ test("F-474: a browser sign-in with the code pasted back lands where the screen 
     account: "browse",
   });
   await paste.fill(answered.code);
+  // Answered while other bots' refreshing reads are out (#1008): main's own read confirms it.
+  const reads = readsUnderTheSave(["chooser", "maple", "marlow", "otto", "pip"]);
   await settings.getByRole("button", { name: "Continue" }).click();
   await expect(settings.getByRole("heading", { name: "Connected to Acme" })).toBeVisible({
     timeout: 30_000,
   });
-  await expect(settings.getByTestId("landed")).toContainText("Every bot can use it");
-  expect(
-    (await view("otto", "acme"))?.profiles.find((p) => p.profileId === "acme:browse")?.source,
-  ).toBe("inherited");
+  const refused = await reads.stop();
+  // Said only when known, and then true: another bot's refreshed view lists it as inherited.
+  // This check's own read can meet the same refusal, which on 2026.11.11 and later can last minutes
+  // (#1292): asked again until the gateway answers. If it never does, only that refusal may stand.
+  if ((await landedSaid(settings, refused, /^Every bot can use it/)) !== "unknown") {
+    let seen: string | undefined;
+    await expect
+      .poll(
+        async () =>
+          await view("otto", "acme").then(
+            (each) => (seen = each?.profiles.find((p) => p.profileId === "acme:browse")?.source),
+            (error: unknown) =>
+              (seen = /superseded/.test(String(error)) ? "refused" : String(error)),
+          ),
+        { timeout: 45_000, intervals: [1_000, 2_000, 4_000, 8_000] },
+      )
+      .toBe("inherited")
+      .catch(() => {
+        expect(seen, "otto's view, or only the gateway's lasting refusal").toBe("refused");
+        test.info().annotations.push({ type: "#1008", description: "otto's view stayed refused" });
+      });
+  }
   // The pasted code went to the gateway; the host sent none of it back.
   expect(frames.some((frame) => frame.includes(answered.code))).toBe(false);
   await settings.getByRole("textbox", { name: "Label" }).fill("Browse");
@@ -735,11 +808,15 @@ test("F-474 F-475: an API key typed into the key path reaches the gateway once a
   await expect(settings.getByText(/This replaces the Acme key/)).toHaveCount(0);
   const field = settings.getByTestId("api-key");
   await field.fill(TYPED_KEY);
+  // Saved while other bots' refreshing reads are out (#1008): main's own read confirms it.
+  const reads = readsUnderTheSave(["chooser", "maple", "marlow", "otto", "pip"]);
   await settings.getByRole("button", { name: "Save key" }).click();
   await expect(field).toHaveCount(0, { timeout: 30_000 });
   await expect(settings.getByRole("heading", { name: "Key saved" })).toBeVisible({
     timeout: 30_000,
   });
+  const refused = await reads.stop();
+  await landedSaid(settings, refused, /^Every bot can use it/);
   expect(
     (await view("main", "acme"))?.profiles.find((p) => p.profileId === "acme:typed")?.type,
   ).toBe("api_key");

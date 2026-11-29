@@ -1983,3 +1983,13 @@ button.reaction {
   white-space: pre-wrap;
   color: var(--text-muted);
 }
+
+/* A message shown only in part (#1257): its notice sits under its bubble, on its side. */
+.turn[data-role="user"] .cut-notice,
+.thread-msg[data-role="user"] .cut-notice {
+  justify-content: flex-end;
+}
+
+.cut-text:focus {
+  outline: none;
+}

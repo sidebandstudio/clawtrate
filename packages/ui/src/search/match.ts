@@ -2,6 +2,7 @@
 // ignoring case and accents, and the links in the conversations it holds.
 
 import type { Transcript } from "@clawtrate/core";
+import { withoutSaidErrors } from "../live.ts";
 
 const foldChar = (char: string) => char.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
@@ -69,7 +70,7 @@ export function indexLinks(transcripts: Record<string, Transcript>): IndexedLink
   const seen = new Set<string>();
   for (const [sessionKey, transcript] of Object.entries(transcripts)) {
     if (transcript.status !== "ready") continue;
-    for (const item of transcript.items) {
+    for (const item of withoutSaidErrors(transcript).items) {
       if (item.role === "system") continue;
       for (const block of item.blocks) {
         if (block.kind !== "text") continue;
