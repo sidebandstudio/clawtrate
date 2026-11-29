@@ -2175,6 +2175,8 @@ export class Installer {
     }
     // Reserved. A scratch link that stays is the same file as the record, removed with the attempt.
     if (!(await unlinkIfSame(next, scratch))) this.log("the record's scratch link stayed");
+    // The record as it now stands: a command whose keeper doesn't start rewrites it (`exec`).
+    this.stageAt = { id, stage: "installing", port: null };
     return null;
   }
 
@@ -2350,6 +2352,13 @@ export class Installer {
         }
         const pending = await this.pending();
         if (!pending || pending.id !== expectedId) return stopped("changed", -1);
+        // The checkpoint Continue takes up, as its record stands, before its first command.
+        this.stageAt = {
+          id: pending.id,
+          stage: "onboarded",
+          port: pending.port,
+          profile: pending.profile,
+        };
         publish({ step: 2, nodeChecked: true });
         return this.finishProfile(
           publish,

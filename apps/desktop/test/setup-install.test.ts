@@ -2411,10 +2411,30 @@ describe.skipIf(
     expect(existsSync(root)).toBe(false);
   });
 
+  /** The record's `lock`, read again until it goes or two seconds pass. */
+  async function lockOnceRewritten(file: string): Promise<unknown> {
+    for (let waited = 0; waited < 2_000; waited += 20) {
+      if (json(file).lock === undefined) return undefined;
+      await pause(20);
+    }
+    return json(file).lock;
+  }
+
   it("F-502: a command whose keeper never started drops `lock` from the record, so a later app process holds by the age rule", async () => {
     const stand = await make();
-    // Keepers that never start: each command runs unwatched.
+    // Keepers that never start, and commands whose end reaches the runner half a second late:
+    // the record is read while the command still runs.
+    const slowExit = ((program: string, args: string[], options: object) => {
+      const child = nodeSpawn(program, args, options);
+      const once = child.once.bind(child);
+      child.once = ((event: string, listener: (...args: unknown[]) => void) =>
+        event === "exit" || event === "close"
+          ? once(event, (...values: unknown[]) => setTimeout(() => listener(...values), 500))
+          : once(event, listener)) as typeof child.once;
+      return child;
+    }) as unknown as typeof nodeSpawn;
     const blind = new InstallRunner({
+      spawn: slowExit,
       startKeeper: (() => {
         const child = new EventEmitter();
         setTimeout(
@@ -2429,30 +2449,84 @@ describe.skipIf(
         : never,
     });
     const stop = new AbortController();
-    let during: unknown = "unread";
+    let during: Promise<{ lock: unknown; running: boolean }> | null = null;
     await runAll(
       installer(stand, {
         signal: stop.signal,
         // Onboarding's keeper alone never starts: the record already said `lock`.
         run: async (request, check, lock, unwatched) => {
-          const onboard = request.args.includes("onboard");
-          const result = await (onboard ? blind : runner).run(request, check, lock, unwatched);
-          if (onboard) {
-            // Before onboarding's result is back: an app that quit now leaves a record that
-            // says nothing of the lock.
-            await new Promise((done) => setTimeout(done, 50));
-            during = json(stand.place.recordFile).lock;
-            stop.abort();
-          }
+          if (!request.args.includes("onboard")) return runner.run(request, check, lock, unwatched);
+          let running = true;
+          const told = () => {
+            unwatched?.();
+            during = lockOnceRewritten(stand.place.recordFile).then((value) => ({
+              lock: value,
+              running,
+            }));
+          };
+          const result = await blind.run(request, check, lock, told);
+          running = false;
+          stop.abort();
           return result;
         },
       }),
     );
-    expect(during).toBeUndefined();
-    // Without the fix: the record still says its commands hold the lock.
+    // Without the fix: the record still says its commands hold the lock, while onboarding runs.
+    expect(await during).toEqual({ lock: undefined, running: true });
     expect(json(stand.place.recordFile).lock).toBeUndefined();
     // The lock is free; the record says nothing of it: the age rule holds it.
     expect(await installer(stand).running()).toBe(true);
+  });
+
+  it("F-502: a keeper that fails during an unpack drops `lock` from the record while that command runs", async () => {
+    const stand = await make();
+    let during: unknown = "unread";
+    await runAll(
+      installer(stand, {
+        run: async (request, check, lock, unwatched) => {
+          if (during === "unread" && lock && request.program === stand.place.tar) {
+            // What the runner says at once when this command's keeper doesn't start; the
+            // command hasn't returned yet.
+            unwatched?.();
+            during = await lockOnceRewritten(stand.place.recordFile);
+          }
+          return runner.run(request, check, lock, unwatched);
+        },
+      }),
+    );
+    // Without the fix: the reservation's record keeps `lock`, as nothing set where it stands.
+    expect(during).toBeUndefined();
+  });
+
+  it("F-502: a keeper that fails in a Continue's first command drops `lock` from the record while that command runs", async () => {
+    const stand = await make();
+    const stop = new AbortController();
+    // An earlier app process quit just after onboarding: the checkpoint Continue takes up.
+    await runAll(
+      installer(stand, {
+        signal: stop.signal,
+        run: async (request, check, lock, unwatched) => {
+          const result = await runner.run(request, check, lock, unwatched);
+          if (request.args.includes("onboard")) stop.abort();
+          return result;
+        },
+      }),
+    );
+    expect(json(stand.place.recordFile)).toMatchObject({ stage: "onboarded", lock: 1 });
+    const pending = await installer(stand).recovery();
+    expect(pending).not.toBeNull();
+    let during: unknown = "unread";
+    await installer(stand, {
+      run: async (request, check, lock, unwatched) => {
+        if (during === "unread" && lock) {
+          unwatched?.();
+          during = await lockOnceRewritten(stand.place.recordFile);
+        }
+        return runner.run(request, check, lock, unwatched);
+      },
+    }).run(() => {}, "continue", pending!.id);
+    // Without the fix: Continue's first command leaves the checkpoint saying `lock`.
+    expect(during).toBeUndefined();
   });
 
   // Root opens a file whatever its mode: the lock can't be made unreadable to it.
