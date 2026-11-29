@@ -2565,13 +2565,14 @@ describe("sign-ins, through the gateway's own methods", () => {
   it("a sign-in's read afterwards that fails for a bot is that bot's newest attempt, as a failed Check now", async () => {
     const { client, fake, accounts } = await accountsClient();
     await client.startSignIn(CHOICES.device, null);
-    // Otto's next status read fails (the sign-in's second read); the load after it is held.
+    // Otto's next status read is refused (the sign-in's second read); the load after it is held.
+    // A refusal, not an `UNAVAILABLE` with no reason, which is asked again (#1008).
     const status = fake.gateway.handlers["models.authStatus"]!;
     let failOnce = true;
     fake.gateway.handlers["models.authStatus"] = (params) => {
       if ((params as { agentId: string }).agentId === "otto" && failOnce) {
         failOnce = false;
-        throw new GatewayError({ code: "UNAVAILABLE", message: "otto's status down" });
+        throw new GatewayError({ code: "INVALID_REQUEST", message: "otto's status down" });
       }
       return status(params);
     };
@@ -2584,8 +2585,7 @@ describe("sign-ins, through the gateway's own methods", () => {
     };
     const before = binding(accounts(), "otto").evidence;
     fake.answerDevice();
-    await until(() => accounts().signIn?.result != null);
-    expect(accounts().signIn?.result?.readFailed).toBe(true);
+    await until(() => binding(accounts(), "otto").evidence.status === "failed");
     expect(binding(accounts(), "otto").evidence).toMatchObject({
       status: "failed",
       error: "otto's status down",
@@ -2593,6 +2593,12 @@ describe("sign-ins, through the gateway's own methods", () => {
     });
     expect(binding(accounts(), "otto").evidence.attemptSeq).toBeGreaterThan(before.readSeq!);
     held.resolve();
+    // Main's own read showed the new account: confirmed, with where it landed unsaid (#1008).
+    await until(() => accounts().signIn?.result != null);
+    expect(accounts().signIn).toMatchObject({
+      stage: "connected",
+      result: { readFailed: false, added: ["acme:travel"], landed: "unknown" },
+    });
     client.stop();
   });
 

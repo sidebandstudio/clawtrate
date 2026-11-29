@@ -74,7 +74,14 @@ import {
 } from "./accounts.ts";
 import { machineCommands, NO_MACHINE_PARAMS, type MachineParams } from "./machines.ts";
 import { botDeleteCommands, NO_BOT_DELETE_PARAMS, type BotDeleteParams } from "./bot-delete.ts";
-import { FAILED_EVENT, LIVE_SCENES, liveCommand, liveScene, type LiveScene } from "./live.ts";
+import {
+  FAILED_EVENT,
+  LIVE_SCENES,
+  liveCommand,
+  liveScene,
+  longItems,
+  type LiveScene,
+} from "./live.ts";
 import { isRailScene, RAIL_SCENES, railCommands, railScene } from "./rail.ts";
 import { ACTION_SCENES, actionScene, isActionScene } from "./actions.ts";
 import {
@@ -142,6 +149,8 @@ export const SCENES = [
   "pairing",
   "reconnecting",
   "reconnecting-unloaded",
+  "restarting",
+  "restart-late",
   "offline",
   "offline-long-address",
   "catching-up",
@@ -506,6 +515,21 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
       return { initial: pairing(), steps: [] };
     case "reconnecting":
       return { initial: reconnecting(base), steps: [] };
+    // The gateway said it is restarting (#913): within the wait, and past it.
+    case "restarting":
+      return {
+        initial: withConnection(base, {
+          status: "reconnecting",
+          retryAt: null,
+          restart: "restarting",
+        }),
+        steps: [],
+      };
+    case "restart-late":
+      return {
+        initial: withConnection(base, { status: "reconnecting", retryAt: null, restart: "late" }),
+        steps: [],
+      };
     case "reconnecting-unloaded": {
       const transcripts = { ...base.transcripts };
       delete transcripts[OPEN_TASK];
@@ -796,6 +820,11 @@ export function createFixtureBridge(
   releaseSnapshots(): void;
   /** Takes the Computer pane has shown refused as busy so far (`computerFixture`'s `refusals`). */
   computerRefusals(): number;
+  /** `computer=desktophold`: the prepare that is out answers; later reads find the desktop up. */
+  releasePrepare(): void;
+  desktopUp(): void;
+  /** `computer=desktopholdok`: the reads held while the prepare was out answer; how many. */
+  releaseReads(): number;
   /** What the host's own save wrote, in the scenes that have one (`bot-files`). */
   savedFiles: SavedFile[];
 } {
@@ -1189,7 +1218,7 @@ export function createFixtureBridge(
     }
     if (command.type === "readMachine") {
       if (!computer) throw new Error("Not connected to the gateway.");
-      return computer.machine(command.key, command.probe);
+      return computer.machine(command.key, command.probe, command.nodes);
     }
     if (
       command.type === "connect" ||
@@ -1641,6 +1670,12 @@ export function createFixtureBridge(
         if (!whole) throw new Error("That approval is no longer open.");
         return { text: decisionText(whole), digest: whole.decisionDigest } as BridgeResultFor<C>;
       }
+      case "readHistoryItem": {
+        // The long scenes' items whole; the failed one's gateway doesn't answer (#1257).
+        if (name === "message-long-failed") throw new Error("The gateway didn't answer in time.");
+        const whole = longItems(0, false).find((each) => each.id === command.itemId);
+        return (whole ? { ...whole, timestamp: null } : null) as BridgeResultFor<C>;
+      }
       case "readStepRaw": {
         const transcript = state.transcripts[command.key];
         const step = transcript?.runs
@@ -1761,5 +1796,8 @@ export function createFixtureBridge(
       publish();
     },
     computerRefusals: () => computer?.refusals() ?? 0,
+    releasePrepare: () => computer?.releasePrepare(),
+    desktopUp: () => computer?.desktopUp(),
+    releaseReads: () => computer?.releaseReads() ?? 0,
   };
 }

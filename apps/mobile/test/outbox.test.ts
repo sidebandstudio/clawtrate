@@ -18,7 +18,15 @@ import {
 import { describe, expect, it } from "vitest";
 import { deferred, memoryStorage, sleep } from "../../../packages/core/test/fake-gateway.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, MAX_DRAFTS } from "../src/drafts.ts";
-import { back, created, current, panesFor, settled, startedTask } from "../src/navigation.ts";
+import {
+  back,
+  created,
+  current,
+  newTask,
+  panesFor,
+  settled,
+  startedTask,
+} from "../src/navigation.ts";
 import {
   composerView,
   FIELD_LINES,
@@ -29,6 +37,7 @@ import {
 import {
   creationRow,
   endingRow,
+  outgoingLabel,
   outgoingRow,
   spokenState,
   withOutgoing,
@@ -146,6 +155,25 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     // Gone while the task's history isn't loaded from its gateway: nothing is said yet.
     for (const was of ["Sending", "Sends when reconnected"])
       expect(spokenState(undefined, true, was, false)).toBe(was);
+  });
+
+  it("says nothing more of a cancelled message: never Sending, so never Sent once it leaves the outbox", () => {
+    expect(spokenState(message("cancelled"), true, "Queued", true)).toBeNull();
+    expect(spokenState(message("cancelled"), false, "Held until you answer", true)).toBeNull();
+  });
+
+  it("reads a caption with the message when it says more than the state, and an ordinary one once", () => {
+    const label = (each: OutgoingMessage) => outgoingLabel(outgoingRow(each, true));
+    expect(label(message("unconfirmed"))).toBe(
+      "A message unconfirmed, Sent. The gateway took it, but its history doesn't show it",
+    );
+    expect(label(message("sent", { mode: "steer" }))).toBe("A message sent, Sent. Steer requested");
+    expect(label(message("sending"))).toBe("A message sending, Sending");
+    expect(label(message("failed"))).toBe("A message failed, Failed to send");
+    expect(label(message("held"))).toBe(
+      "A message held, Held until you answer. Answer it in Clawtrate on your computer.",
+    );
+    expect(label(message("sent"))).toBe("A message sent, Sent");
   });
 
   it("where the connection doesn't write, keeps only what takes a message away", () => {
@@ -457,6 +485,21 @@ describe("a new task's route", () => {
     ] as const;
     for (const now of since) expect(created(asked, "agent:otto:fresh")(now)).toBe(now);
   });
+
+  it("New task pressed again while that bot's new task is open keeps it, so its creation still opens its task there", () => {
+    const open = newTask({ name: "bot", botId: "otto" }, "otto");
+    expect(open).toEqual({ name: "new", botId: "otto", key: null });
+    expect(newTask(open, "otto")).toBe(open);
+    expect(created(open, "agent:otto:fresh")(newTask(open, "otto"))).toEqual({
+      name: "new",
+      botId: "otto",
+      key: "agent:otto:fresh",
+    });
+    // Another bot's, or a new task already created: a new one.
+    expect(newTask(open, "pip")).toEqual({ name: "new", botId: "pip", key: null });
+    const made = { name: "new", botId: "otto", key: "agent:otto:fresh" } as const;
+    expect(newTask(made, "otto")).toEqual({ name: "new", botId: "otto", key: null });
+  });
 });
 
 describe("drafts (F-073)", () => {
@@ -722,6 +765,38 @@ describe("drafts (F-073)", () => {
     expect(refused.tracked()).toBe(false);
   });
 
+  it("bring back a new task's first message whose creation core dropped before it asked the gateway, and nothing of a forgotten or dropped draft", async () => {
+    const state = core();
+    const drafts = createDrafts(memoryStorage(), state);
+    await drafts.ready;
+    const slot = draftKey(state.get().connection, "new:otto");
+    const asked: TaskCreation = {
+      id: "c-1",
+      botId: "otto",
+      text: "Start a report",
+      label: null,
+      status: "creating",
+      createdAt: 1,
+      error: null,
+      key: null,
+      gatewayBootId: null,
+      gatewayId: null,
+    };
+    // Core makes the creation, then drops it before asking the gateway: its words come back.
+    const held = drafts.hold(slot, "Start a report", "otto");
+    state.change((s) => ({ ...s, creations: [asked] }));
+    expect(held.tracked()).toBe(true);
+    state.change((s) => ({ ...s, creations: [] }));
+    expect(held.tracked()).toBe(false);
+    // Dropped or forgotten meanwhile: nothing comes back.
+    const dropped = drafts.hold(slot, "Start a report", "otto");
+    void drafts.drop(slot);
+    expect(dropped.tracked()).toBe(true);
+    const forgotten = drafts.hold(slot, "Start a report", "otto");
+    void drafts.forget();
+    expect(forgotten.tracked()).toBe(true);
+  });
+
   it("hand sent words over in one store change: no write keeps them as both the draft and held", async () => {
     const storage = memoryStorage();
     const writes: string[] = [];
@@ -794,6 +869,23 @@ describe("drafts (F-073)", () => {
     expect(drafts.returned(A)).toBe(true);
   });
 
+  it("bring back two unsettled messages with the same words, both, in order", async () => {
+    const kept = memoryStorage({
+      [DRAFTS_KEY]: JSON.stringify({
+        drafts: {},
+        held: [
+          [A, "Continue"],
+          [A, "Check the disk"],
+          [A, "Continue"],
+        ],
+        returned: [],
+      }),
+    });
+    const drafts = createDrafts(kept);
+    await drafts.ready;
+    expect(drafts.get(A)).toBe("Continue\nCheck the disk\nContinue");
+  });
+
   it("while a connection says who its gateway is again, are still the gateway's it last confirmed in this launch", () => {
     const state = core(null, 1);
     const drafts = createDrafts(memoryStorage(), state);
@@ -837,5 +929,39 @@ describe("drafts (F-073)", () => {
     read.resolve();
     await early.ready;
     expect(early.get(A)).toBe("");
+  });
+
+  it("forgotten, settle once the store keeps none of them, and say when it couldn't delete them, to be tried again", async () => {
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage, core());
+    await drafts.ready;
+    // A write on its way: forgetting settles only once the deletion after it has landed.
+    const first = deferred<void>();
+    let sets = 0;
+    const set = storage.set.bind(storage);
+    storage.set = async (key, value) => {
+      if ((sets += 1) === 1) await first.promise;
+      return set(key, value);
+    };
+    drafts.set(A, "Half a thought");
+    let settled = false;
+    const forgetting = drafts.forget().then(() => void (settled = true));
+    await sleep(0);
+    expect(settled).toBe(false);
+    first.resolve();
+    await forgetting;
+    expect(storage.data.has(DRAFTS_KEY)).toBe(false);
+    // A deletion that fails rejects, and the next try deletes them.
+    drafts.set(A, "Another");
+    await sleep(0);
+    const remove = storage.delete.bind(storage);
+    storage.delete = async () => {
+      throw new Error("Keychain unavailable");
+    };
+    await expect(drafts.forget()).rejects.toThrow();
+    expect(storage.data.has(DRAFTS_KEY)).toBe(true);
+    storage.delete = remove;
+    await expect(drafts.forget()).resolves.toBeUndefined();
+    expect(storage.data.has(DRAFTS_KEY)).toBe(false);
   });
 });

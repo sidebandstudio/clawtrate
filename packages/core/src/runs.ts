@@ -511,6 +511,12 @@ export type Run = {
    * (`replyRow`). Absent otherwise.
    */
   textAfter?: { call: string | null };
+  /**
+   * A live end of the run (`chat` final, aborted or error, `lifecycle` end or error) came, and no
+   * history read asked since has landed: the rows the gateway wrote of it may not be read yet, so
+   * its reply is drawn from the engine (`replyAwaited`, #912). Each such end schedules that read.
+   */
+  endUnread?: true;
   /** True once the gateway reported the reply complete. */
   textComplete: boolean;
   steps: Step[];
@@ -525,6 +531,12 @@ export type Run = {
    * gateway has reported it; `startedAt` may be this client's own time.
    */
   reportedStartAt: number | null;
+  /**
+   * The history snapshot's start time for a run this client followed live with none of its own.
+   * Stop's follow-up goes by it (#842), but it is no evidence the run started (`startSeen`): the
+   * gateway keeps a snapshot for a message it then fails before running it.
+   */
+  snapshotStartAt?: number;
   endedAt: number | null;
   error: RunError | null;
   /** When the user pressed Stop. */
@@ -564,6 +576,12 @@ export type Run = {
    * of its events. Kept through every history merge (`not-run.ts`).
    */
   ranInHistory?: true;
+  /**
+   * The id `mapHistory` gives this failed run's error row: the run's last row (`stopReason:
+   * "error"`), text only, whose text is the error. An item with that id is that row alone; its
+   * failure card says it, so it is not drawn as a reply too (#723). Absent otherwise.
+   */
+  errorItemId?: string;
   /**
    * An event of the run said it started where none of its other fields keeps it: one that came
    * after the run's end (a lifecycle error saying the provider started, after the `chat` error), or
@@ -3249,6 +3267,66 @@ export function replyRow(
   return null;
 }
 
+/**
+ * A run a live event ended whose reply history may not hold yet (`Run.endUnread`), the place its
+ * row comes in still empty: right after the call the reply followed (`Run.textAfter`), or after
+ * the run's last call, or after the person's message when it made none. The gateway writes that
+ * row when the message ends, before the run's end, so the read asked after the end fills that
+ * place. Until it lands the reply is drawn from the run, stopped, failed or completed, and it never
+ * leaves the screen (#912). Any bot row history holds at that place, the reply's or another, ends
+ * the wait, so a row history already draws is never drawn twice. A person's row there, a steer's,
+ * or a system row is never the reply's and doesn't.
+ */
+export function replyAwaited(run: Run, items: readonly TranscriptItem[]): boolean {
+  if (!run.endUnread || !run.text.trim() || textPlaced(run)) return false;
+  const call = run.textAfter
+    ? run.textAfter.call
+    : (run.steps.findLast((step) => step.kind === "tool" && step.toolCallId)?.toolCallId ?? null);
+  const repliedAfter = (i: number) => items.slice(i + 1).some((each) => each.role === "assistant");
+  if (call !== null) {
+    for (let i = 0; i < items.length; i++) {
+      const blocks = items[i]!.blocks;
+      const at = blocks.findIndex((b) => b.kind === "tool-call" && b.callId === call);
+      if (at === -1) continue;
+      return (
+        !repliedAfter(i) &&
+        !blocks
+          .slice(at + 1)
+          .some((b) => b.kind === "tool-call" || (b.kind === "text" && b.text.trim()))
+      );
+    }
+    // The call's own row isn't read yet, so neither is the reply's after it.
+    return true;
+  }
+  const anchor = items.findIndex((each) => each.id === run.anchorItemId);
+  return anchor === -1 || !repliedAfter(anchor);
+}
+
+/** `Run.endUnread` on each run that the live event taking `before` to `after` ended. */
+export function markEndsUnread(before: TaskActivity, after: TaskActivity): TaskActivity {
+  if (after.runs === before.runs) return after;
+  let changed = false;
+  const runs = after.runs.map((run) => {
+    if (run.endUnread || !isTerminal(run.state)) return run;
+    const was = findRun(before, run.id);
+    // An end this client only inferred gives way to the gateway's real end, and that end is new.
+    if (was && isTerminal(was.state) && (was.outcomeKnown || !run.outcomeKnown)) return run;
+    changed = true;
+    return { ...run, endUnread: true as const };
+  });
+  return changed ? { ...after, runs } : after;
+}
+
+/** A history read asked after these runs' live ends landed: it holds what the gateway wrote of them. */
+export function endsRead(runs: Run[], asked: ReadonlySet<string>): Run[] {
+  if (asked.size === 0) return runs;
+  return runs.map((run) => {
+    if (!run.endUnread || !asked.has(run.id)) return run;
+    const { endUnread: _read, ...rest } = run;
+    return rest;
+  });
+}
+
 /** Text beside a tool call: its updates replace its text in place; `end` ends it. */
 function applyPreamble(run: Run, data: RawRecord): Run {
   const id = str(data.itemId);
@@ -3351,6 +3429,8 @@ export function runsFromHistory(
   const inFlightRunId = str(snapshot?.runId);
   const runs = new Map<string, Run>();
   const lastAssistant = new Map<string, RawRecord>();
+  /** The item id `mapHistory` gives each run's last assistant row. */
+  const lastAssistantItem = new Map<string, string>();
   /** Runs whose last persisted content is a thinking block: that segment may still be streaming. */
   const trailingThinking = new Map<string, boolean>();
   let anchor: string | null = null;
@@ -3438,6 +3518,7 @@ export function runsFromHistory(
       );
     if (message.role === "assistant") {
       lastAssistant.set(runId, message);
+      lastAssistantItem.set(runId, historyItemId(message, index));
       run = { ...run, model: str(message.model) ?? run.model, endedAt: at ?? run.endedAt };
       // What tells a quiet answer from a turn that ended with none (#680).
       if (answeredNothing(message)) run = { ...run, unansweredInHistory: true };
@@ -3550,6 +3631,10 @@ export function runsFromHistory(
   // id so a step the rows already finished is not repeated. A run with no row
   // yet is built from the snapshot alone.
   if (inFlightRunId) {
+    // Rows give no start time of their own; the snapshot's is the gateway's (#842).
+    const fromRows = runs.get(inFlightRunId);
+    if (fromRows && fromRows.reportedStartAt === null)
+      runs.set(inFlightRunId, { ...fromRows, reportedStartAt: num(snapshot?.startedAt) });
     let activity: TaskActivity = {
       ...emptyActivity,
       runs: [
@@ -3640,7 +3725,20 @@ export function runsFromHistory(
       // The gateway writes the failure as the run's last row; its text is the error itself.
       const message =
         str(last?.errorMessage) || liveTextFromChatMessage(last).trim() || "The run failed.";
-      return finishRun(run, "failed", ctx, { message, kind: null }, run.endedAt);
+      const failedRun = finishRun(run, "failed", ctx, { message, kind: null }, run.endedAt);
+      const content = last?.content;
+      const textOnly =
+        typeof content === "string" ||
+        (Array.isArray(content) && content.every((part) => asRecord(part)?.type === "text"));
+      // Left to the row unless the card says its whole text in the gateway's own error message:
+      // an error the card cuts, a message where the row holds other words, or a row with no
+      // message whose text may be the model's partial reply, keeps the row.
+      const said =
+        str(last?.errorMessage) !== null &&
+        failedRun.error?.message === liveTextFromChatMessage(last).trim();
+      return textOnly && said
+        ? { ...failedRun, errorItemId: lastAssistantItem.get(run.id)! }
+        : failedRun;
     }
     // Only a final reply establishes completion. A last row that stops for a
     // tool, or no reply row at all, says the run ended but not how.
@@ -3892,6 +3990,12 @@ export function mergeHistoryRuns(
           ? { anchorItemId: current.anchorItemId, anchorKeyed: true as const }
           : { anchorItemId: fromRun.anchorItemId }),
       model: current.model ?? fromRun.model,
+      // A live event that made the run may carry no start time; history's snapshot can (#842).
+      ...(current.reportedStartAt === null &&
+      current.snapshotStartAt === undefined &&
+      fromRun.reportedStartAt !== null
+        ? { snapshotStartAt: fromRun.reportedStartAt }
+        : {}),
       ...mergedAnchor(current, fromRun, steps),
       reasoningRevision: current.reasoningRevision + (reasoningIdsChanged(current, steps) ? 1 : 0),
       // A row of the run in history is the gateway's word that it ran: kept once seen.
@@ -3925,7 +4029,12 @@ export function mergeHistoryRuns(
         endFromRows: true,
       };
     }
-    return run;
+    // The row history marks as the error is left out only while the card says its words: a live
+    // error the merge kept can say something else, and a mark from an earlier read goes (#723).
+    const { errorItemId: _earlier, ...unmarked } = run;
+    return fromRun.errorItemId !== undefined && run.error?.message === fromRun.error?.message
+      ? { ...unmarked, errorItemId: fromRun.errorItemId }
+      : unmarked;
   });
   const runs = [...merged, ...live.filter((run) => !historyIds.has(run.id))].sort(
     (a, b) => Number(a.state === "queued") - Number(b.state === "queued"),

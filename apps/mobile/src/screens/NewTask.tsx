@@ -7,6 +7,8 @@
 // and the task list; created after its answer was lost, Open. Created at once, the new task's
 // chat takes this one's place, unless the person has since gone elsewhere. Send and Send again go
 // only to the gateway this screen was opened on (`sendWait`), and a Send again refused says why.
+// Its composer has "@" as a task's does; "/" lists a task's own skills and commands, so it waits
+// for the task.
 
 import type { Bot, ClawtrateState } from "@clawtrate/core";
 import { useState } from "react";
@@ -16,6 +18,7 @@ import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { Access } from "../components/Access.tsx";
 import { Avatar } from "../components/Avatar.tsx";
 import { Composer } from "../components/Composer.tsx";
+import { useOutside } from "../components/ComposerMenu.tsx";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { Txt } from "../components/ui.tsx";
@@ -44,9 +47,14 @@ export function NewTask({
   // The gateway this screen was opened on: its bot's new task goes only there.
   const opened = useOpenedOn(state.connection);
   const wait = sendWait(opened, state);
-  // Why the last Send again was refused, until the next.
-  const [refused, setRefused] = useState<string | null>(null);
+  // A touch above the composer closes its "@" menu.
+  const outside = useOutside();
+  // Why the last Send again was refused, and which creation's, until the next; it goes with that
+  // creation.
+  const [refusal, setRefusal] = useState<{ creationId: string; words: string } | null>(null);
   const creations = state.creations.filter((each) => each.botId === bot.id);
+  const refused =
+    refusal && creations.some((each) => each.id === refusal.creationId) ? refusal.words : null;
   const dismiss = (creationId: string) =>
     void send({ type: "dismissCreation", creationId }).catch(() => {});
   return (
@@ -54,10 +62,12 @@ export function NewTask({
       edges={["top", "bottom", "left", "right"]}
       style={{ flex: 1, backgroundColor: c.bg }}
     >
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1 }} onTouchStart={outside.tap}>
         <ScrollView
           testID="new-task"
+          // A drag puts the keyboard away; a tap on a creation's button acts at once.
           keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             paddingTop: PROTECTED_BAND,
             paddingHorizontal: S["space-4"],
@@ -87,10 +97,11 @@ export function NewTask({
                     dismiss(each.id);
                     return each.key && onCreated(each.key);
                   }
-                  setRefused(null);
+                  setRefusal(null);
                   void send({ type: "retryCreation", creationId: each.id }).then(
                     ({ key }) => onCreated(key),
-                    (error: unknown) => setRefused(refusalWords(error, redact)),
+                    (error: unknown) =>
+                      setRefusal({ creationId: each.id, words: refusalWords(error, redact) }),
                   );
                 }}
               />
@@ -135,6 +146,7 @@ export function NewTask({
             wait={wait}
             draft={`new:${bot.id}`}
             autoFocus
+            outside={outside}
             onCreated={onCreated}
           />
         ) : (

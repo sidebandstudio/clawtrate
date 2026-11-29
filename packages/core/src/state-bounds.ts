@@ -90,6 +90,7 @@ import {
   flagged,
   id,
   json,
+  jsonTextLength,
   list,
   map,
   MAX_CUT_PATHS,
@@ -237,8 +238,19 @@ export const MAX_ATTEMPT_ERROR_CHARS = 1_024;
 export const MAX_INLINE_RAW_CHARS = 2_048;
 /** A run's streaming reply text as displayed; the transcript holds it whole. */
 export const MAX_RUN_TEXT_CHARS = 16_384;
-/** Each text, reasoning or tool block of a history item; `readHistoryItem` reads it whole. */
+/**
+ * Each reasoning or tool block of a history item, and a text beside a tool call (`Preamble`);
+ * `readHistoryItem` reads an item whole.
+ */
 export const MAX_BLOCK_CHARS = 2_048;
+/**
+ * Each text block of a history item: the words of a person's message or a bot's reply, which a
+ * person reads whole. As much as the live reply keeps (`MAX_RUN_TEXT_CHARS`), so a reply does not
+ * lose its end when history's row takes the live one's place (#1257). The gateway sends 8,000
+ * characters of a row's text unless asked for more; a longer text is cut here, marked in `cut`,
+ * and `readHistoryItem` reads it whole.
+ */
+export const MAX_TEXT_BLOCK_CHARS = MAX_RUN_TEXT_CHARS;
 /** An inter-session message's text. */
 export const MAX_INTER_SESSION_CHARS = 2_048;
 /** A tool call's arguments and result as an item of the history page shows them; the step holds more. */
@@ -287,7 +299,7 @@ export const MAX_ATTEMPT_ERROR_COUNT = 5;
 export const MAX_HISTORY_ITEMS = 200;
 /** As many as the page holds: a run of many actions keeps every block the page can, in one item. */
 /** The facts a history block keeps of its result's details (`ToolResult.facts`). */
-export const MAX_TOOL_FACTS_CHARS = 160;
+export const MAX_TOOL_FACTS_CHARS = 512;
 export const MAX_BLOCKS_PER_ITEM = 300;
 export const MAX_HISTORY_BLOCKS = 300;
 /** Pictures a bot's turn hands over, and across a task's history page (`ChatPicture`). */
@@ -311,7 +323,7 @@ export function attachmentsCut(item: { cut?: string[] }): boolean {
 }
 /**
  * A person's message whose words may not be whole (#726): the gateway cut its row (`truncated`),
- * a text block was cut to `MAX_BLOCK_CHARS`, or a full list of cut paths may have let that one go.
+ * a text block was cut to `MAX_TEXT_BLOCK_CHARS`, or a full list of cut paths may have let that one go.
  */
 export function wordsCut(item: { truncated?: boolean; cut?: string[] }): boolean {
   const cut = item.cut ?? [];
@@ -320,6 +332,25 @@ export function wordsCut(item: { truncated?: boolean; cut?: string[] }): boolean
     cut.length >= MAX_CUT_PATHS ||
     cut.some((path) => path.startsWith("blocks"))
   );
+}
+/**
+ * Whether the text block at `index` of a history item shows only its start (#1257): the gateway
+ * sent only its start (`clipped`), the state cut it to `MAX_TEXT_BLOCK_CHARS`, or a full list of
+ * cut paths may have let its path go and the text is as long as the bound allows.
+ * `readHistoryItem` reads the item whole.
+ */
+export function textBlockCut(
+  item: { cut?: string[]; blocks: readonly TranscriptBlock[] },
+  index: number,
+): boolean {
+  const block = item.blocks[index];
+  if (block?.kind !== "text") return false;
+  // The gateway's own cut (`clipped`), or the state's.
+  if (block.clipped === true) return true;
+  const cut = item.cut ?? [];
+  if (cut.includes(`blocks[${index}].text`)) return true;
+  // A cut text is within a surrogate pair or an escape (at most 6) of its bound.
+  return cut.length >= MAX_CUT_PATHS && jsonTextLength(block.text) > MAX_TEXT_BLOCK_CHARS - 6;
 }
 /** Inter-session messages kept per task, newest. */
 export const MAX_INTER_SESSION = 64;
@@ -462,6 +493,7 @@ export const RUN: Bound = flagged<Run>()({
   textEarlier: FLAG,
   followed: object<NonNullable<Run["followed"]>>()({ call: ID, items: NUMBER }),
   textAfter: object<NonNullable<Run["textAfter"]>>()({ call: ID }),
+  endUnread: FLAG,
   textComplete: FLAG,
   steps: list(MAX_STEPS_PER_TASK, STEP, { pool: "steps" }),
   pendingCards: list(MAX_PENDING_CARDS, pendingCard),
@@ -469,6 +501,7 @@ export const RUN: Bound = flagged<Run>()({
   closedCards: list(MAX_CLOSED_CARDS_PER_RUN, closedCard),
   startedAt: NUMBER,
   reportedStartAt: NUMBER,
+  snapshotStartAt: NUMBER,
   endedAt: NUMBER,
   error: runError,
   stopRequestedAt: NUMBER,
@@ -483,6 +516,7 @@ export const RUN: Bound = flagged<Run>()({
   omittedToolsAtEnd: NUMBER,
   endFromRows: FLAG,
   ranInHistory: FLAG,
+  errorItemId: ID,
   startSaid: FLAG,
   quietEnd: ENUM,
   quietError: runError,
@@ -652,18 +686,19 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
 const toolResult = object<ToolResult>()({
   isError: FLAG,
   text: text(MAX_ITEM_TOOL_CHARS),
-  // Five small facts: an exit code, three flags and two line counts.
+  // An exit code, three flags, two line counts and an MCP App's server, tool and view (`mcpAppOf`).
   facts: json(MAX_TOOL_FACTS_CHARS),
   clipped: FLAG,
 });
 const block = union<TranscriptBlock, "kind">("kind")({
   text: object<Extract<TranscriptBlock, { kind: "text" }>>()({
     kind: ENUM,
-    text: text(MAX_BLOCK_CHARS),
+    text: text(MAX_TEXT_BLOCK_CHARS),
     messageId: ID,
     replyToId: ID,
     gatewayRow: FLAG,
     afterCall: FLAG,
+    clipped: FLAG,
   }),
   reasoning: object<Extract<TranscriptBlock, { kind: "reasoning" }>>()({
     kind: ENUM,
@@ -752,6 +787,7 @@ const interSession = flagged<InterSessionMessage>()({
   senderLabel: NAME,
   senderAgentId: NAME,
   timestamp: NUMBER,
+  runId: ID,
 });
 const linkedRun = object<LinkedRun>()({
   id: ID,
@@ -852,6 +888,7 @@ const connection = object<ConnectionState>()({
   error: connectionError,
   retryAt: NUMBER,
   connectedAt: NUMBER,
+  restart: ENUM,
   target: NUMBER,
   paired: FLAG,
   sendLimits: object<SendLimits>()({

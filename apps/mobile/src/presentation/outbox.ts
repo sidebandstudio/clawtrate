@@ -13,6 +13,7 @@ import {
   activeRun,
   isTerminal,
   type OutgoingMessage,
+  type SentAttachment,
   type TaskCreation,
   type Transcript,
 } from "@clawtrate/core";
@@ -46,6 +47,8 @@ export type OutgoingRow<C extends string = MessageCommand> = {
   reason: string | null;
   tone: "danger" | null;
   actions: Array<OutgoingAction<C>>;
+  /** The files sent with it, in their order: shown under it from this app's copy (F-286). */
+  files: readonly SentAttachment[];
 };
 
 /** How a run this device stopped ended, as one quiet line. */
@@ -65,8 +68,10 @@ export const OUTBOX_WORDS = {
   notSent: "Not sent",
   queued: "Queued",
   held: "Held until you answer",
-  /** The phone draws no question: where one is answered. */
+  /** Where a question this phone doesn't answer, or an approval, is answered. */
   answerElsewhere: "Answer it in Clawtrate on your computer.",
+  /** A question this phone can answer is drawn above (`answersHere`). */
+  answerAbove: "Answer the question above.",
   steer: "Steer",
   steerAsked: "Steer requested",
   checkingTask: "No answer from the gateway yet. Checking whether the task was created…",
@@ -79,26 +84,30 @@ const RESEND: OutgoingAction[] = [
   { label: "Delete", command: "deleteMessage" },
 ];
 
-/** One message of the outbox as the chat draws it; `writes` false keeps only what takes it away. */
+/**
+ * One message of the outbox as the chat draws it; `writes` false keeps only what takes it away.
+ * A held one says where to answer: above, when `answersHere`, else on the computer.
+ */
 export function outgoingRow(
   message: OutgoingMessage,
   connected: boolean,
   writes = true,
+  answersHere = false,
 ): OutgoingRow {
-  const row = drawnRow(message, connected);
+  const row = drawnRow(message, connected, answersHere);
   const W = OUTBOX_WORDS;
   return {
     ...row,
     status: row.accepted
       ? W.sent
       : message.status === "held"
-        ? `${W.held}. ${W.answerElsewhere}`
+        ? `${W.held}. ${answersHere ? W.answerAbove : W.answerElsewhere}`
         : (row.caption ?? W.sending),
     actions: writes ? row.actions : row.actions.filter((a) => a.command !== "retryMessage"),
   };
 }
 
-function drawnRow(message: OutgoingMessage, connected: boolean): OutgoingRow {
+function drawnRow(message: OutgoingMessage, connected: boolean, answersHere: boolean): OutgoingRow {
   const row: OutgoingRow = {
     kind: "outgoing",
     id: message.id,
@@ -109,6 +118,7 @@ function drawnRow(message: OutgoingMessage, connected: boolean): OutgoingRow {
     reason: null,
     tone: null,
     actions: [],
+    files: message.attachments,
   };
   const W = OUTBOX_WORDS;
   if (couldNotStart(message))
@@ -155,7 +165,7 @@ function drawnRow(message: OutgoingMessage, connected: boolean): OutgoingRow {
       return {
         ...row,
         caption: W.held,
-        reason: W.answerElsewhere,
+        reason: answersHere ? W.answerAbove : W.answerElsewhere,
         actions: [{ label: "Cancel", command: "cancelQueued" }],
       };
     default:
@@ -164,8 +174,18 @@ function drawnRow(message: OutgoingMessage, connected: boolean): OutgoingRow {
 }
 
 /**
+ * What VoiceOver reads of a message in the outbox: its words and its state, and its caption too
+ * when the caption says more than the state does, as "The gateway took it, but its history
+ * doesn't show it" under "Sent".
+ */
+export function outgoingLabel(row: Pick<OutgoingRow<string>, "text" | "status" | "caption">) {
+  const more = row.caption !== null && !row.status.includes(row.caption);
+  return `${row.text}, ${row.status}${more ? `. ${row.caption}` : ""}`;
+}
+
+/**
  * What VoiceOver says next of a message you sent: its state each time it changes, "Sent" once
- * the gateway accepted it or history holds it; null once you took it away. A message gone from
+ * the gateway accepted it or history holds it; null once you took it away or cancelled it. A message gone from
  * the outbox proves nothing until the task's history is loaded from the gateway it was written
  * for (`historyRead`): until then, nothing new is said.
  */
@@ -174,8 +194,11 @@ export function spokenState(
   connected: boolean,
   said: string | null,
   historyRead: boolean,
+  answersHere = false,
 ): string | null {
-  if (message) return outgoingRow(message, connected).status;
+  // Cancelled: it was never sent, and nothing more is said of it.
+  if (message?.status === "cancelled") return null;
+  if (message) return outgoingRow(message, connected, true, answersHere).status;
   const W = OUTBOX_WORDS;
   const onItsWay = said === W.sending || said === W.reconnect || said === W.checking;
   if (onItsWay && !historyRead) return said;
@@ -205,6 +228,8 @@ export function creationRow(
     reason: null,
     tone: null,
     actions: [],
+    // A new task's first message takes no files.
+    files: [],
     ...more,
   });
   const dismiss = { label: "Dismiss", command: "dismissCreation" } as const;
@@ -264,7 +289,8 @@ export function endingRow(transcript: Transcript, bot: string): EndingRow | null
 /**
  * The chat's rows with the outbox's messages in place: each message before the reply of the run
  * it started, a steer after the reply it joined, then how a stopped run ended, then what the
- * running line says, and last the messages that wait.
+ * running line says, and last the messages that wait. A reply is drawn live while its run goes
+ * on and after it ends until history holds it (`chatRows`): its messages keep their places.
  */
 export function withOutgoing(
   rows: readonly ChatRow[],
@@ -272,20 +298,33 @@ export function withOutgoing(
   connected: boolean,
   bot: string,
   writes = true,
+  answersHere = false,
 ): ShownRow[] {
   const active = activeRun(transcript);
   const bubbles = outgoingBubbles(transcript);
-  const steers = bubbles.filter((m) => m.mode === "steer" && active && m.runId === active.id);
-  const row = (message: OutgoingMessage) => outgoingRow(message, connected, writes);
+  // Where each run's reply is drawn live, by the run.
+  const live = new Map<string | null, number>();
+  rows.forEach((each, at) => {
+    if (each.id.startsWith("live:")) live.set(each.id.slice("live:".length), at);
+  });
+  const steers = bubbles.filter(
+    (m) => m.mode === "steer" && ((active && m.runId === active.id) || live.has(m.runId)),
+  );
+  const row = (message: OutgoingMessage) => outgoingRow(message, connected, writes, answersHere);
   const running = rows.findIndex((each) => each.kind === "running");
   const end = running < 0 ? rows.length : running;
-  const live = rows.findIndex((each) => each.id.startsWith("live:"));
-  const reply = live < 0 ? end : live;
+  const reply = (active ? live.get(active.id) : undefined) ?? end;
+  // Each message before the reply of the run it started, else before the running run's reply.
+  const before = new Map<number, OutgoingRow[]>();
+  for (const message of bubbles) {
+    if (steers.includes(message)) continue;
+    const at = live.get(message.runId) ?? reply;
+    before.set(at, [...(before.get(at) ?? []), row(message)]);
+  }
   const ending = endingRow(transcript, bot);
   return [
-    ...rows.slice(0, reply),
-    ...bubbles.filter((message) => !steers.includes(message)).map(row),
-    ...rows.slice(reply, end),
+    ...rows.slice(0, end).flatMap((each, at) => [...(before.get(at) ?? []), each]),
+    ...(before.get(end) ?? []),
     ...steers.map(row),
     ...(ending ? [ending] : []),
     ...rows.slice(end),

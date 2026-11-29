@@ -23,6 +23,7 @@ import {
   HOME,
   inShell,
   keptMismatch,
+  newTask,
   panesFor,
   settled,
   startedTask,
@@ -120,10 +121,14 @@ function Screens() {
         openKey={show.chat === "task" && shown.name === "task" ? shown.key : null}
         onBack={() => setRoute(HOME)}
         onOpenTask={(key) => setRoute({ name: "task", botId: bot.id, key })}
+        // Archived or deleted here, its chat closes for good: a Restore doesn't reopen it.
+        onTaskGone={(key) =>
+          setRoute((now) =>
+            now.name === "task" && now.key === key ? { name: "bot", botId: now.botId } : now,
+          )
+        }
         onNewTask={
-          canWrite(state.connection)
-            ? () => setRoute({ name: "new", botId: bot.id, key: null })
-            : undefined
+          canWrite(state.connection) ? () => setRoute((now) => newTask(now, bot.id)) : undefined
         }
       />
     ) : show.list ? (

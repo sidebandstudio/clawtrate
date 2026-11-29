@@ -14,11 +14,13 @@ import {
   isTerminal,
   lastSaidItem,
   LIVE_UPDATES_NOT_STARTED,
+  replyAwaited,
   updateNoticeLine,
   updateNoticeScope,
 } from "@clawtrate/core";
 import { refreshNoteWords } from "./StatusStrip.tsx";
 import {
+  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -45,6 +47,7 @@ import { Composer, reachable, type NeedsYou, type Notice } from "./Composer.tsx"
 import {
   currentRun,
   outgoingBubbles,
+  saidErrorRow,
   statusLineFor,
   userMessageAfter,
   type StatusLineView,
@@ -66,8 +69,15 @@ import { ArrowDownIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
 import { UpdateLine } from "./UpdateLine.tsx";
 import { SkillNoteLine, type SkillNoteItem } from "./SkillNotes.tsx";
-import { Markdown } from "./Markdown.tsx";
-import { itemText, MessageProvider, MessageUnit, ReplyQuote, ThreadView } from "./Messages.tsx";
+import {
+  itemText,
+  MessageProvider,
+  MessageUnit,
+  ReplyQuote,
+  ThreadView,
+  userCut,
+} from "./Messages.tsx";
+import { CutMarkdown, CutNotice, cutOf, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
 import { SentFiles } from "./SentFiles.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
@@ -104,19 +114,29 @@ function Turn({
         <MessageUnit
           message={
             item.messageId
-              ? { messageId: item.messageId, role: "user", text: itemText(item) }
+              ? {
+                  messageId: item.messageId,
+                  role: "user",
+                  text: itemText(item),
+                  cut: userCut(item),
+                }
               : null
           }
         >
-          {item.blocks.map((block, i) =>
-            block.kind === "text" && block.text.trim() ? (
-              <div className="msg" data-role={role} key={i}>
-                <div className="bubble" title={time}>
-                  <Markdown text={block.text} />
+          {item.blocks.map((block, i) => {
+            if (block.kind !== "text" || !block.text.trim()) return null;
+            const cut = cutOf(item, i);
+            return (
+              <Fragment key={i}>
+                <div className="msg" data-role={role}>
+                  <div className="bubble" title={time}>
+                    <CutMarkdown text={block.text} cut={cut} />
+                  </div>
                 </div>
-              </div>
-            ) : null,
-          )}
+                <CutNotice text={block.text} cut={cut} />
+              </Fragment>
+            );
+          })}
           <SentFiles
             taskKey={taskKey}
             messageKey={item.idempotencyKey ?? item.messageId ?? null}
@@ -430,6 +450,14 @@ function TranscriptView({
     if (near) setSeenActivity(activity);
   }, [activity, toEnd, pinAt]);
 
+  // Show all draws a message's rest below where the reader is: their place stays (#1257).
+  const holdPlace = useCallback(() => {
+    pinAt(null);
+    following.current = false;
+    setAtEnd(false);
+  }, [pinAt]);
+  const wholeReads = useWholeReads(task.key, transcript.sessionId, holdPlace);
+
   const jumpToLatest = useCallback(() => {
     following.current = true;
     toEnd();
@@ -519,33 +547,37 @@ function TranscriptView({
               effort={task.effort ?? null}
               ctx={reading}
             >
-              <MessageProvider env={messageEnv}>
-                <h1 className="task-line" tabIndex={-1}>
-                  {task.title}
-                </h1>
-                {starter && <StartedLine starter={starter} onOpen={openTask} />}
-                <TaskContext task={task} />
-                {note}
-                {rows}
-                <BudgetLine bot={bot} />
-                <TrailingCards except={live.drawsCards} />
-                {live.foot}
-              </MessageProvider>
+              <WholeReadsProvider reads={wholeReads}>
+                <MessageProvider env={messageEnv}>
+                  <h1 className="task-line" tabIndex={-1}>
+                    {task.title}
+                  </h1>
+                  {starter && <StartedLine starter={starter} onOpen={openTask} />}
+                  <TaskContext task={task} />
+                  {note}
+                  {rows}
+                  <BudgetLine bot={bot} />
+                  <TrailingCards except={live.drawsCards} />
+                  {live.foot}
+                </MessageProvider>
+              </WholeReadsProvider>
             </ActionScope>
           </CardScope>
         </div>
       </div>
       {thread && (
-        <MessageProvider env={messageEnv}>
-          <ThreadView
-            messageId={thread.messageId}
-            onClose={() => {
-              const from = thread.from;
-              setThread(null);
-              requestAnimationFrame(() => from?.focus());
-            }}
-          />
-        </MessageProvider>
+        <WholeReadsProvider reads={wholeReads}>
+          <MessageProvider env={messageEnv}>
+            <ThreadView
+              messageId={thread.messageId}
+              onClose={() => {
+                const from = thread.from;
+                setThread(null);
+                requestAnimationFrame(() => from?.focus());
+              }}
+            />
+          </MessageProvider>
+        </WholeReadsProvider>
       )}
       {live.needsYou && !atEnd ? (
         <button
@@ -648,10 +680,14 @@ type LiveParts = {
   onReview: () => void;
 };
 
-/** A terminal run's reply is shown from the engine only until history holds its message. */
-function heldByEngine(run: Run, transcript: Transcript): boolean {
+/**
+ * A terminal run's reply is shown from the engine only until history holds its message, and its
+ * reply's row where that row's place is known (`replyAwaited`).
+ */
+export function heldByEngine(run: Run, transcript: Transcript): boolean {
   return (
-    run.messageId !== null && transcript.outbox.some((message) => message.id === run.messageId)
+    (run.messageId !== null && transcript.outbox.some((message) => message.id === run.messageId)) ||
+    replyAwaited(run, transcript.items)
   );
 }
 
@@ -676,7 +712,12 @@ type LiveOptions = {
   leaving: { key: string; run: Run } | null;
 };
 
-function buildLive(bot: Bot, task: Task, transcript: Transcript, options: LiveOptions): LiveParts {
+export function buildLive(
+  bot: Bot,
+  task: Task,
+  transcript: Transcript,
+  options: LiveOptions,
+): LiveParts {
   const active = currentRun(transcript);
   const foot: ReactNode[] = [];
   const placed = new Set<string>();
@@ -714,6 +755,9 @@ function buildLive(bot: Bot, task: Task, transcript: Transcript, options: LiveOp
       (run === active || heldByEngine(run, transcript) || run.anchorItemId === null),
   );
   for (const run of transcript.runs) {
+    // Wherever the run's card is drawn, so search, which leaves out the same rows, agrees (#723).
+    const said = saidErrorRow(run);
+    if (said) echoes.add(said);
     if (footRuns.includes(run) || run.anchorItemId === null) continue;
     // A finished run that history holds: its ending sits under its turn.
     const at = nextUser(run.anchorItemId);

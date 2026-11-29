@@ -637,6 +637,24 @@ export function sentSources(messages: unknown): Map<string, string> {
   return sources;
 }
 
+/**
+ * What the gateway puts after a text it cut to `maxChars` (OpenClaw 2026.10.6 and 2026.11.10,
+ * `truncateChatHistoryText`), on a row it flags `truncated`.
+ */
+export const GATEWAY_CUT_NOTE = "\n...(truncated)...";
+
+/**
+ * Mark the text blocks of a row the gateway cut that are the cut ones (#1257): those that end
+ * with its note, or every one when it left the row out as too large (`reason: "oversized"`).
+ */
+function markClipped(blocks: TranscriptBlock[], info: RawRecord | null): void {
+  if (info?.truncated !== true) return;
+  const placeholder = info.reason === "oversized";
+  for (const block of blocks)
+    if (block.kind === "text" && (placeholder || block.text.endsWith(GATEWAY_CUT_NOTE)))
+      block.clipped = true;
+}
+
 function assistantBlocks(content: unknown): TranscriptBlock[] {
   if (typeof content === "string") return content.trim() ? [{ kind: "text", text: content }] : [];
   const blocks: TranscriptBlock[] = [];
@@ -930,11 +948,13 @@ export function mapHistory(
           first &&
           idempotencyKey?.endsWith(":user") === true &&
           num(message.timestamp)! - startedAt! <= BRIEF_WINDOW_MS;
+        const userBlocks: TranscriptBlock[] = text.trim() ? [{ kind: "text", text }] : [];
+        markClipped(userBlocks, info);
         const user: TranscriptItem = {
           id,
           role: "user",
           timestamp,
-          blocks: text.trim() ? [{ kind: "text", text }] : [],
+          blocks: userBlocks,
           model: null,
           ...(attachments.length > 0 ? { attachments } : {}),
           ...(cutByGateway ? { truncated: true } : {}),
@@ -950,6 +970,7 @@ export function mapHistory(
       }
       case "assistant": {
         const blocks = assistantBlocks(message.content);
+        markClipped(blocks, info);
         for (const block of blocks) {
           if (block.kind === "tool-call" && block.callId) pendingCalls.set(block.callId, block);
         }
@@ -1099,8 +1120,8 @@ export function liveTextFromChatMessage(message: unknown): string {
 
 /**
  * The detail keys of a history row the reading reads: those the gateway's
- * chat display projection keeps that say how a call ended, and a diff's line
- * counts (the diff itself is in the step's raw payload).
+ * chat display projection keeps that say how a call ended, a diff's line
+ * counts (the diff itself is in the step's raw payload), and the MCP App it names.
  */
 function historyFacts(details: unknown): Record<string, unknown> | null {
   const d = asRecord(details);
@@ -1116,7 +1137,39 @@ function historyFacts(details: unknown): Record<string, unknown> | null {
       removed: rows.filter((l) => l.startsWith("-") && !l.startsWith("---")).length,
     };
   }
+  const app = mcpAppOf(d);
+  if (app) out.mcpApp = app;
   return Object.keys(out).length ? out : null;
+}
+
+/** An MCP App's server and tool names, and its view id, in JSON characters. */
+export const MAX_MCP_APP_NAME_CHARS = 64;
+export const MAX_MCP_APP_VIEW_ID_CHARS = 130;
+
+/**
+ * The MCP App a tool result's `details` name (`mcpAppPreview.mcpApp`, OpenClaw 2026.10.6), as its
+ * server, its tool and its view, each cut to its bound (a cut name ends in "…"). A view id past its
+ * bound is left out, since cut it would name another view; the gateway's own limit (128
+ * characters) keeps it within.
+ */
+export function mcpAppOf(
+  details: unknown,
+): { serverName: string; toolName: string; viewId?: string } | null {
+  const app = asRecord(asRecord(asRecord(details)?.mcpAppPreview)?.mcpApp);
+  const serverName = str(app?.serverName);
+  const toolName = str(app?.toolName);
+  if (!serverName || !toolName) return null;
+  const viewId = str(app?.viewId);
+  // A name cut to its bound ends in "…", so it doesn't read as the whole name.
+  const name = (whole: string) =>
+    cutText(whole, MAX_MCP_APP_NAME_CHARS) === whole
+      ? whole
+      : `${cutText(whole, MAX_MCP_APP_NAME_CHARS - 1)}…`;
+  return {
+    serverName: name(serverName),
+    toolName: name(toolName),
+    ...(viewId && jsonTextLength(viewId) <= MAX_MCP_APP_VIEW_ID_CHARS ? { viewId } : {}),
+  };
 }
 
 /**

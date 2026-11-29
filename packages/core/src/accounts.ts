@@ -43,6 +43,25 @@ export const MAX_DEFAULT_BACKUPS_JSON = 26_214_400;
 export const MAX_LOCK_CHECKS = 32;
 /** Bots whose `models.authStatus` is read at once. */
 export const ACCOUNT_READ_CONCURRENCY = 4;
+/**
+ * How long the two reads that confirm a sign-in may take, their attempts and waits together,
+ * while the gateway answers that the account status isn't ready yet (#1008): OpenClaw rebuilds
+ * its account catalogue after an account changes, and 2026.11.10 and later refuse a refreshed read
+ * whose catalogue was replaced under it. A read is asked again 1, 2, 4 and 8 seconds apart, or as
+ * the gateway asks: 15 seconds of waits. The 5 seconds above them are for the attempts themselves,
+ * so the fourth is sent and can be answered (in the traces a read answered in 0.1 to 0.3 s). Then
+ * the sign-in says "Signed in, not confirmed". Recording the account and the lock checks after the
+ * reads are not in it: they take their ordinary request time.
+ */
+export const ACCOUNT_STATUS_WAIT_MS = 20_000;
+/**
+ * How long the other bot's read may take, its attempts and waits together, once the bot's own read
+ * has shown the new account (#1008): it only says where the account landed. Its first try and the
+ * retry 1 second later fit; then the confirmed screen shows without that line, rather than
+ * "Finishing the sign-in" for the rest of `ACCOUNT_STATUS_WAIT_MS`. On OpenClaw 2026.11.11 and
+ * 2026.11.12 a refusal of that read can last more than five minutes (#1292).
+ */
+export const ACCOUNT_LANDED_WAIT_MS = 3_000;
 /** A label: trimmed, 1 to 32 characters (bots.md section 22). */
 export const MAX_LABEL_CHARS = 32;
 /**
@@ -462,8 +481,11 @@ export type LockCheck = {
 export type SignInResult = {
   /** Accounts of the provider that were not there before the sign-in. */
   added: string[];
-  /** Where the first of them is visible: to every bot, or to one. */
-  landed: "shared" | "kept" | null;
+  /**
+   * Where the first of them is visible: to every bot, or to one; `unknown` when the bot's own read
+   * showed it but the other bot's read, which tells where, couldn't be had (#1008).
+   */
+  landed: "shared" | "kept" | "unknown" | null;
   keptBy: string | null;
   /** The read after the sign-in failed. */
   readFailed: boolean;

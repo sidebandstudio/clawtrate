@@ -64,7 +64,7 @@ export { isStopNow } from "./stop-words.ts";
 export * from "./send-size.ts";
 export * from "./chat-link.ts";
 export * from "./composer-menus.ts";
-export { fromBase64, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
+export { fromBase64, randomId, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
 export { worstCase, type Bound, type Digest } from "./bounds.ts";
 export * from "./state-bounds.ts";
 export * from "./worst-case.ts";
@@ -92,6 +92,7 @@ export {
   defaultApprovalInstructions,
   GatewayNotAllowedError,
   MAX_FILE_READS,
+  MAX_FULL_READS,
   MAX_MESSAGE_CHARS,
   CONNECT_REFUSED,
   DISCOVERY_NOT_READY,
@@ -99,6 +100,7 @@ export {
   GatewayChangedError,
   LIVE_UPDATES_NOT_STARTED,
   MAX_SESSION_PAGES,
+  MAX_HISTORY_READ_CHARS,
   LOCAL_ROUTE_ONLY,
   REQUESTED_SCOPES,
   ROUTE_IDENTITY_CHANGED,
