@@ -76,12 +76,13 @@ function state(failed: string[], options: { noAccounts?: boolean } = {}): Accoun
 }
 
 function render(hook: "accounts" | "models", accounts: AccountsState): string {
-  function Section(): ReactNode {
-    const options = { accounts, bots: bots as never, connection: admin, info, announce: () => {} };
-    const view =
-      hook === "accounts"
-        ? useAccountsSection({ ...options, refreshOnOpen: false, toNav: null }).view!
-        : useModelsSection({ ...options, toNav: null });
+  const options = { accounts, bots: bots as never, connection: admin, info, announce: () => {} };
+  function Accounts(): ReactNode {
+    const view = useAccountsSection({ ...options, refreshOnOpen: false, toNav: null }).view!;
+    return createElement("div", null, view.title, view.body, view.foot);
+  }
+  function Models(): ReactNode {
+    const view = useModelsSection({ ...options, toNav: null });
     return createElement("div", null, view.title, view.body, view.foot);
   }
   return renderToStaticMarkup(
@@ -91,7 +92,7 @@ function render(hook: "accounts" | "models", accounts: AccountsState): string {
         getState: () => ({ connection: admin }),
         send: () => Promise.resolve(),
       } as unknown as ClawtrateBridge,
-      children: createElement(Section),
+      children: createElement(hook === "accounts" ? Accounts : Models),
     }),
   );
 }
