@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { closeSync, existsSync, openSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -334,16 +334,25 @@ describe("the attempt's lock, without a lock (#1043)", () => {
       const exits = (child: ChildProcess) =>
         new Promise<number | null>((done) => child.once("exit", (code) => done(code)));
       const group = spawn("/bin/sleep", ["30"], { stdio: "ignore", detached: true });
+      // A `sleep` that counts the keeper's pauses, one per ask, before it pauses.
+      const stub = tempDir("attempt-lock-sleep-");
+      writeFileSync(join(stub, "sleep"), '#!/bin/sh\necho ask >> "$ASKS"\nexec /bin/sleep "$@"\n', {
+        mode: 0o755,
+      });
       try {
         for (const id of [String(group.pid), "not-a-number"]) {
+          const asks = join(stub, `asks-${id}`);
           const started = Date.now();
           // Five asks instead of two hours of them.
           const keeper = spawn(shell, ["-c", KEEPER_LOOP, "clawtrate-keeper", id, "5"], {
             stdio: "ignore",
+            env: { PATH: `${stub}:/usr/bin:/bin`, ASKS: asks },
           });
           // Without the end: it never exits while the group lives, or on an id it can't use.
           expect(await exits(keeper)).toBe(0);
           expect(Date.now() - started).toBeLessThan(5_000);
+          // All five spent: one that exits at once, or early, has fewer.
+          expect(readFileSync(asks, "utf8").trim().split("\n")).toHaveLength(5);
         }
       } finally {
         process.kill(-group.pid!, "SIGKILL");

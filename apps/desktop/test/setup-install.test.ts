@@ -124,16 +124,14 @@ async function runAll(install: Installer) {
 const json = (file: string) => JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
 /** Every entry under each path, links not followed, changed at `then`: an attempt left quiet. */
 function ageAll(paths: readonly string[], then: Date) {
-  for (const path of paths) {
-    if (!existsSync(path)) continue;
-    for (const name of readdirSync(path, { recursive: true }) as string[]) {
-      const entry = join(path, name);
-      // A link's own time, not its target's.
-      if (lstatSync(entry).isSymbolicLink()) lutimesSync(entry, then, then);
-      else utimesSync(entry, then, then);
-    }
-    utimesSync(path, then, then);
-  }
+  // One folder at a time, never through a link: a link's own time changes, not its target's.
+  const age = (entry: string) => {
+    const stat = lstatSync(entry);
+    if (stat.isSymbolicLink()) return lutimesSync(entry, then, then);
+    if (stat.isDirectory()) for (const name of readdirSync(entry)) age(join(entry, name));
+    utimesSync(entry, then, then);
+  };
+  for (const path of paths) if (existsSync(path)) age(path);
 }
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -2420,10 +2418,11 @@ describe.skipIf(
     return json(file).lock;
   }
 
-  it("F-502: a command whose keeper never started drops `lock` from the record, so a later app process holds by the age rule", async () => {
-    const stand = await make();
-    // Keepers that never start, and commands whose end reaches the runner half a second late:
-    // the record is read while the command still runs.
+  /**
+   * A runner whose keepers never start and whose commands' ends reach it half a second late: a
+   * command held at that barrier while the record is read.
+   */
+  function blindRunner() {
     const slowExit = ((program: string, args: string[], options: object) => {
       const child = nodeSpawn(program, args, options);
       const once = child.once.bind(child);
@@ -2433,7 +2432,7 @@ describe.skipIf(
           : once(event, listener)) as typeof child.once;
       return child;
     }) as unknown as typeof nodeSpawn;
-    const blind = new InstallRunner({
+    return new InstallRunner({
       spawn: slowExit,
       startKeeper: (() => {
         const child = new EventEmitter();
@@ -2448,31 +2447,49 @@ describe.skipIf(
           : never
         : never,
     });
-    const stop = new AbortController();
+  }
+
+  /**
+   * Runs one command on the blind runner, reading the record's `lock` once the runner has said
+   * its keeper didn't start, and whether the command was still running then.
+   */
+  async function runBlind(
+    file: string,
+    request: InstallRequest,
+    check: (request: InstallRequest) => void,
+    lock: string | undefined,
+    unwatched: (() => void) | undefined,
+  ) {
+    let running = true;
     let during: Promise<{ lock: unknown; running: boolean }> | null = null;
+    const told = () => {
+      unwatched?.();
+      during = lockOnceRewritten(file).then((value) => ({ lock: value, running }));
+    };
+    const result = await blindRunner().run(request, check, lock, told);
+    running = false;
+    return { result, during: () => during };
+  }
+
+  it("F-502: a command whose keeper never started drops `lock` from the record, so a later app process holds by the age rule", async () => {
+    const stand = await make();
+    const stop = new AbortController();
+    let during: (() => Promise<unknown> | null) | null = null;
     await runAll(
       installer(stand, {
         signal: stop.signal,
         // Onboarding's keeper alone never starts: the record already said `lock`.
         run: async (request, check, lock, unwatched) => {
           if (!request.args.includes("onboard")) return runner.run(request, check, lock, unwatched);
-          let running = true;
-          const told = () => {
-            unwatched?.();
-            during = lockOnceRewritten(stand.place.recordFile).then((value) => ({
-              lock: value,
-              running,
-            }));
-          };
-          const result = await blind.run(request, check, lock, told);
-          running = false;
+          const blind = await runBlind(stand.place.recordFile, request, check, lock, unwatched);
+          during = blind.during;
           stop.abort();
-          return result;
+          return blind.result;
         },
       }),
     );
     // Without the fix: the record still says its commands hold the lock, while onboarding runs.
-    expect(await during).toEqual({ lock: undefined, running: true });
+    expect(await during!()).toEqual({ lock: undefined, running: true });
     expect(json(stand.place.recordFile).lock).toBeUndefined();
     // The lock is free; the record says nothing of it: the age rule holds it.
     expect(await installer(stand).running()).toBe(true);
@@ -2480,22 +2497,20 @@ describe.skipIf(
 
   it("F-502: a keeper that fails during an unpack drops `lock` from the record while that command runs", async () => {
     const stand = await make();
-    let during: unknown = "unread";
+    let during: (() => Promise<unknown> | null) | null = null;
     await runAll(
       installer(stand, {
         run: async (request, check, lock, unwatched) => {
-          if (during === "unread" && lock && request.program === stand.place.tar) {
-            // What the runner says at once when this command's keeper doesn't start; the
-            // command hasn't returned yet.
-            unwatched?.();
-            during = await lockOnceRewritten(stand.place.recordFile);
-          }
-          return runner.run(request, check, lock, unwatched);
+          if (during || !lock || request.program !== stand.place.tar)
+            return runner.run(request, check, lock, unwatched);
+          const blind = await runBlind(stand.place.recordFile, request, check, lock, unwatched);
+          during = blind.during;
+          return blind.result;
         },
       }),
     );
     // Without the fix: the reservation's record keeps `lock`, as nothing set where it stands.
-    expect(during).toBeUndefined();
+    expect(await during!()).toEqual({ lock: undefined, running: true });
   });
 
   it("F-502: a keeper that fails in a Continue's first command drops `lock` from the record while that command runs", async () => {
@@ -2515,18 +2530,17 @@ describe.skipIf(
     expect(json(stand.place.recordFile)).toMatchObject({ stage: "onboarded", lock: 1 });
     const pending = await installer(stand).recovery();
     expect(pending).not.toBeNull();
-    let during: unknown = "unread";
+    let during: (() => Promise<unknown> | null) | null = null;
     await installer(stand, {
       run: async (request, check, lock, unwatched) => {
-        if (during === "unread" && lock) {
-          unwatched?.();
-          during = await lockOnceRewritten(stand.place.recordFile);
-        }
-        return runner.run(request, check, lock, unwatched);
+        if (during || !lock) return runner.run(request, check, lock, unwatched);
+        const blind = await runBlind(stand.place.recordFile, request, check, lock, unwatched);
+        during = blind.during;
+        return blind.result;
       },
     }).run(() => {}, "continue", pending!.id);
     // Without the fix: Continue's first command leaves the checkpoint saying `lock`.
-    expect(during).toBeUndefined();
+    expect(await during!()).toEqual({ lock: undefined, running: true });
   });
 
   // Root opens a file whatever its mode: the lock can't be made unreadable to it.
@@ -2565,6 +2579,10 @@ describe.skipIf(
         );
         mkdirSync(bundle, { recursive: true });
         renameSync(stand.place.programDir, join(bundle, "Program"));
+        // Quiet once the staged tree, the removal folder included, is aged: then the nested
+        // file alone is new.
+        ageAll([dirname(stand.place.programDir), stand.place.stateDir], then);
+        expect(await installer(stand).running()).toBe(false);
         utimesSync(join(bundle, "Program", nested), now, now);
         expect(await installer(stand).running()).toBe(true);
       } finally {
