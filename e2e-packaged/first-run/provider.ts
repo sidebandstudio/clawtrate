@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
@@ -12,7 +12,6 @@ import {
 import { MODEL_ID } from "../../tools/dev-gateway/src/env.ts";
 import { startFakeProvider } from "../../tools/dev-gateway/src/fake-provider.ts";
 import type { RequestRecord } from "../../tools/dev-gateway/src/scripted-accounts.ts";
-import { SAVE_ATTEMPT_MS, saveFailure, type SaveAttempt } from "./account-save.ts";
 import type { FixtureNote } from "./public-result.ts";
 
 export const SCRIPTED_REPLY = "This is the scripted development model.";
@@ -34,8 +33,6 @@ export async function scriptedProvider(
   profile: string,
   appData: string,
   note: (id: FixtureNote) => void,
-  /** A runner-only file for the save command's own words. */
-  privateLog: string,
 ) {
   const configFile = join(profile, "openclaw.json");
   if (!lstatSync(profile).isDirectory() || !lstatSync(configFile).isFile()) {
@@ -87,55 +84,31 @@ export async function scriptedProvider(
     const installed = join(appData, "openclaw", "bin", "openclaw");
     const env = { HOME: dirname(profile), PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
 
-    /** Runs the save command once. Its key goes on stdin; its output goes to `privateLog`. */
-    async function attemptSave(): Promise<SaveAttempt> {
+    /** Saves the account while the gateway restarts. Its key goes on stdin; output is dropped. */
+    async function saveAccount() {
       const { args, stdin } = saveAccountCommand(account);
-      const began = performance.now();
-      let output = "";
-      let started = true;
-      let timedOut = false;
       const writer = spawn(installed, ["--profile", "clawtrate", ...args], {
         env,
-        stdio: ["pipe", "pipe", "pipe"],
+        stdio: ["pipe", "ignore", "ignore"],
+        timeout: 180_000,
       });
-      const timer = setTimeout(() => {
-        timedOut = true;
-        writer.kill("SIGKILL");
-      }, SAVE_ATTEMPT_MS);
-      const keep = (chunk: Buffer) => {
-        if (output.length < 65_536) output += chunk.toString("utf8");
-      };
-      writer.stdout.on("data", keep);
-      writer.stderr.on("data", keep);
-      const ended = await new Promise<{ status: number | null; signal: string | null }>(
-        (resolve) => {
-          writer.once("error", (error) => {
-            started = writer.pid !== undefined;
-            output += `${error.message}\n`;
-            resolve({ status: null, signal: null });
-          });
-          // A command that exits before reading its input closes the pipe; its status says why.
-          writer.stdin.once("error", () => undefined);
-          writer.once("close", (status, signal) => resolve({ status, signal }));
-          writer.stdin.end(stdin);
-        },
-      );
-      clearTimeout(timer);
-      if (writer.exitCode === null && writer.signalCode === null) writer.kill("SIGKILL");
-      const ms = Math.round(performance.now() - began);
-      const failure = saveFailure({ ...ended, timedOut, started, output });
       try {
-        appendFileSync(
-          privateLog,
-          `save: status ${ended.status} signal ${ended.signal} in ${ms} ms (${failure ?? "saved"})\n${output}\n`,
-        );
-      } catch {
-        // The words are a convenience; the attempt's result stands without them.
+        await new Promise<void>((resolve, reject) => {
+          writer.once("error", reject);
+          writer.stdin.once("error", reject);
+          writer.once("close", (status) =>
+            status === 0
+              ? resolve()
+              : reject(new Error("OpenClaw did not save the scripted account.")),
+          );
+          writer.stdin.end(stdin);
+        });
+      } finally {
+        if (writer.exitCode === null && writer.signalCode === null) writer.kill();
       }
-      if (failure === null) note("account-saved");
-      return { ...ended, ms, failure };
+      note("account-saved");
     }
-    return { server, applyConfig, attemptSave };
+    return { server, applyConfig, saveAccount };
   } catch (error) {
     server.close();
     throw error;

@@ -37,6 +37,14 @@ on:
         description: OpenClaw version or npm dist-tag to test. The development gateway runs only the versions tools/dev-gateway/src/versions.ts lists; another fails when it starts.
         type: string
         default: "2026.10.6"
+      shots:
+        description: Save each check's screenshots in light and dark, and upload them for 3 days.
+        type: boolean
+        default: false
+      check:
+        description: "Run only the check whose title starts with this, in one Simulator job. It must start exactly one check's title, in letters, digits, spaces and ' , - . / : ; alone."
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -53,12 +61,15 @@ jobs:
   # version, the 06:00 nightly npm's newest, and a hand-started run the version or dist-tag it
   # names. npm never reads the input as a spec: it must be, by exact match, one of the package's
   # dist-tags or one of its published versions, so no range, alias, URL or file gets through.
+  # The check input is checked here too, before any macOS runner starts, and only this job's
+  # output passes it on.
   resolve:
     name: OpenClaw version
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       version: ${{ steps.resolve.outputs.version }}
+      check: ${{ steps.check.outputs.check }}
     steps:
       - id: resolve
         env:
@@ -80,18 +91,33 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Testing OpenClaw $version (openclaw@$SPEC)" | tee -a "$GITHUB_STEP_SUMMARY"
+      # The characters the checks' titles use, and no line break, so the start can't add a line of
+      # its own to the output. Whether it starts exactly one title is jobs.ts's question, below.
+      - id: check
+        if: inputs.check
+        env:
+          CHECK: ${{ inputs.check }}
+        run: |
+          form="^[A-Za-z0-9 ',./:;-]+$"
+          if [[ ${#CHECK} -gt 400 || ! "$CHECK" =~ $form ]]; then
+            echo "::error::The check input must be 1 to 400 letters, digits, spaces or ' , - . / : ; characters."
+            exit 1
+          fi
+          echo "check=$CHECK" >> "$GITHUB_OUTPUT"
 
   # The checks are split across four jobs by apps/mobile/simulator/jobs.ts, which lists each
   # job's checks; the last job also runs every check no list names. Each job builds, boots and
   # seeds on its own (about 30 minutes here) and then runs about an hour of checks. One job's
-  # failure doesn't stop the others, so a run reports every job's result.
+  # failure doesn't stop the others, so a run reports every job's result. A run started by hand
+  # that names a check runs one job, "check", instead; every other run has the four, named as
+  # always.
   simulator:
     needs: resolve
     runs-on: xcode-27
     strategy:
       fail-fast: false
       matrix:
-        job: [1, 2, 3, 4]
+        job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || '[1, 2, 3, 4]') }}
     # About 1.6 times the longest job's expected time on GitHub's runner.
     timeout-minutes: 150
     env:
@@ -105,6 +131,18 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The named check's pattern, before anything is built: jobs.ts lists the checks with Vitest
+      # and fails, saying why, unless the input starts exactly one check's title.
+      - id: one
+        if: needs.resolve.outputs.check
+        env:
+          CHECK: ${{ needs.resolve.outputs.check }}
+        run: |
+          if ! pattern=$(node apps/mobile/simulator/jobs.ts check "$CHECK"); then
+            echo "::error::The check input must start exactly one check's title; the log says what it started."
+            exit 1
+          fi
+          echo "pattern=$pattern" >> "$GITHUB_OUTPUT"
       - env:
           OPENCLAW_UNDER_TEST: ${{ needs.resolve.outputs.version }}
         run: npm install --global "openclaw@$OPENCLAW_UNDER_TEST"
@@ -122,8 +160,15 @@ jobs:
           echo "MAESTRO=$RUNNER_TEMP/maestro/bin/maestro" >> "$GITHUB_ENV"
           echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
       - run: pnpm mobile:build
-      - run: |
-          pattern=$(node apps/mobile/simulator/jobs.ts ${{ matrix.job }})
+      - env:
+          ONE_CHECK: ${{ steps.one.outputs.pattern }}
+          CLAWTRATE_IOS_SHOTS: ${{ inputs.shots && format('{0}/ios-shots', runner.temp) || '' }}
+        run: |
+          if [ -n "$ONE_CHECK" ]; then
+            pattern=$ONE_CHECK
+          else
+            pattern=$(node apps/mobile/simulator/jobs.ts ${{ matrix.job }})
+          fi
           pnpm mobile:check --bail=1 --reporter=verbose --testNamePattern="$pattern"
       # What a failed check saw: Maestro's screenshots and screen hierarchies, kept for a few
       # days. Only those: each step's flow, command list and log hold the token it typed.
@@ -135,6 +180,22 @@ jobs:
             apps/mobile/build/maestro/**/screenshots/*.png
             apps/mobile/build/maestro/**/screen-hierarchy/*.json
           include-hidden-files: true
+          retention-days: 3
+      # A run started by hand with shots on keeps the checks' pictures for 3 days, also when a
+      # check fails. Only shoot() in apps/mobile/simulator/harness.ts reads CLAWTRATE_IOS_SHOTS,
+      # and it writes nothing into that folder but <name>-light.png and <name>-dark.png, taken
+      # with simctl: no flow, command list or log. A picture is the app's screen as a check left
+      # it: the development gateway's sample bots and tasks, the messages the checks add, the
+      # addresses they type (loopback ports, a documentation address and, for a protected
+      # address, this runner's own network address) and this run's pairing request. Some show the
+      # Connect screen after a token was typed, its field masked. That token belongs to the job's
+      # own development gateway, started for it on this runner and reset when it ends. Every other
+      # address is one the checks open on this runner, or one nothing answers.
+      - if: ${{ !cancelled() && inputs.shots }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-shots-${{ matrix.job }}
+          path: ${{ runner.temp }}/ios-shots/*.png
           retention-days: 3
 
   # A scheduled run's failure shows only in the Actions tab, so it is kept in one open issue,

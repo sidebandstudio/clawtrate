@@ -42,6 +42,7 @@ import {
 } from "./sidebar.ts";
 import { MAX_TASK_LABEL_CHARS, type ArchivedList, type ArchiveResult } from "./task-actions.ts";
 import { MAX_MESSAGE_LINE_CHARS } from "./state-bounds.ts";
+import type { ComputerUseChange } from "./not-run.ts";
 import type { ClawtrateState, GatewayStamp, TranscriptItem } from "./types.ts";
 import type { MissingStep } from "./accounts.ts";
 import type { InstallAction, SetupHost, SetupOffer } from "./setup.ts";
@@ -189,6 +190,16 @@ export type BridgeCommand =
   | { type: "takeBackMessage"; key: string; messageId: string }
   /** Send a held message's words and files again as a new message (Try again on a failed turn). */
   | { type: "sendAgain"; key: string; messageId: string }
+  | { type: "retryNotRun" | "dismissNotRun"; key: string; runId: string; stamp?: GatewayStamp }
+  | {
+      type: "changeNotRunComputerUse";
+      key: string;
+      runId: string;
+      restore: boolean;
+      stamp: GatewayStamp;
+      /** "Turn it back on": a new write of `true` when the card has no Put back. */
+      turnOn?: boolean;
+    }
   /** A new task under a bot with its first message. The viewer then has it open. */
   | { type: "createTask"; botId: string; text: string; label: string | null }
   | { type: "stopRun"; key: string; runId: string }
@@ -378,7 +389,15 @@ export type BridgeCommand =
   | { type: "chooseSignInAccount"; profileId: string }
   /** An API key the person typed. Sent once to the gateway and kept nowhere. */
   /** `stamp` is where Connect was opened: a key goes only to that gateway. */
-  | { type: "saveApiKey"; provider: string; key: string; botId: string | null; stamp: GatewayStamp }
+  /** `signInId`: the screen's own id, carried by the key's sign-in when one runs (`request`). */
+  | {
+      type: "saveApiKey";
+      provider: string;
+      key: string;
+      botId: string | null;
+      stamp: GatewayStamp;
+      signInId?: string;
+    }
   | { type: "setAccountLabel"; profileId: string; label: string }
   /** `stamp` is where the confirmation was opened: another gateway can have the same profile id. */
   | { type: "disconnectAccount"; profileId: string; stamp: GatewayStamp }
@@ -652,13 +671,15 @@ export type BridgeResultFor<C extends BridgeCommand> = C extends {
       ? DeviceListRead
       : BridgeResultStart<C>;
 
-type BridgeResultStart<C extends BridgeCommand> = C extends { type: "readBotDelete" }
-  ? BotDeleteRead
-  : C extends { type: "deleteBot" }
-    ? BotDeleteOutcome
-    : C extends { type: "undoSkillChange" }
-      ? { undone: boolean }
-      : BridgeResultRest<C>;
+type BridgeResultStart<C extends BridgeCommand> = C extends { type: "changeNotRunComputerUse" }
+  ? ComputerUseChange
+  : C extends { type: "readBotDelete" }
+    ? BotDeleteRead
+    : C extends { type: "deleteBot" }
+      ? BotDeleteOutcome
+      : C extends { type: "undoSkillChange" }
+        ? { undone: boolean }
+        : BridgeResultRest<C>;
 
 type BridgeResultRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
   ? { messageId: string }
@@ -1603,6 +1624,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: secretText(command.key),
         botId: command.botId === null || command.botId === undefined ? null : botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
+        ...(command.signInId === undefined ? {} : { signInId: id(command.signInId, "sign-in") }),
       };
     case "chooseSignInAccount":
       return { type: "chooseSignInAccount", profileId: profileId(command.profileId) };
@@ -1799,6 +1821,25 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         remove: command.remove === undefined ? false : flag(command.remove),
       };
     }
+    case "changeNotRunComputerUse":
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        runId: id(command.runId, "run id"),
+        restore: flag(command.restore),
+        stamp: gatewayStampOf(command.stamp),
+        ...(command.turnOn === undefined ? {} : { turnOn: flag(command.turnOn) }),
+      };
+    case "retryNotRun":
+    case "dismissNotRun":
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        runId: id(command.runId, "run id"),
+        ...(command.type === "retryNotRun" && command.stamp !== undefined
+          ? { stamp: gatewayStampOf(command.stamp) }
+          : {}),
+      };
     case "retryMessage":
     case "deleteMessage":
     case "cancelQueued":
@@ -2527,7 +2568,13 @@ class ViewerSession implements BridgeSession {
       case "chooseSignInAccount":
         return client.chooseSignInAccount(command.profileId);
       case "saveApiKey":
-        return client.saveApiKey(command.provider, command.key, command.botId, command.stamp);
+        return client.saveApiKey(
+          command.provider,
+          command.key,
+          command.botId,
+          command.stamp,
+          command.signInId,
+        );
       case "setAccountLabel":
         return client.setAccountLabel(command.profileId, command.label);
       case "disconnectAccount":
@@ -2664,6 +2711,20 @@ class ViewerSession implements BridgeSession {
         return client.sendQueuedNow(this.mine(command.key), command.messageId);
       case "sendAgain":
         return { messageId: client.sendAgain(this.mine(command.key), command.messageId) };
+      case "changeNotRunComputerUse":
+        return client.changeNotRunComputerUse(
+          this.mine(command.key),
+          command.runId,
+          command.restore,
+          command.stamp,
+          this.open.get(command.key),
+          command.turnOn === true,
+        );
+      case "retryNotRun":
+        client.retryNotRun(this.mine(command.key), command.runId, command.stamp);
+        return;
+      case "dismissNotRun":
+        return client.dismissNotRun(this.mine(command.key), command.runId);
       case "takeBackMessage": {
         const key = this.mine(command.key);
         if (!policy.attachments) {

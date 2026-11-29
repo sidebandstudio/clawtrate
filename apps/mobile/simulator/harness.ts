@@ -535,6 +535,15 @@ export async function layout(): Promise<
   return found;
 }
 
+/** Where `at` has a bot's name and its time on Home, for a failure's message (#1218). */
+export function nameAndTime(at: Awaited<ReturnType<typeof layout>>, bot: string): string {
+  const where = (id: string) => {
+    const box = at.get(id)?.[0];
+    return box ? `${id} from ${box.y1} to ${box.y2}` : `no ${id}`;
+  };
+  return `${where(`bot-name-${bot}`)} and ${where(`bot-time-${bot}`)}`;
+}
+
 /**
  * The text each element with an id holds now: a field's value, as Maestro reads it.
  * Read only to explain a failure, so a read that stalls, its second try included,
@@ -1646,9 +1655,12 @@ export function devGateway(command: string) {
   return result.stdout;
 }
 
-/** Wait for a condition on the gateway's side, checked every half second. */
+/**
+ * Wait for a condition on the gateway's side, checked every half second. `what` names it in the
+ * failure: as a function, by what it says once the time is up.
+ */
 export async function until<T>(
-  what: string,
+  what: string | (() => string),
   check: () => Promise<T | null | undefined>,
   ms = 60_000,
 ): Promise<T> {
@@ -1656,7 +1668,8 @@ export async function until<T>(
   for (;;) {
     const value = await check();
     if (value) return value;
-    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
+    if (Date.now() > end)
+      throw new Error(`Timed out waiting for ${typeof what === "string" ? what : what()}`);
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
 }
@@ -2211,7 +2224,7 @@ export function pictureReasons(log: string): string[] {
  * isn't running when this returns; one that didn't end says why (`NotStopped`), and is never
  * taken as ended. Any other read is given as long again to end, and left to itself after that.
  */
-async function within<T>(
+export async function within<T>(
   read: (signal: AbortSignal, deadline: number) => T | Promise<T>,
   ms: number,
   stoppable = false,
@@ -2853,9 +2866,10 @@ export type Display = {
 
 /**
  * The device's built-in displays and which one is in use. iPhone Duo has two:
- * folded, the outer one is active and the inner one is off.
+ * folded, the outer one is active and the inner one is off. With `limitMs`, a
+ * read that has no answer by then fails.
  */
-export function displays(): Display[] {
+export function displays(limitMs?: number): Display[] {
   mkdirSync(OUTPUT, { recursive: true });
   const file = join(OUTPUT, "displays.json");
   // The JSON output is devicectl's stable one; its text output is not.
@@ -2872,7 +2886,7 @@ export function displays(): Display[] {
       "--json-output",
       file,
     ],
-    { encoding: "utf8" },
+    { encoding: "utf8", timeout: limitMs, killSignal: "SIGKILL" },
   );
   if (result.status !== 0) throw new Error(`devicectl device info displays: ${result.stderr}`);
   const report = JSON.parse(readFileSync(file, "utf8")) as {
