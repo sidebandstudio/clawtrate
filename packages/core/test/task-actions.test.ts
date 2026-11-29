@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ActiveRunError,
   ARCHIVE_STOP_WAIT_MS,
+  ARCHIVED_NOT_DELETED,
   archiveParams,
   archiveTask,
   archivedListParams,
@@ -474,6 +475,32 @@ describe("the rail's task actions", () => {
     expect(calls.map((call) => call.method)).toEqual(["sessions.describe", "sessions.delete"]);
     await deleteTask(ctx, KEY);
     expect(calls.at(-1)!.method).toBe("sessions.describe");
+  });
+
+  it("F-278: a Delete of an archived task whose answer was lost reads the row again: gone, it was deleted", async () => {
+    const rows: Record<string, Record<string, unknown>> = {
+      [KEY]: { sessionId: "s-1", archived: true },
+    };
+    const { ctx, calls } = fakeGateway(rows);
+    const request = ctx.request;
+    ctx.request = async (method, params) => {
+      const answer = await request(method, params);
+      if (method === "sessions.delete") throw new Error("connection lost");
+      return answer;
+    };
+    await deleteTask(ctx, KEY);
+    expect(calls.map((call) => call.method)).toEqual([
+      "sessions.describe",
+      "sessions.delete",
+      "sessions.describe",
+    ]);
+    // Still there, it says where it is.
+    rows[KEY] = { sessionId: "s-1", archived: true };
+    ctx.request = async (method, params) => {
+      if (method === "sessions.delete") throw new Error("busy");
+      return request(method, params);
+    };
+    await expect(deleteTask(ctx, KEY)).rejects.toThrow(`${ARCHIVED_NOT_DELETED} busy`);
   });
 
   it("F-277: restore names the session and does nothing to a task that is not archived", async () => {

@@ -427,6 +427,34 @@ describe("attaching a library skill", () => {
     expect(await client.readComposerMenu(KEY, "/")).toEqual([tide]);
     client.stop();
   });
+
+  it("F-071: a client that attaches no skill, the iPhone's, is offered none to attach, so they take none of its rows", async () => {
+    // More of the person's own skills saved since than one answer carries rows.
+    const saved = Array.from({ length: MAX_MENU_ROWS }, (_, n) =>
+      entry({ skillId: `saved-${n}`, slug: `saved-${n}`, name: `s_saved_${n}` }),
+    );
+    const answer = () => ({
+      ...library(selected([own])),
+      session: { selections: [own], attachable: saved },
+    });
+    const desktop = await openTask();
+    desktop.gateway.handlers["skills.library.list"] = answer;
+    desktop.gateway.handlers["chat.metadata"] = () => metadata;
+    const rows = await desktop.client.readComposerMenu(KEY, "/");
+    expect(rows).toHaveLength(MAX_MENU_ROWS);
+    expect(rows.some((row) => row.kind === "command")).toBe(false);
+    desktop.client.stop();
+    const phone = await openTask({ client: { attachesSkills: false } });
+    phone.gateway.handlers["skills.library.list"] = answer;
+    phone.gateway.handlers["chat.metadata"] = () => metadata;
+    expect((await phone.client.readComposerMenu(KEY, "/")).map((row) => row.insert)).toEqual([
+      tide.insert,
+      "/status",
+      "/weather",
+      "/gh_issues",
+    ]);
+    phone.client.stop();
+  });
 });
 
 describe("the @ menu's read", () => {

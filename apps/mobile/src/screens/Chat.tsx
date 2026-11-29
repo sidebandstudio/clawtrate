@@ -667,6 +667,8 @@ export function Chat({
   const [onScreen, setOnScreen] = useState<ReadonlySet<string>>(() => new Set());
   // The status line is inside the view: only then does it move.
   const [lineOnScreen, setLineOnScreen] = useState(false);
+  // How tall the reply bar over the composer is: its "/" and "@" menus leave it room.
+  const [replyHeight, setReplyHeight] = useState(0);
 
   // The task is open while its chat is on screen; what reads it waits until it is (`taskOpen`).
   const [taskOpen, setTaskOpen] = useState(false);
@@ -836,17 +838,17 @@ export function Chat({
     // into an open card, a fold that changed): the rows under it move, so the reader goes back to
     // their place, as when the note above the rows comes or goes. A return under way has its own.
     // Above is the rows' order, not where they were measured: the row at the place may report
-    // where it moved before this one does.
-    const order = [TASK_LINE, ...rows.map(rowKey)];
+    // where it moved before this one does. The order is read only once a return may start.
     const at = place.current && boxes.current.has(place.current.key) ? place.current.key : null;
+    const above = (order: string[]) =>
+      order.includes(key) && order.indexOf(key) < order.indexOf(at!);
     if (
       was &&
       was.height !== height &&
       returning.current === null &&
       at !== null &&
       at !== TASK_LINE &&
-      order.includes(key) &&
-      order.indexOf(key) < order.indexOf(at)
+      above([TASK_LINE, ...rows.map(rowKey)])
     ) {
       returning.current = nextReturning(
         nextReturning(null, {
@@ -1009,20 +1011,24 @@ export function Chat({
     setAtEnd(end);
   };
 
-  // The key of the card a tap on the status line brings into view, as last drawn.
+  // The key of the card a tap on the status line brings into view, as last drawn, and its row.
   const shownTarget = useRef<string | null>(null);
   useLayoutEffect(() => {
     shownTarget.current = lineTarget;
   }, [lineTarget]);
+  const lineCard = useRef<ComponentRef<typeof View> | null>(null);
   /**
    * A tap on the status line: its action's card comes into view by the smallest scroll, and isn't
-   * opened (7.8). The reader is no longer following the end. Made once, so the line is drawn
-   * again only when whether it has a card to bring changes; it reads the chat as now.
+   * opened (7.8); VoiceOver goes to it. The reader is no longer following the end. Made once, so
+   * the line is drawn again only when whether it has a card to bring changes; it reads the chat
+   * as now.
    */
   const [onShowRunning] = useState(() => () => {
     const target = shownTarget.current;
     const box = target === null ? undefined : boxes.current.get(target);
     if (!box) return;
+    const node = lineCard.current === null ? null : findNodeHandle(lineCard.current);
+    if (typeof node === "number") AccessibilityInfo.setAccessibilityFocus(node);
     const { view, content } = extent.current;
     const y = scrollToShow(
       { y: bodyTop.current + box.y, height: box.height },
@@ -1149,7 +1155,13 @@ export function Chat({
           return (
             <View
               key={rowKey(row)}
-              ref={ringed === rowKey(row) ? setRingRow : undefined}
+              ref={
+                ringed === rowKey(row)
+                  ? setRingRow
+                  : rowKey(row) === lineTarget
+                    ? lineCard
+                    : undefined
+              }
               style={{ marginTop: changes ? 12 : 0 }}
               onLayout={(event) => measure(rowKey(row), event)}
             >
@@ -1380,7 +1392,9 @@ export function Chat({
       </View>
       <KeyboardAvoidingView behavior="padding">
         {actions.replying && (
-          <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
+          <View onLayout={({ nativeEvent }) => setReplyHeight(nativeEvent.layout.height)}>
+            <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
+          </View>
         )}
         {writes ? (
           <Composer
@@ -1398,6 +1412,7 @@ export function Chat({
             quote={actions.replying}
             focusAt={edited}
             outside={outside}
+            replyHeight={actions.replying ? replyHeight : 0}
             onStarted={(replied) => replied && actions.clearReply(replied)}
             onSent={(replied, messageId, chosen) => {
               toEnd();

@@ -448,9 +448,10 @@ export async function restoreTask(ctx: TaskActionContext, key: string): Promise<
 
 /**
  * Delete a task and its transcript, after the person confirmed. An active run
- * is stopped first and the stop confirmed; the task is archived, then deleted
- * with `archivedOnly`, the only delete the write tier may make. What the bot
- * saved to memory during the task is the bot's, and stays.
+ * is stopped first and the stop confirmed; the task is archived, unless it is
+ * already, then deleted with `archivedOnly`, the only delete the write tier may
+ * make. A delete whose answer was lost reads the row again: gone, it was
+ * deleted. What the bot saved to memory during the task is the bot's, and stays.
  */
 export async function deleteTask(ctx: TaskActionContext, key: string): Promise<void> {
   await ctx.ensureWrite();
@@ -458,9 +459,7 @@ export async function deleteTask(ctx: TaskActionContext, key: string): Promise<v
   if (!row) return;
   if (isActive(row)) row = await stopAndSettle(ctx, key);
   const sessionId = sessionIdOf(row, key);
-  if (row.archived === true)
-    return void (await call(ctx, "sessions.delete", deleteParams(key, sessionId)));
-  await call(ctx, "sessions.patch", archiveParams(key, sessionId, true));
+  if (row.archived !== true) await call(ctx, "sessions.patch", archiveParams(key, sessionId, true));
   try {
     await call(ctx, "sessions.delete", deleteParams(key, sessionId));
   } catch (error) {

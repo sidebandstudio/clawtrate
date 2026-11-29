@@ -161,9 +161,10 @@ export function useMessageActions({
       dismiss();
     };
   }, []);
-  // Another gateway is named than the one the chat was opened on: an open sheet goes. A reconnect
-  // whose gateway hasn't said who it is yet closes nothing.
-  const left = elsewhere(opened, gatewayStamp(connection));
+  // Another gateway is named than the one the chat was opened on, or the transcript is gone and
+  // with it what a choice acts in (`useCurrent`): an open sheet goes. A reconnect whose gateway
+  // hasn't said who it is yet closes nothing.
+  const left = elsewhere(opened, gatewayStamp(connection)) || !transcript;
   useEffect(() => {
     if (left) dismiss();
   }, [left]);

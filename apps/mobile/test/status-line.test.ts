@@ -49,9 +49,13 @@ const native = vi.hoisted(() => ({
   /** The app's state as iOS reports it, and who listens for its changes. */
   app: "active",
   appListeners: new Set<(state: string) => void>(),
-  /** Reduce Motion, and who listens for its changes. */
+  /** Reduce Motion, who listens for its changes, and an answer to a read of it held back. */
   reduce: false,
   reduceListeners: new Set<(on: boolean) => void>(),
+  reduceRead: null as Promise<boolean> | null,
+  /** The views drawn, by the handle iOS gives each, and where VoiceOver was sent. */
+  views: new Map<number, { props: Record<string, unknown> }>(),
+  focused: [] as number[],
   /** The native driver's loops running now. */
   loops: 0,
   scrolledTo: [] as Array<{ y: number; animated: boolean }>,
@@ -90,8 +94,10 @@ vi.mock("react-native", async () => {
         native.reduceListeners.add(listener);
         return { remove: () => native.reduceListeners.delete(listener) };
       },
-      isReduceMotionEnabled: async () => native.reduce,
+      isReduceMotionEnabled: async () => native.reduceRead ?? native.reduce,
+      setAccessibilityFocus: (node: number) => native.focused.push(node),
     },
+    findNodeHandle: (view: { handle?: number } | null) => view?.handle ?? null,
     Animated: {
       Value: class {
         value: number;
@@ -144,6 +150,9 @@ beforeEach(() => {
   native.appListeners.clear();
   native.reduce = false;
   native.reduceListeners.clear();
+  native.reduceRead = null;
+  native.views.clear();
+  native.focused = [];
   native.loops = 0;
   native.scrolledTo = [];
   native.toEnd = 0;
@@ -192,13 +201,19 @@ const HISTORY = [
   ]),
 ];
 
-const createNodeMock = (element: ReactElement) =>
-  element.type === "ScrollView"
+const createNodeMock = (element: ReactElement) => {
+  if (element.type === "View") {
+    const handle = native.views.size + 1;
+    native.views.set(handle, element as { props: Record<string, unknown> });
+    return { handle };
+  }
+  return element.type === "ScrollView"
     ? {
         scrollTo: (to: { y: number; animated: boolean }) => native.scrolledTo.push(to),
         scrollToEnd: () => (native.toEnd += 1),
       }
     : null;
+};
 
 const isHost = (node: ReactTestInstance) => typeof node.type === "string";
 const all = (renderer: ReactTestRenderer, id: string) =>
@@ -395,11 +410,22 @@ describe("#55: the status line while a bot works", () => {
       { y: 60 + 500 - PROTECTED_BAND - S["space-2"], animated: true },
     ]);
     expect(all(renderer, "action-body")).toHaveLength(0);
-    // In view already: nothing moves.
+    // VoiceOver goes to the card's row.
+    const focusedRow = () => {
+      const drawn = native.views.get(native.focused.at(-1)!)?.props.children as {
+        props?: { row?: { kind: string } };
+      };
+      return drawn?.props?.row?.kind;
+    };
+    expect(native.focused).toHaveLength(1);
+    expect(focusedRow()).toBe("action");
+    // In view already: nothing moves, and VoiceOver goes there too.
     await lay(renderer, 400, { "action-card": 500 });
     native.scrolledTo = [];
     await act(async () => one(renderer, "running").props.onPress());
     expect(native.scrolledTo).toEqual([]);
+    expect(native.focused).toHaveLength(2);
+    expect(focusedRow()).toBe("action");
     client.stop();
   });
 
@@ -561,6 +587,20 @@ describe("the status line, alone", () => {
     await redraw(LINE, false);
     expect(moving(renderer)).toEqual({ light: false, creature: false });
     expect([native.appListeners.size, native.reduceListeners.size]).toEqual([0, 0]);
+  });
+
+  it("F-084 F-291: Reduce Motion turned on while the line is off screen: back on screen, nothing moves before iOS answers, nor after", async () => {
+    const { renderer, redraw } = await drawLine(LINE);
+    expect(moving(renderer)).toEqual({ light: true, creature: true });
+    await redraw(LINE, false);
+    // Turned on in Settings meanwhile, with nothing listening.
+    native.reduce = true;
+    const read = deferred<boolean>();
+    native.reduceRead = read.promise;
+    await redraw(LINE, true);
+    expect(moving(renderer)).toEqual({ light: false, creature: false });
+    await act(async () => read.resolve(true));
+    expect(moving(renderer)).toEqual({ light: false, creature: false });
   });
 
   it("F-084 F-291: nothing moves with Reduce Motion on from the start, and the light only while the bot thinks or works", async () => {

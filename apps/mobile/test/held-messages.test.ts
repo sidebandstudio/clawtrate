@@ -1259,10 +1259,12 @@ describe("touching and holding a message on iPhone (#54)", () => {
     const { client } = await opened();
     const drawn = await draw(client);
     const reactions = () => drawn.commands.filter((command) => command.type === "setReaction");
-    // Another task: the same message id there is not this one's.
+    // Another task, not open here: the same message id there is not this one's, and with no
+    // history drawn the sheet is put away.
     await hold(drawn, theirs(drawn));
     await choose("React");
     await drawn.update({ task: OTHER });
+    expect(native.dismissed).toBe(1);
     await choose(/Thumbs up/);
     expect(reactions()).toEqual([]);
     await drawn.update({});
@@ -1275,7 +1277,7 @@ describe("touching and holding a message on iPhone (#54)", () => {
       connection: { ...state.connection, gatewayId: "gateway-replacement" },
     });
     await drawn.update({ state: replaced });
-    expect(native.dismissed).toBe(1);
+    expect(native.dismissed).toBe(2);
     await choose(/Thumbs up/);
     expect(reactions()).toEqual([]);
     await drawn.update({});
@@ -1288,9 +1290,16 @@ describe("touching and holding a message on iPhone (#54)", () => {
     await hold(drawn, theirs(drawn));
     await choose("React");
     await drawn.update({ state: naming });
-    expect(native.dismissed).toBe(1);
+    expect(native.dismissed).toBe(2);
     await choose(/Thumbs up/);
     expect(reactions()).toEqual([]);
+    await drawn.update({});
+    // The task's history gone with the chat still drawn: the sheet is put away, as what its
+    // choices act in is let go, and its choice does nothing.
+    await hold(drawn, theirs(drawn));
+    await drawn.update({ state: (state) => ({ ...state, transcripts: {} }) });
+    expect(native.dismissed).toBe(3);
+    await choose("Copy");
     await drawn.update({});
     // The app out of the front: nothing.
     await hold(drawn, theirs(drawn));
@@ -1300,7 +1309,7 @@ describe("touching and holding a message on iPhone (#54)", () => {
     // The chat gone: its sheet is put away, and its choice does nothing.
     await hold(drawn, theirs(drawn));
     await act(async () => drawn.renderer.unmount());
-    expect(native.dismissed).toBe(2);
+    expect(native.dismissed).toBe(4);
     await choose("Copy");
     await act(() => sleep(20));
     expect(native.copied).toEqual([]);

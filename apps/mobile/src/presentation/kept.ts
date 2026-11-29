@@ -4,10 +4,10 @@
 // what else it was made from (`deps`) is the same; a scrubbed row only for the generation of the
 // credentials it was scrubbed with (`generationOf`): a new generation empties the whole cache, so
 // nothing a newer credential would hide is shown again, nor kept. A kept row is handed what it
-// acts in as one object that reads the chat now (`createCurrent`). Pure but for `useCurrent`, so
-// the unit tests cover it.
+// acts in as one object that reads the chat now (`createCurrent`), and nothing once the chat's
+// transcript is gone. Pure but for `useCurrent`, so the unit tests cover it.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 const same = (a: readonly unknown[], b: readonly unknown[]) =>
   a.length === b.length && a.every((each, i) => Object.is(each, b[i]));
@@ -47,24 +47,33 @@ export function createLast<V>(): (deps: readonly unknown[], make: () => V) => V 
  * One object for as long as it is kept, whose fields read the value it was last given: what the
  * chat hands a row it keeps from draw to draw, so the row reads the chat's last draw, whenever it
  * reads, and holds nothing of an earlier one. Each value given has the fields the first had.
+ * Given null, it lets go of the last value: its fields read nothing until the next.
  */
-export function createCurrent<V extends object>(): (value: V) => V {
-  let now: V;
+export function createCurrent<V extends object>(): { (value: V): V; (value: null): null } {
+  let now: V | null = null;
   let shown: V | null = null;
-  return (value) => {
+  return ((value: V | null) => {
     now = value;
+    if (!value) return null;
     if (!shown) {
       shown = {} as V;
       for (const key of Object.keys(value) as (keyof V)[])
-        Object.defineProperty(shown, key, { enumerable: true, get: () => now[key] });
+        Object.defineProperty(shown, key, { enumerable: true, get: () => now?.[key] });
     }
     return shown;
-  };
+  }) as { (value: V): V; (value: null): null };
 }
 
-/** `createCurrent` for a component: null while there is nothing to read. */
+/**
+ * `createCurrent` for a component: null while there is nothing to read. The last value is let go
+ * once the rows it was handed to have cleaned up, after the draw with nothing to read.
+ */
 export function useCurrent<V extends object>(value: V | null): V | null {
   const [current] = useState(() => createCurrent<V>());
+  const gone = value === null;
+  useEffect(() => {
+    if (gone) current(null);
+  }, [gone, current]);
   return value && current(value);
 }
 

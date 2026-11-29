@@ -1752,6 +1752,46 @@ describe("the iOS app", () => {
     }
   });
 
+  it("on iPhone, Use another gateway lets go of what this phone read on that gateway: connected to it again, a task read before is unread again (#1200)", async () => {
+    const { key, title } = await gatewayTask("pip", "Forget reads");
+    await inject(key, "A note to read before forgetting.");
+    await gatewayCall("sessions.patch", { key, unread: true });
+    const row = (unread: boolean) => ({
+      id: `task-${lit(key)}`,
+      text: `${lit(title)}${unread ? ", unread" : ""}`,
+    });
+    try {
+      // Read on this read-only connection, kept on the phone: the gateway still calls it unread.
+      await steps("forget-reads-read", [
+        tap({ id: "bot-pip" }),
+        waitFor({ id: "bot-tasks-pip" }, 20_000),
+        waitFor(row(true), 60_000),
+        tap(row(true)),
+        waitFor("A note to read before forgetting\\.", 60_000),
+        tap({ id: "back" }),
+        waitFor(row(false), 20_000),
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+      // Forgotten, and connected again with the device token it kept: unread again.
+      await steps("forget-reads-again", [
+        tap({ id: "settings-button" }),
+        waitFor({ id: "settings" }, 20_000),
+        scrollTo({ id: "forget" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "forget" }),
+        ...typeAddress(gateway, env.token),
+        waitFor({ id: "home" }, 120_000),
+        tap({ id: "bot-pip" }),
+        waitFor({ id: "bot-tasks-pip" }, 20_000),
+        waitFor(row(true), 60_000),
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+    } finally {
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    }
+  });
+
   it("on iPhone, Settings shows the gateway, this device and the read scope it holds, and the fonts' licenses; a reinstall offers the old gateway as a choice; Disconnect keeps the pairing until Reconnect, and Use another gateway forgets the gateway but keeps the device", async ({
     annotate,
   }) => {

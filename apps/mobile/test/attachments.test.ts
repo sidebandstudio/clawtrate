@@ -41,6 +41,7 @@ import { createPickers, type Picked, type PickedFile, type Pickers } from "../sr
 import { REDACTED } from "../src/host/secrets.ts";
 import { ATTACH_WORDS, attachedView } from "../src/presentation/attachments.ts";
 import { COMPOSER_WORDS } from "../src/presentation/composer.ts";
+import { createReadsForget, READS_KEY } from "../src/reads.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { UseAnotherGateway } from "../src/screens/Connect.tsx";
@@ -1264,7 +1265,7 @@ describe("files follow their draft", () => {
     client.stop();
   });
 
-  it("F-014 F-027: Use another gateway forgets the words and the files written for it, and how this phone arranged its bots", async () => {
+  it("F-014 F-027: Use another gateway forgets the words and the files written for it, how this phone arranged its bots, and what it read there (#1200)", async () => {
     const pickers = fakePickers();
     const attached = createAttached(new AttachmentStore({ newId: () => "x" }), pickers);
     attached.add("gw|a", [chosen(pickers, "a.txt", "text/plain", 1)]);
@@ -1275,11 +1276,22 @@ describe("files follow their draft", () => {
       set: (key, value) => void kept.set(key, value),
     });
     arrangements.change("gw", { op: "pin", botId: "otto", pinned: true });
+    const read = { usedAt: 1, seen: { "agent:otto:main": 1 } };
+    kept.set(READS_KEY, JSON.stringify({ gw: read, "gw-other": read }));
+    const connection: { gatewayId: string | null } = { gatewayId: "gw" };
     const runtime = {
-      send: async () => {},
+      client: { state: { connection } },
+      // The disconnect forgets who the gateway is.
+      send: async () => {
+        connection.gatewayId = null;
+      },
       drafts,
       attached,
       arrangements,
+      reads: createReadsForget({
+        get: (key) => kept.get(key) ?? null,
+        set: (key, value) => void kept.set(key, value),
+      }),
     } as unknown as Runtime;
     let renderer!: ReactTestRenderer;
     await act(async () => {
@@ -1309,6 +1321,8 @@ describe("files follow their draft", () => {
     expect(
       createArrangements({ get: (key) => kept.get(key) ?? null, set: () => {} }).get("gw"),
     ).toBeNull();
+    // Another gateway's reads stay.
+    expect(JSON.parse(kept.get(READS_KEY)!)).toEqual({ "gw-other": read });
   });
 
   it("files of refused sends come back in the order chosen, also when two sends overlap", async () => {

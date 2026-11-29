@@ -1290,6 +1290,30 @@ describe("bound to the gateway and task it was opened for", () => {
     client.stop();
   });
 
+  it("F-277: a task restored from Archived and archived again shows there, also on a gateway that gives no archive time", async () => {
+    const { client, gateway, rows } = await phone([
+      DISK_ROW,
+      { ...BACKUPS_ROW, archived: true, archivedAt: null },
+    ]);
+    const patch = gateway.handlers["sessions.patch"]!;
+    gateway.handlers["sessions.patch"] = (params) => {
+      const answer = patch(params);
+      const { key } = params as { key: string };
+      rows.set(key, { ...rows.get(key)!, archivedAt: null });
+      return answer;
+    };
+    const drawn = await draw(client);
+    await press(one(drawn, "archived-toggle"));
+    await settle(() => all(drawn, `archived-task-${BACKUPS}`).length === 1);
+    await press(one(drawn, `archived-task-${BACKUPS}`));
+    await choose(native.sheets.at(-1)!, "Restore");
+    await settle(() => all(drawn, `task-${BACKUPS}`).length === 1);
+    expect(all(drawn, `archived-task-${BACKUPS}`)).toHaveLength(0);
+    await choose((await hold(drawn, BACKUPS))!, "Archive");
+    await settle(() => all(drawn, `archived-task-${BACKUPS}`).length === 1);
+    client.stop();
+  });
+
   it("an archived task read on one gateway is not restored on another", async () => {
     const id = { value: "gateway-a" };
     const { client, gateway } = await phone(

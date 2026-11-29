@@ -37,7 +37,7 @@ import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
 import { keptAfterOpening } from "./lists.ts";
 import { READS_STORE } from "./reads-store.ts";
 import { usePhoneReads } from "./reads.ts";
-import { RuntimeContext, startRuntime, useClawtrateState } from "./runtime.ts";
+import { RuntimeContext, startRuntime, useClawtrateState, useRuntime } from "./runtime.ts";
 import { useSwitcherProbe } from "./switcher-probe.ts";
 import { ThemeContext, themeFor, useTheme } from "./theme/index.ts";
 import { useWindowShape, WindowShapeProvider } from "./window-shape.tsx";
@@ -62,7 +62,7 @@ function Screens() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
   // What this phone has read, by gateway: the gateway's unread marks need write to change.
-  const { seen, onRead } = usePhoneReads(state, READS_STORE);
+  const { seen, onRead } = usePhoneReads(state, READS_STORE, useRuntime().reads);
   // The bot kept on Home: the gateway's own bot, opened while the rule left it out, stays until
   // the person opens another bot, as on the desktop (F-562, `keptAfterOpening`).
   const [keptBot, setKeptBot] = useState<string | null>(null);
