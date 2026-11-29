@@ -675,6 +675,24 @@ export function Composer({
         }
       }
     }
+    // Escape in the field stops the task's run, as ⌘. does. An open picker takes it first (above),
+    // and so does a menu left open as focus came back to the field (⌘I): the composer's own
+    // closes, and with another open the run goes on. A held key's repeats stop nothing, nor does
+    // an Escape an input method took (229, as for Enter below).
+    if (
+      event.key === "Escape" &&
+      !event.repeat &&
+      !event.nativeEvent.isComposing &&
+      event.keyCode !== 229 &&
+      view.stoppable &&
+      (menu || !document.querySelector('[role="menu"]'))
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (menu) setMenuState(null);
+      else stop(view.stoppable);
+      return;
+    }
     // Up in an empty field brings back the person's latest message in this task, to edit and send
     // again (after a Stop, say). In a draft it moves the caret, as ever.
     if (
