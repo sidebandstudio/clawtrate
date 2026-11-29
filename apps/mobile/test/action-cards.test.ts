@@ -302,7 +302,7 @@ async function draw(
     send: (command: BridgeCommand) => {
       commands.push(command);
       // A chat that asks for the same thing again and again fails here rather than looping.
-      if (commands.filter((each) => each.type === "readStepRaw").length > 20)
+      if (commands.filter((each) => each.type === "readStepRaw").length > 60)
         throw new Error("Raw was asked for again and again");
       if (!hold(command)) return session.apply(command);
       return new Promise((resolve, reject) => {
@@ -1068,6 +1068,47 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
             (typeof up.props.onPress === "function" || typeof up.props.onLongPress === "function"),
           `a ${String(up.props.testID ?? up.type)} above a block's scroll takes the touch`,
         ).toBe(false);
+    client.stop();
+  });
+
+  it("F-093: with more Raw panels open than reads are kept, each asks once and the chat settles; one whose answer gave way offers Try again, which asks once", async () => {
+    const OPEN = 25;
+    const name = (i: number) => `notes/n${String(i).padStart(2, "0")}.md`;
+    // Each a read whose payload is too long to travel with the snapshot, between the bot's words.
+    const rows = [
+      HISTORY[0],
+      ...Array.from({ length: OPEN }, (_, i) => [
+        assistant(`a${i}`, 2 + i * 2, [
+          { type: "text", text: `Note ${i + 1}.` },
+          toolCall(`c${i}`, "read", { path: name(i + 1) }),
+        ]),
+        result(`c${i}`, "read", 3 + i * 2, `${"line of the note ".repeat(200)}${i + 1}`),
+      ]).flat(),
+    ];
+    const { client, task } = await opened({ rows: () => rows });
+    const drawn = await draw(client, { task });
+    const reads = () => drawn.commands.filter((command) => command.type === "readStepRaw");
+    const raw = (i: number) =>
+      textOf(
+        one(drawn, "action-raw", shell(card(drawn, `Read n${String(i).padStart(2, "0")}.md`))),
+      );
+    for (let i = 1; i <= OPEN; i += 1) {
+      const line = card(drawn, `Read n${String(i).padStart(2, "0")}.md`);
+      await press(line);
+      await press(one(drawn, "action-tab-raw", shell(line)));
+      await settle(() => !raw(i).startsWith("Loading"));
+    }
+    await act(async () => sleep(20));
+    // One read each; the first's answer gave way to the 25th, and it doesn't ask again by itself.
+    expect(reads()).toHaveLength(OPEN);
+    expect(raw(1)).toContain("Couldn't load what the gateway sent.");
+    for (let i = 2; i <= OPEN; i += 1) expect(raw(i)).toContain(name(i));
+    // Try again asks once, and its answer pushes out the oldest other one, which asks nothing.
+    await press(one(drawn, "action-raw-retry", shell(card(drawn, "Read n01.md"))));
+    await act(async () => sleep(20));
+    expect(reads()).toHaveLength(OPEN + 1);
+    expect(raw(1)).toContain(name(1));
+    expect(raw(2)).toContain("Couldn't load what the gateway sent.");
     client.stop();
   });
 });

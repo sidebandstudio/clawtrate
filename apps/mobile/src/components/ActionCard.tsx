@@ -49,10 +49,12 @@ import {
   truncatedWords,
 } from "../../../../packages/ui/src/cards/raw-format.ts";
 import {
+  MAX_READS,
   readOf,
   stepRawState,
   withRead,
   type Read,
+  type StepRawState,
 } from "../../../../packages/ui/src/cards/raw-reads.ts";
 import {
   ACTION_DETAIL_WORDS as W,
@@ -82,7 +84,12 @@ import { Button, Txt } from "./ui.tsx";
 type ActionRow = Extract<ShownRow, { kind: "action" }>;
 
 /** What the action cards of one task's chat read: the reading's context, its steps, and Raw. */
-export type ActionCards = RawEnv & { taskKey: string; ctx: ReadingContext };
+export type ActionCards = Omit<RawEnv, "rawState"> & {
+  taskKey: string;
+  ctx: ReadingContext;
+  /** A step's raw payload as one open Raw panel (`panel`) shows it, read whole when needed. */
+  rawState: (stepId: string, panel: object) => StepRawState;
+};
 
 const NO_READS: ReadonlyMap<string, Read> = new Map();
 
@@ -100,8 +107,10 @@ const readKey = (taskKey: string, opened: GatewayStamp, runId: string, step: Ste
  * didn't come with the snapshot and nothing is kept for it yet, so one on its way isn't asked
  * twice, and an answer isn't asked again. An answer is taken only while its key is still current
  * and the connection is on the gateway the chat was opened on; one that isn't leaves nothing kept,
- * so Raw asks again once it is. What Raw reads of the step and its payload is scrubbed
- * (`redactStep`, `redactRaw`).
+ * so Raw asks again once it is. A panel asks by itself once for a key while it stays open: one whose
+ * answer gave way to newer reads (`MAX_READS`) says so, with Try again, rather than asking again,
+ * since with more panels open than reads kept each answer would push out another's. What Raw reads
+ * of the step and its payload is scrubbed (`redactStep`, `redactRaw`).
  */
 export function useActionCards(
   taskKey: string,
@@ -129,7 +138,12 @@ export function useActionCards(
   useEffect(() => {
     current.current = keys;
   });
-  const asked = useRef({ last: 0, awaited: new Map<string, number>() });
+  const asked = useRef({
+    last: 0,
+    awaited: new Map<string, number>(),
+    // The panels that asked for each key by themselves.
+    by: new Map<string, WeakSet<object>>(),
+  });
   // Each payload scrubbed once, as long as it is kept.
   const scrubbed = useRef(new WeakMap<StepRaw, StepRaw>());
   if (!transcript) return null;
@@ -141,8 +155,11 @@ export function useActionCards(
       // A later request for the same key takes this one's place.
       if (asked.current.awaited.get(key) !== request) return;
       asked.current.awaited.delete(key);
+      const taken = current.current.has(key);
+      // An answer not taken was never shown: its panels ask again by themselves once it's current.
+      if (!taken) asked.current.by.delete(key);
       setReads((now) => {
-        if (current.current.has(key)) return withRead(now, key, each);
+        if (taken) return withRead(now, key, each);
         const next = new Map(now);
         next.delete(key);
         return next;
@@ -168,7 +185,7 @@ export function useActionCards(
       const found = index.get(callId);
       return found && { step: redactStep(found.step, redact), runId: found.runId };
     },
-    rawState: (stepId) => {
+    rawState: (stepId, panel) => {
       if (!here)
         return {
           state: "pending",
@@ -182,9 +199,24 @@ export function useActionCards(
         found && kept ? new Map([[found.step.id, kept]]) : NO_READS,
         (step) => found && read(step, found.key),
       );
-      // Asked for only when nothing is kept for this result on this gateway.
+      // Asked for only when nothing is kept for this result on this gateway, and only once by this
+      // panel: its answer gone since, it offers Try again instead.
+      const by = found && asked.current.by.get(found.key);
+      if (found && !found.step.raw && kept === undefined && by?.has(panel))
+        return {
+          state: "pending",
+          content: { state: "failed", retry: () => read(found.step, found.key) },
+          load: () => {},
+        };
       const load = () => {
-        if (found && !found.step.raw && kept === undefined) read(found.step, found.key);
+        if (!found || found.step.raw || kept !== undefined) return;
+        const { by } = asked.current;
+        const panels = by.get(found.key) ?? new WeakSet<object>();
+        by.delete(found.key);
+        by.set(found.key, panels.add(panel));
+        // Kept for as many keys as there are reads kept, and as many again: the oldest give way.
+        while (by.size > 2 * MAX_READS) by.delete(by.keys().next().value as string);
+        read(found.step, found.key);
       };
       return state.state === "available" && state.raw
         ? { ...state, raw: scrub(state.raw), load }
@@ -497,7 +529,12 @@ function ActionDetail({ call, cards }: { call: ActionCall; cards: ActionCards })
   const { c } = useTheme();
   const { redact } = useRuntime();
   const [view, setView] = useView<string>(cards.taskKey, viewKeys.view(call.id), "readable");
-  const raw = rawContentOf(call, cards);
+  // This panel, while it stays open: what it asked for by itself is asked once.
+  const [panel] = useState(() => ({}));
+  const raw = rawContentOf(call, {
+    ...cards,
+    rawState: (stepId) => cards.rawState(stepId, panel),
+  });
   // While Raw shows and nothing is kept for it, it is asked for: never left loading.
   const loading = view === "raw" && raw.content.state === "loading";
   const load = raw.load;
