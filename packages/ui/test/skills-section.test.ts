@@ -3,6 +3,7 @@
 
 import {
   initialState,
+  INTERACTIVE_SCOPES,
   parseSkillMarkdown,
   utf8Bytes,
   type BridgeCommand,
@@ -266,9 +267,10 @@ describe("Settings → Skills load states and notices", () => {
     expect(beforeButton).toMatch(/questions/i);
     expect(idleHtml).toContain("Request access");
 
+    const interactive = [...INTERACTIVE_SCOPES];
     const requestingHtml = renderBar({
       ...readOnlyConnected,
-      upgrade: { ...readOnlyConnected.upgrade, status: "requesting" },
+      upgrade: { ...readOnlyConnected.upgrade, status: "requesting", scopes: interactive },
     });
     expect(requestingHtml).toMatch(/write/i);
     expect(requestingHtml).toMatch(/approvals/i);
@@ -276,11 +278,47 @@ describe("Settings → Skills load states and notices", () => {
 
     const pendingHtml = renderBar({
       ...readOnlyConnected,
-      upgrade: { ...readOnlyConnected.upgrade, status: "pending" },
+      upgrade: { ...readOnlyConnected.upgrade, status: "pending", scopes: interactive },
     });
     expect(pendingHtml).toMatch(/write/i);
     expect(pendingHtml).toMatch(/approvals/i);
     expect(pendingHtml).toMatch(/questions/i);
+  });
+
+  it("F-361: says another request is waiting when the waiting request is for device access", () => {
+    const info: HostInfo = { kind: "desktop", version: "test", devGateway: null };
+    const readOnlyConnected: ConnectionState = {
+      ...initialState.connection,
+      status: "connected",
+      scopes: ["operator.read"],
+      canWrite: false,
+      fullPairing: false,
+    };
+    const renderBar = (upgrade: Partial<ConnectionState["upgrade"]>) =>
+      renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: { info } as ClawtrateBridge,
+          children: createElement(WriteAccessBar, {
+            connection: {
+              ...readOnlyConnected,
+              upgrade: { ...readOnlyConnected.upgrade, ...upgrade },
+            },
+            info,
+          }),
+        }),
+      );
+    const devices = ["operator.read", "operator.pairing"];
+
+    for (const status of ["requesting", "pending"] as const) {
+      const html = renderBar({ status, scopes: devices });
+      expect(html).toContain("Another access request is waiting.");
+      expect(html).not.toMatch(/approvals|questions/i);
+      expect(html).not.toContain("<button");
+    }
+
+    const settled = renderBar({ status: "rejected", scopes: devices });
+    expect(settled).not.toContain("Another access request");
+    expect(settled).toContain("Request access");
   });
 });
 

@@ -19,7 +19,7 @@ import {
   toBase64,
   utf8Bytes,
 } from "../src/index.ts";
-import { KEY, openTask, stampOn } from "./client-harness.ts";
+import { grantingGateway, KEY, openTask, stampOn } from "./client-harness.ts";
 import {
   FakeGateway,
   GatewayError,
@@ -68,6 +68,13 @@ function entry(overrides: Record<string, unknown> = {}) {
     canEdit: true,
     ...overrides,
   };
+}
+
+/** A gateway that names itself from discovery on, so a stamp taken after connecting holds. */
+function namedGateway(deviceId: string) {
+  const gateway = grantingGateway();
+  gateway.handlers["gateway.identity.get"] = () => ({ deviceId });
+  return gateway;
 }
 
 async function connected(
@@ -500,9 +507,8 @@ describe("gateway skill library client and bridge", () => {
   });
 
   it("F-361: refreshing an existing task's skills calls skills.library.activate with next-turn activation", async () => {
-    const { client, gateway } = await openTask();
+    const { client, gateway } = await openTask({ gateway: namedGateway("gw-one") });
     try {
-      gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gw-one" });
       gateway.handlers["skills.library.activate"] = () => ({
         sessionKey: KEY,
         selections: [
@@ -599,15 +605,20 @@ describe("gateway skill library client and bridge", () => {
   });
 
   it("F-361: closing a task withdraws a pending activateSkillLibrary waiting on gateway identity", async () => {
-    const { client, gateway } = await openTask();
+    // Set before connecting: discovery gets no ID, so the activation reads it and waits on that.
+    let resolveIdentity!: (value: unknown) => void;
+    let reads = 0;
+    const unnamed = grantingGateway();
+    unnamed.handlers["gateway.identity.get"] = () =>
+      (reads += 1) === 1
+        ? {}
+        : new Promise((resolve) => {
+            resolveIdentity = resolve;
+          });
+    const { client, gateway } = await openTask({ gateway: unnamed });
     const session = createBridgeSession(client);
     try {
       await session.apply({ type: "openSession", key: KEY });
-      let resolveIdentity!: (value: unknown) => void;
-      gateway.handlers["gateway.identity.get"] = () =>
-        new Promise((resolve) => {
-          resolveIdentity = resolve;
-        });
       gateway.handlers["skills.library.activate"] = () => ({
         sessionKey: KEY,
         selections: [],

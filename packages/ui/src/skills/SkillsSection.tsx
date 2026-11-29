@@ -6,6 +6,7 @@
 
 import {
   gatewayStamp,
+  INTERACTIVE_SCOPES,
   MAX_SKILL_FILE_BYTES,
   MAX_SKILL_PREVIEW_CHARS,
   parseSkillMarkdown,
@@ -313,6 +314,10 @@ export function WriteAccessBar({
   const send = useCommand();
   const upgrade = connection.upgrade;
   const status = upgrade.status;
+  // The words below name the interactive tier's scopes: any other request waiting is not that one.
+  const mine =
+    upgrade.scopes.length === INTERACTIVE_SCOPES.length &&
+    INTERACTIVE_SCOPES.every((scope) => upgrade.scopes.includes(scope));
   let body: ReactNode;
   let action: ReactNode = null;
   if (info.readOnly) {
@@ -325,6 +330,12 @@ export function WriteAccessBar({
     body = (
       <>
         <b>Write access wasn&apos;t granted.</b> Importing skills needs write access to the gateway.
+      </>
+    );
+  } else if (!mine && (status === "requesting" || status === "pending")) {
+    body = (
+      <>
+        <b>Another access request is waiting.</b> Request write access once it&apos;s settled.
       </>
     );
   } else if (status === "requesting") {
