@@ -20,6 +20,7 @@ import {
   withOlderRuns,
 } from "@clawtrate/core";
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -28,6 +29,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { flushSync } from "react-dom";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import { AdminBar, GrantedBar, useAnnouncer, useGranted } from "../bots/parts.tsx";
 import {
@@ -359,7 +361,7 @@ function useRuns(
   gateway: string,
   routine: Routine | undefined,
   listed: boolean,
-  announce: (text: string) => void,
+  announce: (text: string, still: () => boolean) => void,
 ): [Read<RoutineRuns>, () => void, OlderRuns] {
   const bridge = useBridge();
   const id = routine?.id ?? null;
@@ -391,7 +393,9 @@ function useRuns(
       (page) => settle({ shown: withOlderRuns(shown, page), error: null }),
       (error: unknown) => {
         settle({ error: error instanceof Error ? error.message : String(error) });
-        if (shownAfter.current === after) announce("Couldn't load older runs.");
+        // Checked again in the announcer's frame, which a run opened meanwhile comes before.
+        const here = () => shownAfter.current === after;
+        if (here()) announce("Couldn't load older runs.", here);
       },
     );
   };
@@ -400,13 +404,6 @@ function useRuns(
     retry,
     { reading: current?.reading ?? false, error: current?.error ?? null, load },
   ];
-}
-
-// A finished load moves focus only if the person left it where the load did: on its button, or
-// nowhere once that button went away.
-function focusUnmoved(button: HTMLElement | null): boolean {
-  const at = document.activeElement;
-  return at === null || at === document.body || at === button;
 }
 
 function Retry({
@@ -486,22 +483,36 @@ function Page({
 }) {
   const listRef = useRef<HTMLUListElement>(null);
   const olderRef = useRef<HTMLButtonElement>(null);
-  // The row a finished "Load older runs" moves focus to: the first one it added.
+  // Whether "Load older runs" had focus as it went away, read before it goes: after, focus is on
+  // the page, as it is when the person clicks somewhere empty.
+  const olderHadFocus = useRef(false);
+  const holdOlder = useCallback((node: HTMLButtonElement) => {
+    olderRef.current = node;
+    return () => {
+      olderHadFocus.current = document.activeElement === node;
+      olderRef.current = null;
+    };
+  }, []);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  // The run count when the person asked for an older page.
   const focusFrom = useRef<number | null>(null);
   const count = runs.status === "ready" ? runs.value.runs.length : 0;
+  // A finished load moves focus only if the person left it on the load's button: to Try again, to
+  // the first run it added, or to the last run when a last page with nothing new removes the button.
   useEffect(() => {
-    if (focusFrom.current === null || count <= focusFrom.current) return;
-    if (focusUnmoved(olderRef.current))
-      listRef.current?.querySelectorAll<HTMLElement>("[data-run-at]")[focusFrom.current]?.focus();
+    const from = focusFrom.current;
+    if (older.reading || from === null) return;
     focusFrom.current = null;
-  }, [count]);
-  // A load the person asked for that failed leaves focus on its Try again, not on nothing.
-  const retryRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (older.error === null || focusFrom.current === null) return;
-    if (focusUnmoved(olderRef.current)) retryRef.current?.focus();
-    focusFrom.current = null;
-  }, [older.error]);
+    const held =
+      olderRef.current !== null
+        ? document.activeElement === olderRef.current
+        : olderHadFocus.current;
+    if (!held) return;
+    const rows = listRef.current?.querySelectorAll<HTMLElement>("[data-run-at]");
+    if (older.error !== null) retryRef.current?.focus();
+    else if (count > from) rows?.[from]?.focus();
+    else if (olderRef.current === null) rows?.[count - 1]?.focus();
+  }, [older.reading, older.error, count]);
   const tz = routineZone(routine.schedule);
   const viewer = viewerZone();
   const schedule = scheduleLine(routine);
@@ -689,7 +700,9 @@ function Page({
               buttonRef={retryRef}
               onRetry={() => {
                 focusFrom.current = count;
-                older.load();
+                // Try again goes away as the read starts; focus moves to the button that replaces it.
+                flushSync(older.load);
+                olderRef.current?.focus();
               }}
             />
           ) : (
@@ -699,8 +712,9 @@ function Page({
                 className="button r-older"
                 data-size="sm"
                 aria-busy={older.reading}
-                disabled={older.reading}
-                ref={olderRef}
+                // Not disabled, which would drop focus while it reads; load ignores a second click.
+                aria-disabled={older.reading || undefined}
+                ref={holdOlder}
                 onClick={() => {
                   focusFrom.current = count;
                   older.load();
@@ -717,9 +731,9 @@ function Page({
           </p>
         )}
         <p className="r-foot-note">
-          The list starts with the 20 runs that finished most recently. By default the gateway keeps
-          7 days of runs, and each run&apos;s conversation for 24 hours; it can be set to keep them
-          longer.
+          The list starts with up to 20 runs that finished most recently. By default the gateway
+          keeps 7 days of runs, and each run&apos;s conversation for 24 hours; it can be set to keep
+          them longer.
         </p>
       </section>
     </>
