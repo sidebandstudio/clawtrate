@@ -30,6 +30,7 @@ export function BotTasks({
   onBack,
   onOpenTask,
   onNewTask,
+  onRoutines,
   onTaskGone = () => {},
   backLabel = TASK_WORDS.back,
 }: {
@@ -41,6 +42,7 @@ export function BotTasks({
   openKey?: string | null;
   onBack: () => void;
   onOpenTask: (key: string) => void;
+  onRoutines?: () => void;
   /** Open a new task's chat; absent where the connection does not write. */
   onNewTask?: (() => void) | undefined;
   /** This phone archived or deleted the task whose chat is open: back to the list. */
@@ -87,6 +89,14 @@ export function BotTasks({
               variant="primary"
               style={{ alignSelf: "center", minHeight: TOUCH.taskRow }}
               onPress={onNewTask}
+            />
+          )}
+          {onRoutines && (
+            <Button
+              testID="bot-routines"
+              label="Routines"
+              style={{ minHeight: TOUCH.taskRow }}
+              onPress={onRoutines}
             />
           )}
         </View>
