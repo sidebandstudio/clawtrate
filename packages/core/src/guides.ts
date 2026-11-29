@@ -405,18 +405,12 @@ export async function changeGuideFile(
   }
 }
 
-/** Strip trailing path separators without emptying a root path (`/` or `C:\`). */
-function trimTrailingSeparators(workspace: string): string {
-  if (/^[a-zA-Z]:[\\/]+$/.test(workspace)) return workspace.slice(0, 3);
-  return workspace.replace(/(?<=.)[\\/]+$/, "");
-}
-
 /**
- * Each bot's workspace folder, as `agents.list` names it; a bot without one stands alone. A
- * trailing `/` or `\` doesn't change the folder. Paths that differ only by case stay separate
- * groups for reads and writes (on a case-sensitive disk they are two files; on a case-folding disk
- * the hash check makes the second writer back off), while `limitBots` names every bot whose
- * trimmed path matches when case is ignored so each group is held to the lowest limit across them.
+ * Each bot's workspace folder, as `agents.list` names it; a bot without one stands alone. Paths
+ * that differ only by case stay separate groups for reads and writes (on a case-sensitive disk they
+ * are two files; on a case-folding disk the second group finds the first's section, or its write is
+ * refused on the hash), while `limitBots` names every bot whose path matches when case is ignored,
+ * so each group is held to the lowest limit across them.
  */
 function folderGroups(agents: unknown): { bots: string[]; limitBots: string[] }[] {
   const groups = new Map<string, { bots: string[]; folded: string | null }>();
@@ -425,8 +419,7 @@ function folderGroups(agents: unknown): { bots: string[]; limitBots: string[] }[
     const id = rec(agent).id;
     if (typeof id !== "string" || id === "") continue;
     const workspace = rec(agent).workspace;
-    const path =
-      typeof workspace === "string" && workspace !== "" ? trimTrailingSeparators(workspace) : null;
+    const path = typeof workspace === "string" && workspace !== "" ? workspace : null;
     const key = path !== null ? `w:${path}` : `b:${id}`;
     const folded = path !== null ? path.toLowerCase() : null;
     const group = groups.get(key) ?? { bots: [], folded };
@@ -438,14 +431,6 @@ function folderGroups(agents: unknown): { bots: string[]; limitBots: string[] }[
   for (const { bots, folded } of groups.values())
     result.push({ bots, limitBots: folded !== null ? byFolded.get(folded)! : bots });
   return result;
-}
-
-/**
- * Each bot's workspace folder, as `agents.list` names it; a bot without one stands alone. A
- * trailing `/` or `\` doesn't change the folder; case-only spellings stay separate groups.
- */
-export function guideFolders(agents: unknown): string[][] {
-  return folderGroups(agents).map((group) => group.bots);
 }
 
 /**

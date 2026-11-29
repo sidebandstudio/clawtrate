@@ -7,7 +7,6 @@ import { sha256Hex, utf8Bytes } from "../src/bytes.ts";
 import { VOICE_GUIDE, WHERE_GUIDE } from "../src/guide-text.ts";
 import {
   findSection,
-  guideFolders,
   GUIDES_LONG_CHARS,
   GUIDES_NOTICE,
   GUIDES_PINNED_SHA256,
@@ -713,19 +712,18 @@ describe("the gateway's length limit", () => {
 });
 
 describe("workspace folders", () => {
-  /** A gateway with raw workspace paths and an optional case-folding disk. */
+  /**
+   * A gateway with workspace paths as `agents.list` reports them, an optional case-folding disk,
+   * and one config per `config.get` (the last one repeats).
+   */
   function fakeWorkspaceFiles(
     bots: { id: string; workspace?: string }[],
     files: Record<string, string | null>,
-    config: Record<string, unknown> = {},
+    config: Record<string, unknown> | Record<string, unknown>[] = {},
     foldCase = false,
   ) {
-    const normalize = (path: string) => {
-      const trimmed = /^[a-zA-Z]:[\\/]+$/.test(path)
-        ? path.slice(0, 3)
-        : path.replace(/(?<=.)[\\/]+$/, "");
-      return foldCase ? trimmed.toLowerCase() : trimmed;
-    };
+    const normalize = (path: string) => (foldCase ? path.toLowerCase() : path);
+    const configs = Array.isArray(config) ? [...config] : [config];
     const store = new Map<string, string | null>(
       Object.entries(files).map(([path, content]) => [normalize(path), content]),
     );
@@ -747,7 +745,7 @@ describe("workspace folders", () => {
         };
       if (method === "config.get")
         return {
-          config,
+          config: configs.length > 1 ? configs.shift() : configs[0],
           hash: "h",
           valid: true,
           configRevisionHash: "r1",
@@ -784,110 +782,7 @@ describe("workspace folders", () => {
     return { request, store, gets, setAttempts, conflicts, sets };
   }
 
-  it("a trailing / makes one group, read and written once under the lowest limit", async () => {
-    expect(
-      guideFolders({
-        agents: [
-          { id: "pip", workspace: "/srv/bots" },
-          { id: "shared", workspace: "/srv/bots/" },
-          { id: "extra", workspace: "/srv/bots///" },
-          { id: "rootA", workspace: "/" },
-          { id: "rootB", workspace: "///" },
-        ],
-      }),
-    ).toEqual([
-      ["pip", "shared", "extra"],
-      ["rootA", "rootB"],
-    ]);
-
-    const bots = [
-      { id: "pip", workspace: "/srv/bots" },
-      { id: "shared", workspace: "/srv/bots/" },
-    ];
-    const config = {
-      agents: { list: [{ id: "pip" }, { id: "shared", bootstrapMaxChars: 10_000 }] },
-    };
-    const short = fakeWorkspaceFiles(bots, { "/srv/bots": BOT_FILE }, config);
-    const folders = await readGuideFolders(short.request);
-    expect(folders.map((f) => ({ bots: f.bots, state: f.state, long: f.long }))).toEqual([
-      { bots: ["pip", "shared"], state: "behind", long: false },
-    ]);
-    expect(short.gets).toEqual(["pip"]);
-    expect(await keepGuidesCurrent(short.request)).toEqual({
-      errors: [],
-      wrote: true,
-      missing: [],
-    });
-    expect(short.sets.map((s) => s.agentId)).toEqual(["pip"]);
-    await keepGuidesCurrent(short.request);
-    expect(short.sets).toHaveLength(1);
-
-    // 9,500 chars fit Pip's 20,000 limit with the section, but pass Shared's 10,000 limit.
-    const long = `# Bots\n${"x".repeat(9_500)}\n`;
-    const limited = fakeWorkspaceFiles(bots, { "/srv/bots": long }, config);
-    expect((await readGuideFolders(limited.request)).map((f) => [f.bots, f.long])).toEqual([
-      [["pip", "shared"], true],
-    ]);
-    await keepGuidesCurrent(limited.request);
-    await keepGuidesCurrent(limited.request, "pip");
-    expect(limited.sets).toEqual([]);
-  });
-
-  it("a trailing \\ makes one group, read and written once under the lowest limit", async () => {
-    expect(
-      guideFolders({
-        agents: [
-          { id: "pip", workspace: "C:\\srv\\bots" },
-          { id: "shared", workspace: "C:\\srv\\bots\\" },
-          { id: "extra", workspace: "C:\\srv\\bots\\\\" },
-          { id: "rootA", workspace: "C:\\" },
-          { id: "rootB", workspace: "C:\\\\" },
-          { id: "rel", workspace: "C:" },
-        ],
-      }),
-    ).toEqual([["pip", "shared", "extra"], ["rootA", "rootB"], ["rel"]]);
-
-    const bots = [
-      { id: "pip", workspace: "C:\\srv\\bots" },
-      { id: "shared", workspace: "C:\\srv\\bots\\" },
-    ];
-    const config = {
-      agents: { list: [{ id: "pip" }, { id: "shared", bootstrapMaxChars: 10_000 }] },
-    };
-    const short = fakeWorkspaceFiles(bots, { "C:\\srv\\bots": BOT_FILE }, config);
-    const folders = await readGuideFolders(short.request);
-    expect(folders.map((f) => ({ bots: f.bots, state: f.state, long: f.long }))).toEqual([
-      { bots: ["pip", "shared"], state: "behind", long: false },
-    ]);
-    expect(short.gets).toEqual(["pip"]);
-    expect(await keepGuidesCurrent(short.request)).toEqual({
-      errors: [],
-      wrote: true,
-      missing: [],
-    });
-    expect(short.sets.map((s) => s.agentId)).toEqual(["pip"]);
-
-    const long = `# Bots\n${"x".repeat(9_500)}\n`;
-    const limited = fakeWorkspaceFiles(bots, { "C:\\srv\\bots": long }, config);
-    expect((await readGuideFolders(limited.request)).map((f) => [f.bots, f.long])).toEqual([
-      [["pip", "shared"], true],
-    ]);
-    await keepGuidesCurrent(limited.request);
-    await keepGuidesCurrent(limited.request, "pip");
-    expect(limited.sets).toEqual([]);
-  });
-
   it("case-only spellings stay two groups, each held to the lowest limit across both", async () => {
-    expect(
-      guideFolders({
-        agents: [
-          { id: "pip", workspace: "/srv/bots" },
-          { id: "otto", workspace: "/srv/Bots/" },
-          { id: "juniper" },
-        ],
-      }),
-    ).toEqual([["pip"], ["otto"], ["juniper"]]);
-
     const bots = [
       { id: "pip", workspace: "/srv/bots" },
       { id: "otto", workspace: "/srv/Bots" },
@@ -932,6 +827,39 @@ describe("workspace folders", () => {
     ]);
     await keepGuidesCurrent(mixed.request);
     expect(mixed.sets.map((s) => s.agentId)).toEqual(["pip"]);
+  });
+
+  it("a case-only sibling's limit holds at the first check and at the one before the write", async () => {
+    const bots = [
+      { id: "pip", workspace: "/srv/bots" },
+      { id: "otto", workspace: "/srv/Bots" },
+    ];
+    const ottoAt = (limit: number) => ({
+      agents: { list: [{ id: "pip" }, { id: "otto", bootstrapMaxChars: limit }] },
+    });
+    // With the section, this fits Pip's own 20,000 limit but not 10,000.
+    const long = `# Bots\n${"x".repeat(9_500)}\n`;
+
+    const lowFirst = fakeWorkspaceFiles(bots, { "/srv/bots": long }, [
+      ottoAt(10_000),
+      ottoAt(20_000),
+    ]);
+    await keepGuidesCurrent(lowFirst.request, "pip");
+    expect(lowFirst.sets).toEqual([]);
+
+    const lowLast = fakeWorkspaceFiles(bots, { "/srv/bots": long }, [
+      ottoAt(20_000),
+      ottoAt(10_000),
+    ]);
+    await keepGuidesCurrent(lowLast.request, "pip");
+    expect(lowLast.sets).toEqual([]);
+
+    const neverLow = fakeWorkspaceFiles(bots, { "/srv/bots": long }, [
+      ottoAt(20_000),
+      ottoAt(20_000),
+    ]);
+    await keepGuidesCurrent(neverLow.request, "pip");
+    expect(neverLow.sets.map((s) => s.agentId)).toEqual(["pip"]);
   });
 
   it("on a fake gateway whose files fold case, the second group's write is refused on its hash, re-reads current, and writes nothing more", async () => {
