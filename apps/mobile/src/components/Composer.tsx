@@ -9,7 +9,9 @@
 // maybe sent. Focus stays in the field after a send, for VoiceOver too, and VoiceOver hears each
 // message's own state as it changes: Sending, Sends when reconnected, Sent. A new task's first
 // message, once core keeps a record of its creation, says what became of it in the new task's
-// chat (`NewTask`). Attachments, "@" and "/", dictation and the send menu are not here yet.
+// chat (`NewTask`). A reply carries the id of the message it answers, as the desktop's does,
+// and choosing Reply puts the focus in the field. Attachments, "@" and "/", dictation and the
+// send menu are not here yet.
 
 import { isStopNow, type Bot, type Run, type Transcript } from "@clawtrate/core";
 import {
@@ -82,6 +84,7 @@ export function Composer({
   connected,
   draftKey,
   autoFocus = false,
+  replyToId = null,
   onSent,
   onCreated,
 }: {
@@ -93,8 +96,10 @@ export function Composer({
   /** Where its draft is kept (`draftKey`). */
   draftKey: string;
   autoFocus?: boolean;
-  /** A message went into the task's outbox. */
-  onSent?: () => void;
+  /** The message the next one sent replies to (`MessageActions`); the field takes the focus. */
+  replyToId?: string | null;
+  /** A message went into the task's outbox, replying to this message or to none. */
+  onSent?: (replyToId: string | null) => void;
   /** The first message created this task. */
   onCreated?: (key: string) => void;
 }) {
@@ -132,6 +137,13 @@ export function Composer({
     }
   });
 
+  // Reply was chosen: the field takes the focus, VoiceOver's too.
+  useEffect(() => {
+    if (!replyToId) return;
+    field.current?.focus();
+    if (field.current) AccessibilityInfo.sendAccessibilityEvent(field.current, "focus");
+  }, [replyToId]);
+
   const stop = (run: Run) => {
     if (taskKey) void send({ type: "stopRun", key: taskKey, runId: run.id }).catch(() => {});
     say(W.stopSaid);
@@ -153,6 +165,7 @@ export function Composer({
     sending.current = true;
     const words = text;
     const where = draftKey;
+    const replyTo = taskKey ? replyToId : null;
     // Kept until the gateway accepts what they become, so iOS ending the app loses none.
     const held = drafts.hold(where, words, taskKey ? undefined : bot.id);
     setText("");
@@ -166,6 +179,7 @@ export function Composer({
           text: words,
           mode: "auto",
           attachmentIds: [],
+          ...(replyTo ? { replyToId: replyTo } : {}),
         });
         held.sent(taskKey, messageId);
         const said =
@@ -176,7 +190,7 @@ export function Composer({
               : first;
         say(said);
         told.current!.set(messageId, said);
-        onSent?.();
+        onSent?.(replyTo);
       } else {
         say(first);
         const { key } = await send({ type: "createTask", botId: bot.id, text: words, label: null });

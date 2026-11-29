@@ -18,6 +18,7 @@ import {
   readingContextOf,
   type FeedEntry,
   type ChatFile,
+  type ReplyReference,
   type Run,
   type SentAttachment,
   type Step,
@@ -41,8 +42,12 @@ export type ChatRow =
       messageKey: string | null;
       /** The files the person sent with it, in the order sent. */
       files: readonly SentAttachment[];
+      /** The gateway's id of its row, what its actions name (`MessageActions`). */
+      messageId?: string;
+      /** The message it replies to, as the gateway's history says. */
+      replyTo?: ReplyReference;
     }
-  | { kind: "bot"; id: string; text: string }
+  | { kind: "bot"; id: string; text: string; messageId?: string }
   /** The files a bot handed over that aren't pictures, under the message that carried them (F-115). */
   | { kind: "files"; id: string; files: readonly ChatFile[] }
   | {
@@ -227,6 +232,8 @@ export function chatRows(
           text,
           messageKey: item.idempotencyKey ?? item.messageId ?? null,
           files,
+          ...(item.messageId ? { messageId: item.messageId } : {}),
+          ...(item.replyTo ? { replyTo: item.replyTo } : {}),
         });
       rows.push(...noteRow(item));
       continue;
@@ -238,7 +245,12 @@ export function chatRows(
     for (const group of groupFeed(entriesOf(item, index), ctx)) {
       if (group.type === "bubble") {
         if (group.ref.messageId) rowOf.set(group.ref.messageId, turn.length);
-        turn.push({ kind: "bot", id: group.key, text: group.ref.text });
+        turn.push({
+          kind: "bot",
+          id: group.key,
+          text: group.ref.text,
+          ...(group.ref.messageId ? { messageId: group.ref.messageId } : {}),
+        });
       } else if (group.type === "action") {
         const line = lineOf(group.call, ctx);
         turn.push({

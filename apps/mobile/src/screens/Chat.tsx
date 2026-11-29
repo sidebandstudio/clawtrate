@@ -18,6 +18,9 @@
 // which, with Try again: above what was loaded, or in the status strip after a drop
 // (`failureInChat`), one place at a time. Pressed, it says "Retrying…" there until
 // the task settles. The note coming or going keeps the reader at the same message.
+// Touching and holding a message offers its actions, its reactions show under it, and
+// a reply names what it answers (`MessageActions`). The message being replied to lives
+// while the chat is open on that task and gateway; sending, Clear or leaving drops it.
 
 import {
   LIVE_UPDATES_NOT_STARTED,
@@ -57,6 +60,15 @@ import { Composer } from "../components/Composer.tsx";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { GatewayEvent } from "../components/GatewayEvent.tsx";
 import { Markdown } from "../components/Markdown.tsx";
+import {
+  HeldMessage,
+  OutboxQuote,
+  ReplyBar,
+  ReplyQuote,
+  SentText,
+  useMessageActions,
+  type MessageEnv,
+} from "../components/MessageActions.tsx";
 import { SentFiles } from "../components/SentFiles.tsx";
 import { Access } from "../components/Access.tsx";
 import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
@@ -129,6 +141,7 @@ function RowView({
   taskKey = "",
   onScreen = false,
   files,
+  actions,
   onEventDisclosureChange,
 }: {
   row: ShownRow;
@@ -137,6 +150,8 @@ function RowView({
   onScreen?: boolean;
   /** For a bot's files: where the history they come from was read, and whether this connection loads them. */
   files?: { drawnOn: ShownStamp; canLoad: boolean } | undefined;
+  /** What its message is held in (`useMessageActions`). */
+  actions?: MessageEnv | null;
   onEventDisclosureChange?: (key: string, open: boolean, toggleY: number | null) => void;
 }) {
   const { c } = useTheme();
@@ -155,7 +170,10 @@ function RowView({
     case "user": {
       const bubble =
         row.text === "" ? null : (
-          <View
+          <HeldMessage
+            env={actions}
+            messageId={row.messageId}
+            side="user"
             testID="turn-user"
             style={{
               alignSelf: "flex-end",
@@ -166,14 +184,20 @@ function RowView({
               paddingHorizontal: 14,
             }}
           >
-            <Txt size={TOUCH.bodyText} color="bubble-user-text" selectable>
-              {row.text}
-            </Txt>
-          </View>
+            <SentText text={row.text} color="bubble-user-text" />
+          </HeldMessage>
         );
-      if (row.files.length === 0) return bubble;
+      const quote = row.replyTo && <ReplyQuote reference={row.replyTo} />;
+      if (row.files.length === 0)
+        return (
+          <>
+            {quote}
+            {bubble}
+          </>
+        );
       return (
         <View style={{ gap: 6 }}>
+          {quote}
           {bubble}
           <SentFiles
             taskKey={taskKey}
@@ -185,7 +209,12 @@ function RowView({
       );
     }
     case "outgoing":
-      return <MessageOut row={row} taskKey={taskKey} />;
+      return (
+        <>
+          <OutboxQuote env={actions} messageId={row.id} />
+          <MessageOut row={row} taskKey={taskKey} />
+        </>
+      );
     case "ending":
       return (
         <Txt
@@ -199,7 +228,10 @@ function RowView({
       );
     case "bot":
       return (
-        <View
+        <HeldMessage
+          env={actions}
+          messageId={row.messageId}
+          side="bot"
           testID="turn-bot"
           style={{
             alignSelf: "flex-start",
@@ -211,7 +243,7 @@ function RowView({
           }}
         >
           <Markdown text={row.text} />
-        </View>
+        </HeldMessage>
       );
     case "files":
       return files ? (
@@ -410,6 +442,15 @@ export function Chat({
   const online = state.connection.status === "connected";
   const link = { connected: online, closed: state.connection.status === "disconnected" };
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
+  const writes = canWrite(state.connection);
+  const draft = draftKey(state.connection, task.key);
+  const actions = useMessageActions({
+    taskKey: task.key,
+    transcript,
+    botName: bot.name,
+    writes,
+    draftKey: draft,
+  });
   // A task opens at its start, its title in view; the reader follows the end
   // once they reach it, as section 18 has it.
   const following = useRef(false);
@@ -688,6 +729,7 @@ export function Chat({
                 taskKey={task.key}
                 onScreen={onScreen.has(rowKey(row))}
                 files={files}
+                actions={actions.env}
                 onEventDisclosureChange={eventDisclosureChanged}
               />
             </View>
@@ -724,6 +766,7 @@ export function Chat({
           }}
           scrollEventThrottle={64}
           onScroll={({ nativeEvent }) => {
+            actions.scrolled();
             const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
             // Before the view has its height, nothing says where the reader is.
             if (layoutMeasurement.height === 0) return;
@@ -831,15 +874,22 @@ export function Chat({
         />
       </View>
       <KeyboardAvoidingView behavior="padding">
-        {canWrite(state.connection) ? (
+        {actions.replying && (
+          <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
+        )}
+        {writes ? (
           <Composer
             bot={bot}
             taskKey={task.key}
             transcript={transcript}
             connected={online}
-            draftKey={draftKey(state.connection, task.key)}
+            draftKey={draft}
             autoFocus={autoFocus}
-            onSent={toEnd}
+            replyToId={actions.replying?.messageId ?? null}
+            onSent={(replied) => {
+              toEnd();
+              if (replied) actions.clearReply(replied);
+            }}
           />
         ) : (
           <Access
@@ -850,6 +900,7 @@ export function Chat({
           />
         )}
       </KeyboardAvoidingView>
+      {actions.sheet}
     </SafeAreaView>
   );
 }

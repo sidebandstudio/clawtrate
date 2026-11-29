@@ -341,6 +341,7 @@ describe("F-557: your picture in the iPhone chat", () => {
       text: "look",
       messageKey: "m1:user",
       files: [{ fileName: "shot.png", mimeType: "image/png", sizeBytes: 111 }],
+      messageId: expect.any(String),
     });
     expect(await load()).toEqual({
       status: "shown",
