@@ -5,6 +5,7 @@
 // control as VoiceOver does, by its role and name, or by its test id as the Simulator checks do.
 
 import {
+  AttachmentStore,
   createBridgeSession,
   MAX_ERROR_JSON_CHARS,
   type BridgeCommand,
@@ -30,6 +31,7 @@ import {
   type FakeGateway,
 } from "../../../packages/core/test/fake-gateway.ts";
 import { READ_SCOPES } from "../../../packages/core/src/scopes.ts";
+import { createAttached } from "../src/attached.ts";
 import { PHONE_CLIENT } from "../src/client-options.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
@@ -137,6 +139,7 @@ function runtimeOf(
   const session = createBridgeSession(client);
   const commands: BridgeCommand[] = [];
   const runtime = {
+    client,
     send: (command: BridgeCommand) => {
       commands.push(command);
       const refused = refuse?.(command);
@@ -146,6 +149,11 @@ function runtimeOf(
     // Where each task history shown was read, as the app's runtime keeps it.
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts,
+    // Files have checks of their own (attachments.test.ts).
+    attached: createAttached(new AttachmentStore({ newId: () => "file" }), {
+      read: async () => "",
+      remove: () => {},
+    }),
   } as unknown as Runtime;
   return { runtime, commands };
 }

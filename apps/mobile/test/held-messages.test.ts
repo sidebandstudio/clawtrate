@@ -5,6 +5,7 @@
 // of what was put on it. A hold is the press-in and the long press iOS reports for it.
 
 import {
+  AttachmentStore,
   createBridgeSession,
   type BridgeCommand,
   type ClawtrateClient,
@@ -32,6 +33,7 @@ import { READ_SCOPES } from "../../../packages/core/src/scopes.ts";
 import { fullDate } from "../../../packages/ui/src/format.ts";
 import { messageOf } from "../../../packages/ui/src/message-words.ts";
 import { historyStamps } from "../src/bot-files.ts";
+import { createAttached } from "../src/attached.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, draftKey, type Drafts } from "../src/drafts.ts";
@@ -238,6 +240,7 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
   const session = createBridgeSession(client);
   const commands: BridgeCommand[] = [];
   const runtime = {
+    client,
     send: (command: BridgeCommand) => {
       commands.push(command);
       return session.apply(command);
@@ -246,6 +249,11 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
     // Where each task history shown was read, as the app's runtime keeps it.
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts,
+    // Files have checks of their own (attachments.test.ts).
+    attached: createAttached(new AttachmentStore({ newId: () => "file" }), {
+      read: async () => "",
+      remove: () => {},
+    }),
   } as unknown as Runtime;
   function Live({ task, state: shape }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);

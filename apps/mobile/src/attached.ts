@@ -1,0 +1,188 @@
+// Files chosen with "+" and not sent yet (F-284, F-285), kept per draft under the same key as
+// its words (`drafts.ts`: the gateway by its identity, and the task), so they follow the draft
+// and are never shown, or sent, on another gateway or task. They are kept in this launch's
+// memory only, never in the Keychain or anywhere that outlasts the app: after iOS ends it the
+// words come back and the files don't, and copies an earlier launch left are deleted
+// (`Pickers.sweep`). A file is the app's copy in its cache (`host/pickers.ts`), read only as its
+// message is sent: into core's store (`AttachmentStore`), whose room core checks before the
+// bytes are read, and from there, as the message takes it, into core's outbox. So no file's
+// content waits in memory with a draft, and the store's time limit never runs out under one. A
+// copy whose content isn't the size it was chosen at goes back marked unreadable. Forget ends
+// what was under way: a pick or a send that lands after it keeps nothing, and deletes its copies.
+
+import { validateAttachmentMeta, type AttachmentStore } from "@clawtrate/core";
+import type { PickedFile, Pickers } from "./host/pickers.ts";
+import { ATTACH_WORDS } from "./presentation/attachments.ts";
+
+/** One chosen file in the composer. */
+export type Chip = {
+  key: string;
+  name: string;
+  mimeType: string;
+  bytes: number;
+  /** The app's copy. */
+  uri: string;
+  /** Why it can't go, apart from the gateway's limits, which are checked as it is drawn. */
+  error: string | null;
+};
+
+export type Attached = {
+  /** A draft's files, in the order chosen; the same list until it changes. */
+  get(draft: string): readonly Chip[];
+  /** Which Forget this is: a pick opened before the next one keeps nothing. */
+  generation(): number;
+  /**
+   * Add files to a draft, after any it has, at most `most` in all. Those past it, and every one
+   * if Forget came after `generation`, aren't kept and their copies are deleted. Gives how many
+   * past `most` weren't kept.
+   */
+  add(
+    draft: string,
+    files: readonly PickedFile[],
+    since?: { generation: number; most: number },
+  ): number;
+  /** Take one away; the app's copy goes with it. */
+  remove(draft: string, key: string): void;
+  /**
+   * Send a draft's files with its message. They leave the draft at once; each is read into
+   * core's store, and `deliver` sends the message with their ids. Sent, the copies are deleted;
+   * refused, the store lets them go and they come back to the draft, ahead of any chosen since,
+   * one that couldn't be read marked so, and the refusal is thrown on. Forgotten meanwhile,
+   * nothing comes back, the copies are deleted, and `Forgotten` is thrown.
+   */
+  send<T>(draft: string, deliver: (ids: string[]) => Promise<T>): Promise<T>;
+  /** Forget every draft's files: the gateway is forgotten. */
+  forget(): void;
+  /** Called after each change to what `get` gives. */
+  subscribe(listener: () => void): () => void;
+};
+
+const NONE: readonly Chip[] = Object.freeze([]);
+
+/** A send that Forget overtook: nothing of it comes back. */
+export class Forgotten extends Error {
+  constructor() {
+    super("Forgotten with its gateway.");
+  }
+}
+
+/** The bytes a base64 text decodes to, as core counts them. */
+const bytesOf = (base64: string) =>
+  Math.floor((base64.length * 3) / 4) - (base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0);
+
+/** A file whose copy couldn't be read as its message was sent. */
+class Unread extends Error {
+  readonly chip: string;
+  constructor(chip: Chip) {
+    super(`${chip.name}: ${ATTACH_WORDS.unread}`);
+    this.chip = chip.key;
+  }
+}
+
+export function createAttached(
+  store: AttachmentStore,
+  pickers: Pick<Pickers, "read" | "remove">,
+): Attached {
+  const drafts = new Map<string, readonly Chip[]>();
+  const listeners = new Set<() => void>();
+  let next = 0;
+  let generation = 0;
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+  const put = (draft: string, chips: readonly Chip[]) => {
+    if (chips.length === 0) drafts.delete(draft);
+    else drafts.set(draft, chips);
+    notify();
+  };
+  const get = (draft: string) => drafts.get(draft) ?? NONE;
+
+  return {
+    get,
+    generation: () => generation,
+    add: (draft, files, since) => {
+      const live = !since || since.generation === generation;
+      const room = live ? Math.max(0, (since?.most ?? Infinity) - get(draft).length) : 0;
+      const kept = files.slice(0, room);
+      for (const file of files.slice(kept.length)) pickers.remove(file.uri);
+      if (kept.length === 0) return live ? files.length : 0;
+      const added = kept.map((file): Chip => {
+        let error: string | null = null;
+        try {
+          validateAttachmentMeta(file.name, file.mimeType);
+        } catch {
+          error = ATTACH_WORDS.cannotName;
+        }
+        next += 1;
+        return { key: `file-${next}`, ...file, error };
+      });
+      put(draft, [...get(draft), ...added]);
+      return files.length - kept.length;
+    },
+    remove: (draft, key) => {
+      const chips = get(draft);
+      const gone = chips.find((each) => each.key === key);
+      if (!gone) return;
+      pickers.remove(gone.uri);
+      put(
+        draft,
+        chips.filter((each) => each !== gone),
+      );
+    },
+    send: async (draft, deliver) => {
+      const at = generation;
+      const taken = get(draft);
+      if (taken.length > 0) put(draft, NONE);
+      const ids: string[] = [];
+      try {
+        for (const chip of taken) {
+          // Room in core's store, by core's own checks, before anything is read.
+          const room = store.reserve({ fileName: chip.name, mimeType: chip.mimeType }, chip.bytes);
+          let content: string | null;
+          try {
+            content = await pickers.read(chip.uri);
+          } catch {
+            content = null;
+          }
+          // Missing, or changed since it was chosen: not what the person picked.
+          if (content === null || bytesOf(content) !== chip.bytes) {
+            room.release();
+            throw new Unread(chip);
+          }
+          const read = content;
+          ids.push(room.commit(() => read).id);
+        }
+        if (at !== generation) throw new Forgotten();
+        const result = await deliver(ids);
+        for (const chip of taken) pickers.remove(chip.uri);
+        return result;
+      } catch (error) {
+        // The message took nothing: what the store holds for it is let go.
+        store.release(ids);
+        if (at !== generation) {
+          for (const chip of taken) pickers.remove(chip.uri);
+          throw new Forgotten();
+        }
+        if (taken.length > 0) {
+          const back = taken.map((chip) =>
+            error instanceof Unread && error.chip === chip.key
+              ? { ...chip, error: ATTACH_WORDS.unread }
+              : chip,
+          );
+          put(draft, [...back, ...get(draft)]);
+        }
+        throw error;
+      }
+    },
+    forget: () => {
+      generation += 1;
+      for (const chips of drafts.values()) for (const chip of chips) pickers.remove(chip.uri);
+      drafts.clear();
+      notify();
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}

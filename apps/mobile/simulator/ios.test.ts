@@ -3004,6 +3004,153 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-112 F-113 F-114 F-292 F-302 F-303: on iPhone, paired with write, a bot's question is a card with its lettered options, their grey second lines, Dismiss and Type your own answer while the chat says Waiting for you; a tap answers it and the card folds to the letter and the answer, several answers go together, a typed answer goes as typed with the field and its Send above the keyboard, and Dismiss folds the card to Dismissed", async () => {
+    const { key } = await gatewayTask("pip", "Question check");
+    const route = "Which route should I plan for Saturday?";
+    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
+    /** Pip asks: the card comes, and its title is brought into view. */
+    const ask = (directive: string): Step[] => [
+      typeInto("composer-field", directive),
+      tap({ id: "send" }),
+      waitFor({ id: "question-card" }, 180_000),
+      scrollTo({ id: "question-title" }, "UP"),
+    ];
+    try {
+      // Paired with write at a protected address of its own, as F-002 pairs.
+      front = await protectedFront(Number(new URL(env.gateway).port));
+      launch({ fresh: true, devGateway: front.url });
+      await steps("questions-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the app's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      await steps("questions-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "bot-pip" }, 60_000),
+        tap({ id: "bot-pip" }),
+        waitFor({ id: "bot-tasks-pip" }, 20_000),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "composer-field" }, 120_000),
+      ]);
+
+      // One question that takes one answer: shown in full, and the chat waits for you.
+      await steps("questions-ask", [
+        ...ask("#ask"),
+        see({ id: "question-title", text: lit(route) }),
+        see({ id: "question-dismiss", text: "Dismiss Pip's question" }),
+        scrollTo(
+          { id: "question-option-A", text: lit("A, Lake loop, 3 miles, mostly flat") },
+          "DOWN",
+        ),
+        scrollTo(
+          { id: "question-option-B", text: lit("B, Ridge trail, 6 miles, one steep climb") },
+          "DOWN",
+        ),
+        scrollTo({ id: "question-option-C", text: "C, Town walk" }, "DOWN"),
+        scrollTo({ id: "question-own" }, "DOWN"),
+        scrollTo({ id: "running-text", text: "Waiting for you" }, "DOWN"),
+      ]);
+      await shoot("question-pending");
+
+      // A tap answers it: the card folds to the letter and the answer, and the run goes on to its end.
+      await steps("questions-answer", [
+        scrollTo({ id: "question-option-A" }, "UP"),
+        tap({ id: "question-option-A" }),
+        waitFor({ id: "question-folded", text: lit(`${route} Answered A, Lake loop.`) }, 60_000),
+        notSee({ id: "question-card" }),
+        waitGone({ id: "running" }, 180_000),
+        scrollTo({ id: "question-folded", text: lit(`${route} Answered A, Lake loop.`) }, "UP"),
+      ]);
+      await shoot("question-answered");
+
+      // Several answers: two chosen, then sent together.
+      await steps("questions-multi", [
+        ...ask("#ask-multi"),
+        scrollTo({ id: "question-hint", text: lit("Choose all that apply.") }, "DOWN"),
+        scrollTo({ id: "question-option-A", text: "A, Rain shell" }, "DOWN"),
+        tap({ id: "question-option-A" }),
+        scrollTo({ id: "question-option-D", text: "D, Map" }, "DOWN"),
+        tap({ id: "question-option-D" }),
+        scrollTo({ id: "question-progress", text: "2 chosen" }, "DOWN"),
+        scrollTo({ id: "question-send", text: "Send answer" }, "DOWN"),
+      ]);
+      await shoot("question-multi");
+      await steps("questions-multi-send", [
+        tap({ id: "question-send" }),
+        waitFor(
+          {
+            id: "question-folded",
+            text: lit("What should go on the packing list? Answered A, Rain shell; D, Map."),
+          },
+          60_000,
+        ),
+        waitGone({ id: "running" }, 180_000),
+      ]);
+
+      // A typed answer goes as typed, from the keyboard's Send. While the keyboard is up, the
+      // field and its round Send are above it, over the composer, which sits on the keyboard.
+      await steps("questions-typed", [
+        ...ask("#ask-text"),
+        scrollTo({ id: "question-own" }, "DOWN"),
+        typeInto("question-own", "Coast weekend"),
+      ]);
+      let seen = "";
+      await until(
+        () => `the card's Send above the keyboard: ${seen}`,
+        async () => {
+          const at = await layout();
+          seen = whereAre(at, "question-send-own", "composer");
+          const send = at.get("question-send-own")?.[0];
+          const composer = at.get("composer")?.[0];
+          return send && composer && send.y2 <= composer.y1 ? true : null;
+        },
+      );
+      await shoot("question-typing");
+      await steps("questions-typed-send", [
+        { pressKey: "Enter" },
+        waitFor(
+          {
+            id: "question-folded",
+            text: lit("What should I call this trip? Type any name. Answered Coast weekend."),
+          },
+          60_000,
+        ),
+        waitGone({ id: "running" }, 180_000),
+      ]);
+
+      // Dismissed: no answer is sent, the card folds to Dismissed, and the run goes on.
+      await steps("questions-dismiss", [
+        ...ask("#ask"),
+        tap({ id: "question-dismiss" }),
+        waitFor({ id: "question-folded", text: lit(`${route} Dismissed.`) }, 60_000),
+        waitGone({ id: "running" }, 180_000),
+      ]);
+      await shoot("question-dismissed");
+
+      // The gateway took each answer as given.
+      const history = await gatewayCall<{ messages?: unknown[] }>("chat.history", {
+        sessionKey: key,
+        limit: 80,
+      });
+      const text = JSON.stringify(history.messages ?? []);
+      for (const answer of [
+        "route: Lake loop",
+        "packing: Rain shell, Map",
+        "trip_name: Coast weekend",
+      ])
+        expect(text).toContain(answer);
+    } finally {
+      await front?.close();
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    }
+  });
+
   it("F-243 F-260 F-283: on iPhone, paired with write, touching and holding a message offers Reply, React, Copy and Select Text; Copy copies it, a reaction shows as a badge under it and goes when pressed again, a reply names the message above the composer and then above the reply, and Select Text's Add to Chat quotes it in the composer, sent as a block quote", async () => {
     const { key } = await gatewayTask("marlow", "Held message check");
     const answer = "The disk is 61% full, and the backups ran at noon.";
