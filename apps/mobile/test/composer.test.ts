@@ -449,26 +449,34 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
     expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
     // Once there, a chat that goes elsewhere, as VoiceOver's scroll takes it, is followed no more.
     await at(2_900, 3_400);
+    // There, what comes in is followed also when a scroll event brings its height first.
+    await sendText(drawn, "And the logs");
+    await at(2_900, 3_700);
+    await at(2_950, 3_700);
+    scroll.scrollToEnd.mockClear();
+    await grow(3_700);
+    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
+    await at(3_200, 3_700);
     const left = async (y: number, height: number) => {
       await at(y, height);
       scroll.scrollToEnd.mockClear();
       await grow(height + 100);
       expect(scroll.scrollToEnd).not.toHaveBeenCalled();
     };
-    await left(1_000, 3_400);
+    await left(1_000, 3_700);
     // Nor on the way there, once the reader drags it, or it has come to rest short of the end.
     await sendText(drawn, "And the backups");
-    await at(1_500, 3_500);
+    await at(1_500, 3_800);
     await act(async () => view().onScrollBeginDrag());
     // At once: what comes in before the drag's first scroll event moves nothing.
     scroll.scrollToEnd.mockClear();
-    await grow(3_550);
+    await grow(3_850);
     expect(scroll.scrollToEnd).not.toHaveBeenCalled();
-    await left(1_400, 3_550);
+    await left(1_400, 3_850);
     await sendText(drawn, "And the rest");
-    await at(1_500, 3_650);
+    await at(1_500, 3_950);
     await act(async () => view().onMomentumScrollEnd());
-    await left(1_400, 3_650);
+    await left(1_400, 3_950);
     client.stop();
   });
 });
