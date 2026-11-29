@@ -18,7 +18,8 @@ import { grantingGateway, openTask } from "../../../packages/core/test/client-ha
 import { GatewayError, until } from "../../../packages/core/test/fake-gateway.ts";
 import { READ_SCOPES } from "../../../packages/core/src/scopes.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
-import { createArrangements, type Arrangements } from "../src/arrangements.ts";
+import { ARRANGEMENTS_KEY, createArrangements, type Arrangements } from "../src/arrangements.ts";
+import { BOT_ACTION_WORDS as W } from "../src/presentation/bot-actions.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Home } from "../src/screens/Home.tsx";
@@ -162,7 +163,9 @@ function prefsGateway(options: { prefs?: unknown; identity?: boolean } = {}) {
   });
   gateway.handlers["sessions.list"] = () => ({ sessions, hasMore: false });
   const kept = { prefs: options.prefs };
-  const durable = () => options.identity !== false;
+  // Whether this connection has a durable user, which a test changes.
+  const identity = { durable: options.identity !== false };
+  const durable = () => identity.durable;
   gateway.handlers["users.prefs.get"] = () =>
     durable()
       ? {
@@ -181,7 +184,35 @@ function prefsGateway(options: { prefs?: unknown; identity?: boolean } = {}) {
     kept.prefs = entries[SIDEBAR_PREF_KEY];
     return { status: "ok" };
   };
-  return { gateway, id, kept };
+  return { gateway, id, kept, identity };
+}
+
+/** An answer held back until the test lets it go. */
+function later() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => (release = resolve));
+  return { promise, release };
+}
+
+/** Hold the next `users.prefs.get` the gateway answers until `release`. */
+function holdNextRead(made: ReturnType<typeof prefsGateway>) {
+  const read = made.gateway.handlers["users.prefs.get"]!;
+  const wait = later();
+  let first = true;
+  made.gateway.handlers["users.prefs.get"] = async (params) => {
+    if (first) {
+      first = false;
+      await wait.promise;
+    }
+    return read(params);
+  };
+  return wait.release;
+}
+
+/** Another of the person's devices changes the arrangement the gateway keeps. */
+function changedElsewhere(made: ReturnType<typeof prefsGateway>, prefs: unknown) {
+  made.kept.prefs = prefs;
+  made.gateway.emit("users.prefs.changed", { profileId: "owner", keys: [SIDEBAR_PREF_KEY] });
 }
 
 /** A phone paired with write (or only read), its bots listed and the gateway named. */
@@ -215,6 +246,8 @@ function settings() {
 type Drawn = {
   renderer: ReactTestRenderer;
   commands: BridgeCommand[];
+  /** What each command answered. */
+  answers: Array<Promise<unknown>>;
   arrangements: Arrangements;
   /** The bots whose new task's chat a held bot's New task opened. */
   newTasks: string[];
@@ -227,9 +260,12 @@ async function draw(
 ): Promise<Drawn> {
   const session = createBridgeSession(client);
   const commands: BridgeCommand[] = [];
+  const answers: Array<Promise<unknown>> = [];
   const send = (command: BridgeCommand) => {
     commands.push(command);
-    return session.apply(command);
+    const answer = session.apply(command);
+    answers.push(answer);
+    return answer;
   };
   const runtime = {
     client,
@@ -262,7 +298,7 @@ async function draw(
     );
   });
   shown.push(renderer);
-  return { renderer, commands, arrangements, newTasks };
+  return { renderer, commands, answers, arrangements, newTasks };
 }
 
 function textOf(node: ReactTestInstance | string): string {
@@ -355,6 +391,8 @@ describe("pinning and hiding a bot on Home, on a connection that writes", () => 
         type: "changeSidebar",
         change: { op: "pin", botId: "otto", pinned: true },
         base: null,
+        // Where it was offered: core sends it nowhere else.
+        stamp: { gatewayId: "gateway-a", target: made.client.state.connection.target },
       },
     ]);
     expect(where(drawn)).toEqual({ pinned: ["otto"], rows: ["pip"] });
@@ -577,5 +615,220 @@ describe("where the gateway keeps none", () => {
     expect(
       drawn.renderer.root.findAll((node) => (node.type as unknown) === "Animated.View"),
     ).toHaveLength(0);
+  });
+});
+
+describe("a choice, checked again when it is made", () => {
+  const notice = (drawn: Drawn) => textOf(one(drawn, "task-notice-text"));
+
+  it("F-014 F-266: a sheet that said This device only never writes to the gateway, even once the gateway keeps one", async () => {
+    const made = await phone({ identity: false });
+    const drawn = await draw(made.client);
+    const sheet = (await hold(drawn, "bot-otto"))!;
+    expect(sheet.options.message).toBe("This device only");
+    made.identity.durable = true;
+    changedElsewhere(made, undefined);
+    await settle(() => made.client.state.sidebar?.status === "ok");
+    await choose(sheet, "Pin");
+    expect(notice(drawn)).toBe(W.changed);
+    expect(prefsSet(made)).toEqual([]);
+    expect(drawn.arrangements.get("gateway-a")).toBeNull();
+    expect(where(drawn)).toEqual({ pinned: [], rows: ["otto", "pip"] });
+  });
+
+  it("F-014 F-027: a Pin offered for a bot another device has since hidden does nothing, and says why", async () => {
+    const made = await phone({ prefs: { pins: [], sections: [], hidden: [], order: [] } });
+    const drawn = await draw(made.client);
+    const sheet = (await hold(drawn, "bot-otto"))!;
+    changedElsewhere(made, { pins: [], sections: [], hidden: ["otto"], order: [], rev: 1 });
+    await settle(() => where(drawn).rows.length === 1);
+    await choose(sheet, "Pin");
+    expect(notice(drawn)).toBe(W.changed);
+    expect(prefsSet(made)).toEqual([]);
+    expect(made.kept.prefs).toMatchObject({ pins: [], hidden: ["otto"] });
+  });
+
+  it("a choice for a bot the gateway no longer lists does nothing, and says why", async () => {
+    const made = await phone();
+    const drawn = await draw(made.client);
+    const sheet = (await hold(drawn, "bot-pip"))!;
+    made.gateway.handlers["agents.list"] = () => ({
+      defaultId: "main",
+      agents: [
+        { id: "main", identity: { name: "Juniper" } },
+        { id: "otto", identity: { name: "Otto" } },
+      ],
+    });
+    made.gateway.dropAll();
+    await settle(
+      () =>
+        made.client.state.connection.gatewayId === "gateway-a" &&
+        !made.client.state.bots.some((bot) => bot.id === "pip"),
+    );
+    await choose(sheet, "Pin");
+    expect(notice(drawn)).toBe(W.changed);
+    expect(prefsSet(made)).toEqual([]);
+  });
+
+  it("F-014: a preference read that failed offers no Pin or Hide, nor a swipe, until the gateway answers", async () => {
+    const made = prefsGateway();
+    const answer = made.gateway.handlers["users.prefs.get"]!;
+    made.gateway.handlers["users.prefs.get"] = () => {
+      throw new GatewayError({ code: "FORBIDDEN", message: "refused" });
+    };
+    const { client } = await openTask({ gateway: made.gateway, key: OTTO_TASK });
+    clients.push(client);
+    await until(
+      () =>
+        client.state.connection.gatewayId === "gateway-a" &&
+        made.gateway.calls("users.prefs.get").length > 0,
+    );
+    // Its refusal reaches the client.
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    const drawn = await draw(client);
+    expect((await hold(drawn, "bot-otto"))!.options.options).toEqual(["New task", "Cancel"]);
+    expect(
+      drawn.renderer.root.findAll((node) => (node.type as unknown) === "Animated.View"),
+    ).toHaveLength(0);
+    made.gateway.handlers["users.prefs.get"] = answer;
+    changedElsewhere(made, undefined);
+    await settle(() => client.state.sidebar?.status === "ok");
+    expect((await hold(drawn, "bot-otto"))!.options.options).toEqual([
+      "New task",
+      "Pin",
+      "Hide from sidebar",
+      "Cancel",
+    ]);
+  });
+});
+
+describe("one change at a time, and only where it was offered", () => {
+  it("F-014: a Pin still on its way never lands after a later Unpin", async () => {
+    const made = await phone();
+    const drawn = await draw(made.client);
+    const release = holdNextRead(made);
+    await choose((await hold(drawn, "bot-otto"))!, "Pin");
+    expect(where(drawn).pinned).toEqual(["otto"]);
+    await choose((await hold(drawn, "pin-otto"))!, "Unpin");
+    expect(where(drawn).pinned).toEqual([]);
+    await act(async () => release());
+    await settle(() => made.client.state.sidebar?.prefs?.rev === 2);
+    expect(made.kept.prefs).toMatchObject({ pins: [], rev: 2 });
+    expect(where(drawn)).toEqual({ pinned: [], rows: ["otto", "pip"] });
+  });
+
+  it("F-014: a change waiting its turn goes only to the gateway it was offered on, never to another at the address", async () => {
+    const made = await phone();
+    const drawn = await draw(made.client);
+    const release = holdNextRead(made);
+    await choose((await hold(drawn, "bot-otto"))!, "Pin");
+    await choose((await hold(drawn, "bot-pip"))!, "Hide from sidebar");
+    made.id.value = "gateway-b";
+    made.gateway.dropAll();
+    await settle(() => made.client.state.connection.gatewayId === "gateway-b");
+    await act(async () => release());
+    await settle(() => drawn.commands.filter((c) => c.type === "changeSidebar").length === 2);
+    await act(async () => void (await Promise.allSettled(drawn.answers)));
+    expect(prefsSet(made)).toEqual([]);
+    expect(made.kept.prefs).toBeUndefined();
+    expect(where(drawn)).toEqual({ pinned: [], rows: ["otto", "pip"] });
+  });
+
+  it("F-244: a row swiped open closes when another device takes its bot out of the rows", async () => {
+    const made = await phone({ prefs: { pins: [], sections: [], hidden: [], order: [] } });
+    const drawn = await draw(made.client);
+    await swipe(drawn, "otto", -120);
+    expect(has(drawn, "swipe-pin-otto")).toBe(true);
+    changedElsewhere(made, { pins: ["otto"], sections: [], hidden: [], order: [], rev: 1 });
+    await settle(() => where(drawn).pinned.includes("otto"));
+    changedElsewhere(made, { pins: [], sections: [], hidden: [], order: [], rev: 2 });
+    await settle(() => where(drawn).rows.includes("otto"));
+    expect(has(drawn, "swipe-pin-otto")).toBe(false);
+  });
+});
+
+describe("what a change says of itself", () => {
+  const notice = (drawn: Drawn) => textOf(one(drawn, "task-notice-text"));
+
+  it("F-027: a Hide the gateway refuses is never said as done", async () => {
+    const made = await phone();
+    made.gateway.handlers["users.prefs.set"] = () => {
+      throw new GatewayError({ code: "UNAVAILABLE", message: "store busy" });
+    };
+    const drawn = await draw(made.client);
+    await choose((await hold(drawn, "bot-otto"))!, "Hide from sidebar");
+    await settle(() => has(drawn, "task-notice-text"));
+    expect(native.announced).toEqual([notice(drawn)]);
+    expect(notice(drawn)).toMatch(/^Couldn't hide Otto\. /);
+  });
+
+  it("F-014: a change whose answer the connection lost says it couldn't be confirmed, and the next read shows what the gateway kept", async () => {
+    const made = await phone();
+    const keep = made.gateway.handlers["users.prefs.set"]!;
+    made.gateway.handlers["users.prefs.set"] = (params) => {
+      // Kept, and the connection drops before the answer goes.
+      keep(params);
+      made.gateway.handlers["users.prefs.set"] = keep;
+      made.gateway.dropAll();
+      return new Promise(() => {});
+    };
+    const drawn = await draw(made.client);
+    await choose((await hold(drawn, "bot-otto"))!, "Pin");
+    await settle(() => has(drawn, "task-notice-text"));
+    expect(notice(drawn)).toBe(W.unconfirmed("Otto"));
+    await settle(() => where(drawn).pinned.includes("otto"));
+    expect(made.kept.prefs).toMatchObject({ pins: ["otto"], rev: 1 });
+  });
+
+  it("F-014: a change this iPhone couldn't save says so, shows nothing, and isn't said as done", async () => {
+    const made = await phone({ identity: false });
+    const broken = {
+      get: () => null,
+      set: () => {
+        throw new Error("the disk is full");
+      },
+    };
+    const drawn = await draw(made.client, createArrangements(broken));
+    await choose((await hold(drawn, "bot-otto"))!, "Hide from sidebar");
+    expect(notice(drawn)).toBe("Couldn't hide Otto. This iPhone couldn't save it.");
+    expect(native.announced).toEqual([notice(drawn)]);
+    expect(where(drawn)).toEqual({ pinned: [], rows: ["otto", "pip"] });
+    expect(drawn.arrangements.get("gateway-a")).toBeNull();
+  });
+
+  it("F-027: hidden on this device only, a pinned bot keeps its pin and its place, and Unhide puts it back there", async () => {
+    const made = await phone({ identity: false });
+    const drawn = await draw(made.client);
+    await choose((await hold(drawn, "bot-otto"))!, "Pin");
+    await choose((await hold(drawn, "bot-pip"))!, "Pin");
+    expect(where(drawn).pinned).toEqual(["otto", "pip"]);
+    await choose((await hold(drawn, "pin-otto"))!, "Hide from sidebar");
+    expect(where(drawn)).toEqual({ pinned: ["pip"], rows: [] });
+    expect(native.announced).toEqual(["Otto is hidden. Hidden bots keep working."]);
+    await press(one(drawn, "hidden-toggle"));
+    await press(one(drawn, "unhide-otto"));
+    expect(where(drawn)).toEqual({ pinned: ["otto", "pip"], rows: [] });
+  });
+
+  it("F-027: a Hide past the 32 hidden bots this device keeps is refused and takes nothing with it", async () => {
+    const old = Array.from({ length: 32 }, (_, index) => `gone-${index}`);
+    const store = settings();
+    store.set(
+      ARRANGEMENTS_KEY,
+      JSON.stringify({
+        "gateway-a": {
+          usedAt: 1,
+          prefs: { pins: ["otto"], sections: [], hidden: old, order: [] },
+        },
+      }),
+    );
+    const made = await phone({ identity: false });
+    const drawn = await draw(made.client, createArrangements(store));
+    expect(where(drawn)).toEqual({ pinned: ["otto"], rows: ["pip"] });
+    await choose((await hold(drawn, "pin-otto"))!, "Hide from sidebar");
+    expect(notice(drawn)).toBe("Couldn't hide Otto. At most 32 bots can be hidden.");
+    expect(native.announced).toEqual([notice(drawn)]);
+    expect(where(drawn)).toEqual({ pinned: ["otto"], rows: ["pip"] });
+    expect(drawn.arrangements.get("gateway-a")).toMatchObject({ pins: ["otto"], hidden: old });
   });
 });

@@ -69,6 +69,7 @@ vi.mock("react-native", async () => {
     }),
     KeyboardAvoidingView: "KeyboardAvoidingView",
     useWindowDimensions: () => native.window,
+    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       sendAccessibilityEvent: (node: unknown, event: string) => {
@@ -400,12 +401,13 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
     expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: true });
     expect(input.focus).toHaveBeenCalled();
     expect(native.focused).toEqual([input]);
-    // Sent only once the gateway has it: until then, Sending (#4).
-    expect(native.announced).toEqual(["Sending"]);
+    // Sent only once the gateway has it: until then, Sending (#4). The run's start is the
+    // status line's to say.
+    expect(native.announced).toEqual(["Otto is working", "Sending"]);
     expect(field(drawn).props.value).toBe("");
     answer.resolve({ runId: "run-1", status: "started" });
     await settle(() => transcript().outbox[0]?.status === "sent");
-    expect(native.announced).toEqual(["Sending", "Sent"]);
+    expect(native.announced).toEqual(["Otto is working", "Sending", "Sent"]);
     client.stop();
   });
 
@@ -457,11 +459,15 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
     await sendText(drawn, "And the backups");
     await at(1_500, 3_500);
     await act(async () => view().onScrollBeginDrag());
-    await left(1_400, 3_500);
+    // At once: what comes in before the drag's first scroll event moves nothing.
+    scroll.scrollToEnd.mockClear();
+    await grow(3_550);
+    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+    await left(1_400, 3_550);
     await sendText(drawn, "And the rest");
-    await at(1_500, 3_600);
+    await at(1_500, 3_650);
     await act(async () => view().onMomentumScrollEnd());
-    await left(1_400, 3_600);
+    await left(1_400, 3_650);
     client.stop();
   });
 });
@@ -509,6 +515,7 @@ describe("sending (F-075, F-106, F-287)", () => {
     gateway.dropAll();
     await settle(() => client.state.connection.status !== "connected");
     await sendText(drawn, "While you were away");
+    native.announced = native.announced.filter((words) => words !== "Otto is working");
     expect(native.announced).toEqual(["Sends when reconnected"]);
     expect(one(drawn, "outgoing-waiting").props.accessibilityLabel).toBe(
       "While you were away, Sends when reconnected",
@@ -531,7 +538,13 @@ describe("sending (F-075, F-106, F-287)", () => {
     };
     await sendText(drawn, "Try this");
     await settle(() => transcript().outbox[0]?.status === "failed");
-    expect(native.announced).toEqual(["Sending", "Failed to send"]);
+    // The run it would have started ended as the desktop says it (`lifecycleWords`).
+    expect(native.announced).toEqual([
+      "Otto is working",
+      "Sending",
+      "Failed to send",
+      "Otto couldn't finish",
+    ]);
     expect(one(drawn, "outgoing-waiting").props.accessibilityLabel).toBe(
       "Try this, Failed to send",
     );
@@ -1178,7 +1191,8 @@ describe("Stop (F-097)", () => {
     await press(one(drawn, "stop"));
     expect(texts(drawn, "stopping")).toEqual(["Stopping…"]);
     expect(all(drawn, "stop")).toHaveLength(0);
-    expect(native.announced).toEqual(["Sending", "Sent", "Stopping"]);
+    // "Stopping" once: the run's own lifecycle says it, as core has it stopping.
+    expect(native.announced).toEqual(["Otto is working", "Sending", "Sent", "Stopping"]);
     await settle(() => gateway.calls("chat.abort").length === 1);
     const { runId } = gateway.calls("chat.abort")[0] as { runId: string };
     gateway.emit("chat", { runId, sessionKey: KEY, seq: 2, state: "aborted", stopReason: "rpc" });

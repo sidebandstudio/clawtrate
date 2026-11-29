@@ -45,6 +45,7 @@ import {
 import { Composer, reachable, type NeedsYou, type Notice } from "./Composer.tsx";
 import {
   currentRun,
+  lifecycleWords,
   outgoingBubbles,
   statusLineFor,
   userMessageAfter,
@@ -899,22 +900,6 @@ function needsYouOf(
     return { kind: "approval", text: `${bot.name} needs your approval to run a command` };
   if (oldest?.kind === "question")
     return { kind: "question", text: `${bot.name} asked you a question` };
-  return null;
-}
-
-/** The lifecycle words the announcer speaks for a run (section 2). */
-function lifecycleWords(bot: Bot, run: Run | undefined, last: Run | undefined): string | null {
-  if (run) {
-    if (run.state === "stopping") return "Stopping";
-    if (run.state === "waiting" || run.pendingCards.length > 0)
-      return `${bot.name} is waiting for you`;
-    return `${bot.name} is working`;
-  }
-  // An ending nothing established is not announced as one.
-  if (!last || !last.outcomeKnown) return null;
-  if (last.state === "stopped") return "Stopped";
-  if (last.state === "completed") return `${bot.name} finished`;
-  if (last.state === "failed") return `${bot.name} couldn't finish`;
   return null;
 }
 

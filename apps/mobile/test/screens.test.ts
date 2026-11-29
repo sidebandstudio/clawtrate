@@ -506,7 +506,12 @@ describe("the iPhone chat's rows", () => {
       kind: "running",
       id: "running",
       text: "The gateway reports a run for Otto.",
+      name: "Otto",
       tone: "live",
+      state: "working",
+      badge: null,
+      shimmer: true,
+      callId: null,
     });
     const done = chatRows(
       task("agent:otto:disk", at, { status: "done" }),
@@ -520,22 +525,33 @@ describe("the iPhone chat's rows", () => {
 
   it("never says a cached task is working while the connection is lost or closed, and says which", () => {
     const cached = task("agent:otto:disk", at, { status: "running" });
+    // Blocked, as the desktop's line is while the connection is lost, and still.
+    const lastSeen = {
+      name: "Otto",
+      state: "blocked",
+      badge: "blocked",
+      shimmer: false,
+      callId: null,
+    };
     expect(
       runningWords(cached, transcript([]), "Otto", { connected: false, closed: false }),
     ).toEqual({
       text: "Reconnecting. Last seen working",
       tone: "lost",
+      ...lastSeen,
     });
     expect(
       runningWords(cached, transcript([]), "Otto", { connected: false, closed: true }),
     ).toEqual({
       text: "Disconnected. Last seen working",
       tone: "off",
+      ...lastSeen,
     });
     // A task opened while offline has no transcript: the gateway's row says what was last seen.
     expect(runningWords(cached, undefined, "Otto", { connected: false, closed: true })).toEqual({
       text: "Disconnected. Last seen working",
       tone: "off",
+      ...lastSeen,
     });
     // With a run loaded, the status line's words, closed or dropped.
     const live = {
@@ -561,7 +577,17 @@ describe("the iPhone chat's rows", () => {
     );
     expect(rows.slice(-2)).toEqual([
       { kind: "bot", id: "live:run-1", text: "Half a reply" },
-      { kind: "running", id: "running", text: "Writing", tone: "live" },
+      {
+        kind: "running",
+        id: "running",
+        text: "Writing",
+        name: "Otto",
+        tone: "live",
+        state: "thinking",
+        badge: null,
+        shimmer: true,
+        callId: null,
+      },
     ]);
   });
 

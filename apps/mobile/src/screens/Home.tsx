@@ -224,8 +224,11 @@ export function Home({
   const [refreshing, setRefreshing] = useState(false);
   const actions = useBotActions({ state, onNewTask });
   const model = homeModel(state, seen, now, kept, actions.arrangement);
-  // The row swiped open: one at a time, closed by a scroll or a tap on any row.
+  // The row swiped open: one at a time, closed by a scroll or a tap on any row, and when its bot
+  // leaves the rows, as one pinned or hidden on another device does.
   const [swiped, setSwiped] = useState<string | null>(null);
+  const listedRows = [...model.rows, ...model.sections.flatMap((section) => section.rows)];
+  if (swiped !== null && !listedRows.some((row) => row.bot.id === swiped)) setSwiped(null);
   const [hiddenOpen, setHiddenOpen] = useState(false);
   const everyBotHidden =
     model.hidden.length > 0 &&

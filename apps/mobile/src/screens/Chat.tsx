@@ -8,7 +8,8 @@
 // its actions as a card in the engine's words that opens in place (`ActionCard`),
 // the reader's place held while it opens, and what a running task
 // is doing follow, with your messages core holds until history has them and
-// how a run you stopped ended (presentation/outbox.ts). Jump to latest takes a
+// how a run you stopped ended (presentation/outbox.ts), a waiting one's buttons
+// acting where the chat was opened (`useShelf`). Jump to latest takes a
 // reader who is not at the end there. At the foot, above the keyboard, is the
 // composer where the connection writes, and until then the read-only
 // explanation with its request for access (`Access`). Nothing shown
@@ -67,8 +68,10 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { BotFiles } from "../components/BotFiles.tsx";
 import { Composer } from "../components/Composer.tsx";
-import { useReduceMotion } from "../components/reduce-motion.ts";
+import { useOutside } from "../components/ComposerMenu.tsx";
+import { useReduceMotion } from "../components/motion.ts";
 import { Outgoing } from "../components/Outgoing.tsx";
+import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { GatewayEvent } from "../components/GatewayEvent.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import {
@@ -91,7 +94,8 @@ import {
 import { AskedLine, QuestionCard, type FieldRow } from "../components/QuestionCard.tsx";
 import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
-import { Button, Dot, Txt } from "../components/ui.tsx";
+import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
+import { Button, Txt } from "../components/ui.tsx";
 import { useGatewayRead, useOpenedOn } from "../gateway-read.ts";
 import { generationOf } from "../host/secrets.ts";
 import { scrubAction } from "../presentation/action-details.ts";
@@ -101,8 +105,10 @@ import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { canLoadFiles } from "../presentation/bot-files.ts";
 import { rowsOnScreen } from "../presentation/sent-files.ts";
+import { scrollToShow } from "../presentation/status-line.ts";
 import { failureInChat, refreshNoteShown, refreshNoteWords } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
 import { chatRows, runningWords } from "../transcript.ts";
 import { withOutgoing, type OutgoingRow, type ShownRow } from "../presentation/outbox.ts";
 import {
@@ -137,6 +143,7 @@ function redactRow(
     return { ...row, files: row.files.map((file) => ({ ...file, name: redact(file.name) })) };
   if (row.kind === "event" && row.eventText !== undefined)
     return { ...row, text: redact(row.text), eventText: redact(row.eventText) };
+  if (row.kind === "running") return { ...row, text: redact(row.text), name: redact(row.name) };
   return { ...row, text: redact(row.text) };
 }
 
@@ -146,6 +153,8 @@ const NEAR_END = 96;
 /** The title's key among the rows whose places are kept. */
 const TASK_LINE = "task-line";
 const rowKey = (row: ChatShownRow) => `${row.kind}:${row.id}`;
+/** The status line's key among the rows (`rowKey`). */
+const STATUS_LINE = "running:running";
 /** Your messages, in history or still in the outbox. */
 const mine = (row: ChatShownRow) => row.kind === "user" || row.kind === "outgoing";
 
@@ -161,17 +170,18 @@ type OpenedEvent = {
   newBelow: boolean;
 };
 
-/** Your message in the outbox, with its files and core's commands under it. */
+/** Your message in the outbox, with its files and core's commands under it (`useShelf`). */
 function MessageOut({
   row,
   taskKey,
   onScreen,
+  shelf,
 }: {
   row: OutgoingRow;
   taskKey: string;
   onScreen: boolean;
+  shelf: Shelf | undefined;
 }) {
-  const { send } = useRuntime();
   return (
     <Outgoing
       row={row}
@@ -180,9 +190,8 @@ function MessageOut({
           <SentFiles taskKey={taskKey} messageKey={row.id} files={row.files} onScreen={onScreen} />
         )
       }
-      onAction={(command) =>
-        void send({ type: command, key: taskKey, messageId: row.id }).catch(() => {})
-      }
+      note={shelf?.notes.get(row.id) ?? null}
+      onAction={(command) => shelf?.act(row.id, command)}
     />
   );
 }
@@ -285,11 +294,15 @@ function RowView({
   actions,
   cards,
   column = { above: false, below: false },
+  line,
   onEventDisclosureChange,
+  shelf,
   ring,
 }: {
   row: ShownRow;
   taskKey?: string;
+  /** What a waiting message's buttons do (`useShelf`). */
+  shelf?: Shelf;
   /** The row has come on screen: its pictures are read. */
   onScreen?: boolean;
   /** For a bot's files: where the history they come from was read, and whether this connection loads them. */
@@ -299,6 +312,8 @@ function RowView({
   /** What an action's card reads (`useActionCards`), and the cards it sits between. */
   cards?: ActionCards | null;
   column?: Column;
+  /** For the status line: its bot, whether it is on screen, and what a tap on it does. */
+  line?: { bot: Bot; onScreen: boolean; onShow: (() => void) | null };
   onEventDisclosureChange?: (
     key: string,
     open: boolean,
@@ -394,7 +409,7 @@ function RowView({
       return (
         <>
           <OutboxQuote env={actions} messageId={row.id} />
-          <MessageOut row={row} taskKey={taskKey} onScreen={onScreen} />
+          <MessageOut row={row} taskKey={taskKey} onScreen={onScreen} shelf={shelf} />
         </>
       );
     case "ending":
@@ -471,25 +486,9 @@ function RowView({
         />
       );
     case "running":
-      return (
-        <View
-          testID="running"
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: S["space-2"],
-            paddingHorizontal: 14,
-          }}
-        >
-          <Dot
-            tone={row.tone === "live" ? "connected" : row.tone === "lost" ? "connecting" : "off"}
-            testID={`running-dot-${row.tone}`}
-          />
-          <Txt testID="running-text" size={S["text-sm"]} color={row.warn ? "warn" : "text-muted"}>
-            {row.text}
-          </Txt>
-        </View>
-      );
+      return line ? (
+        <StatusLine line={row} bot={line.bot} onScreen={line.onScreen} onShow={line.onShow} />
+      ) : null;
   }
 }
 
@@ -637,12 +636,17 @@ export function Chat({
   const link = { connected: online, closed: state.connection.status === "disconnected" };
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const writes = canWrite(state.connection);
+  // A touch on the chat above the composer closes its "/" or "@" menu.
+  const outside = useOutside();
   // A task opens at its start, its title in view; the reader follows the end
   // once they reach it, as section 18 has it.
   const following = useRef(false);
   // A scroll to the end made here is on its way: the places it passes don't end the following, so
   // what comes in meanwhile is followed too. The reader's own drag ends it.
   const heading = useRef(false);
+  // A tap on the status line is bringing its card into view, to this place: until the scroll
+  // settles there or the reader takes over, nothing it passes near the end follows the end.
+  const revealing = useRef<number | null>(null);
   const openedEvent = useRef<OpenedEvent | null>(null);
   // An event was closed: once the content shrinks, a reader left at the end follows it.
   const closedEvent = useRef(false);
@@ -661,6 +665,8 @@ export function Chat({
   const returning = useRef<Returning>(null);
   // The messages with files that have been on screen: their pictures are read.
   const [onScreen, setOnScreen] = useState<ReadonlySet<string>>(() => new Set());
+  // The status line is inside the view: only then does it move.
+  const [lineOnScreen, setLineOnScreen] = useState(false);
 
   // The task is open while its chat is on screen; what reads it waits until it is (`taskOpen`).
   const [taskOpen, setTaskOpen] = useState(false);
@@ -695,6 +701,20 @@ export function Chat({
     opened,
   });
   const cards = useActionCards(task.key, transcript, state.connection, opened, taskOpen);
+  // A waiting message's buttons; Edit puts it back in the field, with its reply, and the focus.
+  const [edited, setEdited] = useState(0);
+  const shelf = useShelf({
+    taskKey: task.key,
+    transcript,
+    botName: bot.name,
+    connection: state.connection,
+    opened,
+    replying: actions.replying,
+    onEdited: (quote) => {
+      if (quote) actions.env?.reply(quote);
+      setEdited((count) => count + 1);
+    },
+  });
 
   // The strip's phase: after a drop it says what failed, and the chat doesn't repeat it.
   const phase = useSyncPhase(state, task.key);
@@ -702,6 +722,8 @@ export function Chat({
   const retry = useTaskRetry(task.key, transcript, online);
   const failed = retry.shown;
   const inChat = failureInChat(state, phase);
+  // The run's line says what was last seen until the task has caught up with this connection.
+  const fresh = { ...link, current: liveFlags(state, phase, task.key).current };
   const tryAgain = (testID: string) => (
     <Button
       label={retry.pending ? W.retrying : W.tryAgain}
@@ -716,7 +738,7 @@ export function Chat({
   const rows: ChatShownRow[] = transcript
     ? withQuestions(
         withOutgoing(
-          chatRows(task, transcript, bot.name, now, link),
+          chatRows(task, transcript, bot.name, now, fresh, redact),
           transcript,
           online,
           bot.name,
@@ -751,6 +773,16 @@ export function Chat({
   const hasConversation =
     items > 0 || rows.some((row) => ["bot", "outgoing", "question", "asked"].includes(row.kind));
   const running = rows.find((row) => row.kind === "running");
+  // The card of the action the status line names, which a tap on the line brings into view.
+  const runningCall = running?.kind === "running" ? running.callId : null;
+  const runningCard =
+    runningCall === null
+      ? undefined
+      : rows.find(
+          (row) => row.kind === "action" && row.calls.some((call) => call.id === runningCall),
+        );
+  const lineTarget = runningCard ? rowKey(runningCard) : null;
+  useRunAnnouncement(bot.name, transcript, redact);
   const note = refreshNoteShown(state, phase, failed) ? refreshNoteWords(failed) : null;
   // The note is above every row: when it comes, goes or changes, the rows move at the same width,
   // and the reader goes back to the same place as after a change of width. Before the rows
@@ -907,6 +939,16 @@ export function Chat({
   const look = () => {
     const { view } = extent.current;
     if (view === 0) return;
+    const line = boxes.current.get(STATUS_LINE);
+    setLineOnScreen(
+      line !== undefined &&
+        running !== undefined &&
+        rowsOnScreen(
+          [{ key: "running", y: bodyTop.current + line.y, height: line.height }],
+          scrollY.current + PROTECTED_BAND,
+          view - PROTECTED_BAND,
+        ).length > 0,
+    );
     const withFiles = new Set(
       rows.flatMap((row) =>
         (row.kind === "user" || row.kind === "outgoing") && row.files.length > 0
@@ -959,16 +1001,58 @@ export function Chat({
     setAtEnd(end);
   };
 
+  // The key of the card a tap on the status line brings into view, as last drawn.
+  const shownTarget = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    shownTarget.current = lineTarget;
+  }, [lineTarget]);
+  /**
+   * A tap on the status line: its action's card comes into view by the smallest scroll, and isn't
+   * opened (7.8). The reader is no longer following the end. Made once, so the line is drawn
+   * again only when whether it has a card to bring changes; it reads the chat as now.
+   */
+  const [onShowRunning] = useState(() => () => {
+    const target = shownTarget.current;
+    const box = target === null ? undefined : boxes.current.get(target);
+    if (!box) return;
+    const { view, content } = extent.current;
+    const y = scrollToShow(
+      { y: bodyTop.current + box.y, height: box.height },
+      scrollY.current,
+      view,
+      content,
+      PROTECTED_BAND + S["space-2"],
+    );
+    if (y === null) return;
+    openedEvent.current = null;
+    following.current = false;
+    heading.current = false;
+    revealing.current = y;
+    returning.current = nextReturning(returning.current, { kind: "reader-scrolled" });
+    scroller.current?.scrollTo({ y, animated: true });
+    scrollY.current = y;
+  });
+  const line = {
+    bot,
+    onScreen: lineOnScreen,
+    onShow: lineTarget === null ? null : onShowRunning,
+  };
+
   // Each draw keeps only the rows it draws: one with none lets go of every row.
   const draw = drawn();
   let body: ReactNode;
   if (!online && !hasConversation) {
     // Nothing loaded to show; what the task was last seen doing is still said.
-    const last = runningWords(task, transcript, bot.name, link);
+    const last = runningWords(task, transcript, bot.name, fresh, redact);
     body = (
       <View>
         <Empty title={W.waitingTitle} body={W.waitingBody} />
-        {last && <RowView row={redactRow({ kind: "running", id: "running", ...last }, redact)} />}
+        {last && (
+          <RowView
+            row={redactRow({ kind: "running", id: "running", ...last }, redact)}
+            line={{ bot, onScreen: false, onShow: null }}
+          />
+        )}
       </View>
     );
   } else if (transcript && failed?.status === "error" && (!hasConversation || rows.length === 0)) {
@@ -1091,6 +1175,10 @@ export function Chat({
                     row.kind === "action" ? cards?.drawn : actions.env?.drawn,
                     above,
                     below,
+                    // The status line, again only when what it draws beside its words changes.
+                    row.kind === "running" ? bot : null,
+                    row.kind === "running" && line.onScreen,
+                    row.kind === "running" && line.onShow !== null,
                     ringed === rowKey(row),
                     reduce,
                   ],
@@ -1103,7 +1191,9 @@ export function Chat({
                       actions={actions.env}
                       cards={cards}
                       column={{ above, below }}
+                      line={line}
                       onEventDisclosureChange={eventDisclosureChanged}
+                      shelf={shelf}
                       ring={ringed === rowKey(row) ? { reduce, done: unring } : undefined}
                     />
                   ),
@@ -1118,6 +1208,7 @@ export function Chat({
 
   const toEnd = () => {
     openedEvent.current = null;
+    revealing.current = null;
     following.current = true;
     heading.current = !atEnd;
     returning.current = nextReturning(returning.current, { kind: "reader-scrolled" });
@@ -1129,7 +1220,7 @@ export function Chat({
       edges={["top", "bottom", "left", "right"]}
       style={{ flex: 1, backgroundColor: c.bg }}
     >
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1 }} onTouchStart={outside.tap}>
         <ScrollView
           ref={scroller}
           testID="transcript"
@@ -1157,7 +1248,13 @@ export function Chat({
             const end = left < (held?.newBelow ? 1 : NEAR_END);
             if (held?.newBelow ? end : !end && held?.positioned) openedEvent.current = null;
             if (end) heading.current = false;
-            following.current = (end || heading.current) && openedEvent.current === null;
+            // The reveal settles where it was going.
+            if (revealing.current !== null && Math.abs(contentOffset.y - revealing.current) < 1)
+              revealing.current = null;
+            following.current =
+              (end || heading.current) &&
+              openedEvent.current === null &&
+              revealing.current === null;
             setAtEnd(end);
             scrollY.current = contentOffset.y;
             place.current = keptPlace(returning.current, place.current, laidOut(), scrollY.current);
@@ -1165,9 +1262,13 @@ export function Chat({
           }}
           onMomentumScrollEnd={() => {
             heading.current = false;
+            revealing.current = null;
           }}
           onScrollBeginDrag={() => {
+            // A drag on the way to the end stops the following now, not at the next scroll event.
+            if (heading.current) following.current = false;
             heading.current = false;
+            revealing.current = null;
             openedEvent.current = null;
             bringCard.current = false;
             drags.current += 1;
@@ -1285,6 +1386,9 @@ export function Chat({
             autoFocus={autoFocus}
             replyToId={actions.replying?.messageId ?? null}
             quote={actions.replying}
+            focusAt={edited}
+            outside={outside}
+            onStarted={(replied) => replied && actions.clearReply(replied)}
             onSent={(replied, messageId, chosen) => {
               toEnd();
               if (replied) actions.clearReply(replied);

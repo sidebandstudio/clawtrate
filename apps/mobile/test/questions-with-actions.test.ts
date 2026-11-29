@@ -217,6 +217,7 @@ function fakePickers() {
     photos: async (): Promise<Picked> => (pickers.asked.push("photos"), { status: "cancelled" }),
     camera: async (): Promise<Picked> => (pickers.asked.push("camera"), { status: "cancelled" }),
     read: async () => toBase64(NOTES),
+    write: async () => "file:///cache/Edited/notes",
     remove: () => {},
     sweep: () => {},
   };

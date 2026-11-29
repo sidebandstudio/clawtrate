@@ -10,7 +10,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Animated, Pressable, View, type GestureResponderEvent } from "react-native";
 import { endsOpen, isSwipe, SWIPE_ACTION_WIDTH, swipeOffset } from "../presentation/swipe.ts";
 import { S, useTheme } from "../theme/index.ts";
-import { useReduceMotion } from "./Creature.tsx";
+import { useReduceMotion } from "./motion.ts";
 import { Txt } from "./ui.tsx";
 
 export type SwipeAction = {

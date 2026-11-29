@@ -2,14 +2,17 @@
 // opens the system's sheet, headed by its name, with New task where the connection writes, Pin or
 // Unpin, and Hide from sidebar (Unhide for a hidden bot); swiping a row gives Pin or Unpin and Hide;
 // VoiceOver gets the same choices as the row's actions. A change goes where the arrangement lives
-// (presentation/bot-actions.ts): to the gateway through core (`changeSidebar`, a compare-and-set),
-// shown at once and put back with the gateway's words if refused, or to this phone's own for that
-// gateway (arrangements.ts), where the sheet says "This device only". A choice acts only on the
-// gateway it was offered on, and a hold opens the sheet only when Home stayed still under the
-// finger. A newer sheet takes an older one's place. Every word handed to the system, and every
-// announcement, is scrubbed of the credentials this host holds (`redact`).
+// (presentation/bot-actions.ts): to the gateway through core (`changeSidebar`, a compare-and-set,
+// stamped with the gateway it was offered on), one at a time, shown at once and put back with the
+// gateway's words if refused, or to this phone's own for that gateway (arrangements.ts), where the
+// sheet says "This device only". A choice acts only while its gateway, its bot, where the
+// arrangement is kept and what the bot offers are as they were when it was offered, and a hold
+// opens the sheet only when Home stayed still under the finger. A newer sheet takes an older one's
+// place. A Hide is said once it is kept. Every word handed to the system, and every announcement,
+// is scrubbed of the credentials this host holds (`redact`).
 
 import {
+  CONNECTION_CHANGED_AFTER_SEND,
   gatewayStamp,
   sameStamp,
   type Bot,
@@ -27,6 +30,7 @@ import {
   botActionWords,
   botSheet,
   changeFor,
+  placeOf,
   shownArrangement,
   spokenBotWords,
   stillPending,
@@ -44,6 +48,15 @@ import { HOLD_MS, TaskNotice, type HeldRow } from "./TaskActions.tsx";
 
 /** Where a bot is shown on Home. */
 type BotPlace = { pinned: boolean; hidden: boolean };
+/** Where a choice was offered: the gateway, and whether its arrangement was the gateway's. */
+type Offer = { at: GatewayStamp; synced: boolean };
+
+/**
+ * The change to the gateway's arrangement going now, per client: the next starts once it settles,
+ * so it starts from what the gateway kept of the one before (a slow Pin never lands after a later
+ * Unpin), even after Home was drawn again.
+ */
+const saving = new WeakMap<object, Promise<unknown>>();
 
 export function useBotActions({
   state,
@@ -64,10 +77,10 @@ export function useBotActions({
   const still = stillPending(pending, state.sidebar, stamp);
   if (still !== pending) setPending(still);
   const [notice, setNotice] = useState<{ text: string; tone: "danger" } | null>(null);
-  // The state as it is now, for a choice made later.
-  const latest = useRef({ state, onNewTask });
+  // What Home drew last, for a choice made later.
+  const latest = useRef({ onNewTask, pending: still });
   useEffect(() => {
-    latest.current = { state, onNewTask };
+    latest.current = { onNewTask, pending: still };
   });
   const mounted = useRef(false);
   // The owner of Home's sheets: putting them away never closes another screen's.
@@ -104,30 +117,50 @@ export function useBotActions({
     say(words);
   };
 
-  /** Act on a choice offered on `at`: on that gateway, where its arrangement lives now. */
-  const act = (bot: Bot, action: BotAction, at: GatewayStamp) => {
-    const now = latest.current.state;
-    if (!sameStamp(at, gatewayStamp(now.connection)))
-      return tell(TASK_ACTION_WORDS.connectionChanged);
+  /**
+   * Act on a choice offered on `offer`, read again from core's state now: only on that gateway,
+   * for a bot still there, kept where it was, and offering that choice still.
+   */
+  const act = (bot: Bot, action: BotAction, offer: Offer) => {
+    const now = client.store.get();
+    const at = gatewayStamp(now.connection);
+    if (!sameStamp(offer.at, at)) return tell(TASK_ACTION_WORDS.connectionChanged);
+    const writes = canWrite(now.connection);
+    const where = arrangementPlace(now.sidebar, writes, at.gatewayId);
+    const local = arrangements.get(at.gatewayId);
+    const shown = shownArrangement(where, now.sidebar, local, latest.current.pending, at);
+    if (
+      !now.bots.some((each) => each.id === bot.id) ||
+      where.synced !== offer.synced ||
+      !botActions({ writes, editable: where.editable, ...placeOf(shown, bot.id) }).includes(action)
+    )
+      return tell(W.changed);
     if (action === "new") return latest.current.onNewTask(bot.id);
-    const where = arrangementPlace(now.sidebar, canWrite(now.connection), at.gatewayId);
-    if (!where.editable) return tell(TASK_ACTION_WORDS.connectionChanged);
     const change = changeFor(action, bot.id);
     const refused = (failure: unknown) =>
       tell(`Couldn't ${W.failed(action, bot.name)}. ${refusalWords(failure, redact)}`);
-    if (action === "hide") say(W.hidden(bot.name));
+    const kept = () => {
+      if (action === "hide") say(W.hidden(bot.name));
+    };
     if (!where.synced) {
       try {
         arrangements.change(at.gatewayId!, change);
       } catch (failure) {
-        refused(failure);
+        return refused(failure);
       }
-      return;
+      return kept();
     }
     // Shown at once; refused, the row goes back and the line says why.
     const entry: PendingChange = { at, change };
     setPending((all) => [...all, entry]);
-    void send({ type: "changeSidebar", change, base: arrangements.get(at.gatewayId) }).then(
+    const saved = (saving.get(client) ?? Promise.resolve()).then(() =>
+      send({ type: "changeSidebar", change, base: arrangements.get(at.gatewayId), stamp: at }),
+    );
+    saving.set(
+      client,
+      saved.catch(() => {}),
+    );
+    void saved.then(
       () => {
         // Shown until Home draws what the gateway took, or newer.
         const settled = client.store.get().sidebar;
@@ -137,11 +170,16 @@ export function useBotActions({
             ? all.map((each) => (each === entry ? { ...each, settled } : each))
             : all.filter((each) => each !== entry),
         );
+        kept();
       },
       (failure: unknown) => {
         if (!mounted.current) return;
         setPending((all) => all.filter((each) => each !== entry));
-        if (sameStamp(at, gatewayStamp(latest.current.state.connection))) refused(failure);
+        if (!sameStamp(at, gatewayStamp(client.store.get().connection))) return;
+        // The answer was lost: what the gateway kept shows once it is read again.
+        if (failure instanceof Error && failure.message === CONNECTION_CHANGED_AFTER_SEND)
+          return tell(W.unconfirmed(bot.name));
+        refused(failure);
       },
     );
   };
@@ -150,7 +188,7 @@ export function useBotActions({
   const held = (bot: Bot, shown: BotPlace): HeldRow => {
     const actions = botActions({ writes, editable: place.editable, ...shown });
     if (actions.length === 0 || stamp.gatewayId === null) return {};
-    const at = stamp;
+    const offer: Offer = { at: stamp, synced: place.synced };
     return {
       delayLongPress: HOLD_MS,
       onPressIn: () => {
@@ -173,7 +211,7 @@ export function useBotActions({
           (index) => {
             if (index === sheet.cancelButtonIndex || ticket !== asked.current) return;
             const action = actions[index];
-            if (action) act(bot, action, at);
+            if (action) act(bot, action, offer);
           },
         );
       },
@@ -183,7 +221,7 @@ export function useBotActions({
       })),
       onAccessibilityAction: ({ nativeEvent }) => {
         const action = actions.find((each) => each === nativeEvent.actionName);
-        if (action) act(bot, action, at);
+        if (action) act(bot, action, offer);
       },
     };
   };
@@ -194,7 +232,7 @@ export function useBotActions({
    */
   const swipe = (bot: Bot, done: () => void): SwipeAction[] => {
     if (stamp.gatewayId === null) return [];
-    const at = stamp;
+    const offer: Offer = { at: stamp, synced: place.synced };
     return swipeActions(
       botActions({ writes, editable: place.editable, pinned: false, hidden: false }),
     ).map((action) => ({
@@ -203,7 +241,7 @@ export function useBotActions({
       tone: action === "hide" ? "neutral" : "accent",
       onPress: () => {
         done();
-        act(bot, action, at);
+        act(bot, action, offer);
       },
     }));
   };
@@ -211,8 +249,8 @@ export function useBotActions({
   /** A hidden bot's Unhide, or null where the arrangement can't change. */
   const unhide = (bot: Bot): (() => void) | null => {
     if (!place.editable || stamp.gatewayId === null) return null;
-    const at = stamp;
-    return () => act(bot, "unhide", at);
+    const offer: Offer = { at: stamp, synced: place.synced };
+    return () => act(bot, "unhide", offer);
   };
 
   return {

@@ -3,11 +3,13 @@
 // is asked; Camera asks for the camera, as iOS does the first time, only once Camera is chosen,
 // on a device that has one (`modules/clawtrate-camera`); Files is the document picker. Each gives
 // the app a copy in its cache, read only when the message is sent and deleted once it no longer
-// needs it (`attached.ts`). Photos asks the system for its compatible form of each, so a HEIC
+// needs it (`attached.ts`); a file a held message gives back to be edited becomes such a copy
+// again (`write`). Photos asks the system for its compatible form of each, so a HEIC
 // photo comes as the JPEG the system makes of it, which every bot can read; nothing else makes a
 // picture smaller. A camera photo is a JPEG at quality 0.8, so a 12-megapixel one fits the
 // gateway's picture limit. A file goes by the name, type and size of the copy handed over.
 
+import { fromBase64 } from "@clawtrate/core";
 import * as DocumentPicker from "expo-document-picker";
 import { Directory, File, Paths } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
@@ -34,14 +36,18 @@ export type Pickers = {
   files(): Promise<Picked>;
   /** A copy's content as base64. */
   read(uri: string): Promise<string>;
+  /** Keep a file given back to be edited, from its base64, as a new copy; the copy's address. */
+  write(content: string): Promise<string>;
   /** Let go of a copy: only the app's own, in its cache, is ever deleted. */
   remove(uri: string): void;
   /** Delete the copies an earlier launch left: no file chosen then is kept for this one. */
   sweep(): void;
 };
 
+/** The folder for copies of files given back to be edited (`write`). */
+const EDITED = "Edited";
 /** The folders in the app's cache the pickers put their copies in, and nothing else. */
-const COPIES = ["ImagePicker", "DocumentPicker"];
+const COPIES = ["ImagePicker", "DocumentPicker", EDITED];
 
 /** The type a file goes as when its picker names none, as the desktop's. */
 const UNTYPED = "application/octet-stream";
@@ -71,6 +77,8 @@ function picked(uri: string, name: string | null | undefined, mimeType: string |
 }
 
 export function createPickers(device: CameraCheck): Pickers {
+  /** Copies written in this launch; the folder is swept at the next (`sweep`). */
+  let written = 0;
   return {
     photos: async (most) => {
       const result = await ImagePicker.launchImageLibraryAsync({
@@ -117,6 +125,15 @@ export function createPickers(device: CameraCheck): Pickers {
       };
     },
     read: (uri) => new File(uri).base64(),
+    write: async (content) => {
+      const bytes = fromBase64(content);
+      if (!bytes) throw new Error("The file's content isn't base64.");
+      const folder = new Directory(Paths.cache, EDITED);
+      folder.create({ intermediates: true, idempotent: true });
+      const copy = folder.createFile(`${Date.now()}-${(written += 1)}`, null);
+      await copy.write(bytes);
+      return copy.uri;
+    },
     remove: (uri) => {
       if (!uri.startsWith(Paths.cache.uri)) return;
       try {

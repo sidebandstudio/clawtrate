@@ -28,6 +28,7 @@ import { historyStamps } from "../src/bot-files.ts";
 import type * as ActionCardModule from "../src/components/ActionCard.tsx";
 import type * as MarkdownModule from "../src/components/Markdown.tsx";
 import type * as MessageActionsModule from "../src/components/MessageActions.tsx";
+import type * as StatusLineModule from "../src/components/StatusLine.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts } from "../src/drafts.ts";
@@ -44,7 +45,7 @@ type Sheet = {
 const native = vi.hoisted(() => ({
   sheets: [] as Sheet[],
   copied: [] as string[],
-  /** What was drawn, in order: a message, its markdown, your words, an action's card. */
+  /** What was drawn, in order: a message, its markdown, your words, an action's card, the status line. */
   drew: [] as string[],
   /** The addresses handed to the system to open. */
   opened: [] as string[],
@@ -131,6 +132,17 @@ vi.mock("../src/components/MessageActions.tsx", async (load) => {
     SentText: (props: Parameters<typeof real.SentText>[0]) => {
       native.drew.push(`yours ${props.text}`);
       return createElement(real.SentText, props);
+    },
+  };
+});
+vi.mock("../src/components/StatusLine.tsx", async (load) => {
+  const { createElement } = await import("react");
+  const real = await load<typeof StatusLineModule>();
+  return {
+    ...real,
+    StatusLine: (props: Parameters<typeof real.StatusLine>[0]) => {
+      native.drew.push(`line ${props.line.text}`);
+      return createElement(real.StatusLine, props);
     },
   };
 });
@@ -434,6 +446,26 @@ describe("#55: a long chat while a reply streams", () => {
     // The streaming reply is drawn again, with what it wrote; nothing else is.
     expect(native.drew).toEqual(["message live", "markdown Looking at the backups."]);
     expect(all(renderer, "turn-bot").map(textOf)).toContain("Looking at the backups.");
+    client.stop();
+  });
+
+  it("draws the status line again only when its phrase changes, and nothing else for it", async () => {
+    const { client, renderer, stream, emit } = await opened();
+    await stream("Looking at");
+    await until(() => all(renderer, "turn-bot").some((node) => textOf(node) === "Looking at"));
+    // Drawn once for each phrase it has said.
+    const said = native.drew.filter((each) => each.startsWith("line"));
+    expect(said.slice(-2)).toEqual(["line Thinking", "line Writing"]);
+    expect(new Set(said).size).toBe(said.length);
+    native.drew = [];
+    // The reply streams on, the phrase the same: the line isn't drawn again.
+    await stream(" the backups.");
+    expect(native.drew).toEqual(["message live", "markdown Looking at the backups."]);
+    native.drew = [];
+    // An action starts: the line alone is drawn again, with its words.
+    await emit("tool", { phase: "start", name: "exec", toolCallId: "c9", args: { command: "ls" } });
+    expect(native.drew).toEqual([`line ${textOf(one(renderer, "running-text"))}`]);
+    expect(native.drew).not.toEqual(["line Writing"]);
     client.stop();
   });
 

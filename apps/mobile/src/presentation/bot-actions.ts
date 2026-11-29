@@ -4,9 +4,9 @@
 // desktop rail's rule (`useRoster` in packages/ui/src/roster.ts, which the phone can't import: it
 // keeps its arrangement in a browser's storage): the gateway's once it holds one, or once a
 // connection that writes would start it; else this phone's own, said "This device only". A change
-// is core's (`applySidebarChange`), the one the gateway's store makes, so a change on its way to the
-// gateway shows at once as the gateway will hold it, and goes again if the gateway refuses it.
-// components/BotActions.tsx draws it. Pure, so the unit tests cover it.
+// to the gateway's is core's (`applySidebarChange`), the one the gateway's store makes, so a change
+// on its way to the gateway shows at once as the gateway will hold it, and goes again if the
+// gateway refuses it. components/BotActions.tsx draws it. Pure, so the unit tests cover it.
 
 import {
   applySidebarChange,
@@ -96,6 +96,15 @@ export function shownArrangement(
   return shown;
 }
 
+/** Where a bot is in an arrangement: hidden, or pinned and not hidden. */
+export function placeOf(
+  arrangement: SidebarPrefs | null,
+  botId: string,
+): { pinned: boolean; hidden: boolean } {
+  const hidden = arrangement?.hidden.includes(botId) ?? false;
+  return { pinned: !hidden && (arrangement?.pins.includes(botId) ?? false), hidden };
+}
+
 /** What a bot offers: New task, Pin or Unpin, Hide or Unhide. */
 export type BotAction = "new" | "pin" | "unpin" | "hide" | "unhide";
 
@@ -141,6 +150,11 @@ export const BOT_ACTION_WORDS = {
   hidden: (botName: string) => `${botName} is hidden. Hidden bots keep working.`,
   /** What a refusal says the phone couldn't do, as the desktop's rail says it. */
   failed: (action: Exclude<BotAction, "new">, botName: string) => `${action} ${botName}`,
+  /** A choice whose bot, or where its arrangement is kept, changed since it was offered. */
+  changed: "Home changed since this was shown, so nothing was done. Look again, then try again.",
+  /** A change sent whose answer the connection lost: the gateway's next read shows what it kept. */
+  unconfirmed: (botName: string) =>
+    `Couldn't confirm the change to ${botName}. Home shows what the gateway kept once it reconnects.`,
 } as const;
 const W = BOT_ACTION_WORDS;
 

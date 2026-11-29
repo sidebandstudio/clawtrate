@@ -17,7 +17,6 @@ import {
 import { memo, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { Easing } from "react-native";
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, Path, Rect } from "react-native-svg";
-import { useReduceMotion } from "./reduce-motion.ts";
 import {
   avatarElement,
   avatarFrame,
@@ -26,9 +25,7 @@ import {
   type AvatarFrame,
   type AvatarSvgOptions,
 } from "../presentation/avatar.ts";
-
-// Moved to its own module so screens that draw no creature can ask it too; kept here for its users.
-export { useReduceMotion };
+import { useReduceMotion } from "./motion.ts";
 
 type ShapeProps = { shape: AvatarShape; options: AvatarSvgOptions };
 
