@@ -15,9 +15,9 @@ const BUNDLE = "dev.clawtrate.mobile";
 const GATEWAY = "ws://127.0.0.1:47001";
 const INSTANCE = "ios-454545454545";
 
-const dir = tempDir("launch-pin-");
-const log = join(dir, "runs");
-const reports = join(dir, "reports");
+// Made by the suite, so where it is skipped there is none to remove.
+let log: string;
+let reports: string;
 
 /** The runs of `xcrun simctl` the stand-in saw: the zone each got, and its subcommand's arguments. */
 const runs = () =>
@@ -32,6 +32,9 @@ const runs = () =>
 // The stand-in is a shell script, and the Simulator checks run only on a Mac.
 describe.skipIf(process.platform === "win32")("each launch of the app", () => {
   beforeAll(() => {
+    const dir = tempDir("launch-pin-");
+    log = join(dir, "runs");
+    reports = join(dir, "reports");
     mkdirSync(reports);
     // The device's process list shows the app as 4242, and `launch` says it started it as 4242.
     writeFileSync(
