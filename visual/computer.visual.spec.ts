@@ -264,6 +264,9 @@ const SCENES: Scene[] = [
     ready: async (page) => {
       await panel(page).getByRole("button", { name: "Prepare it again" }).click();
       await expect(panel(page).getByTestId("computer-prepare-failed")).toBeVisible();
+      // The prepare's own reason, open behind its "i".
+      await panel(page).getByRole("button", { name: "About the gateway's reason" }).click();
+      await expect(panel(page).locator("#computer-desktop-prepare-failed-why")).toBeVisible();
     },
   },
   {
