@@ -268,7 +268,10 @@ export function bootDevice(
     const started = now();
     const until = started + limit(args);
     for (let asked = 0; ; asked++) {
-      const result = runStep(args, until - now());
+      // A pause can overrun on a loaded machine. Past the budget, `runStep` says so itself.
+      const left = until - now();
+      if (left <= 0 && until < deadline) throw notShutDown();
+      const result = runStep(args, left);
       if (!result) throw notShutDown();
       if (result.status === 0 || /current state: Shutdown\b/.test(result.stderr)) return;
       if (!/current state: Shutting Down\b/.test(result.stderr)) output(args, result);

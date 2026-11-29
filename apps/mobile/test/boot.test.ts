@@ -93,7 +93,7 @@ const stop = ([args, limitMs]: Run, seconds = limitMs / 1000, printed = "") =>
 /**
  * `bootDevice` against a stand-in that gives these results in turn, with each run and its time
  * limit, and each pause. Its clock moves on by each run's whole limit when the run was stopped,
- * otherwise by the time the run took, and by each pause.
+ * otherwise by the time the run took, and by each pause and how long it overran (`pauseLate`).
  */
 function simulator(...results: Answer[]) {
   const runs: Run[] = [];
@@ -116,10 +116,11 @@ function simulator(...results: Answer[]) {
       () => clock,
       (ms) => {
         paused.push(ms);
-        clock += ms;
+        clock += ms + made.pauseLate;
       },
     );
-  return { runs, logged, paused, boot };
+  const made = { runs, logged, paused, boot, pauseLate: 0 };
+  return made;
 }
 
 describe("bootDevice", () => {
@@ -819,6 +820,32 @@ describe("bootDevice within its 30-minute budget", () => {
     );
     expect(simctl.runs.slice(3)).toEqual([SHUTDOWN, [SHUTDOWN[0], 25_000]]);
   });
+
+  it.each([
+    ["a shutdown's limit", [0, 0], NOT_SHUT_DOWN, ""],
+    ["the budget", [9.5, 5.5], OUT_OF_TIME, `, then no time was left for simctl shutdown ${UDID}`],
+  ])(
+    "asks no shutdown once a pause that overran has passed %s",
+    (_, [boot, wait], failed, noted) => {
+      const simctl = simulator(
+        after(boot!, ok()),
+        after(wait!, ok(ALREADY)),
+        ...(boot ? [stopped(ok()), after(5, SHUTTING_DOWN)] : [SHUTTING_DOWN]),
+        refused("Shutting Down"),
+        ok(),
+      );
+      simctl.pauseLate = 10 * 60_000;
+      expect(simctl.boot).toThrow(
+        new Error(
+          `${failed}: ${boot ? `${stop(UI)}, then ` : ""}${LIGHT} found it shutting down after its boot, ` +
+            `then simctl shutdown ${UDID} found it still shutting down after 0 s${noted}.`,
+        ),
+      );
+      expect(simctl.paused).toEqual([5_000]);
+      expect(simctl.runs.at(-1)![1]).toBeGreaterThan(0);
+      expect(simctl.runs).toHaveLength(boot ? 5 : 4);
+    },
+  );
 
   it("fails naming the budget when it runs out while a shutdown waits for the device", () => {
     const simctl = simulator(
