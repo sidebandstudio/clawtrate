@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { ClawtrateClient } from "../src/client.ts";
 import type { ClawtrateHost } from "../src/host.ts";
 import { READ_SCOPES } from "../src/scopes.ts";
-import { FAST, URL_A } from "./client-harness.ts";
+import { FAST, KEY, URL_A, openTask } from "./client-harness.ts";
 import {
   FakeGateway,
   GatewayError,
@@ -21,9 +21,9 @@ const SECRET = 'make-believe-"device"-credential';
 /** The request id a gateway that echoes the token answers with. */
 const ECHOED_ID = `up-${SECRET}`;
 
-async function readClient(host: Partial<ClawtrateHost> = {}) {
-  const gateway = new FakeGateway();
-  const storage = memoryStorage({
+/** This device's saved pairing, read access only, with the made-up token. */
+const readPairing = () =>
+  memoryStorage({
     connection: JSON.stringify({ url: URL_A, token: null }),
     [tokenKey(URL_A)]: JSON.stringify({
       token: SECRET,
@@ -31,6 +31,10 @@ async function readClient(host: Partial<ClawtrateHost> = {}) {
       heldScopes: READ_SCOPES,
     }),
   });
+
+async function readClient(host: Partial<ClawtrateHost> = {}) {
+  const gateway = new FakeGateway();
+  const storage = readPairing();
   const client = new ClawtrateClient({ ...testHost(gateway, storage), ...host }, FAST);
   await client.start();
   await until(() => client.state.connection.status === "connected");
@@ -121,6 +125,28 @@ describe("an access request's answer that repeats the device token", () => {
       await until(() => client.state.connection.upgrade.status === "error");
       expect(shown(client)).not.toContain(SECRET);
       expect(client.state.connection.upgrade.error).toBe(
+        "Access could not be requested: token [credential] is not allowed here",
+      );
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("keeps the token out of a message that waited for the access, which still says why it wasn't sent", async () => {
+    const { client, gateway, transcript } = await openTask({
+      storage: readPairing(),
+      held: READ_SCOPES,
+    });
+    try {
+      gateway.handlers["device.scopes.requestUpgrade"] = () => {
+        throw new GatewayError({
+          code: "UNAVAILABLE",
+          message: `token ${SECRET} is not allowed here`,
+        });
+      };
+      client.sendMessage(KEY, "Read the notes.");
+      await until(() => transcript().outbox[0]?.status === "failed");
+      expect(transcript().outbox[0]?.error).toBe(
         "Access could not be requested: token [credential] is not allowed here",
       );
     } finally {

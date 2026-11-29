@@ -3828,7 +3828,7 @@ export class ClawtrateClient {
             return;
           }
           settled();
-          this.failAccess(new AccessRequestError("error", errorMessage(error)));
+          this.failAccess(new AccessRequestError("error", this.scrub(errorMessage(error))));
         },
       );
   }
