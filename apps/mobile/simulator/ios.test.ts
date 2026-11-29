@@ -17,9 +17,12 @@ import {
   defaultAvatar,
   firstChoice,
   INBOUND_MEDIA_ROUTE,
+  INTERACTIVE_SCOPES,
   pictureWithChoice,
   plainPreview,
   READ_AGAIN_TRIES,
+  DISCOVERY_NOT_READY,
+  LIVE_UPDATES_NOT_STARTED,
   type AvatarChoice,
 } from "@clawtrate/core";
 import {
@@ -37,43 +40,54 @@ import {
   CONNECT_WORDS,
   pairingLede,
   PRODUCT_NAME,
+  scopeWords,
   SLOGAN,
 } from "../src/presentation/connect-words.ts";
 import { ENSEMBLE } from "../src/presentation/ensemble.ts";
 import { noTasksBody, TASK_WORDS } from "../src/presentation/summary.ts";
 import { CONVERSATION_WORDS } from "../src/presentation/conversation-words.ts";
+import { DETAIL_TOGGLE_SLOP, STRIP_HEIGHT } from "../src/presentation/strip.ts";
 import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-files.ts";
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
+import { DETAIL_SHOWN_CHARS, detailText } from "../../../packages/ui/src/strip-detail.ts";
 import { addressWords, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
 import { WebSocket, WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
+import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
 import { LINK_WORDS } from "../src/markdown.ts";
 import { DARK, LIGHT, TOUCH } from "../src/theme/tokens.ts";
 import {
   activate,
+  APP_LOG_TOTAL_MS,
+  attemptsNotice,
   appLog,
+  appLogRecords,
   backInFront,
+  backWhereItWas,
   closeWithin,
   containerHits,
+  countAttempts,
   deadPort,
-  describeConnections,
-  describeFrontRequests,
   devGateway,
   devices,
   displays,
   echoingGateway,
   env,
+  farPictureSteps,
+  farReadProblems,
   gatewayCall,
   holdStreamCompletion,
   infoPlist,
   inject,
   launch,
   layout,
+  lookWords,
+  leaving,
   lit,
   measuredWindows,
   moves,
@@ -85,13 +99,18 @@ import {
   relay,
   pasteboard,
   pictureFailure,
+  pictureReasons,
+  setPasteboard,
   protectedFront,
   protocolFiveGateway,
   Proxy,
   quit,
-  reconnectedOnce,
+  readPictureFar,
+  reconnecting,
   reduceMotion,
   reinstall,
+  retriedAtOnce,
+  RETRY_AT_ONCE_MS,
   running,
   rgb,
   screen,
@@ -102,22 +121,33 @@ import {
   shoot,
   stampPattern,
   steps,
+  stillWords,
   switcherSnapshot,
   tap,
   tapsTaken,
   tapUntilGone,
+  tapUntilShown,
   textSize,
+  timedAppLog,
   transcriptLinkTap,
+  triedPictureAgain,
   typeInto,
   until,
+  viewerFailure,
   waitFor,
   waitGone,
+  whereAre,
   workspaceFor,
   type FrontRequest,
+  type RelayFrame,
   type ReportLine,
   type Step,
 } from "./harness.ts";
+import { F017_RUN, f020Runs, startHeld, triedAgain, type HeldRun } from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
+import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
+import { instanceReads, ranOn } from "./openclaw-version.ts";
+import { coverWhileBlocked } from "./switcher-block.ts";
 
 type SessionRow = {
   key: string;
@@ -165,22 +195,57 @@ async function storedAt(sessionKey: string, text: string): Promise<number> {
   return message.timestamp;
 }
 
-/** A run in a task, as the gateway's owner starts one; resolves when it has ended. */
-function runOnGateway(botId: string, key: string, message: string): Promise<string> {
-  return openclaw([
-    "agent",
-    "--agent",
-    botId,
-    "--session-key",
-    key,
-    "--message",
-    message,
-    "--thinking",
-    "low",
-    "--timeout",
-    "960",
-    "--json",
-  ]);
+/**
+ * A run in a task, as the gateway's owner starts one, held open (`holdStreamCompletion`) until the
+ * check releases it. Its `--timeout`, the run's limit and the CLI's wait, comes from `run`'s flows
+ * (`startHeld`), so it covers the hold and the wait for the run's end after release (#1102).
+ */
+function runOnGateway(run: HeldRun, botId: string, key: string, message: string) {
+  const unhold = holdStreamCompletion(key);
+  onTestFinished(unhold);
+  const start = (timeoutS: number) =>
+    openclaw([
+      "agent",
+      "--agent",
+      botId,
+      "--session-key",
+      key,
+      "--message",
+      message,
+      "--thinking",
+      "low",
+      "--timeout",
+      String(timeoutS),
+      "--json",
+    ]);
+  return startHeld(run, start, unhold);
+}
+
+/** `bot`'s working avatar on Home, if `shown` has one: an `avatar-working` in the bot's row. */
+function workingAvatar(shown: Awaited<ReturnType<typeof layout>>, bot: string) {
+  const row = shown.get(`bot-${bot}`)?.[0];
+  return (
+    row &&
+    shown
+      .get("avatar-working")
+      ?.find((b) => b.y1 >= row.y1 - 4 && b.y2 <= row.y2 + 4 && b.x1 >= row.x1)
+  );
+}
+
+/**
+ * Fails unless `bot`'s avatar moves in `region` (`moves`). A look that saw no motion says what it
+ * saw and whether the avatar was still working on screen afterwards (#500). Each look is noted.
+ */
+async function expectMoving(
+  bot: string,
+  region: { x1: number; y1: number; x2: number; y2: number },
+  pointsWide: number,
+  note: (line: string) => void,
+) {
+  const look = await moves(region, pointsWide);
+  note(lookWords(look));
+  if (look.answer === "still")
+    throw new Error(stillWords(look, workingAvatar(await layout(), bot) !== undefined));
 }
 
 /**
@@ -200,7 +265,17 @@ async function creaturesAtFoot(screenId: string): Promise<boolean> {
 }
 
 const hostOf = (url: string) => url.replace(/^ws:\/\//, "");
+/** What a first pairing at a protected address asks for: the interactive tier, in its order. */
+const INTERACTIVE = [...INTERACTIVE_SCOPES];
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * How long a scroll in a chat's transcript may take (#570). What it looks for can be several
+ * screens away, past a message cut at its bound, and on a hosted runner each look, swipe and settle
+ * takes about 16 s (#1050), so `scrollTo`'s 30 s fits one swipe: F-063 ran out near the top of that
+ * message, with the note it scrolled to still below. 180 s fits ten, as for the largest text size.
+ * A scroll stops once its target is in view, so a passing check takes no longer.
+ */
+const TRANSCRIPT_SCROLL_MS = 180_000;
 /**
  * How long a scroll may take while the text is at its largest size. Each row is then several
  * times taller, so reaching a row takes several times as many swipes, and on a hosted runner
@@ -208,6 +283,21 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * licenses step's five swipes, these scrolls get 180 s instead of `scrollTo`'s 30 s.
  */
 const LARGEST_TEXT_SCROLL_MS = 180_000;
+/**
+ * How long a scroll in the Settings sheet may take. The sheet is a little taller than the screen,
+ * so each of its rows is a swipe or two away. Maestro looks before each swipe and not after the
+ * last, so one swipe takes two looks, and on a hosted runner each look, swipe and settle takes
+ * about 16 s (#1050). `scrollTo`'s 30 s left no room for a slow look: F-519 ran out with the row
+ * already in view (#774). 120 s fits two swipes, three looks, at 40 s a cycle, about ten times the
+ * local pace. A scroll stops once its row is in view, so a passing check takes no longer.
+ */
+const SETTINGS_SCROLL_MS = 120_000;
+/**
+ * How long iOS's share sheet may take to fill in, and each part of its header after it. On a loaded
+ * runner it took most of a minute (#963), and once its empty frame was up for over a minute with
+ * nothing drawn in it (#1201). So it gets three times the minute it had.
+ */
+const SHARE_SHEET_MS = 180_000;
 
 function expectSwitcherCover({
   data,
@@ -277,6 +367,8 @@ let five: Awaited<ReturnType<typeof protocolFiveGateway>>;
 let echo: Awaited<ReturnType<typeof echoingGateway>>;
 let deviceId = "";
 let started = 0;
+/** Which OpenClaw this job runs on, read once from the gateway and said once (#1115). */
+let openclawRun: Promise<ReportLine> | null = null;
 /** The check's own reading task, and when its first message was stored. */
 let reading: { key: string; title: string };
 let firstNoteAt = 0;
@@ -306,8 +398,16 @@ const MAIL_LINE = "Write [to the team](mailto:someone@example.com) for a copy.";
  */
 const beside = (words: string) => ` \\u2066?\\(${words}\\)\\u2069?`;
 let browserUrl = "";
-/** The listener's GETs by path, and whether each carried a credential. */
-const browserGets = new Map<string, { hasAuthorization: boolean; hasCookie: boolean }>();
+/**
+ * The listener's GETs by path, each with whether it carried a credential. A link tapped once more
+ * (link-tap.ts) can ask for its page twice, so each GET is kept.
+ */
+const browserGets = new Map<string, Array<{ hasAuthorization: boolean; hasCookie: boolean }>>();
+/** Each GET the listener had for `path`. */
+const getsFor = (path: string) => browserGets.get(path) ?? [];
+/** What each GET for a link carries: neither credential, however many taps opened it. */
+const withoutCredentials = (path: string) =>
+  getsFor(path).map(() => ({ hasAuthorization: false, hasCookie: false }));
 let browserRequests = 0;
 /** A link on the listener whose text differs from its address only in the path's case. */
 const lookalike = () => ({
@@ -317,19 +417,23 @@ const lookalike = () => ({
 const browser = createServer((req, res) => {
   browserRequests += 1;
   if (req.method === "GET" && (req.url === "/clawtrate-link-check" || req.url === "/notes")) {
-    browserGets.set(req.url, {
-      hasAuthorization: req.headers.authorization !== undefined,
-      hasCookie: req.headers.cookie !== undefined,
-    });
+    browserGets.set(req.url, [
+      ...getsFor(req.url),
+      {
+        hasAuthorization: req.headers.authorization !== undefined,
+        hasCookie: req.headers.cookie !== undefined,
+      },
+    ]);
   }
   res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
   res.end("Clawtrate link check");
 });
 const switcherProbe = new WebSocketServer({ server: browser });
-const SAFARI = "com.apple.mobilesafari";
 
 beforeAll(async () => {
   started = Date.now();
+  // Read while the rest is set up; it never throws.
+  openclawRun = ranOn(instanceReads());
   proxy = new Proxy(Number(new URL(env.gateway).port));
   gateway = await proxy.start();
   five = await protocolFiveGateway();
@@ -361,7 +465,14 @@ afterAll(async () => {
 });
 
 // A run without the pairing check (one of CI's jobs, jobs.ts) pairs first, as that check does.
-beforeEach(async ({ task }) => {
+beforeEach(async ({ task, annotate }) => {
+  // The job's first check says which OpenClaw the job ran on: a notice on CI, a line in the log.
+  if (openclawRun) {
+    const line = await openclawRun;
+    openclawRun = null;
+    console.log(line.message);
+    await annotate(line.message, line.type);
+  }
   if (!deviceId && !startsOnItsOwn(task.name)) await pairedSession();
 }, 15 * 60_000);
 // A check that set the app up itself leaves it on another gateway, with a new identity: the next
@@ -371,7 +482,9 @@ afterEach(({ task }) => {
 });
 
 describe("the iOS app", () => {
-  it("F-001 F-009 F-263: on iPhone, the first screen is the welcome with the mark, the tagline and Connect a gateway; an empty address, a gateway nobody answers and one on another protocol each get the desktop's words and a way on, and Retry repeats only the handshake", async () => {
+  it("F-001 F-009 F-263: on iPhone, the first screen is the welcome with the mark, the tagline and Connect a gateway; an empty address, a gateway nobody answers and one on another protocol each get the desktop's words and a way on, and Retry repeats only the handshake", async ({
+    annotate,
+  }) => {
     launch({
       fresh: true,
       devGateway: gateway,
@@ -472,7 +585,12 @@ describe("the iOS app", () => {
       waitFor({ id: "address-field" }, 20_000),
     ]);
     // Nothing the app logged holds the token the echoing gateway sent back.
-    expect(appLog(Math.ceil((Date.now() - started) / 1000) + 30)).not.toContain(env.token);
+    const log = timedAppLog(
+      Math.ceil((Date.now() - started) / 1000) + 30,
+      APP_LOG_TOTAL_MS,
+      (line) => void annotate(line),
+    );
+    expect(log).not.toContain(env.token);
   });
 
   it("F-002 F-003 F-009: on iPhone, a read-only pairing lists the read scope this device signed with the dev tool's approve command to copy, an expired request and a rejected one are no longer pending, and approval opens Home by itself", async () => {
@@ -649,18 +767,21 @@ describe("the iOS app", () => {
     annotate,
   }) => {
     // The app switcher's picture of the app is the cover: the background and the mark.
-    const left = Date.now();
+    const left = leaving();
     await steps("to-home-screen", [{ pressKey: "home" }]);
-    expectSwitcherCover(await switcherSnapshot(left));
-    activate();
+    expectSwitcherCover(await switcherSnapshot(left.since));
+    const noProcess = activate({ checked: true });
     // When Home doesn't show, the device is asked why, and a running app is launched once more.
     await backInFront((name) => steps(name, [waitFor({ id: "home" }, 30_000)]), {
-      since: left,
+      ...left,
+      noProcess,
       annotate,
     });
   });
 
-  it("on iPhone, the app switcher covers Settings while JavaScript is blocked", async () => {
+  it("on iPhone, the app switcher covers Settings while JavaScript is blocked", async ({
+    annotate,
+  }) => {
     await steps("settings-before-block", [
       waitFor({ id: "home" }, 30_000),
       tap({ id: "settings-button" }),
@@ -668,27 +789,51 @@ describe("the iOS app", () => {
       see({ id: "gateway-address", text: lit(addressWords(gateway)) }),
     ]);
 
-    // The newest socket: the app opens another when one closes while it is away.
-    const js = await until("the Simulator JS probe", async () => [...switcherProbe.clients].at(-1));
-    let blocked: { startedAt: number; unblockAt: number } | undefined;
-    let resumed = false;
-    js.on("message", (message) => {
-      const text = String(message);
-      if (text === "resumed") resumed = true;
-      else blocked = JSON.parse(text) as typeof blocked;
-    });
-    js.send("block");
-    const { startedAt, unblockAt } = await until("the JS callback to block", async () => blocked);
-    const backgroundedAt = Date.now();
-    expect(backgroundedAt).toBeGreaterThanOrEqual(startedAt);
-    openSystemSettings();
-    const snapshot = await switcherSnapshot(backgroundedAt);
-    expect(snapshot.savedAt).toBeLessThan(unblockAt);
-    expectSwitcherCover(snapshot);
+    /** Block JavaScript for `holdMs`, send the app to the background, and read the snapshot. */
+    const blockAndLeave = async (holdMs: number) => {
+      // The newest socket: the app opens another when one closes while it is away.
+      const js = await until("the Simulator JS probe", async () =>
+        [...switcherProbe.clients].at(-1),
+      );
+      let blocked: { startedAt: number; unblockAt: number } | undefined;
+      let resumed = false;
+      js.on("message", (message) => {
+        const text = String(message);
+        if (text === "resumed") resumed = true;
+        else blocked = JSON.parse(text) as typeof blocked;
+      });
+      js.send(`block ${holdMs}`);
+      const { startedAt, unblockAt } = await until("the JS callback to block", async () => blocked);
+      const backgroundedAt = Date.now();
+      expect(backgroundedAt).toBeGreaterThanOrEqual(startedAt);
+      openSystemSettings();
+      // A snapshot is in time until the block ends, and one up to a minute after that, or after the
+      // launch returns if that is later, is still read, to say how late it was.
+      const snapshotMs = Math.max(0, unblockAt - Date.now()) + 60_000;
+      const snapshot = await switcherSnapshot(backgroundedAt, snapshotMs);
+      return { startedAt, unblockAt, snapshot, resumed: () => resumed };
+    };
+    /** Bring the app back to the front and wait for its block to end. */
+    const backAfter = async ({ unblockAt, resumed }: Awaited<ReturnType<typeof blockAndLeave>>) => {
+      activate();
+      const resumeTimeout = Math.max(0, unblockAt - Date.now()) + 30_000;
+      await until(
+        "the blocked JS callback to return",
+        async () => resumed() || null,
+        resumeTimeout,
+      );
+    };
 
-    activate();
-    const resumeTimeout = Math.max(0, unblockAt - Date.now()) + 30_000;
-    await until("the blocked JS callback to return", async () => resumed || null, resumeTimeout);
+    const compared = await coverWhileBlocked(blockAndLeave, {
+      again: async (late) => {
+        await backAfter(late);
+        await steps("settings-before-block-again", [waitFor({ id: "settings" }, 20_000)]);
+      },
+      cover: expectSwitcherCover,
+      annotate,
+    });
+
+    await backAfter(compared);
     await steps("settings-after-block", [
       waitFor({ id: "settings" }, 20_000),
       see({ id: "gateway-address", text: lit(addressWords(gateway)) }),
@@ -773,6 +918,35 @@ describe("the iOS app", () => {
     await shoot("home");
   });
 
+  it("F-562: on iPhone, Settings Advanced shows and hides the gateway's own bot on Home on a read-only connection", async () => {
+    const { defaultId } = await gatewayCall<{ defaultId: string }>("agents.list", {});
+    const own = { id: `bot-${lit(defaultId)}` };
+    const setting = { id: "gateway-bot", text: lit(SETTINGS_WORDS.gatewayBot) };
+    const set = (on: boolean): Step[] => [
+      tap({ id: "settings-button" }),
+      waitFor({ id: "settings" }, 20_000),
+      scrollTo({ id: "gateway-bot-note" }, "DOWN", SETTINGS_SCROLL_MS),
+      see({ id: "settings-advanced", text: lit(SETTINGS_WORDS.advanced) }),
+      see({ ...setting, checked: !on }),
+      tap(setting),
+      waitFor({ ...setting, checked: on }, 20_000),
+      notSee({ id: "gateway-bot-error" }),
+      tap({ id: "settings-close" }),
+      waitFor({ id: "home" }, 20_000),
+    ];
+
+    const connections = proxy.connections;
+    await steps("gateway-bot-show", [
+      waitFor({ id: "home" }),
+      notSee(own),
+      ...set(true),
+      waitFor(own),
+    ]);
+    await shoot("home-with-gateway-bot");
+    await steps("gateway-bot-hide", [...set(false), waitGone(own)]);
+    expect(proxy.connections).toBe(connections);
+  });
+
   it("F-427: on iPhone, tapping a bot opens its task list, tapping a task opens its chat, Back returns to the task list, and Back again returns to Home, for a bot with one task as for one with many", async () => {
     const otto = (await sessions()).filter((r) => r.agentId === "otto");
     await steps("bot-tasks", [
@@ -834,7 +1008,9 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and each action as one line in the engine's words", async () => {
+  it("F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and each action as one line in the engine's words", async ({
+    annotate,
+  }) => {
     const DISK_ASK = "The media box says the disk is 94% full. What is eating the space?";
     // The seed wrote this before the check ran, maybe before the device's midnight (#640). So
     // the stamp shows this message's own time, under "Today" or "Yesterday".
@@ -893,7 +1069,7 @@ describe("the iOS app", () => {
       waitGone({ id: "status-strip" }, 120_000),
       tap({ id: "jump-to-latest" }),
       waitGone({ id: "jump-to-latest" }, 20_000),
-      scrollTo({ text: "Read AGENTS\\.md.*", id: "action-line" }, "UP"),
+      scrollTo({ text: "Read AGENTS\\.md.*", id: "action-line" }, "UP", TRANSCRIPT_SCROLL_MS),
       tap({ id: "back" }),
       waitFor({ id: "bot-tasks-otto" }, 20_000),
       tap({ id: "back" }),
@@ -938,14 +1114,14 @@ describe("the iOS app", () => {
       tap({ id: "jump-to-latest", text: `${lit(CONVERSATION_WORDS.jumpToLatest)}.*` }),
       waitFor(browserText, 20_000),
       waitGone({ id: "jump-to-latest" }, 20_000),
-      scrollTo({ text: lit(LATER_NOTE) }, "UP"),
+      scrollTo({ text: lit(LATER_NOTE) }, "UP", TRANSCRIPT_SCROLL_MS),
       see({ id: "stamp", text: stampPattern(laterAt) }),
       // The wide table: its far cell is beyond the bubble until the table is swiped.
       {
         scrollUntilVisible: {
           element: { id: "md-table" },
           direction: "DOWN",
-          timeout: 30_000,
+          timeout: TRANSCRIPT_SCROLL_MS,
           visibilityPercentage: 90,
         },
       },
@@ -969,9 +1145,10 @@ describe("the iOS app", () => {
           text: `(${lit(CONVERSATION_WORDS.shortened)}|${lit(CONVERSATION_WORDS.truncated)})`,
         },
         "DOWN",
+        TRANSCRIPT_SCROLL_MS,
       ),
       // A link whose text is not its address names the host beside it, as part of the link.
-      scrollTo({ text: hiddenText }, "DOWN"),
+      scrollTo({ text: hiddenText }, "DOWN", TRANSCRIPT_SCROLL_MS),
     ]);
     // Touch and hold shows the full address, with Copy, and opens nothing. The link's own
     // words start the paragraph, which may wrap.
@@ -981,6 +1158,10 @@ describe("the iOS app", () => {
       see(lit("https://example.com/report")),
     ]);
     await shoot("transcript-link-address");
+    // The pasteboard may already hold the address from an earlier step. A placeholder,
+    // read back first, makes a Copy that did nothing fail the check.
+    setPasteboard("Clawtrate link check: before Copy");
+    expect(pasteboard()).toBe("Clawtrate link check: before Copy");
     await steps("hidden-link-copy", [
       tap(lit(LINK_WORDS.copy)),
       waitGone(lit(LINK_WORDS.outside), 10_000),
@@ -990,7 +1171,11 @@ describe("the iOS app", () => {
     await steps("local-links", [
       // A link to the person's own network says so beside its host, and a look-alike host
       // shows in ASCII, even where the address is the text.
-      scrollTo({ text: `Then sign in at .*${beside(lit(LOOKALIKE_HOST.ascii))}\\.` }, "DOWN"),
+      scrollTo(
+        { text: `Then sign in at .*${beside(lit(LOOKALIKE_HOST.ascii))}\\.` },
+        "DOWN",
+        TRANSCRIPT_SCROLL_MS,
+      ),
       see({
         text: `Check the router's settings${beside(`${lit(ROUTER)}, your network`)} first\\.`,
       }),
@@ -999,13 +1184,13 @@ describe("the iOS app", () => {
     const lookalikeText = `${lit(lookalike().text)}${beside(`${lit(new URL(browserUrl).host)}, this iPhone`)}`;
     await steps("not-links", [
       // A mailto address is its text: a tap does nothing, and touch and hold shows no address.
-      scrollTo({ text: lit("Write to the team for a copy.") }, "DOWN"),
+      scrollTo({ text: lit("Write to the team for a copy.") }, "DOWN", TRANSCRIPT_SCROLL_MS),
       tap({ text: lit("Write to the team for a copy.") }),
       { longPressOn: { text: lit("Write to the team for a copy.") } },
       notSee(lit(LINK_WORDS.outside)),
       see({ id: "transcript" }),
       // The token the bot repeated is not shown.
-      scrollTo({ text: lit("The setup token was •••.") }, "DOWN"),
+      scrollTo({ text: lit("The setup token was •••.") }, "DOWN", TRANSCRIPT_SCROLL_MS),
       notSee(`.*${lit(env.token)}.*`),
       // Swipe the last two messages above the read-only footer.
       "scroll",
@@ -1016,130 +1201,102 @@ describe("the iOS app", () => {
     // Nothing so far, touch and hold included, has opened a link or reached the listener.
     expect(browserRequests).toBe(0);
     expect(running(SAFARI)).toBe(false);
-    // A link whose text is another address opens at once in the system browser: the system
-    // starts Safari, which was not running before, and the listener gets its GET. The system
-    // says so; the driver is not asked about a screen while Safari starts.
-    await steps("open-hidden-link", [await transcriptLinkTap(new RegExp(`^${lookalikeText}$`))]);
-    await until("Safari to launch", async () => running(SAFARI), 90_000);
-    const hidden = await until(
-      "Safari's loopback GET for the link whose text is another address",
-      async () => browserGets.get("/notes"),
-      90_000,
+    // The app's process as it leaves, to tell once it is back whether iOS ended it (#1109).
+    const leftForNotes = leaving();
+    // A link whose text is another address opens at once in the system browser: the listener
+    // gets its GET, and the system says Safari, which was not running before, now runs. When the
+    // GET is slow to come, the device is asked why (link-tap.ts), and the link is tapped once
+    // more only while the app still shows it.
+    await opensInSafari(
+      { steps: "open-hidden-link", what: "the link whose text is another address" },
+      linkOnSimulator(
+        new RegExp(`^${lookalikeText}$`),
+        () => getsFor("/notes").length > 0,
+        annotate,
+      ),
     );
-    expect(hidden).toEqual({ hasAuthorization: false, hasCookie: false });
-    activate();
-    await steps("back-for-plain", [waitFor({ id: "transcript" }, 30_000), see(browserText)]);
+    expect(running(SAFARI)).toBe(true);
+    expect(getsFor("/notes")).toEqual(withoutCredentials("/notes"));
+    const plainNoProcess = activate({ checked: true });
+    await backWhereItWas(
+      "back-for-plain",
+      (name) => steps(name, [waitFor({ id: "transcript" }, 30_000), see(browserText)]),
+      { ...leftForNotes, noProcess: plainNoProcess },
+    );
     // An address written as itself opens at once the same way.
-    await steps("open-link", [await transcriptLinkTap(new RegExp(`^${browserText}$`))]);
-    const request = await until(
-      "Safari's loopback GET",
-      async () => browserGets.get("/clawtrate-link-check"),
-      90_000,
+    const leftForCheck = leaving();
+    await opensInSafari(
+      { steps: "open-link", what: "the link written as its address" },
+      linkOnSimulator(
+        new RegExp(`^${browserText}$`),
+        () => getsFor("/clawtrate-link-check").length > 0,
+        annotate,
+      ),
     );
-    expect(request).toEqual({ hasAuthorization: false, hasCookie: false });
+    expect(getsFor("/clawtrate-link-check")).toEqual(withoutCredentials("/clawtrate-link-check"));
     // Back from the browser, the app is where it was.
-    activate();
-    await steps("back-from-browser", [
-      waitFor({ id: "transcript" }, 30_000),
-      // Where it was: at the end of the task, the link it opened in view.
-      see(browserText),
-      tap({ id: "back" }),
-      waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
-      tap({ id: "back" }),
-      waitFor({ id: "home" }, 20_000),
-    ]);
-    expect(appLog(Math.ceil((Date.now() - started) / 1000) + 30)).not.toContain(env.token);
+    const browserNoProcess = activate({ checked: true });
+    await backWhereItWas(
+      "back-from-browser",
+      (name) =>
+        steps(name, [
+          waitFor({ id: "transcript" }, 30_000),
+          // Where it was: at the end of the task, the link it opened in view.
+          see(browserText),
+          tap({ id: "back" }),
+          waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
+          tap({ id: "back" }),
+          waitFor({ id: "home" }, 20_000),
+        ]),
+      { ...leftForCheck, noProcess: browserNoProcess },
+    );
+    // A GET that came after the check moved on, from a tap that took late, carried nothing either.
+    expect(getsFor("/notes")).toEqual(withoutCredentials("/notes"));
+    expect(getsFor("/clawtrate-link-check")).toEqual(withoutCredentials("/clawtrate-link-check"));
+    const log = timedAppLog(
+      Math.ceil((Date.now() - started) / 1000) + 30,
+      APP_LOG_TOTAL_MS,
+      (line) => void annotate(line),
+    );
+    expect(log).not.toContain(env.token);
   });
 
-  it("F-020 F-323: on iPhone, a run started on the gateway shows its bot working on Home, its avatar moving, and in its open chat what it writes; disconnected, the chat says so; quit while a run goes on, the app opened again shows it running, then how it ended", async () => {
+  it("F-020 F-323: on iPhone, a run started on the gateway shows its bot working on Home, its avatar moving, and in its open chat what it writes; disconnected, the chat says so; quit while a run goes on, the app opened again shows it running, then how it ended", async ({
+    annotate,
+  }) => {
     const { key, title } = await gatewayTask("marlow", "Anything new");
-    const startRun = () => {
-      const release = holdStreamCompletion(key);
-      onTestFinished(release);
-      const finished = runOnGateway("marlow", key, "#stream 20");
-      void finished.catch(() => {}); // Await the result after the UI checks, even if it fails early.
-      return { finished, release };
-    };
-    const first = startRun();
+    // Each run's steps, while it is held and after its release, are in held-runs.ts.
+    const runs = f020Runs(key, title);
+    const first = runOnGateway(runs.first, "marlow", key, "#stream 20");
     // The gateway runs this task (another of Marlow's may run too, on its own).
     await until("the check's run on the gateway", async () =>
       (await sessions()).find((r) => r.key === key && (r.hasActiveRun || r.status === "running")),
     );
-    await steps("working", [
-      waitFor({ id: "bot-marlow", text: "Marlow, working, .*" }, 90_000),
-      see({ id: "state-working", childOf: { id: "bot-marlow" } }),
-      see({ id: "avatar-working", childOf: { id: "bot-marlow" } }),
-      see({ id: "bot-time-marlow", text: "now" }),
-    ]);
+    await steps("working", runs.first.held.working);
     // The working avatar moves: frames of its place on screen differ.
     const home = await layout();
-    const row = home.get("bot-marlow")![0]!;
-    const avatar = home
-      .get("avatar-working")!
-      .find((b) => b.y1 >= row.y1 - 4 && b.y2 <= row.y2 + 4 && b.x1 >= row.x1)!;
-    expect(await moves(avatar, home.get("home")![0]!.x2)).toBe(true);
-    await steps("open-run", [
-      tap({ id: "bot-marlow" }),
-      waitFor({ id: `task-${lit(key)}`, text: `${lit(title)}, working` }, 30_000),
-      see({ id: "state-working", childOf: { id: `task-${lit(key)}` } }),
-      tap({ id: `task-${lit(key)}` }),
-      // The task opens at its start, the streaming reply already longer than the
-      // screen: its text is there, and Jump to latest carries the run's phrase.
-      waitFor("Here is a long answer, streamed slowly\\..*", 60_000),
-      // Text streams with no tool call: the bot is writing, not thinking.
-      waitFor({ id: "jump-to-latest", text: "Writing\\. Jump to latest" }, 60_000),
-      tap({ id: "jump-to-latest" }),
-      waitFor({ id: "running-text", text: "Writing" }, 30_000),
-      see({ id: "running-dot-live" }),
-    ]);
+    await expectMoving(
+      "marlow",
+      workingAvatar(home, "marlow")!,
+      home.get("home")![0]!.x2,
+      (line) => void annotate(line),
+    );
+    const opened = await steps("open-run", runs.first.held["open-run"]);
+    // Whether the first open needed Try again (#843), said in the run's report.
+    const retried = triedAgain(opened);
+    if (retried) await annotate(retried.message, retried.type);
     await shoot("running");
 
     // Disconnected by the person while the run goes on: the chat says so, in the off colour.
-    await steps("disconnect-during-run", [
-      tap({ id: "back" }),
-      waitFor({ id: `task-${lit(key)}` }, 20_000),
-      tap({ id: "back" }),
-      waitFor({ id: "home" }, 20_000),
-      tap({ id: "settings-button" }),
-      waitFor({ id: "settings" }, 20_000),
-      tap({ id: "disconnect" }),
-      waitFor({ id: "gateway-state-text", text: "Disconnected" }, 30_000),
-      tap({ id: "settings-close" }),
-      waitFor({ id: "home" }, 20_000),
-      notSee({ id: "connection-dot-connected" }),
-      see({ id: "connection-dot-disconnected" }),
-      tap({ id: "bot-marlow" }),
-      waitFor({ id: `task-${lit(key)}` }, 30_000),
-      tap({ id: `task-${lit(key)}` }),
-      // Reopened offline, nothing is loaded; the line still says what was last seen.
-      waitFor({ id: "running-text", text: "Disconnected\\. Last seen .*" }, 30_000),
-      see({ id: "running-dot-off" }),
-      notSee({ id: "running-dot-live" }),
-      see({ id: "status-strip-text", text: "Disconnected.*" }),
-    ]);
+    await steps("disconnect-during-run", runs.first.held["disconnect-during-run"]);
     await shoot("running-disconnected");
-    await steps("reconnect-during-run", [
-      tap({ id: "status-strip-action", text: "Reconnect" }),
-      waitGone({ id: "status-strip" }, 120_000),
-      // The restored transcript puts the live indicator after the reply, below the fold.
-      scrollTo({ id: "running-dot-live" }, "DOWN"),
-    ]);
+    await steps("reconnect-during-run", runs.first.held["reconnect-during-run"]);
     first.release();
-    await steps("run-finished", [
-      waitGone({ id: "running" }, 240_000),
-      // The reply's history has landed.
-      {
-        scrollUntilVisible: {
-          element: { text: "Here is a long answer, streamed slowly\\..*" },
-          direction: "UP",
-          timeout: 60_000,
-        },
-      },
-    ]);
-    await first.finished;
+    await steps("run-finished", runs.first.released["run-finished"]);
+    await first.ended(annotate);
 
     // Quit while the next run goes on.
-    const second = startRun();
+    const second = runOnGateway(runs.second, "marlow", key, "#stream 20");
     await until("the check's second run on the gateway", async () =>
       (await sessions()).find((r) => r.key === key && (r.hasActiveRun || r.status === "running")),
     );
@@ -1148,31 +1305,21 @@ describe("the iOS app", () => {
     const after = (await sessions()).find((r) => r.key === key);
     expect(after?.hasActiveRun || after?.status === "running").toBe(true);
     launch({ devGateway: gateway });
-    await steps("reopened", [
-      waitFor({ id: "bot-marlow", text: "Marlow, working, .*" }, 90_000),
-      tap({ id: "bot-marlow" }),
-      waitFor({ id: `task-${lit(key)}`, text: `${lit(title)}, working` }, 30_000),
-      tap({ id: `task-${lit(key)}` }),
-      { scrollUntilVisible: { element: { id: "running" }, direction: "DOWN", timeout: 60_000 } },
-    ]);
+    await steps("reopened", runs.second.held.reopened);
     second.release();
-    await steps("reopened-run-finished", [
-      waitGone({ id: "running" }, 300_000),
-      tap({ id: "back" }),
-      waitFor({ id: `task-${lit(key)}` }),
-      notSee({ id: `task-${lit(key)}`, text: `${lit(title)}, working` }),
-      tap({ id: "back" }),
-      waitFor({ id: "home" }),
-    ]);
-    await second.finished;
+    await steps("reopened-run-finished", runs.second.released["reopened-run-finished"]);
+    await second.ended(annotate);
   });
 
-  it("on iPhone, a dropped connection keeps Home on screen and says it is reconnecting, with Retry now; once the gateway is back the app reconnects by itself and the strip goes", async () => {
+  it("on iPhone, a dropped connection keeps Home on screen and says it is reconnecting, with Retry now; once the gateway is back the app reconnects by itself and the strip goes", async ({
+    annotate,
+  }) => {
     await steps("before-drop", [waitFor({ id: "home" }), see({ id: "connection-dot-connected" })]);
     await proxy.cut();
     await steps("dropped", [
       waitFor(
-        { id: "status-strip-text", text: "(Reconnecting.*|Can't reach the gateway.*)" },
+        // VoiceOver hears the whole state: "Can't reach" names the gateway.
+        { id: "status-strip-text", text: "(Reconnecting.*|Can't reach .*)" },
         60_000,
       ),
       see({ id: "status-strip-action", text: "Retry now" }),
@@ -1181,14 +1328,32 @@ describe("the iOS app", () => {
       see({ id: "settings-button", text: "Settings. Gateway (connecting|offline)\\." }),
     ]);
     await shoot("reconnecting");
-    // A long backoff cannot reach a new attempt within this wait on its own.
-    // Retry now resets the backoff even though the gateway stays out of reach.
-    await steps("retry-while-cut", [
+    // Retry now resets the backoff even though the gateway stays out of reach. The proxy's port
+    // takes each connection and drops it, so the check can count the app's attempts (#644).
+    const counted = await countAttempts(proxy.port);
+    onTestFinished(() => counted.close());
+    // From a wait this long, the backoff on its own spaces its attempts 25 s or more apart.
+    await steps("long-backoff", [
       waitFor({ id: "status-strip-text", text: "Reconnecting in (?:1[2-9]|[2-9][0-9])s.*" }),
+    ]);
+    const shown = Date.now();
+    await steps("retry-while-cut", [
       tap({ id: "status-strip-action", text: "Retry now" }),
-      waitFor({ id: "status-strip-text", text: "Reconnecting(?:…| in [12]s).*" }, 4_000),
+      waitFor({ id: "status-strip-text", text: "Reconnecting.*" }),
       see({ id: "bot-otto" }),
     ]);
+    const tapped = Date.now();
+    const retried = () => retriedAtOnce(counted.attempts, shown, tapped);
+    await until(
+      "Retry now's attempts",
+      async () => retried() || Date.now() > tapped + RETRY_AT_ONCE_MS,
+      RETRY_AT_ONCE_MS + 2_000,
+    );
+    const settled = retried();
+    const asked = attemptsNotice(counted.attempts, shown, tapped);
+    await annotate(asked.message, asked.type);
+    expect(settled, `Retry now did not reset the backoff at once. ${asked.message}`).toBe(true);
+    await counted.close();
     await proxy.restore();
     // The app reconnects on its own schedule; nothing is tapped that reconnecting takes away.
     await steps("returns", [
@@ -1203,12 +1368,18 @@ describe("the iOS app", () => {
     try {
       await steps("largest-home", [
         waitFor({ id: "home" }),
-        // At this size Otto's row may be below the fold.
-        scrollTo({ id: "bot-name-otto" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        // At this size Otto's row may be below the fold, and its time, the row's last line, under
+        // the preview's two: the name alone in view can leave it there (#1218).
+        scrollTo({ id: "bot-time-otto" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
       ]);
       // Wait for the rows to take the new size: Otto's time under its name.
-      await until("the rows at the largest size", async () => {
+      let reads = 0;
+      let seen = "";
+      const what = () => `the rows at the largest size: read ${reads} times, last ${seen}`;
+      await until(what, async () => {
         const at = await layout();
+        reads += 1;
+        seen = whereAre(at, "bot-name-otto", "bot-time-otto");
         const name = at.get("bot-name-otto")?.[0];
         const time = at.get("bot-time-otto")?.[0];
         return name && time && time.y1 >= name.y2 - 1 ? true : null;
@@ -1386,7 +1557,7 @@ describe("the iOS app", () => {
     const settings = (on: boolean, to?: boolean): Step[] => [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }, 20_000),
-      scrollTo({ id: "licenses-open" }, "DOWN"),
+      scrollTo({ id: "channel-chats-note" }, "DOWN", SETTINGS_SCROLL_MS),
       see({ id: "settings-conversation", text: lit(SETTINGS_WORDS.conversation) }),
       see({ id: "channel-chats", text: lit(SETTINGS_WORDS.channelChats), checked: on }),
       see({ id: "channel-chats-note", text: `${lit("Off by default.")} .*` }),
@@ -1412,7 +1583,7 @@ describe("the iOS app", () => {
     await steps("channel-chats-settings", [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }, 20_000),
-      scrollTo({ id: "licenses-open" }, "DOWN"),
+      scrollTo({ id: "channel-chats-note" }, "DOWN", SETTINGS_SCROLL_MS),
       see({ id: "channel-chats", checked: false }),
     ]);
     await shoot("settings-channel-chats");
@@ -1438,7 +1609,9 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("on iPhone, Settings shows the gateway, this device and the read scope it holds, and the fonts' licenses; a reinstall offers the old gateway as a choice; Disconnect keeps the pairing until Reconnect, and Use another gateway forgets the gateway but keeps the device", async () => {
+  it("on iPhone, Settings shows the gateway, this device and the read scope it holds, and the fonts' licenses; a reinstall offers the old gateway as a choice; Disconnect keeps the pairing until Reconnect, and Use another gateway forgets the gateway but keeps the device", async ({
+    annotate,
+  }) => {
     await steps("settings", [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }, 20_000),
@@ -1448,18 +1621,18 @@ describe("the iOS app", () => {
       see({ id: "gateway-state-text", text: "Connected" }),
       see({ id: "granted-scopes", text: "operator\\.read" }),
       see({ id: "gateway-device", text: lit(`Clawtrate iPhone · ${deviceId.slice(0, 8)}`) }),
-      scrollTo({ id: "forget-keeps" }, "DOWN"),
+      scrollTo({ id: "forget-keeps" }, "DOWN", SETTINGS_SCROLL_MS),
       see({
         id: "forget-keeps",
         text: lit(
           "This device keeps its identity and any saved device token. Pairings are managed on the gateway.",
         ),
       }),
-      scrollTo({ id: "gateway-address" }, "UP"),
+      scrollTo({ id: "gateway-address" }, "UP", SETTINGS_SCROLL_MS),
     ]);
     await shoot("settings");
     await steps("licenses", [
-      scrollTo({ id: "licenses-open" }, "DOWN"),
+      scrollTo({ id: "licenses-open" }, "DOWN", SETTINGS_SCROLL_MS),
       tap({ id: "licenses-open" }),
       waitFor({ id: "licenses" }, 20_000),
       see("Figtree"),
@@ -1502,10 +1675,7 @@ describe("the iOS app", () => {
     const upgrades = () => proxy.requests.filter((request) => request.upgrade);
     const sockets = upgrades().length;
     const tapped = Date.now();
-    await steps("reconnect", [
-      tap({ id: "status-strip-action", text: "Reconnect" }),
-      waitFor({ id: "connection-dot-connected" }, 180_000),
-    ]);
+    const bound = 60_000;
     // Then it settles: the strip goes and the dot stays connected. The strip goes only once the
     // app has caught up and shown Synced for four seconds without a drop, but those states can
     // pass between two of Maestro's looks, so they aren't asserted on their own. Reconnect opened
@@ -1513,20 +1683,31 @@ describe("the iOS app", () => {
     // reconnected. On a slow hosted runner the app can give up on several connects the gateway
     // hasn't answered and open another each time (#611, #1032), so up to three such abandoned
     // connects before it are allowed: none of them dropped. #678's run had two. The 180 s wait
-    // above is Maestro's wait for the connected dot and only limits how long they can go on; the
-    // list is read after the wait of up to 120 s below for the strip to go. Neither bounds how many,
-    // so the rule caps them, and a fourth fails as a retry storm. Two that each got hello are a
-    // drop and a reconnect, and fail. The list is logged either way.
-    await steps("reconnect-settles", [
-      waitGone({ id: "status-strip" }, 120_000),
-      see({ id: "connection-dot-connected" }),
-    ]);
-    const since = upgrades().slice(sockets);
-    const opened = describeConnections(since, tapped);
-    console.log(`WebSockets since Reconnect was tapped:\n${opened}`);
-    expect(reconnectedOnce(since), `Reconnect did not settle on one connection:\n${opened}`).toBe(
-      true,
+    // is Maestro's wait for the connected dot and only limits how long they can go on; the list is
+    // read after the wait of up to 120 s for the strip to go. Neither bounds how many, so the rule
+    // caps them, and a fourth fails as a retry storm. Two that each got hello are a drop and a
+    // reconnect, and fail. The list is logged either way, and the run's report (a notice in the
+    // job's log) says how many there were and how many with hello closed, so a rising rate shows.
+    // A failure, of the steps too, says which side closed each one, as the proxy saw it, and adds
+    // the app's own lines about its connection since the tap, read in a minute at most (#1145).
+    const opened = await reconnecting(
+      async () => {
+        await steps("reconnect", [
+          tap({ id: "status-strip-action", text: "Reconnect" }),
+          waitFor({ id: "connection-dot-connected" }, 180_000),
+        ]);
+        await steps("reconnect-settles", [
+          waitGone({ id: "status-strip" }, 120_000),
+          see({ id: "connection-dot-connected" }),
+        ]);
+      },
+      () => upgrades().slice(sockets),
+      tapped,
+      () => appLogRecords(Math.ceil((Date.now() - tapped) / 1000), bound),
+      annotate,
+      bound,
     );
+    console.log(`WebSockets since Reconnect was tapped:\n${opened}`);
 
     // Deleted and installed again, the app does not walk back into the gateway:
     // it offers it, and the same device reconnects when asked.
@@ -1562,7 +1743,7 @@ describe("the iOS app", () => {
     await steps("forget", [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }, 20_000),
-      scrollTo({ id: "forget" }, "DOWN"),
+      scrollTo({ id: "forget" }, "DOWN", SETTINGS_SCROLL_MS),
       tap({ id: "forget" }),
       waitFor({ id: "address-field" }, 30_000),
     ]);
@@ -1578,7 +1759,9 @@ describe("the iOS app", () => {
     expect(listed.paired.find((d) => d.deviceId === deviceId)?.scopes).toEqual(["operator.read"]);
     expect(listed.pending.filter((r) => r.deviceId === deviceId)).toEqual([]);
   });
-  it("on iPhone, a paired gateway that repeats both of this device's tokens in its bots, tasks and version shows neither on any screen, in any accessible name, in the app's log or in its files", async () => {
+  it("on iPhone, a paired gateway that repeats both of this device's tokens in its bots, tasks and version shows neither on any screen, in any accessible name, in the app's log or in its files", async ({
+    annotate,
+  }) => {
     const since = Date.now();
     const tokens = [env.token, ""];
     const version = "2026.10.6-simulator-echo";
@@ -1673,7 +1856,11 @@ describe("the iOS app", () => {
         waitFor({ id: "task-line", text: `Disk ${lit(REDACTED)}.*` }, 60_000),
       ]);
       expect(await scan()).toEqual([false, false]);
-      const log = appLog(Math.ceil((Date.now() - since) / 1000) + 30);
+      const log = timedAppLog(
+        Math.ceil((Date.now() - since) / 1000) + 30,
+        APP_LOG_TOTAL_MS,
+        (line) => void annotate(line),
+      );
       expect(tokens.map((token) => log.includes(token))).toEqual([false, false]);
       expect(containerHits(tokens)).toEqual([0, 0]);
     } finally {
@@ -1682,34 +1869,67 @@ describe("the iOS app", () => {
       await closeWithin(new Promise<void>((resolve) => server.close(() => resolve())));
     }
   });
-  it("on iPhone, a bot whose tasks the gateway failed to send claims no count on Home and says so in its list; sent an empty list, the list says it has none", async () => {
-    let mode: "fail" | "empty" = "fail";
+  it("on iPhone, a bot whose tasks the gateway failed to send claims no count on Home and says so in its list, the strip opens the gateway's message whole on screen at the largest text size, and nothing says offline; sent an empty list, the list says it has none; a task whose live updates couldn't start says so with Try again in its chat and after a drop in the strip, until a retry works", async () => {
+    let mode: "fail" | "empty" | "live" | "pass" = "fail";
     let failed = 0;
+    let notLive = 0;
     // The app reads a task list the gateway may answer if asked again (an `UNAVAILABLE` with no
     // reason) READ_AGAIN_TRIES more times, then once more on the gateway's next event, which
     // arms no other read: with every task list failing, the count ends there.
     const FAILED_READS = 1 + READ_AGAIN_TRIES + 1;
+    // A task's live subscription, refused the same way, is asked as many more times.
+    const SUBSCRIBES = 1 + READ_AGAIN_TRIES;
+    // The gateway's own words, with a control character in them and longer than the strip shows.
+    const GATEWAY_WORDS = `The task list is not available\u0007 right now. ${"The gateway is still starting its agent databases. ".repeat(14)}`;
+    const SHOWN = detailText(`Could not load tasks: ${GATEWAY_WORDS}`);
+    const refused = (id: string, message: string): RelayFrame => ({
+      type: "res",
+      id,
+      ok: false,
+      error: { code: "UNAVAILABLE", message },
+    });
+    // Two tasks of the check's own: one with nothing in it, which the relay keeps empty, and one
+    // with a message the gateway added.
+    const empty = await gatewayTask("otto", "Live updates empty");
+    const noted = await gatewayTask("otto", "Live updates noted");
+    const NOTE = "The backup drive is at 80 percent.";
+    const LATER = "The backup finished.";
+    await inject(noted.key, NOTE);
+    const emptyReads = new Set<string>();
     const proxy = await relay(env.gateway, {
-      // Every task list fails until the switch below, as a gateway that stays unavailable would.
       fromPhone: (frame) => {
-        if (mode !== "fail" || frame.method !== "sessions.subscribe" || !frame.id) return null;
-        failed += 1;
-        return {
-          type: "res",
-          id: frame.id,
-          ok: false,
-          error: { code: "UNAVAILABLE", message: "The task list is not available" },
-        };
+        if (!frame.id) return null;
+        // Every task list fails until the switch below, as a gateway that stays unavailable would.
+        if (mode === "fail" && frame.method === "sessions.subscribe") {
+          failed += 1;
+          return refused(frame.id, GATEWAY_WORDS);
+        }
+        // Later, every task's live updates fail to start, until the last switch.
+        if (mode === "live" && frame.method === "sessions.messages.subscribe") {
+          notLive += 1;
+          return refused(frame.id, "Live updates are not available");
+        }
+        const params = (frame as { params?: { sessionKey?: string } }).params;
+        if (frame.method === "chat.history" && params?.sessionKey === empty.key)
+          emptyReads.add(frame.id);
+        return null;
       },
-      // Afterwards, every task list the gateway sends is empty.
       fromGateway: (frame, method) => {
-        if (mode !== "empty" || !frame.ok || !frame.payload) return;
+        if (!frame.ok || !frame.payload) return;
+        // The empty task's history is empty, whatever the gateway keeps for a new task. A request
+        // id names one request on one connection: the set is cleared at each drop.
+        if (frame.id !== undefined && emptyReads.delete(frame.id))
+          Object.assign(frame.payload, { messages: [], hasMore: false });
+        // After the first switch, every task list the gateway sends is empty.
+        if (mode !== "empty") return;
         if (method === "sessions.subscribe")
           frame.payload.list = { ...(frame.payload.list as object), sessions: [], hasMore: false };
         if (method === "sessions.list")
           Object.assign(frame.payload, { sessions: [], hasMore: false });
       },
     });
+    /** Only the connection says offline: on a live connection, nothing on screen does. */
+    const nothingOffline = [notSee(".*Offline.*"), notSee(".*Reconnecting.*")];
     try {
       launch({ fresh: true, devGateway: proxy.url });
       await steps("tasks-fail-connect", [
@@ -1733,15 +1953,94 @@ describe("the iOS app", () => {
         see({ id: "bot-preview-otto", text: lit(TASKS_FAILED) }),
         notSee(".*, 0 tasks.*"),
       ]);
+      // The strip says what failed, and not that the gateway wasn't ready: its answer gave no
+      // reason. The connection is up, and only it may say otherwise.
+      // VoiceOver reads the strip's whole state, the phone showing its shorter words.
+      await steps("tasks-failed-strip", [
+        see({ id: "status-strip-text", text: lit("Couldn't load bots and tasks") }),
+        notSee(`.*${lit(DISCOVERY_NOT_READY)}.*`),
+        see({ id: "status-strip-action", text: "Retry now" }),
+        see({ id: "settings-button", text: lit("Settings. Gateway connected.") }),
+        see({ id: "connection-dot-connected" }),
+        ...nothingOffline,
+        notSee({ id: "status-strip-detail" }),
+      ]);
+      // The chevron's touch reaches 44 points: a tap just inside its top edge, above the 34-point
+      // strip, opens the message, and one just inside its bottom edge, below it, closes it.
+      const closedAt = await layout();
+      const pill = closedAt.get("status-strip")![0]!;
+      const chevron = closedAt.get("status-strip-detail-toggle")![0]!;
+      const x = Math.round((chevron.x1 + chevron.x2) / 2);
+      const above = Math.floor(chevron.y1 - DETAIL_TOGGLE_SLOP.top + 2);
+      const below = Math.ceil(chevron.y2 + DETAIL_TOGGLE_SLOP.bottom - 2);
+      expect(pill.y2 - pill.y1).toBeLessThanOrEqual(STRIP_HEIGHT + 1);
+      expect(above).toBeLessThan(pill.y1);
+      expect(below).toBeGreaterThan(pill.y2);
+      await steps("tasks-failed-strip-open-at-edge", [
+        ...tapUntilShown(
+          { point: `${x},${above}` },
+          { id: "status-strip-detail-text" },
+          "open the gateway's message at its touch's top",
+        ),
+        // Cleaned and bounded: the control character gone, the end cut with an ellipsis.
+        waitFor({ id: "status-strip-detail-text", text: `${lit(SHOWN.slice(0, 80))}.*…` }, 20_000),
+        see({ id: "status-strip-detail-toggle" }),
+      ]);
+      const panelAt = (await layout()).get("status-strip-detail")![0]!;
+      expect(below).toBeLessThan(panelAt.y1);
+      await steps("tasks-failed-strip-close-at-edge", [
+        ...tapUntilGone(
+          { point: `${x},${below}` },
+          { id: "status-strip-detail" },
+          "close the gateway's message at its touch's bottom",
+        ),
+        ...tapUntilShown(
+          { id: "status-strip-detail-toggle" },
+          { id: "status-strip-detail-text" },
+          "open the gateway's message again",
+        ),
+      ]);
+      const opened = await layout();
+      expect(opened.get("status-strip-detail-text")![0]!.text.length).toBeLessThanOrEqual(
+        DETAIL_SHOWN_CHARS,
+      );
+      expect(opened.get("status-strip")![0]!.text).not.toContain("task list");
+      await shoot("tasks-failed-strip-message");
+      // At the largest text size the open message stays whole on screen, scrolling within.
+      textSize("accessibility-extra-extra-extra-large");
+      try {
+        await until(
+          "the strip at the largest size",
+          async () => {
+            const strip = (await layout()).get("status-strip")?.[0];
+            return strip && strip.y2 - strip.y1 > 44 ? true : null;
+          },
+          60_000,
+        );
+        const largest = await layout();
+        const panel = largest.get("status-strip-detail")![0]!;
+        const home = largest.get("home")![0]!;
+        expect(panel.x1).toBeGreaterThanOrEqual(0);
+        expect(panel.y1).toBeGreaterThanOrEqual(0);
+        expect(panel.x2).toBeLessThanOrEqual(home.x2 + 1);
+        expect(panel.y2).toBeLessThanOrEqual(home.y2);
+        // The message is longer than that, so it scrolls in a panel at most 40% of the screen.
+        expect(panel.y2 - panel.y1).toBeLessThanOrEqual(home.y2 * 0.4 + 1);
+        await shoot("tasks-failed-strip-message-largest");
+      } finally {
+        textSize("large");
+      }
       await steps("tasks-failed-list", [
         tap({ id: "bot-otto" }),
         waitFor({ id: "bot-tasks-otto" }),
         see(lit(TASKS_FAILED)),
         notSee(lit(TASK_WORDS.loading)),
         notSee(lit(TASK_WORDS.none)),
+        ...nothingOffline,
       ]);
       // Connected again, the gateway sends the list, and it is empty.
       mode = "empty";
+      emptyReads.clear();
       proxy.drop();
       await steps("tasks-empty-list", [
         waitFor({ id: "bot-tasks-otto" }),
@@ -1751,8 +2050,109 @@ describe("the iOS app", () => {
       ]);
       // Nothing failed after the switch.
       expect(failed).toBe(FAILED_READS);
+
+      // Connected again, the lists load, but no task's live updates start.
+      mode = "live";
+      emptyReads.clear();
+      proxy.drop();
+      await steps("live-updates-list", [
+        waitFor({ id: `task-${lit(noted.key)}` }, 120_000),
+        waitFor({ id: `task-${lit(empty.key)}` }, 20_000),
+      ]);
+      // A task with nothing in it says it as the desktop's empty state does, after core's tries.
+      let before = notLive;
+      await steps("live-updates-empty", [
+        tap({ id: `task-${lit(empty.key)}` }),
+        waitFor(lit(CONVERSATION_WORDS.liveNotStarted), 90_000),
+        see(lit(LIVE_UPDATES_NOT_STARTED)),
+        see({ id: "chat-try-again", text: lit(CONVERSATION_WORDS.tryAgain) }),
+        notSee({ id: "status-strip" }),
+        ...nothingOffline,
+      ]);
+      expect(notLive - before).toBeGreaterThanOrEqual(SUBSCRIBES);
+      await shoot("live-updates-empty");
+      // A task with a message shows it, with the words and Try again above it.
+      before = notLive;
+      await steps("live-updates-note", [
+        tap({ id: "back" }),
+        waitFor({ id: `task-${lit(noted.key)}` }, 20_000),
+        tap({ id: `task-${lit(noted.key)}` }),
+        waitFor({ id: "refresh-note" }, 90_000),
+        see(lit(LIVE_UPDATES_NOT_STARTED)),
+        see({ id: "refresh-try-again", text: lit(CONVERSATION_WORDS.tryAgain) }),
+        see(lit(NOTE)),
+        notSee({ id: "status-strip" }),
+        ...nothingOffline,
+      ]);
+      expect(notLive - before).toBeGreaterThanOrEqual(SUBSCRIBES);
+      await shoot("live-updates-note");
+      // Try again while the live updates still fail: the note keeps its words and says it is
+      // retrying until core's tries end, then offers Try again once more.
+      before = notLive;
+      await steps("live-updates-note-retry", [
+        tap({ id: "refresh-try-again", text: lit(CONVERSATION_WORDS.tryAgain) }),
+        waitFor({ id: "refresh-try-again", text: lit(CONVERSATION_WORDS.retrying) }, 10_000),
+        see(lit(LIVE_UPDATES_NOT_STARTED)),
+        see(lit(NOTE)),
+        waitFor({ id: "refresh-try-again", text: lit(CONVERSATION_WORDS.tryAgain) }, 90_000),
+      ]);
+      expect(notLive - before).toBe(SUBSCRIBES);
+      // After a drop the strip says it, and the note leaves it to the strip.
+      before = notLive;
+      emptyReads.clear();
+      proxy.drop();
+      await steps("live-updates-strip", [
+        waitFor(
+          {
+            id: "status-strip-text",
+            text: `Couldn't sync this task · ${lit(LIVE_UPDATES_NOT_STARTED)}`,
+          },
+          120_000,
+        ),
+        see({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.tryAgain) }),
+        notSee({ id: "refresh-note" }),
+        see(lit(NOTE)),
+      ]);
+      // The reconnect's own read of the task tried its live updates again, and they failed.
+      await until("the reconnect's tries", async () => notLive - before >= SUBSCRIBES, 60_000);
+      await steps("live-updates-strip-after", [
+        see({ id: "status-strip-text", text: `Couldn't sync this task.*` }),
+        notSee({ id: "refresh-note" }),
+        ...nothingOffline,
+      ]);
+      await shoot("live-updates-strip");
+      // The strip's Try again says it is retrying; pressed again meanwhile, it asks nothing more.
+      before = notLive;
+      await steps("live-updates-strip-retrying", [
+        tap({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.tryAgain) }),
+        waitFor({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.retrying) }, 10_000),
+        see({ id: "status-strip-text", text: `Couldn't sync this task.*` }),
+        tap({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.retrying) }),
+        waitFor({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.tryAgain) }, 90_000),
+      ]);
+      expect(notLive - before).toBe(SUBSCRIBES);
+      // The gateway takes the subscription now: Try again starts the live updates, the words go,
+      // and what the gateway adds shows in the chat.
+      mode = "pass";
+      await steps("live-updates-retry", [
+        tap({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.tryAgain) }),
+        waitGone({ id: "status-strip" }, 60_000),
+        notSee({ id: "refresh-note" }),
+        notSee(`.*${lit(LIVE_UPDATES_NOT_STARTED)}.*`),
+      ]);
+      await inject(noted.key, LATER);
+      await steps("live-updates-live", [
+        waitFor(lit(LATER), 60_000),
+        notSee({ id: "refresh-note" }),
+        notSee({ id: "status-strip" }),
+      ]);
+      await shoot("live-updates-live");
     } finally {
       await proxy.close();
+      for (const task of [empty, noted])
+        await gatewayCall("sessions.delete", { key: task.key, deleteTranscript: true }).catch(
+          () => {},
+        );
     }
   });
   it("on iPhone, a long bot name, a long pinned name and a long task title are whole in each row's and tile's accessible name, and at the largest text size each takes more than one line", async () => {
@@ -1833,10 +2233,17 @@ describe("the iOS app", () => {
       textSize("accessibility-extra-extra-extra-large");
       // At the largest size each long text wraps: taller than two lines of its control.
       await steps("long-tasks-largest", [
-        scrollTo({ id: `task-title-${lit(DISK)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        // The time is a line of its own under the title: the title alone in view can leave it below
+        // the fold (#1238). The title in view in part is enough to read it.
+        scrollTo({ id: `task-time-${lit(DISK)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
       ]);
-      await until("the task rows at the largest size", async () => {
+      let reads = 0;
+      let seen = "";
+      const what = () => `the task rows at the largest size: read ${reads} times, last ${seen}`;
+      await until(what, async () => {
         const at = await layout();
+        reads += 1;
+        seen = whereAre(at, `task-title-${DISK}`, `task-time-${DISK}`);
         const title = at.get(`task-title-${DISK}`)?.[0];
         const time = at.get(`task-time-${DISK}`)?.[0];
         return title && time && time.y1 >= title.y2 - 1 ? true : null;
@@ -1879,7 +2286,9 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-017: on iPhone, Home draws each bot as its creature from the shared spec, or its own picture in a circle, and a working creature moves unless Reduce Motion is on", async () => {
+  it("F-017: on iPhone, Home draws each bot as its creature from the shared spec, or its own picture in a circle, and a working creature moves unless Reduce Motion is on", async ({
+    annotate,
+  }) => {
     const photoColor = "#c71fd5";
     const photo = `data:image/png;base64,${encodePng({
       width: 2,
@@ -2016,36 +2425,35 @@ describe("the iOS app", () => {
       // While Pip works its Lantern conducts with its lure; with Reduce Motion
       // on it holds the pose still, the lure upright as at rest.
       const { key } = await gatewayTask("pip", "Avatar motion");
-      const release = holdStreamCompletion(key);
-      onTestFinished(release);
-      const finished = runOnGateway("pip", key, "#stream 20");
-      void finished.catch(() => {}); // Awaited after the checks, even if it fails early.
-      const working = async (name: string) => {
-        await steps(name, [
-          waitFor({ id: "bot-pip", text: `${lit("Pip (avatar check)")}, working, .*` }, 90_000),
-          see({ id: "avatar-working", childOf: { id: "bot-pip" } }),
-        ]);
+      // The run's steps while it is held are in held-runs.ts.
+      const run = runOnGateway(F017_RUN, "pip", key, "#stream 20");
+      const working = async (name: keyof typeof F017_RUN.held) => {
+        await steps(name, F017_RUN.held[name]);
         const shown = await layout();
         const [left, top] = avatarBounds(shown, "pip");
         const wide = shown.get("home")![0]!.x2;
         return { shown, wide, region: { x1: left, y1: top, x2: left + side, y2: top + side } };
       };
       const moving = await working("avatar-moving");
-      expect(await moves(moving.region, moving.wide)).toBe(true);
+      await expectMoving("pip", moving.region, moving.wide, (line) => void annotate(line));
       reduceMotion(true);
       onTestFinished(() => reduceMotion(false));
       launch({ devGateway: avatarGateway.url });
       const still = await working("avatar-still");
-      expect(await moves(still.region, still.wide)).toBe(false);
+      const look = await moves(still.region, still.wide);
+      void annotate(lookWords(look));
+      expect(look.answer).toBe("still");
       expectPaint(still.shown, screen(still.wide), "pip", lantern, [[30.6, 10.2, AVATAR_BALL]]);
-      release();
-      await finished;
+      run.release();
+      await run.ended(annotate);
     } finally {
       await avatarGateway.close();
     }
   });
 
-  it("F-557: on iPhone, a picture you sent from another device shows in your message when the gateway's address is protected, read back with this device's token in one header and no cookie, and a redirect isn't followed; at a loopback ws:// address the message says this connection can't load it and nothing is asked for", async () => {
+  it("F-557: on iPhone, a picture you sent from another device shows in your message when the gateway's address is protected, read back with this device's token in one header and no cookie, and a redirect isn't followed; at a loopback ws:// address the message says this connection can't load it and nothing is asked for", async ({
+    annotate,
+  }) => {
     // Pictures of the check's own, sent with a message as another device sends them.
     const solid = (rgb: [number, number, number]) =>
       encodePng({
@@ -2091,8 +2499,8 @@ describe("the iOS app", () => {
         const text = JSON.stringify(history.messages ?? []);
         return text.includes("media://inbound/shot") && text.includes("media://inbound/moved");
       });
-      const lineFor = (name: string) =>
-        `${lit(name)}, \\d+ KB\\. ${lit(SENT_PICTURE_LINES["cannot-load"])}`;
+      const lineFor = (name: string, line: string = SENT_PICTURE_LINES["cannot-load"]) =>
+        `${lit(name)}, \\d+ KB\\. ${lit(line)}`;
       const openTask = (name: string): Step[] => [
         waitFor({ id: "bot-pip" }, 120_000),
         tap({ id: "bot-pip" }),
@@ -2148,26 +2556,43 @@ describe("the iOS app", () => {
       ]);
       devGateway("approve");
       const farSince = Date.now();
+      // The picture, or its line saying it didn't load once the app's 30 s for the read have
+      // passed; then, when the gateway was only slow to answer it, one tap on Try again (#878).
+      const far = farPictureSteps(
+        lit(alt),
+        lineFor("shot.png", SENT_PICTURE_LINES.failed),
+        lineFor("moved.png"),
+      );
+      let slow: FrontRequest[] | null;
       try {
-        await steps("picture-far", [
-          ...openTask(lineFor("moved.png")),
-          waitFor({ id: "sent-picture", text: lit(alt) }, 60_000),
-          see({ id: "sent-picture", text: lineFor("moved.png") }),
-        ]);
+        slow = await readPictureFar(
+          steps,
+          front,
+          [...openTask(lineFor("moved.png")), ...far.first],
+          far.again,
+        );
       } catch (error) {
-        // What the front was asked and answered, and the app's reason, each read in a minute at
-        // most; Maestro's failure is the one that stands.
+        // What the front was asked and answered, the gateway's side and its log's lines then, and
+        // the app's reason, each read in a minute at most; Maestro's failure is the one that stands.
+        // The front, and the gateway's log, as they were when the steps failed: what the gateway
+        // does during the reads below is told apart as later.
+        const failed = front!.snapshot();
         const bound = 60_000;
         throw await pictureFailure(
           error,
           {
-            screen: () => screenText(bound),
-            front: () => describeFrontRequests(front!.requests),
+            screen: (signal, deadline) => screenText(signal, deadline),
+            front: () => front!.describe(failed),
             log: () => appLog(Math.ceil((Date.now() - farSince) / 1000) + 30, bound),
           },
           bound,
         );
       }
+      // After a tap on Try again, the app's reason must be too-slow, read only now because its log
+      // is slow to read.
+      const since = Math.ceil((Date.now() - farSince) / 1000) + 30;
+      const tried =
+        slow && triedPictureAgain(slow, pictureReasons(appLog(since, APP_LOG_TOTAL_MS)));
       await shoot("sent-picture-protected");
       // The exact picture sent, drawn from the bytes the gateway gave.
       const at = await layout();
@@ -2176,48 +2601,46 @@ describe("the iOS app", () => {
       expect(near(pixel((box.x1 + box.x2) / 2, (box.y1 + box.y2) / 2), SHOT_RGB, 10)).toBe(true);
 
       // The gateway was asked only on its media route, by GET, with no cookie, although each
-      // answer set one. The ticket requests carry this device's token in their one header, the
-      // bytes request none, and no address carries it. The redirect was not followed.
-      const asked = front.requests;
-      expect(asked.every((request) => request.method === "GET" && media(request.url))).toBe(true);
-      expect(asked.map((request) => request.cookie)).toEqual(asked.map(() => undefined));
-      const ticketFor = (name: string) =>
-        asked.filter((request) => {
-          const query = new URL(request.url, "https://front").searchParams;
-          return (
-            query.get("meta") === "1" && query.get("source")!.startsWith(`media://inbound/${name}`)
-          );
-        });
-      const bytes = asked.filter(
-        (request) => new URL(request.url, "https://front").searchParams.get("meta") !== "1",
-      );
-      expect(ticketFor("shot")).toHaveLength(1);
-      expect(ticketFor("moved")).toHaveLength(1);
-      expect(bytes).toHaveLength(1);
-      expect(bytes[0]!.url).toContain(encodeURIComponent("media://inbound/shot"));
-      // Each ticket request, the redirected one too, carries one Authorization field with the
-      // token the gateway issued this device; the bytes request carries none. The token is
-      // compared here and never printed, and no address holds it, raw or decoded.
-      const issued = front.issued();
-      expect(issued !== null && issued.length > 8).toBe(true);
-      const tickets = [...ticketFor("shot"), ...ticketFor("moved")];
-      expect(tickets.map((request) => request.authorizations)).toEqual([1, 1]);
-      expect(tickets.every((request) => request.authorization === `Bearer ${issued}`)).toBe(true);
-      expect(bytes[0]!.authorizations).toBe(0);
-      const holds = (request: FrontRequest) =>
-        request.url.includes(issued!) ||
-        [...new URL(request.url, "https://front").searchParams].some(
-          ([name, value]) => name.includes(issued!) || value.includes(issued!),
-        );
-      expect(asked.some(holds)).toBe(false);
-      expect(asked.some((request) => request.url.startsWith("/elsewhere"))).toBe(false);
+      // answer set one: moved's ticket, and shot's ticket and bytes, each once, and after a tap on
+      // Try again the first read's requests too. The ticket requests, the redirected one too, carry
+      // this device's token in their one header, the bytes request none, and no address carries
+      // it. The redirect was not followed. The token is compared, never printed.
+      expect(farReadProblems(front.requests, front.issued(), slow)).toEqual([]);
+      // The run's report says it tapped, with the slow read's lines.
+      if (tried) await annotate(tried.message, tried.type);
 
-      // A tap opens it larger, as on the desktop, and Close brings the chat back.
-      await steps("picture-larger", [
-        tap({ id: "sent-picture", text: lit(alt) }),
-        waitFor({ id: "picture-viewer-close" }, 20_000),
-        see({ text: lit(alt) }),
-      ]);
+      // A tap opens it larger, as on the desktop, and Close brings the chat back. On CI a tap now
+      // and then didn't open it, with the picture loaded and wholly on screen (#1106), so the check
+      // taps again while the viewer isn't up, as a person would, and never while it is: a tap at
+      // that point then lands on its backdrop and closes it.
+      const openViewer = tapUntilShown(
+        { id: "sent-picture", text: lit(alt) },
+        { id: "picture-viewer" },
+        "Tap the picture",
+      );
+      const tapped = Date.now();
+      let opening: string;
+      try {
+        opening = await steps("picture-larger", [
+          ...openViewer,
+          waitFor({ id: "picture-viewer-close" }, 20_000),
+          see({ text: lit(alt) }),
+        ]);
+      } catch (error) {
+        // Maestro's failure, with how many taps ran and UIKit's lines about presenting a screen
+        // since the first, read in a minute at most.
+        const bound = 60_000;
+        throw await viewerFailure(
+          error,
+          openViewer,
+          () => appLog(Math.ceil((Date.now() - tapped) / 1000), bound),
+          bound,
+        );
+      }
+      // Which tap opened it, said in the run's report (a notice on CI). The first, on run after
+      // run, is the healthy baseline; a later tap often would point at the app.
+      const opened = tapsTaken(openViewer, opening, "the picture viewer", "opened");
+      await annotate(opened.message, opened.type);
       await shoot("sent-picture-larger");
       await steps("picture-larger-closed", [
         tap({ id: "picture-viewer-close" }),
@@ -2297,19 +2720,25 @@ describe("the iOS app", () => {
 
       // Save: the sheet opens with no question first, for the file the app wrote of its own.
       // Its header names the file and its exact size, as iOS reads it from the file the app wrote.
+      const savedAt = Date.now();
       await steps("file-sheet", [
         tap(save),
-        waitFor("Save to Files", 60_000),
+        waitFor("Save to Files", SHARE_SHEET_MS),
         // The header's name and size are iOS's own caption, filled in after the sheet is up:
-        // waited for, as the size below is, never assumed at once.
-        waitFor("reviews-draft", 20_000),
+        // waited for, as the size below is, never assumed at once. As long as the sheet: on a
+        // loaded runner the sheet took most of its minute and the name came after 20 s (#963).
+        waitFor("reviews-draft", SHARE_SHEET_MS),
         // While the sheet is open the row says nothing: no failure, no outcome yet.
         notSee({ id: "bot-file-note" }),
         // iOS reads the size from the file once it has the sheet up: given a moment, never
         // assumed at once.
-        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), 20_000),
+        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), SHARE_SHEET_MS),
         notSee({ id: "bot-file-note" }),
       ]);
+      await annotate(
+        `F-115: Save, and the share sheet with its name and size, took ${Math.round((Date.now() - savedAt) / 1000)} s, Maestro's start included`,
+        "notice",
+      );
       await shoot("bot-files-share-sheet");
       expect(containerHits([inPdf])[0]).toBeGreaterThan(0);
       // One folder of the share step's own, holding the file the sheet offers.
@@ -2350,8 +2779,8 @@ describe("the iOS app", () => {
       // folder is gone too: nothing waits for an answer that doesn't come.
       await steps("file-sheet-again", [
         tap(save),
-        waitFor("Save to Files", 60_000),
-        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), 20_000),
+        waitFor("Save to Files", SHARE_SHEET_MS),
+        waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), SHARE_SHEET_MS),
         notSee({ id: "bot-file-note" }),
       ]);
       const [again, ...more] = sharedFolders();
@@ -2407,6 +2836,160 @@ describe("the iOS app", () => {
       await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
         () => {},
       );
+    }
+  });
+
+  it("F-002: on iPhone, a first pairing at a protected address asks once for what sending needs and nothing at the admin tier, lists those scopes, and once approved holds them: Settings asks for nothing more, and a task's chat has no read-only line", async () => {
+    const own = await gatewayTask("pip", "Write check");
+    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
+    try {
+      front = await protectedFront(Number(new URL(env.gateway).port));
+      launch({ fresh: true, devGateway: front.url });
+      await steps("write-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      const request = await until("the app's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      // One request: the interactive tier, in its order, and neither admin nor device access.
+      expect(request.scopes).toEqual(INTERACTIVE);
+      await steps("write-pairing", [
+        ...INTERACTIVE.map((scope) =>
+          scrollTo({ id: `scope-${lit(scope)}`, text: lit(scopeWords(scope)) }, "DOWN"),
+        ),
+        notSee({ id: "scope-operator.admin" }),
+        notSee({ id: "scope-operator.pairing" }),
+        notSee({ id: "scopes-differ" }),
+      ]);
+      await shoot("pairing-write");
+      devGateway("approve");
+      await steps("write-home", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "bot-pip" }, 60_000),
+      ]);
+      const paired = (await devices()).paired.find((d) => d.deviceId === request.deviceId);
+      expect(paired?.scopes).toEqual(INTERACTIVE);
+      await steps("write-settings", [
+        tap({ id: "settings-button" }),
+        waitFor({ id: "settings" }, 20_000),
+        see({ id: "granted-scopes", text: lit(INTERACTIVE.join(", ")) }),
+        notSee({ id: "settings-access" }),
+        notSee({ id: "settings-access-ask" }),
+        tap({ id: "settings-close" }),
+        waitGone({ id: "settings" }, 20_000),
+      ]);
+      await steps("write-chat", [
+        tap({ id: "bot-pip" }),
+        waitFor({ id: `task-${lit(own.key)}` }, 60_000),
+        tap({ id: `task-${lit(own.key)}` }),
+        waitFor({ id: "transcript" }, 30_000),
+        notSee({ id: "read-only" }),
+        notSee({ id: "read-only-ask" }),
+      ]);
+      await shoot("chat-write");
+      // Holding what it asked for, the app asked the gateway's owner for nothing more.
+      expect((await devices()).pending.filter((r) => r.deviceId === request.deviceId)).toEqual([]);
+    } finally {
+      await front?.close();
+      await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
+        () => {},
+      );
+    }
+  });
+
+  it("F-068 F-073 F-097 F-106: on iPhone, paired with write, a message typed in a task's chat is sent, shows once and gets the bot's reply, a draft stays with its task, and Stop stops a run going on and says that it stopped", async () => {
+    const { key } = await gatewayTask("marlow", "Composer check");
+    const hello = "Hello from the iPhone check";
+    const draft = "A draft kept for later";
+    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
+    try {
+      // Paired with write at a protected address of its own, as F-002 pairs.
+      front = await protectedFront(Number(new URL(env.gateway).port));
+      launch({ fresh: true, devGateway: front.url });
+      await steps("composer-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the app's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      await steps("composer-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "bot-marlow" }, 60_000),
+        tap({ id: "bot-marlow" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "transcript" }, 20_000),
+      ]);
+      await steps("composer-ready", [
+        waitFor({ id: "composer-field" }, 120_000),
+        notSee({ id: "read-only" }),
+        notSee({ id: "send" }),
+      ]);
+      await shoot("composer-empty");
+
+      // Sent: it shows at once, then once as history holds it, and the bot answers.
+      await steps("composer-send", [
+        typeInto("composer-field", hello),
+        waitFor({ id: "send" }, 10_000),
+        tap({ id: "send" }),
+        waitFor({ text: lit(hello) }, 30_000),
+        // The reply's words are on the bubble's child, not on `turn-bot` itself.
+        waitFor({ text: `${lit(NO_REPLY_WRITTEN)}.*` }, 180_000),
+        waitGone({ id: "outgoing" }, 60_000),
+        notSee({ id: "send" }),
+      ]);
+      const history = await gatewayCall<{ messages?: Array<{ role?: string }> }>("chat.history", {
+        sessionKey: key,
+        limit: 40,
+      });
+      expect(
+        (history.messages ?? []).filter(
+          (m) => m.role === "user" && JSON.stringify(m).includes(hello),
+        ),
+      ).toHaveLength(1);
+      await shoot("composer-replied");
+
+      // A draft stays with its task: Back and in again, it is still in the field.
+      await steps("composer-draft", [
+        typeInto("composer-field", draft),
+        tap({ id: "back", text: "Back to Marlow's tasks" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "composer-field", text: lit(draft) }, 20_000),
+      ]);
+
+      // Stop: beside Send while the run goes on; pressed, the run stops and the chat says so.
+      // "Stopping…" lasts only as long as the gateway's abort, too short to wait for here; the
+      // unit tests see it (composer.test.ts, F-097).
+      const unhold = holdStreamCompletion(key);
+      onTestFinished(unhold);
+      await steps("composer-run", [
+        typeInto("composer-field", "#stream 20"),
+        tap({ id: "send" }),
+        waitFor({ id: "stop", text: "Stop Marlow" }, 120_000),
+        waitFor({ id: "running" }, 60_000),
+      ]);
+      await shoot("composer-running");
+      await steps("composer-stop", [
+        tap({ id: "stop" }),
+        waitFor({ text: "Stopped.*Completed actions are not undone\\." }, 120_000),
+        waitFor({ id: "stop-note" }),
+        notSee({ id: "stop" }),
+        notSee({ id: "stopping" }),
+      ]);
+      unhold();
+      await shoot("composer-stopped");
+    } finally {
+      await front?.close();
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
     }
   });
 });

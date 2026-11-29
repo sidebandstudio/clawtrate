@@ -82,9 +82,7 @@ const json = (value: Record<string, unknown>): ToolResult => ({
 export function createCodingAgent() {
   const threads = new Map<string, string[]>();
   const notifications: { method: string; params?: unknown }[] = [];
-  // Whatever this program's `setTimeout` returns: Node's `Timeout`, or a number where React
-  // Native's globals are loaded too, as in the mobile app's type check (#1105).
-  const timers = new Set<ReturnType<typeof setTimeout>>();
+  const timers = new Set<NodeJS.Timeout>();
 
   const later = (seconds: number, result: () => ToolResult): Promise<ToolResult> =>
     new Promise((resolve) => {
