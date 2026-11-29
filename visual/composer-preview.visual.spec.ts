@@ -1,9 +1,10 @@
-// An attached picture's preview on its composer chip (parity F-074, #1242), in the fixture mode:
-// which files get one, that it is made from the file on this device, that one that can't be
-// drawn is today's chip in the same space, that its memory is let go when the chip is removed,
-// its message sent or the conversation left, and that what is sent is unchanged.
+// An attached picture's thumbnail tile in the composer (parity F-074, #1242), in the fixture
+// mode: which files get one, that it is the picture's middle made on this device, that its name
+// and size are read rather than printed, Remove on its corner, a row of tiles and chips, that one
+// that can't be drawn stays today's chip, that its memory is let go when the tile is removed, its
+// message sent or the conversation left, and that what is sent is unchanged.
 import { crc32, deflateSync } from "node:zlib";
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -36,16 +37,24 @@ function png(width: number, height: number, paint: (x: number, y: number) => num
   ]);
 }
 
-/** Sky over sea, with a sun. */
-const harbour = png(96, 64, (x, y) =>
-  (x - 66) ** 2 + (y - 22) ** 2 < 140 ? [246, 196, 83] : y < 38 ? [126, 178, 221] : [31, 86, 128],
+const SKY = [126, 178, 221];
+const SEA = [31, 86, 128];
+const SUN = [246, 196, 83];
+/** Sky over sea, with a sun right of the middle. */
+const harbour = png(240, 160, (x, y) =>
+  (x - 150) ** 2 + (y - 56) ** 2 < 900 ? SUN : y < 96 ? SKY : SEA,
 );
 /** Green and cream stripes. */
-const sketch = png(64, 64, (x) => (Math.floor(x / 8) % 2 ? [233, 222, 196] : [74, 132, 92]));
+const sketch = png(160, 160, (x) => (Math.floor(x / 20) % 2 ? [233, 222, 196] : [74, 132, 92]));
+/** Red on the left, green in the middle square, blue on the right: only green is its middle. */
+const bands = png(160, 80, (x) =>
+  x < 40 ? [220, 40, 40] : x < 120 ? [40, 200, 60] : [40, 60, 220],
+);
 
 type FileSpec = { name: string; mimeType: string; buffer: Buffer };
 const HARBOUR: FileSpec = { name: "harbour.png", mimeType: "image/png", buffer: harbour };
 const SKETCH: FileSpec = { name: "sketch.png", mimeType: "image/png", buffer: sketch };
+const BANDS: FileSpec = { name: "bands.png", mimeType: "image/png", buffer: bands };
 const NOTES: FileSpec = { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") };
 const PLAN: FileSpec = {
   name: "plan.pdf",
@@ -59,6 +68,27 @@ const attach = (page: Page, files: FileSpec[]) =>
   page.locator('.composer input[type="file"]').setInputFiles(files);
 const chips = (page: Page) => page.locator(".attachments .chip");
 const chip = (page: Page, name: string) => chips(page).filter({ hasText: name });
+const tiles = (page: Page) => page.locator(".attachments .chip[data-preview]");
+const box = async (locator: Locator) => (await locator.boundingBox())!;
+/** The thumbnail's colour at a point, in its own pixels. */
+const colourAt = (preview: Locator, x: number, y: number) =>
+  preview.evaluate(
+    (img: HTMLImageElement, [x, y]) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const context = canvas.getContext("2d")!;
+      context.drawImage(img, 0, 0);
+      return [...context.getImageData(x!, y!, 1, 1).data].slice(0, 3);
+    },
+    [x, y],
+  );
+/** Within a lossy encoding's reach of `expected`. */
+const near = (actual: number[], expected: number[]) =>
+  expect(
+    actual.every((value, at) => Math.abs(value - expected[at]!) <= 16),
+    `${actual} is near ${expected}`,
+  ).toBe(true);
 
 type Bitmaps = { asked: number; made: number; closed: number };
 /**
@@ -113,15 +143,15 @@ const allClosed = async (page: Page, least: number) => {
   expect(closed).toBe(made);
 };
 
-test.describe("an attached picture's preview", () => {
+test.describe("an attached picture's thumbnail", () => {
   test.use(contextFor(WIDE));
 
-  test("F-074: a picture shows a small preview of itself on its chip, made from the file on this device before the host has it, with its name, size and Remove kept", async ({
+  test("F-074: a picture is a 56 px tile of its own middle, made on this device at twice that size before the host has it; its name and size are read and shown on hover, not printed", async ({
     page,
   }) => {
     await watchBitmaps(page);
     await open(page);
-    // The host takes the file only when the check says so: the preview can't come from it.
+    // The host takes the file only when the check says so: the thumbnail can't come from it.
     await page.evaluate(() => {
       const w = window as unknown as {
         clawtrateFixture: { attach: (file: unknown) => Promise<unknown> };
@@ -134,35 +164,27 @@ test.describe("an attached picture's preview", () => {
     await attach(page, [HARBOUR]);
     const shown = chip(page, "harbour.png");
     await expect(shown).toHaveAttribute("aria-busy", "true");
+    await expect(shown).toHaveAttribute("data-preview", "");
     const preview = shown.getByTestId("chip-preview");
     await expect(preview).toBeVisible();
-    await expect(shown.locator(":scope > svg.icon")).toHaveCount(0);
-    // A small picture drawn here: the middle of the harbour, its sea at the foot.
-    expect(await preview.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+    expect(await box(shown)).toMatchObject({ width: 56, height: 56 });
+    expect(await box(preview)).toMatchObject({ width: 56, height: 56 });
+    // One small picture drawn here, at twice the tile's size.
+    expect(await preview.getAttribute("src")).toMatch(/^data:image\/webp;base64,/);
     expect(
       await preview.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight]),
-    ).toEqual([64, 64]);
-    const seaAndSky = await preview.evaluate((img: HTMLImageElement) => {
-      const canvas = document.createElement("canvas");
-      canvas.width = canvas.height = 64;
-      const context = canvas.getContext("2d")!;
-      context.drawImage(img, 0, 0);
-      return [
-        [...context.getImageData(4, 60, 1, 1).data],
-        [...context.getImageData(4, 4, 1, 1).data],
-      ];
-    });
-    expect(seaAndSky).toEqual([
-      [31, 86, 128, 255],
-      [126, 178, 221, 255],
-    ]);
+    ).toEqual([112, 112]);
+    near(await colourAt(preview, 6, 6), SKY);
+    near(await colourAt(preview, 6, 106), SEA);
+    // The middle square of 240 by 160 starts 40 px in: the sun's centre lands at (77, 39).
+    near(await colourAt(preview, 77, 39), SUN);
     // The whole decode and its square are closed once drawn.
     await allClosed(page, 2);
-    // The name and size are read with the chip; the picture adds no words of its own.
+    // Nothing printed on it: no icon, name or size; they are its words for a screen reader.
+    await expect(shown.locator(":scope > svg.icon")).toHaveCount(0);
+    await expect(shown.locator("b")).toHaveCount(0);
     await expect(preview).toHaveAttribute("alt", "");
-    await expect(shown.locator("b")).toHaveText("harbour.png");
-    await expect(shown.locator("span")).toHaveText("1 KB");
-    await expect(shown.getByRole("button", { name: "Remove harbour.png" })).toBeVisible();
+    await expect(preview).toHaveAttribute("title", "harbour.png, 1 KB");
     await expect(shown).toMatchAriaSnapshot(`
       - listitem:
         - text: harbour.png 1 KB
@@ -171,6 +193,65 @@ test.describe("an attached picture's preview", () => {
     await page.evaluate(() => (window as unknown as { letHostTake: () => void }).letHostTake());
     await expect(shown).not.toHaveAttribute("aria-busy", "true");
     await expect(preview).toBeVisible();
+  });
+
+  test("F-074: a tile is the picture's middle, cropped, never squeezed", async ({ page }) => {
+    await open(page);
+    await attach(page, [BANDS]);
+    const preview = chip(page, "bands.png").getByTestId("chip-preview");
+    await expect(preview).toBeVisible();
+    for (const [x, y] of [
+      [2, 2],
+      [109, 2],
+      [2, 109],
+      [109, 109],
+      [56, 56],
+    ] as const)
+      near(await colourAt(preview, x, y), [40, 200, 60]);
+  });
+
+  test("F-074: Remove sits on the tile's top corner with its label, keeps the keyboard order and shows its focus ring", async ({
+    page,
+  }) => {
+    await open(page);
+    await attach(page, [HARBOUR, NOTES]);
+    const tile = chip(page, "harbour.png");
+    await expect(tile.getByTestId("chip-preview")).toBeVisible();
+    const remove = tile.getByRole("button", { name: "Remove harbour.png" });
+    const [at, button] = [await box(tile), await box(remove)];
+    expect(button.x + button.width).toBeCloseTo(at.x + at.width - 4, 0);
+    expect(button.y).toBeCloseTo(at.y + 4, 0);
+    // In order: the tile's Remove, the chip's, then Attach files, as before.
+    await page.getByTestId("composer-input").focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(page.getByRole("button", { name: "Attach files" })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(page.getByRole("button", { name: "Remove notes.txt" })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(remove).toBeFocused();
+    expect(await remove.evaluate((button) => getComputedStyle(button).outlineStyle)).toBe("solid");
+    await page.keyboard.press("Enter");
+    await expect(chips(page)).toHaveText([/notes\.txt/]);
+  });
+
+  test("F-074: a row of a tile and a chip: the chip sits on the tile's middle, and the row is a tile tall only while a picture is there", async ({
+    page,
+  }) => {
+    await open(page);
+    const row = page.locator(".attachments .chips");
+    await attach(page, [NOTES]);
+    expect((await box(row)).height).toBe(28);
+    await attach(page, [HARBOUR]);
+    await expect(chip(page, "harbour.png").getByTestId("chip-preview")).toBeVisible();
+    expect((await box(row)).height).toBe(56);
+    const [file, picture] = [
+      await box(chip(page, "notes.txt")),
+      await box(chip(page, "harbour.png")),
+    ];
+    expect(file.height).toBe(28);
+    expect(file.y + file.height / 2).toBe(picture.y + picture.height / 2);
+    await chip(page, "harbour.png").getByRole("button", { name: "Remove harbour.png" }).click();
+    expect((await box(row)).height).toBe(28);
   });
 
   test("F-074: a file that isn't a picture the conversation draws, or one over its 5 MB, keeps today's chip and is never decoded", async ({
@@ -187,17 +268,16 @@ test.describe("an attached picture's preview", () => {
     await expect(chips(page)).toHaveCount(3);
     await settle(page);
     for (const name of ["notes.txt", "drawing.svg", "large.png"]) {
-      await expect(chip(page, name).getByTestId("chip-preview")).toHaveCount(0);
-      await expect(chip(page, name).locator(":scope > svg.icon")).toBeVisible();
       await expect(chip(page, name)).not.toHaveAttribute("data-preview");
+      await expect(chip(page, name).locator(":scope > svg.icon")).toBeVisible();
+      await expect(chip(page, name).locator("b")).toHaveText(name);
     }
-    await expect(chip(page, "large.png")).not.toHaveAttribute("data-tone", "danger");
+    await expect(chip(page, "large.png").locator("span")).toHaveText("5.0 MB");
+    await expect(tiles(page)).toHaveCount(0);
     expect(await bitmaps(page)).toEqual({ asked: 0, made: 0, closed: 0 });
   });
 
-  test("F-074: a picture that fails to decode is today's chip, in the same space, with no error", async ({
-    page,
-  }) => {
+  test("F-074: a picture that fails to decode is today's chip, with no error", async ({ page }) => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await watchBitmaps(page);
@@ -205,32 +285,40 @@ test.describe("an attached picture's preview", () => {
     await attach(page, [
       HARBOUR,
       { name: "broken.png", mimeType: "image/png", buffer: Buffer.from("not a picture at all") },
-      NOTES,
     ]);
     await expect(chip(page, "harbour.png").getByTestId("chip-preview")).toBeVisible();
-    await allClosed(page, 2);
-    await settle(page);
     const broken = chip(page, "broken.png");
-    await expect(broken.getByTestId("chip-preview")).toHaveCount(0);
+    await expect(broken).not.toHaveAttribute("data-preview");
     await expect(broken.locator(":scope > svg.icon")).toBeVisible();
-    await expect(broken).not.toHaveAttribute("data-tone", "danger");
+    await expect(broken.locator("b")).toHaveText("broken.png");
     await expect(broken.locator("span")).toHaveText("1 KB");
-    // The name starts at the same place on a chip with a preview, one without and a file's.
-    const nameAt = (name: string) =>
-      chip(page, name).evaluate((li) => {
-        const b = li.querySelector("b")!.getBoundingClientRect();
-        const box = li.getBoundingClientRect();
-        return [Math.round(b.left - box.left), Math.round(box.height)];
-      });
-    expect(await nameAt("harbour.png")).toEqual(await nameAt("notes.txt"));
-    expect(await nameAt("broken.png")).toEqual(await nameAt("notes.txt"));
+    await expect(broken).not.toHaveAttribute("data-tone", "danger");
+    expect((await box(broken)).height).toBe(28);
     await expect(page.locator(".composer-shelf [role=alert]")).toHaveCount(0);
     // Its decode was asked for and failed, with nothing left over and nothing thrown.
+    await allClosed(page, 2);
     expect((await bitmaps(page)).asked).toBe(3);
     expect(errors).toEqual([]);
   });
 
-  test("F-074: removing a picture's chip lets its preview go, drawn or still being made", async ({
+  test("F-074: a picture the host couldn't take is today's chip, which says why", async ({
+    page,
+  }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const fixture = (
+        window as unknown as { clawtrateFixture: { attach: (file: unknown) => Promise<unknown> } }
+      ).clawtrateFixture;
+      fixture.attach = () => Promise.reject(new Error("No room for this file."));
+    });
+    await attach(page, [HARBOUR]);
+    const refused = chip(page, "harbour.png");
+    await expect(refused).toHaveAttribute("data-tone", "danger");
+    await expect(refused).not.toHaveAttribute("data-preview");
+    await expect(refused.locator("span")).toHaveText("No room for this file.");
+  });
+
+  test("F-074: removing a picture's tile lets its thumbnail go, drawn or still being made", async ({
     page,
   }) => {
     await watchBitmaps(page);
@@ -239,19 +327,21 @@ test.describe("an attached picture's preview", () => {
     await expect(chip(page, "harbour.png").getByTestId("chip-preview")).toBeVisible();
     await holdDecodes(page);
     await attach(page, [SKETCH]);
-    await expect(chips(page)).toHaveCount(2);
+    // While it is made, its tile holds the place.
+    await expect(chip(page, "sketch.png").getByTestId("chip-drawing")).toBeVisible();
+    expect(await box(chip(page, "sketch.png"))).toMatchObject({ width: 56, height: 56 });
     await chip(page, "harbour.png").getByRole("button", { name: "Remove harbour.png" }).click();
     await chip(page, "sketch.png").getByRole("button", { name: "Remove sketch.png" }).click();
     await expect(chips(page)).toHaveCount(0);
     await openDecodes(page);
-    // Its bitmaps are closed as they come, and nothing is kept for a chip that is gone.
+    // Its bitmaps are closed as they come, and nothing is kept for a tile that is gone.
     await allClosed(page, 4);
     await attach(page, [NOTES]);
     await expect(chips(page)).toHaveText([/notes\.txt/]);
-    await expect(page.getByTestId("chip-preview")).toHaveCount(0);
+    await expect(tiles(page)).toHaveCount(0);
   });
 
-  test("F-074: sending lets the previews go, and the message is sent as before: each file's bytes, name and type, in order", async ({
+  test("F-074: sending lets the thumbnails go, and the message is sent as before: each file's bytes, name and type, in order", async ({
     page,
   }) => {
     await watchBitmaps(page);
@@ -289,7 +379,7 @@ test.describe("an attached picture's preview", () => {
     await expect(chips(page)).toHaveCount(0);
     await openDecodes(page);
     await allClosed(page, 4);
-    await expect(page.getByTestId("chip-preview")).toHaveCount(0);
+    await expect(tiles(page)).toHaveCount(0);
     const { handed, sends } = await page.evaluate(() => {
       const w = window as unknown as { handed: unknown[]; sends: unknown[] };
       return { handed: w.handed, sends: w.sends };
@@ -318,7 +408,7 @@ test.describe("an attached picture's preview", () => {
     ]);
   });
 
-  test("F-074: leaving the conversation lets the previews go, drawn or still being made", async ({
+  test("F-074: leaving the conversation lets the thumbnails go, drawn or still being made", async ({
     page,
   }) => {
     await watchBitmaps(page);
@@ -337,21 +427,35 @@ test.describe("an attached picture's preview", () => {
     await page.getByTestId("task").filter({ hasText: "Disk almost full" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Disk almost full" })).toBeVisible();
     await expect(chips(page)).toHaveCount(0);
-    await expect(page.getByTestId("chip-preview")).toHaveCount(0);
+    await expect(tiles(page)).toHaveCount(0);
   });
 });
 
-test.describe("an attached picture's preview on a phone", () => {
+test.describe("an attached picture's thumbnail on a phone", () => {
   test.use(contextFor(PHONE));
 
-  test("F-074: chips with previews stay one chip tall, several wrap as before, and nothing scrolls sideways", async ({
+  test("F-074: several tiles wrap with a chip, nothing scrolls sideways, and each Remove takes a 44 px touch", async ({
     page,
   }) => {
     await open(page);
-    await attach(page, [HARBOUR, NOTES, SKETCH, PLAN]);
-    await expect(chips(page).getByTestId("chip-preview")).toHaveCount(2);
-    for (const each of await chips(page).all())
-      expect(await each.evaluate((li) => li.getBoundingClientRect().height)).toBe(28);
+    const pictures = ["one", "two", "three", "four", "five", "six"].map((name) => ({
+      ...SKETCH,
+      name: `${name}.png`,
+    }));
+    await attach(page, [...pictures, NOTES]);
+    await expect(tiles(page).getByTestId("chip-preview")).toHaveCount(6);
+    const tops = new Set<number>();
+    for (const tile of await tiles(page).all()) {
+      const at = await box(tile);
+      expect(at).toMatchObject({ width: 56, height: 56 });
+      tops.add(at.y);
+      expect(
+        await tile
+          .getByRole("button")
+          .evaluate((button) => getComputedStyle(button, "::after").height),
+      ).toBe("44px");
+    }
+    expect(tops.size).toBeGreaterThan(1);
     expect(
       await page.evaluate(
         () => document.scrollingElement!.scrollWidth <= document.scrollingElement!.clientWidth,
