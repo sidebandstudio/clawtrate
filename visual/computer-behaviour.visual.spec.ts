@@ -31,6 +31,19 @@ const sent = (page: Page) =>
   );
 const sentOf = async (page: Page, type: string) =>
   (await sent(page)).filter((each) => each.type === type);
+/** `computer=desktopholdok`: the reads held while a prepare was out answer; how many there were. */
+const releaseReads = (page: Page) =>
+  page.evaluate(() =>
+    (
+      window as unknown as { clawtrateFixture: { releaseReads(): number } }
+    ).clawtrateFixture.releaseReads(),
+  );
+/** Two frames: what a read just answered has been drawn. */
+const settled = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
 const pane = (page: Page) =>
   page.evaluate(() => {
     const state = (
@@ -922,7 +935,7 @@ test.describe("the computer button, recovery and the machine", () => {
     await machine.getByRole("button", { name: "Prepare it again" }).click();
     await expect(machine.getByRole("button", { name: "Preparing…" })).toBeDisabled();
     // A read made while the prepare is out (the connection's time changes, as on a reconnect),
-    // which finds the desktop as it was: not available.
+    // which finds the desktop as it was: not available. Its answer is held until after the prepare's.
     const plain = async () =>
       (await sentOf(page, "readMachine")).filter((each) => each.probe === false).length;
     const before = await plain();
@@ -945,10 +958,64 @@ test.describe("the computer button, recovery and the machine", () => {
     // The prepare worked: a fresh read, begun after it, finds the desktop available.
     await expect.poll(plain).toBeGreaterThan(after);
     await expect(machine.getByTestId("computer-desktop")).toHaveCount(0);
+    // The read held from while the prepare was out answers now, late: its older "not available"
+    // doesn't come back.
+    expect(await releaseReads(page)).toBeGreaterThan(0);
+    await settled(page);
+    await expect(machine.getByTestId("computer-desktop")).toHaveCount(0);
     await expect(machine.getByTestId("computer-prepare-failed")).toHaveCount(0);
     await expect(machine.getByRole("button", { name: /Prepare it again|Preparing…/ })).toHaveCount(
       0,
     );
+  });
+
+  test("F-150: the read after a prepare asks for the nodes the task names now, though they changed while it was out", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=desktopholdok`, "light");
+    const machine = computerPanel(page).getByTestId("computer-machine");
+    await machine.getByRole("button", { name: "Prepare it again" }).click();
+    await expect(machine.getByRole("button", { name: "Preparing…" })).toBeDisabled();
+    // While the prepare is out, the task's latest command turns out to have run on another node.
+    const asked = async () =>
+      (await sentOf(page, "readMachine")).filter((each) => each.probe === false);
+    const before = (await asked()).length;
+    await page.evaluate(() => {
+      type T = { runs: Array<{ steps: Array<{ id: string; details?: Record<string, unknown> }> }> };
+      type S = { transcripts: Record<string, T> };
+      (
+        window as unknown as { clawtrateFixture: { setState(change: (s: S) => S): void } }
+      ).clawtrateFixture.setState((state) => {
+        const key = "agent:otto:disk-space";
+        const task = state.transcripts[key]!;
+        const runs = task.runs.map((run) => ({
+          ...run,
+          steps: run.steps.map((step) =>
+            step.id === "tool:x2"
+              ? { ...step, details: { ...step.details, nodeId: "garage-pi" } }
+              : step,
+          ),
+        }));
+        return { ...state, transcripts: { ...state.transcripts, [key]: { ...task, runs } } };
+      });
+    });
+    await expect.poll(async () => (await asked()).length).toBeGreaterThan(before);
+    expect((await asked()).at(-1)!.nodes).toContain("garage-pi");
+    const after = (await asked()).length;
+    await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { releasePrepare(): void } }
+      ).clawtrateFixture.releasePrepare(),
+    );
+    // The read after the prepare asks for the node named now, and finds it.
+    await expect.poll(async () => (await asked()).length).toBeGreaterThan(after);
+    expect((await asked()).at(-1)!.nodes).toContain("garage-pi");
+    const node = machine.getByTestId("computer-node").filter({ hasText: "garage-pi" });
+    await expect(node.locator(".machine-state")).toHaveText("Connected");
+    // The read held from before answers late, and changes nothing.
+    expect(await releaseReads(page)).toBeGreaterThan(0);
+    await settled(page);
+    await expect(node.locator(".machine-state")).toHaveText("Connected");
   });
 
   test("F-150: a prepare the gateway refuses says it couldn't prepare the desktop, with the refusal behind the i", async ({

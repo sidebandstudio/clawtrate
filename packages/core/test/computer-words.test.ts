@@ -105,6 +105,48 @@ describe('a gateway\'s reason behind an "i" (#1243)', () => {
     expect(reasonDetail("Your display was disconnected.")).toBe("Your display was disconnected.");
   });
 
+  it("shows no i for advice after an introductory phrase, or a shell command anywhere (#1296)", () => {
+    expect(reasonDetail("To fix this, restart the gateway.")).toBeNull();
+    expect(reasonDetail("If this persists, contact your administrator.")).toBeNull();
+    expect(reasonDetail("In that case, try again in a minute.")).toBeNull();
+    expect(reasonDetail("If this persists, you can reconnect the display.")).toBeNull();
+    expect(reasonDetail("The display was lost, and you should sign in again.")).toBeNull();
+    expect(reasonDetail("The display was lost; then wait a minute.")).toBeNull();
+    expect(reasonDetail("To fix this, export FOO=bar.")).toBeNull();
+    expect(reasonDetail("The display needs DISPLAY=:99 to start.")).toBeNull();
+    expect(reasonDetail("The display needs export DISPLAY first.")).toBeNull();
+    expect(reasonDetail("The display needs /usr/bin/Xvfb -screen 0 to start.")).toBeNull();
+    // A plain description keeps its "i", a word that could be advice used as a name included.
+    expect(reasonDetail("No display is attached.")).toBe("No display is attached.");
+    expect(reasonDetail("When the display slept, the browser closed.")).toBe(
+      "When the display slept, the browser closed.",
+    );
+    expect(reasonDetail("Update failed.")).toBe("Update failed.");
+    expect(reasonDetail("Sign-in expired for this page.")).toBe("Sign-in expired for this page.");
+    expect(reasonDetail("The page is locked, so you can't use it here.")).toBe(
+      "The page is locked, so you can't use it here.",
+    );
+    // An adjective, not a name: still advice.
+    expect(reasonDetail("Restart failed services first.")).toBeNull();
+  });
+
+  it("shows no i for advice after a compound joining word, or a joining word with no mark before it", () => {
+    expect(reasonDetail("The display was lost, and then reconnect the display.")).toBeNull();
+    expect(reasonDetail("The page may still be loading, or else retry in a minute.")).toBeNull();
+    expect(reasonDetail("The display was lost so reconnect the display.")).toBeNull();
+    expect(reasonDetail("The browser closed and then wait a minute.")).toBeNull();
+    // Please, or you must, should or need, is advice wherever it stands, with no clause of its own.
+    expect(reasonDetail("The browser closed please retry.")).toBeNull();
+    expect(reasonDetail("The browser closed because you must sign in again.")).toBeNull();
+    // A description joined the same way keeps its "i".
+    expect(reasonDetail("The display closed, and then the browser stopped.")).toBe(
+      "The display closed, and then the browser stopped.",
+    );
+    expect(reasonDetail("The page is locked so you can't use it here.")).toBe(
+      "The page is locked so you can't use it here.",
+    );
+  });
+
   it("shows nothing for no reason", () => {
     expect(reasonDetail(null)).toBeNull();
     expect(reasonDetail("")).toBeNull();
