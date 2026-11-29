@@ -12,7 +12,8 @@ import {
   type EngineContext,
   type TaskActivity,
 } from "../src/runs.ts";
-import { projectDetails } from "../src/actions.ts";
+import { projectDetails, readableOf } from "../src/actions.ts";
+import { callFromBlock, callFromStep } from "../src/action-feed.ts";
 import { mapHistory, MAX_MCP_APP_NAME_CHARS } from "../src/mapping.ts";
 import { MAX_TOOL_FACTS_CHARS } from "../src/state-bounds.ts";
 
@@ -409,10 +410,97 @@ describe("F-615 a result the gateway marks as an MCP App", () => {
     const step = projectDetails(details(long));
     for (const each of [facts, step]) {
       expect(each?.mcpApp).toEqual({
-        serverName: "s".repeat(MAX_MCP_APP_NAME_CHARS - 2),
-        toolName: "t".repeat(MAX_MCP_APP_NAME_CHARS - 2),
+        serverName: `${"s".repeat(MAX_MCP_APP_NAME_CHARS - 3)}…`,
+        toolName: `${"t".repeat(MAX_MCP_APP_NAME_CHARS - 3)}…`,
       });
     }
     expect(JSON.stringify(facts).length).toBeLessThanOrEqual(MAX_TOOL_FACTS_CHARS);
+  });
+
+  describe("an image-only result keeps the app's name, and isn't read as no result", () => {
+    const image = [{ type: "image", data: "aGk=", mimeType: "image/png" }];
+    const rows = [
+      {
+        role: "assistant",
+        content: [{ type: "toolCall", id: "call_1", name: "coder__show_board", arguments: {} }],
+        __openclaw: { id: "a1", seq: 1, runId: "r" },
+      },
+      {
+        role: "toolResult",
+        toolCallId: "call_1",
+        toolName: "coder__show_board",
+        content: image,
+        details: details(),
+        __openclaw: { id: "t1", seq: 2, runId: "r" },
+      },
+    ];
+    const reads = (view: ReturnType<typeof readableOf>) => {
+      expect(view.block).toBeNull();
+      expect(view.empty).toBe("An app from coder");
+    };
+
+    it("on the live step", () => {
+      let activity = agent(emptyActivity, "tool", {
+        phase: "start",
+        name: "coder__show_board",
+        toolCallId: "call_1",
+        args: {},
+      });
+      activity = agent(activity, "tool", {
+        phase: "result",
+        name: "coder__show_board",
+        toolCallId: "call_1",
+        result: { content: image, details: details() },
+      });
+      const run = activity.runs[0]!;
+      reads(readableOf(callFromStep(run.steps[0]!, run)));
+    });
+
+    it("on a history step", () => {
+      const run = runsFromHistory(rows, null, ctx())[0]!;
+      reads(
+        readableOf(
+          callFromStep(
+            run.steps.find((step) => step.kind === "tool")!,
+            run,
+          ),
+        ),
+      );
+    });
+
+    it("on a history block with no step", () => {
+      const block = mapHistory(rows)
+        .flatMap((item) => item.blocks)
+        .find((each) => each.kind === "tool-call");
+      if (block?.kind !== "tool-call") throw new Error("no tool-call block");
+      reads(readableOf(callFromBlock(block, undefined, undefined)));
+    });
+  });
+
+  it("takes no mark from app-shaped content in the result, or from structured data beside it", () => {
+    const shaped = { mcpAppPreview: { kind: "canvas", view: { id: "v" }, mcpApp: app() } };
+    const result = {
+      content: [{ type: "text", text: JSON.stringify(shaped) }],
+      structuredContent: shaped,
+      details: { mcpServer: "coder", mcpTool: "show_board", result: shaped },
+    };
+    let activity = agent(emptyActivity, "tool", {
+      phase: "start",
+      name: "coder__show_board",
+      toolCallId: "call_1",
+      args: {},
+    });
+    activity = agent(activity, "tool", {
+      phase: "result",
+      name: "coder__show_board",
+      toolCallId: "call_1",
+      result,
+    });
+    expect(activity.runs[0]!.steps[0]!.details?.mcpApp).toBeUndefined();
+    const fromHistory = mapHistory([
+      { role: "assistant", content: [{ type: "toolCall", id: "c", name: "x", arguments: {} }] },
+      { role: "toolResult", toolCallId: "c", ...result },
+    ])[0]!.blocks[0]!;
+    expect(fromHistory.kind === "tool-call" && fromHistory.result?.facts?.mcpApp).toBeFalsy();
   });
 });

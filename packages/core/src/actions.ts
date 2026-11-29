@@ -2911,6 +2911,9 @@ export function readableOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): 
     };
   } else if (open) {
     view.empty = kindOf(call, ctx).leaves ? LABELS.nothingUntilReturn : LABELS.noOutputYet;
+  } else if (app) {
+    // An app's result with no text (an image, say) is still there: the card names the app.
+    view.empty = LABELS.appFrom(str(app.serverName));
   } else if (!view.links.length && !view.plan.length && !view.files.length) {
     view.empty = LABELS.noResult;
   }

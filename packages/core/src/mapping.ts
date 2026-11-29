@@ -1115,8 +1115,9 @@ export const MAX_MCP_APP_VIEW_ID_CHARS = 130;
 
 /**
  * The MCP App a tool result's `details` name (`mcpAppPreview.mcpApp`, OpenClaw 2026.10.6), as its
- * server, its tool and its view, each cut to its bound. A view id past its bound is left out, since
- * cut it would name another view; the gateway's own limit (128 characters) keeps it within.
+ * server, its tool and its view, each cut to its bound (a cut name ends in "…"). A view id past its
+ * bound is left out, since cut it would name another view; the gateway's own limit (128
+ * characters) keeps it within.
  */
 export function mcpAppOf(
   details: unknown,
@@ -1126,9 +1127,14 @@ export function mcpAppOf(
   const toolName = str(app?.toolName);
   if (!serverName || !toolName) return null;
   const viewId = str(app?.viewId);
+  // A name cut to its bound ends in "…", so it doesn't read as the whole name.
+  const name = (whole: string) =>
+    cutText(whole, MAX_MCP_APP_NAME_CHARS) === whole
+      ? whole
+      : `${cutText(whole, MAX_MCP_APP_NAME_CHARS - 1)}…`;
   return {
-    serverName: cutText(serverName, MAX_MCP_APP_NAME_CHARS),
-    toolName: cutText(toolName, MAX_MCP_APP_NAME_CHARS),
+    serverName: name(serverName),
+    toolName: name(toolName),
     ...(viewId && jsonTextLength(viewId) <= MAX_MCP_APP_VIEW_ID_CHARS ? { viewId } : {}),
   };
 }
