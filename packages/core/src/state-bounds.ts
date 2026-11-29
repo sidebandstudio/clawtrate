@@ -469,6 +469,7 @@ export const RUN: Bound = flagged<Run>()({
   closedCards: list(MAX_CLOSED_CARDS_PER_RUN, closedCard),
   startedAt: NUMBER,
   reportedStartAt: NUMBER,
+  snapshotStartAt: NUMBER,
   endedAt: NUMBER,
   error: runError,
   stopRequestedAt: NUMBER,
@@ -752,6 +753,7 @@ const interSession = flagged<InterSessionMessage>()({
   senderLabel: NAME,
   senderAgentId: NAME,
   timestamp: NUMBER,
+  runId: ID,
 });
 const linkedRun = object<LinkedRun>()({
   id: ID,
