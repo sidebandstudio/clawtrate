@@ -433,6 +433,7 @@ import {
   QuietChecks,
   quietInHistory,
 } from "./quiet-end.ts";
+import { QuietTailReads } from "./quiet-tails.ts";
 import { mentionRows, slashRows, type MenuRow } from "./composer-menus.ts";
 import { listedBots } from "./gateway-bot.ts";
 import {
@@ -925,6 +926,12 @@ export type ClientOptions = {
    * at the admin tier.
    */
   interactiveOnly?: boolean;
+  /**
+   * Set by a host that keeps its own memory of what it read, by gateway: whether it has read this
+   * task there. Then a connection that doesn't write reads the last rows of such a task when its
+   * preview may be a quiet line (`quiet-tails.ts`). No reads without it.
+   */
+  readQuietTail?: (gatewayId: string, key: string) => boolean;
   /**
    * Whether Clawtrate keeps its section in the bots' instructions current (guides.ts). Always,
    * in every shipped host; only checks of other features turn it off, so their gateways see no
@@ -1739,6 +1746,15 @@ export class ClawtrateClient {
   private readonly waiting = new WaitingIndex();
   /** What history said of a marked failure of a task this client does not follow (#680). */
   private readonly quietChecks = new QuietChecks();
+  /** Reads of the last rows of tasks whose preview may be a quiet line (`quiet-tails.ts`). */
+  private readonly quietTails = new QuietTailReads({
+    state: () => this.state,
+    setTails: (quietTails) => this.store.update((state) => ({ ...state, quietTails })),
+    request: (method, params) => this.request(method, params),
+    connection: () => this.epoch,
+    marksSkillNotes: () => this.marksSkillNotes(),
+    hasRead: (gatewayId, key) => this.options.readQuietTail?.(gatewayId, key) === true,
+  });
   /** Tasks whose read on opening is on its way: one per task at a time, however often it is asked. */
   private readonly openedReads = new Set<string>();
   /** Reads and writes of the rail's arrangement in the order they were asked, and the latest shown. */
@@ -11400,6 +11416,8 @@ export class ClawtrateClient {
     // The record of name changes is this gateway's: read again once the gateway is named, as a
     // retried identity read names it after the connection's own read found it unnamed.
     if (current() && named) void this.botNames.loadRecord();
+    // Tails count only for a named gateway: those kept, and those still to read.
+    if (current() && named) this.quietTails.onTasks();
     // The guide change after this connection's connect found it unnamed: once, now it is named.
     const unnamed = this.guidesUnnamed;
     if (current() && unnamed?.generation === this.generation && unnamed.epoch === this.epoch) {
@@ -11764,6 +11782,8 @@ export class ClawtrateClient {
         detail: null,
         partial: sessions.status === "fulfilled" && sessions.value.partial,
       });
+      // The list published before it was ready: its tasks' last rows may be read now.
+      this.quietTails.onTasks();
     }
   }
 
@@ -12058,6 +12078,7 @@ export class ClawtrateClient {
     }
     this.store.update((state) => ({ ...state, tasksByBot }));
     this.releaseKeptRows(before);
+    this.quietTails.onTasks();
   }
 
   /**
@@ -12448,15 +12469,19 @@ export class ClawtrateClient {
         );
         if (stale()) return;
       }
-      const { asked, history } = await this.readAgain(
+      const { asked, held, history } = await this.readAgain(
         async () => {
+          // The row as listed as this attempt is asked: its history holds whatever made the row.
+          const held = Object.values(this.state.tasksByBot)
+            .flat()
+            .find((task) => task.key === key);
           // The row's session as this attempt is asked: a reply that doesn't name its own is that one's.
           const asked = sessionOfRow(this.rows.get(capId(key, MAX_ID_CHARS)));
           const raw = await this.request("chat.history", {
             sessionKey: key,
             limit: HISTORY_LIMIT,
           });
-          return { asked, history: asRecord(raw) };
+          return { asked, held, history: asRecord(raw) };
         },
         () => !stale(),
       );
@@ -12618,6 +12643,8 @@ export class ClawtrateClient {
         caughtUp: resync ? { reason: resync, at: this.now() } : current.caughtUp,
         loadedAt: this.now(),
       };
+      if (held) rebuilt.listedAs = { updatedAt: held.updatedAt, preview: held.preview };
+      else delete rebuilt.listedAs;
       this.retainTaskRaw(key, rebuilt);
       this.setTranscript(key, () => withLive(rebuilt));
       for (const each of evicted) this.markRetryFilesGone(each.task, each.runId);
