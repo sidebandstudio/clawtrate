@@ -118,6 +118,7 @@ import {
   shoot,
   stampPattern,
   steps,
+  still,
   stillWords,
   switcherSnapshot,
   tap,
@@ -3008,11 +3009,6 @@ describe("the iOS app", () => {
     const { key } = await gatewayTask("pip", "Question check");
     const route = "Which route should I plan for Saturday?";
     let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
-    /**
-     * Until the screen is still, 5 s at most. A drag puts the keyboard away and the conversation
-     * glides on; iOS takes a tap then as the end of the glide, and the button under it gets none.
-     */
-    const still: Step = { waitForAnimationToEnd: { timeout: 5_000 } };
     /** Pip asks: the card comes, and its title is brought into view. */
     const ask = (directive: string): Step[] => [
       typeInto("composer-field", directive),
@@ -3186,6 +3182,7 @@ describe("the iOS app", () => {
     const holdAnswer = (name: string, choice: string) =>
       steps(name, [
         scrollTo({ text: lit(answer) }, "UP", TRANSCRIPT_SCROLL_MS),
+        still,
         { longPressOn: { text: lit(answer) } },
         waitFor("Select Text", 10_000),
         tap(choice),
