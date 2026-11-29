@@ -334,9 +334,10 @@ export function wordsCut(item: { truncated?: boolean; cut?: string[] }): boolean
   );
 }
 /**
- * Whether the text block at `index` of a history item shows only its start (#1257): the state cut
- * it to `MAX_TEXT_BLOCK_CHARS`, or a full list of cut paths may have let its path go and the text
- * is as long as the bound allows. `readHistoryItem` reads the item whole.
+ * Whether the text block at `index` of a history item shows only its start (#1257): the gateway
+ * sent only its start (`clipped`), the state cut it to `MAX_TEXT_BLOCK_CHARS`, or a full list of
+ * cut paths may have let its path go and the text is as long as the bound allows.
+ * `readHistoryItem` reads the item whole.
  */
 export function textBlockCut(
   item: { cut?: string[]; blocks: readonly TranscriptBlock[] },
@@ -344,6 +345,8 @@ export function textBlockCut(
 ): boolean {
   const block = item.blocks[index];
   if (block?.kind !== "text") return false;
+  // The gateway's own cut (`clipped`), or the state's.
+  if (block.clipped === true) return true;
   const cut = item.cut ?? [];
   if (cut.includes(`blocks[${index}].text`)) return true;
   // A cut text is within a surrogate pair or an escape (at most 6) of its bound.
@@ -692,6 +695,7 @@ const block = union<TranscriptBlock, "kind">("kind")({
     replyToId: ID,
     gatewayRow: FLAG,
     afterCall: FLAG,
+    clipped: FLAG,
   }),
   reasoning: object<Extract<TranscriptBlock, { kind: "reasoning" }>>()({
     kind: ENUM,

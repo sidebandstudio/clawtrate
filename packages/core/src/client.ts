@@ -842,6 +842,12 @@ export const WHOLE_READ_NOT_YET =
 /** Why a whole read's answer is not given: the connection it was asked on ended first. */
 export const WHOLE_READ_CONNECTION_CHANGED =
   "The connection changed before the gateway answered. Try again.";
+/**
+ * Why a whole read's answer is not given: the task was closed and opened again, or its history
+ * was replaced under the same key, while the read was out.
+ */
+export const WHOLE_READ_TASK_CHANGED =
+  "This conversation changed before the gateway answered. Try again.";
 /** Why a whole read's answer is not given: the gateway didn't answer in time. */
 export const WHOLE_READ_NO_ANSWER = "The gateway didn't answer in time.";
 /** Runs of one task whose streaming `chat` text is kept to build on the next delta. */
@@ -7993,8 +7999,16 @@ export class ClawtrateClient {
     if (!this.state.transcripts[key]) return null;
     const epoch = this.epoch;
     const target = this.target;
+    // The opening of the task and the session its history was read in: an answer is this
+    // opening's only.
+    const incarnation = this.incarnations.get(key);
+    const session = this.state.transcripts[key]?.sessionId;
     const connected = () => this.state.connection.status === "connected";
     const current = () => this.epoch === epoch && this.target === target && connected();
+    const sameOpening = () =>
+      this.incarnations.get(key) === incarnation &&
+      this.state.transcripts[key] !== undefined &&
+      this.state.transcripts[key]!.sessionId === session;
     if (!connected()) throw new Error(WHOLE_READ_NOT_CONNECTED);
     if (this.historyReads.get(key)?.epoch !== epoch) throw new Error(WHOLE_READ_NOT_YET);
     let history: RawRecord | null;
@@ -8010,6 +8024,7 @@ export class ClawtrateClient {
       throw error;
     }
     if (!current()) throw new Error(WHOLE_READ_CONNECTION_CHANGED);
+    if (!sameOpening()) throw new Error(WHOLE_READ_TASK_CHANGED);
     return (
       mapHistory(history?.messages, {
         startedAt: startedTaskSince(history),

@@ -10,7 +10,9 @@ import {
   MAX_HISTORY_READ_CHARS,
   WHOLE_READ_CONNECTION_CHANGED,
   WHOLE_READ_NOT_YET,
+  WHOLE_READ_TASK_CHANGED,
 } from "../src/client.ts";
+import { GATEWAY_CUT_NOTE } from "../src/mapping.ts";
 import { jsonTextLength } from "../src/bounds.ts";
 import {
   MAX_BLOCK_CHARS,
@@ -324,6 +326,149 @@ describe("the history page's text length (#1257)", () => {
       expect(transcript().status).toBe("ready");
       expect(transcript().items).toHaveLength(1);
       expect(wordsCut(transcript().items[0]!)).toBe(true);
+    } finally {
+      client.stop();
+    }
+  });
+});
+
+describe("what the gateway cut counts as cut (#1257)", () => {
+  it("a text the gateway cut to its default length is marked so, and a whole read it cut again stays cut", async () => {
+    // A gateway that refuses the page's length: it sends 8,000 characters and its note.
+    const reply = words(10_000, "answer");
+    const huge = words(MAX_HISTORY_READ_CHARS + 1_000, "huge");
+    const rows = [userRow("ask", 1), botRow([{ type: "text", text: reply }], 2)];
+    const gateway = grantingGateway();
+    gateway.handlers["chat.history"] = (params) => {
+      const asked = params as HistoryParams;
+      if (asked.maxChars === HISTORY_TEXT_CHARS)
+        throw new GatewayError({ code: "INVALID_REQUEST", message: "invalid chat.history params" });
+      // A whole read finds the row grown past what any read gives.
+      const now =
+        asked.maxChars === MAX_HISTORY_READ_CHARS
+          ? [rows[0]!, { ...rows[1]!, content: [{ type: "text", text: huge }] }]
+          : rows;
+      return { messages: projected(now, asked), hasMore: false };
+    };
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      const bot = transcript().items[1]!;
+      expect(bot.cut).toBeUndefined();
+      expect(bot.blocks[0]).toMatchObject({ kind: "text", clipped: true });
+      expect(textsOf(bot)[0]!.endsWith(GATEWAY_CUT_NOTE)).toBe(true);
+      expect(textBlockCut(bot, 0)).toBe(true);
+      const read = await client.readHistoryItem(KEY, bot.id);
+      expect(read!.blocks[0]).toMatchObject({ kind: "text", clipped: true });
+      expect(textBlockCut(read!, 0)).toBe(true);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("a row the gateway cut only in its thinking leaves its text whole", async () => {
+    const gateway = historyOf([
+      userRow("think", 1),
+      botRow(
+        [
+          { type: "thinking", thinking: words(20_000, "thinking") },
+          { type: "text", text: "Short answer." },
+        ],
+        2,
+      ),
+    ]);
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      const bot = transcript().items[1]!;
+      expect(bot.truncated).toBe(true);
+      const index = bot.blocks.findIndex((block) => block.kind === "text");
+      expect(bot.blocks[index]).not.toHaveProperty("clipped");
+      expect(textBlockCut(bot, index)).toBe(false);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("the gateway's placeholder for a row it left out as too large is cut", async () => {
+    const gateway = grantingGateway();
+    gateway.handlers["chat.history"] = () => ({
+      messages: [
+        userRow("ask", 1),
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "[chat.history omitted: message too large]" }],
+          __openclaw: { id: "a2", seq: 2, truncated: true, reason: "oversized" },
+        },
+      ],
+      hasMore: false,
+    });
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      expect(textBlockCut(transcript().items[1]!, 0)).toBe(true);
+    } finally {
+      client.stop();
+    }
+  });
+});
+
+describe("a whole read belongs to its opening of the task (#1257)", () => {
+  const rows = [userRow(words(40_000, "question"), 1)];
+
+  it("an answer that comes after the task was closed and opened again is not given", async () => {
+    const gateway = historyOf(rows);
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      const item = transcript().items[0]!;
+      const late = deferred<unknown>();
+      gateway.handlers["chat.history"] = (params) =>
+        (params as HistoryParams).maxChars === MAX_HISTORY_READ_CHARS
+          ? late.promise
+          : { messages: projected(rows, params as HistoryParams), hasMore: false };
+      const read = client.readHistoryItem(KEY, item.id);
+      await until(() =>
+        gateway
+          .calls("chat.history")
+          .some((params) => (params as HistoryParams).maxChars === MAX_HISTORY_READ_CHARS),
+      );
+      client.closeSession(KEY);
+      client.openSession(KEY);
+      await until(() => client.state.transcripts[KEY]?.status === "ready");
+      late.resolve({ messages: projected(rows, { maxChars: MAX_HISTORY_READ_CHARS }) });
+      await expect(read).rejects.toThrow(WHOLE_READ_TASK_CHANGED);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("an answer that comes after the history was replaced under the same key is not given", async () => {
+    let session = "s-A";
+    const gateway = grantingGateway();
+    const late = deferred<unknown>();
+    gateway.handlers["chat.history"] = (params) =>
+      (params as HistoryParams).maxChars === MAX_HISTORY_READ_CHARS
+        ? late.promise
+        : {
+            sessionId: session,
+            messages: projected(rows, params as HistoryParams),
+            hasMore: false,
+          };
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      const item = transcript().items[0]!;
+      expect(transcript().sessionId).toBe("s-A");
+      const read = client.readHistoryItem(KEY, item.id);
+      await until(() =>
+        gateway
+          .calls("chat.history")
+          .some((params) => (params as HistoryParams).maxChars === MAX_HISTORY_READ_CHARS),
+      );
+      session = "s-B";
+      client.reloadSession(KEY);
+      await until(() => transcript().sessionId === "s-B");
+      late.resolve({
+        sessionId: "s-B",
+        messages: projected(rows, { maxChars: MAX_HISTORY_READ_CHARS }),
+      });
+      await expect(read).rejects.toThrow(WHOLE_READ_TASK_CHANGED);
     } finally {
       client.stop();
     }
