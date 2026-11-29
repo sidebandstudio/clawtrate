@@ -11,6 +11,7 @@
 import { describe, expect, it } from "vitest";
 import { AttachmentStore } from "../src/attachments.ts";
 import { createBridgeSession } from "../src/bridge.ts";
+import { MAX_CHECKED_RUN_CHARS } from "../src/bot-names.ts";
 import { worstCase } from "../src/bounds.ts";
 import { ClawtrateClient, MAX_FULL_READS } from "../src/client.ts";
 import { MAX_PENDING_SAVES, MAX_SAVE_BYTES, PendingSaves } from "../src/files.ts";
@@ -26,7 +27,13 @@ import {
   VIEWER_OWNERS,
   type Owner,
 } from "../src/owners.ts";
-import { APPROVAL, MAX_ID_CHARS, MAX_RUN_TEXT_CHARS, MAX_UNROUTED } from "../src/state-bounds.ts";
+import {
+  APPROVAL,
+  MAX_ID_CHARS,
+  MAX_RUN_TEXT_CHARS,
+  MAX_TITLE_CHARS,
+  MAX_UNROUTED,
+} from "../src/state-bounds.ts";
 import { createStore, MAX_STORE_LISTENERS } from "../src/store.ts";
 import { agentEvent, FAST, grantingGateway, KEY, openTask, URL_A } from "./client-harness.ts";
 import { deferred, memoryStorage, sleep, testHost, tokenKey, until } from "./fake-gateway.ts";
@@ -52,6 +59,7 @@ const WALKED = new Set([
   "MachinesEngine",
   "WaitingIndex",
   "QuietChecks",
+  "NotRunFiles",
   "ComputerViews",
 ]);
 /**
@@ -142,6 +150,13 @@ function expectRegistered(
 const size = (value: unknown) => JSON.stringify(value).length;
 
 describe("the registry of what the host keeps", () => {
+  it("F-552: budgets the JSON-escaped run ID of a start read", () => {
+    const start = { botId: "pip", name: "Pip" };
+    expect(size(["\u0000".repeat(MAX_CHECKED_RUN_CHARS), start])).toBeLessThanOrEqual(
+      CLIENT_OWNERS["botNames.starts"]!.each,
+    );
+  });
+
   it("keeps no stopped startup in its registry across start and stop cycles", async () => {
     const storage = memoryStorage({ connection: JSON.stringify({ url: URL_A, token: null }) });
     const gate = deferred<void>();
@@ -246,6 +261,27 @@ describe("the registry of what the host keeps", () => {
       viewer.dispose();
       client.stop();
     }
+  });
+
+  it("bounds a first-message title's entry by its worst case: its key, title, message, session and connection", () => {
+    const entry = {
+      // Each quotation mark is two characters as JSON.
+      title: '"'.repeat(MAX_TITLE_CHARS),
+      from: "m".repeat(MAX_ID_CHARS),
+      session: "s".repeat(MAX_ID_CHARS),
+      epoch: Number.MAX_SAFE_INTEGER,
+    };
+    // As a map's entry: its key, then a colon, and a comma after it.
+    expect(size("k".repeat(MAX_ID_CHARS)) + size(entry) + 2).toBeLessThanOrEqual(
+      CLIENT_OWNERS.firstMessageTitles!.each,
+    );
+    const origin = { session: "s".repeat(MAX_ID_CHARS), epoch: Number.MAX_SAFE_INTEGER };
+    expect(size("k".repeat(MAX_ID_CHARS)) + size(origin) + 2).toBeLessThanOrEqual(
+      CLIENT_OWNERS.historyReads!.each,
+    );
+    expect(size("m".repeat(MAX_ID_CHARS)) + size(origin) + 2).toBeLessThanOrEqual(
+      CLIENT_OWNERS.outboxOrigins!.each,
+    );
   });
 
   it("names the waiting files' collections", () => {
