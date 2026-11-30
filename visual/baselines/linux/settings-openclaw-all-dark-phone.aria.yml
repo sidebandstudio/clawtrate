@@ -32,7 +32,8 @@
           - listitem:
             - text: Show OpenClaw to nearby devices
             - button "About Show OpenClaw to nearby devices"
-            - text: Restarts OpenClaw off
+            - text: Restarts OpenClaw
+            - 'button "Show OpenClaw to nearby devices: off"': "off"
           - listitem:
             - text: gateway.projects.nativeGitHubSearch
             - button "About gateway.projects.nativeGitHubSearch"
