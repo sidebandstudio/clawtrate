@@ -35,7 +35,7 @@ export function rowValueWords(row: SettingRow): string {
 /** A choice's words: the value itself, as OpenClaw names it. */
 const choiceWords = (choice: string | number) => String(choice);
 
-function Row({
+export function SettingRowView({
   row,
   admin,
   waiting,
@@ -242,7 +242,7 @@ export function useAllSettingsPart({
             </h4>
             <ul className="b-all-rows">
               {rows.map((row) => (
-                <Row
+                <SettingRowView
                   key={row.path}
                   row={row}
                   admin={admin}
