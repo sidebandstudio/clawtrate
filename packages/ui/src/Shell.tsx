@@ -1,4 +1,5 @@
 import {
+  botMainConversation,
   gatewayStamp,
   isActive,
   listedTasks as listedTasksOf,
@@ -31,8 +32,12 @@ import { RailEdge } from "./RailEdge.tsx";
 import {
   RAIL_PICTURES,
   railDefault,
+  isFoldKey,
+  railFoldToggled,
   railWidthShown,
+  readRailUnfolded,
   readRailWidth,
+  writeRailUnfolded,
   writeRailWidth,
 } from "./rail-width.ts";
 import {
@@ -43,6 +48,18 @@ import {
 } from "./preferences.ts";
 import { Rail } from "./Rail.tsx";
 import { summarize, useSelection } from "./selection.ts";
+import {
+  emptyVisits,
+  historyKeyStep,
+  holdsText,
+  onGateway,
+  scrollsSideways,
+  stepped,
+  swipeStep,
+  visited,
+  type Place,
+  type Swipe,
+} from "./history.ts";
 import { useShowCommands } from "./preferences.ts";
 import { unreadCount } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
@@ -222,10 +239,38 @@ export function Shell({
     shellWidth === null || onePane
       ? null
       : (railLive ?? railWidthShown(railKept ?? railDefault(shellWidth), shellWidth));
-  const keepRailWidth = useCallback((width: number | null) => {
+  // The width kept before ⌘B folded the sidebar (F-626), kept beside the width itself.
+  const [railBefore, setRailBefore] = useState(readRailUnfolded);
+  const keepRailWidth = useCallback((width: number | null, before: number | null = null) => {
     setRailLive(null);
     setRailKept(width);
     writeRailWidth(width);
+    setRailBefore(before);
+    writeRailUnfolded(before);
+  }, []);
+  // ⌘B (Ctrl+B) folds the sidebar to its rail of pictures and brings back the width it had, from
+  // anywhere in the window, a text field included, where it types nothing (F-626).
+  const foldKeys = useRef({ fold: () => {}, inert });
+  useLayoutEffect(() => {
+    foldKeys.current = {
+      fold: () => {
+        if (railWidth === null) return;
+        const next = railFoldToggled(railWidth, railKept, railBefore);
+        keepRailWidth(next.kept, next.before);
+      },
+      inert,
+    };
+  });
+  useEffect(() => {
+    const mac = isMac();
+    const onKey = (event: KeyboardEvent) => {
+      const keys = foldKeys.current;
+      if (keys.inert || !isFoldKey(event, mac)) return;
+      event.preventDefault();
+      if (!event.repeat) keys.fold();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
   // Whether Work is a drawer is decided here, from the width of .main-pane, and
@@ -677,6 +722,73 @@ export function Shell({
     [onePane],
   );
   const showList = useCallback(() => setView("list"), []);
+
+  // Back and forward through the places opened in this window (F-625): a bot's conversation or a
+  // task, never Settings. In memory only, and the gateway's: emptied on another gateway.
+  const historyGateway = { target: state.connection.target, gatewayId: state.connection.gatewayId };
+  const [visitsHeld, setVisits] = useState(() => emptyVisits(historyGateway));
+  // The place shown now is the newest, unless it is the one gone back or forward to.
+  const onHere = onGateway(visitsHeld, historyGateway);
+  const visits = bot && task ? visited(onHere, { botId: bot.id, key: task.key }) : onHere;
+  if (visits !== visitsHeld) setVisits(visits);
+  /** Back (-1) or forward (1) to the nearest place that is still there. False when there is none. */
+  const goThrough = (direction: -1 | 1): boolean => {
+    const exists = ({ botId, key }: Place) => {
+      if (!selection.listed.some((each) => each.id === botId)) return false;
+      const tasks = state.tasksByBot[botId];
+      return (
+        botMainConversation(botId, tasks).key === key || (tasks ?? []).some((t) => t.key === key)
+      );
+    };
+    const next = stepped(visits, direction, exists);
+    if (!next) return false;
+    setVisits(next.visits);
+    const { botId, key } = next.place;
+    if (botMainConversation(botId, state.tasksByBot[botId]).key === key) selection.selectBot(botId);
+    else selection.selectTask(botId, key);
+    openDetail();
+    return true;
+  };
+  const historyKeys = useRef({ go: goThrough, blocked: false });
+  useLayoutEffect(() => {
+    historyKeys.current = { go: goThrough, blocked: inert || shellDialogOpen };
+  });
+  useEffect(() => {
+    const mac = isMac();
+    // ⌘[ ⌘] on a Mac, Alt+Left Alt+Right elsewhere. What takes the key first keeps it: Back in
+    // Files, Back to a file, the way back from "Open in <bot>".
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || historyKeys.current.blocked) return;
+      const step = historyKeyStep(event, mac, holdsText(document.activeElement));
+      if (step === 0) return;
+      // ⌘[ goes back to the file first while "Back to <file>" is offered (the handler above).
+      if (
+        mac &&
+        step === -1 &&
+        backLinkRef.current &&
+        !panelRef.current?.contains(document.activeElement)
+      )
+        return;
+      event.preventDefault();
+      historyKeys.current.go(step);
+    };
+    // A two-finger swipe sideways on a trackpad reaches the page as horizontal wheel events.
+    let swipe: Swipe | null = null;
+    const onWheel = (event: WheelEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const next = swipeStep(swipe, event, event.timeStamp, () =>
+        scrollsSideways(target, document.body),
+      );
+      swipe = next.swipe;
+      if (next.step !== 0 && !historyKeys.current.blocked) historyKeys.current.go(next.step);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("wheel", onWheel, { passive: true });
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("wheel", onWheel);
+    };
+  }, []);
 
   // System notifications (docs/design/notifications.md): the host is told which bot is on screen,
   // so a focused window silences that bot alone, and a chosen notification opens its task here,
@@ -1156,6 +1268,7 @@ export function Shell({
           pictures={railWidth === RAIL_PICTURES}
           defaultWidth={railWidth === null ? null : railDefault(shellWidth)}
           bots={selection.listed}
+          knownBotIds={state.bots.map((bot) => bot.id)}
           tasksByBot={state.tasksByBot}
           discovery={state.discovery}
           connection={state.connection}
