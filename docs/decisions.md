@@ -204,7 +204,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_PENDING_APPROVAL_COUNT` 16: pending approvals per task (128 in total, more wait unrouted)
   - `MAX_PENDING_CARDS` 4: pending cards per run
   - `MAX_PENDING_QUESTIONS_PER_TASK` 4: pending questions per task (32 in total)
-  - `MAX_PHONE_CODE_READ_FAILURES` 3: reads of a phone code's use that may fail in a row before the code leaves the screen
+  - `MAX_PHONE_CODE_READ_FAILURES` 3: failed reads of a phone code's use in a row that take the code off the screen
   - `MAX_PREAMBLES_PER_RUN` 8: texts beside a tool call per run, each at most `MAX_BLOCK_CHARS`
   - `MAX_QUESTION_ITEMS` 3: questions of each pending or settled question card
   - `MAX_QUESTION_OPTIONS` 8: options of each of those questions
