@@ -134,6 +134,8 @@ describe("F-627: the job in Settings, for every bot", () => {
     expect(html).toContain("<dt>What it&#x27;s for</dt>");
     expect(html.match(/<dt>/g)).toHaveLength(1);
     expect(NOT_SET_YET).toBe("Not set yet");
+    // No place for the conversation's line to land yet: the row read replaces what is drawn.
+    expect(html).not.toContain("data-bs-job");
   });
 
   it("F-627: a press on the conversation's line goes to the row, once it is drawn", () => {
