@@ -163,6 +163,7 @@ const ALLOWED: { file: string; pattern: string; reason: string }[] = [
  * for the person's OpenClaw on purpose, and its tests run it in a sandbox. */
 const SCANNED = [
   "apps/desktop/test",
+  "apps/desktop/scripts",
   "apps/mobile/test",
   "apps/mobile/scripts",
   "apps/mobile/simulator",
