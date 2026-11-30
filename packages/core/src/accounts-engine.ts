@@ -61,7 +61,9 @@ import {
   readKeyProviders,
   readMethods,
   readModelConfig,
+  readDefaultsOfAnswer,
   readModelDefaults,
+  validDefaultsAnswer,
   defaultsValues,
   sameDefaults,
   defaultsPatch,
@@ -185,6 +187,8 @@ export type AccountsContext = {
   now(): number;
   randomId(): string;
   log(message: string): void;
+  /** Text the gateway sent, with every credential the client holds taken out. */
+  scrub?(text: string): string;
 };
 
 /** One bot's order a read failed to read: as `readFailed` says it on the binding. */
@@ -343,22 +347,19 @@ export const MAX_SIGNIN_STEPS = 64;
 const MAX_SIGNIN_CANCEL_ID_CHARS = 512;
 
 /**
- * Whether the backup list is written in the config itself: no `$include` on the way to it, and a
- * list, or nothing, where it stands. Otherwise an edit would replace what the config points to.
+ * A held change to the backup list ends once the list shown can't be written here (it comes from
+ * elsewhere, or is too long): nothing was sent, and Save and restart would only be refused.
  */
-function backupsWrittenHere(written: unknown): boolean {
-  let node: unknown = written;
-  for (const key of ["agents", "defaults", "model"]) {
-    const record = asRecord(node);
-    if (!record) return node === undefined || node === null;
-    if (Object.hasOwn(record, "$include")) return false;
-    node = record[key];
-  }
-  if (node === undefined || node === null || typeof node === "string") return true;
-  const model = asRecord(node);
-  if (!model || Object.hasOwn(model, "$include")) return false;
-  const list = model.fallbacks;
-  return list === undefined || list === null || Array.isArray(list);
+function endHeldBackups(accounts: AccountsState): AccountsState {
+  const change = accounts.defaultsChange;
+  const defaults = accounts.defaults;
+  if (change?.status !== "held" || !defaults) return accounts;
+  if (!change.backupEdit && !("fallbacks" in change.after)) return accounts;
+  const fixed =
+    defaults.backupsFrom !== undefined ||
+    defaults.backupsUnread === true ||
+    (defaults.fallbacks?.length ?? 0) > MAX_FALLBACKS;
+  return fixed ? { ...accounts, defaultsChange: null } : accounts;
 }
 
 /** Said when confirming a held Models change sent nothing: it can be tried again as it is. */
@@ -632,8 +633,9 @@ export class AccountsEngine {
         );
         // A read sent after this one is shown: its defaults are newer.
         const defaults = showDefaults ? {} : { defaults: a.defaults, defaultModel: a.defaultModel };
+        const shown = showDefaults ? endHeldBackups(composed) : composed;
         return settleClear({
-          ...composed,
+          ...shown,
           ...defaults,
           // Otherwise the refusals read before stay (for the bots still listed).
           modelsRefused: refusals
@@ -1043,7 +1045,7 @@ export class AccountsEngine {
       this.kinds,
       mainShared && views.size === 1 ? (views.has("main") ? "main" : "") : null,
     );
-    const modelDefaults = readModelDefaults(root);
+    const modelDefaults = this.readDefaults(config);
     const roster = this.ctx.bots();
     const defaultModelAccounts = accounts
       .filter(
@@ -4412,7 +4414,7 @@ export class AccountsEngine {
     assertReady();
     if (!read?.config || read.valid === false || typeof read.hash !== "string" || !read.hash)
       throw new Error("OpenClaw didn't provide a configuration revision to save against.");
-    const found = readModelDefaults(read.config);
+    const found = this.readDefaults(read);
     const authored = Object.hasOwn(read, "parsed") ? readModelDefaults(read.parsed) : found;
     const undoing = previous?.status === "saved" || previous?.putBack === true;
     if (!undoing) this.checkDefaults(edit ? {} : requested, edit, found.primary);
@@ -4423,16 +4425,16 @@ export class AccountsEngine {
       throw new Error("Lists with more than 16 backup models can't be edited here.");
     }
     // Every backup this change keeps is sent back as the config writes it: a substitution another
-    // device wrote in one entry stays theirs. Entries match the resolved list one for one.
+    // device wrote in one entry stays theirs. Entries match the resolved list one for one. The
+    // screen offers no edit for a list it shows as coming from elsewhere (`backupsFrom`): the
+    // same check. This read is shown, so the screen says so at once and a held edit of it ends.
     const written = authored.fallbacks ?? [];
-    if (
-      editingBackups &&
-      (written.length !== list.length ||
-        (Object.hasOwn(read, "parsed") && !backupsWrittenHere(read.parsed)))
-    )
+    if (editingBackups && (written.length !== list.length || found.backupsFrom !== undefined)) {
+      this.showDefaults(found, readSeq);
       throw new Error(
         "OpenClaw supplies the backup list indirectly. The backup list can't be edited here.",
       );
+    }
     const asWritten = (fallbacks: string[] | null): string[] | null => {
       if (!fallbacks) return fallbacks;
       const left = list.map((ref, i) => ({ ref, as: written[i]! }));
@@ -4573,6 +4575,16 @@ export class AccountsEngine {
             this.setDefaultsChange(previous);
           throw new Error(DEFAULTS_NOT_SENT, { cause: error });
         }
+        // The re-read's values are shown by their read's number, whoever has the line now; the
+        // failed record only while this change still has it.
+        const fresh =
+          validDefaultsAnswer(latest) &&
+          !retired() &&
+          ctx.connected() &&
+          named() &&
+          epoch === ctx.socketEpoch?.()
+            ? this.readDefaults(latest)
+            : null;
         if (!retired() && ctx.get().defaultsChange?.id === change.id) {
           const failed: DefaultsChange = {
             ...change,
@@ -4582,10 +4594,9 @@ export class AccountsEngine {
               : this.scrub(said),
             at: ctx.now(),
           };
-          if (latest?.config && ctx.connected() && named() && epoch === ctx.socketEpoch?.())
-            this.publishDefaults(readModelDefaults(latest.config), failed, latestSeq);
+          if (fresh) this.publishDefaults(fresh, failed, latestSeq, change.id);
           else this.setDefaultsChange(failed);
-        }
+        } else if (fresh) this.showDefaults(fresh, latestSeq);
         throw error;
       }
     }
@@ -4658,18 +4669,25 @@ export class AccountsEngine {
       const read = await ctx.request("config.get", {}).then(asRecord, () => null);
       if (retired()) return;
       if (
-        read?.config &&
-        read.valid !== false &&
+        read &&
+        validDefaultsAnswer(read) &&
         ctx.connected() &&
         named() &&
         epoch === ctx.socketEpoch?.()
       ) {
-        const found = readModelDefaults(read.config);
+        const found = this.readDefaults(read);
         // Another change is the screen's now (a newer save, or one refused): this save's values
         // still reach the screen, unless a read sent after this one is shown; its line doesn't.
         if (ctx.get().defaultsChange?.id !== change.id) {
           this.showDefaults(found, seq);
           return;
+        }
+        // A read sent after this one is on screen: the line follows what is shown, so this
+        // read decides nothing and the next one is sent.
+        if (seq < this.defaultsShown) {
+          pending = null;
+          await pause();
+          continue;
         }
         const matches =
           !(found.backupsUnread && "fallbacks" in expected) &&
@@ -4710,7 +4728,13 @@ export class AccountsEngine {
     }
     if (retired() || ctx.get().defaultsChange?.id !== change.id) return;
     const at = ctx.now();
-    if (pending && ctx.connected() && named() && ctx.socketEpoch?.() === pending.epoch) {
+    if (
+      pending &&
+      pending.seq >= this.defaultsShown &&
+      ctx.connected() &&
+      named() &&
+      ctx.socketEpoch?.() === pending.epoch
+    ) {
       this.publishDefaults(
         pending.defaults,
         { ...change, status: "notApplied", at },
@@ -4735,10 +4759,15 @@ export class AccountsEngine {
     return true;
   }
 
+  /** The defaults a `config.get` answer shows, with no credential in where a list comes from. */
+  private readDefaults(answer: unknown): ModelDefaults {
+    return readDefaultsOfAnswer(answer, (text) => this.scrub(this.ctx.scrub?.(text) ?? text));
+  }
+
   /** The defaults from read `seq`, if it is the newest shown. */
   private showDefaults(defaults: ModelDefaults, seq: number): void {
     if (!this.showsDefaults(seq)) return;
-    this.ctx.update((a) => ({ ...a, defaults, defaultModel: defaults.primary }));
+    this.ctx.update((a) => endHeldBackups({ ...a, defaults, defaultModel: defaults.primary }));
   }
 
   /** The change record (only while `activeId` is the screen's), and read `seq`'s defaults. */
@@ -4749,12 +4778,15 @@ export class AccountsEngine {
     activeId?: string,
   ): void {
     const show = this.showsDefaults(seq);
-    this.ctx.update((a) => ({
-      ...a,
-      ...(show ? { defaults, defaultModel: defaults.primary } : {}),
-      defaultsChange:
-        activeId === undefined || a.defaultsChange?.id === activeId ? change : a.defaultsChange,
-    }));
+    this.ctx.update((a) => {
+      const next = {
+        ...a,
+        ...(show ? { defaults, defaultModel: defaults.primary } : {}),
+        defaultsChange:
+          activeId === undefined || a.defaultsChange?.id === activeId ? change : a.defaultsChange,
+      };
+      return show ? endHeldBackups(next) : next;
+    });
   }
 
   private setDefaultsChange(change: DefaultsChange): void {
