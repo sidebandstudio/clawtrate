@@ -551,6 +551,7 @@ export function Rail({
   pictures = false,
   defaultWidth = null,
   bots,
+  knownBotIds,
   tasksByBot,
   discovery,
   connection,
@@ -592,6 +593,11 @@ export function Rail({
   /** Its default width, under which a bot's name has the room first (#792); null at phone width. */
   defaultWidth?: number | null;
   bots: Bot[];
+  /**
+   * Every bot the gateway lists, those this device leaves out of `bots` included (the gateway's
+   * own bot): a move keeps every one of them in the arrangement it writes.
+   */
+  knownBotIds: readonly string[];
   tasksByBot: Record<string, Task[]>;
   discovery: DiscoveryState;
   connection: ConnectionState;
@@ -1305,7 +1311,7 @@ export function Rail({
       roster.move(id, before, shown, {
         pinned: group === "pinned",
         restart,
-        known: bots.map((bot) => bot.id),
+        known: [...knownBotIds],
       }),
     );
   };

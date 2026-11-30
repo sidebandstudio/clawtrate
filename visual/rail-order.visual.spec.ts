@@ -286,6 +286,45 @@ test.describe("your order, desktop", () => {
   });
 });
 
+test.describe("your order and the bots this device leaves out", () => {
+  test.use(contextFor(WIDE));
+
+  test("F-624: a pinned move, with the gateway's own bot pinned and not listed on this device, leaves it pinned and in its place in what is written", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=rail-synced&${OTTO_DISK}`);
+    // The gateway's arrangement pins its own bot first; this device doesn't list that bot.
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          clawtrateFixture: {
+            setState(change: (state: { sidebar: { prefs: { pins: string[] } } }) => unknown): void;
+          };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        sidebar: {
+          ...state.sidebar,
+          prefs: { ...state.sidebar.prefs, pins: ["main", "otto", "pip"] },
+        },
+      })),
+    );
+    await expect.poll(() => pinOrder(page)).toEqual(["Otto", "Pip"]);
+    await page.locator(".pin-grid .pin", { hasText: "Pip" }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Move up" }).click();
+    await expect.poll(() => pinOrder(page)).toEqual(["Pip", "Otto"]);
+    const written = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            clawtrateFixture: { getState(): { sidebar: { prefs: { pins: string[] } } } };
+          }
+        ).clawtrateFixture.getState().sidebar.prefs.pins,
+    );
+    expect(written).toEqual(["main", "pip", "otto"]);
+  });
+});
+
 test.describe("your order, phone", () => {
   test.use(contextFor(PHONE, "dark"));
 
