@@ -1425,19 +1425,22 @@ const DAY = 24 * 60 * 60 * SECOND;
  */
 function earlierPage(now: number): Pick<Transcript, "items" | "runs" | "hasMore"> {
   const checks = ["sda", "sdb", "sdc", "sdd"].map((disk, i) => ({
-    call: exec(
-      `smartctl -H /dev/${disk}`,
-      i === 2 ? `/dev/${disk}: no such device` : `/dev/${disk}: PASSED`,
-      i === 2 ? 1 : 0,
-      0.4,
-    ),
+    call: {
+      ...exec(
+        `smartctl -H /dev/${disk}`,
+        i === 2 ? `/dev/${disk}: no such device` : `/dev/${disk}: PASSED`,
+        i === 2 ? 1 : 0,
+        0.4,
+      ),
+      isError: i === 2,
+    },
   }));
   const turns: Turn[] = [
     {
       user: "Check every drive in the house for errors.",
       parts: [
         ...checks,
-        { text: "Three drives passed. The fourth slot is empty, so there was nothing to check." },
+        { text: "Three drives passed. The third slot is empty, so there was nothing to check." },
       ],
     },
     {
