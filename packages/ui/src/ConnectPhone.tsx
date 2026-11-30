@@ -13,7 +13,7 @@ import {
   type PhoneCode,
   type PhoneCodeAnswer,
   type PhoneCodeUse,
-  type ReadStamp,
+  type PhoneStamp,
 } from "@clawtrate/core";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { toQR } from "toqr";
@@ -47,6 +47,10 @@ export const UNUSABLE_LINE =
 export const UNKNOWN_LINE =
   "Clawtrate can no longer tell whether this code was used, so it isn't shown any more.";
 export const APPROVED_LINE = "The phone is connected.";
+export const APPROVED_ELSEWHERE_LINE =
+  "A device was approved while this code was shown, so the code isn't shown any more.";
+export const MISMATCH_LINE =
+  "The gateway's answer didn't agree with its own code, so no code is shown.";
 export const REMOVE_FAILED_LINE = "Clawtrate couldn't remove it. Remove it in Settings, Machines.";
 /** How often the screen asks whether the code was used. */
 export const PHONE_CODE_POLL_MS = 2000;
@@ -93,13 +97,24 @@ export type PhoneScreen =
   | { kind: "asking" }
   | { kind: "loopback" }
   | { kind: "unusable" }
-  /** `failures`: reads of its use that failed in a row (`MAX_PHONE_CODE_READ_FAILURES`). */
-  | { kind: "made"; code: PhoneCode; failures?: number }
+  | { kind: "mismatch" }
+  /**
+   * `failures`: reads of its use that failed in a row (`MAX_PHONE_CODE_READ_FAILURES`);
+   * `approvals`: the approvals the client had learned of when it was shown.
+   */
+  | { kind: "made"; code: PhoneCode; failures?: number; approvals?: number }
   | { kind: "expired" }
   | { kind: "ended" }
   | { kind: "unknown" }
   | { kind: "approved" }
-  | { kind: "used"; use: Extract<PhoneCodeUse, { used: true }>; removal: Removal };
+  | { kind: "approved-elsewhere" }
+  /** `setupId`: the code that let the device in, which Remove it names to the host. */
+  | {
+      kind: "used";
+      setupId: string;
+      use: Extract<PhoneCodeUse, { used: true }>;
+      removal: Removal;
+    };
 
 export type Removal = "idle" | "removing" | "removed" | "failed";
 
@@ -107,8 +122,11 @@ type UsedCode = Extract<PhoneCodeUse, { used: true }>;
 
 /** What happens to the screen: each names the code or the use it is about, where it has one. */
 export type PhoneEvent =
-  /** The answer to the newest Make a code (an answer for an earlier press never comes here). */
-  | { kind: "answer"; answer: PhoneCodeAnswer }
+  /**
+   * The answer to the newest Make a code (an answer for an earlier press never comes here), with
+   * the approvals the client had learned of when it came.
+   */
+  | { kind: "answer"; answer: PhoneCodeAnswer; approvals?: number }
   /** The newest Make a code failed before the gateway answered. */
   | { kind: "failed" }
   | { kind: "expired"; code: PhoneCode }
@@ -116,29 +134,46 @@ export type PhoneEvent =
   | { kind: "use"; code: PhoneCode; use: PhoneCodeUse }
   /** A read of `code`'s use failed. */
   | { kind: "unread"; code: PhoneCode }
-  /** A device was approved from this screen. */
-  | { kind: "approved" }
+  /** A device was approved from this screen, with `code` shown. */
+  | { kind: "approved"; code: PhoneCode }
+  /** The approvals the client has learned of, anywhere, now. */
+  | { kind: "approvals"; count: number }
   /** The connection the screen was opened on is no longer the live one. */
   | { kind: "gone" }
   /** Removing the device `use` names went this far. */
   | { kind: "removal"; use: UsedCode; removal: Removal };
 
 /**
- * The screen after `event`. A code leaves when it expires, is used, a phone is approved here, its
- * connection is gone, or its use can't be read past `MAX_PHONE_CODE_READ_FAILURES` times in a
- * row. An event about another code or another use than the one shown changes nothing.
+ * The screen after `event`. A code leaves when it expires, is used, a phone is approved here or
+ * any device is approved anywhere, its connection is gone, or its use can't be read
+ * `MAX_PHONE_CODE_READ_FAILURES` times in a row. An event about another code or another use than
+ * the one shown changes nothing.
  */
 export function phoneScreenAfter(now: PhoneScreen, event: PhoneEvent): PhoneScreen {
   const shown = (code: PhoneCode) => now.kind === "made" && now.code === code;
   switch (event.kind) {
     case "answer": {
       const { answer } = event;
-      if (answer.kind === "made") return { kind: "made", code: answer.code };
-      if (answer.kind === "loopback") return { kind: "loopback" };
-      if (answer.kind === "unusable-address") return { kind: "unusable" };
-      if (answer.kind === "ended") return { kind: "ended" };
-      if (answer.kind === "cancelled") return { kind: "offer", error: null };
-      return { kind: "offer", error: "refused" };
+      switch (answer.kind) {
+        case "made":
+          return event.approvals === undefined
+            ? { kind: "made", code: answer.code }
+            : { kind: "made", code: answer.code, approvals: event.approvals };
+        case "loopback":
+          return { kind: "loopback" };
+        case "unusable-address":
+          return { kind: "unusable" };
+        case "mismatch":
+          return { kind: "mismatch" };
+        case "ended":
+          return { kind: "ended" };
+        case "cancelled":
+          return { kind: "offer", error: null };
+        case "refused":
+          return { kind: "offer", error: "refused" };
+        default:
+          return { kind: "offer", error: "failed" };
+      }
     }
     case "failed":
       return { kind: "offer", error: "failed" };
@@ -147,51 +182,51 @@ export function phoneScreenAfter(now: PhoneScreen, event: PhoneEvent): PhoneScre
     case "use":
       if (!shown(event.code) || now.kind !== "made") return now;
       return event.use.used
-        ? { kind: "used", use: event.use, removal: "idle" }
-        : { kind: "made", code: now.code };
+        ? { kind: "used", setupId: now.code.setupId, use: event.use, removal: "idle" }
+        : { ...now, failures: 0 };
     case "unread": {
       if (!shown(event.code) || now.kind !== "made") return now;
       const failures = (now.failures ?? 0) + 1;
-      return failures > MAX_PHONE_CODE_READ_FAILURES
-        ? { kind: "unknown" }
-        : { kind: "made", code: now.code, failures };
+      return failures >= MAX_PHONE_CODE_READ_FAILURES ? { kind: "unknown" } : { ...now, failures };
     }
     case "approved":
-      return now.kind === "made" ? { kind: "approved" } : now;
+      return shown(event.code) ? { kind: "approved" } : now;
+    case "approvals":
+      return now.kind === "made" && now.approvals !== undefined && event.count !== now.approvals
+        ? { kind: "approved-elsewhere" }
+        : now;
     case "gone":
       return now.kind === "made" ? { kind: "ended" } : now;
     case "removal":
       return now.kind === "used" && now.use === event.use
-        ? { kind: "used", use: event.use, removal: event.removal }
+        ? { ...now, removal: event.removal }
         : now;
   }
 }
 
-/** Whether the connection a screen was opened on (`stamp`) is still the live one. */
+/**
+ * Whether the connection a screen was opened on (`stamp`) is still the live one: the same
+ * gateway, target and hello count.
+ */
 export const stillLive = (
-  stamp: ReadStamp,
-  connection: {
-    status: string;
-    gatewayId: string | null;
-    target: number;
-    connectedAt: number | null;
-  },
+  stamp: PhoneStamp,
+  connection: { status: string; gatewayId: string | null; target: number; hello: number },
 ) =>
   connection.status === "connected" &&
-  stamp.connectedAt !== null &&
-  connection.connectedAt === stamp.connectedAt &&
+  stamp.hello > 0 &&
+  connection.hello === stamp.hello &&
   connection.gatewayId === stamp.gatewayId &&
   connection.target === stamp.target;
 
-/** The connection a screen was opened on: its gateway, target and hello. */
-const readStampOf = (connection: {
+/** The connection a screen was opened on: its gateway, target and hello count. */
+const phoneStampOf = (connection: {
   gatewayId: string | null;
   target: number;
-  connectedAt: number | null;
-}): ReadStamp => ({
+  hello: number;
+}): PhoneStamp => ({
   gatewayId: connection.gatewayId,
   target: connection.target,
-  connectedAt: connection.connectedAt,
+  hello: connection.hello,
 });
 
 /** Settings, Gateway: the button, on a host that makes codes, for a device with admin. */
@@ -226,8 +261,8 @@ export function ConnectPhoneDialog({ onClose }: { onClose: () => void }) {
 
 export function ConnectPhoneView({ onClose }: { onClose: () => void }) {
   const bridge = useBridge();
-  const { connection } = useClawtrateState();
-  const [stamp] = useState<ReadStamp>(() => readStampOf(connection));
+  const { connection, deviceRequests } = useClawtrateState();
+  const [stamp] = useState<PhoneStamp>(() => phoneStampOf(connection));
   const [screen, setScreen] = useState<PhoneScreen>({ kind: "offer", error: null });
   const titleRef = useRef<HTMLHeadingElement>(null);
   // Only the newest ask's answer is taken: an answer for an earlier one is dropped.
@@ -235,15 +270,28 @@ export function ConnectPhoneView({ onClose }: { onClose: () => void }) {
   const gateway = gatewayTitle(connection);
   const live = stillLive(stamp, connection);
   const after = (event: PhoneEvent) => setScreen((now) => phoneScreenAfter(now, event));
-  // A code from a connection that is no longer the live one leaves the screen at once.
-  if (!live && screen.kind === "made") setScreen(phoneScreenAfter(screen, { kind: "gone" }));
+  // The approvals the client has learned of, read when an answer comes.
+  const approvals = deviceRequests?.approvals ?? 0;
+  const approvalsNow = useRef(approvals);
+  useEffect(() => {
+    approvalsNow.current = approvals;
+  }, [approvals]);
+  // A code from a connection that is no longer the live one leaves the screen at once, and so
+  // does one shown while any device was approved, here or anywhere.
+  if (screen.kind === "made") {
+    const next = live
+      ? phoneScreenAfter(screen, { kind: "approvals", count: approvals })
+      : phoneScreenAfter(screen, { kind: "gone" });
+    if (next !== screen) setScreen(next);
+  }
 
   const make = () => {
     const ask = ++asked.current;
     setScreen({ kind: "asking" });
     bridge.invoke({ type: "makePhoneCode", stamp }).then(
       (answer) => {
-        if (ask === asked.current) after({ kind: "answer", answer });
+        if (ask === asked.current)
+          after({ kind: "answer", answer, approvals: approvalsNow.current });
       },
       () => {
         if (ask === asked.current) after({ kind: "failed" });
@@ -270,10 +318,16 @@ export function ConnectPhoneView({ onClose }: { onClose: () => void }) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const ask = () => {
       bridge.invoke({ type: "readPhoneCodeUse", setupId: madeCode.setupId, stamp }).then(
-        (use) => {
+        (read) => {
           if (stopped) return;
-          after({ kind: "use", code: madeCode, use });
-          if (!use.used) timer = setTimeout(ask, PHONE_CODE_POLL_MS);
+          if (read.kind === "read") {
+            after({ kind: "use", code: madeCode, use: read.use });
+            if (read.use.used) return;
+          } else if (read.kind === "ended") {
+            after({ kind: "gone" });
+            return;
+          } else after({ kind: "unread", code: madeCode });
+          timer = setTimeout(ask, PHONE_CODE_POLL_MS);
         },
         () => {
           if (stopped) return;
@@ -296,16 +350,18 @@ export function ConnectPhoneView({ onClose }: { onClose: () => void }) {
 
   // Removing the device that used exactly this code, on the connection it came from; an answer
   // for an earlier screen is dropped.
-  const remove = (use: UsedCode) => {
+  const remove = (setupId: string, use: UsedCode) => {
     after({ kind: "removal", use, removal: "removing" });
-    bridge.invoke({ type: "removePhoneCodeDevice", deviceId: use.deviceId, stamp }).then(
-      () => after({ kind: "removal", use, removal: "removed" }),
+    bridge.invoke({ type: "removePhoneCodeDevice", setupId, deviceId: use.deviceId, stamp }).then(
+      (answer) =>
+        after({ kind: "removal", use, removal: answer.kind === "removed" ? "removed" : "failed" }),
       () => after({ kind: "removal", use, removal: "failed" }),
     );
   };
 
-  // A phone approved from this screen has used, or is about to use, the code: it leaves.
-  const approved = () => after({ kind: "approved" });
+  // A phone approved from this screen has used, or is about to use, the code it was shown with:
+  // that code leaves.
+  const approved = (code: PhoneCode) => after({ kind: "approved", code });
 
   return (
     <ConnectPhoneBody
@@ -333,8 +389,8 @@ export function ConnectPhoneBody({
   gateway: string;
   screen: PhoneScreen;
   onMake: () => void;
-  onRemove: (use: UsedCode) => void;
-  onApproved?: () => void;
+  onRemove: (setupId: string, use: UsedCode) => void;
+  onApproved?: (code: PhoneCode) => void;
   onClose: () => void;
   titleRef?: RefObject<HTMLHeadingElement | null>;
 }) {
@@ -384,7 +440,7 @@ export function ConnectPhoneBody({
           <p className="phone-holding" data-testid="phone-holding">
             {PHONE_CODE_HOLDING} {STAYS_VALID}
           </p>
-          <PhoneRequests onApproved={onApproved} />
+          <PhoneRequests code={screen.code} onApproved={onApproved} />
         </>
       )}
       {screen.kind === "expired" && (
@@ -412,6 +468,16 @@ export function ConnectPhoneBody({
           {APPROVED_LINE}
         </p>
       )}
+      {screen.kind === "approved-elsewhere" && (
+        <p role="status" data-testid="phone-approved-elsewhere">
+          {APPROVED_ELSEWHERE_LINE}
+        </p>
+      )}
+      {screen.kind === "mismatch" && (
+        <p role="status" data-testid="phone-mismatch">
+          {MISMATCH_LINE}
+        </p>
+      )}
       {screen.kind === "used" && (
         <div data-testid="phone-used">
           <p className="phone-holding" role="alert">
@@ -437,27 +503,30 @@ export function ConnectPhoneBody({
             data-tone="danger"
             aria-disabled={screen.removal === "removing" || undefined}
             onClick={() => {
-              if (screen.removal !== "removing") onRemove(screen.use);
+              if (screen.removal !== "removing") onRemove(screen.setupId, screen.use);
             }}
           >
             Remove it
           </button>
         )}
-        {screen.kind !== "made" && screen.kind !== "loopback" && screen.kind !== "unusable" && (
-          <button
-            type="button"
-            className="button"
-            data-variant="primary"
-            aria-disabled={screen.kind === "asking" || undefined}
-            onClick={() => {
-              if (screen.kind !== "asking") onMake();
-            }}
-          >
-            {screen.kind === "offer" || screen.kind === "asking"
-              ? "Make a code"
-              : "Make a new code"}
-          </button>
-        )}
+        {screen.kind !== "made" &&
+          screen.kind !== "loopback" &&
+          screen.kind !== "unusable" &&
+          screen.kind !== "mismatch" && (
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              aria-disabled={screen.kind === "asking" || undefined}
+              onClick={() => {
+                if (screen.kind !== "asking") onMake();
+              }}
+            >
+              {screen.kind === "offer" || screen.kind === "asking"
+                ? "Make a code"
+                : "Make a new code"}
+            </button>
+          )}
         <button type="button" className="button" data-variant="quiet" onClick={onClose}>
           {screen.kind === "made" ? "Done" : "Close"}
         </button>
@@ -473,10 +542,17 @@ export const withinCode = (request: DeviceRequest) =>
 export const BEYOND_CODE = "Asks for more than this code allows, so it isn't approved here.";
 
 /**
- * The devices asking while the code is shown, each opening the approve sheet with its codes. An
- * approval from here takes the code off the screen (`onApproved`).
+ * The devices asking while `code` is shown, each opening the approve sheet with its codes, in
+ * fixed words only. An approval from here takes that code, and only that one, off the screen
+ * (`onApproved`).
  */
-function PhoneRequests({ onApproved }: { onApproved?: (() => void) | undefined }) {
+function PhoneRequests({
+  code,
+  onApproved,
+}: {
+  code: PhoneCode;
+  onApproved?: ((code: PhoneCode) => void) | undefined;
+}) {
   const { deviceRequests } = useClawtrateState();
   const [open, setOpen] = useState<string | null>(null);
   const place = useRef<HTMLDivElement>(null);
@@ -519,8 +595,9 @@ function PhoneRequests({ onApproved }: { onApproved?: (() => void) | undefined }
           requestId={open}
           onClose={() => setOpen(null)}
           fallbackFocus={place}
+          plain
           onDecided={(decision) => {
-            if (decision.kind === "approved") onApproved?.();
+            if (decision.kind === "approved") onApproved?.(code);
           }}
         />
       )}
