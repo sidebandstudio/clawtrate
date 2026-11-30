@@ -24,6 +24,18 @@ export type ChatFileRead =
   | { status: "too-large"; limit: number }
   | { status: "failed"; message: string };
 
+/**
+ * The most of a page a bot handed over that is drawn in a frame (1 MiB), in the conversation or
+ * the Work pane. A larger page shows its facts and this limit; it can still be saved.
+ */
+export const MAX_DRAWN_PAGE_BYTES = 1_048_576;
+
+/**
+ * Frames drawing a bot's pages alive at once in one conversation. A frame lives only while it is
+ * near the view; one that would be past this many shows its name and "Open in the pane" instead.
+ */
+export const MAX_LIVE_PAGE_FRAMES = 3;
+
 /** Whether a file of this size, as the gateway gave it, is over what Clawtrate saves. */
 export const isTooLargeToSave = (sizeBytes: number | null): boolean =>
   sizeBytes !== null && sizeBytes > MAX_CHAT_FILE_BYTES;

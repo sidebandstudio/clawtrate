@@ -34,6 +34,7 @@ import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
+import { fromFramedPage } from "./framed.ts";
 import { safeFileName, writeExactly, type SaveResult } from "./save.ts";
 import {
   keychainCheckName,
@@ -460,7 +461,8 @@ app.on("web-contents-created", (_event, contents) => {
 /**
  * Nothing but the app's own files is loaded. The one exception is a bot's
  * picture, an https image the gateway names (the page's policy allows it as
- * `img-src https:`). The renderer is granted no permissions except writing
+ * `img-src https:`). Nothing at all is loaded for a frame or from inside one:
+ * the only frames are a bot's pages. The renderer is granted no permissions except writing
  * text to the clipboard for the copy buttons.
  */
 function lockDownSession(): void {
@@ -478,7 +480,9 @@ function lockDownSession(): void {
       details.url.startsWith("devtools:") ||
       details.url.startsWith("data:") ||
       (details.resourceType === "image" && details.url.startsWith("https://"));
-    callback({ cancel: !allowed });
+    // A bot's page in its frame reaches nothing, whatever the address (`framed.ts`).
+    const framed = !details.url.startsWith("devtools:") && fromFramedPage(details);
+    callback({ cancel: !allowed || framed });
   });
   const allowedPermission = (permission: string) => permission === "clipboard-sanitized-write";
   ses.setPermissionRequestHandler((_contents, permission, grant) =>
