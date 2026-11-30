@@ -144,6 +144,31 @@ test.describe("artifact pane behaviour", () => {
     await expect(reader(page)).toHaveCount(0);
   });
 
+  test("F-307: a workspace file opened after a handed-over file, with Work closed between, is the one the pane shows; a handed-over file opens after it", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&commands=show`, "dark");
+    await show(page, "disk-report.md", "content", "markdown");
+    await page.getByRole("button", { name: "Close work panel" }).click();
+    await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
+    // The bot's write step names the PDF it wrote in its workspace: Open file opens that.
+    const step = page.locator('.transcript [data-call="call_write_1"]');
+    await step.locator(":scope > summary").click();
+    await step.getByRole("button", { name: "Open reviews-draft.pdf in the Work pane" }).click();
+    await expect(page.getByTestId("file-reader")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "reviews-draft.pdf" })).toBeVisible();
+    await expect(reader(page)).toHaveCount(0);
+    // A handed-over file asked for next still opens.
+    await opener(page, "disk_sizes.py").click();
+    await expect(reader(page).getByRole("heading", { name: "disk_sizes.py" })).toBeVisible();
+    // With the pane open throughout: the file again, then a handed-over file, which must not reuse
+    // a request number this Files tab has already handled.
+    await step.getByRole("button", { name: "Open reviews-draft.pdf in the Work pane" }).click();
+    await expect(page.getByTestId("file-reader")).toBeVisible();
+    await opener(page, "disk-report.md").click();
+    await expect(reader(page).getByRole("heading", { name: "disk-report.md" })).toBeVisible();
+  });
+
   test("F-307: Show in chat brings the file's row into view, focused, and fills it", async ({
     page,
   }) => {
