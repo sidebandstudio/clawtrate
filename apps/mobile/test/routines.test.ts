@@ -331,7 +331,13 @@ it("F-252: shows the scrubbed instruction, schedule and next run, and links only
 });
 
 it("F-252: folds the routines pane without changing its route, and Back from a run task returns to history", () => {
-  const list: RoutinesRoute = { name: "routines", botId: bot.id, target: 5, id: null };
+  const list: RoutinesRoute = {
+    name: "routines",
+    botId: bot.id,
+    target: 5,
+    gatewayId: "notes-gateway",
+    id: null,
+  };
   const detail = { ...list, id: active.id };
   const chat: Route = { name: "task", ...task, from: "routines", routine: detail };
   expect(panesFor(list, false)).toEqual({ list: null, chat: "routines" });
@@ -341,6 +347,9 @@ it("F-252: folds the routines pane without changing its route, and Back from a r
   expect(back(list)).toEqual({ name: "bot", botId: bot.id });
   const state = fixture();
   expect(current(chat, state)).toBe(chat);
+  const replacement = { ...state, connection: { ...state.connection, gatewayId: "replacement" } };
+  expect(current(detail, replacement)).toEqual(back(list));
+  expect(dropped(chat, null, replacement)).toEqual(back(list));
   expect(dropped(chat, null, { ...state, tasksByBot: { [bot.id]: [] } })).toBe(detail);
   expect(dropped(chat, null, { ...state, tasksByBot: {} })).toBe(detail);
   state.connection.target++;
@@ -431,6 +440,62 @@ it("F-252: a cron update reaches the open detail and a run finish replaces stale
   expect(tree()).toContain("Succeeded");
   await act(async () => pending.resolve(EMPTY));
   expect(tree()).toContain("Succeeded");
+});
+
+it("F-252: labels a zone-less cron's next run in your time", async () => {
+  const state = fixture();
+  state.routines.routines = [
+    parseRoutine({ ...job(active.id), schedule: { kind: "cron", expr: "0 8 * * 1-5" } })!,
+  ];
+  send.mockResolvedValue(EMPTY);
+  await render(state);
+  expect(tree()).toContain("Your time. The schedule itself runs in the gateway's time zone.");
+});
+
+it("F-252: two runs at the repeated local hour include different offsets", async () => {
+  const resolved = new Intl.DateTimeFormat().resolvedOptions();
+  const zone = vi
+    .spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions")
+    .mockReturnValue({ ...resolved, timeZone: "America/New_York" });
+  try {
+    send.mockResolvedValue({
+      runs: [run(Date.UTC(2026, 10, 1, 6, 30)), run(Date.UTC(2026, 10, 1, 5, 30))],
+      nextOffset: null,
+    });
+    await render(fixture());
+    expect(routineRows().map((row) => row.props.accessibilityLabel)).toEqual([
+      expect.stringContaining("1:30 AM GMT-5"),
+      expect.stringContaining("1:30 AM GMT-4"),
+    ]);
+  } finally {
+    zone.mockRestore();
+  }
+});
+
+it("F-252: reconnect waits for the new routine list before reading history", async () => {
+  const state = fixture();
+  send.mockResolvedValue(EMPTY);
+  await render(state);
+  const reconnected = { ...state, connection: { ...state.connection, connectedAt: NOW + 1 } };
+  await render(reconnected);
+  expect(send).toHaveBeenCalledTimes(1);
+  await render({ ...reconnected, routines: { ...state.routines, listedOn: 4 } });
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("F-252: a capped list keeps its last confirmed rows while a cron change refreshes it", async () => {
+  const state = fixture();
+  state.routines = { ...state.routines, omitted: 2, routines: [] };
+  const pending = deferred<unknown>();
+  send
+    .mockResolvedValueOnce({ routines: [active], omitted: 0 })
+    .mockReturnValueOnce(pending.promise);
+  await render(state, null);
+  await render({ ...state, routines: { ...state.routines, revision: 1 } }, null);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(routineRows().map((row) => row.props.testID)).toEqual(["routine-Check notes"]);
+  await act(async () => pending.resolve({ routines: [paused], omitted: 0 }));
+  expect(routineRows().map((row) => row.props.testID)).toEqual(["routine-Read agenda"]);
 });
 
 it("F-252: the live running row stays visible while history loads and after a read failure", async () => {
@@ -564,7 +629,10 @@ it("F-252: a stale switch sends nothing after the grant, gateway, target or list
 
 it("F-252: Active rejects a moved routine and an outdated capped bot read", async () => {
   const state = fixture(true);
-  send.mockResolvedValueOnce(EMPTY).mockResolvedValueOnce({ routines: [active], omitted: 0 });
+  send
+    .mockResolvedValue(EMPTY)
+    .mockResolvedValueOnce(EMPTY)
+    .mockResolvedValueOnce({ routines: [active], omitted: 0 });
   await render(state);
   latest = {
     ...state,
@@ -576,14 +644,15 @@ it("F-252: Active rejects a moved routine and an outdated capped bot read", asyn
 
   const capped = { ...state.routines, routines: [], omitted: 1, revision: 4 };
   await render({ ...state, routines: capped });
-  expect(send).toHaveBeenLastCalledWith({ type: "readBotRoutines", botId: bot.id });
+  expect(send).toHaveBeenNthCalledWith(2, { type: "readBotRoutines", botId: bot.id });
   latest = { ...state, routines: { ...capped, revision: 5 } };
   await act(async () => switchNode().props.onValueChange(false));
-  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledTimes(3);
   expect(switchNode().props.value).toBe(true);
 
   send
     .mockResolvedValueOnce({ routines: [active], omitted: 0 })
+    .mockResolvedValueOnce(EMPTY)
     .mockResolvedValueOnce({ status: "refused", error: "No." });
   await render(latest);
   await act(async () => switchNode().props.onValueChange(false));

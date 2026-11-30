@@ -66,7 +66,14 @@ import {
   zoneCity,
   zoneWords,
 } from "./schedule.ts";
-import { nextRunWords, omittedWords, ordered, scheduleLine, zoneOf } from "./words.ts";
+import {
+  nextRunWords,
+  nextRunZoneWords,
+  omittedWords,
+  ordered,
+  scheduleLine,
+  zoneOf,
+} from "./words.ts";
 import "./routines.css";
 
 export type RoutinesMode = "list" | "day" | "3day" | "week";
@@ -495,14 +502,9 @@ function Page({
     else if (olderRef.current === null) rows?.[count - 1]?.focus();
   }, [older.reading, older.error, count]);
   const tz = routineZone(routine.schedule);
-  const viewer = viewerZone();
   const schedule = scheduleLine(routine);
-  const nextYours =
-    routine.nextRunAt !== null &&
-    tz !== null &&
-    when(routine.nextRunAt, now, tz) !== when(routine.nextRunAt, now, viewer)
-      ? `${when(routine.nextRunAt, now, viewer).replace(/^\S+ /u, "")} your time`
-      : null;
+  const viewer = viewerZone();
+  const nextZone = nextRunZoneWords(routine, now);
   return (
     <>
       <p className="r-state" role="status" data-testid="routine-state">
@@ -563,19 +565,7 @@ function Page({
             <dt>Next run</dt>
             <dd data-testid="routine-next">
               {nextRunWords(routine, now)}
-              {routine.nextRunAt !== null && routine.enabled && (
-                <>
-                  {tz && !nextYours && <small>{zoneCity(tz)} time</small>}
-                  {nextYours && <small>{nextYours}</small>}
-                  {!tz && (
-                    <small>
-                      {routine.schedule.kind === "cron"
-                        ? "Your time. The schedule itself runs in the gateway's time zone."
-                        : "Your time"}
-                    </small>
-                  )}
-                </>
-              )}
+              {nextZone && <small>{nextZone}</small>}
             </dd>
           </div>
           {routine.gated && (

@@ -3172,6 +3172,34 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-252: on iPhone, Next run names the viewer's time for a cron routine without a zone", async () => {
+    const { id } = await gatewayCall<{ id: string }>("cron.add", {
+      ...scriptedRoutine("Phone schedule zone", "pip"),
+      schedule: { kind: "cron", expr: "0 8 * * 1-5" },
+    });
+    const row = { id: `routine-${lit(id)}` };
+    try {
+      await steps("routine-next-run-zone", [
+        tap({ id: "bot-pip" }),
+        scrollTo({ id: "bot-routines" }, "DOWN"),
+        tap({ id: "bot-routines" }),
+        waitFor(row),
+        tap(row),
+        still,
+        scrollTo(
+          { text: lit("Your time. The schedule itself runs in the gateway's time zone.") },
+          "DOWN",
+        ),
+        tap({ id: "back", text: "Back to routines" }),
+        tap({ id: "back" }),
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: "home" }),
+      ]);
+    } finally {
+      await gatewayCall("cron.remove", { id }).catch(() => {});
+    }
+  });
+
   it("F-115: on iPhone, a file a bot attaches shows under its message with a document icon, its name and size, and Save opens the share sheet for it at once, from a file of the app's own that is gone once the sheet closes", async ({
     annotate,
   }) => {

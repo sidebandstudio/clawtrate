@@ -39,6 +39,7 @@ import {
   panesFor,
   settled,
   startedTask,
+  sameRoutineGateway,
   type Route,
 } from "./navigation.ts";
 import { panes } from "./presentation/panes.ts";
@@ -167,6 +168,7 @@ function Screens() {
           botId: listedBot.id,
           id: null,
           target: state.connection.target,
+          gatewayId: state.connection.gatewayId,
         })
       }
       // Archived or deleted here, its chat closes for good: a Restore doesn't reopen it.
@@ -406,7 +408,7 @@ function Screens() {
             {covered}
           </BackLayer>
         ),
-        routinePlace && routineBot && routinePlace.target === state.connection.target && (
+        routinePlace && routineBot && sameRoutineGateway(routinePlace, state.connection) && (
           <BackLayer
             key={routineKey}
             style={chatStyle}

@@ -22,6 +22,7 @@ export type RoutinesRoute = {
   name: "routines";
   botId: string;
   target: number;
+  gatewayId: string | null;
   id: string | null;
 };
 
@@ -114,6 +115,14 @@ export function dropped(route: Route, under: Route | null, state: ClawtrateState
   return current(route, state) === route ? null : afterGone(route, under);
 }
 
+/** A reconnect can name a replacement at the same address. */
+export function sameRoutineGateway(route: RoutinesRoute, connection: ClawtrateState["connection"]) {
+  return (
+    route.target === connection.target &&
+    (connection.gatewayId === null || route.gatewayId === connection.gatewayId)
+  );
+}
+
 /** A route whose bot or task the gateway no longer lists falls back to what still exists. */
 export function current(route: Route, state: ClawtrateState): Route {
   if (route.name === "home") return route;
@@ -122,13 +131,13 @@ export function current(route: Route, state: ClawtrateState): Route {
     route.name === "task" &&
     route.from === "routines" &&
     (!botListed ||
-      route.routine.target !== state.connection.target ||
+      !sameRoutineGateway(route.routine, state.connection) ||
       (state.discovery.status === "ready" &&
         !state.tasksByBot[route.botId]?.some((task) => task.key === route.key)))
   )
     return current(route.routine, state);
   if (!botListed) return HOME;
-  if (route.name === "routines" && route.target !== state.connection.target)
+  if (route.name === "routines" && !sameRoutineGateway(route, state.connection))
     return { name: "bot", botId: route.botId };
   // A new task is its task once the list has it.
   if (route.name === "new")
@@ -147,6 +156,7 @@ export function current(route: Route, state: ClawtrateState): Route {
 /** The route to keep: a new task the list has is that task from now on, also if the list later drops it. */
 export function settled(route: Route, state: ClawtrateState): Route {
   const found = current(route, state);
+  if (route.name === "routines" && !sameRoutineGateway(route, state.connection)) return found;
   return route.name === "new" && found.name === "task" ? found : route;
 }
 

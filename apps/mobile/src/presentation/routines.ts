@@ -14,7 +14,9 @@ import {
   omittedWords,
   scheduleLine,
   nextRunWords,
+  nextRunZoneWords,
 } from "../../../../packages/ui/src/routines/words.ts";
+import { when } from "../../../../packages/ui/src/routines/schedule.ts";
 import { shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { switchNote } from "../../../../packages/ui/src/routines/refusals.ts";
 
@@ -27,11 +29,13 @@ export function routineList(
   state: ClawtrateState["routines"],
   botId: string,
   read: Read<BotRoutines>,
+  kept?: BotRoutines,
 ) {
   const scoped = state.omitted > 0;
-  const all = scoped ? (read.status === "ready" ? read.value.routines : []) : state.routines;
+  const confirmed = read.status === "ready" ? read.value : kept;
+  const all = scoped ? (confirmed?.routines ?? []) : state.routines;
   const rows = ordered(all.filter((routine) => routine.botId === botId));
-  const omitted = scoped && read.status === "ready" ? read.value.omitted : state.omitted;
+  const omitted = scoped ? (confirmed?.omitted ?? state.omitted) : state.omitted;
   const loading =
     state.status === "idle" || state.status === "loading" || (scoped && read.status === "loading");
   const error =
@@ -67,11 +71,20 @@ export function routineRow(
     title,
     schedule,
     next,
+    nextZone: nextRunZoneWords(routine, now),
     status,
     spoken: [title, status, schedule, routine.enabled ? `Next run, ${next}` : next]
       .filter(Boolean)
       .join(", "),
   };
+}
+
+/** The offset distinguishes runs in the repeated hour when clocks go back. */
+export function runTime(at: number, now: number, zone: string) {
+  const offset = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "shortOffset" })
+    .formatToParts(at)
+    .find((part) => part.type === "timeZoneName")?.value;
+  return `${when(at, now, zone)} ${offset ?? zone}`;
 }
 
 export function runTask(state: ClawtrateState, run: RoutineRun) {
