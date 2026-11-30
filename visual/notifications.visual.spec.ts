@@ -1,11 +1,14 @@
 // Desktop notifications in the fixture mode (docs/design/notifications.md): a bot's Notifications
-// switch in its settings, its state when the system has notifications off, and what choosing a
-// notification opens. The fixture's host is a stand-in: no system notification is shown, and one
+// switch in its settings, its state when the system has notifications off, what choosing a
+// notification opens, quiet hours in Settings › Conversation, and a task's own setting in its
+// Details. The fixture's host is a stand-in: no system notification is shown, and one
 // can't be pictured here.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
+const PHONE = SIZES.find((size) => size.name === "phone")!;
+const DETAILS = `scene=main&${OTTO_DISK}&panel=open&tab=details`;
 const PANE = `scene=main&${OTTO_DISK}&panel=open&tab=settings`;
 const HEAT_PUMP = "agent:clawtrate-main-bot:heat-pump";
 
@@ -157,3 +160,206 @@ test.describe("1440 dark", () => {
     await expect(page).toHaveScreenshot("notifications-system-off-dark-1440.png");
   });
 });
+
+/** Settings › Conversation, with the host's notifications as `notify` chooses them. */
+async function conversationSettings(page: Page, notify: string | null) {
+  await openFixture(
+    page,
+    `scene=composer&${OTTO_DISK}&panel=closed${notify ? `&notify=${notify}` : ""}`,
+  );
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Conversation", exact: true }).click();
+  await expect(settings.getByTestId("turn-limit")).toBeVisible();
+  return settings;
+}
+
+/** The host's stand-in as the page left it. */
+const kept = (page: Page) =>
+  page.evaluate(() =>
+    (
+      window as unknown as {
+        clawtrateNotifications: {
+          get(): Promise<{ quiet: unknown; tasks: { taskKey: string; on: boolean }[] }>;
+        };
+      }
+    ).clawtrateNotifications.get(),
+  );
+
+/** The rows on screen as read before this connection, with no gateway named: nothing is offered. */
+const identityUnknown = (page: Page) =>
+  page.evaluate(() =>
+    (
+      window as unknown as {
+        clawtrateFixture: {
+          setState(
+            change: (state: {
+              connection: { gatewayId: string | null };
+              discovery: { tasksRead: { gatewayId: string | null } | null };
+            }) => unknown,
+          ): void;
+        };
+      }
+    ).clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, gatewayId: null },
+      discovery: {
+        ...state.discovery,
+        tasksRead: state.discovery.tasksRead && { ...state.discovery.tasksRead, gatewayId: null },
+      },
+    })),
+  );
+
+test.describe("quiet hours", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("F-203: off by default, beside the turn limit; on by keyboard, 22:00 to 08:00 until changed", async ({
+    page,
+  }) => {
+    const settings = await conversationSettings(page, "on");
+    const toggle = settings.getByRole("switch", { name: "Quiet hours" });
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect(toggle).toHaveAccessibleDescription(
+      "No notifications from the start to the end time, by this device's clock. When they end, you're told of any task still waiting for you. Kept on this device.",
+    );
+    await expect(settings.getByTestId("quiet-hours-from")).toHaveCount(0);
+    await toggle.focus();
+    await page.keyboard.press("Space");
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect(settings.getByLabel("From")).toHaveValue("22:00");
+    await expect(settings.getByLabel("To")).toHaveValue("08:00");
+    await expect(settings.getByTestId("b-announcer")).toHaveText("Quiet hours on");
+    await expect
+      .poll(async () => (await kept(page)).quiet)
+      .toEqual({
+        on: true,
+        from: { hour: 22, minute: 0 },
+        to: { hour: 8, minute: 0 },
+      });
+  });
+
+  test("F-203: a time changed is kept at once, as two whole numbers", async ({ page }) => {
+    const settings = await conversationSettings(page, "quiet");
+    await settings.getByLabel("To").fill("06:45");
+    await expect
+      .poll(async () => (await kept(page)).quiet)
+      .toEqual({
+        on: true,
+        from: { hour: 22, minute: 0 },
+        to: { hour: 6, minute: 45 },
+      });
+    await expect(settings.getByLabel("To")).toHaveValue("06:45");
+  });
+
+  test("F-203: a change the host couldn't keep puts the row back and says so", async ({ page }) => {
+    const settings = await conversationSettings(page, "failing");
+    const toggle = settings.getByRole("switch", { name: "Quiet hours" });
+    await toggle.click();
+    await expect(settings.getByRole("alert")).toHaveText("Couldn't keep this on this device.");
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+  });
+
+  test("F-203: the web preview has no quiet hours", async ({ page }) => {
+    const settings = await conversationSettings(page, null);
+    await expect(settings.getByTestId("quiet-hours")).toHaveCount(0);
+  });
+});
+
+test.describe("a task's own setting", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  const select = (page: Page) => page.getByTestId("task-notify-select");
+  const choose = async (page: Page, name: string) => {
+    await select(page).click();
+    await page
+      .getByRole("menu", { name: "Notifications" })
+      .getByRole("menuitemradio", { name, exact: true })
+      .click();
+  };
+
+  test("F-367: the bot's own by default, shown with what it is now; On and Off kept at once", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=bot-off`);
+    const pane = page.getByTestId("work-panel");
+    await expect(pane.getByRole("heading", { name: "Notifications", level: 3 })).toBeVisible();
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (Off)");
+    await choose(page, "On");
+    await expect(select(page)).toHaveAccessibleName("Notifications: On");
+    await expect(page.getByTestId("b-announcer").first()).toBeAttached();
+    await expect
+      .poll(async () => (await kept(page)).tasks)
+      .toEqual([expect.objectContaining({ taskKey: "agent:otto:disk-space", on: true })]);
+    await choose(page, "Otto's own (Off)");
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (Off)");
+    await expect.poll(async () => (await kept(page)).tasks).toEqual([]);
+  });
+
+  test("F-367: a choice the host kept is drawn for that task; a save that fails puts the row back and says so", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=task-off`);
+    await expect(select(page)).toHaveAccessibleName("Notifications: Off");
+    await openFixture(page, `${DETAILS}&notify=failing`);
+    await choose(page, "Off");
+    await expect(page.getByTestId("task-notify-line")).toHaveText(
+      "Couldn't keep this on this device.",
+    );
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+  });
+
+  test("F-367: with the gateway's identity not known, the row is shown and not offered", async ({
+    page,
+  }) => {
+    await openFixture(page, `${DETAILS}&notify=task-off`);
+    await expect(select(page)).toBeEnabled();
+    await identityUnknown(page);
+    await expect(select(page)).toBeDisabled();
+    await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (On)");
+  });
+
+  test("F-367: the web preview has no row", async ({ page }) => {
+    await openFixture(page, DETAILS);
+    await expect(page.getByTestId("work-panel")).toBeVisible();
+    await expect(page.getByTestId("task-notifications")).toHaveCount(0);
+  });
+});
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`quiet hours and a task's own setting, dark ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    for (const [name, notify] of [
+      ["off", "on"],
+      ["on", "quiet"],
+    ] as const)
+      test(`F-203: quiet hours ${name} in Settings, ${size.name}`, async ({ page }) => {
+        const settings = await conversationSettings(page, notify);
+        const row = settings.getByTestId("quiet-hours");
+        await expect(row.getByRole("switch", { name: "Quiet hours" })).toHaveAttribute(
+          "aria-checked",
+          name === "on" ? "true" : "false",
+        );
+        await row.scrollIntoViewIfNeeded();
+        await settle(page);
+        await expect(page).toHaveScreenshot(`quiet-hours-${name}-dark-${size.name}.png`);
+      });
+
+    for (const [name, notify, shown] of [
+      ["bot", "on", "Otto's own (On)"],
+      ["on", "task-on", "On"],
+      ["off", "task-off", "Off"],
+      ["unknown", "task-off", "Otto's own (On)"],
+    ] as const)
+      test(`F-367: a task's own setting, ${name}, ${size.name}`, async ({ page }) => {
+        await openFixture(page, `${DETAILS}&notify=${notify}`);
+        if (name === "unknown") await identityUnknown(page);
+        const row = page.getByTestId("task-notify-select");
+        await expect(row).toHaveAccessibleName(`Notifications: ${shown}`);
+        if (name === "unknown") await expect(row).toBeDisabled();
+        await row.scrollIntoViewIfNeeded();
+        await settle(page);
+        await expect(page).toHaveScreenshot(`task-notify-${name}-dark-${size.name}.png`);
+      });
+  });
+}

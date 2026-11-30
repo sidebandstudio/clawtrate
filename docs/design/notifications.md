@@ -93,7 +93,7 @@ Never notifies:
 | A task the gateway names no session for                                      | Choosing it couldn't prove it opens that task    |
 | A task stays in the same status (a second question while one waits)          | One notification per event                       |
 | The bot on screen, with the window focused                                   | The person is looking at it                      |
-| A bot whose Notifications switch is off, unless the task's own says On        | Sections 5 and 8                                 |
+| A bot whose Notifications switch is off, unless the task's own says On       | Sections 5 and 8                                 |
 | A task whose own setting is Off                                              | Section 8                                        |
 | Anything during quiet hours                                                  | Section 7                                        |
 | Any task while the system has notifications off                              | Section 6                                        |
