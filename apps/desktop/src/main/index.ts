@@ -35,7 +35,7 @@ import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
-import { notificationFileAt, startNotifications } from "./notifications.ts";
+import { notificationFileAt, startNotifications, systemNotifierFor } from "./notifications.ts";
 import { safeFileName, writeExactly, type SaveResult } from "./save.ts";
 import {
   keychainCheckName,
@@ -745,8 +745,9 @@ async function main(): Promise<void> {
   });
   // System notifications (docs/design/notifications.md): made here from the engine's state, so
   // they come with the window closed too. Choosing one brings the window, which takes its task.
+  // Only a person's own packaged app reaches the system: never a development build or a test.
   const notifications = startNotifications({
-    system: {
+    system: systemNotifierFor(SETUP.kind, () => ({
       show(text, events) {
         const shown = new Notification({ title: text.title, body: text.body });
         shown.on("click", events.chosen);
@@ -756,7 +757,7 @@ async function main(): Promise<void> {
         shown.show();
         return { close: () => shown.close() };
       },
-    },
+    })),
     file: notificationFileAt(join(userDir, "notifications.json"), {
       size: async (path) => (await stat(path)).size,
       read: (path) => readFile(path, "utf8"),

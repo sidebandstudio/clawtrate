@@ -24,6 +24,18 @@ export type SystemNotifier = {
   ): { close(): void };
 };
 
+/** Shows nothing and says nothing of the system: every launch but a person's own packaged app. */
+export const NO_SYSTEM_NOTIFICATIONS: SystemNotifier = { show: () => ({ close: () => {} }) };
+
+/**
+ * The system's notifications only for a person's own packaged app (`production`, as setup
+ * resolves the launch); a development build and every automated run show none, so no test or
+ * check ever puts one on a screen.
+ */
+export function systemNotifierFor(launch: string, system: () => SystemNotifier): SystemNotifier {
+  return launch === "production" ? system() : NO_SYSTEM_NOTIFICATIONS;
+}
+
 /** Where the switches are kept on this device: the file's text, or null when there is none. */
 export type NotificationFile = {
   read(): Promise<string | null>;

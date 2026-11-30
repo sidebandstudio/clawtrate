@@ -10,9 +10,11 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
+  NO_SYSTEM_NOTIFICATIONS,
   notificationFileAt,
   readOff,
   startNotifications,
+  systemNotifierFor,
   type SystemNotifier,
 } from "../src/main/notifications.ts";
 
@@ -241,6 +243,17 @@ describe("the desktop host's notifications", () => {
     expect(run.shown[0]!.closed && run.shown[1]!.closed).toBe(true);
     run.notifications.stop();
     expect(run.shown.every((each) => each.closed)).toBe(true);
+  });
+
+  it("F-204 only a person's own packaged app reaches the system; a development build or a test never does", () => {
+    const real: SystemNotifier = { show: () => ({ close: () => {} }) };
+    expect(systemNotifierFor("production", () => real)).toBe(real);
+    for (const launch of ["sandbox", "refused", "windows"])
+      expect(
+        systemNotifierFor(launch, () => {
+          throw new Error("the system was reached");
+        }),
+      ).toBe(NO_SYSTEM_NOTIFICATIONS);
   });
 
   it("F-202 the file is read only when small enough, and written aside before it replaces", async () => {
