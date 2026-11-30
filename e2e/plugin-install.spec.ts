@@ -131,7 +131,7 @@ test.beforeAll(async () => {
   record.instances.push({ name: INSTANCE, runId });
   saveRecord(RECORDS, record);
   expect(INSTANCE).not.toBe(process.env.CLAWTRATE_DEV_INSTANCE);
-  process.stdout.write(devGateway(INSTANCE, "start", "--run-id", runId, "--no-seed"));
+  process.stdout.write(devGateway(INSTANCE, "start", "--run-id", runId, "--no-seed", "--with-npm"));
   const mine = listInstances().find((row) => row.name === INSTANCE);
   if (!mine?.gatewayRunning) throw new Error(`instance ${INSTANCE} is not running`);
   for (const port of [mine.gatewayPort, mine.providerPort])

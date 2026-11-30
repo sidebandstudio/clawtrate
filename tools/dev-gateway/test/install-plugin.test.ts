@@ -4,7 +4,9 @@
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -18,6 +20,7 @@ import {
   devConfig,
   installCarried,
   installRecordsFile,
+  npmWanted,
   openInstance,
   recordedStartOptions,
   sandboxProblems,
@@ -44,6 +47,7 @@ import {
   TARBALLS,
 } from "../../../packages/core/test/plugin-gateway.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { gatewayPath, giveNpm, npmEntry, STAND_INS_ENV, SYSTEM_PATH } from "../src/env.ts";
 import type { InstancePorts } from "../src/registry.ts";
 
 const CHECKOUT = resolve(import.meta.dirname, "../../..");
@@ -115,6 +119,34 @@ describe("--install-plugin", () => {
     ).toBe(
       "Didn't install clawtrate-voice: lost.\nIt may still be running: no read has shown it off since.",
     );
+  });
+
+  it("gives the gateway npm on a start with --with-npm or --install-plugin, after the stand-ins, and nothing else", () => {
+    // A Node with its npm beside it, as the pinned Node and CI's are laid out.
+    const bin = realpathSync(tempDir("install-plugin-node-"));
+    writeFileSync(join(bin, "node"), "");
+    writeFileSync(join(bin, "npm"), "");
+    const standIns = realpathSync(tempDir("install-plugin-stand-ins-"));
+    const path = (stateDir: string) =>
+      gatewayPath({ [STAND_INS_ENV]: standIns }, "/node-link", "/agent-tools", npmEntry(stateDir));
+    for (const [start, options] of [
+      ["--with-npm", { withNpm: true }],
+      ["--install-plugin", { installPlugins: ["clawtrate-voice"] }],
+      ["neither", {}],
+    ] as const) {
+      const stateDir = realpathSync(tempDir("install-plugin-state-"));
+      if (npmWanted(options)) giveNpm(stateDir, join(bin, "node"));
+      const npm = join(stateDir, "npm-path");
+      const entries = start === "neither" ? [] : [npm];
+      expect(path(stateDir), start).toBe(
+        [standIns, "/agent-tools", ...entries, "/node-link", ...SYSTEM_PATH].join(":"),
+      );
+      if (start === "neither") expect(existsSync(npm), start).toBe(false);
+      else {
+        expect(readdirSync(npm), start).toEqual(["npm"]);
+        expect(readlinkSync(join(npm, "npm")), start).toBe(join(bin, "npm"));
+      }
+    }
   });
 
   it("refuses the option before any command runs or any instance changes", () => {

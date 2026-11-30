@@ -499,6 +499,12 @@ export type StartOptions = {
    */
   installPlugins?: (typeof INSTALLABLE)[number][];
   /**
+   * The npm beside the gateway's Node on its `PATH`, which `plugins.install` runs by name
+   * (`--with-npm`, implied by `--install-plugin`): a folder in the instance's state with that one
+   * link (env.ts, `giveNpm`), after the stand-ins. Absent, the gateway's `PATH` has no npm.
+   */
+  withNpm?: boolean;
+  /**
    * The OpenClaw version the gateway runs, the start's program's (versions.ts); absent, the pin.
    * The config is written in that version's form, and its stamps are checked against it.
    */
@@ -972,6 +978,7 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
         key !== "httpApi" &&
         key !== "skillReview" &&
         key !== "installPlugins" &&
+        key !== "withNpm" &&
         key !== "openclaw" &&
         key !== "standIns",
     ) ||
@@ -984,6 +991,7 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).skillReview) ||
     !renewChoice((recorded as StartOptions).renewTimeoutMs) ||
     !installChoice((recorded as StartOptions).installPlugins) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).withNpm) ||
     ((recorded as StartOptions).openclaw !== undefined &&
       !isOpenclawVersion((recorded as StartOptions).openclaw)) ||
     !recordedStandIns((recorded as StartOptions).standIns)
@@ -1514,6 +1522,8 @@ export async function start(
     skillReview?: boolean;
     /** Plugins the desktop app carries, installed through its install engine (install-plugin.ts). */
     installPlugins?: string[];
+    /** The npm beside the gateway's Node on its `PATH` (`StartOptions.withNpm`). */
+    withNpm?: boolean;
   } = {},
 ): Promise<void> {
   assertInstanceStateDir(inst.stateDir, inst.name, inst.home);
@@ -1561,6 +1571,7 @@ export async function start(
     ...(options.installPlugins?.length
       ? { installPlugins: [...new Set(options.installPlugins)] as (typeof INSTALLABLE)[number][] }
       : {}),
+    ...(npmWanted(options) ? { withNpm: true } : {}),
   };
   // A test's stand-ins, refused here if they name a folder outside the temporary folder.
   const standIns = standInsDir(process.env);
@@ -1652,6 +1663,7 @@ export async function start(
         console.log(trustedCodeNotice(plugin));
         copyPlugin(plugin, inst.stateDir, PLUGIN_RULE);
       }
+      if (startOptions.withNpm) runner.giveNpm();
       writeFileAtomic(
         pluginsFile(inst),
         `${JSON.stringify(plugins.map(({ name, digest }) => ({ name, digest })))}\n`,
@@ -1754,6 +1766,10 @@ export async function start(
   });
 }
 
+/** Whether a start gives its gateway npm: asked for, or implied by an install. */
+export const npmWanted = (options: { withNpm?: boolean; installPlugins?: string[] }) =>
+  Boolean(options.withNpm || options.installPlugins?.length);
+
 /** The scopes the install engine writes with: full control, as the app asks for at pairing. */
 const INSTALL_SCOPES = ["operator.admin", "operator.read", "operator.write"];
 /**
@@ -1820,6 +1836,8 @@ async function installOnRunning(inst: DevInstance, plugin: string): Promise<void
       `${plugin} is loaded with --with-plugin on ${label(inst)}; it can't be installed too`,
     );
   const options = recordedStartOptions(inst);
+  if (!options.withNpm)
+    throw new Error(`${label(inst)} has no npm; start it with --install-plugin or --with-npm`);
   const installed = new Set(options.installPlugins ?? []);
   installed.add(plugin as (typeof INSTALLABLE)[number]);
   writeFileAtomic(
@@ -3851,7 +3869,7 @@ export async function restartGateway(inst: DevInstance, account?: string): Promi
 
 const USAGE =
   "usage: pnpm dev-gateway setup   (OpenClaw 2026.10.6 for this tool; start does it when needed)\n" +
-  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-http-api] [--with-skill-review] [--with-plugin <plugin>]... [--install-plugin <plugin>]... [--renew-timeout-ms <ms>]\n" +
+  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-http-api] [--with-skill-review] [--with-plugin <plugin>]... [--install-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>]\n" +
   "       pnpm dev-gateway lock --instance <name> --agent <bot> --provider <provider> <profileId>\n" +
   "       pnpm dev-gateway unlock --instance <name> --agent <bot> --provider <provider>\n" +
   "       pnpm dev-gateway install-plugin --instance <name> <plugin>   (on a running instance; resumes an attempt it left)\n" +
@@ -3881,6 +3899,7 @@ export async function main(
       "with-message-tool": { type: "boolean", default: false },
       "with-http-api": { type: "boolean", default: false },
       "with-skill-review": { type: "boolean", default: false },
+      "with-npm": { type: "boolean", default: false },
       agent: { type: "string" },
       provider: { type: "string" },
     },
@@ -3899,6 +3918,7 @@ export async function main(
       "with-message-tool",
       "with-http-api",
       "with-skill-review",
+      "with-npm",
       "renew-timeout-ms",
     ] as const) {
       if (values[option] !== undefined && values[option] !== false)
@@ -3983,6 +4003,7 @@ export async function main(
         messageTool: values["with-message-tool"],
         httpApi: values["with-http-api"],
         skillReview: values["with-skill-review"],
+        withNpm: values["with-npm"],
         ...(renew !== undefined ? { renewTimeoutMs: Number(renew) } : {}),
       });
     case "stop":
