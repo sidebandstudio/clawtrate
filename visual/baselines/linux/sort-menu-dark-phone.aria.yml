@@ -9,7 +9,7 @@
       - button "Juniper, 3 tasks, unread, research": Juniper research
       - button "More for Juniper"
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
       - button "More for Marlow"
     - listitem:
       - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
