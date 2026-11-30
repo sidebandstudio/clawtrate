@@ -1065,7 +1065,7 @@ export function NewBot({
             }
           }}
         />
-        <label className="b-label" htmlFor="b-job">
+        <label className="b-label b-job-label" htmlFor="b-job">
           What is it for?
         </label>
         <textarea

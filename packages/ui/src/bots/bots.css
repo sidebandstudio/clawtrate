@@ -239,6 +239,11 @@ button.b-job-text {
 }
 
 /* new: what the bot is for, in a sentence or two, under its name. */
+.b-job-label {
+  display: block;
+  margin-top: 16px;
+}
+
 .b-job {
   display: block;
   height: auto;
