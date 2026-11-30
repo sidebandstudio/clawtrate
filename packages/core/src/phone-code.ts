@@ -7,13 +7,16 @@
 // be drawn and read on that screen; it is never in the client's state, its storage or a log line.
 
 import { loopbackHost } from "./gateway-url.ts";
+import { parseSetupCode } from "./setup-code.ts";
 
 /**
- * What holding a code means, said in the host's dialog before it is made and again under it. A
- * limited code lets a device that says it is OpenClaw's own phone app in without approval.
+ * What holding a code means, said in the host's dialog before it is made and again under it: what
+ * the gateway grants anyone who presents a limited code (OpenClaw 2026.10.6 and 2026.11.12), not
+ * only what Clawtrate's phone asks for. A device that says it is OpenClaw's own phone app is let
+ * in by the code alone, as a node, with sending, approving commands and reading Talk's secrets.
  */
 export const PHONE_CODE_HOLDING =
-  "Anyone who has this code in the next 10 minutes can connect without your approval, send to your bots and approve their commands. Show it only to your own phone.";
+  "Anyone who has this code in the next 10 minutes can connect without your approval, send to your bots, approve their commands, act as one of your devices and read your voice settings with their keys. Show it only to your own phone.";
 
 /** The host's dialog before a code is made, for the gateway it names. */
 export function phoneCodeConfirmation(gateway: string): {
@@ -28,10 +31,21 @@ export function phoneCodeConfirmation(gateway: string): {
   };
 }
 
+/** Why a phone code's command was refused: the connection it was made on is gone. */
+export const PHONE_CODE_CONNECTION_ENDED = "The connection this code was made on has ended.";
+
 /** How long a code may live as the gateway gives it: OpenClaw's codes live 10 minutes. */
 export const MAX_PHONE_CODE_LIFE_MS = 11 * 60_000;
-/** The longest setup code taken from the gateway; OpenClaw's are a few hundred characters. */
-export const MAX_PHONE_CODE_CHARS = 4096;
+/**
+ * The longest setup code taken from the gateway; OpenClaw's are a few hundred characters. No more
+ * than the QR can draw with its envelope (`toqr` draws about 2,900 such characters).
+ */
+export const MAX_PHONE_CODE_CHARS = 2048;
+/**
+ * Reads of a code's use that may fail in a row before the code is taken off the screen: past
+ * them, Clawtrate can no longer tell whether it was used.
+ */
+export const MAX_PHONE_CODE_READ_FAILURES = 3;
 /** The longest setup id or device id kept from the gateway. */
 export const MAX_PHONE_CODE_ID_CHARS = 128;
 /** The longest device name shown, after control and format characters are removed. */
@@ -41,9 +55,10 @@ export const MAX_PHONE_CODE_HOST_CHARS = 253;
 
 /**
  * What kind of address a code leads to, said without promising the phone can reach it: a
- * Tailscale name, an encrypted address, or a local address that isn't encrypted until pairing.
+ * Tailscale name or an encrypted address. A code for any other is never shown: Clawtrate's phone
+ * refuses it.
  */
-export type PhoneCodeAddress = { kind: "tailscale" | "encrypted" | "local"; host: string };
+export type PhoneCodeAddress = { kind: "tailscale" | "encrypted"; host: string };
 
 /** A code the gateway made, as the screen shows it. */
 export type PhoneCode = {
@@ -64,8 +79,15 @@ export type PhoneCodeAnswer =
   | { kind: "cancelled" }
   /** The gateway listens only on its own computer: it made no code. */
   | { kind: "loopback" }
-  /** The gateway refused, or answered with something that isn't a limited code: none is shown. */
-  | { kind: "refused"; message: string };
+  /**
+   * The gateway refused, or answered with something that isn't a limited code Clawtrate's phone
+   * can use: none is shown, and nothing of the gateway's words.
+   */
+  | { kind: "refused" }
+  /** The code's address is one Clawtrate's phone refuses (not encrypted, or not valid). */
+  | { kind: "unusable-address" }
+  /** The connection the code was asked on ended before it came back: none is shown. */
+  | { kind: "ended" };
 
 /** What became of a code, as the gateway says. */
 export type PhoneCodeUse =
@@ -88,9 +110,9 @@ export function isLoopbackOnlyRefusal(error: unknown): boolean {
 }
 
 /**
- * The kind of address, or null for one a phone can't use from elsewhere (loopback, not ws). A
- * Tailscale name is told by where the gateway says it took the address from
- * (`gateway.tailscale.mode=serve` or `=funnel`, both versions), not by the name's spelling.
+ * The kind of address, or null for one a phone can't use (loopback, or not `wss://`). A Tailscale
+ * name is told by where the gateway says it took the address from (`gateway.tailscale.mode=serve`
+ * or `=funnel`, both versions), not by the name's spelling.
  */
 export function phoneCodeAddress(url: string, urlSource?: unknown): PhoneCodeAddress | null {
   let parsed: URL;
@@ -110,7 +132,6 @@ export function phoneCodeAddress(url: string, urlSource?: unknown): PhoneCodeAdd
           : "encrypted",
       host,
     };
-  if (parsed.protocol === "ws:") return { kind: "local", host };
   return null;
 }
 
@@ -123,12 +144,12 @@ const boundedId = (value: unknown): string | null =>
 
 /**
  * `device.pair.setupCode`'s answer as a code to show, or the reason none is shown. Only a code
- * the gateway calls `limited`, that lives no longer than OpenClaw's codes do, for an address a
- * phone could reach from elsewhere, is shown; anything else is dropped here.
+ * the gateway calls `limited`, that lives no longer than OpenClaw's codes do, that Clawtrate's
+ * own phone accepts (`parseSetupCode`, the phone's parser), is shown; anything else is dropped
+ * here. A code for this computer's own loopback address is the loopback answer.
  */
 export function phoneCodeOf(result: unknown, now: number): PhoneCodeAnswer {
-  const refused = (message: string): PhoneCodeAnswer => ({ kind: "refused", message });
-  if (!isRecord(result)) return refused("The gateway didn't answer with a code.");
+  if (!isRecord(result)) return { kind: "refused" };
   const { setupCode, access, expiresAtMs, gatewayUrl, urlSource } = result;
   const setupId = boundedId(result.setupId);
   if (
@@ -136,29 +157,32 @@ export function phoneCodeOf(result: unknown, now: number): PhoneCodeAnswer {
     setupCode.length === 0 ||
     setupCode.length > MAX_PHONE_CODE_CHARS ||
     !/^[A-Za-z0-9_-]+$/.test(setupCode) ||
-    setupId === null
-  )
-    return refused("The gateway didn't answer with a code.");
-  if (access !== "limited") return refused("The gateway made a code with more access than asked.");
-  if (
+    setupId === null ||
+    access !== "limited" ||
     typeof expiresAtMs !== "number" ||
     !Number.isFinite(expiresAtMs) ||
     expiresAtMs <= now ||
-    expiresAtMs > now + MAX_PHONE_CODE_LIFE_MS
+    expiresAtMs > now + MAX_PHONE_CODE_LIFE_MS ||
+    typeof gatewayUrl !== "string"
   )
-    return refused("The gateway's code doesn't say when it expires.");
-  const address = typeof gatewayUrl === "string" ? phoneCodeAddress(gatewayUrl, urlSource) : null;
-  if (address === null) return { kind: "loopback" };
-  return {
-    kind: "made",
-    code: {
-      setupId,
-      text: setupCode,
-      qr: JSON.stringify({ setupCode, access }),
-      expiresAtMs,
-      address,
-    },
-  };
+    return { kind: "refused" };
+  let host = "";
+  try {
+    host = new URL(gatewayUrl).hostname;
+  } catch {
+    return { kind: "unusable-address" };
+  }
+  if (loopbackHost(host)) return { kind: "loopback" };
+  const qr = JSON.stringify({ setupCode, access });
+  // The phone's own parser: a code it would refuse is never shown.
+  const phone = parseSetupCode(qr, now);
+  if (phone.kind === "ready") phone.code.discard();
+  else if (phone.kind === "cleartext" || phone.kind === "unsafe-address")
+    return { kind: "unusable-address" };
+  else return { kind: "refused" };
+  const address = phoneCodeAddress(gatewayUrl, urlSource);
+  if (address === null) return { kind: "unusable-address" };
+  return { kind: "made", code: { setupId, text: setupCode, qr, expiresAtMs, address } };
 }
 
 /** A device's reported name, one line, without control or format characters, bounded. */
@@ -175,16 +199,18 @@ function reportedName(value: unknown): string | null {
 }
 
 /**
- * `device.pair.setupStatus`'s answer: used, by which device, or not yet. The gateway reports a
- * code used when it paired a device by the code alone, without anyone approving it.
+ * `device.pair.setupStatus`'s answer for the code `setupId`: used, by which device, or not yet.
+ * The gateway reports a code used when it paired a device by the code alone, without anyone
+ * approving it. An answer is taken only when it names this code and a limited one.
  */
-export function phoneCodeUseOf(result: unknown): PhoneCodeUse {
+export function phoneCodeUseOf(result: unknown, setupId: string): PhoneCodeUse {
   if (!isRecord(result)) return { used: false };
   const confirmed = isRecord(result.completion) ? result.completion : null;
   const record =
     confirmed ?? (isRecord(result.deliveryUncertain) ? result.deliveryUncertain : null);
   const deviceId = record ? boundedId(record.deviceId) : null;
-  if (!record || deviceId === null) return { used: false };
+  if (!record || deviceId === null || record.setupId !== setupId || record.access !== "limited")
+    return { used: false };
   return {
     used: true,
     deviceId,

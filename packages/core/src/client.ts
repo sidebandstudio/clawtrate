@@ -505,6 +505,7 @@ import {
 import { readMachine, type MachineFacts } from "./machine.ts";
 import {
   isLoopbackOnlyRefusal,
+  PHONE_CODE_CONNECTION_ENDED,
   phoneCodeOf,
   phoneCodeUseOf,
   type PhoneCodeAnswer,
@@ -9374,13 +9375,14 @@ export class ClawtrateClient {
   // Connect a phone (`phone-code.ts`, F-506) ---------------------------------------------
 
   /**
-   * A limited setup code for a phone, made by the gateway (`device.pair.setupCode`), for the
-   * gateway `stamp` names. The host asks only after its own dialog. The code is the answer alone:
-   * it is not put in state, storage or a log line here.
+   * A limited setup code for a phone, made by the gateway (`device.pair.setupCode`), on exactly
+   * the connection `stamp` was read on: its gateway, target and hello. The host asks only after
+   * its own dialog. If that connection is gone by the time the gateway answers, the code is
+   * dropped and `ended` comes back. The code is the answer alone: it is not put in state, storage
+   * or a log line here, and no words of the gateway's come back with a refusal.
    */
-  async makePhoneCode(stamp: GatewayStamp): Promise<PhoneCodeAnswer> {
-    this.requirePhoneCodeAccess();
-    await this.requireSameGateway(stamp);
+  async makePhoneCode(stamp: ReadStamp): Promise<PhoneCodeAnswer> {
+    const alive = await this.phoneCodeConnection(stamp);
     let result: unknown;
     try {
       result = await this.request("device.pair.setupCode", {
@@ -9388,18 +9390,50 @@ export class ClawtrateClient {
         includeQr: false,
       });
     } catch (error) {
-      if (isLoopbackOnlyRefusal(error)) return { kind: "loopback" };
-      const message = error instanceof Error ? error.message : String(error);
-      return { kind: "refused", message: message.slice(0, 200) };
+      if (!alive()) return { kind: "ended" };
+      return isLoopbackOnlyRefusal(error) ? { kind: "loopback" } : { kind: "refused" };
     }
+    if (!alive()) return { kind: "ended" };
     return phoneCodeOf(result, this.now());
   }
 
-  /** What became of a code `makePhoneCode` made (`device.pair.setupStatus`). */
-  async readPhoneCodeUse(setupId: string, stamp: GatewayStamp): Promise<PhoneCodeUse> {
+  /**
+   * What became of the code `setupId` made on the connection `stamp` was read on
+   * (`device.pair.setupStatus`). Refused once that connection is gone, before or after the read.
+   */
+  async readPhoneCodeUse(setupId: string, stamp: ReadStamp): Promise<PhoneCodeUse> {
+    const alive = await this.phoneCodeConnection(stamp);
+    const use = phoneCodeUseOf(await this.request("device.pair.setupStatus", { setupId }), setupId);
+    if (!alive()) throw new Error(PHONE_CODE_CONNECTION_ENDED);
+    return use;
+  }
+
+  /**
+   * Remove the device a phone code let in, on the connection the code came from: refused once
+   * that connection is gone, and said as not known when it went during the removal.
+   */
+  async removePhoneCodeDevice(deviceId: string, stamp: ReadStamp): Promise<void> {
+    const alive = await this.phoneCodeConnection(stamp);
+    await this.machines.removeDevice(deviceId);
+    if (!alive()) throw new Error(PHONE_CODE_CONNECTION_ENDED);
+  }
+
+  /**
+   * The connection a phone code belongs to: admin on a host that writes, the gateway `stamp`
+   * names, and the very connection (hello) it was read on, now and when the answer comes.
+   */
+  private async phoneCodeConnection(stamp: ReadStamp): Promise<() => boolean> {
     this.requirePhoneCodeAccess();
+    const epoch = this.epoch;
+    const here = () =>
+      this.epoch === epoch &&
+      this.state.connection.status === "connected" &&
+      stamp.connectedAt !== null &&
+      this.state.connection.connectedAt === stamp.connectedAt;
+    if (!here()) throw new Error(PHONE_CODE_CONNECTION_ENDED);
     await this.requireSameGateway(stamp);
-    return phoneCodeUseOf(await this.request("device.pair.setupStatus", { setupId }));
+    if (!here()) throw new Error(PHONE_CODE_CONNECTION_ENDED);
+    return here;
   }
 
   /** Making and following a code needs admin on a host that writes (the gateway's own rule). */

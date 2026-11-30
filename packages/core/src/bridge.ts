@@ -51,7 +51,7 @@ import {
 import { MAX_TASK_LABEL_CHARS, type ArchivedList, type ArchiveResult } from "./task-actions.ts";
 import { MAX_MESSAGE_LINE_CHARS } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
-import type { ClawtrateState, GatewayStamp, TranscriptItem } from "./types.ts";
+import type { ClawtrateState, GatewayStamp, ReadStamp, TranscriptItem } from "./types.ts";
 import type { MissingStep } from "./accounts.ts";
 import type { InstallAction, SetupHost, SetupOffer } from "./setup.ts";
 import {
@@ -661,12 +661,14 @@ export type BridgeCommand =
   | { type: "renameDevice"; deviceId: string; name: string }
   | { type: "removeDevice"; deviceId: string; stamp: GatewayStamp }
   /**
-   * Connect a phone (F-506): the host shows its own dialog, then asks the gateway `stamp` names
-   * for a limited code; the code comes back as this command's answer only.
+   * Connect a phone (F-506): the host shows its own dialog, then asks for a limited code on the
+   * very connection `stamp` was read on; the code comes back as this command's answer only.
    */
-  | { type: "makePhoneCode"; stamp: GatewayStamp }
-  /** What became of that code: used, and by which device. */
-  | { type: "readPhoneCodeUse"; setupId: string; stamp: GatewayStamp }
+  | { type: "makePhoneCode"; stamp: ReadStamp }
+  /** What became of that code: used, and by which device, on the connection it came from. */
+  | { type: "readPhoneCodeUse"; setupId: string; stamp: ReadStamp }
+  /** Remove the device that code let in, on the connection it came from. */
+  | { type: "removePhoneCodeDevice"; deviceId: string; stamp: ReadStamp }
   /** Waiting devices (setup-effortless.md §5): the list read again, the one opened by itself, a pick. */
   | { type: "readDeviceRequests" }
   | { type: "takeDevicePrompt"; requestId: string }
@@ -1359,6 +1361,18 @@ function gatewayStampOf(value: unknown): GatewayStamp {
   return {
     gatewayId: stamp.gatewayId === null ? null : id(stamp.gatewayId, "gateway"),
     target: count(stamp.target, Number.MAX_SAFE_INTEGER, "gateway stamp"),
+  };
+}
+
+/** A stamp with the connection (its hello) it was read on (`ReadStamp`). */
+function readStampOf(value: unknown): ReadStamp {
+  const stamp = record(value, "gateway stamp");
+  return {
+    ...gatewayStampOf(value),
+    connectedAt:
+      stamp.connectedAt === null
+        ? null
+        : count(stamp.connectedAt, Number.MAX_SAFE_INTEGER, "gateway stamp"),
   };
 }
 
@@ -2398,7 +2412,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readDeviceRequests":
       return { type: "readDeviceRequests" };
     case "makePhoneCode":
-      return { type: "makePhoneCode", stamp: gatewayStampOf(command.stamp) };
+      return { type: "makePhoneCode", stamp: readStampOf(command.stamp) };
+    case "removePhoneCodeDevice":
+      return {
+        type: "removePhoneCodeDevice",
+        deviceId: id(command.deviceId, "device"),
+        stamp: readStampOf(command.stamp),
+      };
     case "readPhoneCodeUse":
       if (
         typeof command.setupId !== "string" ||
@@ -2409,7 +2429,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "readPhoneCodeUse",
         setupId: command.setupId,
-        stamp: gatewayStampOf(command.stamp),
+        stamp: readStampOf(command.stamp),
       };
     case "takeDevicePrompt":
       return { type: "takeDevicePrompt", requestId: id(command.requestId, "request") };
@@ -3162,13 +3182,16 @@ class ViewerSession implements BridgeSession {
       case "readDeviceRequests":
         return client.readDeviceRequests();
       case "makePhoneCode": {
-        // Only a host with its own native dialog makes a code, and only after that dialog.
-        const phoneCode = policy.setup?.phoneCode;
-        if (!phoneCode) throw new Error("This host doesn't make codes for phones.");
-        return phoneCode(command.stamp);
+        // Only a host with its own native dialog makes a code, and only after that dialog; asked
+        // of the host's own object, its receiver.
+        const setup = policy.setup;
+        if (!setup?.phoneCode) throw new Error("This host doesn't make codes for phones.");
+        return setup.phoneCode(command.stamp);
       }
       case "readPhoneCodeUse":
         return client.readPhoneCodeUse(command.setupId, command.stamp);
+      case "removePhoneCodeDevice":
+        return client.removePhoneCodeDevice(command.deviceId, command.stamp);
       case "takeDevicePrompt":
         return { taken: client.takeDevicePrompt(command.requestId) };
       case "approveDevice":
