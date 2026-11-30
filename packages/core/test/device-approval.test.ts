@@ -10,9 +10,11 @@ import {
   PAIR_CODE_CHOICES,
   codeChoices,
   pairCode,
+  shownRequest,
   spokenCode,
   type DeviceRequestBlock,
   type DeviceRequestsState,
+  type ShownRequest,
 } from "../src/device-approval.ts";
 import { FULL_SCOPES } from "../src/scopes.ts";
 import { enforceState } from "../src/state-bounds.ts";
@@ -934,7 +936,7 @@ describe("approving a waiting device", () => {
     };
     expect(await t.engine.approve(row.requestId as string, codeOf(row), [...FULL_SCOPES])).toEqual({
       kind: "undo-failed",
-      what: ["access"],
+      what: ["token"],
       message: "not now",
     });
   });
@@ -1575,15 +1577,13 @@ describe("a paired device asking for more (F-621)", () => {
     t.engine.onHello();
     await t.settle();
     const id = row.requestId as string;
-    const more = (holds2?: string[], adds?: string[], listedOn?: number) => {
-      const shown = t.request(id);
-      return t.real.approveMore(
+    /** Approve, as a sheet showing the request as now published would press it, with `change`. */
+    const more = (change: Partial<ShownRequest> = {}, listedOn?: number) =>
+      t.real.approveMore(
         id,
-        holds2 ?? shown.paired?.scopes ?? [],
-        adds ?? addedScopes(shown),
+        { ...shownRequest(t.request(id)), ...change },
         listedOn ?? t.state().listedOn,
       );
-    };
     return { ...t, row, device, id, more };
   }
 
@@ -1643,6 +1643,8 @@ describe("a paired device asking for more (F-621)", () => {
     ["bad-key", { paired: { publicKey: newKey().publicKey } }],
     ["repair", { paired: { deviceId: "f".repeat(64) } }],
     ["repair", { paired: { tokens: [{ role: "operator", scopes: FOUR }] } }],
+    ["repair", { paired: { scopes: undefined } }],
+    ["repair", { paired: { tokens: [{ role: "operator" }] } }],
     ["nothing-new", { holds: FOUR, asks: ["operator.read", "operator.write"] }],
   ])("F-621: shows a %s request but approves nothing for it", async (blocked, change) => {
     const t = await asking(change);
@@ -1655,12 +1657,28 @@ describe("a paired device asking for more (F-621)", () => {
     expect(await t.engine.refuse(t.id, "not-mine")).toEqual({ kind: "denied" });
   });
 
+  it("F-621: a paired row or its token that lists no scopes shows nothing as held, and isn't approved", async () => {
+    const bare = await asking({ paired: { scopes: undefined } });
+    expect(bare.request(bare.id)).toMatchObject({ blocked: "repair", paired: null });
+    const tokenless = await asking({ paired: { tokens: [{ role: "operator" }] } });
+    expect(tokenless.request(tokenless.id).blocked).toBe("repair");
+    // Neither lists any: read as two empty lists they would agree, on a baseline nobody read.
+    const neither = await asking({ paired: { scopes: undefined, tokens: [{ role: "operator" }] } });
+    expect(neither.request(neither.id)).toMatchObject({ blocked: "repair", paired: null });
+    for (const t of [bare, tokenless, neither]) {
+      expect(await t.more()).toEqual({ kind: "not-allowed" });
+      expect(t.calls).not.toContain("device.pair.approve");
+    }
+  });
+
   it("F-621: shows nothing it holds when the list's reply had no paired devices", async () => {
     const t = await asking();
     t.answers["device.pair.list"] = () => ({ pending: t.gw.pending });
     await t.engine.refresh();
     expect(t.request(t.id)).toMatchObject({ blocked: "repair", paired: null });
-    expect(await t.more([...READ], ["operator.write"])).toEqual({ kind: "not-allowed" });
+    expect(await t.more({ holds: READ, scopes: [...READ, "operator.write"] })).toEqual({
+      kind: "not-allowed",
+    });
     expect(t.calls).not.toContain("device.pair.approve");
   });
 
@@ -1738,13 +1756,52 @@ describe("a paired device asking for more (F-621)", () => {
     },
   );
 
+  it.each([
+    [
+      "its key and device",
+      (t: Asking) => {
+        // Another device, itself paired to read, under the same request id: unblocked here.
+        const other = newKey();
+        t.gw.pending[0] = { ...t.gw.pending[0]!, ...other };
+        t.gw.paired.push(pairedOf({ ...t.gw.pending[0]!, scopes: READ }));
+      },
+      ["key"],
+    ],
+    [
+      "its role",
+      (t: Asking) => (t.gw.pending[0] = { ...t.gw.pending[0]!, roles: ["operator", "node"] }),
+      ["role"],
+    ],
+    [
+      "its origin, past where it is cut for display",
+      (t: Asking) => (t.gw.pending[0] = { ...t.gw.pending[0]!, browserOrigin: `${LONG_ORIGIN}b` }),
+      ["origin"],
+    ],
+  ] as const)(
+    "F-621: a press is bound to the row the sheet showed: a refresh under it that changes %s sends nothing and names it",
+    async (_, change, what) => {
+      const t = await asking({ row: { browserOrigin: `${LONG_ORIGIN}a` } });
+      // What the open sheet showed, before the host read the list again.
+      const showed = shownRequest(t.request(t.id));
+      change(t);
+      await t.engine.refresh();
+      await t.settle();
+      const listed = t.calls.length;
+      expect(await t.real.approveMore(t.id, showed, t.state().listedOn)).toEqual({
+        kind: "changed",
+        what,
+      });
+      expect(t.calls.slice(listed)).not.toContain("device.pair.approve");
+    },
+  );
+
   it("F-621: approves nothing when the press carries other lists than the sheet was shown", async () => {
     const t = await asking();
-    expect(await t.more([...READ], ["operator.write"])).toEqual({
+    expect(await t.more({ scopes: ["operator.read", "operator.write"] })).toEqual({
       kind: "changed",
       what: ["access"],
     });
-    expect(await t.more([...FOUR], undefined)).toEqual({
+    expect(await t.more({ holds: FOUR })).toEqual({
       kind: "changed",
       what: ["current access"],
     });
@@ -1759,12 +1816,12 @@ describe("a paired device asking for more (F-621)", () => {
   });
 
   it.each([
-    ["more", (d: Row) => withHeld(d, [...FOUR, "operator.admin"]), ["access"]],
-    ["less", (d: Row) => withHeld(d, READ), ["access"]],
+    ["more", (d: Row) => withHeld(d, [...FOUR, "operator.admin"]), ["access", "token"]],
+    ["less", (d: Row) => withHeld(d, READ), ["access", "token"]],
     [
       "another token",
       (d: Row) => ({ ...d, tokens: [{ role: "operator", scopes: READ }] }),
-      ["access"],
+      ["token"],
     ],
     ["another key", (d: Row) => ({ ...d, publicKey: newKey().publicKey }), ["key"]],
     ["another role", (d: Row) => ({ ...d, roles: ["operator", "node"] }), ["role"]],
@@ -1804,8 +1861,44 @@ describe("a paired device asking for more (F-621)", () => {
       approve(params);
       throw new Error("connection lost");
     };
-    expect(await other.more()).toMatchObject({ kind: "access-differs", what: ["access"] });
+    expect(await other.more()).toMatchObject({
+      kind: "access-differs",
+      what: ["access", "token"],
+    });
     expect(other.calls).not.toContain("device.pair.remove");
+  });
+
+  it("F-621: a second live operator token after the approval differs, and nothing is removed", async () => {
+    const t = await asking({
+      grant: (d) => ({
+        ...d,
+        tokens: [
+          { role: "operator", scopes: d.scopes },
+          { role: "operator", scopes: d.scopes },
+        ],
+      }),
+    });
+    expect(await t.more()).toEqual({
+      kind: "access-differs",
+      deviceId: t.row.deviceId,
+      what: ["token"],
+      holds: null,
+    });
+    expect(t.calls).not.toContain("device.pair.remove");
+    expect(t.gw.paired).toHaveLength(1);
+  });
+
+  it("F-621: what the device can do is its token's, never its pairing's list", async () => {
+    // The pairing says the four; its one live token holds read alone.
+    const t = await asking({
+      grant: (d) => ({ ...d, tokens: [{ role: "operator", scopes: READ }] }),
+    });
+    expect(await t.more()).toEqual({
+      kind: "access-differs",
+      deviceId: t.row.deviceId,
+      what: ["token"],
+      holds: READ,
+    });
   });
 
   it("F-621: starts one approval for two quick presses", async () => {
@@ -1833,7 +1926,7 @@ describe("a paired device asking for more (F-621)", () => {
     t.engine.onHello();
     await t.settle();
     const calls = t.calls.length;
-    expect(await t.more(undefined, undefined, listedOn)).toEqual({ kind: "not-allowed" });
+    expect(await t.more({}, listedOn)).toEqual({ kind: "not-allowed" });
     expect(t.calls.slice(calls)).toEqual([]);
   });
 
@@ -1858,6 +1951,8 @@ describe("a paired device asking for more (F-621)", () => {
 });
 
 type Asking = { gw: { pending: Row[]; paired: Row[] } };
+/** An origin longer than the 64 characters a sheet shows of it. */
+const LONG_ORIGIN = `https://${"x".repeat(80)}.example/`;
 const withHeld = (device: Row, scopes: string[]): Row => ({
   ...device,
   scopes,

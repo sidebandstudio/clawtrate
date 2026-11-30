@@ -608,6 +608,7 @@ const offerRequest = (page: Page) =>
             app: null,
             remoteIp: null,
             origin: null,
+            originDigest: null,
             roles: ["operator"],
             scopes: ["operator.read"],
             at: 1,
@@ -734,6 +735,16 @@ test("F-550: the fixture keeps a request whose approval's answer was lost taken,
 // approval with Remove this device. Then what a keyboard meets, what Approve sends, and that
 // nothing is removed without the press.
 
+/** The fixture's phone paired to read, exactly as its sheet shows it: what Approve sends. */
+const SHOWN = {
+  deviceId: "1e9b2d4f6a8c0e1f3b5d7a9c2e4f6b8d0a1c3e5f7b9d2a4c6e8f0b1d3a5c7e9f",
+  publicKey: "q3J8bW2xR5tY7uN0kP4sV6aD9fG1hL3zX8cB5nM2vQw",
+  roles: ["operator"],
+  scopes: ["operator.read", "operator.write", "operator.approvals", "operator.questions"],
+  originDigest: null,
+  holds: ["operator.read"],
+};
+
 /** The decisions and removals a sheet for a device already paired sent. */
 const moreSent = (page: Page) =>
   page.evaluate(() =>
@@ -741,10 +752,9 @@ const moreSent = (page: Page) =>
       .filter((each) =>
         ["approveMoreAccess", "refuseDevice", "removeDevice"].includes(String(each.type)),
       )
-      .map(({ type, holds, adds, why, deviceId, listedOn }) => ({
+      .map(({ type, shown, why, deviceId, listedOn }) => ({
         type,
-        ...(holds ? { holds } : {}),
-        ...(adds ? { adds } : {}),
+        ...(shown ? { shown } : {}),
         ...(why ? { why } : {}),
         ...(deviceId ? { deviceId } : {}),
         ...(listedOn !== undefined ? { listedOn } : {}),
@@ -818,8 +828,7 @@ test("F-621: Approve sends what the sheet showed, on the list it came from", asy
   expect(await moreSent(page)).toEqual([
     {
       type: "approveMoreAccess",
-      holds: ["operator.read"],
-      adds: ["operator.write", "operator.approvals", "operator.questions"],
+      shown: SHOWN,
       listedOn: 1,
     },
   ]);
@@ -854,8 +863,7 @@ test("F-621: after an approval that differs, nothing is removed until Remove thi
   expect(await moreSent(page)).toEqual([
     {
       type: "approveMoreAccess",
-      holds: ["operator.read"],
-      adds: ["operator.write", "operator.approvals", "operator.questions"],
+      shown: SHOWN,
       listedOn: 1,
     },
     { type: "removeDevice", deviceId: expect.any(String) },

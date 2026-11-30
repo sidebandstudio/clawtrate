@@ -5,9 +5,11 @@ import { readOpenClawUpdate, type OpenClawUpdate } from "./gateway-update.ts";
 import { OpenClawUpdates } from "./openclaw-update.ts";
 import {
   DeviceApprovals,
+  holdsFullControl,
   pairCode,
   type DeviceDecision,
   type DeviceListRead,
+  type ShownRequest,
 } from "./device-approval.ts";
 import {
   INSTRUCTION_FILES,
@@ -9346,18 +9348,21 @@ export class ClawtrateClient {
   }
 
   /**
-   * The person pressed Approve for a device already paired, on the sheet that showed it holding
-   * `holds` and asking to add `adds`, read on connection `listedOn` of the gateway of `stamp`.
+   * The person pressed Approve for a device already paired, on the sheet that showed `shown`,
+   * read on connection `listedOn` of the gateway of `stamp`. Only with full control.
    */
   async approveMoreAccess(
     requestId: string,
-    holds: readonly string[],
-    adds: readonly string[],
+    shown: ShownRequest,
     listedOn: number,
     stamp: GatewayStamp,
   ): Promise<DeviceDecision> {
     await this.requireSameGateway(stamp);
-    return this.deviceApprovals.approveMore(requestId, holds, adds, listedOn);
+    // Full control, not admin alone: every one of the six confirmed on this connection.
+    const connection = this.state.connection;
+    if (connection.status !== "connected" || !holdsFullControl(connection.scopes))
+      return { kind: "not-allowed" };
+    return this.deviceApprovals.approveMore(requestId, shown, listedOn);
   }
 
   /** "I didn't start this" denies the request; "None of these match" sends nothing. */

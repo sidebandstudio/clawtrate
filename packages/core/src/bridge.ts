@@ -39,7 +39,12 @@ import { allowRefProblem, withoutProfile } from "./model-allow.ts";
 import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
 import type { MachineFacts } from "./machine.ts";
 import { FULL_SCOPES } from "./scopes.ts";
-import { plainDecision, type DeviceDecision, type DeviceListRead } from "./device-approval.ts";
+import {
+  plainDecision,
+  type DeviceDecision,
+  type DeviceListRead,
+  type ShownRequest,
+} from "./device-approval.ts";
 import type { PhoneCodeAnswer, PhoneCodeRead, PhoneCodeRemoval } from "./phone-code.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
@@ -752,8 +757,8 @@ export type BridgeCommand =
   | {
       type: "approveMoreAccess";
       requestId: string;
-      holds: string[];
-      adds: string[];
+      /** The request exactly as the sheet showed it: the press is bound to it. */
+      shown: ShownRequest;
       listedOn: number;
       stamp: GatewayStamp;
       plain?: true;
@@ -2745,16 +2750,26 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     }
     case "approveMoreAccess": {
-      const scopes = (value: unknown, what: string) => {
-        if (!Array.isArray(value) || value.length > FULL_SCOPES.length)
+      const listOf = <T extends string>(value: unknown, options: readonly T[], what: string) => {
+        if (!Array.isArray(value) || value.length > options.length)
           throw new Error(`invalid ${what}`);
-        return value.map((scope) => oneOf(scope, FULL_SCOPES, "scope"));
+        return value.map((each) => oneOf(each, options, what));
       };
+      const shown = record(command.shown, "request");
+      const digest = shown.originDigest;
+      if (digest !== null && (typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest)))
+        throw new Error("invalid origin");
       return {
         type: "approveMoreAccess",
         requestId: id(command.requestId, "request"),
-        holds: scopes(command.holds, "scopes"),
-        adds: scopes(command.adds, "scopes"),
+        shown: {
+          deviceId: id(shown.deviceId, "device"),
+          publicKey: id(shown.publicKey, "key"),
+          roles: listOf(shown.roles, ["operator"] as const, "role"),
+          scopes: listOf(shown.scopes, FULL_SCOPES, "scope"),
+          originDigest: digest,
+          holds: listOf(shown.holds, FULL_SCOPES, "scope"),
+        },
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "listedOn"),
         stamp: gatewayStampOf(command.stamp),
         ...plainOf(command),
@@ -3574,8 +3589,7 @@ class ViewerSession implements BridgeSession {
           command.plain,
           client.approveMoreAccess(
             command.requestId,
-            command.holds,
-            command.adds,
+            command.shown,
             command.listedOn,
             command.stamp,
           ),

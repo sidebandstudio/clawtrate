@@ -303,6 +303,7 @@ const deviceRequest = (n: number, extra: Partial<DeviceRequest> = {}): DeviceReq
   app: "gateway-client · ui",
   remoteIp: "203.0.113.7",
   origin: null,
+  originDigest: null,
   roles: ["operator"],
   scopes: [...FULL_SCOPES],
   at: 1_000 + n,

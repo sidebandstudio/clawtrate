@@ -172,6 +172,11 @@ export type DeviceRequest = {
   remoteIp: string | null;
   /** The web page it says it came from (`browserOrigin`), when it sent one. */
   origin: string | null;
+  /**
+   * SHA-256 of that origin whole, before it is cut for display, or null for none: what a request
+   * read again is compared by.
+   */
+  originDigest: string | null;
   roles: string[];
   /** Everything it asks for; for a device already paired, what it holds as well. */
   scopes: string[];
@@ -256,10 +261,11 @@ export type DeviceDecision =
   /** A device already paired was given exactly what it held and what it asked to add. */
   | { kind: "access-approved"; deviceId: string; holds: string[] }
   /**
-   * A device already paired was approved, then holds other than shown (`what`), as read now
-   * (`holds`). It stays paired: removing it is the person's press.
+   * A device already paired was approved, then holds other than shown (`what`). `holds` is what
+   * its one live operator token holds as read now, or null when it hasn't exactly one: never
+   * the pairing's list. It stays paired: removing it is the person's press.
    */
-  | { kind: "access-differs"; deviceId: string; what: string[]; holds: string[] }
+  | { kind: "access-differs"; deviceId: string; what: string[]; holds: string[] | null }
   /** Approved, then the paired device had other access than shown: its pairing was removed. */
   | { kind: "undone"; what: string[] }
   /** As `undone`, but removing it failed, as the gateway said or before it was sent. */
@@ -321,6 +327,41 @@ const rolesOf = (r: RawRecord) => {
 };
 const errorText = (error: unknown) =>
   cleanLine(error instanceof Error ? error.message : String(error), 240);
+/** The digest a request's origin is compared by: the whole string as the gateway listed it. */
+const originDigestOf = (value: unknown) =>
+  typeof value === "string" && value.trim() !== "" ? sha256Hex(utf8Bytes(value)) : null;
+
+/**
+ * Approving more for a device already paired needs full control: every one of the six confirmed
+ * on this connection (`hello-ok.auth.scopes`), not admin alone.
+ */
+export const holdsFullControl = (scopes: readonly string[]) =>
+  FULL_SCOPES.every((scope) => scopes.includes(scope));
+
+/** What a sheet showed of a request from a device already paired, sent back with its press. */
+export type ShownRequest = {
+  deviceId: string;
+  publicKey: string;
+  roles: string[];
+  /** Everything it asked for. */
+  scopes: string[];
+  originDigest: string | null;
+  /** What it held. */
+  holds: string[];
+};
+
+/** The snapshot a sheet sends with Approve: the request exactly as it showed it. */
+export function shownRequest(request: DeviceRequest): ShownRequest {
+  return {
+    deviceId: request.deviceId,
+    publicKey: request.publicKey,
+    roles: request.roles,
+    scopes: request.scopes,
+    originDigest: request.originDigest,
+    holds: request.paired?.scopes ?? [],
+  };
+}
+
 /** A paired row's tokens that aren't revoked. */
 const liveTokens = (device: RawRecord) =>
   (Array.isArray(device.tokens) ? device.tokens.map((t) => asRecord(t) ?? {}) : []).filter(
@@ -349,7 +390,8 @@ function readHolding(
   const device = (paired ?? [])
     .map((row) => asRecord(row) ?? {})
     .find((each) => each.deviceId === deviceId);
-  if (!device) return { holding: null, blocked: "repair" };
+  // A pairing that lists no scopes has a baseline nobody read: nothing is shown as held.
+  if (!device || !Array.isArray(device.scopes)) return { holding: null, blocked: "repair" };
   const label = reported(device.operatorLabel);
   const held = scopeSet(device.scopes);
   const holding: DeviceHolding = {
@@ -367,7 +409,9 @@ function readHolding(
           live.some((t) => t.role !== "operator") ||
           held.some((scope) => !FULL_SCOPES.includes(scope))
         ? "paired-beyond"
-        : operator.length !== 1 || !sameSet(scopeSet(operator[0]!.scopes), held)
+        : operator.length !== 1 ||
+            !Array.isArray(operator[0]!.scopes) ||
+            !sameSet(scopeSet(operator[0]!.scopes), held)
           ? "repair"
           : after.has("operator.admin")
             ? "asks-settings"
@@ -417,6 +461,7 @@ export function readDeviceRequest(
     app: reported([str(r.clientId), str(r.clientMode)].filter(Boolean).join(" · ") || null),
     remoteIp: reported(r.remoteIp),
     origin: reported(r.browserOrigin),
+    originDigest: originDigestOf(r.browserOrigin),
     roles: roles.slice(0, 8).map((role) => cleanLine(role, MAX_REPORTED_CHARS)),
     scopes: shownScopes(scopes),
     at: typeof r.ts === "number" && Number.isFinite(r.ts) ? r.ts : 0,
@@ -438,7 +483,7 @@ function differences(shown: DeviceRequest, row: RawRecord, paired: unknown[] | n
   if (row.publicKey !== shown.publicKey || row.deviceId !== shown.deviceId) what.push("key");
   if (!sameSet(rolesOf(row), shown.roles)) what.push("role");
   if (!sameSet([...new Set(strings(row.scopes))], shown.scopes)) what.push("access");
-  if (reported(row.browserOrigin) !== shown.origin) what.push("origin");
+  if (originDigestOf(row.browserOrigin) !== shown.originDigest) what.push("origin");
   if (row.isRepair === true && !shown.repair) what.push("already paired");
   if (shown.repair) {
     const read = readDeviceRequest(row, paired);
@@ -464,8 +509,19 @@ function differences(shown: DeviceRequest, row: RawRecord, paired: unknown[] | n
 }
 
 /**
- * What differs between the device paired and the key and `scopes` expected: key, roles, scopes,
- * tokens.
+ * The scopes of a paired row's one live operator token, or null when it hasn't exactly one or
+ * that token lists none.
+ */
+function liveOperatorScopes(device: RawRecord): string[] | null {
+  const operator = liveTokens(device).filter((t) => t.role === "operator");
+  return operator.length === 1 && Array.isArray(operator[0]!.scopes)
+    ? scopeSet(operator[0]!.scopes)
+    : null;
+}
+
+/**
+ * What differs between the device paired and the key and `scopes` expected: its key, its roles,
+ * its pairing's scopes ("access") and its one live operator token ("token"), each said apart.
  */
 function pairedDifferences(shown: DeviceRequest, device: RawRecord, scopes: string[]): string[] {
   const what: string[] = [];
@@ -473,13 +529,9 @@ function pairedDifferences(shown: DeviceRequest, device: RawRecord, scopes: stri
   const live = liveTokens(device);
   if (!sameSet(rolesOf(device), ["operator"]) || live.some((t) => t.role !== "operator"))
     what.push("role");
-  const operator = live.find((t) => t.role === "operator");
-  if (
-    !sameSet([...new Set(strings(device.scopes))], scopes) ||
-    !operator ||
-    !sameSet([...new Set(strings(operator.scopes))], scopes)
-  )
-    what.push("access");
+  if (!sameSet([...new Set(strings(device.scopes))], scopes)) what.push("access");
+  const token = liveOperatorScopes(device);
+  if (!token || !sameSet(token, scopes)) what.push("token");
   return what;
 }
 
@@ -972,17 +1024,12 @@ export class DeviceApprovals {
   }
 
   /**
-   * The person pressed Approve for a device already paired, whose sheet showed it holding `holds`
-   * and asking to add `adds`. No code: the gateway ties the request to a device it knows.
+   * The person pressed Approve for a device already paired, on a sheet that showed `pressed`. No
+   * code: the gateway ties the request to a device it knows.
    */
-  approveMore(
-    requestId: string,
-    holds: readonly string[],
-    adds: readonly string[],
-    listedOn: number,
-  ): Promise<DeviceDecision> {
+  approveMore(requestId: string, pressed: ShownRequest, listedOn: number): Promise<DeviceDecision> {
     return this.decideApproval(requestId, listedOn, (shown) =>
-      this.approveMoreReserved(shown, holds, adds),
+      this.approveMoreReserved(shown, pressed),
     );
   }
 
@@ -1057,18 +1104,33 @@ export class DeviceApprovals {
   }
 
   private async approveMoreReserved(
-    shown: DeviceRequest,
-    holds: readonly string[],
-    adds: readonly string[],
+    published: DeviceRequest,
+    pressed: ShownRequest,
   ): Promise<DeviceDecision> {
-    if (shown.blocked || !shown.repair || !shown.paired) return { kind: "not-allowed" };
-    // What the sheet showed is what this host published: anything else approves nothing.
+    if (!published.repair || !published.paired) return { kind: "not-allowed" };
+    // The press is bound to the row the sheet showed: a list read since, even one this host
+    // published, is compared against that row, never taken in its place.
     const what = [
-      ...(sameSet(adds, addedScopes(shown)) ? [] : ["access"]),
-      ...(sameSet(holds, shown.paired.scopes) ? [] : ["current access"]),
+      ...(pressed.deviceId !== published.deviceId || pressed.publicKey !== published.publicKey
+        ? ["key"]
+        : []),
+      ...(sameSet(pressed.roles, published.roles) ? [] : ["role"]),
+      ...(sameSet(pressed.scopes, published.scopes) ? [] : ["access"]),
+      ...(pressed.originDigest === published.originDigest ? [] : ["origin"]),
+      ...(sameSet(pressed.holds, published.paired.scopes) ? [] : ["current access"]),
     ];
     if (what.length > 0) return { kind: "changed", what };
-    return this.readThenApprove(shown);
+    if (published.blocked) return { kind: "not-allowed" };
+    const basis: DeviceRequest = {
+      ...published,
+      deviceId: pressed.deviceId,
+      publicKey: pressed.publicKey,
+      roles: pressed.roles,
+      scopes: pressed.scopes,
+      originDigest: pressed.originDigest,
+      paired: { ...published.paired, scopes: pressed.holds },
+    };
+    return this.readThenApprove(basis);
   }
 
   /**
@@ -1140,8 +1202,11 @@ export class DeviceApprovals {
     if (shown.repair) {
       const expected = expectedAfter(shown);
       const differs = pairedDifferences(shown, device, expected);
-      const holds = shownScopes(scopeSet(device.scopes));
-      if (differs.length === 0) return { kind: "access-approved", deviceId: shown.deviceId, holds };
+      // What it can do is what its one live operator token holds, never the pairing's list.
+      const token = liveOperatorScopes(device);
+      const holds = token && shownScopes(token);
+      if (differs.length === 0 && holds)
+        return { kind: "access-approved", deviceId: shown.deviceId, holds };
       // A lost answer and a device still exactly as it was: the approval may not have been made.
       if (lost && pairedDifferences(shown, device, shown.paired?.scopes ?? []).length === 0)
         return { kind: "unknown" };

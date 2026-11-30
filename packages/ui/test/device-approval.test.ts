@@ -27,6 +27,7 @@ import {
   DevicesAsking,
   NOTICE_WITHOUT_ADMIN,
   CHECKING_WORDS,
+  NOT_FULL_CONTROL_WORDS,
   REMOVED_WORDS,
   removeFailedWords,
   REREAD_WORDS,
@@ -46,6 +47,7 @@ const request = (extra: Partial<DeviceRequest> = {}): DeviceRequest => ({
   app: "gateway-client · ui",
   remoteIp: "203.0.113.7",
   origin: null,
+  originDigest: null,
   roles: ["operator"],
   scopes: [...FULL_SCOPES],
   at: 1,
@@ -58,10 +60,14 @@ const request = (extra: Partial<DeviceRequest> = {}): DeviceRequest => ({
   ...extra,
 });
 
-function render(element: ReactElement, deviceRequests: Partial<DeviceRequestsState>): string {
+function render(
+  element: ReactElement,
+  deviceRequests: Partial<DeviceRequestsState>,
+  scopes: string[] = [...FULL_SCOPES],
+): string {
   const state: ClawtrateState = {
     ...initialState,
-    connection: { ...initialState.connection, gatewayUrl: "wss://gateway.example" },
+    connection: { ...initialState.connection, gatewayUrl: "wss://gateway.example", scopes },
     deviceRequests: { ...initialDeviceRequests, access: "admin", ...deviceRequests },
   };
   const bridge = {
@@ -460,6 +466,7 @@ describe("a paired device asking for more (F-621)", () => {
         pending: null,
         onDecide: () => {},
         onRemove: () => {},
+        fullControl: true,
         onClose: () => {},
         ...props,
       }),
@@ -614,6 +621,39 @@ describe("a paired device asking for more (F-621)", () => {
     expect(removeFailedWords(null)).toBe(
       "Clawtrate couldn't remove it. Look in Settings, Machines.",
     );
+  });
+
+  it("F-621: an admin connection without all six offers no Approve, and says why", () => {
+    const admin = FULL_SCOPES.filter((scope) => scope !== "operator.pairing");
+    const html = render(
+      createElement(DeviceRequestView, { requestId: "req-1", onClose: () => {} }),
+      { requests: [more()] },
+      admin,
+    );
+    expect(buttons(html)).toEqual(["I didn't start this", "Not now"]);
+    expect(html).toContain(`data-testid="device-blocked">${NOT_FULL_CONTROL_WORDS}</p>`);
+    expect(NOT_FULL_CONTROL_WORDS).toBe(
+      "This connection doesn't have full control of the gateway, so Clawtrate doesn't approve more access here.",
+    );
+    // A first pairing on the same connection is as before: it offers its codes.
+    const first = render(
+      createElement(DeviceRequestView, { requestId: "req-1", onClose: () => {} }),
+      { requests: [request()] },
+      admin,
+    );
+    expect(buttons(first)).toContain("Code K 7 Q F, 2 M X A");
+  });
+
+  it("F-621: when the device hasn't exactly one live token, lists nothing it can do", () => {
+    const html = body({
+      result: { kind: "access-differs", deviceId: "d", what: ["token"], holds: null },
+    });
+    expect(html).toContain(
+      "The gateway gave the device another token than shown. It stays paired until you remove it.</p>",
+    );
+    expect(html).not.toContain("It can now:");
+    expect(listed(html, "device-result")).toEqual([]);
+    expect(buttons(html)).toEqual(["Remove this device", "Close"]);
   });
 
   it("F-621: a connection without full control shows only the notice, as before", () => {

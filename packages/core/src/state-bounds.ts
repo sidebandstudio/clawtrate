@@ -1028,6 +1028,7 @@ export const DEVICE_REQUESTS: Bound = object<DeviceRequestsState>()({
       app: reported,
       remoteIp: reported,
       origin: reported,
+      originDigest: ID,
       roles: list(8, reported),
       scopes: list(16, reported),
       at: NUMBER,

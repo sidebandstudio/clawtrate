@@ -81,6 +81,7 @@ const request = (extra: Partial<DeviceRequest> = {}): DeviceRequest => ({
   app: "gateway-client · ui",
   remoteIp: null,
   origin: null,
+  originDigest: null,
   roles: ["operator"],
   scopes: [...INTERACTIVE_SCOPES],
   at: 1,

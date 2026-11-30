@@ -7,6 +7,8 @@
 
 import {
   addedScopes,
+  holdsFullControl,
+  shownRequest,
   gatewayStamp,
   HostReplyLost,
   MAX_DEVICE_REQUESTS,
@@ -58,6 +60,9 @@ const listWords = (what: string[]) => what.join(" and ");
 
 /** A device already paired that asks for more: the sheet's first line. */
 export const ALREADY_PAIRED_WORDS = "This device is already paired and asks for more access.";
+/** A device already paired asks for more on a connection without all six confirmed. */
+export const NOT_FULL_CONTROL_WORDS =
+  "This connection doesn't have full control of the gateway, so Clawtrate doesn't approve more access here.";
 /** Removing a device already paired whose approval left it with other access than shown. */
 export const REMOVED_WORDS = "Removed. The device is no longer paired.";
 export const removeFailedWords = (error: string | null) =>
@@ -111,7 +116,7 @@ export function decisionWords(
     case "access-approved":
       return "Approved. The device can now:";
     case "access-differs":
-      return `The gateway gave the device another ${listWords(decision.what)} than shown. It stays paired until you remove it. It can now:`;
+      return `The gateway gave the device another ${listWords(decision.what)} than shown. It stays paired until you remove it.${decision.holds ? " It can now:" : ""}`;
     case "wrong-code":
       return "That isn't this request's code, so nothing was approved. This request can't be picked again here.";
     case "none-match":
@@ -302,8 +307,7 @@ export function DeviceRequestView({
           ? bridge.invoke({
               type: "approveMoreAccess",
               requestId,
-              holds: current.request.paired?.scopes ?? [],
-              adds: addedScopes(current.request),
+              shown: shownRequest(current.request),
               listedOn: current.listedOn,
               stamp,
               ...(plain ? { plain: true as const } : {}),
@@ -406,6 +410,7 @@ export function DeviceRequestView({
       onDecide={decide}
       removal={removal}
       onRemove={remove}
+      fullControl={holdsFullControl(connection.scopes)}
       onClose={onClose}
       titleRef={titleRef}
       closeRef={closeRef}
@@ -426,6 +431,7 @@ export function DeviceRequestBody({
   onDecide,
   removal = null,
   onRemove,
+  fullControl = false,
   onClose,
   titleRef,
   closeRef,
@@ -446,6 +452,8 @@ export function DeviceRequestBody({
   /** Removing the device after an approval that differs: under way, done or failed. */
   removal?: Removal | null;
   onRemove?: (deviceId: string) => void;
+  /** Every one of the six is confirmed on this connection: only then is more approved here. */
+  fullControl?: boolean;
   onClose: () => void;
   titleRef?: RefObject<HTMLHeadingElement | null>;
   closeRef?: RefObject<HTMLButtonElement | null>;
@@ -465,7 +473,13 @@ export function DeviceRequestBody({
   // A device already paired, asking for more: what it holds beside what it asks to add.
   const more = request?.repair === true;
   const asked = more && request?.paired ? addedScopes(request) : null;
-  const canApproveMore = more && !result && !request?.blocked && !request?.spent;
+  // Why it isn't approved here, if it isn't: its own block, or a connection short of full control.
+  const refused = request?.blocked
+    ? BLOCKED_WORDS[request.blocked]
+    : more && !fullControl
+      ? NOT_FULL_CONTROL_WORDS
+      : null;
+  const canApproveMore = more && !result && !refused && !request?.spent;
   const differs = result?.kind === "access-differs" ? result : null;
   return (
     <div className="b-confirm device-ask">
@@ -560,9 +574,8 @@ export function DeviceRequestBody({
           >
             {decisionWords(result, act, plain)}
           </p>
-          {(result.kind === "access-approved" || result.kind === "access-differs") && (
-            <ScopeList scopes={result.holds} labelledBy="device-result" />
-          )}
+          {(result.kind === "access-approved" || result.kind === "access-differs") &&
+            result.holds && <ScopeList scopes={result.holds} labelledBy="device-result" />}
           {removal && (
             <p className="device-outcome" role="status" data-testid="device-removal">
               {removal.state === "removing"
@@ -578,9 +591,9 @@ export function DeviceRequestBody({
             </p>
           )}
         </>
-      ) : request?.blocked ? (
+      ) : refused ? (
         <p className="device-outcome" data-testid="device-blocked">
-          {BLOCKED_WORDS[request.blocked]}
+          {refused}
         </p>
       ) : canApproveMore ? null : request?.spent ? (
         <p className="device-outcome" data-testid="device-spent">
@@ -666,7 +679,7 @@ export function DeviceRequestBody({
             Remove this device
           </button>
         )}
-        {(canDeny || (request?.blocked && !result)) && (
+        {(canDeny || (refused && !result)) && (
           <button
             type="button"
             className="button"
@@ -674,7 +687,7 @@ export function DeviceRequestBody({
             aria-disabled={busy || undefined}
             onClick={press({ type: "refuseDevice", why: "not-mine" })}
           >
-            {request?.blocked && !result ? "I didn't start this" : "Deny it"}
+            {refused && !result ? "I didn't start this" : "Deny it"}
           </button>
         )}
         <button
