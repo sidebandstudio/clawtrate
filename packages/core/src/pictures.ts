@@ -170,6 +170,19 @@ export function issuedPath(key: string, artifactId: string, url: unknown): strin
   return SIGNED_TICKET.test(ticket) || GRANT_TICKET.test(ticket) ? url : null;
 }
 
+/** The picture type the bytes really are, from how they begin; null when they are none drawn. */
+export function pictureTypeOf(bytes: Uint8Array): string | null {
+  return Object.keys(SIGNATURES).find((type) => matchesType(type, bytes)) ?? null;
+}
+
+/** The file extension for each picture type drawn. */
+export const PICTURE_EXTENSIONS: Readonly<Record<string, string>> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+};
+
 /** The bytes start as their declared type's do. */
 export function matchesType(mimeType: string, bytes: Uint8Array): boolean {
   return (SIGNATURES[mimeType] ?? []).some(

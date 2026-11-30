@@ -23,9 +23,9 @@ import {
   type WebContents,
 } from "electron";
 import { execFile } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { STATE_FILE } from "@clawtrate/core/node";
@@ -34,6 +34,7 @@ import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
+import { OpenedPictures } from "./open-picture.ts";
 import { safeFileName, writeExactly, type SaveResult } from "./save.ts";
 import {
   keychainCheckName,
@@ -719,6 +720,20 @@ async function main(): Promise<void> {
     // The bytes move out of the request, which Electron keeps until the answer: one copy, here.
     const ticket = saves.hold(event.sender.id, data);
     return saveHeld(saves, ticket, event.sender, safeFileName(file?.name));
+  });
+  // A picture of the conversation, opened in the system's default app for its type (#1385):
+  // its bytes arrive, never a path; only a picture type a conversation draws, checked from
+  // the bytes, is written, to a file of this process's making, and opened. Gone at start and quit.
+  const pictures = new OpenedPictures(
+    join(app.getPath("temp"), "clawtrate-opened-pictures"),
+    { mkdir, mkdtemp, writeFile, rm, rmSync },
+    (path) => shell.openPath(path),
+  );
+  pictures.clear();
+  app.on("will-quit", () => pictures.clear());
+  ipcMain.handle("clawtrate:openPicture", (event, raw: unknown) => {
+    if (!fromAppPage(event)) throw new Error("not the app's page");
+    return pictures.open(raw);
   });
   // Unread activity on the dock (macOS, Linux) or the taskbar button (Windows).
   const dot = nativeImage.createFromBitmap(Buffer.from(dotBitmap(16, [10, 110, 92])), {
