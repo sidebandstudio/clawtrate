@@ -79,6 +79,9 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
 
 const useMessages = () => useContext(MessageContext);
 
+/** The conversation's one polite live region, where a message is drawn in one; else null. */
+export const useConversationAnnounce = () => useContext(MessageContext)?.announce ?? null;
+
 /**
  * A bubble with what can be done with it: its reactions under it, its replies link, and react,
  * reply and more beside it. Without the gateway's id of its row it is the bubble alone.

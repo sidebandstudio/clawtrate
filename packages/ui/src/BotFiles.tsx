@@ -13,9 +13,10 @@ import {
   type ChatFile,
   type ClawtrateBridge,
 } from "@clawtrate/core";
-import { useContext, useId, useRef, useState } from "react";
+import { Fragment, useContext, useId, useRef, useState } from "react";
 import { useBridge } from "./bridge.tsx";
 import { size } from "./Composer.tsx";
+import { HandedCode, HandedPage, isCodeFile, isPageFile } from "./HandedPreview.tsx";
 import { FileIcon } from "./icons.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { metaLine } from "./work/artifact.ts";
@@ -202,12 +203,16 @@ export function BotFiles({
   return (
     <div className="bot-files" data-testid="bot-files">
       {files.map((file, index) => (
-        <BotFile
-          key={`${file.artifactId ?? "none"}:${index}`}
-          taskKey={taskKey}
-          file={file}
-          sentAt={sentAt}
-        />
+        <Fragment key={`${file.artifactId ?? "none"}:${index}`}>
+          <BotFile taskKey={taskKey} file={file} sentAt={sentAt} />
+          {/* A page is drawn under its row, and code shown there (#1370). */}
+          {file.artifactId !== null &&
+            (isPageFile(file) ? (
+              <HandedPage taskKey={taskKey} file={file} sentAt={sentAt} />
+            ) : isCodeFile(file) ? (
+              <HandedCode taskKey={taskKey} file={file} sentAt={sentAt} />
+            ) : null)}
+        </Fragment>
       ))}
     </div>
   );
