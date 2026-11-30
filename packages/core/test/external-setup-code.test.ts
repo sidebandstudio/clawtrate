@@ -77,10 +77,12 @@ const refusal = (code: string, details: object = {}) => ({
 });
 
 describe("external setup codes", () => {
-  it("shows declared access and ordered routes without disclosing the credential", () => {
-    const { token, value, setupCode } = encoded({ urls: [FIRST, SECOND] });
+  it("shows declared access and its one route without disclosing the credential", () => {
+    // The same host and port spelled again is the same one gateway.
+    const { token, value, setupCode } = encoded({ urls: [FIRST, "wss://FIRST.example:443/"] });
     const code = ready(value);
-    expect(code.urls).toEqual([FIRST, SECOND]);
+    expect(code.url).toBe(FIRST);
+    expect(code.urls).toEqual([FIRST]);
     expect(code.access).toBe("limited");
     expect(JSON.stringify(code)).not.toContain(token);
     expect(JSON.stringify(code)).not.toContain(setupCode);
@@ -281,24 +283,36 @@ describe("external setup codes", () => {
     expect(createSocket).not.toHaveBeenCalled();
   });
 
-  it("tries the next proven address after a connection closes without sending a credential", async () => {
-    const { client, gateway, ordinarySocket } = setup();
-    gateway.connectReply = () => ({
-      ok: true,
-      payload: helloOk(["operator.read"], "device-token"),
+  it("a code naming more than one gateway is refused before anything is dialled", () => {
+    // Two hosts, or one host on two ports: shown as one, it could be sent to the other.
+    expect(parseSetupCode(encoded({ urls: [FIRST, SECOND] }).value)).toEqual({
+      kind: "several-gateways",
     });
-    const refused = new FakeGateway();
-    refused.refuseConnections = true;
+    expect(parseSetupCode(encoded({ url: SECOND, urls: [FIRST] }).value)).toEqual({
+      kind: "several-gateways",
+    });
+    expect(parseSetupCode(encoded({ urls: ["wss://first.example:8443"] }).value)).toEqual({
+      kind: "several-gateways",
+    });
+  });
+
+  it("an attempt dials only the address its code names, its retries included", async () => {
+    const { client, gateway, ordinarySocket } = setup();
+    gateway.connectReply = () => refusal("PAIRING_REQUIRED", { requestId: "request-example" });
     const routes: string[] = [];
-    const attempt = openSetupCode(client, ready(encoded({ urls: [FIRST, SECOND] }).value), {
+    const attempt = openSetupCode(client, ready(encoded().value), {
       createSocket: (url) => {
         routes.push(url);
-        return url === FIRST ? refused.createWebSocket(url) : gateway.createWebSocket(url);
+        return gateway.createWebSocket(url);
       },
     });
-    expect(await attempt.result).toEqual({ kind: "paired", url: SECOND });
-    expect(routes).toEqual([FIRST, SECOND]);
-    expect(refused.connects).toHaveLength(0);
+    // While its request waits, it is tried again, and only there.
+    await until(() => client.state.connection.status === "pairing");
+    await client.retryNow();
+    await until(() => routes.length >= 2);
+    await attempt.cancel();
+    expect(await attempt.result).toEqual({ kind: "cancelled" });
+    expect(routes.every((route) => route === FIRST)).toBe(true);
     expect(ordinarySocket).not.toHaveBeenCalled();
   });
 
@@ -309,7 +323,7 @@ describe("external setup codes", () => {
       return refusal("unused");
     };
     const createSocket = vi.fn(gateway.createWebSocket);
-    const attempt = openSetupCode(client, ready(encoded({ urls: [SECOND] }).value), {
+    const attempt = openSetupCode(client, ready(encoded().value), {
       createSocket,
     });
     expect(await attempt.result).toEqual({ kind: "unreachable" });
@@ -381,4 +395,123 @@ describe("external setup codes", () => {
       await openSetupCode(client, code, { createSocket: gateway.createWebSocket }).result,
     ).toEqual({ kind: "invalid" });
   });
+});
+
+describe("external setup codes: the attempt's guard and leaving it", () => {
+  /** Nothing of a code attempt is stored: no device token and no chosen gateway. */
+  const nothingStored = (storage: ReturnType<typeof memoryStorage>) =>
+    !storage.data.has("connection") && !storage.data.has(tokenKey(FIRST));
+
+  it("a guard that says no once the socket is open sends no frame with the code", async () => {
+    const { client, gateway, storage } = setup();
+    gateway.connectReply = () => ({ ok: true, payload: helloOk([...INTERACTIVE_SCOPES], "t") });
+    let here = true;
+    const attempt = openSetupCode(client, ready(encoded().value), {
+      createSocket: (url) => {
+        const socket = gateway.createWebSocket(url);
+        // The page leaves after the socket opened, before the challenge is answered.
+        here = false;
+        return socket;
+      },
+      allowed: () => here,
+    });
+    expect(await attempt.result).toEqual({ kind: "cancelled" });
+    expect(gateway.connects).toHaveLength(0);
+    expect(nothingStored(storage)).toBe(true);
+  });
+
+  for (const [when, leaveAtWrite] of [
+    ["before the device token's write", 0],
+    ["between the device token's write and the gateway's", 1],
+  ] as const)
+    it(`a guard that says no ${when} stores nothing`, async () => {
+      const { client, gateway, storage } = setup();
+      gateway.connectReply = () => {
+        if (leaveAtWrite === 0) here = false;
+        return { ok: true, payload: helloOk([...INTERACTIVE_SCOPES], "paired-token") };
+      };
+      let here = true;
+      const set = storage.set;
+      storage.set = async (key, value) => {
+        await set(key, value);
+        if (leaveAtWrite === 1 && key === tokenKey(FIRST)) here = false;
+      };
+      const attempt = openSetupCode(client, ready(encoded().value), {
+        createSocket: gateway.createWebSocket,
+        allowed: () => here,
+      });
+      expect(await attempt.result).toEqual({ kind: "cancelled" });
+      expect(gateway.connects).toHaveLength(1);
+      expect(nothingStored(storage)).toBe(true);
+      expect(client.state.connection.status === "connected").toBe(false);
+    });
+
+  it("Cancel during a storage read inside the attempt's open: no socket opens after it", async () => {
+    const { client, gateway, storage } = setup();
+    const reached = deferred<void>();
+    const release = deferred<void>();
+    let holding = false;
+    const get = storage.get;
+    storage.get = async (key) => {
+      if (holding) {
+        holding = false;
+        reached.resolve();
+        await release.promise;
+      }
+      return get(key);
+    };
+    const socket = vi.fn(gateway.createWebSocket);
+    holding = true;
+    const attempt = openSetupCode(client, ready(encoded().value), { createSocket: socket });
+    await reached.promise;
+    const cancelled = attempt.cancel();
+    release.resolve();
+    await cancelled;
+    expect(await attempt.result).toEqual({ kind: "cancelled" });
+    await new Promise((done) => setTimeout(done, 50));
+    expect(socket).not.toHaveBeenCalled();
+    expect(nothingStored(storage)).toBe(true);
+  });
+
+  for (const order of ["the press, then the retry", "the retry, then the press"] as const)
+    it(`Use another gateway while the request waits ends the attempt, keeping neither (${order})`, async () => {
+      const { client, gateway, storage } = setup();
+      let approved = false;
+      gateway.connectReply = () =>
+        approved
+          ? { ok: true, payload: helloOk([...INTERACTIVE_SCOPES], "paired-token") }
+          : refusal("PAIRING_REQUIRED", { requestId: "request-example" });
+      // The token's write waits, so the press can land while the pairing is being written.
+      const writing = deferred<void>();
+      const held = deferred<void>();
+      const set = storage.set;
+      storage.set = async (key, value) => {
+        if (key === tokenKey(FIRST)) {
+          writing.resolve();
+          await held.promise;
+        }
+        await set(key, value);
+      };
+      const attempt = openSetupCode(client, ready(encoded().value), {
+        createSocket: gateway.createWebSocket,
+      });
+      await until(() => client.state.connection.status === "pairing");
+      approved = true;
+      let left: Promise<void>;
+      if (order === "the press, then the retry") {
+        left = client.disconnect();
+        void client.retryNow();
+        held.resolve();
+      } else {
+        void client.retryNow();
+        await writing.promise;
+        left = client.disconnect();
+        held.resolve();
+      }
+      await left;
+      expect(await attempt.result).toEqual({ kind: "cancelled" });
+      await until(() => client.state.connection.status !== "connecting");
+      expect(nothingStored(storage)).toBe(true);
+      expect(client.state.connection.status === "connected").toBe(false);
+    });
 });

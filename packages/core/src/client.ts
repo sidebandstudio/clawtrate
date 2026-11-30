@@ -1358,7 +1358,24 @@ type ExternalSetupCode = {
   signal: AbortSignal;
   onCredential: () => void;
   committed?: boolean;
+  /**
+   * Whether the attempt may still go on, asked with no wait before its socket, the frame that
+   * carries the code and each storage write of its pairing; a no calls `stop`, which ends it.
+   */
+  allowed?: () => boolean;
+  stop?: () => void;
 };
+
+/** Whether a code attempt has ended or may no longer go on; a no from its guard stops it. */
+function externalHalted(external: ExternalSetupCode | undefined): boolean {
+  if (!external) return false;
+  if (external.signal.aborted) return true;
+  if (external.allowed && !external.allowed()) {
+    external.stop?.();
+    return true;
+  }
+  return false;
+}
 
 /** A setup connection's first device token, held in memory until its grant is checked. */
 type StagedDeviceToken = { deviceId: string; role: string; token: string; scopes: string[] };
@@ -3152,8 +3169,20 @@ export class ClawtrateClient {
    */
   async disconnect(gatewayUrl?: string, selection?: number): Promise<void> {
     const asked = ++this.selectionAsked;
+    // Leaving a code attempt that hasn't committed ends it now, before this waits its turn: a
+    // pairing being written meanwhile sees it at its next write and removes what it stored.
+    const attempt = this.setupIntent?.external;
+    if (attempt && !attempt.committed) attempt.stop?.();
     return this.connectionCommand(async (stops) => {
       if (!this.settings) return;
+      // That attempt's own undo, as Cancel's: nothing of it is kept, the earlier gateway selected.
+      if (attempt && !attempt.committed && this.setupIntent?.external === attempt) {
+        this.dropSetupCredentials();
+        const previous = this.replacing?.previous ?? null;
+        this.replacing = null;
+        this.selectAgain(asked, previous);
+        return;
+      }
       if (gatewayUrl !== undefined && this.settings.url !== gatewayUrl) {
         throw new GatewayChangedError();
       }
@@ -11318,6 +11347,12 @@ export class ClawtrateClient {
         // asked last, with nothing run between it and the socket.
         if (this.setupEndpointFails(settings.url, generation))
           throw new Error("the setup connection's endpoint changed");
+        // A code attempt cancelled or no longer allowed (during any wait of this open, its storage
+        // reads included) opens no socket, and this ends its retries.
+        if (externalHalted(external)) {
+          this.dropSetupCredentials();
+          throw new Error("The setup code was cancelled.");
+        }
         let socket: WebSocketLike;
         endReads(current);
         current = null;
@@ -11627,7 +11662,7 @@ export class ClawtrateClient {
         // may name this token, so none goes, and the next attempt plans again.
         if (plan.selectedAuth.usingStoredDeviceToken && this.writes.refusals !== refusalsAtRead)
           throw new Error("a device token was refused since the plan's last read");
-        if (external?.signal.aborted) {
+        if (externalHalted(external)) {
           this.dropSetupCredentials();
           this.close();
           throw new Error("The setup code was cancelled.");
@@ -11777,7 +11812,7 @@ export class ClawtrateClient {
           const written = await this.changeConnection(async () => {
             const previous = external ? await this.savedSettings() : null;
             const existing = await this.loadToken(settings.url, staged.deviceId, staged.role);
-            if (external?.signal.aborted) return false;
+            if (externalHalted(external)) return false;
             if (!live() || generation !== this.generation || this.settings?.url !== settings.url)
               return false;
             if (
@@ -11793,7 +11828,7 @@ export class ClawtrateClient {
                 return false;
               }
               const current = () =>
-                !external.signal.aborted &&
+                !externalHalted(external) &&
                 live() &&
                 generation === this.generation &&
                 this.settings?.url === settings.url &&
@@ -15459,6 +15494,8 @@ export class ClawtrateClient {
     let wroteToken = false;
     let wroteSettings = false;
     try {
+      // Each write is asked for with no wait between the attempt's guard and the write.
+      if (!current()) throw new Error("The setup code was cancelled.");
       await this.writeToken(settings.url, staged.deviceId, staged.role, record);
       wroteToken = true;
       if (current()) {
