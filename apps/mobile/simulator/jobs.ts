@@ -45,6 +45,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-519:", // 13 (8 to 21)
     "F-014 F-027 F-244 F-399:", // new, not timed yet
     "on iPhone, Use another gateway lets go", // new, not timed yet, before Settings forgets it
+    "F-131 F-232 F-233 F-235 F-237:", // new, with the job's read-only pairing
     "on iPhone, Settings shows", // 17 (9 to 25)
     "on iPhone, a bot whose tasks the gateway failed", // 6 (5 to 10)
   ],

@@ -391,7 +391,10 @@ function Screens() {
       {show.list === "home" && (
         <Settings
           state={state}
+          now={now}
           visible={settingsOpen}
+          layout={layout}
+          fullScreen={shape?.hasHinge === true}
           onClose={() => setSettingsOpen(false)}
           onForget={another}
         />

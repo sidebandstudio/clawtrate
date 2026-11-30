@@ -12,6 +12,8 @@ import { BudgetPart } from "./Budget.tsx";
 import { settleUsageRequest, useUsageRequest } from "./navigation.ts";
 import { Bars, PeriodChoice, useNow, useUsageReport } from "./parts.tsx";
 import {
+  botUsageError,
+  botUsageLoading,
   budgetLine,
   budgetOf,
   CONTEXT_HINT,
@@ -25,6 +27,8 @@ import {
   sourceBars,
   USAGE_WAITING,
   sourcesNote,
+  USAGE_COUNTING,
+  TOKEN_PARTS,
   TASKS_CAPPED,
 } from "./words.ts";
 import "./usage.css";
@@ -158,7 +162,7 @@ export function BotUsagePage({
             {USAGE_WAITING}
           </p>
         )}
-        <div aria-busy="true" aria-label={`Loading ${name}'s usage`} data-testid="usage-loading">
+        <div aria-busy="true" aria-label={botUsageLoading(name)} data-testid="usage-loading">
           <div className="skeleton" style={{ height: 30, width: "60%", marginTop: 18 }} />
           <div className="skeleton" style={{ height: 160, width: "100%" }} />
           <div className="skeleton" style={{ height: 90, width: "100%" }} />
@@ -175,7 +179,7 @@ export function BotUsagePage({
           <span className="empty-mark">
             <WarnIcon />
           </span>
-          <h4>Couldn't load {name}'s usage</h4>
+          <h4>{botUsageError(name)}</h4>
           <p>{report.error}</p>
           <div style={{ marginTop: 10 }}>
             <button type="button" className="button" data-size="sm" onClick={report.retry}>
@@ -211,26 +215,16 @@ export function BotUsagePage({
       )}
       {counting && (
         <p className="b-hint" data-testid="usage-counting">
-          Some of the gateway's records are still being counted.
+          {USAGE_COUNTING}
         </p>
       )}
       <dl className="facts" data-testid="usage-tokens">
-        <div>
-          <dt>Input</dt>
-          <dd>{full(figure.tokens.input)} tokens</dd>
-        </div>
-        <div>
-          <dt>Output</dt>
-          <dd>{full(figure.tokens.output)} tokens</dd>
-        </div>
-        <div>
-          <dt>Cache read</dt>
-          <dd>{full(figure.tokens.cacheRead)} tokens</dd>
-        </div>
-        <div>
-          <dt>Cache write</dt>
-          <dd>{full(figure.tokens.cacheWrite)} tokens</dd>
-        </div>
+        {TOKEN_PARTS.map(([key, label]) => (
+          <div key={key}>
+            <dt>{label}</dt>
+            <dd>{full(figure.tokens[key])} tokens</dd>
+          </div>
+        ))}
         <div>
           <dt>Total</dt>
           <dd data-testid="usage-total">
