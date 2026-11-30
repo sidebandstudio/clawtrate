@@ -15,7 +15,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { failedWords, TaskModel, taskModelRef } from "../src/TaskModel.tsx";
+import { failedWords, shows, TaskModel, taskModelRef } from "../src/TaskModel.tsx";
 import {
   changesHere,
   keptModelChanges,
@@ -201,5 +201,22 @@ describe("F-045: the task's model and effort in its Details", () => {
 
   it("draws nothing when the session row reports no model", () => {
     expect(render(true, { ...TASK, inheritedModel: undefined } as Task)).toBe("");
+  });
+});
+
+describe("F-045: the line follows the row core read back, not the one shown before it", () => {
+  it("takes a row as showing a change only when it holds what the patch set", () => {
+    const row = { ...TASK, modelOverride: "acme/dev-2", effort: "high" } as Task;
+    expect(shows(row, { model: "acme/dev-2" })).toBe(true);
+    expect(shows(row, { thinkingLevel: "high" })).toBe(true);
+    // The snapshot from before the change: not yet.
+    expect(shows(TASK, { thinkingLevel: "high" })).toBe(false);
+    expect(shows(TASK, { model: "acme/dev-2" })).toBe(false);
+    // Back to the bot's own: no model or effort of the task's own left.
+    expect(shows(TASK, { model: null, thinkingLevel: null })).toBe(false);
+    expect(
+      shows({ ...TASK, effort: undefined } as Task, { model: null, thinkingLevel: null }),
+    ).toBe(true);
+    expect(shows(undefined, { thinkingLevel: "high" })).toBe(false);
   });
 });

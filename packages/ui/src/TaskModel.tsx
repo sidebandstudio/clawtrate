@@ -9,6 +9,8 @@ import {
   parseModelRef,
   type Bot,
   type CatalogModel,
+  type ClawtrateBridge,
+  type ClawtrateState,
   type ConnectionState,
   type Task,
   type TaskModelPatch,
@@ -45,6 +47,50 @@ export function failedWords(error: unknown): string {
   )
     return "Couldn't confirm the change. Showing what the gateway has.";
   return `Couldn't change the model: ${message}`;
+}
+
+/** How long a save waits for the snapshot that shows its change, after the gateway took it. */
+const SNAPSHOT_WAIT_MS = 3_000;
+
+/** Whether a row shows what a patch set. */
+export function shows(row: Task | undefined, patch: TaskModelPatch): boolean {
+  if (!row) return false;
+  if (patch.model !== undefined && (row.modelOverride ?? null) !== patch.model) return false;
+  if (patch.thinkingLevel !== undefined && (row.effort ?? null) !== patch.thinkingLevel)
+    return false;
+  return true;
+}
+
+/**
+ * The task's row once a snapshot shows the change (the answer to the command can come before
+ * the snapshot that follows it), or as it is after a short wait: the line then says no more than
+ * the patch itself.
+ */
+function rowAfter(
+  bridge: Pick<ClawtrateBridge, "getState" | "subscribe">,
+  target: TaskModelTarget,
+  patch: TaskModelPatch,
+): Promise<Task | undefined> {
+  const find = (state: ClawtrateState) =>
+    state.tasksByBot[target.botId]?.find((each) => each.key === target.key);
+  return new Promise((resolve) => {
+    let done = false;
+    let unsubscribe = () => {};
+    const finish = (row: Task | undefined) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      unsubscribe();
+      resolve(row);
+    };
+    const timer = setTimeout(() => finish(undefined), SNAPSHOT_WAIT_MS);
+    const now = find(bridge.getState());
+    if (shows(now, patch)) return finish(now);
+    unsubscribe = bridge.subscribe((state) => {
+      const row = find(state);
+      if (shows(row, patch)) finish(row);
+    });
+  });
 }
 
 export function TaskModel({
@@ -151,9 +197,12 @@ export function TaskModel({
     const stamp = await screenStamp(bridge, shownStamp(connection));
     try {
       const receipt = await bridge.invoke({ type: "setTaskModel", task: target, stamp, patch });
-      // The row as the gateway has it now, read back by core after the change.
-      const now = bridge.getState().tasksByBot[task.botId]?.find((each) => each.key === task.key);
-      const effort = now?.effort ?? null;
+      // The row as core read it back after the change, once its snapshot has arrived here.
+      const now = await rowAfter(bridge, target, patch);
+      const effort =
+        patch.thinkingLevel !== undefined
+          ? patch.thinkingLevel
+          : (now?.effort ?? receipt.previousEffort);
       rememberModelChange({
         target,
         stamp,
