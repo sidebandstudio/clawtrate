@@ -119,6 +119,8 @@
     - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
+    - term: What it's for
+    - definition: Looks after the home server and tells me when something needs me.
     - heading "Model" [level=3]
     - 'button "Account: OpenAI openai:work, Locked. Open."': Account OpenAI openai:work Locked
     - 'button "Model: gpt-5.5" [disabled]': Model gpt-5.5

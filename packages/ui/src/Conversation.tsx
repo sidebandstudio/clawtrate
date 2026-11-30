@@ -1555,7 +1555,10 @@ export function Conversation({
       {body}
       {task && !firstRun && bot && <UsageNotes bot={bot} canSet={!info.readOnly} />}
       {task && !firstRun && bot && <NameLine bot={bot} onAnnounce={onAnnounce} />}
-      {task?.isMain === true && !firstRun && bot && <JobLine bot={bot} connection={connection} />}
+      {/* Not in the conversation first setup has just opened: there it would come before hello. */}
+      {task?.isMain === true && !firstRun && !firstConversation && bot && (
+        <JobLine bot={bot} connection={connection} />
+      )}
       {task && !firstRun && bot && interactive && (
         <Composer
           key={`composer:${connection.gatewayUrl ?? ""}:${task.key}`}

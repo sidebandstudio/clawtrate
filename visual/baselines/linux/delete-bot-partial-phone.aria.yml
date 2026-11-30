@@ -22,6 +22,9 @@
     - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
+    - term: What it's for
+    - definition:
+      - 'button "What it''s for: Helps me find things out and keeps the other bots on track.. Change"': Helps me find things out and keeps the other bots on track.
     - heading "Model" [level=3]
     - 'button "Account: OpenAI, Gateway chooses. Open."': Account OpenAI Gateway chooses
     - 'button "Model: gpt-5.5"': Model gpt-5.5

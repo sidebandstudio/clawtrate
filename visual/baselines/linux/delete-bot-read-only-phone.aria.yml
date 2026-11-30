@@ -21,6 +21,8 @@
     - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
+    - term: What it's for
+    - definition: Plans my week and reminds me of what's coming up.
     - heading "Model" [level=3]
     - 'button "Account: OpenAI openai:home, Bound. Open."': Account OpenAI openai:home Bound
     - 'button "Model: gpt-5.5-mini" [disabled]': Model gpt-5.5-mini
