@@ -7,6 +7,7 @@
 import { type AccountsState, type Bot, type ConnectionState, type HostInfo } from "@clawtrate/core";
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { SectionView } from "./AccountsSection.tsx";
+import { ALL_SETTINGS_NAME, useAllSettingsPart } from "./AllSettings.tsx";
 import { useModelsSection } from "./ModelsSection.tsx";
 import { useSettingsFoot } from "./SettingsFoot.tsx";
 
@@ -109,9 +110,13 @@ export function useOpenClawSection(options: {
 }): SectionView {
   // Every part's hook runs on every render, so a part can be added without moving the others.
   const models = useModelsSection(options);
+  const all = useAllSettingsPart(options);
   // Changes that restart OpenClaw wait together under every part, for one Save and restart.
   const gathered = useSettingsFoot(options);
-  const parts: OpenClawPart[] = [{ id: "models", label: "Models", view: models }];
+  const parts: OpenClawPart[] = [
+    { id: "models", label: "Models", view: models },
+    { id: "all", label: ALL_SETTINGS_NAME, view: all },
+  ];
   const [current, setCurrent] = useState(parts[0]!.id);
   const shown = parts.find((part) => part.id === current) ?? parts[0]!;
   const tabs = <PartTabs parts={parts} current={shown.id} onChoose={setCurrent} />;

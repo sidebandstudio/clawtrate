@@ -88,6 +88,7 @@ import {
   type RoutineSearch,
 } from "./search.ts";
 import type { MenuRow } from "./composer-menus.ts";
+import type { SettingsSearch } from "./gateway-schema.ts";
 import type { UsageBusy, UsageReport } from "./usage-engine.ts";
 import {
   holdsSecret,
@@ -755,11 +756,13 @@ export type BridgeCommand =
     };
 
 /** What each command answers with. */
-export type BridgeResultFor<C extends BridgeCommand> = C extends { type: "listTaskModels" }
-  ? TaskModels
-  : C extends { type: "setTaskModel" }
-    ? TaskModelReceipt
-    : BridgeResultDevices<C>;
+export type BridgeResultFor<C extends BridgeCommand> = C extends { type: "searchGatewaySettings" }
+  ? SettingsSearch
+  : C extends { type: "listTaskModels" }
+    ? TaskModels
+    : C extends { type: "setTaskModel" }
+      ? TaskModelReceipt
+      : BridgeResultDevices<C>;
 
 type BridgeResultDevices<C extends BridgeCommand> = C extends {
   type: "approveDevice" | "refuseDevice";
