@@ -414,7 +414,7 @@ Settings, Gateway, "Connect a phone" opens a dialog that says so, and how a phon
 
 ## 13. A setup code on the desktop, and the iPhone's first screen
 
-**On the desktop** (F-508): "Have a setup code?" on the first screen, and "Have a setup code instead?" under the SSH field. Back, the title "Use a setup code", and one field (mono, three lines), labelled "Setup code", with the placeholder "Paste a setup code". The field's text goes to the host once, which decodes and validates it. A code is not sent to any computer before Connect, and it is never stored or logged.
+**On the desktop** (F-508): "Have a setup code?" on the first screen, beside "Advanced", and "Have a setup code instead?" under Another computer (while SSH isn't built, under its Use Advanced). Back, the title "Use a setup code", and one field (mono, three lines), labelled "Setup code", with the placeholder "Paste a setup code". The field's text goes to the host once, which decodes and validates it. A code is not sent to any computer before Connect, and it is never stored or logged.
 
 **What the host accepts**, before any credential is sent: a well-formed code (`url`, `bootstrapToken` and `expiresAtMs`, each of the right type); a `wss://` address with a valid TLS certificate the host can verify for that name; no user name or password, query or fragment in the address, and no path other than `/`; not a loopback name or address (`localhost`, `127.0.0.0/8`, `::1`) for a code from another computer; not expired; and no redirect when connecting. Anything else is refused.
 
@@ -425,7 +425,23 @@ Settings, Gateway, "Connect a phone" opens a dialog that says so, and how a phon
 | Expired                                                                                                                                               | "This code has expired. Make a new one on the gateway's computer."                                        | Unavailable |
 | Not a well-formed code                                                                                                                                | "That isn't a setup code Clawtrate can use."                                                              | Unavailable |
 
-Off loopback the gateway does not approve a device by its code alone (research §3), so Connect ends on the pairing screen: "Approve this device", naming the validated address, with the approve command (section 9), the request id and this computer's device code (`visual-language.md` §10). This is a first pairing of this device, read-only. It is not a request for more access.
+The host reads the text a moment after the person stops typing, holds the code in memory for one Connect, and answers only the address's host name and the expiry. Connect sends nothing from the page but the request to connect. While the code is sent, the screen is titled "Connecting to gateway.example", with "Sending the code to the gateway."
+
+Off loopback the gateway does not approve a device by its code alone (research §3), so Connect ends on the pairing screen: "Approve this device", naming the validated address, with the approve command (section 9), the request id and this computer's device code (`visual-language.md` §10). This is a first pairing of this device, asking for read, write, approvals and questions, whatever the code allows. It is not a request for more access. A gateway that pairs the device at once opens the app, and nothing says anyone approved it.
+
+**One attempt per code.** In one run of the app a code is tried once, across screens, until it expires; the host remembers only a digest of it, in memory.
+
+**How a connect with the code can end without a pairing**, each with "Use another code" (primary), which returns to an empty field, and Back:
+
+| The connect ended                                                              | Line                                                               |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| The gateway refused the code (invalid, expired, revoked and used answer alike) | "This code didn't work. Ask for a fresh one."                      |
+| Tried already in this run                                                      | "This code was already used here. Ask for a fresh one."            |
+| Expired while connecting                                                       | "This code has expired. Make a new one on the gateway's computer." |
+| Nothing answered at its address                                                | "Nothing answered at gateway.example."                             |
+| The request ended without approval                                             | "This request is no longer pending."                               |
+| The gateway speaks an older protocol                                           | "This OpenClaw is too old for Clawtrate."                          |
+| Anything else                                                                  | "Clawtrate couldn't connect with this code."                       |
 
 **On iPhone** (F-001, F-507), first launch:
 
