@@ -12,7 +12,7 @@ import {
   type PhoneCode,
   type PhoneCodeUse,
 } from "@clawtrate/core";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { toQR } from "toqr";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
@@ -75,7 +75,7 @@ export function PhoneQr({ text }: { text: string }) {
   );
 }
 
-type Screen =
+export type PhoneScreen =
   | { kind: "offer"; error: string | null }
   | { kind: "asking" }
   | { kind: "loopback" }
@@ -83,7 +83,7 @@ type Screen =
   | { kind: "expired" }
   | { kind: "used"; use: Extract<PhoneCodeUse, { used: true }>; removal: Removal };
 
-type Removal = "idle" | "removing" | "removed" | { failed: string };
+export type Removal = "idle" | "removing" | "removed" | { failed: string };
 
 /** Settings, Gateway: the button, on a host that makes codes, for a device with admin. */
 export function ConnectPhoneButton() {
@@ -119,7 +119,7 @@ export function ConnectPhoneView({ onClose }: { onClose: () => void }) {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
   const [stamp] = useState<GatewayStamp>(() => gatewayStamp(connection));
-  const [screen, setScreen] = useState<Screen>({ kind: "offer", error: null });
+  const [screen, setScreen] = useState<PhoneScreen>({ kind: "offer", error: null });
   const titleRef = useRef<HTMLHeadingElement>(null);
   // Only the newest ask's answer is taken: an answer for an earlier one is dropped.
   const asked = useRef(0);
@@ -210,6 +210,34 @@ export function ConnectPhoneView({ onClose }: { onClose: () => void }) {
   };
 
   return (
+    <ConnectPhoneBody
+      gateway={gateway}
+      screen={screen}
+      onMake={make}
+      onRemove={remove}
+      onClose={onClose}
+      titleRef={titleRef}
+    />
+  );
+}
+
+/** The screen's content for one state of it: what the tests and pictures draw. */
+export function ConnectPhoneBody({
+  gateway,
+  screen,
+  onMake,
+  onRemove,
+  onClose,
+  titleRef,
+}: {
+  gateway: string;
+  screen: PhoneScreen;
+  onMake: () => void;
+  onRemove: (deviceId: string) => void;
+  onClose: () => void;
+  titleRef?: RefObject<HTMLHeadingElement | null>;
+}) {
+  return (
     <div className="b-confirm phone-code" data-screen={screen.kind}>
       <h2 id="phone-title" tabIndex={-1} ref={titleRef}>
         Connect a phone
@@ -287,7 +315,7 @@ export function ConnectPhoneView({ onClose }: { onClose: () => void }) {
             data-tone="danger"
             aria-disabled={screen.removal === "removing" || undefined}
             onClick={() => {
-              if (screen.removal !== "removing") remove(screen.use.deviceId);
+              if (screen.removal !== "removing") onRemove(screen.use.deviceId);
             }}
           >
             Remove it
@@ -303,7 +331,7 @@ export function ConnectPhoneView({ onClose }: { onClose: () => void }) {
             data-variant="primary"
             aria-disabled={screen.kind === "asking" || undefined}
             onClick={() => {
-              if (screen.kind !== "asking") make();
+              if (screen.kind !== "asking") onMake();
             }}
           >
             {screen.kind === "offer" || screen.kind === "asking" ? "Make a code" : "Make a new code"}

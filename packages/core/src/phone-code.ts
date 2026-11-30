@@ -155,8 +155,8 @@ export function phoneCodeOf(result: unknown, now: number): PhoneCodeAnswer {
 function reportedName(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const clean = value
-    .replace(/[\p{Cc}\p{Cf}]/gu, "")
-    .replace(/\s+/g, " ")
+    .replace(/\p{Cf}/gu, "")
+    .replace(/[\p{Cc}\s]+/gu, " ")
     .trim();
   if (!clean) return null;
   return clean.length > MAX_PHONE_CODE_NAME_CHARS
