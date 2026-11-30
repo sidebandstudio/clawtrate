@@ -172,12 +172,12 @@ test.describe("the sidebar's width, desktop", () => {
   }) => {
     await page.addInitScript(() => localStorage.setItem("clawtrate.railWidth", "72"));
     await openFixture(page, `scene=main&${OTTO_DISK}`);
-    // Pip has several tasks: its picture opens it, rather than unfolding tasks there's no room for.
+    // Pip has several tasks: its picture opens its main conversation, and unfolds nothing there's
+    // no room for.
     await bot(page, "Pip").click();
     await expect(bot(page, "Pip")).toHaveAttribute("aria-current", "true");
-    await expect(page.getByRole("heading", { level: 1 })).not.toHaveText(
-      "Disk almost full on the media box",
-    );
+    await expect(page.locator(".title-pill")).toHaveAccessibleName("Pip. Show details.");
+    await expect(page.locator(".title-pill-task")).toHaveCount(0);
     await bot(page, "Pip").press("ArrowRight");
     await expect(rail(page).getByTestId("task")).toHaveCount(0);
     // ⌘⇧F has no room for its field here: the search window opens.

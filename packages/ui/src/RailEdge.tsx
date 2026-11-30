@@ -32,15 +32,17 @@ export function RailEdge({
   shellRef: RefObject<HTMLElement | null>;
   /** The id of the sidebar it sizes. */
   controls: string;
-  /** During a drag, when the width crosses into or out of the rail of pictures. */
-  onLive: (width: number) => void;
+  /**
+   * During a drag, when the width crosses into or out of the rail of pictures; null when the drag
+   * ends without a width to keep.
+   */
+  onLive: (width: number | null) => void;
   /** A width to keep, or null for the default. */
   onChange: (width: number | null) => void;
 }) {
   const edgeRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ pointer: number; x: number; from: number; now: number } | null>(null);
   const frame = useRef(0);
-  useEffect(() => () => cancelAnimationFrame(frame.current), []);
   const widest = railWidthShown(RAIL_WIDEST, windowWidth);
 
   const show = (next: number) => {
@@ -84,10 +86,27 @@ export function RailEdge({
     cancelAnimationFrame(frame.current);
     frame.current = 0;
     shellRef.current?.removeAttribute("data-resizing");
-    if (current.now !== current.from) onChange(current.now);
-    // Back where it began: the default stays the stylesheet's.
-    else if (!kept) shellRef.current?.style.removeProperty("--rail");
+    // Where it was let go, even if the last frame hadn't been drawn.
+    show(current.now);
+    if (current.now !== current.from) return onChange(current.now);
+    // Back where it began: nothing is kept, and the default stays the stylesheet's.
+    onLive(null);
+    if (!kept) shellRef.current?.style.removeProperty("--rail");
   };
+
+  // Taken away mid-drag (the window went to one pane): nothing is kept, and nothing of the drag
+  // stays on the shell.
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(frame.current);
+      if (!drag.current) return;
+      drag.current = null;
+      shellRef.current?.removeAttribute("data-resizing");
+      shellRef.current?.style.removeProperty("--rail");
+      onLive(null);
+    },
+    [shellRef, onLive],
+  );
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.metaKey || event.ctrlKey) return;
