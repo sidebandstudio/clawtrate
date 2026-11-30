@@ -102,7 +102,7 @@ describe("F-265: the import reads the gateway's models first", () => {
       answered = true;
       return value;
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
     expect(answered).toBe(false);
     held.resolve();
     await reading;
