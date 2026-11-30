@@ -127,6 +127,7 @@
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Hide work panel" [pressed]
@@ -219,6 +220,7 @@
     - heading "Runs on" [level=3]
     - 'button "Where Otto runs: Command setting: media-box. Open."': "Where Otto runs Command setting: media-box"
     - heading "Manage" [level=3]
+    - button "Duplicate…"
     - button "Delete bot…"
   - status
 - status

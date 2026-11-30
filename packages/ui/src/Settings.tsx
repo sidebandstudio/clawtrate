@@ -36,8 +36,10 @@ import { useOpenClawSection } from "./bots/OpenClawSection.tsx";
 import { useCheckInsSection } from "./check-ins/CheckIns.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { useMachinesSection } from "./machines/Machines.tsx";
+import { ConnectPhoneButton } from "./ConnectPhone.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { recall, remember } from "./bots/memory.ts";
+import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import "./bots/bots.css";
 import { CopyValue } from "./AccessBar.tsx";
@@ -151,7 +153,11 @@ export const SETTINGS_SECTIONS: Array<[Section, string, string]> = [
   ["gateway", "Gateway", "The gateway, its address and this device"],
   ["accounts", "Accounts", "Provider accounts the bots run on"],
   ["openclaw", "OpenClaw", "The default model, and OpenClaw's own settings"],
-  ["conversation", "Conversation", "How long a bot's turn may run, and how the bots talk"],
+  [
+    "conversation",
+    "Conversation",
+    "How long a bot's turn may run, quiet hours, and how the bots talk",
+  ],
   ["usage", "Usage", "Tokens, cost and warning budgets"],
   ["machines", "Machines", "Where the bots run"],
   ["checkins", "Check-ins", "When each bot checks in on its own"],
@@ -365,7 +371,7 @@ function GatewayBotSwitch({ announce }: { announce: (text: string) => void }) {
 
 /**
  * How long a bot's turn may run before Clawtrate stops it, in minutes; 50 by default (F-100).
- * How the bots talk (F-527).
+ * Quiet hours, on the desktop (F-203). How the bots talk (F-527).
  */
 function ConversationPane({
   announce,
@@ -442,6 +448,7 @@ function ConversationPane({
           {error}
         </div>
       )}
+      <QuietHoursRow announce={announce} />
       <BotVoicePane canWrite={canWrite} announce={announce} />
       <BotGuidesPane canWrite={canAdmin} />
     </>
@@ -1159,6 +1166,8 @@ export function Settings({
         </div>
       )}
       <div className="settings-actions">
+        {/* Connect a phone (F-506): only on a host that makes codes, for a device with admin. */}
+        <ConnectPhoneButton />
         {canReconnect && <GatewayConnectionButton key={`retry:${gatewayUrl}`} action="retry" />}
         {canDisconnect && (
           <GatewayConnectionButton key={`suspend:${gatewayUrl}`} action="suspend" />

@@ -38,10 +38,12 @@ import { Connect } from "./Connect.tsx";
 import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { UpdateOpenClawNote } from "./UpdateOpenClaw.tsx";
+import { copyOffer, copyUnavailable } from "./copy-words.ts";
 import { ManageGroup } from "./DeleteBot.tsx";
 import { connectionKey, RunsOnPage, RunsOnRow, usePlacement } from "../machines/RunsOn.tsx";
 import { BotMemory, MemoryRow } from "../memory/BotMemory.tsx";
 import { StartTasksRow } from "./StartTasks.tsx";
+import { NotificationsRow } from "./NotificationsRow.tsx";
 import { NameChanges } from "./NameLine.tsx";
 import { AdminBar, CommandBlock, GrantedBar, Note, useGranted, Wait } from "./parts.tsx";
 import {
@@ -127,6 +129,7 @@ export function BotSettings({
   usagePage = null,
   extraGroups = null,
   onDeleteBot = null,
+  onDuplicateBot = null,
 }: {
   bot: Bot;
   accounts: AccountsState;
@@ -143,6 +146,8 @@ export function BotSettings({
   extraGroups?: ReactNode;
   /** Opens Delete bot… for this bot; absent where the host offers no delete. */
   onDeleteBot?: (() => void) | null;
+  /** Opens Duplicate <Bot> for this bot; absent where the host offers no copy. */
+  onDuplicateBot?: (() => void) | null;
 }) {
   const bridge = useBridge();
   const [view, setView] = useState<View>("main");
@@ -459,11 +464,17 @@ export function BotSettings({
           </div>
         )}
         <MemoryRow onOpen={() => go("memory")} />
+        <NotificationsRow botId={bot.id} name={name} announce={announce} />
         <StartTasksRow name={name} botId={bot.id} transcripts={transcripts} />
         {extraGroups}
         {runsOnRow}
         <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
-        <ManageGroup bot={bot} onDelete={onDeleteBot} />
+        <ManageGroup
+          bot={bot}
+          onDelete={onDeleteBot}
+          onDuplicate={onDuplicateBot}
+          duplicateReason={copyUnavailable(name, copyOffer(connection, info))}
+        />
       </div>
     );
   }
@@ -631,11 +642,17 @@ export function BotSettings({
         {/* The model and the list that limits it (#799): what was added, or why tasks can't start. */}
         <ModelAllowedLine botId={bot.id} botName={name} />
         <MemoryRow onOpen={() => go("memory")} />
+        <NotificationsRow botId={bot.id} name={name} announce={announce} />
         <StartTasksRow name={name} botId={bot.id} transcripts={transcripts} />
         {extraGroups}
         {runsOnRow}
         <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
-        <ManageGroup bot={bot} onDelete={onDeleteBot} />
+        <ManageGroup
+          bot={bot}
+          onDelete={onDeleteBot}
+          onDuplicate={onDuplicateBot}
+          duplicateReason={copyUnavailable(name, copyOffer(connection, info))}
+        />
         {foot}
       </div>
     );

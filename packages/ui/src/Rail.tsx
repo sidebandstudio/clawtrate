@@ -22,6 +22,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type DragEvent,
   type KeyboardEvent,
   type MouseEvent,
@@ -65,6 +66,7 @@ import {
   useActionRunner,
   type DialogSpec,
 } from "./RailActions.tsx";
+import { useNamesFirst } from "./rail-width.ts";
 import { arrange, rosterScope, SORT_ORDERS, useRoster } from "./roster.ts";
 import {
   botRowLabel,
@@ -522,6 +524,17 @@ type MenuState =
       shown: ShownStamp;
     };
 
+/**
+ * Where a button's menu opens: under it, ending at its right edge; in the rail of pictures, whose
+ * buttons are at the bottom, beside it, ending at its bottom edge.
+ */
+function menuAt(trigger: HTMLElement, pictures: boolean): CSSProperties {
+  const rect = trigger.getBoundingClientRect();
+  if (!pictures) return { left: Math.max(8, rect.right - 232), top: rect.bottom + 6 };
+  const rail = trigger.closest(".rail")?.getBoundingClientRect().right ?? rect.right;
+  return { left: rail + 8, top: "auto", bottom: Math.max(8, window.innerHeight - rect.bottom) };
+}
+
 /** Drop the separators a menu would start or end with, or show twice in a row. */
 function tidy(entries: MenuEntry[]): MenuEntry[] {
   return entries.filter(
@@ -532,6 +545,9 @@ function tidy(entries: MenuEntry[]): MenuEntry[] {
 }
 
 export function Rail({
+  id,
+  pictures = false,
+  defaultWidth = null,
   bots,
   tasksByBot,
   discovery,
@@ -550,6 +566,8 @@ export function Rail({
   onOpenSettings,
   settingsKeys = "⌘,",
   onNewBot,
+  onDuplicateBot = null,
+  duplicateReason = () => null,
   inert,
   interactive = false,
   sidebar,
@@ -563,6 +581,14 @@ export function Rail({
   paletteKeys = "⌘K",
   updating = null,
 }: {
+  id?: string;
+  /**
+   * The rail of pictures only (#792): each bot is its picture, named by its tooltip and its
+   * accessible name; no task is listed under a bot, and the buttons stack at the bottom.
+   */
+  pictures?: boolean;
+  /** Its default width, under which a bot's name has the room first (#792); null at phone width. */
+  defaultWidth?: number | null;
   bots: Bot[];
   tasksByBot: Record<string, Task[]>;
   discovery: DiscoveryState;
@@ -592,6 +618,10 @@ export function Rail({
    * 3); absent, with the "+" itself, when the connection may not write.
    */
   onNewBot: (() => void) | null;
+  /** "Duplicate…" in a bot's menu (bots.md section 24); absent where the host offers no copy. */
+  onDuplicateBot?: ((bot: Bot) => void) | null;
+  /** Why Duplicate… isn't offered on this connection, for a bot of this name; null when it is. */
+  duplicateReason?: (name: string) => string | null;
   inert: boolean;
   /** The connection writes: the rail offers New task and every task and arrangement action. */
   interactive?: boolean;
@@ -647,6 +677,8 @@ export function Rail({
     null,
   );
   const listRef = useRef<HTMLUListElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  useNamesFirst(navRef, defaultWidth);
   // One observer for every presence in the list: only those in view move. Presences register
   // before the observer exists (their effects run first), so the set is observed when it starts.
   const watched = useRef(new Set<Element>());
@@ -702,6 +734,12 @@ export function Rail({
 
   // Bot search: null while closed, the query while open.
   const [query, setQuery] = useState<string | null>(null);
+  // Entering the rail of pictures closes the bot search: its field has no room there.
+  const [wasPictures, setWasPictures] = useState(pictures);
+  if (pictures !== wasPictures) {
+    setWasPictures(pictures);
+    if (pictures) setQuery(null);
+  }
   const searchRef = useRef<HTMLInputElement>(null);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   /** Where focus goes once the rail has rendered: a field or the open bot. */
@@ -739,9 +777,10 @@ export function Rail({
   );
   const pinHasRoutines = (botId: string) =>
     arranged.pinned.some((bot) => bot.id === botId && runsUnder(bot).length > 0);
-  const owner = matches
-    ? undefined
-    : arranged.pinned.find((bot) => selection.isOpen(bot.id, pinHasRoutines(bot.id)));
+  const owner =
+    matches || pictures
+      ? undefined
+      : arranged.pinned.find((bot) => selection.isOpen(bot.id, pinHasRoutines(bot.id)));
 
   useEffect(() => {
     if (!announcement) return;
@@ -1035,10 +1074,12 @@ export function Rail({
   };
 
   const openSearch = useCallback(() => {
+    // The rail of pictures has no room for a search field: search opens there instead.
+    if (pictures && onOpenPalette) return onOpenPalette();
     focusAfter.current = "search";
     setQuery((current) => current ?? "");
     onShowList();
-  }, [onShowList]);
+  }, [onShowList, pictures, onOpenPalette]);
 
   const closeSearch = (refocus: boolean) => {
     if (refocus) focusAfter.current = "search-button";
@@ -1263,6 +1304,7 @@ export function Rail({
       rows[event.key === "Home" ? 0 : rows.length - 1]?.focus();
     } else if (
       event.key === "ArrowRight" &&
+      !pictures &&
       isBot &&
       botId &&
       !selection.isOpen(botId, hasPinRoutines)
@@ -1270,7 +1312,7 @@ export function Rail({
       event.preventDefault();
       if (isPin) selection.unfoldOnly(botId, pinnedIds, hasPinRoutines);
       else selection.toggleFold(botId);
-    } else if (event.key === "ArrowLeft") {
+    } else if (event.key === "ArrowLeft" && !pictures) {
       event.preventDefault();
       if (!isBot) {
         const block = row.closest(".pin-tasks");
@@ -1474,7 +1516,7 @@ export function Rail({
             { kind: "rule" as const },
           ]
         : []),
-      ...(tasks.length > 1 && !hidden
+      ...(tasks.length > 1 && !hidden && !pictures
         ? [
             {
               kind: "item" as const,
@@ -1644,6 +1686,25 @@ export function Rail({
                 setAnnouncement(`${bot.name} is hidden. Hidden bots keep working.`);
               }),
             },
+      ...(onDuplicateBot
+        ? [
+            { kind: "rule" as const },
+            {
+              kind: "item" as const,
+              label: "Duplicate…",
+              icon: <CopyIcon />,
+              // Shown, and not offered, with why, on a connection that can't make the copy.
+              ...(duplicateReason(bot.name)
+                ? { disabled: true, note: duplicateReason(bot.name)! }
+                : {}),
+              onSelect: () => {
+                // Focus goes back to the bot's row first, so the dialog returns it there.
+                closeMenu(true);
+                onDuplicateBot(bot);
+              },
+            },
+          ]
+        : []),
       ...(interactive && only && !only.isMain
         ? [
             { kind: "rule" as const },
@@ -1929,13 +1990,14 @@ export function Rail({
       summarize(tasks, selection.seen, onScreenKey, selection.unreadSeen),
       running,
     );
-    const open = place !== "search" && selection.isOpen(bot.id);
+    const open = place !== "search" && !pictures && selection.isOpen(bot.id);
     // The row says what all of the bot's conversations say; the rows under it list all but its
     // main conversation, which the row itself opens (docs/design/bot-opens-main.md).
     const listed = tasksUnderBot(tasks);
-    const several = listed.length > 0;
-    const routineRuns = place !== "search" && (open || !several) ? runsUnder(bot) : [];
-    const showTasks = open || (place !== "search" && interactive && archivedOpen.has(bot.id));
+    const several = listed.length > 0 && !pictures;
+    const routineRuns = place !== "search" && !pictures && (open || !several) ? runsUnder(bot) : [];
+    const showTasks =
+      open || (place !== "search" && !pictures && interactive && archivedOpen.has(bot.id));
     const selected = bot.id === selection.bot?.id;
     return (
       <li
@@ -1972,10 +2034,12 @@ export function Rail({
             label: bot.theme,
             loading: discovery.status === "loading",
           })}
+          title={pictures ? bot.name : undefined}
           onClick={() => clickBot(bot)}
           onContextMenu={onContextMenu(bot)}
         >
           <Presence bot={bot} state={summary.state} primary={bot.isDefault} />
+          {pictures && summary.unread && <span className="unread-dot rail-unread" />}
           {/* The name and a larger picture: no preview and no time (#790). The picture carries
               the state; the dot says something is unread. */}
           <span className="bot-line">
@@ -2029,7 +2093,7 @@ export function Rail({
       summarize(tasks, selection.seen, onScreenKey, selection.unreadSeen),
       runningRoutine(bot.id),
     );
-    const several = tasksUnderBot(tasks).length > 0 || pinHasRoutines(bot.id);
+    const several = !pictures && (tasksUnderBot(tasks).length > 0 || pinHasRoutines(bot.id));
     return (
       <li key={bot.id}>
         <button
@@ -2049,6 +2113,7 @@ export function Rail({
           onContextMenu={onContextMenu(bot)}
         >
           <Presence bot={bot} state={summary.state} primary={bot.isDefault} />
+          {pictures && summary.unread && <span className="unread-dot rail-unread" />}
           <span className="pin-name">
             <span>{bot.name}</span>
             {summary.unread && <span className="unread-dot" />}
@@ -2066,7 +2131,14 @@ export function Rail({
   };
 
   return (
-    <nav className="rail" aria-label="Bots" inert={inert}>
+    <nav
+      ref={navRef}
+      id={id}
+      className="rail"
+      aria-label="Bots"
+      data-width={pictures ? "pictures" : undefined}
+      inert={inert}
+    >
       <div className="rail-top">
         {top}
         {query === null ? (
@@ -2235,6 +2307,8 @@ export function Rail({
                     type="button"
                     className="hidden-toggle"
                     aria-expanded={showHidden}
+                    aria-label={pictures ? `Hidden bots, ${arranged.hidden.length}` : undefined}
+                    title={pictures ? "Hidden bots" : undefined}
                     onClick={() => setShowHidden((open) => !open)}
                   >
                     <ChevronIcon />
@@ -2302,6 +2376,7 @@ export function Rail({
           aria-haspopup="menu"
           aria-expanded={menu?.kind === "gateway"}
           aria-label={gatewayName}
+          title={pictures ? gatewayName : undefined}
           onClick={(event) => openGatewayMenu(event.currentTarget)}
           onKeyDown={onGatewayKey}
         >
@@ -2335,10 +2410,7 @@ export function Rail({
         <Menu
           label="Sort bots"
           className="rail-menu sort-menu"
-          style={{
-            left: Math.max(8, menu.trigger.getBoundingClientRect().right - 232),
-            top: menu.trigger.getBoundingClientRect().bottom + 6,
-          }}
+          style={menuAt(menu.trigger, pictures)}
           entries={sortEntries}
           onClose={closeMenu}
           trigger={menu.trigger}
@@ -2350,7 +2422,8 @@ export function Rail({
           className="rail-menu"
           style={{
             left: Math.max(8, Math.min(menu.x, window.innerWidth - 244)),
-            top: Math.max(8, Math.min(menu.y, window.innerHeight - 280)),
+            // Room for its longest list, Duplicate… included.
+            top: Math.max(8, Math.min(menu.y, window.innerHeight - 360)),
           }}
           entries={botEntries(menuBot)}
           onClose={closeMenu}
@@ -2361,10 +2434,7 @@ export function Rail({
         <Menu
           label="New"
           className="rail-menu plus-menu"
-          style={{
-            left: Math.max(8, menu.trigger.getBoundingClientRect().right - 232),
-            top: menu.trigger.getBoundingClientRect().bottom + 6,
-          }}
+          style={menuAt(menu.trigger, pictures)}
           entries={[
             ...(interactive && selection.bot ? plusEntries(selection.bot) : []),
             ...(onNewBot

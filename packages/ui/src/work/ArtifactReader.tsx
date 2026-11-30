@@ -8,6 +8,7 @@
 
 import {
   isTooLargeToSave,
+  MAX_DRAWN_PAGE_BYTES,
   MAX_MARKDOWN_NESTING,
   toBase64,
   type ChatFile,
@@ -26,6 +27,7 @@ import { copyText, selectContents } from "../clipboard.ts";
 import { clockTime, stampTime } from "../format.ts";
 import { OpenablePicture } from "../PictureViewer.tsx";
 import { BackIcon, CollapseIcon, CopyIcon, DownloadIcon, ExpandIcon } from "../icons.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
 import {
@@ -43,6 +45,7 @@ import { collectBytes } from "./content.ts";
 import { downloadBytes } from "./download.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
+import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
 import { PdfPages } from "./PdfPages.tsx";
 import { CodeView } from "./Reader.tsx";
 
@@ -413,7 +416,7 @@ export function ArtifactView({
           {actionNote}
         </p>
       )}
-      {content?.body === "markdown" && !content.sourceOnly && (
+      {((content?.body === "markdown" && !content.sourceOnly) || content?.body === "html") && (
         <div className="seg reader-views" role="tablist" aria-label="View">
           {(["preview", "source"] as const).map((each) => (
             <button
@@ -453,7 +456,7 @@ export function ArtifactView({
           className="reader-body"
           ref={bodyRef}
           tabIndex={0}
-          aria-label={`${name}, ${content.body === "markdown" && view === "preview" ? "preview" : "content"}`}
+          aria-label={`${name}, ${(content.body === "markdown" || content.body === "html") && view === "preview" ? "preview" : "content"}`}
         >
           <ArtifactBodyView phase={content} name={name} view={view} onCannotDraw={onCannotDraw} />
         </div>
@@ -655,11 +658,13 @@ function ArtifactBodyView({
         </>
       );
     case "html":
-      return (
+      return view === "preview" ? (
+        // The whole page, not the cut preview: a page over what a frame draws isn't drawn.
+        <ArtifactPage text={phase.text ?? ""} name={name} bytes={data.length} />
+      ) : (
         <>
-          <p className="reader-why artifact-html-note">{ARTIFACT_WORDS.html}</p>
           {note}
-          <ArtifactHtml text={text ?? ""} lines={lines} />
+          <CodeView text={text ?? ""} wrap={false} lines={lines} />
         </>
       );
     case "code":
@@ -701,11 +706,35 @@ function ArtifactBodyView({
 }
 
 /**
- * HTML a bot handed over. The seam for drawing it (#1370's second slice): this slice shows its
- * source in the code view and never parses or draws it.
+ * A page a bot handed over, drawn in its fence (`PageFrame`, docs/design/work-pane.md, "Drawing a
+ * bot's HTML"), with the one line behind its "i" that its scripts are not run. A page over
+ * `MAX_DRAWN_PAGE_BYTES` is not drawn: Source still shows it.
  */
-export function ArtifactHtml({ text, lines }: { text: string; lines: Line[] | undefined }) {
-  return <CodeView text={text} wrap={false} lines={lines} />;
+export function ArtifactPage({ text, name, bytes }: { text: string; name: string; bytes: number }) {
+  const tooLarge = bytes > MAX_DRAWN_PAGE_BYTES;
+  // Whatever goes wrong in making it ready ends here, as a line: Source still shows it.
+  const prepared = usePreparedPage(tooLarge ? null : text);
+  if (tooLarge) return <p className="reader-why">{ARTIFACT_WORDS.pageTooLarge(name, bytes)}</p>;
+  if (prepared?.status !== "ready")
+    return (
+      <p className="reader-why" data-testid="artifact-page-not-drawn">
+        {prepared?.status === "too-much-work"
+          ? ARTIFACT_WORDS.pageTooMuchWork
+          : ARTIFACT_WORDS.noPreview}{" "}
+        Source shows it as code.
+      </p>
+    );
+  return (
+    <div className="artifact-page" data-testid="artifact-page">
+      <p className="artifact-page-about">
+        <InfoTip id="artifact-page-scripts" about="this page" describes={false} />
+      </p>
+      <InfoCard id="artifact-page-scripts">{ARTIFACT_WORDS.html}</InfoCard>
+      <div className="artifact-page-stage">
+        <PageFrame srcdoc={prepared.srcdoc} title={`Page: ${name}`} />
+      </div>
+    </div>
+  );
 }
 
 /** A handed-over Markdown file's preview: if the renderer throws, its source, inside the reader. */

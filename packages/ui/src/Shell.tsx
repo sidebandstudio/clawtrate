@@ -6,6 +6,7 @@ import {
   type BridgeCommand,
   type ClawtrateState,
   type HostInfo,
+  type NoticeTarget,
   type Transcript,
 } from "@clawtrate/core";
 import { canWrite } from "./access.ts";
@@ -14,15 +15,25 @@ import { cardDomId } from "./cards/placement.ts";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
   type RefObject,
 } from "react";
 import { useBridge, useCommand } from "./bridge.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { DOCK_FROM, ONE_PANE_BELOW, useElementWidth } from "./layout.ts";
+import { RailEdge } from "./RailEdge.tsx";
+import {
+  RAIL_PICTURES,
+  railDefault,
+  railWidthShown,
+  readRailWidth,
+  writeRailWidth,
+} from "./rail-width.ts";
 import {
   readPreference,
   writePreference,
@@ -33,6 +44,7 @@ import { Rail } from "./Rail.tsx";
 import { summarize, useSelection } from "./selection.ts";
 import { useShowCommands } from "./preferences.ts";
 import { unreadCount } from "./unread.ts";
+import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import {
   liveFlags,
   refreshNoteShown,
@@ -49,6 +61,8 @@ import { NewBot } from "./bots/NewBot.tsx";
 import { firstBotModel } from "./bots/words.ts";
 import { FullControlOffer } from "./FullControl.tsx";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
+import { copyOffer, copyUnavailable } from "./bots/copy-words.ts";
+import { DuplicateBot } from "./bots/DuplicateBot.tsx";
 import "./bots/bots.css";
 import { RoutinesView, ROUTINES_HOME, type RoutinesNav } from "./routines/RoutinesView.tsx";
 import { shownStamp } from "./stamp.ts";
@@ -194,6 +208,20 @@ export function Shell({
   const shellWidth = useElementWidth(shellRef);
   const mainWidth = useElementWidth(mainRef);
   const onePane = shellWidth !== null && shellWidth < ONE_PANE_BELOW;
+  // The sidebar's width (#792): the one this device keeps, else the default, fitted to the window.
+  // At phone width the sidebar is the list pane and has no width of its own.
+  const [railKept, setRailKept] = useState(readRailWidth);
+  // While a drag crosses into or out of the rail of pictures, the width it reached.
+  const [railLive, setRailLive] = useState<number | null>(null);
+  const railWidth =
+    shellWidth === null || onePane
+      ? null
+      : (railLive ?? railWidthShown(railKept ?? railDefault(shellWidth), shellWidth));
+  const keepRailWidth = useCallback((width: number | null) => {
+    setRailLive(null);
+    setRailKept(width);
+    writeRailWidth(width);
+  }, []);
 
   // Whether Work is a drawer is decided here, from the width of .main-pane, and
   // in the stylesheet by the same width (DOCK_FROM); nowhere else.
@@ -313,10 +341,18 @@ export function Shell({
     null,
   );
   const deletingOpen = deleting !== null;
+  // Duplicate <Bot>: the bot as it was when chosen.
+  const [duplicating, setDuplicating] = useState<{ id: string; name: string } | null>(null);
   // Every dialog the shell opens itself, a waiting device's sheet included: none opens over
   // another, by a shortcut or by itself.
   const shellDialogOpen =
-    offerOpen || shortcuts || searchOpen || newBot !== null || deletingOpen || deviceSheetOpen;
+    offerOpen ||
+    shortcuts ||
+    searchOpen ||
+    newBot !== null ||
+    deletingOpen ||
+    duplicating !== null ||
+    deviceSheetOpen;
   useEffect(() => {
     if (firstBotSetup && firstGateway !== null)
       void send({ type: "refreshAccounts" }).catch(() => {});
@@ -403,10 +439,14 @@ export function Shell({
         setPanel(false);
       } else if (event.key === "Tab" && drawerKeys && !deletingOpen && panelRef.current) {
         // (The delete dialog, opened from the drawer, keeps Tab and Escape to itself.)
-        // The drawer keeps focus inside itself.
+        // The drawer keeps focus inside itself, between the controls Tab can reach: a disabled one
+        // (a select still loading) is never its first or last stop.
         const items = [
           ...panelRef.current.querySelectorAll<HTMLElement>("button, [tabindex]"),
-        ].filter((element) => element.tabIndex >= 0 && !element.closest("[hidden]"));
+        ].filter(
+          (element) =>
+            element.tabIndex >= 0 && !element.closest("[hidden]") && !element.matches(":disabled"),
+        );
         const first = items[0];
         const last = items.at(-1);
         const active = document.activeElement;
@@ -612,6 +652,40 @@ export function Shell({
     [onePane],
   );
   const showList = useCallback(() => setView("list"), []);
+
+  // System notifications (docs/design/notifications.md): the host is told which bot is on screen,
+  // so a focused window silences that bot alone, and a chosen notification opens its task here,
+  // on the gateway it came from, with its waiting card brought into view.
+  const notifyHost = useBridge().notifications;
+  const showingBot = botOnScreen({
+    botId: bot?.id ?? null,
+    conversationVisible,
+    covered: inert,
+    listShown: onePane && view === "list",
+  });
+  useEffect(() => {
+    notifyHost?.showing(showingBot);
+  }, [notifyHost, showingBot]);
+  useEffect(() => () => notifyHost?.showing(null), [notifyHost]);
+  const [, setNoticesChosen] = useState(0);
+  const openNotice = useRef<(target: NoticeTarget) => void>(() => {});
+  useLayoutEffect(() => {
+    openNotice.current = (target) => {
+      const opening = noticeOpening(target, state);
+      if (!opening) return;
+      // As a drawer Work closes, so the conversation and its card can take focus.
+      if (drawerOpen) {
+        keepFocus.current = true;
+        setPanel(false);
+      }
+      if (opening.card) arriveAtCard(opening.taskKey);
+      selection.selectTask(opening.botId, opening.taskKey, null, opening.sessionId);
+      openDetail();
+      // Drawn again even when the task is already the one open, so its card is reached now.
+      setNoticesChosen((count) => count + 1);
+    };
+  });
+  useEffect(() => notifyHost?.onOpen((target) => openNotice.current(target)), [notifyHost]);
 
   // Entering Routines closes Work (automation.md section 1); leaving returns focus to what opened it.
   const routinesOpener = useRef<HTMLElement | null>(null);
@@ -1043,9 +1117,19 @@ export function Shell({
         data-panel={panelOpen && !routines ? "open" : "closed"}
         data-view={view}
         data-wide={wideShown || undefined}
+        // The default width is the stylesheet's, which follows the window at once; a kept or
+        // dragged width is set here.
+        style={
+          railWidth === null || (railKept === null && railLive === null)
+            ? undefined
+            : ({ "--rail": `${railWidth}px` } as CSSProperties)
+        }
         inert={inert}
       >
         <Rail
+          id="bots-rail"
+          pictures={railWidth === RAIL_PICTURES}
+          defaultWidth={railWidth === null ? null : railDefault(shellWidth)}
           bots={selection.listed}
           tasksByBot={state.tasksByBot}
           discovery={state.discovery}
@@ -1065,6 +1149,8 @@ export function Shell({
           updating={updating}
           settingsKeys={mac ? "⌘," : "Ctrl+,"}
           onNewBot={interactive ? openNewBot : null}
+          onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
+          duplicateReason={(name) => copyUnavailable(name, copyOffer(state.connection, info))}
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}
           routinesOpen={routinesOpen}
@@ -1079,6 +1165,18 @@ export function Shell({
           sidebar={state.sidebar}
           newTaskHint={info.kind === "desktop" ? "⌘T" : "⌥T"}
         />
+        {/* Under the whole window the sidebar is covered and inert: so is its edge, by not being there. */}
+        {railWidth !== null && !wideShown && (
+          <RailEdge
+            width={railWidth}
+            kept={railKept !== null}
+            windowWidth={shellWidth}
+            shellRef={shellRef}
+            controls="bots-rail"
+            onLive={setRailLive}
+            onChange={keepRailWidth}
+          />
+        )}
         <div className="main-pane" ref={mainRef}>
           {routines ? (
             <PanelBoundary
@@ -1196,6 +1294,7 @@ export function Shell({
                 onDeleteBot={(each) =>
                   setDeleting({ id: each.id, name: each.name, isDefault: each.isDefault })
                 }
+                onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
                 drawer={drawerOpen}
                 onClose={() => setPanel(false)}
                 closeRef={closeRef}
@@ -1247,6 +1346,18 @@ export function Shell({
               if (key) selection.selectTask(id, key);
               else selection.selectBot(id);
               openDetail({ composer: true });
+            }}
+          />
+        )}
+        {duplicating && (
+          <DuplicateBot
+            bot={duplicating}
+            connection={state.connection}
+            info={info}
+            accounts={state.accounts.accounts}
+            onClose={(open) => {
+              setDuplicating(null);
+              if (open) selection.selectBot(open);
             }}
           />
         )}

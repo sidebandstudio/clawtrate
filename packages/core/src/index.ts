@@ -43,6 +43,7 @@ export {
 export * from "./sidebar.ts";
 export * from "./main-conversation.ts";
 export * from "./usage.ts";
+export * from "./gateway-settings.ts";
 export {
   COUNT_AFTER_RUN_MS,
   COUNT_COUNTING_MS,
@@ -57,7 +58,9 @@ export * from "./task-actions.ts";
 export * from "./task-model.ts";
 export * from "./waiting.ts";
 export * from "./machines.ts";
+export * from "./phone-code.ts";
 export * from "./device-approval.ts";
+export * from "./bot-copy.ts";
 export * from "./bot-delete.ts";
 export * from "./file-paths.ts";
 export * from "./check-ins.ts";
@@ -97,6 +100,7 @@ export {
   SETUP_ENDPOINT_CHANGED,
   SETUP_PAIRING_APPEARED,
   SETUP_PAIRING_GONE,
+  TASK_TURN_UNREAD,
   validateGatewayUrl,
   hasUnsettledWork,
   type ProvedRoute,
@@ -124,3 +128,4 @@ export * from "./start-tasks.ts";
 export * from "./guides.ts";
 export * from "./guide-text.ts";
 export * from "./gateway-version.ts";
+export * from "./notifications.ts";

@@ -68,6 +68,8 @@ export type ActionEnv = {
   readOnly: boolean;
   /** The reasoning effort the task asks for, when its row records one. */
   effort: string | null;
+  /** The effort each run asked for, as recorded when it was first seen under way (F-044). */
+  runEfforts?: ReadonlyMap<string, string | null>;
   /** The feed has been drawn once: a card or row drawn now arrived live, and rises in (7.4). */
   arriving: () => boolean;
 };
@@ -775,7 +777,9 @@ export function RunLineView({
 }) {
   const env = useActionEnv();
   const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.run(runId), false);
-  const record = `${model ?? actionWords.RUN_LINE.modelNotReported} · ${actionWords.RUN_LINE.effort(env.effort)}`;
+  // A turn's own record where the view keeps them, never the task's level now; elsewhere the task's.
+  const effort = env.runEfforts ? (env.runEfforts.get(runId) ?? null) : env.effort;
+  const record = `${model ?? actionWords.RUN_LINE.modelNotReported} · ${actionWords.RUN_LINE.effort(effort)}`;
   const named = notes ? `${line.text} · ${notes.words}` : line.text;
   return (
     <details

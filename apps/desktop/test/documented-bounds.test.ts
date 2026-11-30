@@ -12,6 +12,7 @@ import {
   CHECK_INS,
   COMPUTER,
   CREATION,
+  GATEWAY_SETTINGS,
   hostWorstCase,
   hostWorstTotal,
   MAX_CHECKIN_PROMPT_CHARS,
@@ -53,11 +54,15 @@ import * as actions from "../../../packages/core/src/actions.ts";
 import * as attachments from "../../../packages/core/src/attachments.ts";
 import * as bounds from "../../../packages/core/src/bounds.ts";
 import * as bridge from "../../../packages/core/src/bridge.ts";
+import * as chatFiles from "../../../packages/core/src/chat-files.ts";
 import * as client from "../../../packages/core/src/client.ts";
 import * as computer from "../../../packages/core/src/computer.ts";
 import * as computerLimits from "../../../packages/core/src/computer-limits.ts";
 import * as files from "../../../packages/core/src/files.ts";
+import * as gatewaySettings from "../../../packages/core/src/gateway-settings.ts";
 import * as mapping from "../../../packages/core/src/mapping.ts";
+import * as notifications from "../../../packages/core/src/notifications.ts";
+import * as pictures from "../../../packages/core/src/pictures.ts";
 import * as runs from "../../../packages/core/src/runs.ts";
 import * as search from "../../../packages/core/src/search.ts";
 import * as stateBounds from "../../../packages/core/src/state-bounds.ts";
@@ -256,6 +261,11 @@ const stateParts: Row[] = [
     size(S, "usage"),
   ],
   [
+    "OpenClaw's settings",
+    [max(GATEWAY_SETTINGS, "staged"), max(GATEWAY_SETTINGS, "save.written")],
+    size(S, "gatewaySettings"),
+  ],
+  [
     "Check-ins",
     [max(CHECK_INS, "settings"), max(CHECK_INS, "defaults.inherited"), MAX_CHECKIN_PROMPT_CHARS],
     size(S, "checkIns"),
@@ -361,11 +371,15 @@ const constantModules = {
   attachments,
   bounds,
   bridge,
+  chatFiles,
   client,
   computer,
   computerLimits,
   files,
+  gatewaySettings,
   mapping,
+  notifications,
+  pictures,
   runs,
   search,
   stateBounds,

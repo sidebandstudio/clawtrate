@@ -2,6 +2,7 @@
 // implements the same ClawtrateBridge the desktop and web hosts do, holds
 // everything in memory, and never opens a socket or makes a request.
 
+import { taskModelAnswer, withTaskModels } from "./task-model.ts";
 import { holdableTimers } from "./timers.ts";
 import { fixtureRoutines, routineCommands, type RoutineParams } from "./routines.ts";
 import {
@@ -15,6 +16,7 @@ import {
   endReadback,
   defaultApprovalInstructions,
   FULL_SCOPES,
+  INTERACTIVE_SCOPES,
   INSTALL_OPENCLAW_VERSION,
   SETUP_TOKEN_METHOD,
   initialState,
@@ -39,6 +41,9 @@ import {
   type DeviceRequest,
   type DeviceRequestsState,
   type HostInfo,
+  type PhoneCodeAnswer,
+  type PhoneCodeRead,
+  type PhoneCodeRemoval,
   type RunRawRead,
   type TaskActivity,
   type Transcript,
@@ -74,6 +79,7 @@ import {
 } from "./accounts.ts";
 import { machineCommands, NO_MACHINE_PARAMS, type MachineParams } from "./machines.ts";
 import { botDeleteCommands, NO_BOT_DELETE_PARAMS, type BotDeleteParams } from "./bot-delete.ts";
+import { botCopyCommands, NO_BOT_COPY_PARAMS, type BotCopyParams } from "./bot-copy.ts";
 import {
   FAILED_EVENT,
   LIVE_SCENES,
@@ -101,6 +107,7 @@ import {
   isBotFileScene,
   type SavedFile,
 } from "./bot-files.ts";
+import { BOT_PAGE_SCENES, botPageAnswer, botPageScene, isBotPageScene } from "./bot-pages.ts";
 import {
   computerFixture,
   FIXTURE_VIEWER,
@@ -121,6 +128,11 @@ import { voiceCommands, type VoiceParams } from "./voice.ts";
 import { guidesCommands } from "./guides.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
 import {
+  fixtureGatewaySettings,
+  gatewaySettingsCommand,
+  type SettingsParam,
+} from "./gateway-settings.ts";
+import {
   NO_SEARCH_PARAMS,
   searchCommands,
   searchHistories,
@@ -136,6 +148,8 @@ export const FIXTURE_INFO: HostInfo = {
 };
 
 export const GATEWAY_URL = "ws://127.0.0.1:18789";
+/** Connect a phone's code in the fixture: plainly made up, not the shape of a real one. */
+export const FIXTURE_PHONE_CODE = "made-up-code-for-pictures-only";
 /** The fixture gateway's identity, as `gateway.identity.get` would give it. Invented. */
 export const GATEWAY_ID = "6f3b0d2e9a41c7f58e2d4b1a0c9e7f3d5b8a2c4e6f1d0b9a8c7e5f4d3b2a1c0e";
 const DEVICE_ID = "a41c9e02f7d84b19c6e2";
@@ -180,6 +194,7 @@ export const SCENES = [
   "access-offer",
   "pairing-code",
   "device-request",
+  "phone-code",
   "devices-asking",
   "device-notice",
   ...LIVE_SCENES,
@@ -188,6 +203,7 @@ export const SCENES = [
   ...PICTURE_SCENES,
   ...BOT_NAME_SCENES,
   ...BOT_FILE_SCENES,
+  ...BOT_PAGE_SCENES,
 ] as const;
 
 export type SceneName = (typeof SCENES)[number] | CardSceneName;
@@ -204,6 +220,8 @@ const connected: ConnectionState = {
   scopes: ["operator.read"],
   deviceId: DEVICE_ID,
   paired: true,
+  // The connection's hello count, as the client raises it at each hello.
+  hello: 1,
   // What OpenClaw 2026.10.6 advertises by default: images 6 MiB, files the 25 MiB frame's
   // budget once base64-encoded (18.6 MiB), frames 25 MiB.
   sendLimits: {
@@ -300,6 +318,7 @@ const deviceRequests = (change: Partial<DeviceRequestsState>): DeviceRequestsSta
   prompt: null,
   error: null,
   listedOn: 1,
+  approvals: 0,
   ...change,
 });
 
@@ -334,6 +353,7 @@ const catchingUp = (state: ClawtrateState): ClawtrateState => ({
     retryAt: null,
     error: null,
     connectedAt: stamp(),
+    hello: state.connection.hello + 1,
   }),
   discovery: { ...state.discovery, status: "loading" },
 });
@@ -452,6 +472,22 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
             requests: [deviceRequest(1)],
             prompt: deviceRequest(1).requestId,
           }),
+        },
+        steps: [],
+      };
+    // Connect a phone (F-506): an admin connection with nothing waiting yet.
+    case "phone-code":
+      return {
+        initial: {
+          ...withConnection(base, {
+            scopes: [...FULL_SCOPES],
+            canWrite: true,
+            canAnswer: true,
+            canApprove: true,
+            canAdmin: true,
+            fullPairing: true,
+          }),
+          deviceRequests: deviceRequests({}),
         },
         steps: [],
       };
@@ -685,6 +721,7 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
       if (isActionScene(name)) return actionScene(name, base, now);
       if (isPictureScene(name)) return { initial: pictureScene(base, now, name), steps: [] };
       if (isBotFileScene(name)) return { initial: botFileScene(base, now, name), steps: [] };
+      if (isBotPageScene(name)) return { initial: botPageScene(name, base, now), steps: [] };
       if (isBotNameScene(name)) return { initial: botNameScene(name, base, now), steps: [] };
       return liveScene(name as LiveScene, base, now);
   }
@@ -752,8 +789,11 @@ export function createFixtureBridge(
     setup?: string | null;
     routines?: RoutineParams;
     usage?: UsageParams;
+    /** OpenClaw's settings waiting in Settings › OpenClaw's foot (`gateway-settings.ts`). */
+    settings?: SettingsParam;
     machines?: MachineParams;
     botDelete?: BotDeleteParams;
+    botCopy?: BotCopyParams;
     computer?: ComputerParams;
     checkIns?: CheckInParams;
     search?: SearchParams;
@@ -771,6 +811,16 @@ export function createFixtureBridge(
     device?: string | null;
     /** `?deviceread=fail`: a read of the waiting devices fails, and the last list stays. */
     deviceRead?: string | null;
+    /**
+     * Connect a phone (`?phone=`, F-506): the host offers it, and Make a code answers with a made-up
+     * limited code (`made`), the loopback answer (`loopback`), a refusal (`refused`), a code for an
+     * address Clawtrate's phone refuses (`unusable`), an answer that disagrees with its own code
+     * (`mismatch`) or No in the host's dialog (`cancelled`); `used`: the code, then a device the
+     * code let in by itself; `expiring`: a code that expires a moment after it is shown; `asking`:
+     * the phone asks, approved by its code here; `elsewhere`: the code, then a device approved
+     * elsewhere; `unreadable`: a code whose use can't be read.
+     */
+    phone?: string | null;
     /** A name given to the fixture gateway on this device (`?gatewayName=`). */
     gatewayName?: string | null;
     /**
@@ -778,6 +828,13 @@ export function createFixtureBridge(
      * `main` is out of view beside Juniper, the Main Bot; `gatewaybot=on` shows it.
      */
     showGatewayBot?: boolean;
+    /** A task's own model and effort (`?taskmodel=`, `task-model.ts`). */
+    taskModel?: string | null;
+    /**
+     * `pictures=desktop`: the host saves and opens pictures as the desktop app's does, recording
+     * what it was handed (`savedFiles`, `openedPictures`) and opening nothing (#1385).
+     */
+    desktopPictures?: boolean;
   } = {},
 ): ClawtrateBridge & {
   setState(change: (state: ClawtrateState) => ClawtrateState): void;
@@ -827,6 +884,8 @@ export function createFixtureBridge(
   releaseReads(): number;
   /** What the host's own save wrote, in the scenes that have one (`bot-files`). */
   savedFiles: SavedFile[];
+  /** What the host was asked to open in the default app, with `pictures=desktop`. */
+  openedPictures: SavedFile[];
 } {
   const now = Date.now();
   const setupName = isSetupState(options.setup ?? null) ? options.setup! : null;
@@ -890,6 +949,7 @@ export function createFixtureBridge(
       },
       accountParams,
     );
+  if (options.taskModel) state = withTaskModels(state, options.taskModel);
   if (accountParams.openclaw)
     state = {
       ...state,
@@ -919,6 +979,12 @@ export function createFixtureBridge(
   // And the usage the gateway reports, with this person's budgets.
   const usageParams = options.usage ?? NO_USAGE_PARAMS;
   if (state.bots.length > 0) state = { ...state, usage: fixtureUsage(now, usageParams) };
+  const gatewaySettings = fixtureGatewaySettings(
+    options.settings ?? null,
+    now,
+    state.connection.gatewayId,
+  );
+  if (gatewaySettings) state = { ...state, gatewaySettings };
   if (options.gatewayName && state.connection.gatewayUrl)
     state = withConnection(state, { gatewayName: cleanGatewayName(options.gatewayName) || null });
   // The Computer scenes: a connection that may send and answer (unless read-only is asked for),
@@ -1029,6 +1095,7 @@ export function createFixtureBridge(
   const decisions: DecisionMode = isCardScene(name) ? cardScene(name, now).decisions : "apply";
   const timers = holdableTimers();
   const savedFiles: SavedFile[] = [];
+  const openedPictures: SavedFile[] = [];
   const { deferred } = timers;
   const searchCommand = searchCommands(search, deferred);
   const later = (ms: number, change: (state: ClawtrateState) => ClawtrateState) =>
@@ -1047,6 +1114,7 @@ export function createFixtureBridge(
   const railCommand = railCommands(now, railRefused, railRace);
   const machineCommand = machineCommands(now, options.machines ?? NO_MACHINE_PARAMS);
   const botDeleteCommand = botDeleteCommands(options.botDelete ?? NO_BOT_DELETE_PARAMS);
+  const botCopyCommand = botCopyCommands(options.botCopy ?? NO_BOT_COPY_PARAMS);
   const memory = memoryCommands(now);
   const voice = voiceCommands(
     options.voice ?? { voice: null, save: null },
@@ -1106,6 +1174,11 @@ export function createFixtureBridge(
       sent.push(command);
       return usage;
     }
+    const settings = gatewaySettingsCommand(command, () => state, set, options.settings ?? null);
+    if (settings) {
+      sent.push(command);
+      return settings;
+    }
     // Every access tier shares one upgrade. A delayed answer belongs to the request that started it.
     let setAnswer = set;
     if (command.type === "requestAccess") {
@@ -1118,6 +1191,11 @@ export function createFixtureBridge(
     if (botDelete) {
       sent.push(command);
       return botDelete;
+    }
+    const botCopy = botCopyCommand(command, () => state, set, deferred);
+    if (botCopy) {
+      sent.push(command);
+      return botCopy;
     }
     const machine = machineCommand(command, () => state, setAnswer, deferred);
     if (machine) {
@@ -1182,7 +1260,7 @@ export function createFixtureBridge(
     if (command.type === "readSentPicture") return sentPictureAnswer(command);
     if (command.type === "readChatFile") {
       // After a deferred step, so a test can hold a file's read and see it loading.
-      const read = botFileAnswer(command);
+      const read = botPageAnswer(command) ?? botFileAnswer(command);
       return new Promise((resolve) => deferred(() => resolve(read), 0));
     }
     if (computer && command.type.startsWith("computer")) {
@@ -1682,7 +1760,92 @@ export function createFixtureBridge(
   }
 
   async function answer<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> {
+    const taskModel = options.taskModel
+      ? taskModelAnswer(command, options.taskModel, () => state, set)
+      : null;
+    if (taskModel) {
+      // Asked of the host like any other command, and recorded with them.
+      sent.push({ ...command });
+      return taskModel;
+    }
     switch (command.type) {
+      case "makePhoneCode": {
+        sent.push({ ...command });
+        const phone = options.phone;
+        if (!phone) throw new Error("This host doesn't make codes for phones.");
+        const made: PhoneCodeAnswer =
+          phone === "loopback"
+            ? { kind: "loopback" }
+            : phone === "refused"
+              ? { kind: "refused" }
+              : phone === "unusable"
+                ? { kind: "unusable-address" }
+                : phone === "mismatch"
+                  ? { kind: "mismatch" }
+                  : phone === "cancelled"
+                    ? { kind: "cancelled" }
+                    : {
+                        kind: "made",
+                        code: {
+                          setupId: "fixture-setup",
+                          text: FIXTURE_PHONE_CODE,
+                          qr: JSON.stringify({ setupCode: FIXTURE_PHONE_CODE, access: "limited" }),
+                          expiresAtMs: Date.now() + (phone === "expiring" ? 1500 : 600_000),
+                          address: { kind: "tailscale", host: "studio.tailnet.example" },
+                        },
+                      };
+        return new Promise((resolve) =>
+          timers.deferred(() => {
+            resolve(made as BridgeResultFor<C>);
+            // A device approved elsewhere (another screen, another of the person's devices) while
+            // the code is shown: the client learns of it by the gateway's event.
+            if (phone === "elsewhere")
+              timers.deferred(
+                () =>
+                  set({
+                    ...state,
+                    deviceRequests: {
+                      ...(state.deviceRequests ?? deviceRequests({})),
+                      approvals: (state.deviceRequests?.approvals ?? 0) + 1,
+                    },
+                  }),
+                600,
+              );
+            // The phone asks, and so does a device that wants more than the code allows.
+            if (phone === "asking")
+              set({
+                ...state,
+                deviceRequests: deviceRequests({
+                  requests: [
+                    deviceRequest(5, {
+                      name: "Pat's iPhone",
+                      platform: "ios",
+                      scopes: [...INTERACTIVE_SCOPES],
+                    }),
+                    deviceRequest(4, { name: "Work laptop" }),
+                  ],
+                }),
+              });
+          }, 0),
+        );
+      }
+      case "readPhoneCodeUse": {
+        const read: PhoneCodeRead =
+          options.phone === "unreadable"
+            ? { kind: "failed" }
+            : options.phone === "used"
+              ? {
+                  kind: "read",
+                  use: {
+                    used: true,
+                    deviceId: "fixture-let-in",
+                    name: "Spare tablet",
+                    uncertain: false,
+                  },
+                }
+              : { kind: "read", use: { used: false } };
+        return read as unknown as BridgeResultFor<C>;
+      }
       case "readApprovalText": {
         const whole = wholeApproval(name, now, command.approvalId);
         if (!whole) throw new Error("That approval is no longer open.");
@@ -1732,6 +1895,11 @@ export function createFixtureBridge(
         sent.push({ ...command });
         return decideDevice(command) as Promise<BridgeResultFor<C>>;
       }
+      case "removePhoneCodeDevice": {
+        sent.push({ ...command });
+        const removal: PhoneCodeRemoval = { kind: "removed" };
+        return removal as unknown as BridgeResultFor<C>;
+      }
       default:
         // The live scenes answer their own commands (takeBackMessage, sendAgain, sendMessage).
         return (await apply(command)) as BridgeResultFor<C>;
@@ -1740,17 +1908,23 @@ export function createFixtureBridge(
 
   return {
     desktopUpdates: options.desktopUpdates ?? noDesktopUpdates,
-    info: setupName
-      ? setupInfo(FIXTURE_INFO, setupName)
-      : name === "access-pinned"
-        ? { ...FIXTURE_INFO, readOnly: true }
-        : name === "connect-full" ||
-            name === "pairing-full" ||
-            name === "access-narrowed" ||
-            name === "access-offer" ||
-            options.fullPairing
-          ? { ...FIXTURE_INFO, fullControl: true }
-          : FIXTURE_INFO,
+    info: options.phone
+      ? {
+          ...FIXTURE_INFO,
+          kind: "desktop",
+          setup: { look: true, pair: true, platform: "darwin", phone: true },
+        }
+      : setupName
+        ? setupInfo(FIXTURE_INFO, setupName)
+        : name === "access-pinned"
+          ? { ...FIXTURE_INFO, readOnly: true }
+          : name === "connect-full" ||
+              name === "pairing-full" ||
+              name === "access-narrowed" ||
+              name === "access-offer" ||
+              options.fullPairing
+            ? { ...FIXTURE_INFO, fullControl: true }
+            : FIXTURE_INFO,
     getState: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);
@@ -1761,10 +1935,21 @@ export function createFixtureBridge(
       await apply(command);
     },
     invoke: answer,
-    ...(isBotFileScene(name)
+    ...(isBotFileScene(name) || isBotPageScene(name) || options.desktopPictures
       ? { save: botFileSave(savedFiles, (run) => timers.deferred(run, 0)) }
       : {}),
+    ...(options.desktopPictures
+      ? {
+          openPicture: async (file: { name: string; data: ArrayBuffer }) => {
+            let binary = "";
+            for (const byte of new Uint8Array(file.data)) binary += String.fromCharCode(byte);
+            openedPictures.push({ name: file.name, data: btoa(binary) });
+            return { status: "opened" as const };
+          },
+        }
+      : {}),
     savedFiles,
+    openedPictures,
     attach: async (file) => {
       const info = {
         id: `file-${files.size + 1}`,

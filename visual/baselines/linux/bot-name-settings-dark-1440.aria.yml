@@ -21,6 +21,7 @@
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Johnny. Show details.": Johnny
   - button "Hide work panel" [pressed]
@@ -79,6 +80,7 @@
         - text: Renamed from New bot to Johnny · Mon 5:35 PM
         - 'button "Undo: back to New bot"'
     - heading "Manage" [level=3]
+    - button "Duplicate…"
     - button "Delete bot…"
   - status
 - status

@@ -17,6 +17,7 @@ import type { CheckInsState } from "./check-ins.ts";
 import type { SidebarState } from "./sidebar.ts";
 import type { ComputerState } from "./computer.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
+import type { GatewaySettingsState } from "./gateway-settings.ts";
 
 export type ConnectionStatus =
   /** No gateway configured yet. */
@@ -139,6 +140,11 @@ export type ConnectionState = {
   /** Epoch ms of the latest hello: what was loaded before it is not yet in sync. */
   connectedAt: number | null;
   /**
+   * Hellos this client has had, raised at every one and never a clock value: the identity of
+   * the connection, which two connections never share. 0 before the first.
+   */
+  hello: number;
+  /**
    * The gateway said it is restarting (its `shutdown` event with `restartExpectedMs`):
    * "restarting" until the next hello, "late" once `RESTART_WAIT_MS` has passed without one.
    */
@@ -175,6 +181,8 @@ export const sameStamp = (a: GatewayStamp | null | undefined, b: GatewayStamp | 
  * gateway that answers it.
  */
 export type ReadStamp = GatewayStamp & { connectedAt: number | null };
+/** A phone code's connection (F-506): its gateway, target and hello count (`hello`). */
+export type PhoneStamp = GatewayStamp & { hello: number };
 
 /**
  * Why a write that had already sent part of itself stopped: the connection changed before its
@@ -629,6 +637,8 @@ export type DiscoveryState = {
   partial: boolean;
   /** Where the task list shown was read (`ReadStamp`); null before the first list. */
   tasksRead: ReadStamp | null;
+  /** Where the bot list shown was read; null or absent before the first list. */
+  botsRead?: ReadStamp | null;
 };
 
 export type ClawtrateState = {
@@ -724,6 +734,11 @@ export type ClawtrateState = {
    * Absent where a host does not read them.
    */
   usage?: UsageState;
+  /**
+   * OpenClaw's own settings (`gateway-settings.ts`): the edits waiting for one Save and restart,
+   * each with its baseline, and the last write's outcome. Absent until the first edit.
+   */
+  gatewaySettings?: GatewaySettingsState;
   /**
    * Names bots wrote for themselves (`bot-names.ts`): one line each in that bot's conversation,
    * what happened and Undo. Absent until the first.
@@ -883,6 +898,7 @@ export const initialConnectionState: ConnectionState = {
   error: null,
   retryAt: null,
   connectedAt: null,
+  hello: 0,
   restart: null,
   paired: false,
   sendLimits: null,
@@ -894,6 +910,7 @@ export const initialDiscoveryState: DiscoveryState = {
   detail: null,
   partial: false,
   tasksRead: null,
+  botsRead: null,
 };
 
 export const initialState: ClawtrateState = {
