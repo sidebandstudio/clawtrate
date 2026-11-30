@@ -533,6 +533,10 @@ export const MAX_PDF_PAGES = 100;
 export const MAX_CANVAS_SIDE = 4_096;
 /** The most pixels of a drawn PDF page: a larger page is drawn smaller. */
 export const MAX_CANVAS_PIXELS = 8_388_608;
+/** The deepest nesting of a handed-over Markdown file the pane renders; deeper, it shows the source. */
+export const MAX_MARKDOWN_NESTING = 32;
+/** The most pixels of one picture inside a PDF that pdf.js decodes: a larger one is left out. */
+export const MAX_PDF_IMAGE_PIXELS = 4_194_304;
 
 /** Bytes per chunk so one chunk's base64 fits an answer of `maxChars`: always a multiple of 3. */
 export function chunkBytesFor(maxChars: number | undefined): number {

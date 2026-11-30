@@ -24,7 +24,7 @@ export type WorkLinks = {
   back: { path: string; stepId: string } | null;
   goBack(): void;
   /** A file a bot handed over, opened in the pane (section 13). */
-  openArtifact?(request: Omit<ArtifactRequest, "nonce">): void;
+  openArtifact?(request: Omit<ArtifactRequest, "nonce" | "openedOn">): void;
 };
 
 export const WorkLinksContext = createContext<WorkLinks | null>(null);

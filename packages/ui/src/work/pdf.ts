@@ -9,7 +9,7 @@
 // has no path that evaluates a string as code, and the app's content policy
 // (no 'unsafe-eval') would refuse one.
 
-import { MAX_CANVAS_PIXELS, MAX_CANVAS_SIDE } from "@clawtrate/core";
+import { MAX_CANVAS_PIXELS, MAX_CANVAS_SIDE, MAX_PDF_IMAGE_PIXELS } from "@clawtrate/core";
 import type * as PdfJsModule from "pdfjs-dist";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
@@ -29,6 +29,8 @@ export const PDF_OPTIONS = {
   docBaseUrl: undefined,
   // A broken part of a page is left out rather than stopping the page.
   stopAtErrors: false,
+  // A picture inside the PDF over this many pixels is never decoded: it is left out of the page.
+  maxImageSize: MAX_PDF_IMAGE_PIXELS,
 } as const;
 
 /** An open PDF: how many pages, one page, and closing it, which ends its worker. */

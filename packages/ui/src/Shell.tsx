@@ -51,6 +51,7 @@ import { FullControlOffer } from "./FullControl.tsx";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
 import "./bots/bots.css";
 import { RoutinesView, ROUTINES_HOME, type RoutinesNav } from "./routines/RoutinesView.tsx";
+import { shownStamp } from "./stamp.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/ArtifactReader.tsx";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
@@ -925,12 +926,14 @@ export function Shell({
       goBack: goBackToFile,
       openArtifact: (request) => {
         artifactNonce.current += 1;
-        setArtifactRequest({ ...request, nonce: artifactNonce.current });
+        // Stamped with the connection live at the press: the file stays only on that one.
+        const openedOn = shownStamp(bridge.getState().connection);
+        setArtifactRequest({ ...request, openedOn, nonce: artifactNonce.current });
         setWorkTab("files");
         setPanel(true);
       },
     }),
-    [runs, backShown, goBackToFile, setPanel, setWorkTab],
+    [runs, backShown, goBackToFile, setPanel, setWorkTab, bridge],
   );
   const phase = useSyncPhase(state, taskKey);
   // Connected is not caught up: until the open task has loaded again after a

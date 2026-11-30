@@ -5,6 +5,8 @@
 import {
   MAX_CANVAS_PIXELS,
   MAX_CANVAS_SIDE,
+  MAX_MARKDOWN_NESTING,
+  MAX_PDF_IMAGE_PIXELS,
   MAX_PDF_PAGES,
   MAX_PREVIEW_CHARS,
   MAX_PREVIEW_LINES,
@@ -14,12 +16,14 @@ import {
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { deflateSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BotFiles, openName } from "../src/BotFiles.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
   artifactBelongs,
   ArtifactView,
+  MarkdownBoundary,
   contentPhase,
   firstPhase,
   readArtifact,
@@ -295,6 +299,7 @@ describe("F-307: the read, through the host", () => {
     sentAt: null,
     shown: SHOWN,
     rowId: "row",
+    openedOn: SHOWN,
     nonce: 1,
   });
   const host = (read: ChatFileRead | Error) => {
@@ -454,20 +459,38 @@ describe("F-307: a handed-over file belongs to its gateway and its task", () => 
     sentAt: null,
     shown: SHOWN,
     rowId: "row",
+    openedOn: SHOWN,
     nonce: 3,
   };
 
   it("F-307: another gateway's bot whose task has the same key, or another task, is not where it belongs", () => {
-    expect(artifactBelongs(request, { gatewayId: "gateway-a", target: 1 }, KEY)).toBe(true);
+    const live = { gatewayId: "gateway-a", target: 1, connectedAt: 1 };
+    expect(artifactBelongs(request, live, KEY)).toBe(true);
     // The same task key on another gateway, or the host pointed at a gateway anew.
-    expect(artifactBelongs(request, { gatewayId: "gateway-b", target: 1 }, KEY)).toBe(false);
-    expect(artifactBelongs(request, { gatewayId: "gateway-a", target: 2 }, KEY)).toBe(false);
-    expect(artifactBelongs(request, { gatewayId: "gateway-a", target: 1 }, "agent:pip:other")).toBe(
+    expect(artifactBelongs(request, { ...live, gatewayId: "gateway-b" }, KEY)).toBe(false);
+    expect(artifactBelongs(request, { ...live, target: 2 }, KEY)).toBe(false);
+    expect(artifactBelongs(request, live, "agent:pip:other")).toBe(false);
+    expect(artifactBelongs(request, live, null)).toBe(false);
+  });
+
+  it("F-307: a new connection, or a gateway whose name isn't known, is not where it belongs: another gateway at the same address with the same task key shows nothing", () => {
+    // The case: another gateway answers at the same address (the host's target unchanged) and
+    // lists a bot and a task with the same key before its name is known.
+    expect(artifactBelongs(request, { gatewayId: null, target: 1, connectedAt: 2 }, KEY)).toBe(
       false,
     );
-    expect(artifactBelongs(request, { gatewayId: "gateway-a", target: 1 }, null)).toBe(false);
-    // A gateway not yet named is judged by the host's target.
-    expect(artifactBelongs(request, { gatewayId: null, target: 1 }, KEY)).toBe(true);
+    expect(artifactBelongs(request, { gatewayId: null, target: 1, connectedAt: 1 }, KEY)).toBe(
+      false,
+    );
+    // A reconnect to the same gateway is a new connection too: opened again with one press.
+    expect(
+      artifactBelongs(request, { gatewayId: "gateway-a", target: 1, connectedAt: 2 }, KEY),
+    ).toBe(false);
+    // A file pressed open before the gateway named itself never stands.
+    const unnamed = { ...request, openedOn: { gatewayId: null, target: 1, connectedAt: 1 } };
+    expect(artifactBelongs(unnamed, { gatewayId: null, target: 1, connectedAt: 1 }, KEY)).toBe(
+      false,
+    );
   });
 
   it("F-307: Files draws a handed-over file's level only while it is the request held now", () => {
@@ -659,4 +682,127 @@ function madePdf(pages: string, box: string): Uint8Array {
   for (const offset of offsets) out += `${String(offset).padStart(10, "0")} 00000 n \n`;
   out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return bytes(out);
+}
+
+describe("F-307: the last limits on what a handed-over file may make the app do", () => {
+  it("F-307: a picture inside a PDF over the bound is never decoded: the page is drawn without it", async () => {
+    (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker =
+      // @ts-expect-error pdf.js ships no types for its worker's module.
+      await import("pdfjs-dist/build/pdf.worker.mjs");
+    const pdfjs = await import("pdfjs-dist");
+    const side = 2_500;
+    expect(side * side).toBeGreaterThan(MAX_PDF_IMAGE_PIXELS);
+    // A made-up PDF of a few kilobytes whose one picture is 2,500 by 2,500, all grey.
+    const { doc, close } = await loadPdf(pdfjs, pictureOnlyPdf(side), null);
+    try {
+      const page = await doc.getPage(1);
+      const ops = await page.getOperatorList();
+      const asked = ops.fnArray.filter((fn) => fn === pdfjs.OPS.paintImageXObject).length;
+      expect(asked).toBe(0);
+    } finally {
+      close();
+      delete (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker;
+    }
+    expect(PDF_OPTIONS.maxImageSize).toBe(MAX_PDF_IMAGE_PIXELS);
+    expect(MAX_PDF_IMAGE_PIXELS).toBeLessThanOrEqual(MAX_CANVAS_PIXELS);
+  });
+
+  it("F-307: a line ends at \\r\\n, \\r or \\n: 6,000 lines ended by \\r alone show 5,000 and the sentence", () => {
+    const lines = Array.from({ length: 6_000 }, (_, index) => `line ${index + 1}`);
+    for (const end of ["\r", "\r\n"]) {
+      const phase = contentPhase(note, "text/plain", bytes(lines.join(end) + end));
+      if (phase.status !== "content") throw new Error("not content");
+      expect(phase.preview!.cut).toEqual({ by: "lines", shown: MAX_PREVIEW_LINES, total: 6_000 });
+      const html = view(phase);
+      expect(html.match(/class="code-line"/g)?.length).toBe(MAX_PREVIEW_LINES);
+      expect(words(html)).toContain(
+        "This preview shows the first 5,000 of 6,000 lines, the most it shows; Download and Copy give the whole file.",
+      );
+      // Copy keeps the file's own line ends.
+      expect(phase.text).toBe(lines.join(end) + end);
+    }
+  });
+
+  it("F-307: Markdown nested past the bound shows its source at once, with its sentence, and Download still works", () => {
+    const md = file("quotes.md", "text/markdown");
+    // A 32 KB line of nested quotation markers.
+    const deep = "> ".repeat(16_384);
+    const phase = contentPhase(md, "text/markdown", bytes(deep));
+    if (phase.status !== "content") throw new Error("not content");
+    expect(phase.sourceOnly).toBe(true);
+    const html = view(phase, md);
+    expect(words(html)).toContain(
+      `This file is shown as its source: it nests deeper than ${MAX_MARKDOWN_NESTING} levels, more than the preview draws.`,
+    );
+    expect(html).toContain('class="code-view"');
+    expect(html).not.toContain("<blockquote");
+    expect(html).not.toContain('role="tab"');
+    expect(html).toContain('aria-label="Download quotes.md"');
+    // At the bound, and lists by their markers and indent, the count is right.
+    const at = contentPhase(md, "text/markdown", bytes("> ".repeat(MAX_MARKDOWN_NESTING) + "x"));
+    expect(at.status === "content" && at.sourceOnly).toBe(false);
+    const listed = Array.from(
+      { length: 40 },
+      (_, depth) => `${"  ".repeat(depth)}- level ${depth}`,
+    );
+    const lists = contentPhase(md, "text/markdown", bytes(listed.join("\n")));
+    expect(lists.status === "content" && lists.sourceOnly).toBe(true);
+  });
+
+  it("F-307: whatever the Markdown renderer throws ends inside the reader, with the source shown", () => {
+    expect(MarkdownBoundary.getDerivedStateFromError()).toEqual({ failed: true });
+    const boundary = new MarkdownBoundary({
+      children: createElement("p", null, "rendered"),
+      source: createElement("pre", null, "# the source"),
+    });
+    boundary.state = { failed: true };
+    const html = renderToStaticMarkup(createElement("div", null, boundary.render()));
+    expect(words(html)).toBe(
+      "This file is shown as its source: its preview couldn't be drawn. # the source",
+    );
+  });
+});
+
+/** A made-up one-page PDF drawing one grey picture `side` by `side`, compressed to a few KB. */
+function pictureOnlyPdf(side: number): Uint8Array {
+  const pixels = deflateSync(Buffer.alloc(side * side, 0x80));
+  const content = `q ${side / 10} 0 0 ${side / 10} 0 0 cm /Im1 Do Q`;
+  const parts: Array<string | Buffer> = [];
+  const offsets: number[] = [];
+  let length = 0;
+  const push = (part: string | Buffer) => {
+    parts.push(part);
+    length += typeof part === "string" ? Buffer.byteLength(part, "latin1") : part.length;
+  };
+  push("%PDF-1.7\n");
+  const object = (id: number, body: string | [string, Buffer, string]) => {
+    offsets[id - 1] = length;
+    if (typeof body === "string") push(`${id} 0 obj\n${body}\nendobj\n`);
+    else {
+      push(`${id} 0 obj\n${body[0]}`);
+      push(body[1]);
+      push(`${body[2]}\nendobj\n`);
+    }
+  };
+  object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+  object(
+    3,
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${side / 10} ${side / 10}] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>`,
+  );
+  object(4, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+  object(5, [
+    `<< /Type /XObject /Subtype /Image /Width ${side} /Height ${side} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ${pixels.length} >>\nstream\n`,
+    pixels,
+    "\nendstream",
+  ]);
+  const xref = length;
+  push(`xref\n0 6\n0000000000 65535 f \n`);
+  for (const offset of offsets) push(`${String(offset).padStart(10, "0")} 00000 n \n`);
+  push(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Uint8Array(
+    Buffer.concat(
+      parts.map((part) => (typeof part === "string" ? Buffer.from(part, "latin1") : part)),
+    ),
+  );
 }
