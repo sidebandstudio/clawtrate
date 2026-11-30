@@ -38,7 +38,6 @@ import {
   type PendingChange,
 } from "../src/presentation/bot-actions.ts";
 import { endsOpen, isSwipe, SWIPE_SLOP, swipeOffset } from "../src/presentation/swipe.ts";
-import { MAX_READ_GATEWAYS } from "../src/reads.ts";
 
 const A: GatewayStamp = { gatewayId: "gateway-a", target: 1 };
 const B: GatewayStamp = { gatewayId: "gateway-b", target: 2 };
@@ -240,20 +239,20 @@ describe("this phone's own arrangement, per gateway", () => {
     expect(store.data.get(ARRANGEMENTS_KEY)).toBe(before);
   });
 
-  it("keeps as many gateways as the reads, the most recently changed; forgetting forgets them all; a damaged item starts over", () => {
+  it("keeps the arrangement of each gateway until it is forgotten", () => {
     let now = 0;
     const store = settings();
     const kept = createArrangements(store, () => (now += 1));
-    for (let i = 0; i <= MAX_READ_GATEWAYS; i += 1)
+    for (let i = 0; i <= 8; i += 1)
       kept.change(`gw${i}`, { op: "pin", botId: "otto", pinned: true });
-    expect(kept.get("gw0")).toBeNull();
-    expect(kept.get(`gw${MAX_READ_GATEWAYS}`)?.pins).toEqual(["otto"]);
+    expect(kept.get("gw0")?.pins).toEqual(["otto"]);
+    expect(kept.get("gw8")?.pins).toEqual(["otto"]);
     let heard = 0;
     kept.subscribe(() => (heard += 1));
     kept.forget();
     expect(heard).toBe(1);
-    expect(kept.get(`gw${MAX_READ_GATEWAYS}`)).toBeNull();
-    expect(createArrangements(store).get(`gw${MAX_READ_GATEWAYS}`)).toBeNull();
+    expect(kept.get("gw8")).toBeNull();
+    expect(createArrangements(store).get("gw8")).toBeNull();
     expect(createArrangements(settings({ [ARRANGEMENTS_KEY]: "{oops" })).get("gw")).toBeNull();
   });
 });
