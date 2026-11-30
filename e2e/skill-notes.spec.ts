@@ -249,9 +249,28 @@ test("F-560: a real skill note folds into its run's line, and its undo works", a
   await approve();
   await expect(page.getByTestId("device-request")).toHaveCount(0);
 
-  // The person reads the bot's reply, then goes to another bot before the review ends.
+  // The person reads the bot's reply and stays until its turn has ended and that read has cleared
+  // the gateway's unread mark: the turn's end is activity of its own, which marks a task left
+  // before it unread. Then they go to another bot before the review ends.
   await openNoteTask(key);
   await expect(transcript()).toContainText(REPLY, { timeout: 60_000 });
+  await expect(page.getByRole("button", { name: /^Stop / })).toHaveCount(0, { timeout: 120_000 });
+  await expect(page.locator(`[data-testid="task"][data-key="${key}"]`)).not.toHaveAttribute(
+    "data-status",
+    "running",
+    { timeout: 60_000 },
+  );
+  await expect
+    .poll(
+      async () => {
+        const { sessions } = await gatewayCall<{ sessions: Json[] }>("sessions.list", {
+          limit: 500,
+        });
+        return sessions.find((row) => row.key === key)?.unread;
+      },
+      { timeout: 60_000, intervals: [1_000] },
+    )
+    .not.toBe(true);
   const other = page.locator('[data-testid="bot"]:not([data-bot="clawtrate-main-bot"])').first();
   await other.click();
   await expect(botRow("clawtrate-main-bot")).not.toHaveAttribute("aria-current", "true");
