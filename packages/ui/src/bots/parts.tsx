@@ -195,6 +195,7 @@ export function Select({
   onChoose,
   disabled,
   testId,
+  labelShown = true,
 }: {
   label: string;
   value: string;
@@ -206,6 +207,8 @@ export function Select({
   onChoose: (value: string) => void;
   disabled?: boolean;
   testId?: string;
+  /** False where a heading above already says it: the label is then only the select's name. */
+  labelShown?: boolean;
 }) {
   // Where the menu opens: the select's own box, taken when it opens.
   const [anchor, setAnchor] = useState<{ rect: DOMRect; element: HTMLButtonElement } | null>(null);
@@ -337,6 +340,7 @@ export function Select({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`${label}: ${shown}`}
+        data-label={labelShown ? undefined : "hidden"}
         disabled={unavailable}
         data-testid={testId}
         onClick={(event) => (open ? setAnchor(null) : openFrom(event.currentTarget))}
@@ -347,7 +351,7 @@ export function Select({
           }
         }}
       >
-        <small>{label}</small>
+        {labelShown && <small>{label}</small>}
         <span>{shown}</span>
         <ChevronIcon />
       </button>
