@@ -136,7 +136,12 @@ describe("F-506: the button", () => {
 describe("F-506: before a code is made", () => {
   it("says what the phone will be able to do, the four a limited code allows, and nothing more", () => {
     const html = screen({ kind: "offer", error: null });
-    expect(PHONE_SCOPES).toEqual(["operator.read", "operator.write", "operator.approvals", "operator.questions"]);
+    expect(PHONE_SCOPES).toEqual([
+      "operator.read",
+      "operator.write",
+      "operator.approvals",
+      "operator.questions",
+    ]);
     expect(html).toContain("The phone will be able to");
     for (const words of [
       "Read bots, tasks and conversations",
@@ -217,7 +222,9 @@ describe("F-506: a code that let a device in by itself", () => {
     expect(html).toContain("This code let in Spare tablet (reported) without your approval.");
     expect(html).toContain("If that wasn't your phone, remove it.");
     expect(buttons(html)).toEqual(["Remove it", "Make a new code", "Close"]);
-    expect(usedLine(null)).toBe("This code let in a device that gave no name without your approval.");
+    expect(usedLine(null)).toBe(
+      "This code let in a device that gave no name without your approval.",
+    );
   });
 
   it("says it was removed, or why it couldn't be", () => {
@@ -256,7 +263,9 @@ describe("F-506: devices asking while the code is shown", () => {
     expect(withinCode(beyond)).toBe(false);
     const html = screen({ kind: "made", code: CODE }, { requests: [within, beyond] });
     expect(html).toContain("Devices asking");
-    expect(buttons(html)).toContain("<span>Pat's phone (reported)</span><span class=\"device-request-seen\">Compare codes</span>");
+    expect(buttons(html)).toContain(
+      '<span>Pat\'s phone (reported)</span><span class="device-request-seen">Compare codes</span>',
+    );
     expect(html).toContain(`Desk (reported). ${BEYOND_CODE}`);
     expect(BEYOND_CODE).toBe("Asks for more than this code allows, so it isn't approved here.");
   });

@@ -15,6 +15,7 @@ import {
   endReadback,
   defaultApprovalInstructions,
   FULL_SCOPES,
+  INTERACTIVE_SCOPES,
   INSTALL_OPENCLAW_VERSION,
   SETUP_TOKEN_METHOD,
   initialState,
@@ -39,6 +40,8 @@ import {
   type DeviceRequest,
   type DeviceRequestsState,
   type HostInfo,
+  type PhoneCodeAnswer,
+  type PhoneCodeUse,
   type RunRawRead,
   type TaskActivity,
   type Transcript,
@@ -136,6 +139,8 @@ export const FIXTURE_INFO: HostInfo = {
 };
 
 export const GATEWAY_URL = "ws://127.0.0.1:18789";
+/** Connect a phone's code in the fixture: plainly made up, not the shape of a real one. */
+export const FIXTURE_PHONE_CODE = "made-up-code-for-pictures-only";
 /** The fixture gateway's identity, as `gateway.identity.get` would give it. Invented. */
 export const GATEWAY_ID = "6f3b0d2e9a41c7f58e2d4b1a0c9e7f3d5b8a2c4e6f1d0b9a8c7e5f4d3b2a1c0e";
 const DEVICE_ID = "a41c9e02f7d84b19c6e2";
@@ -180,6 +185,7 @@ export const SCENES = [
   "access-offer",
   "pairing-code",
   "device-request",
+  "phone-code",
   "devices-asking",
   "device-notice",
   ...LIVE_SCENES,
@@ -452,6 +458,22 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
             requests: [deviceRequest(1)],
             prompt: deviceRequest(1).requestId,
           }),
+        },
+        steps: [],
+      };
+    // Connect a phone (F-506): an admin connection with nothing waiting yet.
+    case "phone-code":
+      return {
+        initial: {
+          ...withConnection(base, {
+            scopes: [...FULL_SCOPES],
+            canWrite: true,
+            canAnswer: true,
+            canApprove: true,
+            canAdmin: true,
+            fullPairing: true,
+          }),
+          deviceRequests: deviceRequests({}),
         },
         steps: [],
       };
@@ -771,6 +793,13 @@ export function createFixtureBridge(
     device?: string | null;
     /** `?deviceread=fail`: a read of the waiting devices fails, and the last list stays. */
     deviceRead?: string | null;
+    /**
+     * Connect a phone (`?phone=`, F-506): the host offers it, and Make a code answers with a made-up
+     * limited code (`made`), the loopback answer (`loopback`), a refusal (`refused`) or No in the
+     * host's dialog (`cancelled`); `used`: the code, then a device the code let in by itself;
+     * `expiring`: a code that expires a moment after it is shown.
+     */
+    phone?: string | null;
     /** A name given to the fixture gateway on this device (`?gatewayName=`). */
     gatewayName?: string | null;
     /**
@@ -1679,6 +1708,56 @@ export function createFixtureBridge(
 
   async function answer<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> {
     switch (command.type) {
+      case "makePhoneCode": {
+        sent.push({ ...command });
+        const phone = options.phone;
+        if (!phone) throw new Error("This host doesn't make codes for phones.");
+        const made: PhoneCodeAnswer =
+          phone === "loopback"
+            ? { kind: "loopback" }
+            : phone === "refused"
+              ? { kind: "refused", message: "The gateway didn't answer in time." }
+              : phone === "cancelled"
+                ? { kind: "cancelled" }
+                : {
+                    kind: "made",
+                    code: {
+                      setupId: "fixture-setup",
+                      text: FIXTURE_PHONE_CODE,
+                      qr: JSON.stringify({ setupCode: FIXTURE_PHONE_CODE, access: "limited" }),
+                      expiresAtMs: Date.now() + (phone === "expiring" ? 1500 : 600_000),
+                      address: { kind: "tailscale", host: "studio.tail0000.ts.net" },
+                    },
+                  };
+        return new Promise((resolve) =>
+          timers.deferred(() => {
+            resolve(made as BridgeResultFor<C>);
+            // The phone asks, and so does a device that wants more than the code allows.
+            if (phone === "asking")
+              set({
+                ...state,
+                deviceRequests: deviceRequests({
+                  requests: [
+                    deviceRequest(5, {
+                      name: "Pat's iPhone",
+                      platform: "ios",
+                      remoteIp: "100.64.0.7",
+                      scopes: [...INTERACTIVE_SCOPES],
+                    }),
+                    deviceRequest(4, { name: "Work laptop", remoteIp: "198.51.100.24" }),
+                  ],
+                }),
+              });
+          }, 0),
+        );
+      }
+      case "readPhoneCodeUse": {
+        const use: PhoneCodeUse =
+          options.phone === "used"
+            ? { used: true, deviceId: "fixture-let-in", name: "Spare tablet", uncertain: false }
+            : { used: false };
+        return use as BridgeResultFor<C>;
+      }
       case "readApprovalText": {
         const whole = wholeApproval(name, now, command.approvalId);
         if (!whole) throw new Error("That approval is no longer open.");
@@ -1736,17 +1815,23 @@ export function createFixtureBridge(
 
   return {
     desktopUpdates: options.desktopUpdates ?? noDesktopUpdates,
-    info: setupName
-      ? setupInfo(FIXTURE_INFO, setupName)
-      : name === "access-pinned"
-        ? { ...FIXTURE_INFO, readOnly: true }
-        : name === "connect-full" ||
-            name === "pairing-full" ||
-            name === "access-narrowed" ||
-            name === "access-offer" ||
-            options.fullPairing
-          ? { ...FIXTURE_INFO, fullControl: true }
-          : FIXTURE_INFO,
+    info: options.phone
+      ? {
+          ...FIXTURE_INFO,
+          kind: "desktop",
+          setup: { look: true, pair: true, platform: "darwin", phone: true },
+        }
+      : setupName
+        ? setupInfo(FIXTURE_INFO, setupName)
+        : name === "access-pinned"
+          ? { ...FIXTURE_INFO, readOnly: true }
+          : name === "connect-full" ||
+              name === "pairing-full" ||
+              name === "access-narrowed" ||
+              name === "access-offer" ||
+              options.fullPairing
+            ? { ...FIXTURE_INFO, fullControl: true }
+            : FIXTURE_INFO,
     getState: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);

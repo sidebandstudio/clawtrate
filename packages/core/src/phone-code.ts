@@ -171,7 +171,8 @@ function reportedName(value: unknown): string | null {
 export function phoneCodeUseOf(result: unknown): PhoneCodeUse {
   if (!isRecord(result)) return { used: false };
   const confirmed = isRecord(result.completion) ? result.completion : null;
-  const record = confirmed ?? (isRecord(result.deliveryUncertain) ? result.deliveryUncertain : null);
+  const record =
+    confirmed ?? (isRecord(result.deliveryUncertain) ? result.deliveryUncertain : null);
   const deviceId = record ? boundedId(record.deviceId) : null;
   if (!record || deviceId === null) return { used: false };
   return {

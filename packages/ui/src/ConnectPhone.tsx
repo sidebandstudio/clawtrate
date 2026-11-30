@@ -163,23 +163,21 @@ export function ConnectPhoneView({ onClose }: { onClose: () => void }) {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const ask = () => {
-      bridge
-        .invoke({ type: "readPhoneCodeUse", setupId: madeCode.setupId, stamp })
-        .then(
-          (use) => {
-            if (stopped) return;
-            if (use.used)
-              setScreen((now) =>
-                now.kind === "made" && now.code === madeCode
-                  ? { kind: "used", use, removal: "idle" }
-                  : now,
-              );
-            else timer = setTimeout(ask, PHONE_CODE_POLL_MS);
-          },
-          () => {
-            if (!stopped) timer = setTimeout(ask, PHONE_CODE_POLL_MS);
-          },
-        );
+      bridge.invoke({ type: "readPhoneCodeUse", setupId: madeCode.setupId, stamp }).then(
+        (use) => {
+          if (stopped) return;
+          if (use.used)
+            setScreen((now) =>
+              now.kind === "made" && now.code === madeCode
+                ? { kind: "used", use, removal: "idle" }
+                : now,
+            );
+          else timer = setTimeout(ask, PHONE_CODE_POLL_MS);
+        },
+        () => {
+          if (!stopped) timer = setTimeout(ask, PHONE_CODE_POLL_MS);
+        },
+      );
     };
     timer = setTimeout(ask, PHONE_CODE_POLL_MS);
     return () => {
@@ -334,7 +332,9 @@ export function ConnectPhoneBody({
               if (screen.kind !== "asking") onMake();
             }}
           >
-            {screen.kind === "offer" || screen.kind === "asking" ? "Make a code" : "Make a new code"}
+            {screen.kind === "offer" || screen.kind === "asking"
+              ? "Make a code"
+              : "Make a new code"}
           </button>
         )}
         <button type="button" className="button" data-variant="quiet" onClick={onClose}>

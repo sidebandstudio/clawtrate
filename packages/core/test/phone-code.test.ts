@@ -111,7 +111,12 @@ describe("F-506: what became of a code", () => {
   it("names the device that used it, as it reported itself, and whether delivery is certain", () => {
     expect(
       phoneCodeUseOf({
-        completion: { setupId: "s", deviceId: "dev-1", deviceName: "Pat's phone", access: "limited" },
+        completion: {
+          setupId: "s",
+          deviceId: "dev-1",
+          deviceName: "Pat's phone",
+          access: "limited",
+        },
       }),
     ).toEqual({ used: true, deviceId: "dev-1", name: "Pat's phone", uncertain: false });
     expect(phoneCodeUseOf({ deliveryUncertain: { deviceId: "dev-2" } })).toEqual({
@@ -155,7 +160,10 @@ async function adminClient(scopes: readonly string[] = ADMIN_SCOPES) {
       adminHeld: scopes.includes("operator.admin"),
     }),
   });
-  const host = { ...testHost(gateway, storage), log: (_l: string, line: string) => void logs.push(line) };
+  const host = {
+    ...testHost(gateway, storage),
+    log: (_l: string, line: string) => void logs.push(line),
+  };
   const client = new ClawtrateClient(host, FAST);
   const snapshots: string[] = [];
   client.store.subscribe((state) => snapshots.push(JSON.stringify(state)));
