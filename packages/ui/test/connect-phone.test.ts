@@ -21,8 +21,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { toQR } from "toqr";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { decisionWords, type SheetOutcome } from "../src/DeviceApproval.tsx";
 import {
   addressLine,
+  APPROVED_ELSEWHERE_LINE,
   APPROVED_LINE,
   BEYOND_CODE,
   ConnectPhoneBody,
@@ -31,6 +33,7 @@ import {
   EXPIRED_LINE,
   FAILED_LINE,
   LOOPBACK_LINE,
+  MISMATCH_LINE,
   PHONE_SCOPES,
   phoneScreenAfter,
   PROFILE_LINE,
@@ -54,6 +57,8 @@ const phoneHost: HostInfo = {
   setup: { look: true, pair: true, platform: "darwin", phone: true },
 };
 /** Plainly made up. */
+/** A marker standing for the gateway's words: it must never be drawn on this screen. */
+const MARKER = "marker-of-the-gateway-words";
 const CODE: PhoneCode = {
   setupId: "setup-1",
   text: "made-up-code-for-pictures",
@@ -244,6 +249,7 @@ describe("F-506: the code", () => {
     expect(buttons(expired)).toEqual(["Make a new code", "Close"]);
     const used = screen({
       kind: "used",
+      setupId: "setup-1",
       use: { used: true, deviceId: "dev-1", name: "Spare tablet", uncertain: false },
       removal: "idle",
     });
@@ -258,6 +264,7 @@ describe("F-506: a code that let a device in by itself", () => {
   it("names the device and offers Remove it", () => {
     const html = screen({
       kind: "used",
+      setupId: "setup-1",
       use: { used: true, deviceId: "dev-1", name: "Spare tablet", uncertain: false },
       removal: "idle",
     });
@@ -271,25 +278,27 @@ describe("F-506: a code that let a device in by itself", () => {
 
   it("says it was removed, or why it couldn't be", () => {
     const use = { used: true as const, deviceId: "dev-1", name: null, uncertain: false };
-    const removed = screen({ kind: "used", use, removal: "removed" });
+    const removed = screen({ kind: "used", setupId: "setup-1", use, removal: "removed" });
     expect(removed).toContain("Removed. That device can no longer connect.");
     expect(buttons(removed)).toEqual(["Make a new code", "Close"]);
     expect(REMOVE_FAILED_LINE).toBe(
       "Clawtrate couldn't remove it. Remove it in Settings, Machines.",
     );
-    expect(screen({ kind: "used", use, removal: "failed" })).toContain(REMOVE_FAILED_LINE);
+    expect(screen({ kind: "used", setupId: "setup-1", use, removal: "failed" })).toContain(
+      REMOVE_FAILED_LINE,
+    );
   });
 
   it("Remove it's answer marks only the screen of the use it was for", () => {
     const use = { used: true as const, deviceId: "dev-1", name: null, uncertain: false };
     const newer = { used: true as const, deviceId: "dev-1", name: null, uncertain: false };
     const removing = phoneScreenAfter(
-      { kind: "used", use, removal: "idle" },
+      { kind: "used", setupId: "setup-1", use, removal: "idle" },
       { kind: "removal", use, removal: "removing" },
     );
-    expect(removing).toEqual({ kind: "used", use, removal: "removing" });
+    expect(removing).toEqual({ kind: "used", setupId: "setup-1", use, removal: "removing" });
     // A late answer for an earlier screen never marks a newer one.
-    const later: PhoneScreen = { kind: "used", use: newer, removal: "idle" };
+    const later: PhoneScreen = { kind: "used", setupId: "setup-2", use: newer, removal: "idle" };
     expect(phoneScreenAfter(later, { kind: "removal", use, removal: "removed" })).toBe(later);
     expect(
       phoneScreenAfter({ kind: "made", code: CODE }, { kind: "removal", use, removal: "removed" })
@@ -337,8 +346,11 @@ describe("F-506: a code leaves the screen", () => {
   const other: PhoneCode = { ...CODE, setupId: "setup-2" };
 
   it("when a phone is approved here while it is shown, saying the phone is connected", () => {
-    const after = phoneScreenAfter({ kind: "made", code: CODE }, { kind: "approved" });
+    const after = phoneScreenAfter({ kind: "made", code: CODE }, { kind: "approved", code: CODE });
     expect(after).toEqual({ kind: "approved" });
+    // An approval's callback retires only the code it was shown with.
+    const newer: PhoneScreen = { kind: "made", code: other };
+    expect(phoneScreenAfter(newer, { kind: "approved", code: CODE })).toBe(newer);
     const html = screen(after);
     expect(APPROVED_LINE).toBe("The phone is connected.");
     expect(html).toContain(APPROVED_LINE);
@@ -347,17 +359,18 @@ describe("F-506: a code leaves the screen", () => {
     expect(buttons(html)).toEqual(["Make a new code", "Close"]);
   });
 
-  it("when its use can't be read more than the bound in a row, saying so; a good read starts again", () => {
+  it("when its use can't be read the bound's times in a row, saying so; a good read starts again", () => {
     expect(MAX_PHONE_CODE_READ_FAILURES).toBe(3);
     let now: PhoneScreen = { kind: "made", code: CODE };
-    for (let i = 0; i < MAX_PHONE_CODE_READ_FAILURES; i++)
+    for (let i = 1; i < MAX_PHONE_CODE_READ_FAILURES; i++)
       now = phoneScreenAfter(now, { kind: "unread", code: CODE });
     expect(now.kind).toBe("made");
     // A read that answers resets the count.
     now = phoneScreenAfter(now, { kind: "use", code: CODE, use: unused });
-    for (let i = 0; i < MAX_PHONE_CODE_READ_FAILURES; i++)
+    for (let i = 1; i < MAX_PHONE_CODE_READ_FAILURES; i++)
       now = phoneScreenAfter(now, { kind: "unread", code: CODE });
     expect(now.kind).toBe("made");
+    // The third failed read in a row.
     now = phoneScreenAfter(now, { kind: "unread", code: CODE });
     expect(now).toEqual({ kind: "unknown" });
     const html = screen(now);
@@ -375,23 +388,23 @@ describe("F-506: a code leaves the screen", () => {
       "The connection this code came from has ended, so the code isn't shown any more.",
     );
     expect(screen(after)).toContain(ENDED_LINE);
-    const stamp = { gatewayId: "g", target: 3, connectedAt: 100 };
-    const connection = { status: "connected", gatewayId: "g", target: 3, connectedAt: 100 };
+    const stamp = { gatewayId: "g", target: 3, hello: 7 };
+    const connection = { status: "connected", gatewayId: "g", target: 3, hello: 7 };
     expect(stillLive(stamp, connection)).toBe(true);
-    // A reconnect to the same gateway is another connection; so is another gateway or target.
-    expect(stillLive(stamp, { ...connection, connectedAt: 200 })).toBe(false);
+    // A reconnect to the same gateway is another connection, whatever the clock said; so is
+    // another gateway or target.
+    expect(stillLive(stamp, { ...connection, hello: 8 })).toBe(false);
     expect(stillLive(stamp, { ...connection, gatewayId: "h" })).toBe(false);
     expect(stillLive(stamp, { ...connection, target: 4 })).toBe(false);
     expect(stillLive(stamp, { ...connection, status: "connecting" })).toBe(false);
-    expect(stillLive({ ...stamp, connectedAt: null }, { ...connection, connectedAt: null })).toBe(
-      false,
-    );
+    expect(stillLive({ ...stamp, hello: 0 }, { ...connection, hello: 0 })).toBe(false);
   });
 
   it("when it is used or expires; an answer about another code changes nothing", () => {
     const shown: PhoneScreen = { kind: "made", code: CODE };
     expect(phoneScreenAfter(shown, { kind: "use", code: CODE, use })).toEqual({
       kind: "used",
+      setupId: CODE.setupId,
       use,
       removal: "idle",
     });
@@ -402,5 +415,67 @@ describe("F-506: a code leaves the screen", () => {
       { kind: "unread", code: other },
     ] as const)
       expect(phoneScreenAfter(shown, event)).toBe(shown);
+  });
+
+  it("when any device is approved while it is shown, wherever, saying so and offering another", () => {
+    const made = phoneScreenAfter(
+      { kind: "asking" },
+      { kind: "answer", answer: { kind: "made", code: CODE }, approvals: 4 },
+    );
+    expect(made).toEqual({ kind: "made", code: CODE, approvals: 4 });
+    expect(phoneScreenAfter(made, { kind: "approvals", count: 4 })).toBe(made);
+    const after = phoneScreenAfter(made, { kind: "approvals", count: 5 });
+    expect(after).toEqual({ kind: "approved-elsewhere" });
+    const html = screen(after);
+    expect(APPROVED_ELSEWHERE_LINE).toBe(
+      "A device was approved while this code was shown, so the code isn't shown any more.",
+    );
+    expect(html).toContain(APPROVED_ELSEWHERE_LINE);
+    expect(html).not.toContain(CODE.text);
+    expect(html).not.toContain("phone-qr");
+    expect(buttons(html)).toEqual(["Make a new code", "Close"]);
+  });
+});
+
+describe("F-506: a code that disagrees with its answer", () => {
+  it("is not shown, and the screen says so in one sentence", () => {
+    const after = phoneScreenAfter(
+      { kind: "asking" },
+      { kind: "answer", answer: { kind: "mismatch" } },
+    );
+    expect(after).toEqual({ kind: "mismatch" });
+    const html = screen(after);
+    expect(MISMATCH_LINE).toBe(
+      "The gateway's answer didn't agree with its own code, so no code is shown.",
+    );
+    expect(html).toContain(MISMATCH_LINE);
+    expect(html).not.toContain("phone-qr");
+    expect(buttons(html)).toEqual(["Close"]);
+  });
+
+  it("the host's kinds of failure are one fixed sentence too", () => {
+    for (const kind of ["gone", "elsewhere", "failed"] as const)
+      expect(phoneScreenAfter({ kind: "asking" }, { kind: "answer", answer: { kind } })).toEqual({
+        kind: "offer",
+        error: "failed",
+      });
+  });
+});
+
+describe("F-506: the approve sheet on this screen says only fixed words", () => {
+  it("a refusal, a failed read or a failed removal names none of the gateway's words", () => {
+    const words = (decision: SheetOutcome) => decisionWords(decision, "approve", true);
+    expect(words({ kind: "refused", message: MARKER })).toBe(
+      "The gateway refused. Nothing was approved.",
+    );
+    expect(words({ kind: "unread", message: MARKER })).toBe(
+      "Clawtrate couldn't read the request again before approving it. Nothing was approved.",
+    );
+    expect(words({ kind: "not-sent", message: MARKER })).toBe(
+      "Clawtrate couldn't send this. Nothing was approved.",
+    );
+    expect(words({ kind: "undo-failed", what: ["scopes"], message: MARKER })).not.toContain(MARKER);
+    // Elsewhere the sheet still says the gateway's words.
+    expect(decisionWords({ kind: "refused", message: MARKER })).toContain(MARKER);
   });
 });
