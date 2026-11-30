@@ -1,4 +1,5 @@
 import {
+  botMainConversation,
   isActive,
   listedTasks as listedTasksOf,
   mapSessionRow,
@@ -46,6 +47,18 @@ import {
 } from "./preferences.ts";
 import { Rail } from "./Rail.tsx";
 import { summarize, useSelection } from "./selection.ts";
+import {
+  emptyVisits,
+  historyKeyStep,
+  holdsText,
+  onGateway,
+  scrollsSideways,
+  stepped,
+  swipeStep,
+  visited,
+  type Place,
+  type Swipe,
+} from "./history.ts";
 import { useShowCommands } from "./preferences.ts";
 import { unreadCount } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
@@ -684,6 +697,73 @@ export function Shell({
     [onePane],
   );
   const showList = useCallback(() => setView("list"), []);
+
+  // Back and forward through the places opened in this window (F-625): a bot's conversation or a
+  // task, never Settings. In memory only, and the gateway's: emptied on another gateway.
+  const historyGateway = { target: state.connection.target, gatewayId: state.connection.gatewayId };
+  const [visitsHeld, setVisits] = useState(() => emptyVisits(historyGateway));
+  // The place shown now is the newest, unless it is the one gone back or forward to.
+  const onHere = onGateway(visitsHeld, historyGateway);
+  const visits = bot && task ? visited(onHere, { botId: bot.id, key: task.key }) : onHere;
+  if (visits !== visitsHeld) setVisits(visits);
+  /** Back (-1) or forward (1) to the nearest place that is still there. False when there is none. */
+  const goThrough = (direction: -1 | 1): boolean => {
+    const exists = ({ botId, key }: Place) => {
+      if (!selection.listed.some((each) => each.id === botId)) return false;
+      const tasks = state.tasksByBot[botId];
+      return (
+        botMainConversation(botId, tasks).key === key || (tasks ?? []).some((t) => t.key === key)
+      );
+    };
+    const next = stepped(visits, direction, exists);
+    if (!next) return false;
+    setVisits(next.visits);
+    const { botId, key } = next.place;
+    if (botMainConversation(botId, state.tasksByBot[botId]).key === key) selection.selectBot(botId);
+    else selection.selectTask(botId, key);
+    openDetail();
+    return true;
+  };
+  const historyKeys = useRef({ go: goThrough, blocked: false });
+  useLayoutEffect(() => {
+    historyKeys.current = { go: goThrough, blocked: inert || shellDialogOpen };
+  });
+  useEffect(() => {
+    const mac = isMac();
+    // ⌘[ ⌘] on a Mac, Alt+Left Alt+Right elsewhere. What takes the key first keeps it: Back in
+    // Files, Back to a file, the way back from "Open in <bot>".
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || historyKeys.current.blocked) return;
+      const step = historyKeyStep(event, mac, holdsText(document.activeElement));
+      if (step === 0) return;
+      // ⌘[ goes back to the file first while "Back to <file>" is offered (the handler above).
+      if (
+        mac &&
+        step === -1 &&
+        backLinkRef.current &&
+        !panelRef.current?.contains(document.activeElement)
+      )
+        return;
+      event.preventDefault();
+      historyKeys.current.go(step);
+    };
+    // A two-finger swipe sideways on a trackpad reaches the page as horizontal wheel events.
+    let swipe: Swipe | null = null;
+    const onWheel = (event: WheelEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const next = swipeStep(swipe, event, event.timeStamp, () =>
+        scrollsSideways(target, document.body),
+      );
+      swipe = next.swipe;
+      if (next.step !== 0 && !historyKeys.current.blocked) historyKeys.current.go(next.step);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("wheel", onWheel, { passive: true });
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("wheel", onWheel);
+    };
+  }, []);
 
   // System notifications (docs/design/notifications.md): the host is told which bot is on screen,
   // so a focused window silences that bot alone, and a chosen notification opens its task here,
