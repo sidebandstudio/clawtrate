@@ -13,7 +13,6 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { Select } from "../src/bots/parts.tsx";
 import {
   NotificationsRow,
   NotificationsSwitch,
@@ -257,31 +256,5 @@ describe("quiet hours and a task's own setting, by their exact words", () => {
       expect(renderToStaticMarkup(createElement(BridgeProvider, { bridge, children: child }))).toBe(
         "",
       );
-  });
-});
-
-describe("a task's own Notifications row says its name once", () => {
-  it("F-367 under the group's heading the select shows its value alone, and keeps its name", () => {
-    const html = renderToStaticMarkup(
-      createElement(Select, {
-        label: "Notifications",
-        value: "on",
-        choices: [{ value: "on", label: "On" }],
-        labelShown: false,
-        onChoose: () => {},
-      }),
-    );
-    expect(html).toContain('aria-label="Notifications: On"');
-    expect(html).not.toContain("<small>");
-    expect(
-      renderToStaticMarkup(
-        createElement(Select, {
-          label: "Model",
-          value: "a",
-          choices: [{ value: "a", label: "a" }],
-          onChoose: () => {},
-        }),
-      ),
-    ).toContain("<small>Model</small>");
   });
 });

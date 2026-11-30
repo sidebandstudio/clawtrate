@@ -284,6 +284,8 @@ test.describe("a task's own setting", () => {
     const pane = page.getByTestId("work-panel");
     await expect(pane.getByRole("heading", { name: "Notifications", level: 3 })).toBeVisible();
     await expect(select(page)).toHaveAccessibleName("Notifications: Otto's own (Off)");
+    // Its name once, in the heading: the select shows its value alone.
+    await expect(select(page)).toHaveText("Otto's own (Off)");
     await choose(page, "On");
     await expect(select(page)).toHaveAccessibleName("Notifications: On");
     await expect
