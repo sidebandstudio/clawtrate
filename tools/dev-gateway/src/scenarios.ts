@@ -556,13 +556,17 @@ const NEW_BOT_NAME = {
   id: "name",
   header: "Name",
   question: "What should the new bot be called?",
-  options: [{ label: "Wren" }],
+  // The question tool takes two to four choices; every question also takes a typed answer.
+  options: [{ label: "Wren" }, { label: "Heron" }],
 };
 const NEW_BOT_JOB = {
   id: "job",
   header: "Job",
   question: "What is it for?",
-  options: [{ label: "Keeps my reading list and tells me what to read next." }],
+  options: [
+    { label: "Keeps my reading list and tells me what to read next." },
+    { label: "Plans my week." },
+  ],
 };
 
 const ask = (questions: unknown[]): Step[] => [

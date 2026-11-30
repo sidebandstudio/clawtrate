@@ -231,16 +231,15 @@ test("F-628: the Main Bot makes a bot with the person: two question cards, Made,
   await composer.press("Enter");
 
   // The bot asks with the gateway's own question cards: the name, then what it's for.
-  for (const answer of ["Wren", JOB]) {
-    const card = page.getByTestId("question-card").last();
-    await expect(
-      card.getByRole("radio", { name: new RegExp(`^${answer.slice(0, 20)}`) }),
-    ).toBeVisible({
-      timeout: 60_000,
-    });
-    await card.getByRole("radio", { name: new RegExp(`^${answer.slice(0, 20)}`) }).click();
-    const send = card.getByRole("button", { name: /^Send/ });
-    if (await send.isVisible().catch(() => false)) await send.click();
+  // A choice of a one-question card is its answer, sent at once.
+  for (const [question, answer] of [
+    ["What should the new bot be called?", "Wren"],
+    ["What is it for?", JOB],
+  ] as const) {
+    const card = page.getByRole("region", { name: `Juniper asks: ${question}` });
+    await expect(card).toBeVisible({ timeout: 60_000 });
+    await card.getByRole("radio", { name: answer, exact: true }).click();
+    await expect(card).toHaveCount(0, { timeout: 30_000 });
   }
 
   // Made, with Open and Undo; the bot is on the gateway with its job in its instructions.
