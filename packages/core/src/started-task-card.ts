@@ -90,7 +90,8 @@ export type StartedTaskCard = {
   /**
    * The gateway made the task but its first run didn't start (OpenClaw 2026.11.10's
    * `sessions_create` answering `runStarted: false` with its `runError`): the card keeps the task
-   * and says the brief didn't run, with `reason`.
+   * and says the brief didn't run, with `reason`. Also when the task's row says its first message
+   * failed because the task was still being set up (`Task.stillSettingUp`, #1314), with no reason.
    */
   firstRunFailed: boolean;
   /**
@@ -369,8 +370,11 @@ function startedTaskCard(
   // A task made whose first run didn't start (only `sessions_create` says so): `runStarted: false`
   // with the gateway's `runError`. Without one it is a task made with no message, idle by design
   // (`createSessionsCreateTool` adds `runError` only when a message was given).
+  // A task made whose first message the gateway couldn't run because the task was still being set
+  // up (#1314): its row names that run (`Task.stillSettingUp`). The gateway's words aren't shown.
   const firstRunFailed =
-    accepted && details?.runStarted === false && str(details?.runError) !== null;
+    (accepted && details?.runStarted === false && str(details?.runError) !== null) ||
+    (childRun !== null && task?.stillSettingUp === childRun);
   const labelText = str(args?.label);
   const label = labelText ? cleanLine(labelText, MAX_TITLE_CHARS) || null : null;
   const hasResult = (raw?.result !== null && raw?.result !== undefined) || step.result !== null;
