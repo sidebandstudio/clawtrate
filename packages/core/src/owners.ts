@@ -79,6 +79,14 @@ import {
   MAX_QUEUED_INPUTS,
 } from "./computer.ts";
 import { MAX_STORE_LISTENERS } from "./store.ts";
+import { MAX_INDEXED_SETTINGS, MAX_SCHEMA_SETTING_CHARS } from "./gateway-schema.ts";
+import {
+  MAX_CHOICES,
+  MAX_EDITS_UNDER_WAY,
+  MAX_KEPT_CONTROLS,
+  MAX_SETTING_LABEL_CHARS,
+  MAX_SETTING_PATH_CHARS,
+} from "./gateway-settings.ts";
 import {
   MAX_CHECKED_RUN_CHARS,
   MAX_CHECKED_RUNS,
@@ -456,6 +464,31 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   // What the person typed into the one sign-in under way, in the forms it may come back in, while
   // that sign-in lasts, to scrub the gateway's answers: never in the state, forgotten at its end.
   "accounts.secrets": { max: MAX_SIGNIN_SECRETS, each: MAX_SECRET_JSON_CHARS, row: "bookkeeping" },
+  // OpenClaw's settings (`gateway-settings.ts`): each listed setting's reload kind, looked up when
+  // it is first shown on a connection, and the settings read from the gateway's schema (`gateway-schema.ts`),
+  // both let go on another connection or gateway.
+  "gatewaySettings.reloads": {
+    max: MAX_INDEXED_SETTINGS,
+    each: MAX_SETTING_PATH_CHARS + SHORT,
+    row: "bookkeeping",
+  },
+  "gatewaySettings.latest": {
+    max: MAX_EDITS_UNDER_WAY,
+    each: MAX_SETTING_PATH_CHARS + SHORT,
+    row: "bookkeeping",
+  },
+  "gatewaySettings.schemaSettings": {
+    max: MAX_INDEXED_SETTINGS,
+    each: MAX_SCHEMA_SETTING_CHARS,
+    row: "bookkeeping",
+  },
+  // The control of each setting with an edit waiting, written or under way: a switch, or a choice
+  // of at most `MAX_CHOICES` values no longer than a label, to say its value in the foot.
+  "gatewaySettings.controls": {
+    max: MAX_KEPT_CONTROLS,
+    each: MAX_SETTING_PATH_CHARS + MAX_CHOICES * (MAX_SETTING_LABEL_CHARS + 3) + SHORT,
+    row: "bookkeeping",
+  },
   // Names bots wrote for themselves (`bot-names.ts`): one line per listed bot, the reads under
   // way (one per bot, within the file reads), the bots whose file is too long to read, and the
   // runs this device started with the first characters of what it sent, to judge whose ask a

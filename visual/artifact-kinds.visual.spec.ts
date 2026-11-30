@@ -1,7 +1,7 @@
 // More kinds of file a bot hands over, open in the Work pane (work-pane.md, section 13; #1370,
-// F-307): a table with its header held at the top, JSON laid out, JSON that doesn't parse and
-// JSON nested too deep, and an SVG drawn as a picture that runs and loads nothing. Dark, at 1440
-// and phone width.
+// F-307, F-117): a table with its header held at the top, JSON laid out, JSON that doesn't parse
+// and JSON nested too deep, an SVG drawn as a picture that runs and loads nothing, a recording
+// and a video that play only when asked, at the speed chosen last. Dark, at 1440 and phone width.
 // The scene is apps/desktop/src/fixture/bot-kinds.ts, all of it made up.
 import { expect as pictureOnly, test, type Page } from "@playwright/test";
 import { KINDS_SVG } from "../apps/desktop/src/fixture/bot-kinds.ts";
@@ -32,6 +32,17 @@ async function rest(page: Page) {
   await page.mouse.move(0, 0);
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await settle(page);
+}
+
+/** The pane's player, once it has read its media's length. */
+async function loaded(page: Page) {
+  const player = reader(page).locator("audio, video");
+  await expect
+    .poll(() => player.evaluate((media: HTMLMediaElement) => media.readyState), {
+      timeout: 15_000,
+    })
+    .toBeGreaterThanOrEqual(1);
+  return player;
 }
 
 for (const size of [WIDE, PHONE]) {
@@ -71,6 +82,30 @@ for (const size of [WIDE, PHONE]) {
         .toBe(320);
       await rest(page);
       await expect(page).toHaveScreenshot(`artifact-svg-dark-${size.name}.png`);
+    });
+
+    test("#1370 F-117: a recording, with its speed, matches its baseline", async ({ page }) => {
+      await open(page);
+      await show(page, "trail-tone.wav", "audio");
+      await loaded(page);
+      await rest(page);
+      await expect(page).toHaveScreenshot(`artifact-audio-dark-${size.name}.png`);
+    });
+
+    test("#1370 F-117: a video, with its speed, matches its baseline", async ({ page }) => {
+      await open(page);
+      await show(page, "ridge-clip.webm", "video");
+      const video = await loaded(page);
+      // All of it is read, so its first frame is drawn, not the player's loading mark.
+      await expect
+        .poll(() => video.evaluate((media: HTMLMediaElement) => media.readyState), {
+          timeout: 15_000,
+        })
+        .toBe(4);
+      // The player takes its loading mark away a moment after that.
+      await page.waitForTimeout(2_000);
+      await rest(page);
+      await expect(page).toHaveScreenshot(`artifact-video-dark-${size.name}.png`);
     });
   });
 }
@@ -118,6 +153,22 @@ test.describe("artifact kinds states 1440", () => {
     );
     await rest(page);
     await expect(page).toHaveScreenshot("artifact-json-deep-dark-1440.png");
+  });
+
+  test("F-117: the speed menu matches its baseline", async ({ page }) => {
+    await open(page);
+    await show(page, "trail-tone.wav", "audio");
+    await loaded(page);
+    await reader(page).getByRole("button", { name: "Playback speed, 1×" }).click();
+    const menu = page.getByRole("menu", { name: "Playback speed" });
+    await expect(menu.getByRole("menuitemradio")).toHaveText(["0.5×", "1×", "1.5×", "2×"]);
+    await expect(menu.getByRole("menuitemradio", { name: "1×" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await page.mouse.move(0, 0);
+    await settle(page);
+    await expect(page).toHaveScreenshot("artifact-speed-menu-dark-1440.png");
   });
 });
 
@@ -179,5 +230,42 @@ test.describe("artifact kinds behaviour", () => {
     const after = (await head.boundingBox())!;
     expect(after.y).toBe(before.y);
     await expect(head).toBeInViewport();
+  });
+
+  test("F-117: nothing plays until asked; it plays and pauses, its position moves, and the speed chosen is kept for the next one", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "trail-tone.wav", "audio");
+    const audio = await loaded(page);
+    expect(await audio.getAttribute("src")).toMatch(/^data:audio\/wav;base64,/);
+    await page.waitForTimeout(500);
+    expect(await audio.evaluate((media: HTMLMediaElement) => media.paused)).toBe(true);
+    expect(await audio.evaluate((media: HTMLMediaElement) => media.currentTime)).toBe(0);
+    expect(await audio.evaluate((media: HTMLMediaElement) => media.duration)).toBeCloseTo(1.5, 1);
+    // The position can be moved.
+    await audio.evaluate((media: HTMLMediaElement) => (media.currentTime = 0.75));
+    await expect
+      .poll(() => audio.evaluate((media: HTMLMediaElement) => media.currentTime))
+      .toBe(0.75);
+    // The speed, from its menu.
+    await reader(page).getByRole("button", { name: "Playback speed, 1×" }).click();
+    await page.getByRole("menuitemradio", { name: "2×" }).click();
+    await expect(reader(page).getByRole("button", { name: "Playback speed, 2×" })).toBeFocused();
+    expect(await audio.evaluate((media: HTMLMediaElement) => media.playbackRate)).toBe(2);
+    // Plays when asked, and pauses.
+    await audio.evaluate((media: HTMLMediaElement) => media.play());
+    await expect.poll(() => audio.evaluate((media: HTMLMediaElement) => media.paused)).toBe(false);
+    await audio.evaluate((media: HTMLMediaElement) => media.pause());
+    expect(await audio.evaluate((media: HTMLMediaElement) => media.paused)).toBe(true);
+
+    // The next one, a video, starts at the speed kept, and doesn't play by itself either.
+    await show(page, "ridge-clip.webm", "video");
+    const video = await loaded(page);
+    expect(await video.getAttribute("src")).toMatch(/^data:video\/webm;base64,/);
+    await expect(reader(page).getByRole("button", { name: "Playback speed, 2×" })).toBeVisible();
+    expect(await video.evaluate((media: HTMLMediaElement) => media.playbackRate)).toBe(2);
+    expect(await video.evaluate((media: HTMLMediaElement) => media.paused)).toBe(true);
+    expect(await video.evaluate((media: HTMLMediaElement) => media.autoplay)).toBe(false);
   });
 });

@@ -15,8 +15,12 @@
   - region "OpenClaw":
     - button "Close settings"
     - heading "OpenClaw" [level=3]
-    - paragraph: Couldn't load the gateway's accounts
-    - button "Try again"
+    - tablist "OpenClaw settings":
+      - tab "Models" [selected]
+      - tab "All OpenClaw settings"
+    - tabpanel "Models":
+      - paragraph: Couldn't load the gateway's accounts
+      - button "Try again"
   - status
 - navigation "Bots":
   - button "Routines"

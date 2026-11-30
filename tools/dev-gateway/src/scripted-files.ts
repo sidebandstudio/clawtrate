@@ -89,3 +89,15 @@ export const ATTACH_PAGE = `<!doctype html>
 /** The loop's legs as JSON: a kind of code the gateway hands over (`application/json`). */
 export const ATTACH_CODE =
   '{\n  "route": "Ridge loop",\n  "km": 12.4,\n  "legs": [\n    {\n      "from": "Lake car park",\n      "to": "Fern gully",\n      "km": 3.1,\n      "climb_m": 120,\n      "note": "Muddy after rain"\n    },\n    {\n      "from": "Fern gully",\n      "to": "Ridge top",\n      "km": 2.9,\n      "climb_m": 410,\n      "note": "Best view, windy"\n    },\n    {\n      "from": "Ridge top",\n      "to": "Old mill",\n      "km": 3.2,\n      "climb_m": 90,\n      "note": "Shade for lunch"\n    },\n    {\n      "from": "Old mill",\n      "to": "Lake car park",\n      "km": 3.2,\n      "climb_m": 20,\n      "note": "Back where you started"\n    }\n  ],\n  "split": {\n    "parts": 2,\n    "by": "effort",\n    "climb_per_km": 100\n  }\n}\n';
+
+/** Where `#attach-table` writes its table and its map, relative to the bot's workspace. */
+export const ATTACH_TABLE_PATH = "reports/loop-stops.csv";
+export const ATTACH_SVG_PATH = "reports/loop-map.svg";
+/** What the bot says above its `MEDIA:` lines. */
+export const ATTACH_TABLE_TEXT = "Here are the stops and the map.";
+/** A table with a quoted field, a quote inside one, a line break inside one and an empty field. */
+export const ATTACH_TABLE =
+  'stop,km,note\r\nLake car park,0,"Water, toilets"\r\nFern gully,3.1,"Muddy;\r\nboots advised"\r\nRidge top,6.0,"Best view, ""windy"""\r\nOld mill,9.2,\r\n';
+/** A made-up map that tries a script and an outside picture. */
+export const ATTACH_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><script>document.title = "ran"</script><rect width="120" height="80" fill="#1f4e45"/><image href="https://pictures.example/outside.png" width="1" height="1"/></svg>\n';

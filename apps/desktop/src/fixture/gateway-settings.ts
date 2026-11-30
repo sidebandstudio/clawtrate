@@ -9,8 +9,19 @@
 //   &settings=unconfirmed  saved, but no read showed it running
 //   &settings=changedsince saved, then changed on another device
 //   &settings=latched      two changes wait, and the host refuses Discard: a Save holds its latch
+//
+// All OpenClaw settings answers its search from a small made-up schema, through core's own
+// `searchSettings` and `rowOf`, so a row shows what the real one would: a secret only as set.
 
 import {
+  changeRefusal,
+  rowOf,
+  searchSettings,
+  settingProblem,
+  type SchemaSetting,
+  type SettingsSearch,
+  type SettingsStamp,
+  type SettingValue,
   SAVE_UNDER_WAY,
   SETTLE_OUT_OF_DATE,
   SINCE_CHANGED,
@@ -115,6 +126,138 @@ function saved(now: number, gatewayId: string | null): NonNullable<GatewaySettin
   };
 }
 
+const setting = (over: Partial<SchemaSetting> & Pick<SchemaSetting, "path">): SchemaSetting => ({
+  label: null,
+  help: null,
+  group: "Gateway",
+  kind: "listed",
+  check: {},
+  secret: false,
+  owner: null,
+  ...over,
+});
+
+/** The made-up schema All OpenClaw settings lists in the fixture, in its order. */
+const SCHEMA: SchemaSetting[] = [
+  setting({
+    path: "gateway.bind",
+    label: "Who can reach OpenClaw",
+    help: "Which networks can connect to your OpenClaw. This computer only is the safest.",
+    kind: "choice",
+    check: { choices: ["loopback", "lan", "tailnet", "auto", "custom"] },
+  }),
+  setting({
+    path: "gateway.port",
+    label: "Port",
+    help: "The number other devices use to reach OpenClaw on this computer.",
+    kind: "number",
+    check: { integer: true, min: 1, max: 65535 },
+  }),
+  setting({ path: "gateway.auth.token", label: "Sign-in token", secret: true }),
+  setting({
+    path: "gateway.tls.enabled",
+    label: "Use TLS",
+    help: "OpenClaw takes encrypted connections only.",
+    kind: "switch",
+  }),
+  setting({
+    path: "discovery.mdns.mode",
+    label: "Show OpenClaw to nearby devices",
+    help: "Lets apps on your network find OpenClaw without typing its address.",
+    kind: "choice",
+    check: { choices: ["off", "minimal", "full"] },
+  }),
+  setting({ path: "gateway.projects.nativeGitHubSearch", kind: "switch" }),
+  setting({
+    path: "browser.tabCleanup.enabled",
+    label: "Close the browser's idle tabs",
+    help: "Closes tabs OpenClaw's browser hasn't used for a while.",
+    group: "Browser",
+    kind: "switch",
+  }),
+  setting({
+    path: "memory.search.cache.enabled",
+    label: "Keep memory search's cache",
+    help: "Keeps what memory search worked out, so it reindexes faster.",
+    group: "Memory",
+    kind: "switch",
+  }),
+  setting({
+    path: "messages.ackReaction",
+    label: "Reaction when a message arrives",
+    group: "Messages",
+    kind: "text",
+    check: { maxLength: 200 },
+  }),
+  setting({
+    path: "messages.groupChat.mentionOnly",
+    label: "Answer in groups only when mentioned",
+    group: "Messages",
+    kind: "switch",
+  }),
+  setting({
+    path: "agents.defaults.model",
+    label: "Default model",
+    group: "Agents",
+    kind: "text",
+    owner: "Models",
+  }),
+];
+
+/** What the fixture's gateway holds: made-up values, a secret only as the redaction marker. */
+const values = new Map<string, SettingValue>([
+  ["gateway.bind", "loopback"],
+  ["gateway.port", 18790],
+  ["gateway.auth.token", "__OPENCLAW_REDACTED__"],
+  ["gateway.tls.enabled", false],
+  ["discovery.mdns.mode", "off"],
+  ["browser.tabCleanup.enabled", true],
+  ["memory.search.cache.enabled", false],
+  ["messages.ackReaction", "👀"],
+  ["messages.groupChat.mentionOnly", true],
+  ["agents.defaults.model", "openai/gpt-5.5"],
+]);
+const RESTARTS = new Set([
+  "gateway.bind",
+  "gateway.port",
+  "gateway.tls.enabled",
+  "discovery.mdns.mode",
+  "browser.tabCleanup.enabled",
+  "memory.search.cache.enabled",
+]);
+
+/** The group sizes a whole schema has, made up. */
+const GROUP_TOTALS: Record<string, number> = {
+  Gateway: 212,
+  Browser: 14,
+  Memory: 40,
+  Messages: 31,
+  Agents: 165,
+};
+
+function searchFixture(query: string, stamp: SettingsStamp): SettingsSearch {
+  const found = searchSettings(SCHEMA, query);
+  return {
+    rows: found.shown.map((each) =>
+      rowOf(
+        each,
+        values.has(each.path)
+          ? { value: values.get(each.path)!, set: true }
+          : { value: null, set: false },
+        RESTARTS.has(each.path) ? "restart" : "hot",
+      ),
+    ),
+    groups: found.groups.map((group) => ({
+      ...group,
+      total: GROUP_TOTALS[group.group] ?? group.total,
+    })),
+    matched: found.matched,
+    total: 3_215,
+    more: false,
+    stamp,
+  };
+}
+
 /** The foot's commands, answered as the engine would on a gateway nobody else writes. */
 export function gatewaySettingsCommand(
   command: BridgeCommand,
@@ -165,8 +308,38 @@ export function gatewaySettingsCommand(
       });
       return Promise.resolve();
     }
-    case "changeGatewaySetting":
-      return Promise.reject(new Error("The fixture has no setting to change here."));
+    case "searchGatewaySettings":
+      return Promise.resolve(searchFixture(command.query, command.stamp));
+    case "changeGatewaySetting": {
+      // As the bridge: the rule the rows were offered by.
+      const found = SCHEMA.find((each) => each.path === command.path);
+      const refused = changeRefusal(found);
+      if (refused || !found) return Promise.reject(new Error(refused ?? ""));
+      const problem = settingProblem(found, command.value);
+      if (problem) return Promise.reject(new Error(problem));
+      const label = found.label ?? found.path;
+      if (!RESTARTS.has(found.path)) {
+        values.set(found.path, command.value);
+        put({
+          ...current,
+          save: {
+            ...saved(Date.now(), current.gatewayId),
+            restart: false,
+            written: [{ path: found.path, label, value: command.value }],
+          },
+        });
+        return Promise.resolve("applied");
+      }
+      const baseline = { value: values.get(found.path) ?? null, set: values.has(found.path) };
+      put({
+        ...current,
+        staged: [
+          ...current.staged.filter((each) => each.path !== found.path),
+          { path: found.path, label, value: command.value, baseline },
+        ],
+      });
+      return Promise.resolve("staged");
+    }
     default:
       return undefined;
   }
