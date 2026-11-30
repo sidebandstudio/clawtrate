@@ -238,6 +238,11 @@ test("F-048: with every box ticked, the copy has each setting, read back from th
   const copy = `${SOURCE} copy`;
   names.add(copy);
   await expect(dialog.getByTestId("copy-name")).toHaveValue(copy);
+  // Clawtrate's own guide writer adds its section to the newly listed source; the press reads
+  // the source again, so it waits for that section to land rather than race it.
+  await expect
+    .poll(async () => (await fileOf(sourceId, "AGENTS.md")).hash, { timeout: 60_000 })
+    .not.toBe(sha(AGENTS));
   await dialog.getByTestId("copy-send").click();
   await expect(
     dialog.getByRole("heading", { name: "New bot with the selected settings" }),
