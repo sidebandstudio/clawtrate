@@ -383,12 +383,55 @@ export const SETTLE_OUT_OF_DATE = "That choice is out of date. Look at the chang
 export const CHANGED_SINCE_SHOWN =
   "Changed on another device since this was shown. Nothing was changed.";
 const UNKNOWN_SETTING = "OpenClaw doesn't have that setting.";
+/** A lookup that failed for any reason but "no such setting": nothing unchecked waits. */
+export const NOT_CHECKED =
+  "Clawtrate couldn't check this setting with OpenClaw. Nothing was changed.";
+/** A value with more parts than can be looked up for a secret inside them. */
+export const TOO_MANY_PARTS =
+  "That value has too many parts for Clawtrate to check. Nothing was changed.";
+/** Said in place of OpenClaw's words when they aren't safe to show. */
+export const REFUSED = "OpenClaw refused this change. Nothing was changed.";
+/** What was waiting changed while a save read the config: nothing is sent. */
+export const WAITING_CHANGED = "The changes waiting changed while saving. Nothing was changed.";
+/** A change over or under a setting already waiting. */
+export const overlapsWaiting = (label: string) =>
+  `${label} is waiting to be saved and overlaps this change. Save or discard it first.`;
 /** The most parts of a value whose own schema is looked up for a secret inside it. */
 const MAX_NESTED_LOOKUPS = 32;
+/** A run of this many characters with no space is the shape of a key or a token. */
+const CREDENTIAL_RUN = /\S{20,}/;
+/** A waiting text this long or longer is never repeated in OpenClaw's words. */
+const MIN_ECHO_CHARS = 4;
 
-/** An error as it may cross the bridge: the scrubbed, bounded words the engine keeps. */
-function kept(error: unknown, scrub: (text: string) => string): Error {
-  return new Error(cut(scrub(errorText(error)), MAX_SETTING_ISSUE_CHARS));
+/** Every text inside a value, at every depth. */
+function textsWithin(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(textsWithin);
+  const record = asRecord(value);
+  return record ? Object.values(record).flatMap(textsWithin) : [];
+}
+
+/**
+ * OpenClaw's words, as they may be kept and shown: scrubbed of the credentials the client holds,
+ * one line and bounded; null when they repeat a value waiting to be saved or hold a run with the
+ * shape of a key or token, so they are dropped for a fixed sentence.
+ */
+export function safeWords(
+  text: string,
+  waiting: readonly SettingValue[],
+  scrub: (text: string) => string,
+): string | null {
+  const line = scrub(text).replace(/\s+/g, " ").trim();
+  if (!line || CREDENTIAL_RUN.test(line)) return null;
+  const echoed = waiting
+    .flatMap(textsWithin)
+    .some((each) => each.length >= MIN_ECHO_CHARS && line.includes(each));
+  return echoed ? null : cut(line, MAX_SETTING_ISSUE_CHARS);
+}
+
+/** An error as it may cross the bridge: the same safe words the engine keeps, or a fixed sentence. */
+function kept(error: unknown, scrub: (text: string) => string, waiting: SettingValue[]): Error {
+  return new Error(safeWords(errorText(error), waiting, scrub) ?? REFUSED);
 }
 
 export class GatewaySettingsEngine {
@@ -428,15 +471,19 @@ export class GatewaySettingsEngine {
     label: string | null;
     sensitive: boolean;
     missing: boolean;
+    failed: boolean;
     children: Array<{ key: string; sensitive: boolean }>;
   }> {
     let missing = false;
+    let failed = false;
     const answer = await this.ctx
       .request("config.schema.lookup", { path })
       .then(asRecord, (error) => {
         missing = /path not found/i.test(errorText(error));
+        failed = !missing;
         return null;
       });
+    if (!missing && !answer) failed = true;
     const hint = asRecord(answer?.hint);
     const kind = typeof answer?.reloadKind === "string" ? answer.reloadKind : null;
     const label = typeof hint?.label === "string" && hint.label.trim() ? hint.label.trim() : null;
@@ -448,30 +495,44 @@ export class GatewaySettingsEngine {
             : [];
         })
       : [];
-    return { kind, label, sensitive: hint?.sensitive === true, missing, children };
+    return { kind, label, sensitive: hint?.sensitive === true, missing, failed, children };
   }
 
   /**
-   * Whether the schema marks a field inside `value` sensitive, at any depth: each object in it is
-   * looked up for its children's hints. A value with more objects than can be looked up is
-   * treated as holding one.
+   * Whether the schema marks a field inside `value` sensitive, at any depth: each object and each
+   * list item in it is looked up by its own path (a list item by its index, as OpenClaw's lookup
+   * resolves it), for its own hint and its children's. A lookup that fails, or more parts than
+   * can be looked up, refuses the edit.
    */
   private async secretWithin(path: string, value: SettingValue): Promise<boolean> {
-    const objects: Array<{ path: string; keys: string[] }> = [];
+    const parts: Array<{ path: string; keys: string[] }> = [];
     const walk = (at: string, node: unknown) => {
-      if (Array.isArray(node)) return node.forEach((each) => walk(at, each));
+      if (Array.isArray(node)) {
+        node.forEach((each, index) => {
+          parts.push({ path: `${at}.${index}`, keys: Object.keys(asRecord(each) ?? {}) });
+          walkInside(`${at}.${index}`, each);
+        });
+        return;
+      }
+      if (!asRecord(node)) return;
+      parts.push({ path: at, keys: Object.keys(asRecord(node)!) });
+      walkInside(at, node);
+    };
+    const walkInside = (at: string, node: unknown) => {
+      if (Array.isArray(node)) return walk(at, node);
       const record = asRecord(node);
       if (!record) return;
-      objects.push({ path: at, keys: Object.keys(record) });
-      for (const [key, each] of Object.entries(record)) walk(`${at}.${key}`, each);
+      for (const [key, each] of Object.entries(record))
+        if (Array.isArray(each) || asRecord(each)) walk(`${at}.${key}`, each);
     };
     walk(path, value);
-    if (objects.length > MAX_NESTED_LOOKUPS) return true;
-    for (const object of objects) {
-      const { sensitive, children } = await this.lookup(object.path);
-      if (sensitive && object.path !== path) return true;
+    if (parts.length > MAX_NESTED_LOOKUPS) throw new Error(TOO_MANY_PARTS);
+    for (const part of parts) {
+      const { sensitive, children, failed, missing } = await this.lookup(part.path);
+      if (failed || missing) throw new Error(NOT_CHECKED);
+      if (sensitive && part.path !== path) return true;
       if (
-        object.keys.some((key) =>
+        part.keys.some((key) =>
           children.some((child) => (child.key === key || child.key === "*") && child.sensitive),
         )
       )
@@ -497,7 +558,7 @@ export class GatewaySettingsEngine {
     try {
       return await this.changeNow(path, value, shown, label, beforeSend);
     } catch (error) {
-      throw kept(error, this.ctx.scrub);
+      throw kept(error, this.ctx.scrub, [value, shown.value, ...this.waitingValues()]);
     }
   }
 
@@ -513,6 +574,7 @@ export class GatewaySettingsEngine {
     if (problem) throw new Error(problem);
     const owner = ownedElsewhere(path);
     if (owner) throw new Error(`This setting is changed in ${owner}.`);
+    this.refuseOverlap(path);
     if (
       JSON.stringify(value).length > MAX_SETTING_VALUE_CHARS ||
       JSON.stringify(shown.value).length > MAX_SETTING_VALUE_CHARS
@@ -535,6 +597,8 @@ export class GatewaySettingsEngine {
     if (this.resets !== resets || this.ctx.gatewayNow() !== gatewayId)
       throw new Error("The connection changed before saving.");
     if (hint.missing) throw new Error(UNKNOWN_SETTING);
+    // A setting whose schema couldn't be read can't be checked: nothing unchecked waits.
+    if (hint.failed) throw new Error(NOT_CHECKED);
     const current = valueAt(read.config, path);
     if (hint.sensitive || holdsSecret(current.value) || (await this.secretWithin(path, value)))
       throw new Error(SECRET_REFUSED);
@@ -558,6 +622,7 @@ export class GatewaySettingsEngine {
       }
       return "applied";
     }
+    this.refuseOverlap(path);
     const staged = this.ctx.get().staged;
     const earlier = staged.find((each) => each.path === path);
     // The baseline is what the person saw: the gateway's value now never takes its place.
@@ -587,9 +652,32 @@ export class GatewaySettingsEngine {
     return back ? "unstaged" : "staged";
   }
 
-  /** Every staged edit is set aside; nothing is written. */
+  /**
+   * A change over or under a setting already waiting is refused: each waiting setting is written
+   * with exactly the value chosen for it.
+   */
+  private refuseOverlap(path: string): void {
+    const other = this.ctx
+      .get()
+      .staged.find(
+        (each) =>
+          each.path !== path &&
+          (each.path.startsWith(`${path}.`) || path.startsWith(`${each.path}.`)),
+      );
+    if (other) throw new Error(overlapsWaiting(other.label));
+  }
+
+  /** Every value waiting: OpenClaw's words that repeat one are never kept or shown. */
+  private waitingValues(): SettingValue[] {
+    return this.ctx.get().staged.map((each) => each.value);
+  }
+
+  /**
+   * Every staged edit is set aside; nothing is written. Refused while a save holds its latch: the
+   * foot never shows the changes gone while a save of them goes out.
+   */
   discard(): void {
-    if (this.saveUnderWay()) throw new Error("A save is under way. Try again when it has ended.");
+    if (this.writing || this.saveUnderWay()) throw new Error(SAVE_UNDER_WAY);
     this.ctx.update((state) => ({ ...state, staged: [] }));
   }
 
@@ -624,7 +712,7 @@ export class GatewaySettingsEngine {
     try {
       await this.saveNow(beforeSend);
     } catch (error) {
-      throw kept(error, this.ctx.scrub);
+      throw kept(error, this.ctx.scrub, this.waitingValues());
     }
   }
 
@@ -661,11 +749,34 @@ export class GatewaySettingsEngine {
       }
       if (staged.some((each) => holdsSecret(valueAt(read.config, each.path).value)))
         throw new Error(SECRET_REFUSED);
+      // Each waiting setting is checked once more against the owners before the patch is built.
+      for (const each of staged) {
+        const problem = settingPathProblem(each.path);
+        if (problem) throw new Error(problem);
+        const owner = ownedElsewhere(each.path);
+        if (owner) throw new Error(`This setting is changed in ${owner}.`);
+      }
+      // What is sent is what waits at the moment it leaves: nothing the foot no longer shows.
+      const sending = staged.map(({ path, value }) => ({ path, value }));
+      const stillWaiting = () => {
+        const now = this.ctx.get().staged;
+        return (
+          now.length === sending.length &&
+          now.every(
+            (each, i) =>
+              !each.since &&
+              each.path === sending[i]!.path &&
+              sameJson(each.value, sending[i]!.value),
+          )
+        );
+      };
+      if (!stillWaiting()) throw new Error(WAITING_CHANGED);
       await this.write(
         staged.map(({ path, label, value }) => ({ path, label, value })),
         read,
         true,
         beforeSend,
+        stillWaiting,
       );
     } finally {
       if (this.resets === resets) this.writing = false;
@@ -686,9 +797,11 @@ export class GatewaySettingsEngine {
     read: RawRecord & { config: RawRecord; hash: string },
     restart: boolean,
     beforeSend?: (sent: boolean) => void,
+    stillWaiting: () => boolean = () => true,
   ): Promise<void> {
     const ctx = this.ctx;
     const resets = this.resets;
+    const waiting = [...edits.map((edit) => edit.value), ...this.waitingValues()];
     const gatewayId = ctx.gatewayNow();
     const retired = () => this.resets !== resets;
     let patch: RawRecord = {};
@@ -716,9 +829,11 @@ export class GatewaySettingsEngine {
     };
     let acknowledged = false;
     let reply: RawRecord | null = null;
+    if (!stillWaiting()) throw new Error(WAITING_CHANGED);
     ctx.update((state) => ({ ...state, save }));
     try {
       beforeSend?.(false);
+      if (!stillWaiting()) throw new Error(WAITING_CHANGED);
     } catch (error) {
       ctx.update((state) => ({ ...state, save: null }));
       throw error;
@@ -737,7 +852,7 @@ export class GatewaySettingsEngine {
         // The answer was lost: the write may have landed. It is read back, never sent again.
         ctx.update((state) => ({ ...state, staged: withoutWritten(state.staged, edits) }));
       } else {
-        if (retired()) throw kept(error, ctx.scrub);
+        if (retired()) throw kept(error, ctx.scrub, waiting);
         const said = errorText(error);
         const stale = /changed since last load|config changed/i.test(said);
         const issues = issuesOf(error);
@@ -752,15 +867,15 @@ export class GatewaySettingsEngine {
           : stale
             ? "Changed on another device while saving. Nothing was changed."
             : placed
-              ? "OpenClaw refused this change. Nothing was changed."
-              : cut(ctx.scrub(said), MAX_SETTING_ISSUE_CHARS);
+              ? REFUSED
+              : (safeWords(said, waiting, ctx.scrub) ?? REFUSED);
         ctx.update((state) => ({
           ...state,
           staged: state.staged.map((each) => {
             const issue = issueFor(each.path);
             const { issue: _, ...rest } = each;
             return issue
-              ? { ...rest, issue: cut(ctx.scrub(issue), MAX_SETTING_ISSUE_CHARS) }
+              ? { ...rest, issue: safeWords(issue, waiting, ctx.scrub) ?? REFUSED }
               : rest;
           }),
           save: { ...save, status: "failed", error: line, at: ctx.now() },
