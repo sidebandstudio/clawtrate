@@ -44,6 +44,7 @@ import {
   TAG,
 } from "./menu-rows.ts";
 import { drawable, previewOf } from "./picture-preview.ts";
+import { OpenableAttachment } from "./PictureViewer.tsx";
 
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
 
@@ -70,6 +71,8 @@ type Attached = {
    * Kept apart from `file`, which is let go once the host holds it.
    */
   drawing: File | null;
+  /** The picture itself, while its tile is shown: the thumbnail opens it larger (#1369). */
+  picture: File | null;
 };
 
 // Drafts are the person's unsent words: kept per gateway and task for this
@@ -684,6 +687,7 @@ export function Composer({
       error: null,
       preview: null,
       drawing: drawable(file) ? file : null,
+      picture: drawable(file) ? file : null,
     }));
     setFiles((current) => [...current, ...added]);
   }, []);
@@ -707,7 +711,12 @@ export function Composer({
       .then((preview) => {
         setDrawn((count) => count + 1);
         setFiles((current) =>
-          current.map((each) => (each.key === key ? { ...each, preview, drawing: null } : each)),
+          current.map((each) =>
+            // One that can't be decoded is a chip, and has no picture to open.
+            each.key === key
+              ? { ...each, preview, drawing: null, picture: preview ? each.picture : null }
+              : each,
+          ),
         );
       });
   }, [files, drawn]);
@@ -796,6 +805,7 @@ export function Composer({
               error: null,
               preview: null,
               drawing: null,
+              picture: null,
             })),
           ]);
         }}
@@ -1057,15 +1067,21 @@ export function Composer({
                     {asTile(file) ? (
                       <>
                         {file.preview ? (
-                          <img
-                            className="chip-preview"
-                            src={file.preview}
-                            alt=""
-                            // Its title is for the pointer; a screen reader reads the tile's words.
-                            aria-hidden="true"
-                            title={`${file.name}, ${size(file.bytes)}`}
-                            data-testid="chip-preview"
-                          />
+                          <OpenableAttachment
+                            name={file.name}
+                            mimeType={file.mimeType}
+                            picture={file.picture}
+                          >
+                            <img
+                              className="chip-preview"
+                              src={file.preview}
+                              alt=""
+                              // Its title is for the pointer; a screen reader reads the tile's words.
+                              aria-hidden="true"
+                              title={`${file.name}, ${size(file.bytes)}`}
+                              data-testid="chip-preview"
+                            />
+                          </OpenableAttachment>
                         ) : (
                           <span className="chip-preview" data-testid="chip-drawing" />
                         )}
