@@ -13,7 +13,8 @@
 // phone is Clawtrate's core client in this process, redeeming the code; every development
 // instance keeps local auto-approval off, so its request waits as one from a phone does, and the
 // desktop approves it by the phone's own code. A device that says it is OpenClaw's own phone app
-// is let in by a code alone; the desktop sees the code used and removes that device.
+// is let in by a code alone; the screen's own steps, driven here against the desktop's client in
+// the order the gateway's news comes, end on the code used, and Remove it removes that device.
 //
 // No code is printed or written anywhere: the test reads it in memory only, and compares it only
 // as a boolean it computes, never as a matcher's argument. Across cases only a setup id is kept.
@@ -38,6 +39,14 @@ import type { PhoneCode, PhoneCodeRead } from "../packages/core/src/phone-code.t
 import { gatewayStamp, type PhoneStamp } from "../packages/core/src/types.ts";
 import { startHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import { SetupController, type Confirmation } from "../apps/desktop/src/setup/controller.ts";
+import {
+  followedOf,
+  followPhoneCode,
+  phoneScreenAfter,
+  stillLive,
+  type PhoneEvent,
+  type PhoneScreen,
+} from "../packages/ui/src/phone-screen.ts";
 import { instancePorts, openInstance, readDevConnection } from "../tools/dev-gateway/src/cli.ts";
 import { parseJsonOutput } from "../tools/dev-gateway/src/env.ts";
 import { newRunId, ownIdentity } from "../tools/dev-gateway/src/state-guard.ts";
@@ -120,6 +129,67 @@ const stampNow = (): PhoneStamp => ({
 
 /** Whether a read says the code was used (the use itself is only named fields, never compared whole). */
 const usedIn = (read: PhoneCodeRead) => read.kind === "read" && read.use.used;
+
+/**
+ * Connect a phone's screen as the desktop's view runs it, showing `code`: its own steps, told at
+ * each change of the client's state whether the connection is still the one it was opened on and
+ * how many approvals the client knows of, and following the code's use on that connection.
+ * `kinds` keeps each screen it passed through, in order.
+ */
+function screenWith(code: PhoneCode) {
+  const stamp = stampNow();
+  let screen: PhoneScreen = phoneScreenAfter(
+    { kind: "asking" },
+    {
+      kind: "answer",
+      answer: { kind: "made", code },
+      approvals: desktop.state.deviceRequests?.approvals ?? 0,
+    },
+  );
+  const kinds: string[] = [screen.kind];
+  let following: string | null = null;
+  let stop: (() => void) | null = null;
+  const sync = () => {
+    const followed = followedOf(screen);
+    if ((followed?.setupId ?? null) === following) return;
+    stop?.();
+    stop = null;
+    following = followed?.setupId ?? null;
+    if (followed)
+      stop = followPhoneCode(
+        (setupId, on) => desktop.readPhoneCodeUse(setupId, on),
+        followed,
+        stamp,
+        tell,
+      );
+  };
+  const tell = (event: PhoneEvent) => {
+    screen = phoneScreenAfter(screen, event);
+    if (kinds.at(-1) !== screen.kind) kinds.push(screen.kind);
+    sync();
+  };
+  sync();
+  const unsubscribe = desktop.store.subscribe(() => {
+    const { connection, deviceRequests } = desktop.state;
+    if (followedOf(screen) === null) return;
+    tell(
+      stillLive(stamp, connection)
+        ? { kind: "approvals", count: deviceRequests?.approvals ?? 0 }
+        : { kind: "gone" },
+    );
+  });
+  return {
+    stamp,
+    kinds,
+    get screen() {
+      return screen;
+    },
+    end() {
+      unsubscribe();
+      stop?.();
+    },
+  };
+}
 
 async function makeCode() {
   const answer = await setup.phoneCode(stampNow());
@@ -314,6 +384,8 @@ test("F-506: with an encrypted address, the gateway makes a limited code, and a 
 test("F-506: a code that let a device in by itself is reported used, with its name, and Remove it ends that device", async () => {
   test.setTimeout(180_000);
   const made = await makeCode();
+  // The screen shows the code while the device comes in.
+  const view = screenWith(made);
   const requireFromTool = createRequire(
     join(import.meta.dirname, "../tools/dev-gateway/package.json"),
   );
@@ -375,18 +447,18 @@ test("F-506: a code that let a device in by itself is reported used, with its na
     client.start();
   });
   expect(outcome).toBe("hello");
-  const stamp = stampNow();
-  await expect
-    .poll(async () => usedIn(await desktop.readPhoneCodeUse(made.setupId, stamp)), {
-      timeout: 30_000,
-    })
-    .toBe(true);
-  const read = await desktop.readPhoneCodeUse(made.setupId, stamp);
-  const use = read.kind === "read" ? read.use : null;
+  // Whichever comes first, the gateway's news of the approval or the read of the code's use, the
+  // screen ends on the code used, naming the device, with Remove it.
+  await expect.poll(() => view.screen.kind, { timeout: 30_000 }).toBe("used");
+  view.end();
+  process.stdout.write(`screens: ${view.kinds.join(" > ")}\n`);
+  const shown = view.screen as Extract<PhoneScreen, { kind: "used" }>;
+  const { stamp, use } = { stamp: view.stamp, use: shown.use };
   // Named fields that are not secret.
-  expect(use?.used === true && use.deviceId === deviceId).toBe(true);
-  expect(use?.used === true && use.name).toBe("Spare tablet");
-  expect(use?.used === true && use.uncertain).toBe(false);
+  expect(shown.setupId).toBe(made.setupId);
+  expect(use.deviceId === deviceId).toBe(true);
+  expect(use.name).toBe("Spare tablet");
+  expect(use.uncertain).toBe(false);
   // The answer names this code: the earlier code, redeemed by request, is still not reported used.
   expect(usedIn(await desktop.readPhoneCodeUse(requestedSetupId!, stamp))).toBe(false);
   expect((await devices()).paired.some((row) => row.deviceId === deviceId)).toBe(true);
@@ -396,7 +468,10 @@ test("F-506: a code that let a device in by itself is reported used, with its na
     "failed",
   );
   expect((await devices()).paired.some((row) => row.deviceId === deviceId)).toBe(true);
-  expect((await desktop.removePhoneCodeDevice(made.setupId, deviceId, stamp)).kind).toBe("removed");
+  // Remove it, as the used screen's button sends it.
+  expect((await desktop.removePhoneCodeDevice(shown.setupId, use.deviceId, stamp)).kind).toBe(
+    "removed",
+  );
   expect((await devices()).paired.some((row) => row.deviceId === deviceId)).toBe(false);
 });
 
