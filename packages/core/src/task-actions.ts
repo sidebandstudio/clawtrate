@@ -258,7 +258,7 @@ export async function listArchived(
 }
 
 /** A request that went and whose answer didn't come: neither a refusal nor never sent. */
-function answerLost(error: unknown): boolean {
+export function answerLost(error: unknown): boolean {
   if (error instanceof GatewayProtocolRequestError) return false;
   if (error instanceof GatewayProtocolRequestTimeoutError) return error.requestSent;
   return !(error instanceof Error && error.name === "NotSentError");
