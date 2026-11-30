@@ -103,11 +103,7 @@ export function createArrangements(store: ReadsStore, clock = Date.now): Arrange
       show(next);
     },
     forget: () => {
-      try {
-        store.set(ARRANGEMENTS_KEY, "{}");
-      } catch {
-        // Gone from this launch; the next forget or change writes over it.
-      }
+      store.set(ARRANGEMENTS_KEY, "{}");
       show({});
     },
     subscribe: (listener) => {
