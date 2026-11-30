@@ -103,6 +103,7 @@ import {
   type ModelRef,
   MAX_PUT_BACK_MODEL_CHARS,
   ORDER_CLEAR_WAIT_MS,
+  UNLOCK_NEWER_READ_WAIT_MS,
   type OrderClear,
   type SignInResult,
   type SignInState,
@@ -277,6 +278,9 @@ const noAnswerInTime = () => ({
     message: "The gateway didn't answer in time.",
   },
 });
+
+/** How often Unlock looks again for a newer read's answer while it waits (`newerRead`). */
+const NEWER_READ_POLL_MS = 20;
 
 /** The reads that confirm a sign-in, and what ends them (`beginConfirmation`). */
 type Confirmation = {
@@ -1335,6 +1339,30 @@ export class AccountsEngine {
     }
   }
 
+  /**
+   * Until the newest read of `botId` sent after read `after` has answered or failed, at most
+   * `UNLOCK_NEWER_READ_WAIT_MS`, or `ended()` says the press no longer belongs here (#1234). A read
+   * sent before `after` never delays it. The bound is its own timer, not the clock, so a clock set
+   * back can't lengthen it; it looks again every `NEWER_READ_POLL_MS` and leaves no timer behind.
+   */
+  private async newerRead(botId: string, after: number, ended: () => boolean): Promise<void> {
+    const { ctx } = this;
+    const out = () => {
+      const evidence = ctx.get().bindings.find((each) => each.botId === botId)?.evidence;
+      const started = evidence?.startedSeq ?? null;
+      return started !== null && started > after && (evidence!.attemptSeq ?? 0) < started;
+    };
+    if (!out() || ended()) return;
+    let expired = false;
+    const bound = setTimeout(() => (expired = true), UNLOCK_NEWER_READ_WAIT_MS);
+    try {
+      while (!expired && out() && !ended())
+        await new Promise<void>((resolve) => setTimeout(resolve, NEWER_READ_POLL_MS));
+    } finally {
+      clearTimeout(bound);
+    }
+  }
+
   private async pressClear(
     id: string,
     botId: string,
@@ -1410,6 +1438,18 @@ export class AccountsEngine {
       publish({ status: "unsent", error: providerNotListed(provider) });
       return;
     }
+    // A read of the bot sent after this one and still out: the press waits for it, at most
+    // `UNLOCK_NEWER_READ_WAIT_MS`, and then decides on what it answered (#1234). Another gateway
+    // since, or the connection's check failing, ends the wait at once.
+    await this.newerRead(botId, firstSeq, () => {
+      if (!live()) return true;
+      try {
+        check();
+        return false;
+      } catch {
+        return true;
+      }
+    });
     // A read begun after this one may have been shown meanwhile (Check now, a load, another
     // device's change): the press acts on the newest the page has, never on one it superseded.
     const latest = base.get().bindings.find((each) => each.botId === botId);

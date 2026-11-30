@@ -623,6 +623,12 @@ export type OrderClear = {
 
 /** How long a press waits for the gateway's answer before it reads the order to find out. */
 export const ORDER_CLEAR_WAIT_MS = 20_000;
+/**
+ * How long Unlock or Clear order waits for a read of the bot sent after its own and still out (a
+ * load, Check now, a page's read), before it decides on what that read answered (#1234). Reads
+ * answer in a fraction of a second; a read still out then confirms nothing and nothing is sent.
+ */
+export const UNLOCK_NEWER_READ_WAIT_MS = 2_000;
 
 /**
  * The models every bot uses unless it has its own (gateway-settings.md section 4.1), as one
