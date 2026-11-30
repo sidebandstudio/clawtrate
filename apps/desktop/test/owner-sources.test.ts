@@ -180,10 +180,6 @@ const ALLOWED: Record<string, string> = {
     "static, OpenClaw's seven key-name patterns for a secret",
   "packages/core/src/gateway-settings.ts:NOT_SENSITIVE_SUFFIXES":
     "static, OpenClaw's ten names that look like a secret and aren't",
-  "packages/core/src/gateway-settings.ts:secretWithin>parts":
-    "one value's objects and list items, refused past MAX_NESTED_LOOKUPS",
-  "packages/core/src/gateway-settings.ts:write>waiting":
-    "one write's values, at most MAX_STAGED_SETTINGS settings of MAX_SETTING_VALUE_CHARS",
   "packages/core/src/gateway-settings.ts:initialGatewaySettings.staged":
     "static, an empty list copied on write",
   "packages/core/src/gateway-settings.ts:patchFor>replacePaths":
