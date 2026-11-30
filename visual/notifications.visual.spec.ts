@@ -11,13 +11,37 @@ const HEAT_PUMP = "agent:clawtrate-main-bot:heat-pump";
 
 type Stand = {
   shownBot: string | null;
-  choose(target: { gatewayId: string; botId: string; taskKey: string; card: null }): void;
+  choose(target: {
+    gatewayId: string;
+    botId: string;
+    taskKey: string;
+    sessionId: string;
+    card: null;
+  }): void;
 };
 const stand = (page: Page) =>
   page.evaluate(() => {
     const host = (window as unknown as { clawtrateNotifications?: Stand }).clawtrateNotifications;
     return host ? { shownBot: host.shownBot } : null;
   });
+
+/** A task's session id, as the fixture's state has it. */
+const sessionOf = (page: Page, botId: string, key: string) =>
+  page.evaluate(
+    ([bot, taskKey]) =>
+      (
+        window as unknown as {
+          clawtrateFixture: {
+            getState(): {
+              tasksByBot: Record<string, { key: string; sessionId: string | null }[]>;
+            };
+          };
+        }
+      ).clawtrateFixture
+        .getState()
+        .tasksByBot[bot!]!.find((each) => each.key === taskKey)!.sessionId!,
+    [botId, key],
+  );
 
 /** The fixture gateway's identity, as its state has it. */
 const gatewayOf = (page: Page) =>
@@ -83,32 +107,30 @@ test.describe("what the host is told and what a notification opens", () => {
     await expect.poll(async () => (await stand(page))?.shownBot).toBe("otto");
   });
 
-  test("F-207: choosing a notification opens its task, only on the gateway it came from", async ({
+  test("F-207: choosing a notification opens that very task, only on the gateway it came from", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}&notify=on`);
     await expect(page.locator(".title-pill").first()).toContainText("Otto");
-    await page.evaluate(
-      ([gatewayId, taskKey]) =>
-        (window as unknown as { clawtrateNotifications: Stand }).clawtrateNotifications.choose({
-          gatewayId: gatewayId!,
-          botId: "clawtrate-main-bot",
-          taskKey: taskKey!,
-          card: null,
-        }),
-      ["f".repeat(64), HEAT_PUMP],
-    );
+    const choose = (gatewayId: string, sessionId: string) =>
+      page.evaluate(
+        ([gateway, taskKey, session]) =>
+          (window as unknown as { clawtrateNotifications: Stand }).clawtrateNotifications.choose({
+            gatewayId: gateway!,
+            botId: "clawtrate-main-bot",
+            taskKey: taskKey!,
+            sessionId: session!,
+            card: null,
+          }),
+        [gatewayId, HEAT_PUMP, sessionId],
+      );
+    const session = await sessionOf(page, "clawtrate-main-bot", HEAT_PUMP);
+    // Another gateway, or the key now another conversation's: nothing opens.
+    await choose("f".repeat(64), session);
+    const gateway = (await gatewayOf(page))!;
+    await choose(gateway, `${session}-other`);
     await expect(page.locator(".title-pill").first()).toContainText("Otto");
-    await page.evaluate(
-      ([gatewayId, taskKey]) =>
-        (window as unknown as { clawtrateNotifications: Stand }).clawtrateNotifications.choose({
-          gatewayId: gatewayId!,
-          botId: "clawtrate-main-bot",
-          taskKey: taskKey!,
-          card: null,
-        }),
-      [await gatewayOf(page), HEAT_PUMP],
-    );
+    await choose(gateway, session);
     await expect(page.locator(".title-pill").first()).toContainText("Heat pump vs. gas furnace");
     await expect.poll(async () => (await stand(page))?.shownBot).toBe("clawtrate-main-bot");
   });

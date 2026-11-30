@@ -4,9 +4,11 @@
 // the window takes it. The system's own notification is behind `SystemNotifier`, so a test uses a
 // stand-in and never shows a real one.
 
+import { rename, rm, stat, readFile, writeFile } from "node:fs/promises";
 import {
   createNotifier,
   MAX_NOTICES_SHOWN,
+  MAX_NOTIFICATION_FILE_BYTES,
   MAX_NOTIFICATIONS_OFF,
   MAX_NOTIFY_BOT_ID_CHARS,
   type NoticeState,
@@ -42,20 +44,17 @@ export type NotificationFile = {
   write(text: string): Promise<void>;
 };
 
-/** The file holds at most `MAX_NOTIFICATIONS_OFF` ids of at most `MAX_NOTIFY_BOT_ID_CHARS`. */
-export const MAX_NOTIFICATION_FILE_CHARS =
-  MAX_NOTIFICATIONS_OFF * (MAX_NOTIFY_BOT_ID_CHARS + 3) + 16;
+/** A plausible bot id, as the bridge takes one: letters, digits, `_`, `.` and `-`. */
+const BOT_ID = new RegExp(`^[\\w.-]{1,${MAX_NOTIFY_BOT_ID_CHARS}}$`);
 
-/** An untrusted bot id: from the renderer or the file. */
+/** An untrusted bot id: from the renderer or the file; null unless it is a plausible one. */
 export function parseBotId(raw: unknown): string | null {
-  return typeof raw === "string" && raw.length > 0 && raw.length <= MAX_NOTIFY_BOT_ID_CHARS
-    ? raw
-    : null;
+  return typeof raw === "string" && BOT_ID.test(raw) ? raw : null;
 }
 
 /** The bots switched off, as the file has them: none when it is missing, damaged or too long. */
 export function readOff(text: string | null): string[] {
-  if (text === null || text.length > MAX_NOTIFICATION_FILE_CHARS) return [];
+  if (text === null || text.length > MAX_NOTIFICATION_FILE_BYTES) return [];
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -93,8 +92,6 @@ export function startNotifications(options: {
   let showing: string | null = null;
   let pending: NoticeTarget | null = null;
   let loaded = false;
-  /** The switch change under way; the next one starts after it. */
-  let switching: Promise<unknown> = Promise.resolve();
   // The notifications shown and not yet chosen, closed or failed: at most `MAX_NOTICES_SHOWN`,
   // the oldest closed first. Kept so each stays alive for its choice.
   const shown: { close(): void }[] = [];
@@ -115,6 +112,7 @@ export function startNotifications(options: {
       gatewayId: notice.gatewayId,
       botId: notice.botId,
       taskKey: notice.taskKey,
+      sessionId: notice.sessionId,
       card: notice.card,
     };
     // The events can come before `show` returns.
@@ -165,13 +163,21 @@ export function startNotifications(options: {
       loaded = true;
     });
 
+  // The switch change under way; the next one starts after it. The first waits for the read: a
+  // press never writes from an empty list over the choices saved.
+  let switching: Promise<unknown> = ready;
+
   return {
     ready,
-    /** Each new state of the engine. */
-    update(state: NoticeState): void {
-      if (loaded) notifier.update(state);
+    /** Each new state of the engine; `live` when a gateway event made it (`createNotifier`). */
+    update(state: NoticeState, live: boolean): void {
+      if (loaded) notifier.update(state, live);
     },
-    get: snapshot,
+    /** The switches and the system's answer, once the saved switches are read. */
+    async get(): Promise<NotificationsSnapshot> {
+      await ready;
+      return snapshot();
+    },
     /** A bot's switch: kept in the file first, then taken; a write that fails changes nothing. */
     async setBot(rawId: unknown, rawOn: unknown): Promise<NotificationsSnapshot> {
       const id = parseBotId(rawId);
@@ -215,32 +221,59 @@ export function startNotifications(options: {
 
 export type DesktopNotifier = ReturnType<typeof startNotifications>;
 
-/** The switches' file in the app's settings folder: read whole when it is small enough. */
-export function notificationFileAt(
-  path: string,
-  fs: {
-    size(path: string): Promise<number>;
-    read(path: string): Promise<string>;
-    write(path: string, text: string): Promise<void>;
-    rename(from: string, to: string): Promise<void>;
+/**
+ * The four channels the window uses. Each answers only the app's own page (`fromAppPage`):
+ * anything else gets nothing and changes nothing.
+ */
+export function serveNotifications<Caller>(
+  notifications: DesktopNotifier,
+  fromAppPage: (caller: Caller) => boolean,
+  ipc: {
+    handle(channel: string, answer: (caller: Caller, ...args: unknown[]) => unknown): void;
+    on(channel: string, listen: (caller: Caller, ...args: unknown[]) => void): void;
   },
-): NotificationFile {
+): void {
+  ipc.handle("clawtrate:notifications:get", (caller) =>
+    fromAppPage(caller) ? notifications.get() : null,
+  );
+  ipc.handle("clawtrate:notifications:set", (caller, botId, on) =>
+    fromAppPage(caller) ? notifications.setBot(botId, on) : null,
+  );
+  ipc.on("clawtrate:notifications:showing", (caller, botId) => {
+    if (fromAppPage(caller)) notifications.showing(botId);
+  });
+  ipc.handle("clawtrate:notifications:take", (caller) =>
+    fromAppPage(caller) ? notifications.take() : null,
+  );
+}
+
+/**
+ * The switches' file in the app's settings folder: read whole when it is small enough, and never
+ * written larger than it may be read, nor anywhere but its own place.
+ */
+export function notificationFileAt(path: string): NotificationFile {
+  const staged = `${path}.partial`;
   return {
     async read() {
       let size: number;
       try {
-        size = await fs.size(path);
+        size = (await stat(path)).size;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
         throw error;
       }
-      // UTF-8 takes at most three bytes for a character the file may hold.
-      return size > 3 * MAX_NOTIFICATION_FILE_CHARS ? null : fs.read(path);
+      return size > MAX_NOTIFICATION_FILE_BYTES ? null : readFile(path, "utf8");
     },
-    // Written aside, then moved over the file: a write cut short never leaves half a file.
+    // Written aside, then moved over the file: a write cut short never leaves half a file. The
+    // staged file is made new each time: whatever is at its place, a link included, is removed
+    // without being followed, and the new one is made only if nothing is there.
     async write(text) {
-      await fs.write(`${path}.partial`, text);
-      await fs.rename(`${path}.partial`, path);
+      const bytes = Buffer.from(text, "utf8");
+      if (bytes.length > MAX_NOTIFICATION_FILE_BYTES)
+        throw new Error("Too many bots have notifications off on this device.");
+      await rm(staged, { force: true });
+      await writeFile(staged, bytes, { flag: "wx", mode: 0o600 });
+      await rename(staged, path);
     },
   };
 }

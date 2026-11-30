@@ -1985,6 +1985,8 @@ export class ClawtrateClient {
    * or has ended by the time its gateway sends an event.
    */
   private discoveryAgain = false;
+  /** True while a gateway event is being applied (`handlingEvent`). */
+  private applyingEvent = false;
   /**
    * Settles when the current connection ends (another hello, a drop, a close): a read waiting
    * to be asked again (`readAgain`) stops waiting then, and makes no try on the next connection.
@@ -2612,6 +2614,14 @@ export class ClawtrateClient {
 
   get state(): ClawtrateState {
     return this.store.get();
+  }
+
+  /**
+   * Whether a gateway event is being applied now: a state published meanwhile is that event's
+   * news as it happens, not what a read (on connecting, or to catch up) brought.
+   */
+  handlingEvent(): boolean {
+    return this.applyingEvent;
   }
 
   /** The gateway saved from an earlier run, if any. */
@@ -11858,7 +11868,14 @@ export class ClawtrateClient {
         this.pendingResync = "gap";
       },
       onEvent: (event) => {
-        if (generation === this.generation) this.handleEvent(event, generation);
+        if (generation !== this.generation) return;
+        const outer = this.applyingEvent;
+        this.applyingEvent = true;
+        try {
+          this.handleEvent(event, generation);
+        } finally {
+          this.applyingEvent = outer;
+        }
       },
       onCallbackError: (label, error) => this.log("error", `${label}: ${String(error)}`),
       handshake: { mode: "require-challenge", timeoutMs: DEFAULT_PREAUTH_HANDSHAKE_TIMEOUT_MS },

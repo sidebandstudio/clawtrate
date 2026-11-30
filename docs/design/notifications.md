@@ -35,28 +35,37 @@ still notifies, and choosing a notification opens the window.
 ## 2. Shared rules
 
 - **Title:** the bot's name. **Text:** the task's name on the first line when the task has one (a
-  bot's main conversation has none), then what happened in a few words (section 3).
-- **Never more than one short line.** A notification carries no reply. The only words it takes from
-  the conversation are the question's first line or the failure's first line, each a line the
-  conversation already shows, cut to 120 characters.
+  bot's main conversation has none), then one of four fixed sentences (section 3).
+- **No words of a bot or of a gateway.** A notification is drawn by the system outside the app, on a
+  locked screen too, and a line of a conversation can hold anything: it carries no reply, no
+  question and no failure's words. The bot's name and the task's name are made one line (control
+  characters and line breaks become spaces) and cut to 120 characters; the text as a whole is at
+  most 144.
 - **One notification per event.** A task notifies when its status moves, not while it stays. A run
   that ends and asks at once gives one notification, the one that needs the person: a "Finished."
-  waits 1.5 s and gives way to a question, an approval or a failure of the same task.
+  waits 1.5 s, and is let go the moment its task's status changes at all (waiting, failed, running
+  again), whether or not that change notifies and whoever is looking.
 - **Nothing for what the person watched.** With the window focused, the bot on screen does not
   notify (its row in the sidebar shows the change beside it). Every other bot still does. With the
   window in the background, minimised or closed, every bot notifies.
-- **Only on the gateway it happened on.** A change of gateway, a connection that is not up, or a task
-  seen for the first time (the list read on connecting) never notifies.
+- **Only on the gateway it happened on.** Both states compared show task rows read on the same
+  connection of the same gateway, not kept from the one before. When the gateway changes (another
+  address, or another gateway answering at the same one) every task is seen anew and anything held
+  is dropped. A connection that is not up never notifies.
+- **Only what happens while connected.** A change that arrives as its own event of the gateway
+  notifies. What a read brings, the list read on connecting or connecting again, or a read to catch
+  up (the questions and approvals waiting), never does: no burst of old questions after the computer
+  wakes.
 - Words follow `visual-language.md`: plain, short, a full stop at the end of a sentence.
 
 ## 3. What notifies
 
-| The task's status moves                             | The notification's text                                                                                   | Card         |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------ |
-| From working or waiting to done                     | "Finished."                                                                                               | —            |
-| To waiting for a question                           | The question's first line, when the task is open here; else "Has a question for you."                     | The question |
-| To waiting for an approval                          | "Needs your approval."                                                                                    | The approval |
-| To failed (a run that failed, or a message not run) | The failure's first line, when the task is open here and its run failed with one; else "Couldn't finish." | —            |
+| The task's status moves                             | The notification's text   | Card         |
+| --------------------------------------------------- | ------------------------- | ------------ |
+| From working or waiting to done                     | "Finished."               | —            |
+| To waiting for a question                           | "Has a question for you." | The question |
+| To waiting for an approval                          | "Needs your approval."    | The approval |
+| To failed (a run that failed, or a message not run) | "Couldn't finish."        | —            |
 
 Never notifies:
 
@@ -65,6 +74,8 @@ Never notifies:
 | A run starts, or works on                                                    | Nothing to do yet                                |
 | A run is stopped                                                             | Someone stopped it: nothing waits for the person |
 | A task is listed for the first time, or the list is read again on connecting | Not an event, a reading                          |
+| A question or an approval read to catch up after connecting                  | Not an event, a reading                          |
+| A task the gateway names no session for                                      | Choosing it couldn't prove it opens that task    |
 | A task stays in the same status (a second question while one waits)          | One notification per event                       |
 | The bot on screen, with the window focused                                   | The person is looking at it                      |
 | A bot whose Notifications switch is off                                      | Section 5                                        |
@@ -73,7 +84,9 @@ Never notifies:
 ## 4. Choosing a notification
 
 Choosing it brings the app forward, or opens its window, and opens that task, on the gateway it came
-from: the same as choosing the task in the sidebar. When the event has a card (a question, an
+from: the same as choosing the task in the sidebar. The notification names the task by its key and
+its session's id; if the key now belongs to another conversation, or the task is gone, nothing
+opens. When the event has a card (a question, an
 approval), the conversation scrolls to the oldest card that waits and focuses it, as "Review" and ⌘J
 do. If the app is on another gateway by then, it comes forward and opens nothing. A notification is
 let go once chosen or closed; the host keeps at most 16 shown at once for their choice, the oldest
@@ -112,6 +125,8 @@ the mark goes.
 - **Quiet hours** (F-203, F-368): a start and end time in the person's time zone.
 - **A task's own override** (F-367): inherit, on, off.
 - **Linux** (F-369): suppressed while the app is focused.
+- **The question's own first line**, in place of "Has a question for you.", once it can be shown
+  only where the person allows a conversation's words on the system's notifications.
 - **Keeping the switch on the gateway**, with the person's preferences, so every device of theirs
   shares it: needs a plugin (F-202's gateway half). Until then the choice is this device's.
 - **The phone**: push is #77 and #108.
@@ -123,8 +138,12 @@ the mark goes.
   notifier that holds the previous state and the 1.5 s wait (`createNotifier`). Tests:
   `packages/core/test/notifications.test.ts`.
 - `apps/desktop/src/main/notifications.ts`: the switch kept in `notifications.json` in the app's
-  settings folder, the system's answer, the pending choice; the system's notification behind
-  `SystemNotifier`, so tests use a stand-in. `index.ts` wires Electron's `Notification` to it, and
+  settings folder (read and changed only after the saved file is read; staged in a file made new
+  each time, never through a link, and never larger than it may be read), the system's answer, the
+  pending choice, and the four channels the window uses, each answering only the app's own page
+  (`serveNotifications`); the system's notification behind `SystemNotifier`, so tests use a
+  stand-in. The engine says whether a state comes from an event as it happens
+  (`ClawtrateClient.handlingEvent`). `index.ts` wires Electron's `Notification` to it, and
   only for a person's own packaged app: a development build and every automated run show none
   (`systemNotifierFor`).
 - The bridge gains `notifications` (`DesktopNotifications`), present only on the desktop; the fixture

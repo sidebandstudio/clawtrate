@@ -221,9 +221,11 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_FULL_READS` 4: whole reads from history in flight
   - `MAX_NOTICES_HELD` 16: "Finished." notifications waiting a moment to give way to a question, an approval or a failure of the same task
   - `MAX_NOTICES_SHOWN` 16: system notifications the desktop app keeps for their choice, the oldest closed first
-  - `MAX_NOTICE_LINE_CHARS` 120: a notification's title and each of its lines
+  - `MAX_NOTICE_BODY_CHARS` 144: a notification's text, the task's name and its sentence
+  - `MAX_NOTICE_LINE_CHARS` 120: a notification's title, and the task's name in its text
   - `MAX_NOTIFICATIONS_OFF` 64: bots whose notifications are off on this device
-  - `MAX_NOTIFY_BOT_ID_CHARS` 256: the id of each of those bots
+  - `MAX_NOTIFICATION_FILE_BYTES` 8400: the file that keeps them, read or written, counted after encoding
+  - `MAX_NOTIFY_BOT_ID_CHARS` 128: the id of each of those bots, letters, digits, `_`, `.` and `-` only
   - `MAX_OUTCOME_LOOKUPS` 16: outcome lookups in flight
   - `MAX_STREAMS_PER_TASK` 2: streaming runs whose text is kept per task
   - `MAX_VIEWER_OPEN_TASKS` 4: open tasks per viewer, also the most a host may set (`BridgePolicy.maxOpenTasks`)

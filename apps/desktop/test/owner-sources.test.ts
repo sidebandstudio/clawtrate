@@ -153,7 +153,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/computer.ts:stopTask>stop.runIds":
     "one answer; the runs it names, cut to `MAX_STOPPED_RUNS` before they are kept in the pane",
   "packages/core/src/notifications.ts:createNotifier>held":
-    "at most `MAX_NOTICES_HELD` task keys with a timer each, until the timer fires or the task's next notice",
+    "at most `MAX_NOTICES_HELD` task keys with a timer and their notice each, until the timer fires or the task's status changes",
   "apps/desktop/src/main/notifications.ts:startNotifications>off":
     "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS`; a switch beyond it is refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>shown":

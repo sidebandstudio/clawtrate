@@ -62,12 +62,17 @@ export function botOnScreen(view: {
   return view.conversationVisible && !view.covered && !view.listShown ? view.botId : null;
 }
 
-/** What a chosen notification opens here: its task, only while on the gateway it came from. */
+/**
+ * What a chosen notification opens here: that very task, only while on the gateway it came from
+ * and while its key is still that conversation's (the same session); otherwise nothing.
+ */
 export function noticeOpening(
   target: NoticeTarget,
-  state: Pick<ClawtrateState, "connection">,
+  state: Pick<ClawtrateState, "connection" | "tasksByBot">,
 ): NoticeTarget | null {
-  return state.connection.gatewayId === target.gatewayId ? target : null;
+  if (state.connection.gatewayId !== target.gatewayId) return null;
+  const task = state.tasksByBot[target.botId]?.find((each) => each.key === target.taskKey);
+  return task && task.sessionId === target.sessionId ? target : null;
 }
 
 // The task whose waiting card a chosen notification brings into view once it is open, once.

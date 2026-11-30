@@ -1,18 +1,24 @@
 // The desktop host's notifications with a stand-in for the system's: no real notification is
 // ever shown by a test.
 
+import { lstat, readFile, readlink, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
   MAX_NOTICES_SHOWN,
+  MAX_NOTIFICATION_FILE_BYTES,
   MAX_NOTIFICATIONS_OFF,
+  MAX_NOTIFY_BOT_ID_CHARS,
   type NoticeState,
   type NotificationsSnapshot,
   type Task,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
 import {
   NO_SYSTEM_NOTIFICATIONS,
   notificationFileAt,
   readOff,
+  serveNotifications,
   startNotifications,
   systemNotifierFor,
   type SystemNotifier,
@@ -24,7 +30,7 @@ function task(key: string, init: Partial<Task> = {}): Task {
   return {
     key,
     botId: key.split(":")[1]!,
-    sessionId: null,
+    sessionId: `s-${key}`,
     title: "Tidy the notes",
     preview: null,
     updatedAt: 1,
@@ -38,7 +44,8 @@ function state(tasks: Task[]): NoticeState {
   const tasksByBot: Record<string, Task[]> = {};
   for (const each of tasks) (tasksByBot[each.botId] ??= []).push(each);
   return {
-    connection: { status: "connected", gatewayId: GATEWAY },
+    connection: { status: "connected", gatewayId: GATEWAY, target: 1, connectedAt: 1 },
+    discovery: { tasksRead: { gatewayId: GATEWAY, target: 1, connectedAt: 1 } },
     bots: [
       { id: "marlow", name: "Marlow" },
       { id: "pip", name: "Pip" },
@@ -100,8 +107,8 @@ async function host(
 describe("the desktop host's notifications", () => {
   it("F-204 shows the event through the system, under the bot's name", async () => {
     const { notifications, shown } = await host();
-    notifications.update(state([task("agent:marlow:a")]));
-    notifications.update(state([asking("agent:marlow:a")]));
+    notifications.update(state([task("agent:marlow:a")]), true);
+    notifications.update(state([asking("agent:marlow:a")]), true);
     expect(shown.map((each) => each.text)).toEqual([
       { title: "Marlow", body: "Tidy the notes\nNeeds your approval." },
     ]);
@@ -110,8 +117,8 @@ describe("the desktop host's notifications", () => {
   it("F-204 the window's focus and the bot it shows silence that bot alone", async () => {
     const { notifications, shown } = await host({ focused: true });
     notifications.showing("marlow");
-    notifications.update(state([task("agent:marlow:a"), task("agent:pip:b")]));
-    notifications.update(state([asking("agent:marlow:a"), asking("agent:pip:b")]));
+    notifications.update(state([task("agent:marlow:a"), task("agent:pip:b")]), true);
+    notifications.update(state([asking("agent:marlow:a"), asking("agent:pip:b")]), true);
     expect(shown.map((each) => each.text.title)).toEqual(["Pip"]);
   });
 
@@ -119,8 +126,8 @@ describe("the desktop host's notifications", () => {
     const { notifications, shown } = await host({ focused: true });
     notifications.showing("marlow");
     notifications.showing(null);
-    notifications.update(state([task("agent:marlow:a")]));
-    notifications.update(state([asking("agent:marlow:a")]));
+    notifications.update(state([task("agent:marlow:a")]), true);
+    notifications.update(state([asking("agent:marlow:a")]), true);
     expect(shown).toHaveLength(1);
   });
 
@@ -142,14 +149,18 @@ describe("the desktop host's notifications", () => {
       changed: () => {},
       chosen: () => {},
     });
-    notifications.update(state([task("agent:marlow:a")]));
-    notifications.update(state([asking("agent:marlow:a")]));
+    notifications.update(state([task("agent:marlow:a")]), true);
+    notifications.update(state([asking("agent:marlow:a")]), true);
     answer(JSON.stringify({ off: ["marlow"] }));
     await notifications.ready;
-    notifications.update(state([task("agent:marlow:b")]));
-    notifications.update(state([asking("agent:marlow:b")]));
+    notifications.update(state([task("agent:marlow:b")]), true);
+    notifications.update(state([asking("agent:marlow:b")]), true);
     expect(shown).toEqual([]);
-    expect(notifications.get()).toEqual({ off: ["marlow"], system: "unknown", platform: "win32" });
+    expect(await notifications.get()).toEqual({
+      off: ["marlow"],
+      system: "unknown",
+      platform: "win32",
+    });
   });
 
   it("F-202 a switch turned off is kept in the file first, then silences that bot", async () => {
@@ -158,8 +169,8 @@ describe("the desktop host's notifications", () => {
     expect(written).toEqual([JSON.stringify({ off: ["pip"] })]);
     expect(after.off).toEqual(["pip"]);
     expect(changes.at(-1)?.off).toEqual(["pip"]);
-    notifications.update(state([task("agent:marlow:a"), task("agent:pip:b")]));
-    notifications.update(state([asking("agent:marlow:a"), asking("agent:pip:b")]));
+    notifications.update(state([task("agent:marlow:a"), task("agent:pip:b")]), true);
+    notifications.update(state([asking("agent:marlow:a"), asking("agent:pip:b")]), true);
     expect(shown.map((each) => each.text.title)).toEqual(["Marlow"]);
     expect((await notifications.setBot("pip", true)).off).toEqual([]);
     expect(written.at(-1)).toBe(JSON.stringify({ off: [] }));
@@ -202,24 +213,24 @@ describe("the desktop host's notifications", () => {
       write: () => Promise.reject(new Error("disk full")),
     });
     await expect(notifications.setBot("pip", false)).rejects.toThrow("disk full");
-    expect(notifications.get().off).toEqual([]);
+    expect((await notifications.get()).off).toEqual([]);
     expect(changes).toEqual([]);
   });
 
   it("F-202 the switches are read back from this device at start, before anything is compared", async () => {
     const { notifications, shown } = await host({ file: JSON.stringify({ off: ["marlow"] }) });
-    expect(notifications.get().off).toEqual(["marlow"]);
-    notifications.update(state([task("agent:marlow:a")]));
-    notifications.update(state([asking("agent:marlow:a")]));
+    expect((await notifications.get()).off).toEqual(["marlow"]);
+    notifications.update(state([task("agent:marlow:a")]), true);
+    notifications.update(state([asking("agent:marlow:a")]), true);
     expect(shown).toEqual([]);
   });
 
   it("F-202 a damaged or oversized file switches nothing off, and refuses what isn't a bot id", async () => {
     expect(readOff("{not json")).toEqual([]);
     expect(readOff(JSON.stringify({ off: "pip" }))).toEqual([]);
-    expect(readOff(JSON.stringify({ off: ["pip", "pip", 7, "", "x".repeat(300)] }))).toEqual([
-      "pip",
-    ]);
+    expect(
+      readOff(JSON.stringify({ off: ["pip", "pip", 7, "", "x".repeat(300), "a/b", "é"] })),
+    ).toEqual(["pip"]);
     const many = Array.from({ length: MAX_NOTIFICATIONS_OFF + 5 }, (_, at) => `bot-${at}`);
     expect(readOff(JSON.stringify({ off: many }))).toHaveLength(MAX_NOTIFICATIONS_OFF);
     expect(readOff(`{"off":["pip"]}${" ".repeat(20_000)}`)).toEqual([]);
@@ -230,37 +241,38 @@ describe("the desktop host's notifications", () => {
 
   it("F-204 the system's answer is unknown until a notification is shown, then on", async () => {
     const { notifications, changes } = await host({ answer: "shown" });
-    expect(notifications.get().system).toBe("unknown");
-    notifications.update(state([task("agent:marlow:a")]));
-    notifications.update(state([asking("agent:marlow:a")]));
-    expect(notifications.get()).toEqual({ off: [], system: "on", platform: "darwin" });
+    expect((await notifications.get()).system).toBe("unknown");
+    notifications.update(state([task("agent:marlow:a")]), true);
+    notifications.update(state([asking("agent:marlow:a")]), true);
+    expect(await notifications.get()).toEqual({ off: [], system: "on", platform: "darwin" });
     expect(changes.map((each) => each.system)).toEqual(["on"]);
   });
 
   it("F-204 a system that has notifications off is said once, and each event still tries it", async () => {
     const run = await host({ answer: "failed" });
-    run.notifications.update(state([task("agent:marlow:a"), task("agent:pip:b")]));
-    run.notifications.update(state([asking("agent:marlow:a"), task("agent:pip:b")]));
-    run.notifications.update(state([asking("agent:marlow:a"), asking("agent:pip:b")]));
-    expect(run.notifications.get().system).toBe("off");
+    run.notifications.update(state([task("agent:marlow:a"), task("agent:pip:b")]), true);
+    run.notifications.update(state([asking("agent:marlow:a"), task("agent:pip:b")]), true);
+    run.notifications.update(state([asking("agent:marlow:a"), asking("agent:pip:b")]), true);
+    expect((await run.notifications.get()).system).toBe("off");
     expect(run.changes.map((each) => each.system)).toEqual(["off"]);
     // Nothing nags, and turning them on in the system works from the next event.
     expect(run.shown).toHaveLength(2);
     run.shown[1]!.events.shown();
-    expect(run.notifications.get().system).toBe("on");
+    expect((await run.notifications.get()).system).toBe("on");
   });
 
   it("F-207 choosing a notification brings the window, which takes its task once", async () => {
     const run = await host();
     expect(run.notifications.take()).toBeNull();
-    run.notifications.update(state([task("agent:marlow:a")]));
-    run.notifications.update(state([asking("agent:marlow:a")]));
+    run.notifications.update(state([task("agent:marlow:a")]), true);
+    run.notifications.update(state([asking("agent:marlow:a")]), true);
     run.shown[0]!.events.chosen();
     expect(run.chosen()).toBe(1);
     expect(run.notifications.take()).toEqual({
       gatewayId: GATEWAY,
       botId: "marlow",
       taskKey: "agent:marlow:a",
+      sessionId: "s-agent:marlow:a",
       card: "approval",
     });
     expect(run.notifications.take()).toBeNull();
@@ -269,8 +281,8 @@ describe("the desktop host's notifications", () => {
   it("F-204 keeps at most MAX_NOTICES_SHOWN for their choice, closing the oldest", async () => {
     const run = await host();
     const keys = Array.from({ length: MAX_NOTICES_SHOWN + 2 }, (_, at) => `agent:marlow:${at}`);
-    run.notifications.update(state(keys.map((key) => task(key))));
-    run.notifications.update(state(keys.map((key) => asking(key))));
+    run.notifications.update(state(keys.map((key) => task(key))), true);
+    run.notifications.update(state(keys.map((key) => asking(key))), true);
     expect(run.shown.filter((each) => each.closed)).toHaveLength(2);
     expect(run.shown[0]!.closed && run.shown[1]!.closed).toBe(true);
     run.notifications.stop();
@@ -289,33 +301,120 @@ describe("the desktop host's notifications", () => {
   });
 
   it("F-202 the file is read only when small enough, and written aside before it replaces", async () => {
-    const calls: string[] = [];
-    const file = notificationFileAt("/settings/notifications.json", {
-      size: async () => 10,
-      read: async (path) => (calls.push(`read ${path}`), '{"off":[]}'),
-      write: async (path) => void calls.push(`write ${path}`),
-      rename: async (from, to) => void calls.push(`rename ${from} ${to}`),
+    const dir = tempDir("clawtrate-notify-");
+    const path = join(dir, "notifications.json");
+    const file = notificationFileAt(path);
+    expect(await file.read()).toBeNull();
+    await file.write('{"off":["pip"]}');
+    expect(await file.read()).toBe('{"off":["pip"]}');
+    await expect(lstat(`${path}.partial`)).rejects.toThrow();
+    await writeFile(path, " ".repeat(MAX_NOTIFICATION_FILE_BYTES + 1));
+    expect(await file.read()).toBeNull();
+  });
+
+  it("F-202 the file is written nowhere but its own place: a link at the staging place isn't followed", async () => {
+    const dir = tempDir("clawtrate-notify-");
+    const path = join(dir, "notifications.json");
+    const elsewhere = join(dir, "elsewhere.txt");
+    await writeFile(elsewhere, "kept");
+    await symlink(elsewhere, `${path}.partial`);
+    await notificationFileAt(path).write('{"off":["pip"]}');
+    expect(await readFile(elsewhere, "utf8")).toBe("kept");
+    expect(await readFile(path, "utf8")).toBe('{"off":["pip"]}');
+    expect((await lstat(path)).isSymbolicLink()).toBe(false);
+    // Made new each time: a link put there before the next write isn't followed either.
+    await symlink(elsewhere, `${path}.partial`);
+    expect(await readlink(`${path}.partial`)).toBe(elsewhere);
+    await notificationFileAt(path).write('{"off":[]}');
+    expect(await readFile(elsewhere, "utf8")).toBe("kept");
+  });
+
+  it("F-202 the file is never written larger than it may be read, counted after encoding", async () => {
+    const dir = tempDir("clawtrate-notify-");
+    const path = join(dir, "notifications.json");
+    const file = notificationFileAt(path);
+    // Each "é" is two bytes: within the bound in characters, past it in bytes.
+    const text = "é".repeat(MAX_NOTIFICATION_FILE_BYTES / 2 + 1);
+    expect(text.length).toBeLessThan(MAX_NOTIFICATION_FILE_BYTES);
+    await expect(file.write(text)).rejects.toThrow(
+      "Too many bots have notifications off on this device.",
+    );
+    expect(await file.read()).toBeNull();
+    // An id that isn't a plausible bot id is never written.
+    const writes: string[] = [];
+    const run = await host({ write: async (written) => void writes.push(written) });
+    for (const id of ["a/b", "x y", "é", '"', "x".repeat(129)])
+      await expect(run.notifications.setBot(id, false)).rejects.toThrow();
+    expect(writes).toEqual([]);
+    // The most the switches can hold fits the bound.
+    const most = JSON.stringify({
+      off: Array.from({ length: MAX_NOTIFICATIONS_OFF }, (_, at) =>
+        `${at}`.padStart(MAX_NOTIFY_BOT_ID_CHARS, "x"),
+      ),
     });
-    expect(await file.read()).toBe('{"off":[]}');
-    await file.write("{}");
-    expect(calls).toEqual([
-      "read /settings/notifications.json",
-      "write /settings/notifications.json.partial",
-      "rename /settings/notifications.json.partial /settings/notifications.json",
+    expect(Buffer.byteLength(most)).toBeLessThanOrEqual(MAX_NOTIFICATION_FILE_BYTES);
+  });
+
+  it("F-202 a read or a press before the saved file is read waits for it, and keeps what it holds", async () => {
+    let answer: (text: string) => void = () => {};
+    const writes: string[] = [];
+    const notifications = startNotifications({
+      system: NO_SYSTEM_NOTIFICATIONS,
+      file: {
+        read: () => new Promise<string>((done) => (answer = done)),
+        write: async (text) => void writes.push(text),
+      },
+      platform: "darwin",
+      focused: () => false,
+      setTimer: () => null,
+      clearTimer: () => {},
+      changed: () => {},
+      chosen: () => {},
+    });
+    const read = notifications.get();
+    const pressed = notifications.setBot("pip", false);
+    await Promise.resolve();
+    expect(writes).toEqual([]);
+    answer(JSON.stringify({ off: ["marlow"] }));
+    expect((await read).off).toEqual(["marlow"]);
+    expect((await pressed).off).toEqual(["marlow", "pip"]);
+    expect(writes).toEqual([JSON.stringify({ off: ["marlow", "pip"] })]);
+  });
+
+  it("F-202 each of the four channels answers only the app's own page; anything else gets nothing", async () => {
+    const run = await host({ focused: true });
+    const handlers = new Map<string, (caller: string, ...args: unknown[]) => unknown>();
+    serveNotifications(run.notifications, (caller: string) => caller === "app", {
+      handle: (channel, answer) => void handlers.set(channel, answer),
+      on: (channel, listen) => void handlers.set(channel, listen),
+    });
+    const call = (channel: string, caller: string, ...args: unknown[]) =>
+      handlers.get(`clawtrate:notifications:${channel}`)!(caller, ...args);
+    expect([...handlers.keys()].sort()).toEqual([
+      "clawtrate:notifications:get",
+      "clawtrate:notifications:set",
+      "clawtrate:notifications:showing",
+      "clawtrate:notifications:take",
     ]);
-    const missing = notificationFileAt("/x", {
-      size: () => Promise.reject(Object.assign(new Error("gone"), { code: "ENOENT" })),
-      read: () => Promise.reject(new Error("never")),
-      write: async () => {},
-      rename: async () => {},
-    });
-    expect(await missing.read()).toBeNull();
-    const huge = notificationFileAt("/x", {
-      size: async () => 10_000_000,
-      read: () => Promise.reject(new Error("never")),
-      write: async () => {},
-      rename: async () => {},
-    });
-    expect(await huge.read()).toBeNull();
+    // Another page: nothing read, nothing switched, nothing silenced, nothing taken.
+    expect(call("get", "other")).toBeNull();
+    expect(call("set", "other", "pip", false)).toBeNull();
+    call("showing", "other", "marlow");
+    run.notifications.update(state([task("agent:marlow:a")]), true);
+    run.notifications.update(state([asking("agent:marlow:a")]), true);
+    expect(run.written).toEqual([]);
+    expect(run.shown).toHaveLength(1);
+    run.shown[0]!.events.chosen();
+    expect(call("take", "other")).toBeNull();
+    // The app's own page.
+    expect(((await call("get", "app")) as NotificationsSnapshot).off).toEqual([]);
+    expect(((await call("set", "app", "pip", false)) as NotificationsSnapshot).off).toEqual([
+      "pip",
+    ]);
+    expect(call("take", "app")).toMatchObject({ taskKey: "agent:marlow:a" });
+    call("showing", "app", "marlow");
+    run.notifications.update(state([task("agent:marlow:b")]), true);
+    run.notifications.update(state([asking("agent:marlow:b")]), true);
+    expect(run.shown).toHaveLength(1);
   });
 });

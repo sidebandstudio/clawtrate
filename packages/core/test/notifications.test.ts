@@ -1,16 +1,21 @@
 import { describe, expect, it } from "vitest";
+import { ClawtrateClient } from "../src/client.ts";
 import {
   createNotifier,
+  MAX_NOTICE_BODY_CHARS,
   MAX_NOTICE_LINE_CHARS,
   MAX_NOTICES_HELD,
   NOTICE_SETTLE_MS,
+  NOTICE_WORDS,
   noticesBetween,
   type NoticeState,
   type NoticeView,
   type TaskNotice,
 } from "../src/notifications.ts";
-import { newRun, type QuestionCard, type Run } from "../src/runs.ts";
+import { INTERACTIVE_SCOPES } from "../src/scopes.ts";
 import type { Task } from "../src/types.ts";
+import { FAST, grantingGateway, URL_A } from "./client-harness.ts";
+import { memoryStorage, testHost, tokenKey, until } from "./fake-gateway.ts";
 
 const GATEWAY = "a".repeat(64);
 const VIEW: NoticeView = { onScreenBot: null, focused: false, off: [] };
@@ -19,7 +24,7 @@ function task(key: string, init: Partial<Task> = {}): Task {
   return {
     key,
     botId: key.split(":")[1]!,
-    sessionId: null,
+    sessionId: `s-${key}`,
     title: "Plan the launch",
     preview: null,
     updatedAt: 1,
@@ -33,21 +38,31 @@ function state(
   tasks: Record<string, Task[]>,
   options: {
     gatewayId?: string | null;
+    url?: string;
     status?: "connected" | "disconnected";
-    transcripts?: Record<string, unknown>;
+    /** Where the rows shown were read; by default on this connection of this gateway. */
+    read?: { gatewayId: string | null; connectedAt: number } | null;
+    connectedAt?: number;
+    botName?: string;
   } = {},
 ): NoticeState {
+  const gatewayId = options.gatewayId === undefined ? GATEWAY : options.gatewayId;
+  const connectedAt = options.connectedAt ?? 1;
+  const read = options.read === undefined ? { gatewayId, connectedAt } : options.read;
   return {
     connection: {
       status: options.status ?? "connected",
-      gatewayId: options.gatewayId === undefined ? GATEWAY : options.gatewayId,
+      gatewayUrl: options.url ?? "ws://127.0.0.1:18790",
+      gatewayId,
+      target: 1,
+      connectedAt,
     },
+    discovery: { tasksRead: read && { ...read, target: 1 } },
     bots: [
-      { id: "marlow", name: "Marlow" },
+      { id: "marlow", name: options.botName ?? "Marlow" },
       { id: "pip", name: "Pip" },
     ],
     tasksByBot: tasks,
-    transcripts: options.transcripts ?? {},
   } as unknown as NoticeState;
 }
 
@@ -55,56 +70,8 @@ const A = "agent:marlow:a";
 const B = "agent:pip:b";
 const running = (key = A, init: Partial<Task> = {}) => task(key, { status: "running", ...init });
 const one = (key: string, each: Task) => ({ [key.split(":")[1]!]: [each] });
-const between = (before: Task, after: Task, view: NoticeView = VIEW, transcripts = {}) =>
-  noticesBetween(
-    state(one(before.key, before)),
-    state(one(after.key, after), { transcripts }),
-    view,
-  );
-
-function question(text: string, init: Partial<QuestionCard> = {}): QuestionCard {
-  return {
-    id: "q1",
-    runId: "r1",
-    status: "pending",
-    questions: [
-      {
-        id: "x",
-        header: "Launch",
-        question: text,
-        options: [],
-        optionsOmitted: 0,
-        multiSelect: false,
-        allowsOther: true,
-      },
-    ],
-    createdAt: 10,
-    expiresAt: null,
-    answers: null,
-    submitting: false,
-    error: null,
-    raw: null,
-    ordinary: true,
-    sent: null,
-    settledBy: [],
-    ...init,
-  };
-}
-
-function failedRun(message: string, init: Partial<Run> = {}): Run {
-  return newRun(
-    "r1",
-    {
-      state: "failed",
-      origin: "gateway",
-      reportedStartAt: 5,
-      text: "partial",
-      error: { message, kind: null },
-      ...init,
-    },
-    5,
-  );
-}
+const between = (before: Task, after: Task, view: NoticeView = VIEW) =>
+  noticesBetween(state(one(before.key, before)), state(one(after.key, after)), view);
 
 describe("what notifies (docs/design/notifications.md, section 3)", () => {
   it("F-204 a run that ends says Finished., under the bot's name, with the task's name", () => {
@@ -115,6 +82,7 @@ describe("what notifies (docs/design/notifications.md, section 3)", () => {
       gatewayId: GATEWAY,
       botId: "marlow",
       taskKey: A,
+      sessionId: `s-${A}`,
       card: null,
       title: "Marlow",
       body: "Plan the launch\nFinished.",
@@ -129,40 +97,14 @@ describe("what notifies (docs/design/notifications.md, section 3)", () => {
     expect(notice?.body).toBe("Finished.");
   });
 
-  it("F-204 a question says its first line where this device holds it, and goes to its card", () => {
-    const transcripts = {
-      [A]: { questions: [question("\n  Which   date works?\nMore detail here")], runs: [] },
-    };
-    const [notice] = between(
-      running(),
-      task(A, { status: "waiting", waitingFor: "question", waitingSince: 10 }),
-      VIEW,
-      transcripts,
-    );
-    expect(notice?.body).toBe("Plan the launch\nWhich date works?");
-    expect(notice?.card).toBe("question");
-    expect(notice?.event).toBe("question");
-  });
-
-  it("F-204 a question this device doesn't hold says Has a question for you.", () => {
+  it("F-204 a question says Has a question for you., and goes to its card", () => {
     const [notice] = between(
       running(),
       task(A, { status: "waiting", waitingFor: "question", waitingSince: 10 }),
     );
     expect(notice?.body).toBe("Plan the launch\nHas a question for you.");
-  });
-
-  it("F-204 a question's line is cut to one short line, never more", () => {
-    const long = "w".repeat(400);
-    const transcripts = { [A]: { questions: [question(long)], runs: [] } };
-    const [notice] = between(
-      running(A, { isMain: true }),
-      task(A, { status: "waiting", waitingFor: "question", isMain: true }),
-      VIEW,
-      transcripts,
-    );
-    expect(Array.from(notice!.body)).toHaveLength(MAX_NOTICE_LINE_CHARS);
-    expect(notice!.body.endsWith("…")).toBe(true);
+    expect(notice?.card).toBe("question");
+    expect(notice?.event).toBe("question");
   });
 
   it("F-204 an approval says Needs your approval., and goes to its card", () => {
@@ -174,29 +116,47 @@ describe("what notifies (docs/design/notifications.md, section 3)", () => {
     expect(notice?.card).toBe("approval");
   });
 
-  it("F-204 a failure says its own first line where this device holds the run", () => {
-    const transcripts = {
-      [A]: { questions: [], runs: [failedRun("Provider returned 529: overloaded\nstack…")] },
-    };
-    const [notice] = between(running(), task(A, { status: "failed" }), VIEW, transcripts);
-    expect(notice?.body).toBe("Plan the launch\nProvider returned 529: overloaded");
+  it("F-204 a failure says Couldn't finish.", () => {
+    const [notice] = between(running(), task(A, { status: "failed" }));
+    expect(notice?.body).toBe("Plan the launch\nCouldn't finish.");
     expect(notice?.event).toBe("failed");
     expect(notice?.card).toBeNull();
   });
 
-  it("F-204 a failure without its run here, or a message never run, says Couldn't finish.", () => {
-    expect(between(running(), task(A, { status: "failed" }))[0]?.body).toBe(
-      "Plan the launch\nCouldn't finish.",
-    );
-    // A message the gateway couldn't run: its words are the conversation's own card, not a line.
-    const notRun = failedRun("No API key found for provider", {
-      text: "",
-      reportedStartAt: null,
-      origin: "local",
+  it("F-204 a notification carries no words of a bot or a gateway: names made one bounded line, and one of four sentences", () => {
+    expect(Object.values(NOTICE_WORDS)).toEqual([
+      "Finished.",
+      "Needs your approval.",
+      "Has a question for you.",
+      "Couldn't finish.",
+    ]);
+    const title = `Plan\u0007 the\r\nlaunch\u2028now\u0000 ${"w".repeat(400)}`;
+    const before = state(one(A, running(A, { title })), {
+      botName: `Mar\nlow\u001b[2J${"m".repeat(300)}`,
     });
-    const transcripts = { [A]: { questions: [], runs: [notRun] } };
-    expect(between(task(A), task(A, { status: "failed" }), VIEW, transcripts)[0]?.body).toBe(
-      "Plan the launch\nCouldn't finish.",
+    for (const after of [
+      task(A, { status: "waiting", waitingFor: "question", title }),
+      task(A, { status: "failed", title }),
+    ]) {
+      const [notice] = noticesBetween(
+        before,
+        state(one(A, after), { botName: `Mar\nlow\u001b[2J${"m".repeat(300)}` }),
+        VIEW,
+      );
+      const [name, sentence, ...rest] = notice!.body.split("\n");
+      expect(rest).toEqual([]);
+      expect(Object.values(NOTICE_WORDS)).toContain(sentence);
+      expect(name!.startsWith("Plan the launch now ")).toBe(true);
+      expect(name!.endsWith("…")).toBe(true);
+      expect(Array.from(notice!.body).length).toBeLessThanOrEqual(MAX_NOTICE_BODY_CHARS);
+      expect(notice!.title.startsWith("Mar low [2J")).toBe(true);
+      expect(Array.from(notice!.title)).toHaveLength(MAX_NOTICE_LINE_CHARS);
+      for (const text of [notice!.title, name!]) expect(text).not.toMatch(/[\p{Cc}\p{Zl}\p{Zp}]/u);
+    }
+    expect(MAX_NOTICE_BODY_CHARS).toBe(
+      MAX_NOTICE_LINE_CHARS +
+        1 +
+        Math.max(...Object.values(NOTICE_WORDS).map((each) => each.length)),
     );
   });
 
@@ -282,29 +242,30 @@ describe("one notification per event (section 2)", () => {
 
   it("F-204 the first state shown makes nothing: it is a reading, not an event", () => {
     const { shown, notifier, fire } = harness();
-    notifier.update(state(one(A, task(A, { status: "done" }))));
+    notifier.update(state(one(A, task(A, { status: "done" }))), true);
     fire();
     expect(shown).toEqual([]);
   });
 
   it("F-204 Finished. waits a moment, then shows once", () => {
     const { shown, timers, notifier, fire } = harness();
-    notifier.update(state(one(A, running())));
-    notifier.update(state(one(A, task(A, { status: "done" }))));
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, task(A, { status: "done" }))), true);
     expect(shown).toEqual([]);
     expect(timers.map((each) => each.ms)).toEqual([NOTICE_SETTLE_MS]);
     fire();
-    notifier.update(state(one(A, task(A, { status: "done" }))));
+    notifier.update(state(one(A, task(A, { status: "done" }))), true);
     fire();
     expect(shown.map((each) => each.body)).toEqual(["Plan the launch\nFinished."]);
   });
 
   it("F-204 a run that ends and asks at once makes one notification, the question", () => {
     const { shown, notifier, fire } = harness();
-    notifier.update(state(one(A, running())));
-    notifier.update(state(one(A, task(A, { status: "done" }))));
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, task(A, { status: "done" }))), true);
     notifier.update(
       state(one(A, task(A, { status: "waiting", waitingFor: "question", waitingSince: 3 }))),
+      true,
     );
     fire();
     expect(shown.map((each) => each.event)).toEqual(["question"]);
@@ -312,12 +273,13 @@ describe("one notification per event (section 2)", () => {
 
   it("F-204 a question or an approval shows at once; another task's Finished. still shows", () => {
     const { shown, notifier, fire } = harness();
-    notifier.update(state({ marlow: [running(A)], pip: [running(B)] }));
+    notifier.update(state({ marlow: [running(A)], pip: [running(B)] }), true);
     notifier.update(
       state({
         marlow: [task(A, { status: "waiting", waitingFor: "approval" })],
         pip: [task(B, { status: "done" })],
       }),
+      true,
     );
     expect(shown.map((each) => each.event)).toEqual(["approval"]);
     fire();
@@ -327,8 +289,8 @@ describe("one notification per event (section 2)", () => {
   it("F-204 past the held notices, a Finished. shows at once rather than being lost", () => {
     const { shown, notifier } = harness();
     const keys = Array.from({ length: MAX_NOTICES_HELD + 1 }, (_, at) => `agent:marlow:${at}`);
-    notifier.update(state({ marlow: keys.map((key) => running(key)) }));
-    notifier.update(state({ marlow: keys.map((key) => task(key, { status: "done" })) }));
+    notifier.update(state({ marlow: keys.map((key) => running(key)) }), true);
+    notifier.update(state({ marlow: keys.map((key) => task(key, { status: "done" })) }), true);
     expect(shown).toHaveLength(1);
   });
 
@@ -342,9 +304,10 @@ describe("one notification per event (section 2)", () => {
       setTimer: (run) => timers.push(run),
       clearTimer: () => {},
     });
-    notifier.update(state({ marlow: [running(A)], pip: [running(B)] }));
+    notifier.update(state({ marlow: [running(A)], pip: [running(B)] }), true);
     notifier.update(
       state({ marlow: [task(A, { status: "done" })], pip: [task(B, { status: "done" })] }),
+      true,
     );
     view = { onScreenBot: "marlow", focused: true, off: ["pip"] };
     for (const run of timers.splice(0)) run();
@@ -357,9 +320,9 @@ describe("one notification per event (section 2)", () => {
       state({ marlow: [task(A, { status: "done" })] }, { status: "disconnected" }),
     ]) {
       const { shown, notifier, fire } = harness();
-      notifier.update(state(one(A, running())));
-      notifier.update(state(one(A, task(A, { status: "done" }))));
-      notifier.update(next);
+      notifier.update(state(one(A, running())), true);
+      notifier.update(state(one(A, task(A, { status: "done" }))), true);
+      notifier.update(next, true);
       fire();
       expect(shown).toEqual([]);
     }
@@ -367,11 +330,11 @@ describe("one notification per event (section 2)", () => {
 
   it("F-204 stopping drops the held notices and the state before", () => {
     const { shown, notifier, fire } = harness();
-    notifier.update(state(one(A, running())));
-    notifier.update(state(one(A, task(A, { status: "done" }))));
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, task(A, { status: "done" }))), true);
     notifier.stop();
     fire();
-    notifier.update(state(one(A, task(A, { status: "failed" }))));
+    notifier.update(state(one(A, task(A, { status: "failed" }))), true);
     expect(shown).toEqual([]);
   });
 });
@@ -383,7 +346,220 @@ describe("what choosing a notification opens (section 4)", () => {
       gatewayId: GATEWAY,
       botId: "marlow",
       taskKey: A,
+      sessionId: `s-${A}`,
       card: "approval",
     });
+  });
+});
+
+describe("nothing across two gateways, and only what happens while connected (section 3)", () => {
+  function harness(view: () => NoticeView = () => VIEW) {
+    const shown: TaskNotice[] = [];
+    const timers: { run: () => void; cleared: boolean }[] = [];
+    const notifier = createNotifier({
+      view,
+      show: (notice) => shown.push(notice),
+      setTimer: (run) => {
+        const timer = { run, cleared: false };
+        timers.push(timer);
+        return timer;
+      },
+      clearTimer: (timer) => ((timer as (typeof timers)[number]).cleared = true),
+    });
+    const fire = () => {
+      for (const timer of timers.splice(0)) if (!timer.cleared) timer.run();
+    };
+    return { shown, notifier, fire };
+  }
+  const done = task(A, { status: "done" });
+
+  it("F-204 rows kept from another gateway or an earlier connection never notify", () => {
+    const before = state(one(A, running()));
+    for (const read of [
+      { gatewayId: "b".repeat(64), connectedAt: 1 },
+      { gatewayId: null, connectedAt: 1 },
+      { gatewayId: GATEWAY, connectedAt: 0 },
+      null,
+    ])
+      expect(noticesBetween(before, state(one(A, done), { read }), VIEW)).toEqual([]);
+    // Both states' rows must be this connection's own.
+    expect(
+      noticesBetween(state(one(A, running()), { read: null }), state(one(A, done)), VIEW),
+    ).toEqual([]);
+    expect(noticesBetween(before, state(one(A, done)), VIEW)).toHaveLength(1);
+  });
+
+  it("F-204 another gateway at the same address, or another address, starts again and drops what was held", () => {
+    for (const away of [
+      state(one(A, done), { gatewayId: "b".repeat(64) }),
+      state(one(A, done), { url: "ws://127.0.0.1:18791" }),
+    ]) {
+      const { shown, notifier, fire } = harness();
+      notifier.update(state(one(A, running())), true);
+      notifier.update(state(one(A, done)), true);
+      notifier.update(away, true);
+      notifier.update(state(one(A, done)), true);
+      fire();
+      expect(shown).toEqual([]);
+      // Every task is seen anew there: its next move notifies.
+      notifier.update(state(one(A, task(A, { status: "failed" }))), true);
+      expect(shown.map((each) => each.event)).toEqual(["failed"]);
+    }
+  });
+
+  it("F-204 what a read on connecting or catching up brings never notifies; an event as it happens does", () => {
+    const { shown, notifier } = harness();
+    notifier.update(state({ marlow: [running(A)], pip: [running(B)] }), true);
+    notifier.update(
+      state({
+        marlow: [task(A, { status: "waiting", waitingFor: "question" })],
+        pip: [running(B)],
+      }),
+      false,
+    );
+    expect(shown).toEqual([]);
+    notifier.update(
+      state({
+        marlow: [task(A, { status: "waiting", waitingFor: "question" })],
+        pip: [task(B, { status: "waiting", waitingFor: "approval" })],
+      }),
+      true,
+    );
+    expect(shown.map((each) => [each.botId, each.event])).toEqual([["pip", "approval"]]);
+  });
+
+  it("F-204 with the engine: the approvals read on connecting notify nothing; one asked as it happens does", async () => {
+    const gateway = grantingGateway();
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-1" });
+    gateway.handlers["agents.list"] = () => ({
+      defaultId: "pip",
+      agents: [{ id: "pip" }, { id: "otto" }],
+    });
+    const rows = ["pip", "otto"].map((bot) => ({
+      key: `agent:${bot}:main`,
+      agentId: bot,
+      sessionId: `s-${bot}`,
+      hasActiveRun: true,
+      updatedAt: 10,
+    }));
+    gateway.handlers["sessions.subscribe"] = () => ({
+      subscribed: true,
+      list: { sessions: rows, hasMore: false },
+    });
+    gateway.handlers["users.prefs.get"] = () => ({ status: "no_durable_identity" });
+    gateway.handlers["exec.approval.list"] = () => [
+      {
+        id: "a1",
+        request: { command: "ls", sessionKey: "agent:pip:main", runId: "r1" },
+        createdAtMs: 20,
+        expiresAtMs: 9_999_999_999_999,
+      },
+    ];
+    const storage = memoryStorage({
+      connection: JSON.stringify({ url: URL_A, token: null }),
+      [tokenKey(URL_A)]: JSON.stringify({
+        token: "device-token",
+        grantedScopes: INTERACTIVE_SCOPES,
+        heldScopes: INTERACTIVE_SCOPES,
+      }),
+    });
+    const client = new ClawtrateClient(testHost(gateway, storage), FAST);
+    const { shown, notifier } = harness();
+    const unsubscribe = client.store.subscribe((next) =>
+      notifier.update(next, client.handlingEvent()),
+    );
+    try {
+      await client.start();
+      await until(
+        () =>
+          client.state.tasksByBot.pip?.[0]?.status === "waiting" &&
+          client.state.discovery.tasksRead?.gatewayId === "gateway-1",
+      );
+      expect(shown).toEqual([]);
+      gateway.emit("agent", {
+        runId: "r2",
+        sessionKey: "agent:otto:main",
+        stream: "lifecycle",
+        data: { phase: "waiting-approval" },
+      });
+      await until(() => client.state.tasksByBot.otto?.[0]?.status === "waiting");
+      expect(shown.map((each) => [each.botId, each.event, each.sessionId])).toEqual([
+        ["otto", "approval", "s-otto"],
+      ]);
+    } finally {
+      unsubscribe();
+      client.stop();
+    }
+  });
+});
+
+describe("a held Finished. (section 2)", () => {
+  it("F-204 is let go the moment its task's status changes at all, whoever is looking", () => {
+    let view: NoticeView = VIEW;
+    const shown: TaskNotice[] = [];
+    const timers: { run: () => void; cleared: boolean }[] = [];
+    const notifier = createNotifier({
+      view: () => view,
+      show: (notice) => shown.push(notice),
+      setTimer: (run) => {
+        const timer = { run, cleared: false };
+        timers.push(timer);
+        return timer;
+      },
+      clearTimer: (timer) => ((timer as (typeof timers)[number]).cleared = true),
+    });
+    const fire = () => {
+      for (const timer of timers.splice(0)) if (!timer.cleared) timer.run();
+    };
+    // Running again: that change notifies nothing, and the Finished. goes.
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, task(A, { status: "done" }))), true);
+    notifier.update(state(one(A, running())), true);
+    fire();
+    expect(shown).toEqual([]);
+    // Waiting while its bot is on screen: the question is silenced, and the Finished. goes too.
+    notifier.update(state(one(A, task(A, { status: "done" }))), true);
+    view = { onScreenBot: "marlow", focused: true, off: [] };
+    notifier.update(state(one(A, task(A, { status: "waiting", waitingFor: "question" }))), true);
+    view = VIEW;
+    fire();
+    expect(shown).toEqual([]);
+    // A read changes it too: what a list read brings lets it go.
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, task(A, { status: "done" }))), true);
+    notifier.update(state(one(A, task(A, { status: "failed" }))), false);
+    fire();
+    expect(shown).toEqual([]);
+  });
+});
+
+describe("that very task (section 4)", () => {
+  it("F-207 a task without its session's id, or whose key now holds another session, makes none", () => {
+    expect(
+      between(running(A, { sessionId: null }), task(A, { status: "done", sessionId: null })),
+    ).toEqual([]);
+    expect(
+      between(running(A, { sessionId: "s-1" }), task(A, { status: "done", sessionId: "s-2" })),
+    ).toEqual([]);
+  });
+
+  it("F-207 a held Finished. whose key now holds another session isn't shown", () => {
+    const shown: TaskNotice[] = [];
+    const timers: { run: () => void; cleared: boolean }[] = [];
+    const notifier = createNotifier({
+      view: () => VIEW,
+      show: (notice) => shown.push(notice),
+      setTimer: (run) => {
+        const timer = { run, cleared: false };
+        timers.push(timer);
+        return timer;
+      },
+      clearTimer: (timer) => ((timer as (typeof timers)[number]).cleared = true),
+    });
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, task(A, { status: "done" }))), true);
+    notifier.update(state(one(A, task(A, { status: "done", sessionId: "s-other" }))), false);
+    for (const timer of timers.splice(0)) if (!timer.cleared) timer.run();
+    expect(shown).toEqual([]);
   });
 });

@@ -35,7 +35,12 @@ import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
-import { notificationFileAt, startNotifications, systemNotifierFor } from "./notifications.ts";
+import {
+  notificationFileAt,
+  serveNotifications,
+  startNotifications,
+  systemNotifierFor,
+} from "./notifications.ts";
 import { safeFileName, writeExactly, type SaveResult } from "./save.ts";
 import {
   keychainCheckName,
@@ -171,7 +176,7 @@ function trackPage(contents: WebContents): void {
  * contents, their current top frame, the document that frame committed as the app's page, and
  * that document still at its own address, a fragment aside. Anything else is refused.
  */
-function fromAppPage(event: IpcMainInvokeEvent): boolean {
+function fromAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">): boolean {
   if (!window || window.isDestroyed() || event.sender !== window.webContents) return false;
   const frame = event.senderFrame;
   return (
@@ -758,12 +763,7 @@ async function main(): Promise<void> {
         return { close: () => shown.close() };
       },
     })),
-    file: notificationFileAt(join(userDir, "notifications.json"), {
-      size: async (path) => (await stat(path)).size,
-      read: (path) => readFile(path, "utf8"),
-      write: (path, text) => writeFile(path, text, { mode: 0o600 }),
-      rename,
-    }),
+    file: notificationFileAt(join(userDir, "notifications.json")),
     platform: process.platform,
     focused: () => !!window && !window.isDestroyed() && window.isFocused(),
     setTimer: (run, ms) => setTimeout(run, ms),
@@ -780,20 +780,13 @@ async function main(): Promise<void> {
     },
   });
   // Every state, not a batch of them: a run that starts and ends within one batch still notifies.
-  client.store.subscribe((state) => notifications.update(state));
+  // Only a state a gateway event made notifies; what a read brought is taken in silently.
+  client.store.subscribe((state) => notifications.update(state, client.handlingEvent()));
   app.on("quit", () => notifications.stop());
-  ipcMain.handle("clawtrate:notifications:get", () => notifications.get());
-  ipcMain.handle("clawtrate:notifications:set", (_event, botId: unknown, on: unknown) =>
-    notifications.setBot(botId, on),
-  );
-  // Only the window says which bot is on screen.
-  ipcMain.on("clawtrate:notifications:showing", (event, botId: unknown) => {
-    if (window && !window.isDestroyed() && event.sender === window.webContents)
-      notifications.showing(botId);
+  serveNotifications(notifications, fromAppPage, {
+    handle: (channel, answer) => ipcMain.handle(channel, answer),
+    on: (channel, listen) => void ipcMain.on(channel, listen),
   });
-  ipcMain.handle("clawtrate:notifications:take", (event) =>
-    fromAppPage(event) ? notifications.take() : null,
-  );
   batchSnapshots(client.store.subscribe, (state) => {
     // A snapshot can fire after the window closed, during quit for one.
     if (window && !window.isDestroyed()) window.webContents.send("clawtrate:state", state);

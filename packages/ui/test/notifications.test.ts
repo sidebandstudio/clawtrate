@@ -8,6 +8,7 @@ import {
   type ClawtrateBridge,
   type NoticeTarget,
   type NotificationsSnapshot,
+  type Task,
 } from "@clawtrate/core";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { NotificationsRow, NotificationsSwitch } from "../src/bots/NotificationsRow.tsx";
@@ -94,17 +95,31 @@ describe("what a chosen notification opens", () => {
     gatewayId: "g1",
     botId: "otto",
     taskKey: "agent:otto:disk",
+    sessionId: "s-1",
     card: "question",
   };
-  const on = (gatewayId: string | null) =>
-    ({ connection: { ...initialState.connection, gatewayId } }) as Parameters<
-      typeof noticeOpening
-    >[1];
+  const on = (gatewayId: string | null, sessionId: string | null = "s-1") =>
+    ({
+      connection: { ...initialState.connection, gatewayId },
+      tasksByBot: {
+        otto: [{ key: "agent:otto:disk", botId: "otto", sessionId } as Task],
+      },
+    }) as Parameters<typeof noticeOpening>[1];
 
   it("F-207 opens its task on the gateway it came from, and nothing on another", () => {
     expect(noticeOpening(target, on("g1"))).toEqual(target);
     expect(noticeOpening(target, on("g2"))).toBeNull();
     expect(noticeOpening(target, on(null))).toBeNull();
+  });
+
+  it("F-207 opens that very task or nothing: its key now another conversation's, or gone", () => {
+    expect(noticeOpening(target, on("g1", "s-2"))).toBeNull();
+    expect(noticeOpening(target, on("g1", null))).toBeNull();
+    expect(
+      noticeOpening(target, { ...on("g1"), tasksByBot: { otto: [] } } as Parameters<
+        typeof noticeOpening
+      >[1]),
+    ).toBeNull();
   });
 
   it("F-207 its card is brought into view once, and only in its own task", () => {
