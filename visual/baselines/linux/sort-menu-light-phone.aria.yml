@@ -2,7 +2,7 @@
 - navigation "Bots":
   - text: Clawtrate
   - button "Routines"
-  - 'button "Sort bots: Manual, this device only" [expanded]'
+  - 'button "Sort bots: Your order, this device only" [expanded]'
   - button "Search"
   - list:
     - listitem:
@@ -39,5 +39,5 @@
     - text: Sort bots
     - menuitemradio "Recent activity"
     - menuitemradio "Name"
-    - menuitemradio "Manual" [checked]: Manual This device only
+    - menuitemradio "Your order" [checked]: Your order This device only
 - status

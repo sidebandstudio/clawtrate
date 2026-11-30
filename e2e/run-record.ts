@@ -87,6 +87,7 @@ export const INSTANCE_SUFFIXES = [
   "-gwbot",
   "-tools",
   "-path",
+  "-code",
   "-install",
   "-phone",
 ] as const;

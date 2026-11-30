@@ -4,7 +4,13 @@ import { loopbackHost } from "./gateway-url.ts";
 import type { WebSocketFactory } from "./host.ts";
 import type { ConnectionState } from "./types.ts";
 
-export type SetupCodeProblem = "invalid" | "expired" | "cleartext" | "unsafe-address";
+export type SetupCodeProblem =
+  | "invalid"
+  | "expired"
+  | "cleartext"
+  | "unsafe-address"
+  /** The code says it gives full access (`access: "full"`): Clawtrate takes only a limited one. */
+  | "full-access";
 
 export type SetupCodeOutcome =
   | { kind: "waiting"; url: string; deviceCode: string | null }
@@ -26,7 +32,17 @@ export type SetupCodeClaim = (digest: string, expiresAtMs: number) => Promise<bo
 export type SetupCodeOpenOptions = {
   /** Validates TLS for the given name and never follows a redirect. Required on every attempt. */
   createSocket: WebSocketFactory;
-  /** An address the person confirmed, drawn from this code. Omit to try its addresses in order. */
+  /**
+   * Whether the attempt may still go on (the page that asked is still there): asked with no wait
+   * before each socket, the frame that carries the code and the point of no return, just before
+   * the pairing's first write. A no ends the attempt as `cancelled`, with nothing more sent and
+   * nothing stored. Past that point it is no longer asked: the pairing is saved as any pairing is.
+   */
+  allowed?: () => boolean;
+  /**
+   * An address the person confirmed, drawn from this code: the only one dialled. Omit to try its
+   * addresses in order.
+   */
   url?: string;
   /** Optionally reserve the credential's digest across screens before any socket. */
   claim?: SetupCodeClaim;
@@ -36,14 +52,22 @@ export type SetupCodeOpenOptions = {
 
 export type SetupCodeAttempt = {
   result: Promise<Exclude<SetupCodeOutcome, { kind: "waiting" }>>;
-  cancel(): Promise<void>;
+  /**
+   * Ends the attempt, if it hasn't reached its point of no return: true when it was cancelled,
+   * false when the gateway's grant is already being saved (it then ends paired, as any pairing).
+   */
+  cancel(): Promise<boolean>;
 };
 
 export type SetupCodeParseResult = { kind: "ready"; code: SetupCode } | { kind: SetupCodeProblem };
 
-/** The token lives in a private slot. It cannot enter a view, a snapshot or a JSON value. */
+/**
+ * The token lives in a private slot. It cannot enter a view, a snapshot or a JSON value. An
+ * attempt given a confirmed address dials that one only; `url` is the first of `urls`.
+ */
 class ParsedSetupCode {
   #token: string | null;
+  readonly url: string;
   readonly urls: readonly string[];
   readonly expiresAtMs: number;
   readonly access: "limited" | "unknown";
@@ -55,7 +79,8 @@ class ParsedSetupCode {
     token: string,
   ) {
     this.#token = token;
-    this.urls = Object.freeze(urls);
+    this.url = urls[0]!;
+    this.urls = Object.freeze([...urls]);
     this.expiresAtMs = expiresAtMs;
     this.access = access;
     Object.freeze(this);
@@ -105,7 +130,8 @@ function route(raw: unknown): URL | null {
 /**
  * A bare OpenClaw code has an unknown ceiling. A share can preserve the gateway's
  * access declaration with a JSON object containing setupCode and access. An explicit
- * declaration other than limited is refused before a socket is opened.
+ * declaration other than limited is refused before a socket is opened: `full-access` for the
+ * gateway's own word for a code that isn't limited (`"full"`), `invalid` for any other.
  */
 export function parseSetupCode(value: string, now = Date.now()): SetupCodeParseResult {
   if (value.length > MAX_CODE_CHARS) return { kind: "invalid" };
@@ -129,11 +155,14 @@ export function parseSetupCode(value: string, now = Date.now()): SetupCodeParseR
     ) {
       return { kind: "invalid" };
     }
-    if (
-      (envelope && "access" in envelope && envelope.access !== "limited") ||
-      ("access" in payload && payload.access !== "limited")
-    ) {
-      return { kind: "invalid" };
+    const declared = [
+      ...(envelope && "access" in envelope ? [envelope.access] : []),
+      ...("access" in payload ? [payload.access] : []),
+    ];
+    if (declared.some((access) => access !== "limited")) {
+      return declared.every((access) => access === "full" || access === "limited")
+        ? { kind: "full-access" }
+        : { kind: "invalid" };
     }
     const access =
       envelope?.access === "limited" || payload.access === "limited" ? "limited" : "unknown";
@@ -199,7 +228,7 @@ function openParsedCode(
   client: ClawtrateClient,
   code: SetupCode,
   token: string | null,
-  { createSocket, url: confirmed, claim, onWaiting, now = Date.now }: SetupCodeOpenOptions,
+  { createSocket, allowed, url: confirmed, claim, onWaiting, now = Date.now }: SetupCodeOpenOptions,
 ): SetupCodeAttempt {
   const controller = new AbortController();
   const { signal } = controller;
@@ -210,20 +239,35 @@ function openParsedCode(
       sent = true;
     },
     committed: false,
+    // Set by the client at the attempt's point of no return, just before its first write.
+    committing: false,
+    // Called by the client when the writes begun there have ended, saved or failed.
+    onSettled: () => {},
+    // Ends the attempt: the client calls this when the person leaves it by any way (Disconnect
+    // included) or, with `allowed`, at the frame that carries the code or its point of no return
+    // when it says no. Past that point it does nothing: the pairing is saved, as any pairing is.
+    stop: () => {
+      if (!external.committing && !external.committed) controller.abort();
+    },
+    ...(allowed ? { allowed } : {}),
   };
   let expired = false;
   let finished = false;
   const terminal = (): Finished => ({ kind: expired ? "expired" : "cancelled" });
   const cancel = async () => {
-    if (external.committed) return;
+    if (external.committed || external.committing) return false;
     controller.abort();
     await client.cancelExternalSetupCode(signal);
+    return true;
   };
 
   async function wait(url: string): Promise<Finished> {
     return new Promise((resolve) => {
       let pairing: string | null | undefined;
+      let ended = false;
       const done = (outcome: Finished) => {
+        if (ended) return;
+        ended = true;
         signal.removeEventListener("abort", abort);
         unsubscribe();
         resolve(outcome);
@@ -231,6 +275,19 @@ function openParsedCode(
       const abort = () => done(terminal());
       const inspect = () => {
         const connection = client.state.connection;
+        // Past the point of no return the attempt ends as its writes do: saved is paired, whatever
+        // ended the connection or the page since; a failed write ends below, as any failure.
+        if (external.committed) {
+          // Saved: it ends paired once connected, or at once if it no longer owns the connection.
+          if (
+            connection.status === "connected" ||
+            signal.aborted ||
+            !client.ownsExternalSetupCode(signal)
+          )
+            return done({ kind: "paired", url });
+          return;
+        }
+        if (external.committing) return;
         if (signal.aborted || !client.ownsExternalSetupCode(signal)) return done(terminal());
         if (connection.status === "connected") return done({ kind: "paired", url });
         if (connection.status === "error")
@@ -245,6 +302,7 @@ function openParsedCode(
         }
       };
       const unsubscribe = client.store.subscribe(inspect);
+      external.onSettled = inspect;
       signal.addEventListener("abort", abort, { once: true });
       inspect();
     });
@@ -260,15 +318,20 @@ function openParsedCode(
         return { kind: "code-refused" };
       timer = setTimeout(
         () => {
-          if (external.committed) return;
+          if (external.committed || external.committing) return;
           expired = true;
           void cancel().catch(() => {});
         },
         Math.max(0, code.expiresAtMs - now()),
       );
+      // The address confirmed is the only one dialled, its retries included.
       for (const url of confirmed === undefined ? code.urls : [confirmed]) {
         if (signal.aborted) return terminal();
         if (now() >= code.expiresAtMs) return { kind: "expired" };
+        if (allowed && !allowed()) {
+          controller.abort();
+          return terminal();
+        }
         await client.connectWithSetupCode(
           { url, bootstrapToken: token, expiresAtMs: code.expiresAtMs },
           { createSocket },
@@ -297,8 +360,9 @@ function openParsedCode(
   return {
     result: run(),
     cancel: async () => {
-      if (!finished) await cancel();
-      else await client.cancelExternalSetupCode(signal);
+      if (!finished) return cancel();
+      await client.cancelExternalSetupCode(signal);
+      return !external.committed && !external.committing;
     },
   };
 }

@@ -2,7 +2,7 @@
 - status
 - navigation "Bots":
   - button "Routines"
-  - 'button "Sort bots: Manual, this device only" [expanded]'
+  - 'button "Sort bots: Your order, this device only" [expanded]'
   - button "Search"
   - list:
     - listitem:
@@ -37,7 +37,7 @@
     - text: Sort bots
     - menuitemradio "Recent activity"
     - menuitemradio "Name"
-    - menuitemradio "Manual" [checked]: Manual This device only
+    - menuitemradio "Your order" [checked]: Your order This device only
 - separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box

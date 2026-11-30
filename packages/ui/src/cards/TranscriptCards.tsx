@@ -232,6 +232,8 @@ export function CardScope({
   // ⌘[ goes back to where "Open in <bot>" was chosen.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // Back through the places opened (F-625) may have taken the key first.
+      if (event.defaultPrevented) return;
       if ((event.metaKey || event.ctrlKey) && event.key === "[" && openTask) {
         if (goBack(taskKey, openTask)) event.preventDefault();
       }

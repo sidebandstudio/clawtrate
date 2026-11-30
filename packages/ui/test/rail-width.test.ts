@@ -8,12 +8,16 @@ import {
   RAIL_NARROWEST,
   RAIL_PICTURES,
   RAIL_WIDEST,
+  isFoldKey,
   railDefault,
+  railFoldToggled,
   railWidthAfterKey,
   railWidthAt,
   railWidthShown,
   railWidthWords,
+  readRailUnfolded,
   readRailWidth,
+  writeRailUnfolded,
   writeRailWidth,
 } from "../src/rail-width.ts";
 
@@ -69,6 +73,41 @@ describe("the sidebar's width", () => {
   });
 });
 
+describe("⌘B folds the sidebar", () => {
+  it("F-626: folds any width to the rail of pictures, and brings back the width kept before", () => {
+    expect(railFoldToggled(312, 312, null)).toEqual({ kept: RAIL_PICTURES, before: 312 });
+    expect(railFoldToggled(RAIL_PICTURES, RAIL_PICTURES, 312)).toEqual({ kept: 312, before: null });
+    // The default width is kept as none, before and after.
+    expect(railFoldToggled(280, null, null)).toEqual({ kept: RAIL_PICTURES, before: null });
+    expect(railFoldToggled(RAIL_PICTURES, RAIL_PICTURES, null)).toEqual({
+      kept: null,
+      before: null,
+    });
+    // A kept width the window fits narrower comes back as kept, to fit again.
+    expect(railFoldToggled(360, 400, null)).toEqual({ kept: RAIL_PICTURES, before: 400 });
+  });
+
+  it("F-626: is ⌘B on a Mac and Ctrl+B elsewhere, with no other key held", () => {
+    const key = (over: Partial<KeyboardEvent>) => ({
+      key: "b",
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      ...over,
+    });
+    expect(isFoldKey(key({ metaKey: true }), true)).toBe(true);
+    expect(isFoldKey(key({ metaKey: true, key: "B" }), true)).toBe(true);
+    expect(isFoldKey(key({ ctrlKey: true }), true)).toBe(false);
+    expect(isFoldKey(key({ ctrlKey: true }), false)).toBe(true);
+    expect(isFoldKey(key({ metaKey: true }), false)).toBe(false);
+    expect(isFoldKey(key({ metaKey: true, shiftKey: true }), true)).toBe(false);
+    expect(isFoldKey(key({ metaKey: true, altKey: true }), true)).toBe(false);
+    expect(isFoldKey(key({ metaKey: true, key: "n" }), true)).toBe(false);
+    expect(isFoldKey(key({}), true)).toBe(false);
+  });
+});
+
 describe("the width this device keeps", () => {
   const store = new Map<string, string>();
   beforeEach(() => {
@@ -94,6 +133,19 @@ describe("the width this device keeps", () => {
     writeRailWidth(null);
     expect(store.has("clawtrate.railWidth")).toBe(false);
     expect(readRailWidth()).toBeNull();
+  });
+
+  it("F-626: the width before ⌘B folded is kept beside the width, and only a width with names", () => {
+    expect(readRailUnfolded()).toBeNull();
+    writeRailUnfolded(312);
+    expect(store.get("clawtrate.railWidthUnfolded")).toBe("312");
+    expect(readRailUnfolded()).toBe(312);
+    for (const bad of ["72", "100", "401", "abc", ""]) {
+      store.set("clawtrate.railWidthUnfolded", bad);
+      expect(readRailUnfolded(), bad).toBeNull();
+    }
+    writeRailUnfolded(null);
+    expect(store.has("clawtrate.railWidthUnfolded")).toBe(false);
   });
 
   it("#792: a kept value that isn't a width the sidebar takes is ignored", () => {

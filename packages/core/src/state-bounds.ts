@@ -183,8 +183,10 @@ import type {
 import {
   MAX_LOOK_OTHER_CHARS,
   MAX_LOOK_OTHERS,
+  MAX_SETUP_CODE_HOST_CHARS,
   type InstallFailure,
   type SetupFailure,
+  type SetupCodeUse,
   type SetupInstall,
   type SetupLook,
   type SetupState,
@@ -1704,6 +1706,12 @@ const setup = object<SetupState>()({
       retry: FLAG,
       cleanup: ENUM,
     }),
+  }),
+  // A pasted code's connect: its phase, why it ended, and the host name read from the code.
+  code: object<SetupCodeUse>()({
+    phase: ENUM,
+    host: text(MAX_SETUP_CODE_HOST_CHARS),
+    failure: ENUM,
   }),
 });
 

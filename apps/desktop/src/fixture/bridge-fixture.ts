@@ -44,6 +44,7 @@ import {
   type PhoneCodeAnswer,
   type PhoneCodeRead,
   type PhoneCodeRemoval,
+  type SetupCodeRead,
   type RunRawRead,
   type TaskActivity,
   type Transcript,
@@ -882,6 +883,12 @@ export function createFixtureBridge(
      * elsewhere; `unreadable`: a code whose use can't be read.
      */
     phone?: string | null;
+    /**
+     * A pasted setup code (`?code=`, F-508): what the host finds in whatever is pasted (`ready`
+     * unless `cleartext`, `unsafe-address`, `expired`, `invalid` or `full-access`; `port`, one at port 8443), and with `refused`, a ready
+     * code whose Connect the gateway refuses.
+     */
+    code?: string | null;
     /** A name given to the fixture gateway on this device (`?gatewayName=`). */
     gatewayName?: string | null;
     /**
@@ -1542,6 +1549,7 @@ export function createFixtureBridge(
         },
         (ms, run) => deferred(run, ms),
         setupName === "found-protocol" ? "protocol" : refusedToken ? "token-refused" : "connected",
+        options.code === "refused" ? "refused" : "connected",
       )
     )
       return;
@@ -2066,6 +2074,26 @@ export function createFixtureBridge(
                 }
               : { kind: "read", use: { used: false } };
         return read as unknown as BridgeResultFor<C>;
+      }
+      case "setupReadCode": {
+        // Recorded without its text: what was pasted is kept nowhere.
+        sent.push({ type: "setupReadCode", text: "" });
+        const kind = options.code;
+        const read: SetupCodeRead =
+          kind === "cleartext" ||
+          kind === "unsafe-address" ||
+          kind === "expired" ||
+          kind === "invalid" ||
+          kind === "full-access"
+            ? { kind }
+            : {
+                kind: "ready",
+                // `port`: a code whose address has a port other than 443.
+                host: kind === "port" ? "gateway.example:8443" : "gateway.example",
+                expiresAtMs: Date.now() + 600_000,
+                readId: "fixture-read",
+              };
+        return read as BridgeResultFor<C>;
       }
       case "readApprovalText": {
         const whole = wholeApproval(name, now, command.approvalId);
