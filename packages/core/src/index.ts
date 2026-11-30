@@ -54,6 +54,7 @@ export {
 } from "./usage-engine.ts";
 export { READ_AGAIN_TRIES } from "./read-again.ts";
 export * from "./task-actions.ts";
+export * from "./task-model.ts";
 export * from "./waiting.ts";
 export * from "./machines.ts";
 export * from "./phone-code.ts";

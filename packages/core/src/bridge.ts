@@ -2,6 +2,13 @@
 // the renderer. The host owns the gateway connection; the renderer receives state
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
+import { asRecord } from "./mapping.ts";
+import type {
+  TaskModelPatch,
+  TaskModelReceipt,
+  TaskModels,
+  TaskModelTarget,
+} from "./task-model.ts";
 import { MAX_GATEWAY_URL_CHARS } from "./gateway-url.ts";
 import { utf8Length } from "./encoding.ts";
 import { MAX_MEMORY_BYTES, type MemoryDocument, type MemoryList } from "./memory.ts";
@@ -27,7 +34,7 @@ import {
   type ModelList,
   type ModelRefresh,
 } from "./accounts.ts";
-import { allowRefProblem } from "./model-allow.ts";
+import { allowRefProblem, withoutProfile } from "./model-allow.ts";
 import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
 import type { MachineFacts } from "./machine.ts";
 import { FULL_SCOPES } from "./scopes.ts";
@@ -545,6 +552,8 @@ export type BridgeCommand =
   /** A bot's replacement first task, "Main" (F-424). */
   | { type: "newMainTask"; botId: string }
   /** `stamp` as for archiving. */
+  | { type: "listTaskModels"; task: TaskModelTarget; stamp: GatewayStamp }
+  | { type: "setTaskModel"; task: TaskModelTarget; stamp: GatewayStamp; patch: TaskModelPatch }
   | { type: "renameTask"; key: string; label: string; stamp: GatewayStamp }
   | { type: "pinTask"; key: string; pinned: boolean; stamp: GatewayStamp }
   /**
@@ -693,7 +702,13 @@ export type BridgeCommand =
     };
 
 /** What each command answers with. */
-export type BridgeResultFor<C extends BridgeCommand> = C extends {
+export type BridgeResultFor<C extends BridgeCommand> = C extends { type: "listTaskModels" }
+  ? TaskModels
+  : C extends { type: "setTaskModel" }
+    ? TaskModelReceipt
+    : BridgeResultDevices<C>;
+
+type BridgeResultDevices<C extends BridgeCommand> = C extends {
   type: "approveDevice" | "refuseDevice";
 }
   ? DeviceDecision
@@ -2132,6 +2147,42 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "newMainTask":
     case "listArchived":
       return { type: command.type, botId: botId(command.botId) };
+    case "listTaskModels":
+    case "setTaskModel": {
+      const target = asRecord(command.task);
+      if (!target) throw new Error("invalid task");
+      const task = {
+        key: sessionKey(target.key),
+        botId: botId(target.botId),
+        sessionId: target.sessionId === null ? null : id(target.sessionId, "session id"),
+      };
+      const stamp = gatewayStampOf(command.stamp);
+      if (command.type === "listTaskModels") return { type: command.type, task, stamp };
+      const input = asRecord(command.patch);
+      if (!input || Object.keys(input).some((key) => key !== "model" && key !== "thinkingLevel"))
+        throw new Error("invalid model change");
+      const patch: TaskModelPatch = {};
+      if ("model" in input) {
+        if (input.model === null) patch.model = null;
+        else {
+          const model = id(input.model, "model");
+          const ref = parseModelRef(model);
+          if (
+            !ref ||
+            ref.account !== null ||
+            withoutProfile(model) !== model ||
+            allowRefProblem({ provider: ref.provider, model: ref.model }) !== null
+          )
+            throw new Error("invalid model");
+          patch.model = model;
+        }
+      }
+      if ("thinkingLevel" in input)
+        patch.thinkingLevel =
+          input.thinkingLevel === null ? null : id(input.thinkingLevel, "thinking level");
+      if (Object.keys(patch).length === 0) throw new Error("empty model change");
+      return { type: command.type, task, stamp, patch };
+    }
     case "renameTask":
       if (typeof command.label !== "string" || command.label.length > MAX_TASK_LABEL_CHARS)
         throw new Error("invalid label");
@@ -2975,6 +3026,10 @@ class ViewerSession implements BridgeSession {
         return { key: await client.newTask(command.botId, { label: command.label, owner }) };
       case "newMainTask":
         return { key: await client.newMainTask(command.botId, { owner }) };
+      case "listTaskModels":
+        return client.listTaskModels(command.task, command.stamp);
+      case "setTaskModel":
+        return client.setTaskModel(command.task, command.stamp, command.patch, owner);
       case "renameTask":
         return client.renameTask(command.key, command.label, { owner, stamp: command.stamp });
       case "pinTask":
