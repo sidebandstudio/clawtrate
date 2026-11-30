@@ -25,7 +25,7 @@ export type SetupCodeClaim = (digest: string, expiresAtMs: number) => Promise<bo
 export type SetupCodeOpenOptions = {
   /** Validates TLS for the given name and never follows a redirect. Required on every attempt. */
   createSocket: WebSocketFactory;
-  /** Optionally reserve the credential's digest across screens and launches before any socket. */
+  /** Optionally reserve the credential's digest across screens before any socket. */
   claim?: SetupCodeClaim;
   onWaiting?: (outcome: Extract<SetupCodeOutcome, { kind: "waiting" }>) => void;
   now?: () => number;
