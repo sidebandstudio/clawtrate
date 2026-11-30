@@ -2,7 +2,7 @@
 - navigation "Bots":
   - text: Clawtrate
   - button "Routines"
-  - 'button "Sort bots: Manual, this device only"'
+  - 'button "Sort bots: Your order, this device only"'
   - button "Search"
   - list:
     - listitem:
@@ -39,6 +39,7 @@
     - menuitem "Show tasks"
     - separator
     - menuitem "Pin"
+    - menuitem "Move up"
     - menuitem "Move down"
     - separator
     - menuitem "Copy conversation ID"

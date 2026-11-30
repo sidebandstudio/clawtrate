@@ -72,6 +72,11 @@ describe("the places a person has been", () => {
     const unnamed = { ...early, gateway: { target: 1, gatewayId: null } };
     expect(onGateway(unnamed, A).places).toEqual([place("otto")]);
     expect(onGateway(unnamed, A).gateway).toEqual(A);
+    // Its identity unknown again for a moment, then the same: the same history, unchanged, so
+    // the shell has nothing to keep again on every render.
+    const unknown = { target: 1, gatewayId: null };
+    expect(onGateway(visits, unknown)).toBe(visits);
+    expect(onGateway(onGateway(visits, unknown), A)).toBe(visits);
   });
 });
 

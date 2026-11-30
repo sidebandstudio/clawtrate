@@ -31,10 +31,9 @@ export function onGateway(visits: Visits, gateway: HistoryGateway): Visits {
     was.target === gateway.target &&
     (was.gatewayId === null || gateway.gatewayId === null || was.gatewayId === gateway.gatewayId);
   if (!same) return emptyVisits(gateway);
-  return {
-    ...visits,
-    gateway: { target: gateway.target, gatewayId: was.gatewayId ?? gateway.gatewayId },
-  };
+  // Its identity unknown again for a moment: the same history, as it was.
+  if (was.gatewayId !== null) return visits;
+  return { ...visits, gateway: { target: gateway.target, gatewayId: gateway.gatewayId } };
 }
 
 /** A place opened: after the current one, dropping what was ahead; the oldest go past the limit. */

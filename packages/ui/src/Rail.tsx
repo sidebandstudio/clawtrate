@@ -2516,8 +2516,8 @@ export function Rail({
           className="rail-menu"
           style={{
             left: Math.max(8, Math.min(menu.x, window.innerWidth - 244)),
-            // Room for its longest list, Duplicate… included.
-            top: Math.max(8, Math.min(menu.y, window.innerHeight - 360)),
+            // Room for its longest list, Move up, Move down and Duplicate… included.
+            top: Math.max(8, Math.min(menu.y, window.innerHeight - 440)),
           }}
           entries={botEntries(menuBot)}
           onClose={closeMenu}
