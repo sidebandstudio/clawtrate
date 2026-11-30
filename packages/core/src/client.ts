@@ -956,6 +956,9 @@ export const LOCAL_ROUTE_ONLY = "LOCAL_ROUTE_ONLY";
 /** The way on from a refused proof, said with its words. */
 const LOCAL_WAY_ON = "Choose This computer to connect to it again, or use Advanced.";
 
+export const GATEWAY_SWITCH_WAITING =
+  "Messages are still waiting on this gateway. Finish sending or remove them before switching.";
+
 export type ConnectOptions = { url: string; token?: string | null };
 
 /**
@@ -1010,6 +1013,8 @@ export type ClientOptions = {
   interactiveOnly?: boolean;
   /** Read usage only on request. The desktop watches limits and warning budgets by default. */
   usageOnDemand?: boolean;
+  /** Keep the selected gateway's outbox while it has messages the person can still act on. */
+  blockSwitchWhileMessagesWait?: boolean;
   /**
    * Whether this client stops a run nobody asked it to stop: one whose tool calls keep timing out
    * (F-101), or one it started that reached the turn limit. On unless false. What follows the
@@ -2852,6 +2857,20 @@ export class ClawtrateClient {
     if (settings) await this.open();
   }
 
+  /** A host that keeps waiting messages can check before leaving the selected gateway. */
+  requireNoPendingGatewayMessages(): void {
+    if (
+      this.options.blockSwitchWhileMessagesWait &&
+      (Object.values(this.state.transcripts).some((task) =>
+        task.outbox.some(
+          ({ status }) => status !== "sent" && status !== "cancelled" && status !== "handled",
+        ),
+      ) ||
+        this.state.creations.some(({ status }) => status !== "created"))
+    )
+      throw new Error(GATEWAY_SWITCH_WAITING);
+  }
+
   /**
    * Connect to a gateway. A token is only needed until this device is paired. `setup` is for a
    * host's own setup only: the address form passes none. With local connect's proved sockets
@@ -2873,6 +2892,7 @@ export class ClawtrateClient {
       if (!this.isAllowed(url)) throw new GatewayNotAllowedError(url);
       const token = options.token?.trim() || null;
       const switched = this.settings?.url !== url;
+      if (switched) this.requireNoPendingGatewayMessages();
       const routed = setup.createSocket !== undefined && setup.route !== undefined;
       // Over a proved route, the gateway is saved with that route, and so is its token. It is
       // saved only once this device is paired there (its first hello): until then the saved
@@ -4318,6 +4338,15 @@ export class ClawtrateClient {
     return this.queueMessage(key, text, options);
   }
 
+  /** A message still reading its files cannot enter the outbox behind a saved-gateway switch. */
+  private requireStableSendSelection(): void {
+    if (!this.options.blockSwitchWhileMessagesWait) return;
+    const { gatewayUrl } = this.state.connection;
+    for (let pending = this.waitingConnects; pending; pending = pending.older)
+      if (!pending.cancelled && pending.url && pending.url !== gatewayUrl)
+        throw new Error("Wait for the current gateway change, then try again.");
+  }
+
   private queueMessage(
     key: string,
     text: string,
@@ -4327,6 +4356,7 @@ export class ClawtrateClient {
     // The gateway an earlier message was written for: its new attempt is for that one alone.
     writtenFor?: string,
   ): string {
+    this.requireStableSendSelection();
     const transcript = this.state.transcripts[key];
     if (!transcript) throw new Error("Open the task before sending to it.");
     const body = text.trim();
@@ -5318,6 +5348,7 @@ export class ClawtrateClient {
     text: string,
     options: { label?: string; owner?: object; retryUnknown?: boolean } = {},
   ): Promise<string> {
+    this.requireStableSendSelection();
     const body = text.trim();
     if (!body) throw new Error("The message is empty.");
     if (body.length > MAX_MESSAGE_CHARS || jsonTextLength(body) > MAX_MESSAGE_JSON_CHARS)
@@ -10725,7 +10756,7 @@ export class ClawtrateClient {
       // A subscriber told of the new target may stop the client: then this open ends here.
       const before = this.generation;
       this.target += 1;
-      this.setConnection({ target: this.target });
+      this.setConnection({ target: this.target, gatewayId: null });
       if (this.generation !== before) return;
     }
     const settings = this.settings;

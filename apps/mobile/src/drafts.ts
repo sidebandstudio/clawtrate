@@ -100,7 +100,11 @@ export type Drafts = {
    * Where a task's draft is on this connection: while the connection is saying who its gateway is
    * again, the draft of the gateway it last confirmed.
    */
-  place(connection: Pick<ConnectionState, "gatewayId" | "target">, task: string): { key: string };
+  place(
+    connection: Pick<ConnectionState, "gatewayId" | "target"> &
+      Partial<Pick<ConnectionState, "gatewayUrl">>,
+    task: string,
+  ): { key: string };
   /** The draft holds words sent before iOS ended the app, not known to have gone. */
   returned(key: string): boolean;
   /** Files were sent from this draft before iOS ended the app, not known to have gone, and not kept. */
@@ -135,6 +139,8 @@ export type Drafts = {
   subscribe(listener: () => void): () => void;
   /** Settles once the drafts kept from an earlier launch have been read. */
   ready: Promise<void>;
+  /** Retry a locked Keychain before queued writes run. */
+  reload(): Promise<void>;
 };
 
 /** What the drafts follow of core's state: who the gateway is, and what became of a send. */
@@ -278,7 +284,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
   /** The gateway each task history shown was read from: the one named when it was first seen. */
   const loadedFrom = new WeakMap<object, string | null>();
   /** The gateway this launch last confirmed, and the connection target it was confirmed on. */
-  let confirmed: { target: number; gatewayId: string } | null = null;
+  let confirmed: { target: number; gatewayId: string; gatewayUrl: string | null } | null = null;
   let writing = false;
   let again = false;
 
@@ -442,7 +448,14 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       if (again || kept.held.length > 0) void write();
       notify();
     });
-  const ready = load().catch(() => {});
+  let reading: Promise<void> | null = null;
+  const reload = () => {
+    if (read) return Promise.resolve();
+    return (reading ??= load().finally(() => {
+      reading = null;
+    }));
+  };
+  const ready = reload().catch(() => {});
 
   /** Held words back in the draft `key`, first in the field, with their chip (`returnedDraft`). */
   const bringBack = (each: Holding, key: string) => {
@@ -459,7 +472,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       if (transcript && !loadedFrom.has(transcript.items))
         loadedFrom.set(transcript.items, connection.gatewayId);
     if (connection.gatewayId !== null)
-      confirmed = { target: connection.target, gatewayId: connection.gatewayId };
+      confirmed = {
+        target: connection.target,
+        gatewayId: connection.gatewayId,
+        gatewayUrl: connection.gatewayUrl,
+      };
     let changed = false;
     // Drafts of a connection that has since named its gateway go to that gateway; those of a
     // connection since replaced go with it.
@@ -564,7 +581,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     place: (connection, task) => {
       const shown =
         connection.gatewayId ??
-        (confirmed?.target === connection.target ? confirmed.gatewayId : null);
+        (confirmed?.target === connection.target &&
+        confirmed.gatewayUrl === (connection.gatewayUrl ?? null)
+          ? confirmed.gatewayId
+          : null);
       return { key: draftKey({ gatewayId: shown, target: connection.target }, task) };
     },
     returned: (key) => returned.has(key),
@@ -637,8 +657,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       });
     },
     forgetGateway: async (gatewayId) => {
-      await ready;
-      if (!read) await load();
+      await reload();
       clears += 1;
       if (confirmed?.gatewayId === gatewayId) confirmed = null;
       for (const keys of [drafts, chips, returned, lost, order]) {
@@ -676,5 +695,6 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       return () => listeners.delete(listener);
     },
     ready,
+    reload,
   };
 }

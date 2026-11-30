@@ -28,11 +28,30 @@ function settingsOf(raw: string): ConnectionSettings {
   return value;
 }
 
+function parseCatalog(raw: string): Catalog {
+  const kept = JSON.parse(raw) as Catalog;
+  if (!Array.isArray(kept.entries) || kept.entries.length > MAX_GATEWAYS)
+    throw new Error("Invalid saved gateways.");
+  for (const entry of kept.entries) {
+    settingsOf(JSON.stringify(entry.settings));
+    if (!Array.isArray(entry.identities) || !entry.identities.every((id) => typeof id === "string"))
+      throw new Error("Invalid saved gateway identities.");
+  }
+  const urls = new Set(kept.entries.map((entry) => entry.settings.url));
+  if (
+    urls.size !== kept.entries.length ||
+    (kept.last === null ? urls.size !== 0 : !urls.has(kept.last))
+  )
+    throw new Error("Invalid saved gateway selection.");
+  return kept;
+}
+
 /** One Keychain item holds the list and its last selection. Core sees only its current record. */
 export function createGatewayStore(keychain: KeyValueStore) {
   let catalog: Catalog = { last: null, entries: [] };
   let current: ConnectionSettings | null = null;
   let loaded = false;
+  let writable = true;
   let queue: Promise<unknown> = Promise.resolve();
   let entries: GatewayEntry[] = [];
   const listeners = new Set<() => void>();
@@ -45,48 +64,78 @@ export function createGatewayStore(keychain: KeyValueStore) {
     entries = catalog.entries.map(({ settings, name }) => ({ url: settings.url, name }));
     for (const listener of listeners) listener();
   };
+  const selected = (list: Catalog) =>
+    list.entries.find((entry) => entry.settings.url === list.last)?.settings ?? null;
+  const unavailable = () => new Error("Open Clawtrate again to verify its saved gateways.");
+  const syncLegacy = async (settings: ConnectionSettings | null) => {
+    const value = settings ? JSON.stringify(settings) : null;
+    if ((await keychain.get(CONNECTION)) === value) return;
+    if (value === null) await keychain.delete(CONNECTION);
+    else await keychain.set(CONNECTION, value);
+    if ((await keychain.get(CONNECTION)) !== value)
+      throw new Error("Could not verify the selected gateway.");
+  };
   const save = async (next: Catalog) => {
-    await keychain.set(GATEWAYS_KEY, JSON.stringify(next));
-    catalog = next;
+    if (!writable) throw unavailable();
+    const expected = JSON.stringify(next);
+    parseCatalog(expected);
+    await keychain.set(GATEWAYS_KEY, expected);
+    const readback = await keychain.get(GATEWAYS_KEY);
+    if (readback !== expected) throw new Error("Could not verify the saved gateways.");
+    const verified = parseCatalog(readback);
+    await syncLegacy(selected(verified));
+    catalog = verified;
     publish();
   };
   const find = (url: string) => catalog.entries.find((entry) => entry.settings.url === url);
   const load = () =>
     ordered(async () => {
       if (loaded) return;
-      const raw = await keychain.get(GATEWAYS_KEY);
-      const legacy = await keychain.get(CONNECTION);
-      if (raw !== null) {
-        const kept = JSON.parse(raw) as Catalog;
-        if (!Array.isArray(kept.entries) || kept.entries.length > MAX_GATEWAYS)
-          throw new Error("Invalid saved gateways.");
-        for (const entry of kept.entries) {
-          settingsOf(JSON.stringify(entry.settings));
-          if (
-            !Array.isArray(entry.identities) ||
-            !entry.identities.every((id) => typeof id === "string")
-          )
-            throw new Error("Invalid saved gateway identities.");
+      const rawLegacy = await keychain.get(CONNECTION);
+      const legacy = rawLegacy === null ? null : settingsOf(rawLegacy);
+      const original = legacy && {
+        settings: legacy,
+        identities: legacy.gatewayId ? [legacy.gatewayId] : [],
+        name: null,
+      };
+      try {
+        const raw = await keychain.get(GATEWAYS_KEY);
+        let kept: Catalog = { last: null, entries: [] };
+        if (raw !== null) {
+          try {
+            kept = parseCatalog(raw);
+          } catch (error) {
+            if (!original) throw error;
+            // A partial migration can be retried from the original record.
+          }
         }
-        const urls = new Set(kept.entries.map((entry) => entry.settings.url));
-        if (
-          urls.size !== kept.entries.length ||
-          (kept.last === null ? urls.size !== 0 : !urls.has(kept.last))
-        )
-          throw new Error("Invalid saved gateway selection.");
-        catalog = kept;
-      } else if (legacy !== null) {
-        const settings = settingsOf(legacy);
-        await save({
-          last: settings.url,
-          entries: [
-            { settings, identities: settings.gatewayId ? [settings.gatewayId] : [], name: null },
-          ],
-        });
+        if (original) {
+          // The old app can change this record after a downgrade. Keep the other addresses.
+          const url = original.settings.url;
+          const existing = kept.entries.find((entry) => entry.settings.url === url);
+          kept = {
+            last: url,
+            entries: existing
+              ? kept.entries.map((each) =>
+                  each === existing ? { ...each, settings: original.settings } : each,
+                )
+              : [...kept.entries, original],
+          };
+        }
+        const settings = selected(kept);
+        if (JSON.stringify(kept) !== raw && (original || raw !== null)) await save(kept);
+        else {
+          if (settings !== null && rawLegacy === null) await syncLegacy(settings);
+          catalog = kept;
+        }
+      } catch (error) {
+        if (!original) throw error;
+        // A read failure can conceal other saved entries. Use the old selection for this launch,
+        // and keep catalog writes closed until a later launch verifies the list.
+        catalog = { last: original.settings.url, entries: [original] };
+        writable = false;
       }
-      if (legacy !== null) await keychain.delete(CONNECTION);
-      current =
-        catalog.entries.find((entry) => entry.settings.url === catalog.last)?.settings ?? null;
+      current = selected(catalog);
       loaded = true;
       publish();
     });
@@ -98,6 +147,7 @@ export function createGatewayStore(keychain: KeyValueStore) {
     set: (key, value) =>
       key === CONNECTION
         ? ordered(async () => {
+            if (!writable) throw unavailable();
             const settings = settingsOf(value);
             const existing = find(settings.url);
             if (existing) {
@@ -125,6 +175,7 @@ export function createGatewayStore(keychain: KeyValueStore) {
     load,
     storage,
     entries: () => entries,
+    writable: () => writable,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -132,6 +183,10 @@ export function createGatewayStore(keychain: KeyValueStore) {
     settings: (url: string) => find(url)?.settings,
     /** Identities still in use at another saved address keep their local data. */
     identitiesToErase(url: string) {
+      if (
+        catalog.entries.some((entry) => entry.settings.url !== url && entry.identities.length === 0)
+      )
+        return [];
       const others = new Set(
         catalog.entries
           .filter((entry) => entry.settings.url !== url)
@@ -141,7 +196,7 @@ export function createGatewayStore(keychain: KeyValueStore) {
     },
     confirm(connection: Pick<ConnectionState, "gatewayUrl" | "gatewayId" | "gatewayName">) {
       return ordered(async () => {
-        if (!current || current.url !== connection.gatewayUrl) return;
+        if (!writable || !current || current.url !== connection.gatewayUrl) return;
         const { gatewayId, gatewayName } = connection;
         const existing = find(current.url);
         const identities = existing?.identities ?? [];

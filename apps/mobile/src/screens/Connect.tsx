@@ -7,7 +7,7 @@
 // at the foot. Every word comes from `@clawtrate/ui/connect-words`, as on the
 // desktop, and nothing the gateway sent back shows a credential.
 
-import { validateGatewayUrl } from "@clawtrate/core";
+import { GATEWAY_SWITCH_WAITING, validateGatewayUrl } from "@clawtrate/core";
 import type { ConnectionError, ConnectionState, DiscoveryState } from "@clawtrate/core";
 import { ENSEMBLE, showEnsemble } from "../presentation/ensemble.ts";
 import {
@@ -249,7 +249,7 @@ export function UseAnotherGateway({
   testID?: string;
 }) {
   const { gateways } = useRuntime();
-  const [status, setStatus] = useState<"idle" | "forgetting" | "failed">("idle");
+  const [status, setStatus] = useState<"idle" | "forgetting" | "failed" | "waiting">("idle");
   const pending = useRef(false);
   const forget = async () => {
     if (pending.current) return;
@@ -258,11 +258,18 @@ export function UseAnotherGateway({
     const forgotten = gatewayUrl === null || (await gateways.remove(gatewayUrl, false));
     if (forgotten) onForgotten();
     pending.current = false;
-    setStatus(forgotten ? "idle" : "failed");
+    setStatus(forgotten ? "idle" : gateways.status().problem === "waiting" ? "waiting" : "failed");
   };
   const forgetting = status === "forgetting";
   return (
     <View style={{ gap: S["space-2"] }}>
+      {status === "waiting" && (
+        <Failure
+          testID="forget-error"
+          title="Couldn't switch gateways"
+          message={GATEWAY_SWITCH_WAITING}
+        />
+      )}
       {status === "failed" && (
         <Failure testID="forget-error" title={W.forgetFailed} message={W.forgetAgain(label)} />
       )}

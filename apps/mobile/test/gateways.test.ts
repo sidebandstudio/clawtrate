@@ -1,7 +1,13 @@
-import { ClawtrateClient, validateGatewayUrl, type Task } from "@clawtrate/core";
+import {
+  ClawtrateClient,
+  GATEWAY_SWITCH_WAITING,
+  validateGatewayUrl,
+  type Task,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
   helloOk,
+  deferred,
   memoryStorage,
   testHost,
   sleep,
@@ -11,7 +17,7 @@ import {
 import { QuietGateway, URL_A, URL_B } from "../../../packages/core/test/quiet-gateway.ts";
 import { createArrangements } from "../src/arrangements.ts";
 import { PHONE_CLIENT } from "../src/client-options.ts";
-import { createDrafts, MAX_DRAFTS } from "../src/drafts.ts";
+import { createDrafts, DRAFTS_KEY, MAX_DRAFTS } from "../src/drafts.ts";
 import { manageGateways } from "../src/gateways.ts";
 import {
   createGatewayStore,
@@ -40,7 +46,7 @@ describe("iPhone gateways", () => {
     const store = createGatewayStore(keychain);
     await store.load();
     expect(store.entries()).toEqual([{ url: URL_A, name: null }]);
-    expect(keychain.data.has("connection")).toBe(false);
+    expect(keychain.data.get("connection")).toBe(connection(URL_A, "original"));
     expect(keychain.data.has(GATEWAYS_KEY)).toBe(true);
 
     await store.storage.set("connection", connection(URL_B, "new"));
@@ -50,6 +56,10 @@ describe("iPhone gateways", () => {
     expect(await interrupted.storage.get("connection")).toBe(connection(URL_A, "original"));
 
     await store.confirm(saved(URL_B));
+    expect(keychain.data.get("connection")).toBe(connection(URL_B, "new"));
+    await store.storage.set("connection", connection(URL_A, "original"));
+    expect(keychain.data.get("connection")).toBe(connection(URL_A, "original"));
+    await store.storage.set("connection", connection(URL_B, "new"));
     const relaunched = createGatewayStore(keychain);
     await relaunched.load();
     expect(relaunched.entries().map((entry) => entry.url)).toEqual([URL_A, URL_B]);
@@ -75,11 +85,96 @@ describe("iPhone gateways", () => {
     keychain.set = async () => {
       throw new Error("Locked");
     };
-    await expect(store.load()).rejects.toThrow("Locked");
+    await store.load();
+    expect(store.writable()).toBe(false);
+    expect(await store.storage.get("connection")).toBe(connection(URL_A));
     expect(keychain.data.get("connection")).toBe(connection(URL_A));
     keychain.set = set;
-    await store.load();
-    expect(store.entries().map((entry) => entry.url)).toEqual([URL_A]);
+    const retry = createGatewayStore(keychain);
+    await retry.load();
+    expect(retry.writable()).toBe(true);
+    expect(retry.entries().map((entry) => entry.url)).toEqual([URL_A]);
+  });
+
+  it("F-230: keeps the legacy record when a catalog write silently does nothing", async () => {
+    const old = connection(URL_A, "original");
+    const keychain = memoryStorage({ connection: old });
+    const set = keychain.set;
+    keychain.set = async () => {};
+    const fallback = createGatewayStore(keychain);
+    await fallback.load();
+    expect(fallback.writable()).toBe(false);
+    expect(await fallback.storage.get("connection")).toBe(old);
+    expect(keychain.data.get("connection")).toBe(old);
+    keychain.set = set;
+    const retry = createGatewayStore(keychain);
+    await retry.load();
+    expect(await retry.storage.get("connection")).toBe(old);
+    expect(retry.writable()).toBe(true);
+    expect(keychain.data.get("connection")).toBe(old);
+  });
+
+  it("F-230: retries a partial catalog write from the intact legacy record", async () => {
+    const old = connection(URL_A, "original");
+    const keychain = memoryStorage({ connection: old });
+    const set = keychain.set;
+    keychain.set = async (key, value) => set(key, value.slice(0, 12));
+    const fallback = createGatewayStore(keychain);
+    await fallback.load();
+    expect(fallback.writable()).toBe(false);
+    expect(await fallback.storage.get("connection")).toBe(old);
+    expect(keychain.data.get("connection")).toBe(old);
+    expect(keychain.data.has(GATEWAYS_KEY)).toBe(true);
+    keychain.set = set;
+    const retry = createGatewayStore(keychain);
+    await retry.load();
+    expect(await retry.storage.get("connection")).toBe(old);
+    expect(retry.writable()).toBe(true);
+    expect(keychain.data.get("connection")).toBe(old);
+  });
+
+  it("F-230: reads locked drafts again on startup retry before committing edits", async () => {
+    const first = `gw-a|${KEY}`;
+    const second = `gw-b|${KEY}`;
+    const original = JSON.stringify({ drafts: { [first]: "Kept before launch" } });
+    const keychain = memoryStorage({ connection: connection(URL_A), [DRAFTS_KEY]: original });
+    const get = keychain.get;
+    let locked = true;
+    keychain.get = async (key) => {
+      if (locked) throw new Error("Locked");
+      return get(key);
+    };
+    const store = createGatewayStore(keychain);
+    const client = new ClawtrateClient(
+      { ...testHost(new QuietGateway("gw-a").fake, keychain), storage: store.storage },
+      PHONE_CLIENT,
+    );
+    const drafts = createDrafts(store.storage, client.store);
+    const gateways = manageGateways(
+      store,
+      client,
+      false,
+      () => {},
+      async () => {},
+      drafts.reload,
+    );
+    try {
+      await drafts.ready;
+      expect(await gateways.start()).toBe(false);
+      expect(gateways.status().problem).toBe("load");
+      drafts.set(second, "Typed before retry");
+      expect(keychain.data.get(DRAFTS_KEY)).toBe(original);
+      locked = false;
+      expect(await gateways.retry()).toBe(true);
+      expect(drafts.get(first)).toBe("Kept before launch");
+      await until(() => keychain.data.get(DRAFTS_KEY)?.includes("Typed before retry") ?? false);
+      const reopened = createDrafts(keychain);
+      await reopened.ready;
+      expect(reopened.get(first)).toBe("Kept before launch");
+      expect(reopened.get(second)).toBe("Typed before retry");
+    } finally {
+      client.stop();
+    }
   });
 
   it("F-389: a saved address reopens at the same path or query, including a trailing slash", () => {
@@ -135,9 +230,14 @@ describe("iPhone gateways", () => {
       },
     );
     const mixed: string[] = [];
+    const carriedIdentity: string[] = [];
+    let target = client.state.connection.target;
     client.store.subscribe(() => {
       gateways.observe();
       const { connection, bots } = client.state;
+      if (connection.target !== target && connection.gatewayId !== null)
+        carriedIdentity.push(connection.gatewayId);
+      target = connection.target;
       if (connection.gatewayUrl === URL_B && bots.some((bot) => bot.id === "one"))
         mixed.push("A's bot on B");
     });
@@ -156,6 +256,7 @@ describe("iPhone gateways", () => {
       );
       expect(client.state.bots.map((bot) => bot.id)).toEqual(["two"]);
       expect(mixed).toEqual([]);
+      expect(carriedIdentity).toEqual([]);
       await until(() => store.entries().length === 2);
       await gateways.choose(URL_A);
       await until(() => client.state.connection.gatewayId === "gw-a");
@@ -176,6 +277,93 @@ describe("iPhone gateways", () => {
     }
   });
 
+  it("F-389: a waiting message and its files block switching and stay on their gateway", async () => {
+    const a = new QuietGateway("gw-a");
+    const b = new QuietGateway("gw-b");
+    const keychain = memoryStorage({ connection: connection(URL_A) });
+    const store = createGatewayStore(keychain);
+    const client = new ClawtrateClient(
+      {
+        ...testHost(a.fake, keychain),
+        storage: store.storage,
+        createWebSocket: (url) => (url === URL_A ? a : b).fake.createWebSocket(url),
+      },
+      PHONE_CLIENT,
+    );
+    const gateways = manageGateways(
+      store,
+      client,
+      true,
+      () => {},
+      async () => {},
+    );
+    client.store.subscribe(gateways.observe);
+    try {
+      await store.load();
+      await paired(store, URL_B, "gw-b");
+      await paired(store, URL_A, "gw-a");
+      await gateways.start();
+      await until(() => client.state.connection.gatewayId === "gw-a");
+      client.openSession(KEY);
+      const files = [
+        { type: "file", fileName: "notes.txt", mimeType: "text/plain", content: "YQ==" },
+      ];
+      const messageId = client.sendMessage(KEY, "Waiting on A", { attachments: files });
+      client.store.update((state) => {
+        const task = state.transcripts[KEY]!;
+        return {
+          ...state,
+          transcripts: {
+            ...state.transcripts,
+            [KEY]: {
+              ...task,
+              outbox: task.outbox.map((item) =>
+                item.id === messageId ? { ...item, status: "queued" } : item,
+              ),
+            },
+          },
+        };
+      });
+
+      expect(await gateways.remove(URL_A, false)).toBe(false);
+      expect(gateways.status().problem).toBe("waiting");
+      expect(await gateways.choose(URL_B)).toBe(false);
+      expect(gateways.status().problem).toBe("waiting");
+      await expect(client.connect({ url: URL_B })).rejects.toThrow(GATEWAY_SWITCH_WAITING);
+      expect(client.state.connection.gatewayUrl).toBe(URL_A);
+      expect(a.fake.sockets.some((socket) => socket.readyState === 1)).toBe(true);
+      expect(b.fake.sockets).toHaveLength(0);
+      expect(client.peekTakeBack(KEY, messageId)).toEqual({
+        text: "Waiting on A",
+        attachments: files,
+      });
+      client.takeBack(KEY, messageId);
+      const writing = deferred<void>();
+      const release = deferred<void>();
+      const set = keychain.set;
+      keychain.set = async (key, value) => {
+        if (key === GATEWAYS_KEY) {
+          writing.resolve();
+          await release.promise;
+        }
+        await set(key, value);
+      };
+      const retry = gateways.retry();
+      await writing.promise;
+      try {
+        expect(() => client.sendMessage(KEY, "File read finished while switching")).toThrow(
+          "Wait for the current gateway change",
+        );
+      } finally {
+        release.resolve();
+      }
+      expect(await retry).toBe(true);
+      await until(() => client.state.connection.gatewayId === "gw-b");
+    } finally {
+      client.stop();
+    }
+  });
+
   it("F-390: preserves the other address's data when both reach the same gateway", async () => {
     const store = createGatewayStore(memoryStorage());
     await store.load();
@@ -184,6 +372,17 @@ describe("iPhone gateways", () => {
     expect(store.identitiesToErase(URL_A)).toEqual([]);
     await store.remove(URL_A);
     expect(store.identitiesToErase(URL_B)).toEqual(["same"]);
+  });
+
+  it("F-390: keeps local data while another saved address has no confirmed identity", async () => {
+    const store = createGatewayStore(memoryStorage());
+    await store.load();
+    await paired(store, URL_A, "shared");
+    await store.storage.set("connection", connection(URL_B));
+    await store.confirm({ ...saved(URL_B), gatewayId: null });
+    expect(store.identitiesToErase(URL_A)).toEqual([]);
+    await store.confirm(saved(URL_B, "different"));
+    expect(store.identitiesToErase(URL_A)).toEqual(["shared"]);
   });
 
   it("F-390: a failed erase keeps the entry for Try again, which removes it", async () => {

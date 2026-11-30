@@ -121,7 +121,15 @@ export function startRuntime(): Runtime {
   ): Promise<BridgeResultFor<C>> => {
     if (command.type === "readUsage" && current)
       return (await client.readUsage(command, command.stamp, current)) as BridgeResultFor<C>;
-    if (command.type === "connect" && gateways.status().busy)
+    if (
+      gateways.status().busy &&
+      (command.type === "connect" ||
+        command.type === "sendMessage" ||
+        command.type === "createTask" ||
+        command.type === "retryMessage" ||
+        command.type === "sendAgain" ||
+        command.type === "retryNotRun")
+    )
       throw new Error("Wait for the current gateway change, then try again.");
     const result = await holds.apply(command);
     if (command.type === "connect" || command.type === "retry") markInstalled();
@@ -132,8 +140,13 @@ export function startRuntime(): Runtime {
   const questions = createQuestionDrafts(client.store);
   const arrangements = createArrangements(READS_STORE);
   const phoneReads = createReadsForget(READS_STORE);
-  const gateways = manageGateways(gatewayStore, client, installedBefore, markInstalled, (id) =>
-    eraseLocalGateway(id, { drafts, attached, questions, arrangements, reads: phoneReads }),
+  const gateways = manageGateways(
+    gatewayStore,
+    client,
+    installedBefore,
+    markInstalled,
+    (id) => eraseLocalGateway(id, { drafts, attached, questions, arrangements, reads: phoneReads }),
+    drafts.reload,
   );
   client.store.subscribe(gateways.observe);
   runtime = {

@@ -1,4 +1,4 @@
-import type { ConnectionState } from "@clawtrate/core";
+import { GATEWAY_SWITCH_WAITING, type ConnectionState } from "@clawtrate/core";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   AccessibilityInfo,
@@ -28,6 +28,7 @@ const PROBLEMS = {
   load: "Couldn't load the saved gateways.",
   save: "Couldn't save this gateway.",
   switch: "Couldn't switch gateways.",
+  waiting: GATEWAY_SWITCH_WAITING,
   remove: "Couldn't remove the gateway from this iPhone.",
 };
 

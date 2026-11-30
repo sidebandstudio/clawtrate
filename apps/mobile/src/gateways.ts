@@ -1,13 +1,18 @@
-import type { ClawtrateClient } from "@clawtrate/core";
+import { GATEWAY_SWITCH_WAITING, type ClawtrateClient } from "@clawtrate/core";
 import { savedConnectAddress, type GatewayStore } from "./host/gateways.ts";
 
 type Client = Pick<
   ClawtrateClient,
-  "state" | "start" | "connect" | "disconnect" | "eraseDevicePairing"
+  | "state"
+  | "start"
+  | "connect"
+  | "disconnect"
+  | "eraseDevicePairing"
+  | "requireNoPendingGatewayMessages"
 >;
 type Status = {
   loading: boolean;
-  problem: "load" | "save" | "switch" | "remove" | null;
+  problem: "load" | "save" | "switch" | "remove" | "waiting" | null;
   busy: boolean;
   removed: boolean;
 };
@@ -18,6 +23,7 @@ export function manageGateways(
   installedBefore: boolean,
   markInstalled: () => void,
   eraseLocal: (gatewayId: string) => Promise<void>,
+  loadDrafts?: () => Promise<void>,
 ) {
   let status: Status = { loading: true, problem: null, busy: false, removed: false };
   let confirmation = "";
@@ -36,8 +42,13 @@ export function manageGateways(
       try {
         await work();
         return true;
-      } catch {
-        publish({ problem });
+      } catch (error) {
+        publish({
+          problem:
+            error instanceof Error && error.message === GATEWAY_SWITCH_WAITING
+              ? "waiting"
+              : problem,
+        });
         return false;
       } finally {
         publish({ busy: false, loading: false });
@@ -59,6 +70,7 @@ export function manageGateways(
   const start = () =>
     perform("load", async () => {
       await store.load();
+      await loadDrafts?.();
       await client.start({ resume: installedBefore ? true : "disconnected" });
     });
 
@@ -94,8 +106,10 @@ export function manageGateways(
     choose: (url: string) => perform("switch", () => open(url)),
     remove: (url: string, erasePairing = true) =>
       perform("remove", async () => {
+        if (!store.writable()) throw new Error("The saved gateways could not be verified.");
         const { connection } = client.state;
         if (connection.gatewayUrl === url) {
+          if (!erasePairing) client.requireNoPendingGatewayMessages();
           if (connection.paired) await store.confirm(connection);
           await client.disconnect(url);
         }
