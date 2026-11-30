@@ -28,7 +28,8 @@ const components: Components = {
       <table>{children}</table>
     </div>
   ),
-  // A fenced block: highlighted when it names its language, with Copy (#1370).
+  // A fenced block that names its language: highlighted, numbered past a few lines, cut when
+  // long, with Copy (#1370).
   pre: ({ node, children }) => {
     const code = (node as Node | undefined)?.children?.find((child) => child.type === "element");
     if (code?.tagName !== "code") return <pre>{children}</pre>;
@@ -38,9 +39,9 @@ const components: Components = {
           (name): name is string => typeof name === "string" && name.startsWith("language-"),
         )
       : undefined;
-    return (
-      <ReplyCodeBlock text={textOf(code)} language={named?.slice("language-".length) ?? null} />
-    );
+    // A block that names no language stays as it always was.
+    if (!named) return <pre>{children}</pre>;
+    return <ReplyCodeBlock text={textOf(code)} language={named.slice("language-".length)} />;
   },
   // Transcripts are untrusted; never load remote images from them.
   img: ({ alt }) => <span>{alt ? `[image: ${alt}]` : "[image]"}</span>,
