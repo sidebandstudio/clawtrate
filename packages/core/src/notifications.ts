@@ -163,9 +163,13 @@ export function inQuietHours(quiet: QuietHours, now: Date): boolean {
   return from < to ? at >= from && at < to : at >= from || at < to;
 }
 
-/** When quiet hours in force at `now` end, by the wall clock, in milliseconds; null when none are. */
+/**
+ * The next end of quiet hours after `now`, by the wall clock, in milliseconds: the end's minute
+ * today if it is still to come, else tomorrow. Null when there are none (off, or a start equal to
+ * the end).
+ */
 export function quietHoursEnd(quiet: QuietHours, now: Date): number | null {
-  if (!inQuietHours(quiet, now)) return null;
+  if (!quiet.on || minuteOf(quiet.from) === minuteOf(quiet.to)) return null;
   const end = new Date(
     now.getFullYear(),
     now.getMonth(),
