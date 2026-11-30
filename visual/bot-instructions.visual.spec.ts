@@ -1,4 +1,4 @@
-// A bot's instructions in its settings (bots.md section 24; F-040): its AGENTS.md and SOUL.md,
+// A bot's instructions in its settings (bots.md section 25; F-040): its AGENTS.md and SOUL.md,
 // read from the gateway and edited apart from its memory, Clawtrate's own guide section kept out
 // of the field; each file saved on its own, held to the version read, and said from its own
 // read-back; a file changed elsewhere shown, not overwritten; text left unsaved kept; a file too

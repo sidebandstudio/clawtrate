@@ -1,4 +1,4 @@
-// A bot's instructions in its settings, against a development gateway (bots.md section 24;
+// A bot's instructions in its settings, against a development gateway (bots.md section 25;
 // docs/parity.md F-040): a bot of this spec's own, through a preview host of its own. The page pairs
 // read-only and shows the files as text with the reason; it asks for admin as the person does; then
 // AGENTS.md is read with Clawtrate's guide section kept out of the field, changed and read back

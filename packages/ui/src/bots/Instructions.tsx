@@ -1,4 +1,4 @@
-// A bot's instructions in its settings (F-040; bots.md section 24): its AGENTS.md (how it works)
+// A bot's instructions in its settings (F-040; bots.md section 25): its AGENTS.md (how it works)
 // and SOUL.md (its personality), read from the gateway and edited apart from its memory. Save
 // writes each changed file on its own, held to the hash it was read with, and each file says what
 // its own read-back showed. A file changed elsewhere is shown, never overwritten unless the person

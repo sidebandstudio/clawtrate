@@ -2255,7 +2255,7 @@ button.b-open > .icon {
   height: 44px;
 }
 
-/* A bot's instructions (bots.md section 24): each file in a mono field of its own, its text drawn
+/* A bot's instructions (bots.md section 25): each file in a mono field of its own, its text drawn
    as text. A file shown, not edited (too long, or below admin), keeps its line breaks and scrolls
    inside its block. */
 .instructions-file {

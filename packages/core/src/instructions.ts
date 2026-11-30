@@ -1,4 +1,4 @@
-// A bot's instructions in its settings (F-040; bots.md section 24): its `AGENTS.md` (how it works)
+// A bot's instructions in its settings (F-040; bots.md section 25): its `AGENTS.md` (how it works)
 // and `SOUL.md` (its personality), read with `agents.files.get` and saved one file at a time with
 // `agents.files.set`, held to the hash that file was read with, or to its absence. Clawtrate's own
 // guide section at the top of `AGENTS.md` (`guides.ts`) isn't the person's to edit: it stays out
