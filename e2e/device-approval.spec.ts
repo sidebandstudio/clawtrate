@@ -249,7 +249,8 @@ function connectAs(
 async function sheetOfOnly(page: Page) {
   const sheet = sheetOf(page);
   const rail = page.getByTestId("devices-asking");
-  await expect(sheet.or(rail)).toBeVisible({ timeout: 30_000 });
+  // Both can show at once: the sheet opens by itself while the rail names the request.
+  await expect(sheet.or(rail).first()).toBeVisible({ timeout: 30_000 });
   if (!(await sheet.isVisible())) {
     await rail.getByRole("button", { name: "Review" }).click();
     const settings = page.getByRole("dialog", { name: "Settings" });
