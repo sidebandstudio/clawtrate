@@ -129,6 +129,7 @@ export {
   addMemoryItem,
   changeMemoryItem,
   memoryItems,
+  memoryItemSource,
   USER_TEMPLATES,
   type MemoryItem,
 } from "./memory-items.ts";

@@ -3,6 +3,7 @@ import {
   changeMemoryItem,
   gatewayStamp,
   memoryItems,
+  memoryItemSource,
   ROOT_MEMORY,
   type GatewayStamp,
   type MemoryDocument,
@@ -43,14 +44,22 @@ export const memoryInfo = (name: string) =>
   `Changes reach ${name}'s new tasks. A task already open keeps what it had.`;
 export const NOTHING_SAVED = "Nothing saved yet.";
 
-type Item = { file: MemoryDocument; item: MemoryItem };
-type Draft = {
+export type Item = { file: MemoryDocument; item: MemoryItem };
+export type Draft = {
   path: string;
   text: string;
   item: Item | null;
   /** Where the text was read (`GatewayStamp`): it is saved nowhere else. */
   stamp: GatewayStamp;
 };
+/** An edit of an item starts from the file's own text of it, not its plain words. */
+export const editDraft = (item: Item, stamp: GatewayStamp): Draft => ({
+  path: item.file.path,
+  text: memoryItemSource(item.file.content, item.item),
+  item,
+  stamp,
+});
+
 /** One root file's first load: a failed read stands alone beside its own file. */
 export type RootLoad = { path: string; file: MemoryDocument | null; error: string | null };
 export type MemoryData = { root: RootLoad[]; notes: MemoryList };
@@ -467,12 +476,7 @@ export function BotMemory({
         openNote: (path) => void openNote(path),
         edit: (item) => {
           setActionError(null);
-          setDraft({
-            path: item.file.path,
-            text: item.item.text,
-            item,
-            stamp: gatewayStamp(connection),
-          });
+          setDraft(editDraft(item, gatewayStamp(connection)));
         },
         add: (path) => {
           setActionError(null);

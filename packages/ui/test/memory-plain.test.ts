@@ -2,7 +2,12 @@
 // file name, template or Markdown, one "i" saying when a change takes effect, controls only where
 // the connection may write, and long lists and items behind Show all. Memory text is made up.
 
-import { memoryItems, type MemoryDocument, type MemoryList } from "@clawtrate/core";
+import {
+  changeMemoryItem,
+  memoryItems,
+  type MemoryDocument,
+  type MemoryList,
+} from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -10,6 +15,7 @@ import {
   MEMORY_ITEM_CHARS,
   MEMORY_SHOWN,
   MemoryView,
+  editDraft,
   NOTHING_SAVED,
   knowsHeading,
   memoryInfo,
@@ -164,6 +170,40 @@ describe("a bot's memory page", () => {
     });
     expect(editing).toMatch(/<textarea[^>]*>Prefer tea in the afternoon\.<\/textarea>/);
     expect(buttons(editing)).toEqual(expect.arrayContaining(["Cancel", "Save memory"]));
+  });
+
+  // An edit starts from the item as the file holds it, so nothing the person didn't see is lost.
+  const MARKED = [
+    "- Uses [the dashboard](https://example.com/board) for `/var/log` and **alerts**.",
+    "",
+    "```",
+    "Seeds arrive in March.",
+    "```",
+    "",
+  ].join("\n");
+  const [LINK, FENCE] = memoryItems(MARKED).map((item) =>
+    editDraft({ file: file("MEMORY.md", MARKED), item }, { gatewayId: "gateway-a", target: 1 }),
+  );
+  const save = (draft: typeof LINK, text = draft!.text) =>
+    changeMemoryItem(MARKED, draft!.item!.item, text);
+
+  it("5. F-212: Edit shows an item's link, code and bold marks; an unchanged save writes the same bytes", () => {
+    const html = render(USER, MARKED, { draft: LINK! }).replace(/&quot;/g, '"');
+    expect(html).toContain(
+      ">Uses [the dashboard](https://example.com/board) for `/var/log` and **alerts**.</textarea>",
+    );
+    expect(save(LINK)).toBe(MARKED);
+  });
+
+  it("5. F-212: changing one word of an item keeps its link's target", () => {
+    expect(save(LINK, LINK!.text.replace("alerts", "pages"))).toBe(
+      MARKED.replace("**alerts**", "**pages**"),
+    );
+  });
+
+  it("5. F-212: a fenced item is edited with its fences and saved back as it was", () => {
+    expect(FENCE!.text).toBe("```\nSeeds arrive in March.\n```");
+    expect(save(FENCE)).toBe(MARKED);
   });
 
   it("6. F-211: a connection that may only read sees the items, no controls and no ask for access", () => {

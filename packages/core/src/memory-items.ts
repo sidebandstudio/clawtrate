@@ -163,6 +163,14 @@ export function memoryItems(content: string): MemoryItem[] {
   });
 }
 
+/**
+ * An item as the file holds it, without its list mark: what an edit starts from, so a link's
+ * target, code marks and a fence's lines are kept unless the person changes them.
+ */
+export function memoryItemSource(content: string, item: MemoryItem): string {
+  return content.slice(item.start + item.lead.length, item.end);
+}
+
 /** The file with one item changed to `text`, or removed (with its own line ending) for null. */
 export function changeMemoryItem(content: string, item: MemoryItem, text: string | null): string {
   if (text === null) {
