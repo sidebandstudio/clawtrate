@@ -120,7 +120,7 @@ export type AccountParams = {
    */
   picturesave: "hold" | "refused" | "unconfirmed" | "release" | null;
   /**
-   * How a name or label typed where a bot is shown is answered (bots.md section 24): never, refused
+   * How a name or label typed where a bot is shown is answered (bots.md section 25): never, refused
    * by the gateway, or changed elsewhere first (the bot is then called "Juniper Two", or labelled
    * "Writing").
    */

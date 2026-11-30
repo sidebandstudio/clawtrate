@@ -79,6 +79,7 @@ import {
 } from "./accounts.ts";
 import { machineCommands, NO_MACHINE_PARAMS, type MachineParams } from "./machines.ts";
 import { botDeleteCommands, NO_BOT_DELETE_PARAMS, type BotDeleteParams } from "./bot-delete.ts";
+import { botCopyCommands, NO_BOT_COPY_PARAMS, type BotCopyParams } from "./bot-copy.ts";
 import {
   FAILED_EVENT,
   LIVE_SCENES,
@@ -803,6 +804,7 @@ export function createFixtureBridge(
     settings?: SettingsParam;
     machines?: MachineParams;
     botDelete?: BotDeleteParams;
+    botCopy?: BotCopyParams;
     computer?: ComputerParams;
     checkIns?: CheckInParams;
     search?: SearchParams;
@@ -1123,6 +1125,7 @@ export function createFixtureBridge(
   const railCommand = railCommands(now, railRefused, railRace);
   const machineCommand = machineCommands(now, options.machines ?? NO_MACHINE_PARAMS);
   const botDeleteCommand = botDeleteCommands(options.botDelete ?? NO_BOT_DELETE_PARAMS);
+  const botCopyCommand = botCopyCommands(options.botCopy ?? NO_BOT_COPY_PARAMS);
   const memory = memoryCommands(now);
   const voice = voiceCommands(
     options.voice ?? { voice: null, save: null },
@@ -1199,6 +1202,11 @@ export function createFixtureBridge(
     if (botDelete) {
       sent.push(command);
       return botDelete;
+    }
+    const botCopy = botCopyCommand(command, () => state, set, deferred);
+    if (botCopy) {
+      sent.push(command);
+      return botCopy;
     }
     const machine = machineCommand(command, () => state, setAnswer, deferred);
     if (machine) {

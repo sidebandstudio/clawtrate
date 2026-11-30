@@ -33,7 +33,8 @@ The prototype shows all of it: `prototype/bots.html` is the app with these scree
 21. Parity rows to reword
 22. For builders
 23. Not covered here
-24. Editing a bot: its name, label and instructions
+24. Duplicate
+25. Editing a bot: its name, label and instructions
 
 ## 1. How the pieces fit
 
@@ -855,13 +856,79 @@ Then:
 ## 23. Not covered here
 
 - Generating a picture from a description (F-269), and cropping an uploaded one by hand (F-270): an upload is cropped to its centre square.
-- The description, and a role change made in chat (F-041); section 8 places the description. The name, the label and the instructions are section 24.
+- The description, and a role change made in chat (F-041); section 8 places the description. The name, the label and the instructions are section 25.
 - The tool permissions screen, where the rules for an account's tools are chosen (F-481, FC-02); section 14 places those tools.
 - Choosing a bot's machine (F-046) and the list of what a bot can reach (F-047).
-- Duplicate, export and delete (F-048, F-049, F-050).
+- Export and import (F-049, F-265). Duplicate is section 24; delete is built from the bots' lifecycle design.
 - A plugin that writes the one-account order and guards it (research C.4); with it, Lock would become a button, and "What a lock doesn't cover" would shrink.
 
-## 24. Editing a bot: its name, label and instructions
+## 24. Duplicate
+
+A bot is copied on the gateway it lives on (F-048). The gateway has no way to copy a bot: the copy is a new bot made with `agents.create`, and each setting it takes from the source is written on its own and read back. Two rules sit above the rest. **Nothing is announced that was not read back**: every row says what the read after its write found. **Nothing is sent again by the app on its own**: an answer that didn't come is followed by reading, and only the person's Try again writes a row again.
+
+### Where it is, and who may use it
+
+"Duplicate…" is in a bot's menu in the rail and in the Manage group of its settings, before "Delete bot…". Everything Duplicate writes needs admin (`agents.create`, `agents.files.set`, `config.patch`, `operator.admin`). With a connection that can't make these changes (below admin, a read-only host, or no connection), "Duplicate…" is shown and not offered: disabled in the menu with the reason as its second line, and disabled in the Manage group with the reason behind its "i": "Duplicating <Bot> needs admin access." or "Not connected to the gateway. Duplicating <Bot> needs the connection." If the connection loses admin while the dialog is open, its foot has the access bar of section 2 with "Duplicating <Bot> needs admin access.", and the access bar's request is the only way admin is asked for.
+
+The dialog belongs to the gateway and the connection it opened on. Each read and write goes to that gateway, over one connection, named by its identity (as Delete bot… does), and every command the dialog sends carries the connection's start it read on (`ReadStamp`): once another gateway or connection takes its place, a reconnect to the same gateway included, the dialog says "Clawtrate is now connected to another gateway, so this dialog no longer applies. Nothing more was sent." (or "The connection to the gateway changed since this dialog opened, so it no longer applies. Nothing more was sent.") and offers only Close. One copy of a name is made at a time on a gateway, whichever window asks.
+
+### The dialog
+
+**Duplicate <Bot>** (440 px; at the one-pane width, a sheet the height of the screen less 8 px, as section 2 says) opens on "Reading <Bot> from the gateway…" (`agents.list`, `config.get`, `agents.files.get` for AGENTS.md and SOUL.md, `cron.list {agentId}`; all `operator.read`). A read that fails says "**Couldn't read <Bot>.** <the reason>" with "Read again". Then:
+
+- "Name of the copy", filled with "<Bot> copy", focused. Enter is Duplicate. The gateway makes the copy's id from its name ("Pip copy" is `pip-copy`) and refuses a taken one, whatever its case or punctuation ("PIP COPY" and "Pip-copy!" are `pip-copy` too). The refusal is shown under the field in the gateway's words (below).
+- **Copied to it**, with an "i": "The copy is a new bot with its own workspace folder. Nothing links it to <Bot> afterwards: changing one doesn't change the other." Then a checklist, all ticked, each box with one plain line under it, and only the items the source has something for:
+  - "Picture and label": "The picture the gateway has for it, and its label."
+  - "Model, account and effort": "<account>, <model>, effort <level>." With an "i": "Written as New bot writes it: the model with its account, then an empty fallback list." Unticked: "Without it the copy uses the gateway's default model, <default>, and its default effort."
+    When the bot's account is kept by the bot alone (section 7, "Kept by one bot"), the item reads "Model and effort, on an account you choose" with "<label> is kept by <Bot> alone, so the copy can't use it.", and a radio list follows: the provider's shared accounts and, last, "Let the gateway choose" ("The copy gets <model> with no account: the gateway picks one of the provider's accounts for each run."). Duplicate waits for a choice.
+    The account is the host's to decide at the press, not the page's: it reads the accounts then (as the account screens read them), and writes an account into the copy's model only when that read shows it shared and of the model's provider. An account only the source (or another bot) may use is never written, whatever the page sent; "Let the gateway choose" writes none. When that read disagrees with what the dialog showed, nothing is made and the dialog reads the bot again and says "The accounts on the gateway changed since this was read. Choose the copy's account again."
+  - "Instructions and personality": "AGENTS.md and SOUL.md, as they are now. A file the source doesn't have leaves the copy's starting file."
+  - "Tool permissions and skills": "What it may do with its tools, and which skills it has." It carries a fixed list of the source's limits, by name (`COPIED_LIMITS`), as OpenClaw 2026.10.6 and 2026.11.12 define an entry (`AgentEntrySchema`): only fields whose value is a mode, an on/off, a number, or a list of tool, skill, agent or model names. On both versions: `tools` (its profile, allow, also-allow and deny lists, the same per provider; `exec`'s host, mode, security, ask, strict inline eval, command highlighting, grant expiry, timings and exit notices; `elevated.enabled`, `fs.workspaceOnly`, `loopDetection.enabled`, `agentToAgent.send`; `message`'s cross-context on/offs, its marker's on/off, the actions allowed and broadcast's on/off; the sandbox's tool lists; `codeMode`; `swarm`), `sandbox` (mode, backend, workspace access, session tools' visibility, scope), `subagents` (delegation mode, the bots it may start, model, thinking, whether an id is required), `modelPolicy.allow`; on 2026.11.12 also `subagents.delegateToolsTo`, `tools.openclaw.autoApproveChanges`, `newSessionPermissionMode` and `workspaceFileMode`; and `skills`, on a row of its own. Nothing else of them is copied, shown or kept. What is left out is named under the box whenever the source has it, ticked or not, one line a kind: "Not copied: its GitHub sign-in, which is <Bot>'s own. The copy uses the gateway's defaults for it." (`tools.github`); "Not copied: its sandbox's own set-up (image, environment, folders, remote host). The copy uses the gateway's defaults for those." (anything under `docker`, `ssh`, `browser` and `prune`, and `workspaceRoot`); "Not copied: its own paths, machines and senders for commands and messages. The copy uses the gateway's defaults for those." (an exec node, `pathPrepend`, safe binaries, trusted folders, binary profiles, the reviewer, apply-patch settings, who may elevate, per-sender rules, a marker's text, and any value not of its field's kind). Its working folder (`cwd`), its runtime (`runtime`) and, on 2026.11.12, its consent to native runtimes (`nativeRuntimeConsent`) grant rather than limit, and aren't copied. Unticked: "Without it the copy gets the gateway's defaults for a new bot, which may allow more than <Bot> is allowed."
+- **Not copied**, always listed: "Its memory: MEMORY.md, its notes, and About you (USER.md)"; "Its tasks and their history"; "Its routines: Weekly plan, Sunday reminder. A copy would run them twice." (by name, at most 8 and then "and N more"; "Its routines. A copy would run them twice." when they couldn't be read; absent when it has none); "The other files in its workspace folder"; "Its channel route: messages keep going to <Bot>" when the config routes a channel to it; "Its own sign-ins (<label>), which only <Bot> can use" when it keeps accounts of its own; "Approvals saved for its commands, and rules kept by Clawtrate's rules plugin".
+- The foot: "Cancel" and "Duplicate" ("Duplicating…" while it works). No confirmation follows: a copy destroys nothing, and Duplicate is the press.
+
+From the press until the answer comes back the dialog is busy: Escape, its Close and Cancel do nothing.
+
+### The writes, each with its own read-back
+
+Duplicate reads the source again, so the copy has its settings as they are at the press, and then:
+
+1. `agents.create {name, model, avatar}`: the model as New bot writes it (`<provider>/<model>@<account>`, the account chosen above, or none), the picture the gateway lists for the source when it is one Clawtrate keeps (a `data:` or `https:` picture within `MAX_AVATAR_CHARS`). Sent once.
+2. IDENTITY.md, as New bot writes it (section 3, step 2), held to the file just read, when the new bot has OpenClaw's first-run `BOOTSTRAP.md`. A new workspace has it on both OpenClaw 2026.10.6 and 2026.11.12; without this write, the copy's first turn would ask what to call it and save a picture over the one copied.
+3. One `config.patch`, held to the `baseHash` of the `config.get` read just before it, under `agents.entries.<copy>`: `identity.theme` (the label), `model` with its `primary` and `fallbacks: []`, `thinkingDefault` (the effort), each limit above and `skills`, with `replacePaths` for the fallback list, each limit and the skills, for what is ticked. Limits or skills past what a copy carries (`MAX_COPY_SETTING_CHARS`, 65,536 characters of JSON) aren't written: their row reads "Too large to copy", stays at the gateway's defaults, and is never offered for Try again. The model's `primary` is written again with the empty list: on both versions a patch of `model: {fallbacks: []}` alone replaces the model `agents.create` gave.
+4. One `agents.files.set` per instruction file, held to the hash of the new bot's starting file (or `expectedMissing` when it has none). A source file that is missing is not written: the new bot keeps its starting file.
+5. The reads that settle each row: `agents.list` (made, picture), `config.get` once the gateway runs the patched revision (`appliedConfigHash`, within 20 seconds), `agents.files.get` for each file (its hash against the SHA-256 of the text sent).
+
+The rows, from what each read returned, under "Each row is what the gateway returned when Clawtrate read it back.": "Made <Copy>", "Its name, in IDENTITY.md", "Picture", "Label", "Model", "Fallback list: none", "Effort", "Tool permissions", "Skills", "AGENTS.md", "SOUL.md", each only when it was written.
+
+| The read-back                             | The row's word                                                                                  |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| The value written                         | "Written" ("Listed" for "Made <Copy>")                                                          |
+| The new bot's starting value              | "Still has <value>", for example "Still has the gateway's default, medium"                      |
+| Another writer's value, or a refused file | "Changed on the gateway", with "Review change": "On the gateway: <value>" and "Chosen: <value>" |
+| No answer, or the read failed             | "Couldn't check"                                                                                |
+| The source had no such file               | "No source file. Left the new bot's starting file"                                              |
+| Past what a copy carries                  | "Too large to copy"                                                                             |
+
+### How it ends
+
+| How it ends                             | It shows                                                                                                                                                                                                                                                                                                         |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every row "Written" or "No source file" | Title "New bot with the selected settings"; "<Copy> is listed. The settings you selected were written and read back."; the rows; "What its tools, skills and models do can still differ from <Bot>: the gateway decides, with its own defaults."; "Close" and "Open <Copy>", which closes the dialog on the copy |
+| Any other row                           | Title "Some settings still need attention"; "<Copy> is listed. 2 settings don't read back as chosen."; the rows; "Leave it as it is", "Check again" and "Try again" where they apply, and "Open <Copy>"                                                                                                          |
+| The bot was not made                    | The form again, and under the name, on `--danger-soft`: "**The gateway didn't make the copy:** “agent "pip-copy" already exists”. Nothing was made." Duplicate is enabled again.                                                                                                                                 |
+
+When "Tool permissions" isn't written (refused, past the size, or not checked), the result says so first, on `--warn-soft`, before anything else: "<Copy> has the gateway's default permissions, not <Bot>'s, until that row is written." When "Skills" isn't written, the same place says "<Copy> may use more skills than <Bot> until that row is written." "Open <Copy>" is still there. The "Tool permissions" and "Skills" rows show their words only, never a value: they read "its own permissions" or "a skill list" where another row would show its value, and "Review change" is not offered for them. The host keeps their values only as SHA-256 digests.
+
+Check again and Try again reach only a copy this host made, in this run of the app: the host keeps, for each, its gateway's identity, the id the gateway answered, what the press ticked and the account it chose, and its rows (`MAX_COPIES_MADE`, 8; the oldest goes first). Any other id is refused with "Clawtrate didn't make this copy, so it doesn't read or write it.", and the rows the page sends are only shown, never used. "Check again" is offered while a row couldn't be checked; it rereads only. "Changed on the gateway" keeps the other writer's value; its row is never written again. "Try again" writes only the rows still at the value the new bot started with, by a read made at that press, and is absent if none qualify. It reads the bot list and the config first: when the copy is no longer listed, or has no entry, nothing is written and nothing is made (a patch never makes an entry), and it says "<Copy> is no longer on the gateway, so nothing was written." What it writes is read again from the source with the press's ticks, the account checked again as at the press, and only while the source still has what was chosen (its SHA-256 the same): a setting with the `baseHash` of that read, a file or IDENTITY.md held to that read's hash or `expectedMissing`. A settled row ("Written", "No source file") never changes. Each value is compared as the SHA-256 of its JSON; no instruction text is kept anywhere.
+
+**A create whose answer didn't come.** The presence of a bot with that name doesn't identify the request that created it. The bot list is read once; Duplicate writes nothing more for it. (That read shows the bot list as any read does, so Clawtrate's own guide writer may give the new bot its section in AGENTS.md, as for any bot that appears.) "Couldn't confirm creation. The gateway lists a bot called <Name>. Open it to review it." offers "Open" and "Close"; "Couldn't confirm creation. The gateway doesn't list a bot called <Name>." and "Couldn't check whether <Name> was created." offer "Check again", which reads the list again, and "Close". Both versions make the bot when only the answer is lost (a run on each).
+
+Anything that stops Duplicate before the create (access, another gateway, a read of the source that failed, the window gone) says why under the name, "Couldn't duplicate <Bot>: <the reason>", and nothing was made.
+
+**Announced** in the dialog's polite live region: "<Copy> is ready", "Some settings still need attention", "The gateway didn't make the copy", "Couldn't confirm creation", "Couldn't duplicate <Bot>".
+
+## 25. Editing a bot: its name, label and instructions
 
 A bot's name, its label (the line under its name) and its instructions are edited where they are shown, by the person, with nothing asked (F-026, F-038, F-039, F-040). This section takes the words and states of the draft lifecycle design (#147, `bots-lifecycle.md` sections 5 and 6), fitted to the screens `main` has now; the rest of a bot's life (duplicate, export and import, a role change from chat) is designed there. None of these edits is destructive: the edit is made, shown, and, for the name, offered back with Undo.
 
@@ -901,4 +968,4 @@ A bot's name, its label (the line under its name) and its instructions are edite
 
 **The Main Bot** (`main-bot-onboarding.md` §4) is edited like any bot. Its record is its id, so a new name or label changes nothing about which bot it is, and its star stays. Its Main Bot lines are in its `IDENTITY.md`, which is neither of the instruction files, so they are not in a field.
 
-**Later.** A role change made in chat, with its diff and Undo (F-041, `bots-lifecycle.md` section 7); duplicating a bot (F-048); export and import (F-049, F-265); New chat's "Create new Bot" (F-036); a slow or failed create (F-052); the description; "Rename" in a bot's menu (F-025); the phone's "Title" (F-271).
+**Later.** A role change made in chat, with its diff and Undo (F-041, `bots-lifecycle.md` section 7); export and import (F-049, F-265); New chat's "Create new Bot" (F-036); a slow or failed create (F-052); the description; "Rename" in a bot's menu (F-025); the phone's "Title" (F-271).

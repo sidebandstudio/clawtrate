@@ -1,4 +1,4 @@
-// A bot's name and label edited where they are shown (bots.md section 24; F-026, F-038, F-039):
+// A bot's name and label edited where they are shown (bots.md section 25; F-026, F-038, F-039):
 // a double-click on a bot's name in the sidebar makes it a field in the row; the Work pane's name
 // and label are buttons on admin that turn into a field in place, the label's empty state "Add a
 // label" in grey. Enter saves, Escape leaves it, a click away saves; what can't be saved stays in

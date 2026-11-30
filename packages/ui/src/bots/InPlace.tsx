@@ -1,4 +1,4 @@
-// A bot's name or label edited where it is shown (bots.md section 24): the text becomes a field
+// A bot's name or label edited where it is shown (bots.md section 25): the text becomes a field
 // in its place. Enter or a click away saves, Escape leaves the value as it was, an unchanged value
 // sends nothing. A save that doesn't land keeps the text in the field with the reason under it.
 // What a save is held to (the value the field started from) is the caller's.

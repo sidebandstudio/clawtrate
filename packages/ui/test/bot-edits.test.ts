@@ -1,4 +1,4 @@
-// A bot's name and label edited where they are shown (bots.md section 24): what a field's Enter or
+// A bot's name and label edited where they are shown (bots.md section 25): what a field's Enter or
 // click away sends, and the Work pane hero as each connection draws it. Bots are made up.
 import type { Bot } from "@clawtrate/core";
 import { createElement } from "react";

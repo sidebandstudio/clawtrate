@@ -1,5 +1,5 @@
 // A bot's name and label edited where they are shown, against a development gateway (bots.md
-// section 24; docs/parity.md F-026, F-038, F-039): bots of this spec's own, through a preview
+// section 25; docs/parity.md F-026, F-038, F-039): bots of this spec's own, through a preview
 // host of its own. The page pairs read-only and sees the name and label as text with the reason;
 // it asks for admin as the person does; then a rename by double-click in the sidebar and one in
 // the Work pane, each read back from the gateway with Undo in the conversation; a rename made
