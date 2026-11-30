@@ -6,6 +6,7 @@ import {
   initialDeviceRequests,
   initialState,
   INTERACTIVE_SCOPES,
+  MAX_PHONE_CODE_READ_FAILURES,
   PHONE_CODE_HOLDING,
   type ClawtrateBridge,
   type ClawtrateState,
@@ -20,16 +21,25 @@ import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
   addressLine,
+  APPROVED_LINE,
   BEYOND_CODE,
   ConnectPhoneBody,
   ConnectPhoneButton,
+  ENDED_LINE,
   EXPIRED_LINE,
+  FAILED_LINE,
   LOOPBACK_LINE,
   PHONE_SCOPES,
+  phoneScreenAfter,
   PROFILE_LINE,
+  REFUSED_LINE,
+  REMOVE_FAILED_LINE,
   STAYS_VALID,
+  stillLive,
   TAILSCALE_COMMAND,
   TAILSCALE_LINE,
+  UNKNOWN_LINE,
+  UNUSABLE_LINE,
   usedLine,
   withinCode,
   type PhoneScreen,
@@ -134,7 +144,7 @@ describe("F-506: the button", () => {
 });
 
 describe("F-506: before a code is made", () => {
-  it("says what the phone will be able to do, the four a limited code allows, and nothing more", () => {
+  it("says what the phone will ask for, the four a limited code allows, and nothing more", () => {
     const html = screen({ kind: "offer", error: null });
     expect(PHONE_SCOPES).toEqual([
       "operator.read",
@@ -142,7 +152,7 @@ describe("F-506: before a code is made", () => {
       "operator.approvals",
       "operator.questions",
     ]);
-    expect(html).toContain("The phone will be able to");
+    expect(html).toContain("The phone will ask to");
     for (const words of [
       "Read bots, tasks and conversations",
       "Send messages and stop runs",
@@ -160,10 +170,37 @@ describe("F-506: before a code is made", () => {
     expect(html).not.toContain("phone-qr");
   });
 
-  it("says why no code was made when the gateway refused", () => {
-    expect(screen({ kind: "offer", error: "missing scope: operator.admin" })).toContain(
-      "Clawtrate couldn't make a code: missing scope: operator.admin",
+  it("says why no code was made in one fixed sentence by the kind of failure, never the gateway's words", () => {
+    expect(REFUSED_LINE).toBe("The gateway didn't make a code.");
+    expect(FAILED_LINE).toBe("Clawtrate couldn't make a code.");
+    expect(screen({ kind: "offer", error: "refused" })).toContain(REFUSED_LINE);
+    expect(screen({ kind: "offer", error: "failed" })).toContain(FAILED_LINE);
+    // An answer of the gateway's carries no words to draw: the screen keeps only its kind.
+    const refused = phoneScreenAfter(
+      { kind: "asking" },
+      { kind: "answer", answer: { kind: "refused" } },
     );
+    expect(refused).toEqual({ kind: "offer", error: "refused" });
+    expect(phoneScreenAfter({ kind: "asking" }, { kind: "failed" })).toEqual({
+      kind: "offer",
+      error: "failed",
+    });
+  });
+
+  it("a code Clawtrate's phone would refuse is not shown: the screen says what address it needs", () => {
+    const shown = phoneScreenAfter(
+      { kind: "asking" },
+      { kind: "answer", answer: { kind: "unusable-address" } },
+    );
+    expect(shown).toEqual({ kind: "unusable" });
+    const html = screen(shown);
+    expect(UNUSABLE_LINE).toBe(
+      "A phone can reach this gateway only at an encrypted address or a Tailscale name, so no code is shown.",
+    );
+    expect(html).toContain(UNUSABLE_LINE);
+    expect(html).not.toContain(LOOPBACK_LINE);
+    expect(html).not.toContain("phone-qr");
+    expect(buttons(html)).toEqual(["Close"]);
   });
 });
 
@@ -189,9 +226,6 @@ describe("F-506: the code", () => {
     );
     expect(addressLine({ kind: "encrypted", host: "gateway.example" })).toBe(
       "It leads to gateway.example, an encrypted address.",
-    );
-    expect(addressLine({ kind: "local", host: "studio.local" })).toBe(
-      "It leads to studio.local, a local address that isn't encrypted until pairing.",
     );
   });
 
@@ -232,9 +266,27 @@ describe("F-506: a code that let a device in by itself", () => {
     const removed = screen({ kind: "used", use, removal: "removed" });
     expect(removed).toContain("Removed. That device can no longer connect.");
     expect(buttons(removed)).toEqual(["Make a new code", "Close"]);
-    expect(screen({ kind: "used", use, removal: { failed: "The gateway refused." } })).toContain(
-      "Clawtrate couldn't remove it: The gateway refused. Remove it in Settings, Machines.",
+    expect(REMOVE_FAILED_LINE).toBe(
+      "Clawtrate couldn't remove it. Remove it in Settings, Machines.",
     );
+    expect(screen({ kind: "used", use, removal: "failed" })).toContain(REMOVE_FAILED_LINE);
+  });
+
+  it("Remove it's answer marks only the screen of the use it was for", () => {
+    const use = { used: true as const, deviceId: "dev-1", name: null, uncertain: false };
+    const newer = { used: true as const, deviceId: "dev-1", name: null, uncertain: false };
+    const removing = phoneScreenAfter(
+      { kind: "used", use, removal: "idle" },
+      { kind: "removal", use, removal: "removing" },
+    );
+    expect(removing).toEqual({ kind: "used", use, removal: "removing" });
+    // A late answer for an earlier screen never marks a newer one.
+    const later: PhoneScreen = { kind: "used", use: newer, removal: "idle" };
+    expect(phoneScreenAfter(later, { kind: "removal", use, removal: "removed" })).toBe(later);
+    expect(
+      phoneScreenAfter({ kind: "made", code: CODE }, { kind: "removal", use, removal: "removed" })
+        .kind,
+    ).toBe("made");
   });
 });
 
@@ -268,5 +320,79 @@ describe("F-506: devices asking while the code is shown", () => {
     );
     expect(html).toContain(`Desk (reported). ${BEYOND_CODE}`);
     expect(BEYOND_CODE).toBe("Asks for more than this code allows, so it isn't approved here.");
+  });
+});
+
+describe("F-506: a code leaves the screen", () => {
+  const unused = { used: false as const };
+  const use = { used: true as const, deviceId: "dev-1", name: "Spare tablet", uncertain: false };
+  const other: PhoneCode = { ...CODE, setupId: "setup-2" };
+
+  it("when a phone is approved here while it is shown, saying the phone is connected", () => {
+    const after = phoneScreenAfter({ kind: "made", code: CODE }, { kind: "approved" });
+    expect(after).toEqual({ kind: "approved" });
+    const html = screen(after);
+    expect(APPROVED_LINE).toBe("The phone is connected.");
+    expect(html).toContain(APPROVED_LINE);
+    expect(html).not.toContain(CODE.text);
+    expect(html).not.toContain("phone-qr");
+    expect(buttons(html)).toEqual(["Make a new code", "Close"]);
+  });
+
+  it("when its use can't be read more than the bound in a row, saying so; a good read starts again", () => {
+    expect(MAX_PHONE_CODE_READ_FAILURES).toBe(3);
+    let now: PhoneScreen = { kind: "made", code: CODE };
+    for (let i = 0; i < MAX_PHONE_CODE_READ_FAILURES; i++)
+      now = phoneScreenAfter(now, { kind: "unread", code: CODE });
+    expect(now.kind).toBe("made");
+    // A read that answers resets the count.
+    now = phoneScreenAfter(now, { kind: "use", code: CODE, use: unused });
+    for (let i = 0; i < MAX_PHONE_CODE_READ_FAILURES; i++)
+      now = phoneScreenAfter(now, { kind: "unread", code: CODE });
+    expect(now.kind).toBe("made");
+    now = phoneScreenAfter(now, { kind: "unread", code: CODE });
+    expect(now).toEqual({ kind: "unknown" });
+    const html = screen(now);
+    expect(UNKNOWN_LINE).toBe(
+      "Clawtrate can no longer tell whether this code was used, so it isn't shown any more.",
+    );
+    expect(html).toContain(UNKNOWN_LINE);
+    expect(html).not.toContain(CODE.text);
+  });
+
+  it("when the connection it came from is no longer the live one", () => {
+    const after = phoneScreenAfter({ kind: "made", code: CODE }, { kind: "gone" });
+    expect(after).toEqual({ kind: "ended" });
+    expect(ENDED_LINE).toBe(
+      "The connection this code came from has ended, so the code isn't shown any more.",
+    );
+    expect(screen(after)).toContain(ENDED_LINE);
+    const stamp = { gatewayId: "g", target: 3, connectedAt: 100 };
+    const connection = { status: "connected", gatewayId: "g", target: 3, connectedAt: 100 };
+    expect(stillLive(stamp, connection)).toBe(true);
+    // A reconnect to the same gateway is another connection; so is another gateway or target.
+    expect(stillLive(stamp, { ...connection, connectedAt: 200 })).toBe(false);
+    expect(stillLive(stamp, { ...connection, gatewayId: "h" })).toBe(false);
+    expect(stillLive(stamp, { ...connection, target: 4 })).toBe(false);
+    expect(stillLive(stamp, { ...connection, status: "connecting" })).toBe(false);
+    expect(stillLive({ ...stamp, connectedAt: null }, { ...connection, connectedAt: null })).toBe(
+      false,
+    );
+  });
+
+  it("when it is used or expires; an answer about another code changes nothing", () => {
+    const shown: PhoneScreen = { kind: "made", code: CODE };
+    expect(phoneScreenAfter(shown, { kind: "use", code: CODE, use })).toEqual({
+      kind: "used",
+      use,
+      removal: "idle",
+    });
+    expect(phoneScreenAfter(shown, { kind: "expired", code: CODE })).toEqual({ kind: "expired" });
+    for (const event of [
+      { kind: "use", code: other, use },
+      { kind: "expired", code: other },
+      { kind: "unread", code: other },
+    ] as const)
+      expect(phoneScreenAfter(shown, event)).toBe(shown);
   });
 });
