@@ -47,6 +47,7 @@ import {
   ACCOUNT_STATUS_WAIT_MS,
   FIRST_BOT_ACCOUNT_CHECK_MS,
   FIRST_BOT_PROBE_MS,
+  UNLOCK_NEWER_READ_WAIT_MS,
 } from "../../../packages/core/src/accounts.ts";
 import * as actions from "../../../packages/core/src/actions.ts";
 import * as attachments from "../../../packages/core/src/attachments.ts";
@@ -121,6 +122,7 @@ it("F-504: the first bot's setup documents its waiting limits", () => {
 it("#1008: a sign-in's confirmation documents its wait", () => {
   expect(lastCell("Sign-in confirmation")).toBe(written(ACCOUNT_STATUS_WAIT_MS));
   expect(lastCell("Where a sign-in landed")).toBe(written(ACCOUNT_LANDED_WAIT_MS));
+  expect(lastCell("Unlock's newer read")).toBe(written(UNLOCK_NEWER_READ_WAIT_MS));
 });
 
 /** The bound at `path` beneath `bound`: field names, `item` for a list's item, `value` for a map's. */

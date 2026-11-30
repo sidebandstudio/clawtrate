@@ -12,7 +12,7 @@
 // maybe sent already (`returned`). Files sent with them aren't kept (files live only while the
 // app runs, `attached.ts`): the draft says so instead (`lostFiles`), also for a message that was
 // files alone, until a message is sent from it or its field is emptied (also before the kept
-// drafts were read); a send refused brings the line back. Use another gateway forgets them all,
+// drafts were read); a send refused brings the line back. Removing a gateway forgets its drafts,
 // and a send still out then brings nothing back.
 // A skill or command chosen from "/" is the draft's chip (`chip`), kept with its words under the
 // same key, across launches too, and only for a gateway that has named itself; a choice changes
@@ -100,7 +100,11 @@ export type Drafts = {
    * Where a task's draft is on this connection: while the connection is saying who its gateway is
    * again, the draft of the gateway it last confirmed.
    */
-  place(connection: Pick<ConnectionState, "gatewayId" | "target">, task: string): { key: string };
+  place(
+    connection: Pick<ConnectionState, "gatewayId" | "target"> &
+      Partial<Pick<ConnectionState, "gatewayUrl">>,
+    task: string,
+  ): { key: string };
   /** The draft holds words sent before iOS ended the app, not known to have gone. */
   returned(key: string): boolean;
   /** Files were sent from this draft before iOS ended the app, not known to have gone, and not kept. */
@@ -130,10 +134,13 @@ export type Drafts = {
    * of them, and rejects when it couldn't delete them; called again, it tries again.
    */
   forget(): Promise<void>;
+  forgetGateway(gatewayId: string): Promise<void>;
   /** Called after each change to what `get`, `returned` and `lostFiles` give. */
   subscribe(listener: () => void): () => void;
   /** Settles once the drafts kept from an earlier launch have been read. */
   ready: Promise<void>;
+  /** Retry a locked Keychain before queued writes run. */
+  reload(): Promise<void>;
 };
 
 /** What the drafts follow of core's state: who the gateway is, and what became of a send. */
@@ -159,7 +166,10 @@ export function draftKey(
 /** The draft is a named gateway's: its gateway has said who it is. */
 export const named = (key: string) => !key.startsWith(LOCAL);
 
-const gatewayOf = (key: string) => key.slice(0, key.indexOf("|"));
+export function gatewayOf(key: string): string {
+  const separator = key.indexOf("|");
+  return separator === -1 ? "" : key.slice(0, separator);
+}
 const taskOf = (key: string) => key.slice(key.indexOf("|") + 1);
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
@@ -221,6 +231,7 @@ function parse(value: string | null): Kept {
 
 type Holding = {
   key: string;
+  target: number | null;
   text: string;
   /** The skill or command sent in front of them. */
   chip: MenuRow | null;
@@ -273,7 +284,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
   /** The gateway each task history shown was read from: the one named when it was first seen. */
   const loadedFrom = new WeakMap<object, string | null>();
   /** The gateway this launch last confirmed, and the connection target it was confirmed on. */
-  let confirmed: { target: number; gatewayId: string } | null = null;
+  let confirmed: { target: number; gatewayId: string; gatewayUrl: string | null } | null = null;
   let writing = false;
   let again = false;
 
@@ -338,8 +349,9 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     order.delete(key);
     if (drafts.has(key) || chips.has(key)) order.add(key);
     else returned.delete(key);
-    while (order.size > MAX_DRAFTS) {
-      const oldest = order.values().next().value!;
+    const gateway = gatewayOf(key);
+    const scoped = [...order].filter((each) => gatewayOf(each) === gateway);
+    for (const oldest of scoped.slice(0, Math.max(0, scoped.length - MAX_DRAFTS))) {
       order.delete(oldest);
       drafts.delete(oldest);
       chips.delete(oldest);
@@ -381,7 +393,9 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
   const loseFiles = (key: string) => {
     lost.delete(key);
     lost.add(key);
-    while (lost.size > MAX_DRAFTS) lost.delete(lost.values().next().value!);
+    const scoped = [...lost].filter((each) => gatewayOf(each) === gatewayOf(key));
+    for (const oldest of scoped.slice(0, Math.max(0, scoped.length - MAX_DRAFTS)))
+      lost.delete(oldest);
   };
   /** A change made here, which wins over what an earlier launch kept. */
   const assign = (key: string, text: string) => {
@@ -392,10 +406,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     put(key, text);
   };
 
-  const ready = store
-    .get(DRAFTS_KEY)
-    .catch(() => null)
-    .then((value) => {
+  const load = () =>
+    store.get(DRAFTS_KEY).then((value) => {
       const kept = parse(forgotten ? null : value);
       // The chips first, then every draft in the order kept, before the bound applies: a chip
       // alone keeps its place. One kept with no place, by an earlier version, follows them.
@@ -436,6 +448,14 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       if (again || kept.held.length > 0) void write();
       notify();
     });
+  let reading: Promise<void> | null = null;
+  const reload = () => {
+    if (read) return Promise.resolve();
+    return (reading ??= load().finally(() => {
+      reading = null;
+    }));
+  };
+  const ready = reload().catch(() => {});
 
   /** Held words back in the draft `key`, first in the field, with their chip (`returnedDraft`). */
   const bringBack = (each: Holding, key: string) => {
@@ -452,7 +472,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       if (transcript && !loadedFrom.has(transcript.items))
         loadedFrom.set(transcript.items, connection.gatewayId);
     if (connection.gatewayId !== null)
-      confirmed = { target: connection.target, gatewayId: connection.gatewayId };
+      confirmed = {
+        target: connection.target,
+        gatewayId: connection.gatewayId,
+        gatewayUrl: connection.gatewayUrl,
+      };
     let changed = false;
     // Drafts of a connection that has since named its gateway go to that gateway; those of a
     // connection since replaced go with it.
@@ -475,7 +499,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     let moved = false;
     const refused: Holding[] = [];
     held = held.filter((each) => {
-      if (each.id === null && each.bot !== null) {
+      const sameGateway = each.key.startsWith(mine) || gatewayOf(each.key) === connection.gatewayId;
+      // A known creation can be refused when the same address reconnects to a different
+      // gateway. Match that result by its id, never by another gateway's text or task key.
+      if (!sameGateway && each.target !== connection.target) return true;
+      if (sameGateway && each.id === null && each.bot !== null) {
         // A new task's first message: the creation core made of it, by core's own match.
         each.id =
           creations.find(
@@ -492,6 +520,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         refused.push(each);
         return false;
       }
+      if (!sameGateway) return true;
       if (each.task === null) {
         if (creation && creation.status !== "created") return true;
         // Created: its first message, under the creation's id, is in the new task's outbox.
@@ -552,7 +581,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     place: (connection, task) => {
       const shown =
         connection.gatewayId ??
-        (confirmed?.target === connection.target ? confirmed.gatewayId : null);
+        (confirmed?.target === connection.target &&
+        confirmed.gatewayUrl === (connection.gatewayUrl ?? null)
+          ? confirmed.gatewayId
+          : null);
       return { key: draftKey({ gatewayId: shown, target: connection.target }, task) };
     },
     returned: (key) => returned.has(key),
@@ -564,6 +596,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     hold: (key, text, bot, files = 0, chip = null, quote = null) => {
       const each: Holding = {
         key,
+        target: state?.get().connection.target ?? null,
         text,
         chip,
         bot: bot ?? null,
@@ -596,7 +629,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         },
         back: () => {
           // Refused for certain, they came back as core said so (`backIfRefused`): not twice.
-          if (each.cameBack) return;
+          if (each.cameBack || each.ended) return;
           if (lostAt === clears && held.includes(each)) loseFiles(key);
           held = held.filter((other) => other !== each);
           bringBack(each, key);
@@ -623,6 +656,20 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         if (!stored) throw new Error("The draft could not be removed from this iPhone.");
       });
     },
+    forgetGateway: async (gatewayId) => {
+      await reload();
+      clears += 1;
+      if (confirmed?.gatewayId === gatewayId) confirmed = null;
+      for (const keys of [drafts, chips, returned, lost, order]) {
+        for (const key of keys.keys()) if (gatewayOf(key) === gatewayId) keys.delete(key);
+      }
+      held = held.filter((each) => {
+        if (gatewayOf(each.key) === gatewayId) each.ended = true;
+        return !each.ended;
+      });
+      notify();
+      if (!(await write())) throw new Error("The drafts could not be deleted from this iPhone.");
+    },
     forget: () => {
       forgotten = true;
       clears += 1;
@@ -648,5 +695,6 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       return () => listeners.delete(listener);
     },
     ready,
+    reload,
   };
 }

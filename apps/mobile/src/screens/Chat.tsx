@@ -33,7 +33,9 @@
 // nothing read until it shows again.
 
 import {
+  botMainConversationKey,
   gatewayStamp,
+  tasksUnderBot,
   LIVE_UPDATES_NOT_STARTED,
   type Bot,
   type ClawtrateState,
@@ -41,12 +43,17 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { MESSAGE_ACTION_WORDS } from "../presentation/message-actions.ts";
-import { CONVERSATION_WORDS as W, emptyBody } from "../presentation/conversation-words.ts";
+import {
+  CONVERSATION_WORDS as W,
+  emptyBody,
+  opensAtLatest,
+} from "../presentation/conversation-words.ts";
 import {
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentRef,
   type ReactNode,
 } from "react";
@@ -126,6 +133,7 @@ import {
   type BackReveal,
   type SwipeBackProps,
 } from "../components/SwipeBack.tsx";
+import { changesHere, modelChanges } from "../presentation/task-model.ts";
 import { TaskInfo } from "./TaskInfo.tsx";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
@@ -199,6 +207,7 @@ function redactRow(
       problems: redact(row.problems),
       text: redact(row.text),
       model: row.model && redact(row.model),
+      ...(row.effort ? { effort: redact(row.effort) } : {}),
     };
   return { ...row, text: redact(row.text) };
 }
@@ -500,7 +509,12 @@ function RowView({
       return ending ? <TurnError row={row} env={ending.env} onToggle={toggled} /> : null;
     case "run-line":
       return (
-        <RunLine row={row} taskKey={taskKey} effort={ending?.effort ?? null} onToggle={toggled} />
+        <RunLine
+          row={row}
+          taskKey={taskKey}
+          effort={row.effort === undefined ? (ending?.effort ?? null) : row.effort}
+          onToggle={toggled}
+        />
       );
     case "bot":
       return (
@@ -584,7 +598,9 @@ function RowView({
               ? "earlier-note"
               : row.id.startsWith("incomplete:")
                 ? "incomplete"
-                : "shortened-note"
+                : row.id.startsWith("model-change:")
+                  ? "task-model-change"
+                  : "shortened-note"
           }
           size={S["text-sm"]}
           color="text-faint"
@@ -634,7 +650,7 @@ export function NoChat() {
 }
 
 /** The task's name, the first line of every transcript. */
-function TaskLine({ task }: { task: Task }) {
+function TaskLine({ title }: { title: string }) {
   const { redact } = useRuntime();
   return (
     <Txt
@@ -644,7 +660,7 @@ function TaskLine({ task }: { task: Task }) {
       weight="medium"
       style={{ textAlign: "center", marginBottom: S["space-2"] }}
     >
-      {redact(task.title)}
+      {redact(title)}
     </Txt>
   );
 }
@@ -724,6 +740,7 @@ export function Chat({
   at = null,
   backLabel,
   onOpenTask,
+  onTasks,
   arrive = null,
   covered = false,
   backSwipe,
@@ -743,13 +760,15 @@ export function Chat({
   backLabel?: string;
   /** "Open in <bot>" on a card: the task it names. */
   onOpenTask?: (target: OpenTarget) => void;
+  onTasks?: (() => void) | undefined;
   /** Opened from a Messaged card: the run its message started, whose card comes into view open. */
   arrive?: { runId: string } | null;
   /** Under the chat it opened, unseen: nothing is marked read. */
   covered?: boolean;
   backSwipe?: SwipeBackProps;
 }) {
-  const { send, redact, redactExcerpt, readOn } = useRuntime();
+  const runtime = useRuntime();
+  const { send, redact, redactExcerpt = redact, readOn } = runtime;
   const { c } = useTheme();
   const transcript = state.transcripts[task.key];
   // Each row scrubbed once for the credentials known now, and each row as last drawn: a draw
@@ -767,21 +786,21 @@ export function Chat({
   const writes = canWrite(state.connection);
   // A touch on the chat above the composer closes its "/" or "@" menu.
   const outside = useOutside();
-  // A task opens at its start, its title in view; the reader follows the end
-  // once they reach it, as section 18 has it.
-  const following = useRef(false);
+  // A task opens at its start. The main conversation starts by following its latest message.
+  const [startAtEnd] = useState(() => opensAtLatest(task.isMain, at, arrive));
+  const following = useRef(startAtEnd);
   /** Where the reader was when the following last held at the end, or on its way there. */
   const followedAt = useRef(0);
   // A scroll to the end made here is on its way: the places it passes don't end the following, so
   // what comes in meanwhile is followed too. The reader's own drag ends it.
-  const heading = useRef(false);
+  const heading = useRef(startAtEnd);
   // A tap on the status line is bringing its card into view, to this place: until the scroll
   // settles there or the reader takes over, nothing it passes near the end follows the end.
   const revealing = useRef<number | null>(null);
   const openedEvent = useRef<OpenedEvent | null>(null);
   // An event was closed: once the content shrinks, a reader left at the end follows it.
   const closedEvent = useRef(false);
-  const [atEnd, setAtEnd] = useState(false);
+  const [atEnd, setAtEnd] = useState(startAtEnd);
   const [contentHeight, setContentHeight] = useState(0);
   const [viewHeight, setViewHeight] = useState(0);
   // Where the title and each row sit in the scroll content, the reader's place
@@ -821,6 +840,11 @@ export function Chat({
   // (`sendWait`).
   const opened = useOpenedOn(state.connection);
   const wait = sendWait(opened, state);
+  const modelStore = modelChanges(runtime);
+  const receipts = useSyncExternalStore(modelStore.subscribe, modelStore.get);
+  const visibleChanges = elsewhere(opened, gatewayStamp(state.connection))
+    ? []
+    : changesHere(receipts, task, opened);
   const [info, setInfo] = useState(false);
   const canShowInfo = !covered && !elsewhere(opened, gatewayStamp(state.connection));
   const showingInfo = info && canShowInfo;
@@ -861,6 +885,10 @@ export function Chat({
     bot,
     transcripts: state.transcripts,
     lost: !online,
+    mainKey: (botId) =>
+      state.bots.some((each) => each.id === botId)
+        ? botMainConversationKey(botId, state.tasksByBot[botId])
+        : null,
     listed: (botId, key) => (state.tasksByBot[botId] ?? []).some((each) => each.key === key),
     approvals: transcript?.approvals ?? [],
     questions: transcript?.questions ?? [],
@@ -931,6 +959,7 @@ export function Chat({
           chatRows(task, transcript, bot.name, now, fresh, redact, {
             writes: sends,
             bots: state.bots,
+            modelChanges: visibleChanges,
           }),
           transcript,
           online,
@@ -1280,7 +1309,7 @@ export function Chat({
   const [endingEnv] = useState(() => createLast<{ env: EndingEnv; effort: string | null }>());
   const ending = endingEnv([task.key, bot.name, opened, task.effort ?? null], () => ({
     env: { taskKey: task.key, bot: bot.name, opened },
-    effort: task.effort ?? null,
+    effort: task.effort ? redactExcerpt(task.effort) : null,
   }));
 
   // Each draw keeps only the rows it draws: one with none lets go of every row, and of every card's
@@ -1348,7 +1377,7 @@ export function Chat({
       </View>
     );
   } else if (rows.length === 0) {
-    body = <Empty title={W.emptyTitle} body={redact(emptyBody(bot.name))} />;
+    body = <Empty title={W.emptyTitle} body={redact(emptyBody(bot.name, task.isMain))} />;
   } else {
     body = (
       <View
@@ -1470,6 +1499,7 @@ export function Chat({
     scroller.current?.scrollToEnd({ animated: true });
   };
 
+  const taskCount = onTasks ? tasksUnderBot(state.tasksByBot[bot.id] ?? []).length : 0;
   const conversation = (
     <SafeAreaView
       pointerEvents={showingInfo ? "none" : "auto"}
@@ -1623,7 +1653,7 @@ export function Chat({
           }}
         >
           <View onLayout={(event) => measure(TASK_LINE, event)}>
-            <TaskLine task={task} />
+            <TaskLine title={task.isMain ? bot.name : task.title} />
           </View>
           {body}
         </ScrollView>
@@ -1640,6 +1670,24 @@ export function Chat({
           retry={retry}
           bot={bot}
           taskInfoOpen={showingInfo}
+          right={
+            onTasks && (
+              <Button
+                label={`Tasks ${taskCount}`}
+                spoken={redact(`${bot.name}'s tasks, ${taskCount}`)}
+                testID="conversation-tasks"
+                style={{
+                  alignSelf: "center",
+                  paddingHorizontal: S["space-3"],
+                  minHeight: TOUCH.taskRow,
+                }}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  onTasks();
+                }}
+              />
+            )
+          }
           onTaskInfo={
             canShowInfo
               ? () => {
@@ -1650,7 +1698,7 @@ export function Chat({
           }
           left={
             <BackButton
-              label={backLabel ?? redact(`Back to ${bot.name}'s tasks`)}
+              label={redact(backLabel ?? `Back to ${bot.name}'s tasks`)}
               onPress={onBack}
             />
           }
@@ -1724,7 +1772,7 @@ export function Chat({
         <TaskInfo
           state={state}
           opened={opened}
-          task={task}
+          task={task.isMain ? { ...task, title: bot.name } : task}
           bot={bot}
           transcript={transcript}
           onClose={closeInfo}
