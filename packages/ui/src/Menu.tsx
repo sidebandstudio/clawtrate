@@ -56,6 +56,7 @@ export function Menu({
   trigger,
   focusAt,
   onEscape,
+  fitWindow = false,
 }: {
   label: string;
   entries: MenuEntry[];
@@ -72,8 +73,22 @@ export function Menu({
   focusAt?: number;
   /** Escape goes here first; true when it was taken, and the menu stays open. */
   onEscape?: () => boolean;
+  /**
+   * A fixed menu whose foot would pass the window's moves up until it fits, as it is drawn: every
+   * row stays in reach however many it has (one taller than the window scrolls, by its style).
+   */
+  fitWindow?: boolean;
 }) {
   const ref = useRef<HTMLUListElement>(null);
+
+  useLayoutEffect(() => {
+    const menu = ref.current;
+    if (!fitWindow || !menu) return;
+    const margin = 8;
+    const { top, height } = menu.getBoundingClientRect();
+    const fits = Math.max(margin, window.innerHeight - margin - height);
+    if (top > fits) menu.style.top = `${fits}px`;
+  }, [fitWindow, entries]);
 
   // Whether the menu had focus: true when focus lands in it, false when focus lands on anything
   // else. A focused row that is removed moves focus to the page with no focus event, so this still
