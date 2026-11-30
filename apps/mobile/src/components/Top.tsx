@@ -9,6 +9,7 @@ import { AccessibilityInfo, Pressable, View, type ViewStyle } from "react-native
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
 import { BackIcon, SearchIcon, SettingsIcon } from "./icons.tsx";
+import { TASK_INFO_HINT } from "../presentation/vertical-bar.ts";
 import { useRuntime } from "../runtime.ts";
 import { StatusStrip, type TaskRetry } from "./Strip.tsx";
 import { Dot, RoundButton, Txt } from "./ui.tsx";
@@ -209,7 +210,7 @@ function TitlePill({
       testID="title-pill"
       accessibilityRole="button"
       accessibilityLabel={name}
-      accessibilityHint="Opens task info"
+      accessibilityHint={TASK_INFO_HINT}
       onPress={() => onPress()}
       style={style}
     >

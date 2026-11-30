@@ -109,7 +109,7 @@ import {
 } from "../components/ActionCard.tsx";
 import { AskedLine, QuestionCard, type FieldRow } from "../components/QuestionCard.tsx";
 import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
-import { barAction, barBack, barTasks } from "../presentation/vertical-bar.ts";
+import { barBack, barTaskInfo, barTasks } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
@@ -1781,9 +1781,7 @@ export function Chat({
             ...(openTasks
               ? [barTasks(taskCount, redact(`${bot.name}'s tasks, ${taskCount}`), openTasks)]
               : []),
-            ...(openInfo
-              ? [barAction("title-pill", "info.circle", "Task info", "trailing", openInfo)]
-              : []),
+            ...(openInfo ? [barTaskInfo(bot.name, redact, openInfo)] : []),
           ]}
         />
       )}

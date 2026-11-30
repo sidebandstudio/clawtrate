@@ -865,9 +865,10 @@ describe("the iOS app", () => {
         waitFor({ id: "home" }, 20_000),
         tap({ id: "bot-otto" }),
         waitFor({ id: "conversation-tasks" }, 20_000),
+        see({ id: "title-pill", text: "Otto" }),
         see({ id: "conversation-tasks", text: "Otto's tasks, [1-9]\\d*" }),
       ]);
-      await inBar("back", "conversation-tasks");
+      await inBar("back", "conversation-tasks", "title-pill");
       await shoot("duo-bar-conversation");
       await steps("duo-bar-back-and-tasks", [
         tap({ id: "conversation-tasks" }),

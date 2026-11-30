@@ -214,20 +214,24 @@ export function Settings({
     setLicenses(false);
     onClose();
   };
-  const back = () => {
-    if (showGateways) setShowGateways(false);
-    else if (usage?.botId) setUsage({ ...usage, botId: null });
-    else {
-      setUsage(null);
-      setLicenses(false);
-    }
+  const backFromGateways = () => setShowGateways(false);
+  const backFromLicenses = () => setLicenses(false);
+  const backFromUsage = () => {
+    if (usage?.botId) setUsage({ ...usage, botId: null });
+    else setUsage(null);
   };
+  const leftPageUsesBar = vertical && !split;
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
   const problem = gatewayProblem(connection);
   const actions = gatewayActions(connection);
   const server = serverWords(connection);
   const pairing = pairingNote(connection);
-  const header = (title: string, backLabel?: string, canClose = true) => (
+  const header = (
+    title: string,
+    usesBar: boolean,
+    back?: { label: string; id: string; press: () => void },
+    canClose = true,
+  ) => (
     <View
       style={{
         flexDirection: "row",
@@ -236,32 +240,31 @@ export function Settings({
         gap: S["space-3"],
       }}
     >
-      {!vertical && backLabel && (
-        <RoundButton
-          label={backLabel}
-          onPress={back}
-          testID={licenses ? "licenses-back" : "usage-back"}
-        >
+      {!usesBar && back && (
+        <RoundButton label={back.label} onPress={back.press} testID={back.id}>
           <BackIcon color={c.text} />
         </RoundButton>
       )}
       <Txt size={22} weight="strong" accessibilityRole="header" style={{ flex: 1 }}>
         {title}
       </Txt>
-      {!vertical && canClose && (
+      {!usesBar && canClose && (
         <RoundButton label={W.close} onPress={close} testID="settings-close">
           <CloseIcon color={c.text} />
         </RoundButton>
       )}
     </View>
   );
-  const settingsShown = (!usage && !licenses && !showGateways) || split !== null;
+  const settingsShown = !licenses && !showGateways && (!usage || split !== null);
+  const leftPane = split
+    ? { ...StyleSheet.absoluteFill, left: split.list.x, width: split.list.width }
+    : undefined;
   const outerEdges = fullScreen
     ? (["top", "bottom", "left", "right"] as const)
     : (["bottom", "left", "right"] as const);
   const settingsPage = (
     <SafeAreaView edges={split ? ["top", "bottom", "left"] : outerEdges} style={{ flex: 1 }}>
-      {header(W.title, undefined, !split)}
+      {header(W.title, vertical, undefined, !split)}
       <ScrollView
         key="settings"
         testID="settings"
@@ -420,7 +423,11 @@ export function Settings({
   );
   const usagePage = (selection: NonNullable<typeof usage>, preview?: UsageSnapshot) => (
     <SafeAreaView edges={split ? ["top", "bottom", "right"] : outerEdges} style={{ flex: 1 }}>
-      {header(USAGE_TITLE, selection.botId === null ? W.title : USAGE_TITLE)}
+      {header(USAGE_TITLE, vertical, {
+        label: selection.botId === null ? W.title : USAGE_TITLE,
+        id: "usage-back",
+        press: backFromUsage,
+      })}
       <Usage
         state={state}
         now={now}
@@ -433,12 +440,13 @@ export function Settings({
       />
     </SafeAreaView>
   );
-  const backAction = showGateways
-    ? barBack("Back to Settings", back, "gateways-back")
-    : licenses
-      ? barBack(W.title, back, "licenses-back")
-      : usage
-        ? barBack(usage.botId === null ? W.title : USAGE_TITLE, back, "usage-back")
+  const gatewaysUseBar = showGateways && leftPageUsesBar;
+  const backAction = usage
+    ? barBack(usage.botId === null ? W.title : USAGE_TITLE, backFromUsage, "usage-back")
+    : gatewaysUseBar
+      ? barBack("Back to Settings", backFromGateways, "gateways-back")
+      : licenses
+        ? barBack(W.title, backFromLicenses, "licenses-back")
         : null;
   const content = (
     <View
@@ -450,7 +458,7 @@ export function Settings({
         <VerticalBar
           actions={[
             ...(backAction ? [backAction] : []),
-            ...(!showGateways
+            ...(!gatewaysUseBar
               ? [
                   barAction(
                     "settings-close",
@@ -466,49 +474,68 @@ export function Settings({
       )}
 
       {(!licenses || settingsReveal) && (
-        <BackLayer
-          style={split ? { ...StyleSheet.absoluteFill, width: split.list.width } : undefined}
-          shown={settingsShown}
-          reveal={settingsReveal}
-        >
+        <BackLayer style={leftPane} shown={settingsShown} reveal={settingsReveal}>
           {settingsPage}
         </BackLayer>
       )}
       {showGateways && (
-        <SwipeBack page="gateways" onBack={back} onPreview={setSettingsReveal}>
-          <GatewaysPage
-            connection={connection}
-            inSettings
-            fullScreen={fullScreen}
-            vertical={vertical}
-            onBack={back}
-            onSwitch={close}
-            onAdd={onAddGateway}
-          />
-        </SwipeBack>
+        <View style={leftPane ?? { flex: 1 }}>
+          <SwipeBack
+            page="gateways"
+            left={split?.list.x ?? 0}
+            onBack={backFromGateways}
+            onPreview={setSettingsReveal}
+          >
+            <GatewaysPage
+              connection={connection}
+              inSettings
+              fullScreen={fullScreen}
+              vertical={leftPageUsesBar}
+              onBack={backFromGateways}
+              onSwitch={close}
+              onAdd={onAddGateway}
+            />
+          </SwipeBack>
+        </View>
       )}
       {licenses && (
-        <SwipeBack page="licenses" onBack={back} onPreview={setSettingsReveal}>
-          <SafeAreaView edges={outerEdges} style={{ flex: 1 }}>
-            {header(LICENSES_TITLE, W.title)}
-            <ScrollView
-              key="licenses"
-              testID="licenses"
-              contentContainerStyle={{ padding: S["space-4"], gap: S["space-4"] }}
-            >
-              {FONT_LICENSES.map((license) => (
-                <View key={license.name} style={{ gap: S["space-2"] }}>
-                  <Txt weight="medium" accessibilityRole="header">
-                    {license.name}
-                  </Txt>
-                  <Txt size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
-                    {license.text}
-                  </Txt>
-                </View>
-              ))}
-            </ScrollView>
-          </SafeAreaView>
-        </SwipeBack>
+        <View style={leftPane ?? { flex: 1 }}>
+          <SwipeBack
+            page="licenses"
+            left={split?.list.x ?? 0}
+            onBack={backFromLicenses}
+            onPreview={setSettingsReveal}
+          >
+            <SafeAreaView edges={outerEdges} style={{ flex: 1 }}>
+              {header(
+                LICENSES_TITLE,
+                leftPageUsesBar,
+                {
+                  label: W.title,
+                  id: "licenses-back",
+                  press: backFromLicenses,
+                },
+                !split,
+              )}
+              <ScrollView
+                key="licenses"
+                testID="licenses"
+                contentContainerStyle={{ padding: S["space-4"], gap: S["space-4"] }}
+              >
+                {FONT_LICENSES.map((license) => (
+                  <View key={license.name} style={{ gap: S["space-2"] }}>
+                    <Txt weight="medium" accessibilityRole="header">
+                      {license.name}
+                    </Txt>
+                    <Txt size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
+                      {license.text}
+                    </Txt>
+                  </View>
+                ))}
+              </ScrollView>
+            </SafeAreaView>
+          </SwipeBack>
+        </View>
       )}
       {visible && usage && (
         <View
@@ -525,7 +552,7 @@ export function Settings({
           <SwipeBack
             page={usage.botId === null ? "usage" : `bot:${usage.botId}`}
             left={split?.chat.x ?? 0}
-            onBack={back}
+            onBack={backFromUsage}
             onPreview={!split && usage.botId === null ? setSettingsReveal : undefined}
             preview={
               usage.botId !== null

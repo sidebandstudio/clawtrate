@@ -18,6 +18,7 @@ struct ClawtrateBarItem: Record {
   @Field var symbol: String = ""
   @Field var title: String = ""
   @Field var label: String?
+  @Field var hint: String?
   @Field var group: String = "trailing"
   @Field var badge: Int?
   @Field var enabled: Bool = true
@@ -69,9 +70,12 @@ public enum ClawtrateVerticalBar {
     return false
   }
 
-  public static func install(in window: UIWindow?) {
+  // An already-generated project may still call this from its scene delegate.
+  public static func install(in window: UIWindow?, hingeConfirmed: Bool = false) {
     #if canImport(UIKit, _version: 9127.0.85)
-    if #available(iOS 27.1, *), let window, let content = window.rootViewController {
+    if #available(iOS 27.1, *), let window, let content = window.rootViewController,
+      VerticalBarInstallation.shouldInstall(hingeConfirmed: hingeConfirmed, installed: isInstalled(in: window))
+    {
       // Expo has made this controller the window's root. UIKit requires it
       // to be detached before the navigation controller can adopt it.
       window.rootViewController = nil
@@ -121,6 +125,7 @@ private final class VerticalNavigationController: UINavigationController {
       let button = UIBarButtonItem(primaryAction: action)
       button.accessibilityIdentifier = item.id
       button.accessibilityLabel = item.label ?? item.title
+      button.accessibilityHint = item.hint
       button.isEnabled = item.enabled
       button.axisBehavior = .verticalPreferred
       if let badge = item.badge {
