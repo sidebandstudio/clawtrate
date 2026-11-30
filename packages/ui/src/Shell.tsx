@@ -1004,6 +1004,10 @@ export function Shell({
 
   // The whole window is the pane's only while it shows a handed-over file in Files.
   const wideShown = workWide && panelOpen && !routines && workTab === "files";
+  // Closing the pane gives the window back: it opens beside the conversation next time.
+  useEffect(() => {
+    if (!panelOpen) setWorkWide(false);
+  }, [panelOpen]);
 
   return (
     <PlacementSavesProvider connection={state.connection}>
@@ -1012,6 +1016,7 @@ export function Shell({
         ref={shellRef}
         data-panel={panelOpen && !routines ? "open" : "closed"}
         data-view={view}
+        data-wide={wideShown || undefined}
         inert={inert}
       >
         <Rail
