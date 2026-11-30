@@ -100,12 +100,16 @@ import {
   type RoutineSearch,
 } from "./search.ts";
 import type { MenuRow } from "./composer-menus.ts";
+import type { SettingsSearch } from "./gateway-schema.ts";
 import type { UsageBusy, UsageReport } from "./usage-engine.ts";
 import {
+  CANT_CHANGE_HERE,
   holdsSecret,
   MAX_SETTING_LABEL_CHARS,
   settingPathProblem,
+  MAX_SETTINGS_QUERY_CHARS,
   type ReadValue,
+  type SettingChange,
   type SettingsStamp,
   type SettingValue,
 } from "./gateway-settings.ts";
@@ -516,6 +520,8 @@ export type BridgeCommand =
     }
   /** Save and restart: every waiting edit, in one write, on the connection the screen showed. */
   | { type: "saveGatewaySettings"; stamp: SettingsStamp }
+  /** All OpenClaw settings: the settings matching a search, read on the screen's connection. */
+  | { type: "searchGatewaySettings"; query: string; stamp: SettingsStamp }
   | { type: "discardGatewaySettings" }
   /** Keep one value of the conflict the screen showed: the other device's and the edit's own. */
   | {
@@ -831,11 +837,19 @@ export type BridgeCommand =
   | { type: "importBot"; attachmentId: string; stamp: ReadStamp; name: string };
 
 /** What each command answers with. */
-export type BridgeResultFor<C extends BridgeCommand> = C extends { type: "listTaskModels" }
-  ? TaskModels
-  : C extends { type: "setTaskModel" }
-    ? TaskModelReceipt
-    : BridgeResultDevices<C>;
+/** Results looked up by the command's type: one step of the chain below, however many. */
+type BridgeResultByType = {
+  searchGatewaySettings: SettingsSearch;
+  changeGatewaySetting: SettingChange;
+  listTaskModels: TaskModels;
+  setTaskModel: TaskModelReceipt;
+};
+
+export type BridgeResultFor<C extends BridgeCommand> = C extends {
+  type: keyof BridgeResultByType;
+}
+  ? BridgeResultByType[C["type"]]
+  : BridgeResultDevices<C>;
 
 type BridgeResultDevices<C extends BridgeCommand> = C extends {
   type: "approveDevice" | "approveMoreAccess" | "refuseDevice";
@@ -1652,7 +1666,11 @@ const plainOf = (command: Record<string, unknown>): { plain?: true } =>
 function readValueOf(value: unknown): ReadValue {
   const shown = record(value, "shown value");
   if (typeof shown.set !== "boolean") throw new Error("invalid shown value");
-  // A setting the config doesn't hold reads as null.
+  // A setting the config doesn't hold reads as null; "holds something else" carries no value.
+  if (shown.other === true) {
+    if (!shown.set) throw new Error("invalid shown value");
+    return { value: null, set: true, other: true };
+  }
   return { value: shown.set ? settingValueOf(shown.value) : null, set: shown.set };
 }
 
@@ -1899,6 +1917,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     }
     case "saveGatewaySettings":
       return { type: "saveGatewaySettings", stamp: phoneStampOf(command.stamp) };
+    case "searchGatewaySettings":
+      if (typeof command.query !== "string" || command.query.length > MAX_SETTINGS_QUERY_CHARS)
+        throw new Error("invalid search");
+      return {
+        type: "searchGatewaySettings",
+        query: command.query,
+        stamp: phoneStampOf(command.stamp),
+      };
     case "discardGatewaySettings":
       return { type: "discardGatewaySettings" };
     case "settleGatewaySetting":
@@ -3186,6 +3212,17 @@ class ViewerSession implements BridgeSession {
       case "putBackModelDefaults":
         return client.putBackModelDefaults(command.stamp, command.changeId, command.restart);
       case "changeGatewaySetting":
+        // Refused unless All OpenClaw settings offers the setting a control, by the very function
+        // its rows were offered by and the schema read on this connection (`changeRefusal`), before
+        // anything is written. The engine doesn't apply it: whoever calls the engine's
+        // `changeGatewaySetting` another way applies `changeRefusal` first.
+        {
+          // Only a switch is changed here: a value that is not `true` or `false` is refused
+          // before anything is read.
+          if (typeof command.value !== "boolean") throw new Error(CANT_CHANGE_HERE);
+          const refused = await client.gatewaySettingRefusal(command.path, command.stamp);
+          if (refused) throw new Error(refused);
+        }
         return client.changeGatewaySetting(
           command.path,
           command.value,
@@ -3195,6 +3232,8 @@ class ViewerSession implements BridgeSession {
         );
       case "saveGatewaySettings":
         return client.saveGatewaySettings(command.stamp);
+      case "searchGatewaySettings":
+        return client.searchGatewaySettings(command.query, command.stamp);
       case "discardGatewaySettings":
         return client.discardGatewaySettings();
       case "settleGatewaySetting":

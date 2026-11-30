@@ -179,6 +179,9 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_QUESTION_CHARS` 2,048: questions
   - `MAX_RECORD_CHARS` 2,048: records as received
   - `MAX_RUN_TEXT_CHARS` 16,384: a run's text
+  - `MAX_SCHEMA_SETTING_CHARS` 4,400: one of OpenClaw's settings as All OpenClaw settings keeps it from the gateway's schema
+  - `MAX_SETTINGS_QUERY_CHARS` 80: a search of All OpenClaw settings
+  - `MAX_SETTING_HELP_CHARS` 400: OpenClaw's help text kept for one of its settings
   - `MAX_SETTING_ISSUE_CHARS` 300: OpenClaw's refusal of one of its settings, and a settings write's error line
   - `MAX_SETTING_LABEL_CHARS` 80: the name kept for one of OpenClaw's settings
   - `MAX_SETTING_PATH_CHARS` 200: the key of one of OpenClaw's settings that Clawtrate changes
@@ -198,10 +201,12 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_CLOSED_CARDS_PER_RUN` 8: closed cards per run
   - `MAX_COMMAND_ARGS` 16: arguments of each pending or settled approval
   - `MAX_CREATIONS` 8: unsettled creations
+  - `MAX_EDITS_UNDER_WAY` 32: OpenClaw's settings with an edit under way at once, each its newest edit
   - `MAX_ENDS_SEEN` 32: runs of let-go tasks whose end or steers this client saw
   - `MAX_FILES_PER_MESSAGE` 20: files per outbox message
   - `MAX_HISTORY_BLOCKS` 300: history blocks per page
   - `MAX_HISTORY_ITEMS` 200: history items
+  - `MAX_INDEXED_SETTINGS` 8,000: OpenClaw's settings kept from one gateway's schema, and their reload kinds
   - `MAX_INTER_SESSION` 64: inter-session messages
   - `MAX_LINKED_RUNS` 32: linked runs per task
   - `MAX_LISTED_TASKS` 500: listed tasks
@@ -216,8 +221,10 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_RUNS_PER_TASK` 16: finished runs kept per task
   - `MAX_RUN_LIST` 32: runs listed per task
   - `MAX_SCOPES` 16: scopes
+  - `MAX_SETTING_CHOICES` 32: the choices kept for one of OpenClaw's settings; one with more is not offered
   - `MAX_SETTLED_APPROVAL_COUNT` 8: settled approvals per task
   - `MAX_SETTLED_QUESTION_COUNT` 4: settled questions per task
+  - `MAX_SHOWN_SETTINGS` 40: OpenClaw's settings one search of All OpenClaw settings answers
   - `MAX_STAGED_SETTINGS` 20: edits of OpenClaw's settings waiting for one Save and restart
   - `MAX_STEERS_PER_RUN` 8: steers a run took in
   - `MAX_STEER_ALIAS_COUNT` 16: steer aliases
