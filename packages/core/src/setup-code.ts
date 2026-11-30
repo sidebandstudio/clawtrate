@@ -4,8 +4,7 @@ import { loopbackHost } from "./gateway-url.ts";
 import type { WebSocketFactory } from "./host.ts";
 import type { ConnectionState } from "./types.ts";
 
-export type SetupCodeProblem =
-  "invalid" | "expired" | "full" | "unknown-access" | "cleartext" | "unsafe-address";
+export type SetupCodeProblem = "invalid" | "expired" | "cleartext" | "unsafe-address";
 
 export type SetupCodeOutcome =
   | { kind: "waiting"; url: string; deviceCode: string | null }
@@ -40,12 +39,18 @@ class ParsedSetupCode {
   #token: string | null;
   readonly urls: readonly string[];
   readonly expiresAtMs: number;
-  readonly access = "limited";
+  readonly access: "limited" | "unknown";
 
-  constructor(urls: readonly string[], expiresAtMs: number, token: string) {
+  constructor(
+    urls: readonly string[],
+    expiresAtMs: number,
+    access: "limited" | "unknown",
+    token: string,
+  ) {
     this.#token = token;
     this.urls = Object.freeze(urls);
     this.expiresAtMs = expiresAtMs;
+    this.access = access;
     Object.freeze(this);
   }
 
@@ -91,8 +96,9 @@ function route(raw: unknown): URL | null {
 }
 
 /**
- * OpenClaw's QR payload carries no access marker. A sender can preserve the gateway's
- * access declaration by sharing its JSON result with just setupCode and access.
+ * A bare OpenClaw code has an unknown ceiling. A share can preserve the gateway's
+ * access declaration with a JSON object containing setupCode and access. An explicit
+ * declaration other than limited is refused before a socket is opened.
  */
 export function parseSetupCode(value: string, now = Date.now()): SetupCodeParseResult {
   if (value.length > MAX_CODE_CHARS) return { kind: "invalid" };
@@ -116,10 +122,15 @@ export function parseSetupCode(value: string, now = Date.now()): SetupCodeParseR
     ) {
       return { kind: "invalid" };
     }
+    if (
+      (envelope && "access" in envelope && envelope.access !== "limited") ||
+      ("access" in payload && payload.access !== "limited")
+    ) {
+      return { kind: "invalid" };
+    }
+    const access =
+      envelope?.access === "limited" || payload.access === "limited" ? "limited" : "unknown";
     if (expiresAtMs <= now) return { kind: "expired" };
-    if (envelope?.access === "full") return { kind: "full" };
-    // A bare OpenClaw code is equally consistent with full access. Do not send it.
-    if (envelope?.access !== "limited") return { kind: "unknown-access" };
     // This interface uses platform TLS validation. A supplied pin needs a pin-aware route.
     if (tlsFingerprint !== undefined) return { kind: "unsafe-address" };
     const routes: string[] = [];
@@ -136,7 +147,7 @@ export function parseSetupCode(value: string, now = Date.now()): SetupCodeParseR
     if (routes.length > MAX_CODE_URLS) return { kind: "invalid" };
     return {
       kind: "ready",
-      code: new ParsedSetupCode(routes, expiresAtMs, bootstrapToken),
+      code: new ParsedSetupCode(routes, expiresAtMs, access, bootstrapToken),
     };
   } catch {
     return { kind: "invalid" };

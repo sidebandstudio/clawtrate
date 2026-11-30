@@ -78,13 +78,26 @@ describe("external setup codes", () => {
     expect(String(code)).not.toContain(token);
   });
 
-  it("refuses unknown and full access before creating an attempt", () => {
-    expect(parseSetupCode(encoded({}, null).value)).toEqual({ kind: "unknown-access" });
-    expect(parseSetupCode(encoded({}, "full").value)).toEqual({ kind: "full" });
+  it("refuses an unsupported access declaration before creating an attempt", () => {
+    expect(ready(encoded({}, null).value).access).toBe("unknown");
+    expect(parseSetupCode(encoded({}, "full").value)).toEqual({ kind: "invalid" });
+    expect(parseSetupCode(encoded({}, "node").value)).toEqual({ kind: "invalid" });
+    expect(parseSetupCode(encoded({ access: "full" }).value)).toEqual({ kind: "invalid" });
     expect(parseSetupCode("ordinary text")).toEqual({ kind: "invalid" });
     expect(parseSetupCode(encoded({ expiresAtMs: Date.now() - 1 }).value)).toEqual({
       kind: "expired",
     });
+  });
+
+  it("sends nothing for a code declared full", async () => {
+    const { client, gateway } = setup();
+    const createSocket = vi.fn(gateway.createWebSocket);
+    const parsed = parseSetupCode(encoded({}, "full").value);
+    if (parsed.kind === "ready") {
+      await openSetupCode(client, parsed.code, { createSocket }).result;
+    }
+    expect(createSocket).not.toHaveBeenCalled();
+    expect(gateway.connects).toHaveLength(0);
   });
 
   it.each([
@@ -98,47 +111,50 @@ describe("external setup codes", () => {
     expect(parseSetupCode(encoded({ urls: [url] }).value)).toEqual({ kind });
   });
 
-  it("waits under the operator identity and stores only a confirmed pairing", async () => {
-    const { client, gateway, storage, ordinarySocket, log } = setup();
-    const { token, value, setupCode } = encoded();
-    let approved = false;
-    gateway.connectReply = () =>
-      approved
-        ? { ok: true, payload: helloOk([...INTERACTIVE_SCOPES], "paired-device-token") }
-        : refusal("PAIRING_REQUIRED", { requestId: "request-example" });
-    const onWaiting = vi.fn();
-    const code = ready(value);
-    const attempt = openSetupCode(client, code, {
-      createSocket: gateway.createWebSocket,
-      onWaiting,
-    });
-    await until(() => onWaiting.mock.calls.length === 1);
-    expect(onWaiting).toHaveBeenCalledWith({
-      kind: "waiting",
-      url: FIRST,
-      deviceCode: expect.stringMatching(/^.{4}-.{4}$/),
-    });
-    expect(client.state.connection.status).toBe("pairing");
-    expect(storage.data.size).toBe(0);
-    expect(gateway.connects[0]).toMatchObject({
-      client: { id: "gateway-client" },
-      role: "operator",
-      scopes: INTERACTIVE_SCOPES,
-      auth: { bootstrapToken: token },
-    });
-    expect(ordinarySocket).not.toHaveBeenCalled();
-    approved = true;
-    await client.retryNow();
-    expect(await attempt.result).toEqual({ kind: "paired", url: FIRST });
-    expect(storage.data.has(tokenKey(FIRST))).toBe(true);
-    expect(JSON.parse(storage.data.get("connection")!)).toEqual({ url: FIRST, token: null });
-    const exposed = JSON.stringify([client.state, [...storage.data.entries()], log.mock.calls]);
-    expect(exposed).not.toContain(token);
-    expect(exposed).not.toContain(setupCode);
-    expect(
-      await openSetupCode(client, code, { createSocket: gateway.createWebSocket }).result,
-    ).toEqual({ kind: "invalid" });
-  });
+  it.each(["limited", null])(
+    "waits under the operator identity and stores only a confirmed pairing with access %s",
+    async (access) => {
+      const { client, gateway, storage, ordinarySocket, log } = setup();
+      const { token, value, setupCode } = encoded({}, access);
+      let approved = false;
+      gateway.connectReply = () =>
+        approved
+          ? { ok: true, payload: helloOk([...INTERACTIVE_SCOPES], "paired-device-token") }
+          : refusal("PAIRING_REQUIRED", { requestId: "request-example" });
+      const onWaiting = vi.fn();
+      const code = ready(value);
+      const attempt = openSetupCode(client, code, {
+        createSocket: gateway.createWebSocket,
+        onWaiting,
+      });
+      await until(() => onWaiting.mock.calls.length === 1);
+      expect(onWaiting).toHaveBeenCalledWith({
+        kind: "waiting",
+        url: FIRST,
+        deviceCode: expect.stringMatching(/^.{4}-.{4}$/),
+      });
+      expect(client.state.connection.status).toBe("pairing");
+      expect(storage.data.size).toBe(0);
+      expect(gateway.connects[0]).toMatchObject({
+        client: { id: "gateway-client" },
+        role: "operator",
+        scopes: INTERACTIVE_SCOPES,
+        auth: { bootstrapToken: token },
+      });
+      expect(ordinarySocket).not.toHaveBeenCalled();
+      approved = true;
+      await client.retryNow();
+      expect(await attempt.result).toEqual({ kind: "paired", url: FIRST });
+      expect(storage.data.has(tokenKey(FIRST))).toBe(true);
+      expect(JSON.parse(storage.data.get("connection")!)).toEqual({ url: FIRST, token: null });
+      const exposed = JSON.stringify([client.state, [...storage.data.entries()], log.mock.calls]);
+      expect(exposed).not.toContain(token);
+      expect(exposed).not.toContain(setupCode);
+      expect(
+        await openSetupCode(client, code, { createSocket: gateway.createWebSocket }).result,
+      ).toEqual({ kind: "invalid" });
+    },
+  );
 
   it("refuses a bearer token carrying wider scopes", async () => {
     const { client, gateway, storage } = setup();
