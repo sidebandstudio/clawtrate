@@ -1,0 +1,178 @@
+// Settings › OpenClaw › All OpenClaw settings (docs/design/gateway-settings.md section 5) against
+// the accounts instance's real gateway, on whichever OpenClaw version it runs: the gateway's own
+// schema read whole, with every setting given a kind and nothing that can hold a secret or that
+// another part of Clawtrate writes offered a control; and a switch that applies at once changed
+// from the part and read back. No real provider is involved.
+import { expect, type Page } from "@playwright/test";
+import type { ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { offered, settingsOfSchema } from "../packages/core/src/gateway-schema.ts";
+import { sensitiveSettingPath } from "../packages/core/src/gateway-settings.ts";
+import { ACCOUNT_CLIENTS } from "../tools/dev-gateway/src/account-checks.ts";
+import { openInstance, openOperator } from "../tools/dev-gateway/src/cli.ts";
+import type { OperatorSession } from "../tools/dev-gateway/src/operator.ts";
+import { ACCOUNTS, test } from "./accounts-instance.ts";
+import { devGateway, listInstances, startHost, stopChild } from "./global-setup.ts";
+
+const INSTANCE = ACCOUNTS;
+const STATIC = process.env.CLAWTRATE_E2E_STATIC!;
+/** A switch that applies at once on 2026.10.6 and 2026.11.x and that nothing here uses. */
+const SWITCH = "gateway.controlUi.automaticallyFetchFavicons";
+
+test.describe.configure({ mode: "serial" });
+
+let host: { child: ChildProcess; url: string; data: string } | null = null;
+let page: Page;
+let admin: OperatorSession;
+let initial: { set: boolean; value: unknown } | null = null;
+
+type ConfigRead = {
+  hash: string;
+  config: { gateway?: { controlUi?: { automaticallyFetchFavicons?: unknown } } };
+};
+
+async function approve(): Promise<void> {
+  await expect
+    .poll(() => devGateway(INSTANCE, "approve"), { timeout: 30_000, intervals: [1000] })
+    .toMatch(/^Approved /m);
+}
+
+/** One bridge command, over the host's own bridge socket. */
+async function hostCommand(command: Record<string, unknown>): Promise<void> {
+  await page.evaluate(
+    (command) =>
+      new Promise<void>((resolve, reject) => {
+        const socket = new WebSocket(`ws://${location.host}/bridge`);
+        socket.onmessage = (event) => {
+          const message = JSON.parse(String(event.data)) as { type: string; id?: string };
+          if (message.type === "hello")
+            socket.send(JSON.stringify({ type: "command", id: "do", command }));
+          else if (message.id === "do") {
+            socket.close();
+            resolve();
+          }
+        };
+        socket.onerror = () => reject(new Error("bridge socket error"));
+      }),
+    command,
+  );
+}
+
+async function current(): Promise<unknown> {
+  const read = await admin.request<ConfigRead>("config.get", {});
+  return read.config.gateway?.controlUi?.automaticallyFetchFavicons ?? null;
+}
+
+test.beforeAll(async ({ accountsInstance, browser }) => {
+  expect(accountsInstance).toBe(INSTANCE);
+  test.setTimeout(240_000);
+  expect(listInstances().find((each) => each.name === INSTANCE)?.gatewayRunning).toBe(true);
+  admin = await openOperator(
+    openInstance(INSTANCE),
+    "Clawtrate all settings check",
+    [...ACCOUNT_CLIENTS.admin.scopes],
+    [...ACCOUNT_CLIENTS.admin.caps],
+  );
+  const read = await admin.request<ConfigRead>("config.get", {});
+  const controlUi = read.config.gateway?.controlUi;
+  initial = {
+    set: controlUi !== undefined && Object.hasOwn(controlUi, "automaticallyFetchFavicons"),
+    value: controlUi?.automaticallyFetchFavicons ?? null,
+  };
+  const data = mkdtempSync(join(tmpdir(), "clawtrate-all-settings-"));
+  const started = startHost(INSTANCE, STATIC, data);
+  started.gated.release();
+  host = { child: started.host, url: "", data };
+  host.url = await started.url;
+  page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+  await page.goto(host.url);
+  await page.getByRole("button", { name: "Use the development gateway" }).click();
+  await expect(page.getByRole("heading", { name: "Approve this device" })).toBeVisible({
+    timeout: 20_000,
+  });
+  await approve();
+  await expect(page.getByTestId("bot").first()).toBeVisible({ timeout: 30_000 });
+  // Changing OpenClaw's settings takes admin access.
+  await hostCommand({ type: "requestAccess", tier: "admin" });
+  await approve();
+  await expect(page.getByTestId("plus")).toBeVisible({ timeout: 30_000 });
+});
+
+test.afterAll(async () => {
+  // The instance is shared with the other accounts specs: the switch goes back.
+  try {
+    if (admin && initial && (await current()) !== initial.value) {
+      const read = await admin.request<ConfigRead>("config.get", {});
+      await admin.request("config.patch", {
+        raw: JSON.stringify({
+          gateway: {
+            controlUi: { automaticallyFetchFavicons: initial.set ? initial.value : null },
+          },
+        }),
+        baseHash: read.hash,
+      });
+    }
+  } finally {
+    await admin?.close();
+    await page?.context().close();
+    if (host) {
+      await stopChild(host.child);
+      rmSync(host.data, { recursive: true, force: true });
+    }
+  }
+});
+
+test("#794: the gateway's whole schema is listed, and only a switch or a choice that holds no secret is offered", async () => {
+  const schema = await admin.request<{ uiHints: Record<string, { sensitive?: boolean }> }>(
+    "config.schema",
+    {},
+  );
+  const settings = settingsOfSchema(schema);
+  expect(settings.length).toBeGreaterThan(2_000);
+  const kinds = new Set(["switch", "choice", "number", "text", "list", "listed"]);
+  for (const each of settings) expect(kinds.has(each.kind), each.path).toBe(true);
+  const sensitive = Object.entries(schema.uiHints)
+    .filter(([, hint]) => hint.sensitive === true)
+    .map(([path]) => path);
+  const shown = settings.filter(offered);
+  expect(shown.length).toBeGreaterThan(500);
+  for (const each of shown) {
+    expect(["switch", "choice"], each.path).toContain(each.kind);
+    expect(each.secret || each.owner !== null || sensitiveSettingPath(each.path), each.path).toBe(
+      false,
+    );
+    expect(sensitive.some((path) => path === each.path || each.path.startsWith(`${path}.`))).toBe(
+      false,
+    );
+  }
+  expect(settings.find((each) => each.path === "gateway.auth.token")).toMatchObject({
+    secret: true,
+    kind: "listed",
+  });
+  expect(settings.find((each) => each.path === "gateway.bind")?.check.choices).toContain(
+    "loopback",
+  );
+});
+
+test("#794: a switch that applies at once is changed from the part and read back", async () => {
+  test.setTimeout(120_000);
+  const before = (await current()) === true;
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
+  await settings.getByRole("tab", { name: "All OpenClaw settings" }).click();
+  await settings.getByRole("searchbox", { name: "Search OpenClaw's settings" }).fill("favicons");
+  const control = settings.getByTestId(`all-${SWITCH.replace(/\./g, "-")}-control`);
+  await expect(control).toHaveAttribute("aria-checked", String(before), { timeout: 30_000 });
+  // A secret's value is never on the page.
+  await expect(settings).not.toContainText("__OPENCLAW_REDACTED__");
+  await control.click();
+  await expect.poll(current, { timeout: 30_000 }).toBe(!before);
+  await expect(settings.getByTestId("settings-foot").getByRole("status")).toContainText(
+    ` is now ${before ? "Off" : "On"}.`,
+    { timeout: 30_000 },
+  );
+  await expect(control).toHaveAttribute("aria-checked", String(!before), { timeout: 30_000 });
+});
