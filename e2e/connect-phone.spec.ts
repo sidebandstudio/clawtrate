@@ -16,7 +16,7 @@
 // is let in by a code alone; the desktop sees the code used and removes that device.
 //
 // No code is printed or written anywhere: the test reads it in memory only, and compares it only
-// as a boolean it computes, never as a matcher's argument.
+// as a boolean it computes, never as a matcher's argument. Across cases only a setup id is kept.
 import { expect, test } from "@playwright/test";
 import {
   randomBytes,
@@ -34,8 +34,8 @@ import { pathToFileURL } from "node:url";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { ClawtrateClient } from "../packages/core/src/client.ts";
 import { createNodeHost, type SecretBox } from "../packages/core/src/node/index.ts";
-import { PHONE_CODE_CONNECTION_ENDED, type PhoneCode } from "../packages/core/src/phone-code.ts";
-import { gatewayStamp, type ReadStamp } from "../packages/core/src/types.ts";
+import type { PhoneCode, PhoneCodeRead } from "../packages/core/src/phone-code.ts";
+import { gatewayStamp, type PhoneStamp } from "../packages/core/src/types.ts";
 import { startHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import { SetupController, type Confirmation } from "../apps/desktop/src/setup/controller.ts";
 import { instancePorts, openInstance, readDevConnection } from "../tools/dev-gateway/src/cli.ts";
@@ -113,15 +113,29 @@ async function phoneWith(code: PhoneCode, name: string): Promise<ClawtrateClient
 }
 
 /** The desktop's connection as a screen reads it: gateway, target and hello. */
-const stampNow = (): ReadStamp => ({
+const stampNow = (): PhoneStamp => ({
   ...gatewayStamp(desktop.state.connection),
-  connectedAt: desktop.state.connection.connectedAt,
+  hello: desktop.state.connection.hello,
 });
+
+/** Whether a read says the code was used (the use itself is only named fields, never compared whole). */
+const usedIn = (read: PhoneCodeRead) => read.kind === "read" && read.use.used;
 
 async function makeCode() {
   const answer = await setup.phoneCode(stampNow());
   if (answer.kind !== "made") throw new Error(`no code: ${answer.kind}`);
   return answer.code;
+}
+
+/** Drop the desktop's connection at the test's own proxy, and wait for its next hello. */
+async function dropAndReconnect() {
+  const before = desktop.state.connection.hello;
+  proxy.drop();
+  await expect
+    .poll(() => desktop.state.connection.canAdmin && desktop.state.connection.hello > before, {
+      timeout: 60_000,
+    })
+    .toBe(true);
 }
 
 /** Change the instance's settings with its own CLI; the gateway restarts if it must. */
@@ -153,7 +167,7 @@ async function answerOf(kind: Answer["kind"]): Promise<Answer> {
 }
 
 /** The setup id of the first code a phone redeemed by request: its use is never reported. */
-let requested: PhoneCode | null = null;
+let requestedSetupId: string | null = null;
 
 test.describe.configure({ mode: "serial" });
 
@@ -240,23 +254,17 @@ test("F-506: with an encrypted address, the gateway makes a limited code, and a 
   // A code belongs to one connection: after a drop and a reconnect to the same gateway, the stamp
   // of the earlier connection makes none and reads nothing.
   const before = stampNow();
-  proxy.drop();
-  await expect
-    .poll(
-      () =>
-        desktop.state.connection.canAdmin &&
-        desktop.state.connection.gatewayId === before.gatewayId &&
-        desktop.state.connection.connectedAt !== before.connectedAt,
-      { timeout: 60_000 },
-    )
-    .toBe(true);
+  await dropAndReconnect();
+  expect(desktop.state.connection.hello > before.hello).toBe(true);
   const madeBefore = asked.length;
   expect((await setup.phoneCode(before)).kind).toBe("ended");
   expect(asked.length).toBe(madeBefore);
-  await expect(desktop.readPhoneCodeUse(made.setupId, before)).rejects.toThrow(
-    PHONE_CODE_CONNECTION_ENDED,
-  );
+  expect((await desktop.readPhoneCodeUse(made.setupId, before)).kind).toBe("ended");
   expect(made.address).toEqual({ kind: "encrypted", host: "phone.clawtrate.test" });
+  // What the screen says of the code is what the code itself says (compared as booleans).
+  const inside = payloadOf(made);
+  expect(new URL(inside.url).hostname === made.address.host).toBe(true);
+  expect(inside.expiresAtMs === made.expiresAtMs).toBe(true);
   expect(made.qr === JSON.stringify({ setupCode: made.text, access: "limited" })).toBe(true);
   const life = made.expiresAtMs - Date.now();
   expect(life).toBeGreaterThan(500_000);
@@ -292,9 +300,9 @@ test("F-506: with an encrypted address, the gateway makes a limited code, and a 
   expect(decision.kind).toBe("approved");
   await expect.poll(() => phone.state.connection.status, { timeout: 60_000 }).toBe("connected");
   // Approved through a request, the code is not reported used: the gateway says nothing of it, so
-  // the screen takes the code off when the approval is made there.
-  expect((await desktop.readPhoneCodeUse(made.setupId, stampNow())).used).toBe(false);
-  requested = made;
+  // the screen takes the code off when any approval is made.
+  expect(usedIn(await desktop.readPhoneCodeUse(made.setupId, stampNow()))).toBe(false);
+  requestedSetupId = made.setupId;
 
   // The same code, a second time: refused.
   const second = await phoneWith(made, "Another phone");
@@ -369,19 +377,74 @@ test("F-506: a code that let a device in by itself is reported used, with its na
   expect(outcome).toBe("hello");
   const stamp = stampNow();
   await expect
-    .poll(async () => (await desktop.readPhoneCodeUse(made.setupId, stamp)).used, {
+    .poll(async () => usedIn(await desktop.readPhoneCodeUse(made.setupId, stamp)), {
       timeout: 30_000,
     })
     .toBe(true);
-  const use = await desktop.readPhoneCodeUse(made.setupId, stamp);
+  const read = await desktop.readPhoneCodeUse(made.setupId, stamp);
+  const use = read.kind === "read" ? read.use : null;
   // Named fields that are not secret.
-  expect(use.used && use.deviceId === deviceId).toBe(true);
-  expect(use.used && use.name).toBe("Spare tablet");
-  expect(use.used && use.uncertain).toBe(false);
+  expect(use?.used === true && use.deviceId === deviceId).toBe(true);
+  expect(use?.used === true && use.name).toBe("Spare tablet");
+  expect(use?.used === true && use.uncertain).toBe(false);
   // The answer names this code: the earlier code, redeemed by request, is still not reported used.
-  expect((await desktop.readPhoneCodeUse(requested!.setupId, stamp)).used).toBe(false);
+  expect(usedIn(await desktop.readPhoneCodeUse(requestedSetupId!, stamp))).toBe(false);
   expect((await devices()).paired.some((row) => row.deviceId === deviceId)).toBe(true);
-  // Remove it: exactly that device, on the connection the code came from.
-  await desktop.removePhoneCodeDevice(deviceId, stamp);
+  // Remove it: not for another code than the one that let it in, then exactly that device, on the
+  // connection the code came from.
+  expect((await desktop.removePhoneCodeDevice(requestedSetupId!, deviceId, stamp)).kind).toBe(
+    "failed",
+  );
+  expect((await devices()).paired.some((row) => row.deviceId === deviceId)).toBe(true);
+  expect((await desktop.removePhoneCodeDevice(made.setupId, deviceId, stamp)).kind).toBe("removed");
   expect((await devices()).paired.some((row) => row.deviceId === deviceId)).toBe(false);
+});
+
+test("F-506: a device approved elsewhere while a code is shown is learned of by the desktop", async () => {
+  test.setTimeout(180_000);
+  const made = await makeCode();
+  const approvals = desktop.state.deviceRequests?.approvals ?? 0;
+  const phone = await phoneWith(made, "Elsewhere phone");
+  await expect
+    .poll(() => phone.state.connection.pairing?.code ?? null, { timeout: 30_000 })
+    .not.toBeNull();
+  // Approved by the gateway's own command line, not from this desktop.
+  await expect
+    .poll(
+      async () => {
+        const waiting = (await devices()).pending.find(
+          (row) => row.displayName === "Elsewhere phone",
+        );
+        if (waiting?.requestId)
+          await openInstance(PHONE).runner.run(["devices", "approve", waiting.requestId]);
+        return desktop.state.deviceRequests?.approvals ?? 0;
+      },
+      { timeout: 60_000, intervals: [1000] },
+    )
+    .toBeGreaterThan(approvals);
+  // The gateway still says nothing of the code itself: only the approval tells the screen.
+  expect(usedIn(await desktop.readPhoneCodeUse(made.setupId, stampNow()))).toBe(false);
+});
+
+test("F-506: the page and the connection are checked as each request leaves", async () => {
+  test.setTimeout(180_000);
+  // A page that leaves while the dialog is open: nothing is asked of the gateway.
+  let here = true;
+  const leaving = new SetupController({
+    client: desktop,
+    open: () => Promise.reject(new Error("no look in this check")),
+    stopPrograms: () => {},
+    confirm: async () => ((here = false), true),
+  });
+  expect((await leaving.phoneCode(stampNow(), () => here)).kind).toBe("gone");
+  // A connection replaced while the dialog is open: nothing is made on the new one.
+  const replacing = new SetupController({
+    client: desktop,
+    open: () => Promise.reject(new Error("no look in this check")),
+    stopPrograms: () => {},
+    confirm: async () => (await dropAndReconnect(), true),
+  });
+  expect((await replacing.phoneCode(stampNow(), () => true)).kind).toBe("ended");
+  // A page gone before a read is sent: nothing is read.
+  expect((await desktop.readPhoneCodeUse("setup-1", stampNow(), () => false)).kind).toBe("gone");
 });
