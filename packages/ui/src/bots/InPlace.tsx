@@ -20,6 +20,17 @@ export function fieldSends(text: string, initial: string, allowEmpty: boolean): 
   return next;
 }
 
+/**
+ * Whether a key press submits a field: Enter pressed, not held (a repeat) and not the Enter that
+ * ends a text composition. "Press Enter to use yours" is always a second press of its own.
+ */
+export const submitsOn = (event: {
+  key: string;
+  repeat: boolean;
+  isComposing: boolean;
+  keyCode?: number;
+}) => event.key === "Enter" && !event.repeat && !event.isComposing && event.keyCode !== 229;
+
 /** What an emptied field that can't be empty says, instead of sending (a name). */
 export const NEEDS_A_NAME = "A bot needs a name.";
 
@@ -114,7 +125,8 @@ export function InPlaceField({
         onKeyDown={(event) => {
           if (event.key === "Enter") {
             event.preventDefault();
-            void commit();
+            const { repeat, isComposing, keyCode } = event.nativeEvent;
+            if (submitsOn({ key: event.key, repeat, isComposing, keyCode })) void commit();
           } else if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
@@ -150,7 +162,7 @@ export function InPlaceField({
 export function HeroText({
   bot,
   canEdit,
-  online,
+  explain,
   editing,
   seen,
   onOpen,
@@ -158,9 +170,10 @@ export function HeroText({
   onDone,
 }: {
   bot: Bot;
-  /** A live admin connection on a host that writes. */
+  /** A live admin connection on a host that writes, on the bot list's own read of it. */
   canEdit: boolean;
-  online: boolean;
+  /** Not offered for a reason the "i" gives (below admin); false when nothing is said. */
+  explain: boolean;
   /** Which of the two is a field now. */
   editing: "name" | "label" | null;
   /** The value the open field started from. */
@@ -196,7 +209,7 @@ export function HeroText({
             {bot.name}
           </button>
         </h2>
-      ) : online ? (
+      ) : explain ? (
         <div className="work-name-row">
           <h2>{bot.name}</h2>
           <InfoTip id="work-hero-admin" about={`changing ${bot.name}'s name`} />
@@ -204,7 +217,7 @@ export function HeroText({
       ) : (
         <h2>{bot.name}</h2>
       )}
-      {!canEdit && online && <InfoCard id="work-hero-admin">{heroAdminWords(bot.name)}</InfoCard>}
+      {!canEdit && explain && <InfoCard id="work-hero-admin">{heroAdminWords(bot.name)}</InfoCard>}
       {editing === "label" ? (
         <InPlaceField
           value={seen ?? ""}

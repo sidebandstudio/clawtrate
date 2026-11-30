@@ -223,8 +223,13 @@ function loaded(now: number): ClawtrateState {
       error: null,
       detail: null,
       partial: false,
-      // The task list was read on this connection, as the host stamps it.
+      // The task list and the bot list were read on this connection, as the host stamps them.
       tasksRead: {
+        gatewayId: connected.gatewayId,
+        target: connected.target,
+        connectedAt: now - 1000,
+      },
+      botsRead: {
         gatewayId: connected.gatewayId,
         target: connected.target,
         connectedAt: now - 1000,
@@ -347,6 +352,11 @@ const discovered = (state: ClawtrateState): ClawtrateState => ({
     detail: null,
     partial: false,
     tasksRead: {
+      gatewayId: state.connection.gatewayId,
+      target: state.connection.target,
+      connectedAt: state.connection.connectedAt,
+    },
+    botsRead: {
       gatewayId: state.connection.gatewayId,
       target: state.connection.target,
       connectedAt: state.connection.connectedAt,
@@ -603,6 +613,7 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
               "Could not load bots: agents.list unavailable during gateway startup; tasks: sessions.subscribe unavailable during gateway startup",
             partial: false,
             tasksRead: base.discovery.tasksRead,
+            botsRead: base.discovery.botsRead ?? null,
           },
         },
         steps: [],

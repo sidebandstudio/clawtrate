@@ -27,6 +27,17 @@ const sent = (page: Page, type: string) =>
         .map((each) => ({ ...each })),
     type,
   );
+/** The bot list shown was read on another gateway's connection: another answered at this address. */
+const staleList = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+      ...state,
+      discovery: {
+        ...state.discovery,
+        botsRead: { ...state.discovery.botsRead!, gatewayId: "another-gateway" },
+      },
+    })),
+  );
 /** Otto with no label, so the hero shows its empty state. */
 const noLabel = (page: Page) =>
   page.evaluate(() =>
@@ -262,6 +273,56 @@ test.describe("bot edit behaviour", () => {
       { label: "Backups", seen: null },
       { label: "", seen: "Backups" },
     ]);
+  });
+
+  test("F-038: with no bot list read on the live connection, the name and label are text, with no reason given and no field", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    await staleList(page);
+    await expect(hero(page).getByRole("heading", { name: "Otto" })).toBeVisible();
+    await expect(hero(page).getByRole("button", { name: "Otto. Rename" })).toHaveCount(0);
+    await expect(hero(page).getByRole("button", { name: /label/ })).toHaveCount(0);
+    await expect(hero(page).getByRole("button", { name: /^About/ })).toHaveCount(0);
+    await row(page, "Otto").locator(".bot-name").dblclick();
+    await expect(page.getByRole("textbox", { name: "Rename Otto" })).toHaveCount(0);
+  });
+
+  test("F-026: a field open when the bot list's read stops being the live one sends nothing and says the connection changed", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    await hero(page)
+      .getByRole("button", { name: /^Change Otto's label/ })
+      .click();
+    const field = page.getByRole("textbox", { name: "Otto's label" });
+    await field.fill("Backups");
+    await staleList(page);
+    await field.press("Enter");
+    await expect(hero(page).getByRole("alert")).toHaveText(
+      "The connection changed since this screen was read, so nothing was sent. Look again, then try again.",
+    );
+    expect(await sent(page, "setBotLabel")).toEqual([]);
+  });
+
+  test("F-039: a held Enter is one press: after a change made elsewhere, sending over it takes a second press of its own", async ({
+    page,
+  }) => {
+    await openFixture(page, `${ADMIN}&botedit=elsewhere`, "dark");
+    await hero(page)
+      .getByRole("button", { name: /^Change Otto's label/ })
+      .click();
+    const field = page.getByRole("textbox", { name: "Otto's label" });
+    await field.fill("Backups");
+    await page.keyboard.down("Enter");
+    await expect(hero(page).getByRole("alert")).toContainText("changed elsewhere to Writing");
+    // The key still held: its repeats submit nothing.
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    expect(await sent(page, "setBotLabel")).toHaveLength(1);
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await sent(page, "setBotLabel")).length).toBe(2);
   });
 
   test("F-038: the name is reached by keyboard and Escape returns focus to its button", async ({

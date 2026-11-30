@@ -13,8 +13,8 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { Avatar } from "./Avatar.tsx";
 import { EditPicture } from "./bots/EditPicture.tsx";
 import { HeroText } from "./bots/InPlace.tsx";
-import { useBridge } from "./bridge.tsx";
-import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
+import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { botListStamp, editStamp, type ShownStamp } from "./stamp.ts";
 import { stampTime } from "./format.ts";
 import { CloseIcon } from "./icons.tsx";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
@@ -152,23 +152,28 @@ export function WorkPanel({
   const canEditPicture = connection.canAdmin && online;
   const gatewayKey = connection.gatewayUrl;
   // The name and the label (F-038, F-039): edited in place on a live admin connection of a host
-  // that writes. Below admin, they are text with the reason behind an "i".
-  const canEditHero = connection.canAdmin && online && !info.readOnly;
+  // that writes, and only on the bot list's own read of that connection (`botListStamp`). Below
+  // admin, they are text with the reason behind an "i"; with no such read, text alone.
+  const { discovery } = useClawtrateState();
+  const botsShown = botListStamp(connection, discovery);
+  const mayEditHero = connection.canAdmin && online && !info.readOnly;
+  const canEditHero = mayEditHero && botsShown !== null;
   const [heroEdit, setHeroEdit] = useState<HeroEdit | null>(null);
+  // A field already open stays when that read goes stale; its press then sends nothing.
   const heroEditing =
     heroEdit !== null &&
-    canEditHero &&
+    mayEditHero &&
     heroEdit.botId === bot?.id &&
     heroEdit.gateway === gatewayKey &&
     heroEdit.connectedAt === connectedAt;
   if (heroEdit !== null && !heroEditing) setHeroEdit(null);
   const heroRef = useRef<HTMLDivElement>(null);
   const openHeroEdit = (field: HeroEdit["field"]) => {
-    if (!bot) return;
+    if (!bot || !botsShown) return;
     setHeroEdit({
       field,
       botId: bot.id,
-      shown: shownStamp(connection),
+      shown: botsShown,
       gateway: gatewayKey,
       connectedAt,
       seen: field === "name" ? bot.name : bot.theme,
@@ -183,7 +188,7 @@ export function WorkPanel({
           botId: open.botId,
           name: text,
           seen: open.seen ?? "",
-          stamp: await screenStamp(bridge, open.shown),
+          stamp: editStamp(bridge.getState(), open.shown),
         });
         announce(`Renamed to ${text}`);
       } else {
@@ -192,7 +197,7 @@ export function WorkPanel({
           botId: open.botId,
           label: text,
           seen: open.seen,
-          stamp: await screenStamp(bridge, open.shown),
+          stamp: editStamp(bridge.getState(), open.shown),
         });
         announce(label === null ? "Label removed" : "Label saved");
       }
@@ -293,7 +298,7 @@ export function WorkPanel({
           <HeroText
             bot={bot}
             canEdit={canEditHero}
-            online={online}
+            explain={online && botsShown !== null && !canEditHero}
             editing={heroEditing ? heroEdit.field : null}
             seen={heroEditing ? heroEdit.seen : null}
             onOpen={openHeroEdit}

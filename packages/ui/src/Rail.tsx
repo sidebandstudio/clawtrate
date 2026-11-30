@@ -30,7 +30,7 @@ import {
 } from "react";
 import { Avatar, type FaceState } from "./Avatar.tsx";
 import { useBridge, useCommand } from "./bridge.tsx";
-import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
+import { botListStamp, editStamp, screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { copyText } from "./clipboard.ts";
 import { gatewayLabel, rowTime } from "./format.ts";
 import { forgetFailure } from "./forget.ts";
@@ -793,6 +793,9 @@ export function Rail({
   } | null>(null);
   // A bot that leaves the list, or a connection that may no longer rename, ends its field.
   const mayRename = interactive && connection.status === "connected" && connection.canAdmin;
+  // Offered only on the bot list's own read of the live connection (`botListStamp`); a field
+  // already open stays, and sends nothing once that read is no longer the live one.
+  const botsShown = botListStamp(connection, discovery);
   if (botRenaming && (!mayRename || !bots.some((each) => each.id === botRenaming.botId)))
     setBotRenaming(null);
   /** Bots whose Archived group is open. */
@@ -1049,14 +1052,14 @@ export function Rail({
    * the row is the one under the pointer now. Not in search, whose rows are another list's.
    */
   const onListDoubleClick = (event: MouseEvent<HTMLUListElement>) => {
-    if (!mayRename || query !== null) return;
+    if (!mayRename || !botsShown || query !== null) return;
     const under = document
       .elementFromPoint(event.clientX, event.clientY)
       ?.closest<HTMLElement>('button.bot[data-testid="bot"]');
     const bot = bots.find((each) => each.id === under?.dataset.bot);
     if (!bot) return;
     setTip(null);
-    setBotRenaming({ botId: bot.id, shown: listedOn(), seen: bot.name });
+    setBotRenaming({ botId: bot.id, shown: botsShown, seen: bot.name });
   };
 
   /** Rename a bot in its row: the one rename path, held to the name the field opened on. */
@@ -1069,7 +1072,7 @@ export function Rail({
         botId: bot.id,
         name,
         seen: open.seen,
-        stamp: await screenStamp(bridge, open.shown),
+        stamp: editStamp(bridge.getState(), open.shown),
       });
     } catch (failure) {
       // What the bot is called now, as the list read for the rename shows it: Enter sends over it.
