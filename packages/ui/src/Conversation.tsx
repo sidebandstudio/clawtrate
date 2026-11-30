@@ -51,11 +51,10 @@ import {
   cutRow,
   echoesError,
   heldByEngine,
+  earlierPlace,
   historyEnding,
   lifecycleWords,
   outgoingBubbles,
-  pagePlace,
-  plainLineOffPage,
   saidErrorRow,
   statusLineFor,
   steersOutside,
@@ -503,11 +502,12 @@ function TranscriptView({
   for (const item of items) {
     // A skill note folded into its run's line is drawn there (F-560).
     if (live.folded.has(item.id)) continue;
-    // What ended the turn before this message, or before a turn the bot started (#1373), sits
-    // under that turn: above the time that introduces this item, which is not when that turn's
-    // work happened.
-    const before = endingsBefore.get(item.id);
-    if (before) rows.push(...before);
+    if (item.role === "user") {
+      // What ended the turn before this message sits under that turn: above the time
+      // that introduces this message, which is not when that turn's work happened.
+      const before = endingsBefore.get(item.id);
+      if (before) rows.push(...before);
+    }
     const at = item.timestamp;
     if (
       at !== null &&
@@ -767,13 +767,11 @@ export function buildLive(
   // Which user message comes after a run's anchor, to place an ending under its turn.
   const nextUser = (anchor: string): string | null => userMessageAfter(transcript.items, anchor);
 
-  // An earlier run the page starts inside goes with its own rows (`pagePlace`, #1373).
-  const anchorOf = (run: Run) => run.anchorItemId ?? pagePlace(run, transcript)?.item ?? null;
   const footRuns = transcript.runs.filter(
     (run) =>
       run.state !== "queued" &&
       run.state !== "cancelled" &&
-      (run === active || heldByEngine(run, transcript) || anchorOf(run) === null),
+      (run === active || heldByEngine(run, transcript) || run.anchorItemId === null),
   );
   // A finished run with a steer history doesn't hold yet draws its ending in the foot, under it.
   const afterSteers: Run[] = [];
@@ -781,8 +779,7 @@ export function buildLive(
     // Wherever the run's card is drawn, so search, which leaves out the same rows, agrees (#723).
     const said = saidErrorRow(run);
     if (said) echoes.add(said);
-    const anchor = anchorOf(run);
-    if (footRuns.includes(run) || anchor === null) continue;
+    if (footRuns.includes(run) || run.anchorItemId === null) continue;
     // A finished run that history holds: its ending sits under its turn, after every message
     // sent into it (#1244).
     const { at, foot: outside, cut } = historyEnding(run, transcript);
@@ -807,7 +804,7 @@ export function buildLive(
       <RunLine
         key={`line-${run.id}`}
         run={run}
-        notes={isTerminal(run.state) ? notesAfter(anchor, at) : []}
+        notes={isTerminal(run.state) ? notesAfter(run.anchorItemId, at) : []}
         botName={bot.name}
       />,
     );
@@ -855,6 +852,9 @@ export function buildLive(
 
   const engineRuns: Run[] = [];
   for (const run of footRuns) {
+    // Where the run's block is drawn, whole, when it is not the foot's (`earlierPlace`, #1373).
+    const start = foot.length;
+    const bubbles = placed.size;
     if (run.messageId) bubble(run.messageId);
     const held = run === active || heldByEngine(run, transcript);
     if (held) {
@@ -891,20 +891,23 @@ export function buildLive(
           transcript={transcript}
           taskKey={task.key}
         />,
-        // A plain line of an earlier page's run has nothing of its own here to sit with (#1373).
-        plainLineOffPage(run, transcript) ? null : (
-          <RunLine
-            key={`line-${run.id}`}
-            run={run}
-            notes={
-              anchor && shown.has(anchor) && isTerminal(run.state)
-                ? notesAfter(anchor, nextUser(anchor))
-                : []
-            }
-            botName={bot.name}
-          />
-        ),
+        <RunLine
+          key={`line-${run.id}`}
+          run={run}
+          notes={
+            anchor && shown.has(anchor) && isTerminal(run.state)
+              ? notesAfter(anchor, nextUser(anchor))
+              : []
+          }
+          botName={bot.name}
+        />,
       );
+    }
+    const to = held || !isTerminal(run.state) ? null : earlierPlace(run, transcript);
+    if (to !== null && placed.size === bubbles) {
+      // An earlier run the page starts inside: its block goes before the next run's message,
+      // under its own rows, in one piece.
+      endingsBefore.set(to, [...(endingsBefore.get(to) ?? []), ...foot.splice(start)]);
     }
   }
   for (const message of outgoingBubbles(transcript)) bubble(message.id);

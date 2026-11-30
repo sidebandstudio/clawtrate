@@ -29,12 +29,9 @@ import {
   type ReadingContext,
   activeRun,
   isActive,
-  isTerminal,
   runningRunId,
   questionPending,
   steersInto,
-  compactionItem,
-  isSteerRow,
   type OutgoingMessage,
   type Run,
   type Transcript,
@@ -600,82 +597,61 @@ export function endingPlace(
   return last === null ? null : userMessageAfter(transcript.items, last);
 }
 
-/**
- * A finished run history rebuilt with no message of its own, because the loaded page starts
- * inside it or the bot started it: no failure (its card is for an earlier message, at the end,
- * #686) and nothing still going.
- */
-function unanchored(run: Run): boolean {
-  return (
-    run.anchorItemId === null &&
-    run.ranInHistory === true &&
-    isTerminal(run.state) &&
-    run.state !== "failed" &&
-    run.state !== "cancelled"
-  );
-}
-
 /** A run's calls, by their ids. */
 function callIds(run: Run): Set<string> {
   return new Set(run.steps.flatMap((step) => (step.toolCallId ? [step.toolCallId] : [])));
 }
 
-function holdsCall(item: TranscriptItem, calls: ReadonlySet<string>): boolean {
-  return item.blocks.some((block) => block.kind === "tool-call" && calls.has(block.callId));
-}
-
-/** The item is another run's than `run`: that run's message, or one of its calls. */
-function otherRunsItem(run: Run, item: TranscriptItem, runs: readonly Run[]): boolean {
-  return runs.some(
-    (other) => other !== run && (other.anchorItemId === item.id || holdsCall(item, callIds(other))),
+/** A row of the run's own, by id: it holds one of the run's calls, or it is the run's error row. */
+function ownRow(run: Run, calls: ReadonlySet<string>, item: TranscriptItem): boolean {
+  return (
+    item.id === run.errorItemId ||
+    item.blocks.some((block) => block.kind === "tool-call" && calls.has(block.callId))
   );
 }
 
 /**
- * Where such a run's rows stand on the page (#1373), by the order of the rows and the ids of its
- * calls alone: the first item holding one of its calls (`item`), and the row after its own that
- * starts another turn (`next`): a person's message, a line that starts a turn, or another run's
- * message or call. A steer it took, a compaction, a row naming no run and a skill note are not
- * one. Null when the page holds none of its calls, when its rows are the page's last (it may be
- * the latest), or when a bot's row no id ties to a run comes first (its own or another turn's, not
- * known): then it is drawn where it always was.
+ * Where the foot's block of a finished run with no message on the page moves, whole and unchanged
+ * (#1373): before the message of the next run on the page, when row order and ids alone settle
+ * it. The run has a row of its own on the page; after the last of them comes, before any other
+ * person's message, another run's row or a row naming no run, a message that another run on the
+ * page answers. Between them are only rows no id ties to another run, such as its reply or a
+ * compaction, and every other run with no message on the page has a row of its own there, so none
+ * of them can be one of its turns. Null otherwise: the block stays at the foot, as it always was.
  */
-export function pagePlace(
+export function earlierPlace(
   run: Run,
   transcript: Pick<Transcript, "items" | "runs">,
-): { item: string; next: string } | null {
-  if (!unanchored(run)) return null;
-  const calls = callIds(run);
+): string | null {
   const items = transcript.items;
-  const first = items.findIndex((item) => holdsCall(item, calls));
-  if (first < 0) return null;
-  for (const item of items.slice(first + 1)) {
-    if (holdsCall(item, calls) || item.runless === true || item.skillNote !== undefined) continue;
-    if (compactionItem(item) || (item.role === "user" && isSteerRow(item, transcript))) continue;
-    if (item.role !== "assistant" || otherRunsItem(run, item, transcript.runs))
-      return { item: items[first]!.id, next: item.id };
-    return null;
+  const others = transcript.runs
+    .filter((other) => other !== run)
+    .map((other) => ({ run: other, calls: callIds(other) }));
+  const othersRow = (item: TranscriptItem) =>
+    others.some(
+      (other) => other.run.anchorItemId === item.id || ownRow(other.run, other.calls, item),
+    );
+  const placedOnPage = (other: Run) =>
+    other.state === "queued" ||
+    other.state === "cancelled" ||
+    (other.anchorItemId !== null && items.some((item) => item.id === other.anchorItemId)) ||
+    items.some((item) => ownRow(other, callIds(other), item));
+  if (!others.every((other) => placedOnPage(other.run))) return null;
+  const calls = callIds(run);
+  const own = items.flatMap((item, at) => (ownRow(run, calls, item) ? [at] : []));
+  if (own.length === 0) return null;
+  for (const item of items.slice(own[0], own.at(-1)! + 1)) {
+    if (ownRow(run, calls, item)) continue;
+    if (othersRow(item) || item.runless === true) return null;
+  }
+  for (const item of items.slice(own.at(-1)! + 1)) {
+    if (othersRow(item))
+      return item.role === "user" && others.some((other) => other.run.anchorItemId === item.id)
+        ? item.id
+        : null;
+    if (item.role === "user" || item.runless === true) return null;
   }
   return null;
-}
-
-/**
- * Such a run that only ever draws a plain "Worked" line, with none of its calls on the page while
- * another run's message or call is: its rows are before the page's, so that line has nothing of
- * its own to sit with and is left out (#1373). A run with a failed action, an ending of its own,
- * or no call at all is drawn where it always was.
- */
-export function plainLineOffPage(
-  run: Run,
-  transcript: Pick<Transcript, "items" | "runs">,
-): boolean {
-  if (!unanchored(run) || run.state !== "completed" || endingOf(run) !== null) return false;
-  const calls = callIds(run);
-  if (calls.size === 0 || run.steps.some((step) => step.status === "failed")) return false;
-  return (
-    !transcript.items.some((item) => holdsCall(item, calls)) &&
-    transcript.items.some((item) => otherRunsItem(run, item, transcript.runs))
-  );
 }
 
 /**
@@ -763,14 +739,8 @@ export function historyEnding(
   run: Run,
   transcript: Transcript,
 ): { at: string | null; foot: OutgoingMessage[]; cut: ReturnType<typeof cutRow> } {
-  // An earlier run the page starts inside ends at the next turn of any kind (`pagePlace`, #1373),
-  // and only its own rows can be its cut reply.
-  const place = run.anchorItemId === null ? pagePlace(run, transcript) : null;
-  const at = place ? place.next : endingPlace(run, transcript);
-  const items = place
-    ? transcript.items.slice(transcript.items.findIndex((item) => item.id === place.item))
-    : transcript.items;
-  return { at, foot: steersOutside(run, transcript), cut: cutRow(run, items, at) };
+  const at = endingPlace(run, transcript);
+  return { at, foot: steersOutside(run, transcript), cut: cutRow(run, transcript.items, at) };
 }
 
 /**
