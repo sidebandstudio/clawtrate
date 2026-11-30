@@ -1,3 +1,4 @@
+export { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 export * from "./types.ts";
 export * from "./store.ts";
 export * from "./gateway-names.ts";

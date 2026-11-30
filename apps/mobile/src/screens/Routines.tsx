@@ -54,6 +54,7 @@ export function Routines({
   id,
   now,
   onBack,
+  listBackLabel,
   onRoutine,
   onTask,
   backSwipe,
@@ -64,6 +65,7 @@ export function Routines({
   id: string | null;
   now: number;
   onBack: () => void;
+  listBackLabel?: string;
   onRoutine: (id: string) => void;
   onTask: (target: { botId: string; key: string }) => void;
   backSwipe?: SwipeBackProps;
@@ -140,7 +142,9 @@ export function Routines({
         }}
       >
         <BackButton
-          label={id === null ? redact(`Back to ${bot.name}'s tasks`) : ROUTINES_BACK}
+          label={
+            id === null ? (listBackLabel ?? redact(`Back to ${bot.name}'s tasks`)) : ROUTINES_BACK
+          }
           onPress={onBack}
         />
         <View style={{ flex: 1 }}>
