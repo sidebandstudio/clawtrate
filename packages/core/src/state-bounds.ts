@@ -41,6 +41,7 @@ import {
   type AccountsState,
   type AccountWrite,
   type DefaultsChange,
+  MAX_BACKUPS_SOURCE_CHARS,
   MAX_DEFAULT_BACKUPS_JSON,
   type DefaultsValues,
   type ModelDefaults,
@@ -293,6 +294,8 @@ export const MAX_PENDING_CARDS = 4;
 export const MAX_CLOSED_CARDS_PER_RUN = 8;
 /** Texts beside a tool call kept per run (`Run.preambles`). */
 export const MAX_PREAMBLES_PER_RUN = 8;
+/** Steers the gateway took into one run that it keeps (`Run.steers`). */
+export const MAX_STEERS_PER_RUN = 8;
 /** Retried-attempt errors kept per run. */
 export const MAX_ATTEMPT_ERROR_COUNT = 5;
 /** Items of a task's history page (`chat.history` limit) and blocks across them. */
@@ -528,6 +531,8 @@ export const RUN: Bound = flagged<Run>()({
   computerUseGatewayChanged: FLAG,
   computerUseReadback: ENUM,
   preambles: list(MAX_PREAMBLES_PER_RUN, preamble),
+  steers: list(MAX_STEERS_PER_RUN, ID),
+  endReadWhole: FLAG,
   reasoningAnchor: ID,
   nextReasoning: NUMBER,
   reasoningRevision: NUMBER,
@@ -568,6 +573,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   replyToId: ID,
   sessionId: ID,
   steer: ENUM,
+  earlierDelivery: ENUM,
   unmarked: FLAG,
   gatewayId: ID,
 });
@@ -1019,6 +1025,7 @@ const task = flagged<Task>()({
   otherTool: FLAG,
   channel: NAME,
   startedBy: object<TaskStarter>()({ botId: ID, fromKey: ID }),
+  stillSettingUp: ID,
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);
@@ -1452,6 +1459,10 @@ const modelDefaults = object<ModelDefaults>()({
   primary: ID,
   fallbacks: { kind: "json", max: MAX_DEFAULT_BACKUPS_JSON },
   backupsUnread: FLAG,
+  backupsFrom: object<NonNullable<ModelDefaults["backupsFrom"]>>()({
+    kind: ENUM,
+    from: text(MAX_BACKUPS_SOURCE_CHARS),
+  }),
   thinking: ENUM,
   reloadOff: FLAG,
 });

@@ -358,8 +358,12 @@ export function RunEnding({
     ending.kind === "not-run" || ending.kind === "not-started"
       ? notRunWords(ending, bot.name, earlier)
       : null;
+  // A message the gateway couldn't run while the task was still being set up is a race of its own
+  // (#1314): a second one is no sign that sending again won't help, and says the same.
   const repeated =
-    ending.kind === "not-run" && repeatedNotRun(run, transcript.runs, transcript.items);
+    ending.kind === "not-run" &&
+    ending.cause?.kind !== "still-setting-up" &&
+    repeatedNotRun(run, transcript.runs, transcript.items);
   const cause = ending.kind === "not-run" ? ending.cause : null;
   const details = cause?.words;
   const computerUse = cause?.kind === "computer-use-timeout";
@@ -449,7 +453,9 @@ export function RunEnding({
   const reason = notRun
     ? cause?.kind === "other" && (repeated || !resend) && !run.retryGatewayChanged
       ? "Choose another model for this bot."
-      : notRun.reason
+      : cause?.kind === "still-setting-up" && resend
+        ? `${notRun.reason} Try again.`
+        : notRun.reason
     : ending.kind === "turn-limit"
       ? "Clawtrate stopped it at the Turn time limit in Settings, and the gateway confirmed. Send a message to pick up where it left off."
       : ending.kind === "gateway-timeout"

@@ -26,6 +26,8 @@ import {
   DISCOVERY_NOT_READY,
   LIVE_UPDATES_NOT_STARTED,
   MAX_TEXT_BLOCK_CHARS,
+  parseSidebar,
+  SIDEBAR_PREF_KEY,
   type AvatarChoice,
 } from "@clawtrate/core";
 import {
@@ -85,6 +87,8 @@ import {
   farPictureSteps,
   farReadProblems,
   gatewayCall,
+  gatewayLines,
+  gatewayLog,
   holdStreamCompletion,
   infoPlist,
   inject,
@@ -148,7 +152,14 @@ import {
   type ReportLine,
   type Step,
 } from "./harness.ts";
-import { F017_RUN, f020Runs, startHeld, triedAgain, type HeldRun } from "./held-runs.ts";
+import {
+  F017_RUN,
+  f020Runs,
+  startHeld,
+  statusLineRun,
+  triedAgain,
+  type HeldRun,
+} from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
@@ -187,6 +198,104 @@ async function gatewayTask(botId: string, label: string): Promise<{ key: string;
   const key = `agent:${botId}:ios-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${suffix}`;
   await gatewayCall("sessions.create", { key, agentId: botId, label: title });
   return { key, title };
+}
+
+/**
+ * What the gateway says of a task whose answer didn't come since `since`, for the failure's
+ * message: ids, states and counts, and when its log wrote (`gatewayLines`), never a text.
+ */
+async function runFacts(key: string, since: number): Promise<string> {
+  const read = async (what: string, words: () => Promise<string>) =>
+    `${what}: ${await words().catch(() => "couldn't be read")}`;
+  return [
+    `At ${new Date().toISOString().slice(11, 19)}Z, ${Math.round((Date.now() - since) / 1000)} s after the steps began, the gateway says:`,
+    await read("its open questions", async () => {
+      const { questions = [] } = await gatewayCall<{
+        questions?: Array<{ id?: string; sessionKey?: string; status?: string; runId?: string }>;
+      }>("question.list", {});
+      return questions.length === 0
+        ? "none"
+        : questions
+            .map(
+              (each) =>
+                `${each.id} ${each.status} ${each.sessionKey === key ? "this task's" : "another task's"} run ${each.runId}`,
+            )
+            .join("; ");
+    }),
+    await read("the task's row", async () => {
+      const row = (await sessions()).find((each) => each.key === key);
+      return row
+        ? `status ${row.status}, active run ${row.hasActiveRun}, updated ${row.updatedAt ? new Date(row.updatedAt).toISOString().slice(11, 19) : row.updatedAt}`
+        : "not listed";
+    }),
+    await read("its history", async () => {
+      const history = await gatewayCall<
+        Record<string, unknown> & {
+          messages?: Array<{ role?: string; timestamp?: number }>;
+          inFlightRun?: { runId?: string } | null;
+        }
+      >("chat.history", { sessionKey: key, limit: 40 });
+      const rows = (history.messages ?? []).map(
+        (row) =>
+          `${row.role} ${typeof row.timestamp === "number" ? new Date(row.timestamp).toISOString().slice(11, 19) : "-"}`,
+      );
+      return `${rows.join(", ") || "no rows"}; run in flight ${history.inFlightRun?.runId ?? "none"}; fields ${Object.keys(history).join(" ")}`;
+    }),
+    ...gatewayLines(gatewayLog() ?? "", since, Date.now(), since),
+  ].join("\n");
+}
+
+/** Steps that wait for a bot's answer in a task: when they fail, the gateway's side goes with it. */
+async function answered(name: string, key: string, commands: Step[]): Promise<void> {
+  const since = Date.now();
+  try {
+    await steps(name, commands);
+  } catch (error) {
+    throw new Error(
+      `${error instanceof Error ? error.message : String(error)}\n${await runFacts(key, since)}`,
+      { cause: error },
+    );
+  }
+}
+
+/** How long a bot's first run in a job may take on the gateway, with nothing waiting for it. */
+const FIRST_RUN_S = 600;
+/** The bots that have run in this job. */
+const ran = new Set<string>();
+/**
+ * A bot's first run in this job, on the gateway and to its end, in a task of its own: the gateway
+ * loads what that bot's runs need first, and on a busy hosted runner a run stood at "Gathering
+ * context" for three minutes before its model was asked. Its time is said in the run's report.
+ */
+async function firstRun(
+  botId: string,
+  annotate: (message: string, type?: string) => Promise<unknown>,
+) {
+  if (ran.has(botId)) return;
+  const { key } = await gatewayTask(botId, "First run");
+  const started = Date.now();
+  try {
+    await openclaw([
+      "agent",
+      "--agent",
+      botId,
+      "--session-key",
+      key,
+      "--message",
+      "Hello",
+      "--thinking",
+      "low",
+      "--timeout",
+      String(FIRST_RUN_S),
+      "--json",
+    ]);
+  } finally {
+    await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+  }
+  ran.add(botId);
+  await annotate(
+    `${botId}'s first run on the gateway took ${Math.round((Date.now() - started) / 1000)} s, the command and its task included.`,
+  );
 }
 
 /** When the gateway stored the message of a task that holds a text. */
@@ -1014,6 +1123,84 @@ describe("the iOS app", () => {
     ]);
   });
 
+  it("on iPhone, Search opens from Home's top right with its field ready, asks the gateway once typing pauses, opens a message's chat, and Back returns to the same results; Cancel empties it", async ({
+    annotate,
+  }) => {
+    // The person's message in the seeded disk task, as VoiceOver reads its row.
+    const message = {
+      id: "search-option-message:.*",
+      text: "Message in Disk almost full on the media box, from a user, .*: Yes, clear the transcode cache\\.",
+    };
+    // The gateway's first message search can take long on a slow runner: asked here first, so one
+    // that never finds the message fails with its own words. Its time, beside another request's,
+    // says how near a search is to the app's 8 seconds.
+    const started = Date.now();
+    await gatewayCall("agents.list", {});
+    const listed = Date.now();
+    await until(
+      "the gateway's own search to find the message",
+      async () => {
+        const found = await gatewayCall("sessions.search", {
+          query: "transcode",
+          scope: { excludeCron: true, excludeSubagents: true },
+          limit: 25,
+        }).catch(() => null);
+        return JSON.stringify(found).includes("agent:otto:disk-space") || null;
+      },
+      180_000,
+    );
+    await annotate(
+      `The gateway's own search took ${((Date.now() - listed) / 1000).toFixed(1)} s through the command, agents.list ${((listed - started) / 1000).toFixed(1)} s.`,
+    );
+    await steps("search-find", [
+      waitFor({ id: "home" }),
+      tap({ id: "search-button", text: "Search" }),
+      waitFor({ id: "search-field" }, 20_000),
+      see({ id: "search-scope-all", text: "All" }),
+      typeInto("search-field", "transcode"),
+      // A search the gateway doesn't answer in 8 seconds says so, with Try again: pressed, each
+      // time the row or the failure has come, as a person would.
+      {
+        repeat: {
+          while: { notVisible: message },
+          times: 4,
+          commands: [
+            waitFor({ id: "search-option-message.*" }, 30_000),
+            {
+              runFlow: {
+                when: { visible: { id: "search-option-messages:retry" } },
+                commands: [tap({ id: "search-option-messages:retry" })],
+              },
+            },
+          ],
+        },
+      },
+      waitFor(message, 30_000),
+      // Bots asks the gateway nothing and shows no message; All shows it again.
+      tap({ id: "search-scope-bots" }),
+      notSee(message),
+      tap({ id: "search-scope-all" }),
+      waitFor(message, 20_000),
+    ]);
+    await shoot("search-results");
+    await steps("search-open-and-back", [
+      tap(message),
+      waitFor({ id: "transcript" }, 30_000),
+      see({ id: "title-pill", text: "Otto" }),
+      tap({ id: "back", text: "Back to Search" }),
+      waitFor(message, 20_000),
+      see({ id: "search-field", text: "transcode" }),
+      tap({ id: "search-cancel" }),
+      waitFor({ id: "home" }, 20_000),
+      tap({ id: "search-button" }),
+      waitFor({ id: "search-field" }, 20_000),
+      notSee(message),
+      still,
+      tap({ id: "search-cancel" }),
+      waitFor({ id: "home" }, 20_000),
+    ]);
+  });
+
   it("F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and each action as one line in the engine's words", async ({
     annotate,
   }) => {
@@ -1641,6 +1828,91 @@ describe("the iOS app", () => {
     ]);
   });
 
+  it("F-014 F-027 F-244 F-399: on iPhone, swiping a bot's row shows Pin and Hide, and Pin makes it a tile; touching and holding the tile offers Unpin and Hide from sidebar, kept on this device where the gateway keeps no arrangement for it; Hide moves the bot into Hidden bots at the foot, and Unhide brings it back to its tile; a pin made on another device shows at once", async () => {
+    const row = { id: "bot-otto" };
+    const tile = { id: "pin-otto" };
+    await steps("pins-swipe", [
+      waitFor({ id: "home" }, 60_000),
+      scrollTo(row, "DOWN"),
+      { swipe: { from: row, direction: "LEFT" } },
+      waitFor({ id: "swipe-pin-otto", text: "Pin" }, 10_000),
+      see({ id: "swipe-hide-otto", text: "Hide" }),
+    ]);
+    await shoot("pins-swipe");
+    await steps("pins-pinned", [
+      tap({ id: "swipe-pin-otto" }),
+      waitFor(tile, 10_000),
+      notSee(row),
+      scrollTo(tile, "UP"),
+      { longPressOn: tile },
+      waitFor("Unpin", 10_000),
+      see("Hide from sidebar"),
+      see("This device only"),
+      // This session only reads: no New task.
+      notSee("New task"),
+    ]);
+    await shoot("pins-tile-sheet");
+    await steps("pins-hidden", [
+      tap("Hide from sidebar"),
+      waitGone(tile, 10_000),
+      scrollTo({ id: "hidden-toggle" }, "DOWN"),
+      tap({ id: "hidden-toggle" }),
+      waitFor({ id: "unhide-otto" }, 10_000),
+      see(row),
+    ]);
+    await shoot("pins-hidden");
+    // Its pin kept, as the desktop's own arrangement keeps it; then back as it was, for the checks
+    // after this one.
+    await steps("pins-unhidden", [
+      tap({ id: "unhide-otto" }),
+      waitGone({ id: "hidden-toggle" }, 10_000),
+      scrollTo(tile, "UP"),
+      { longPressOn: tile },
+      waitFor("Unpin", 10_000),
+      tap("Unpin"),
+      waitGone(tile, 10_000),
+      see(row),
+    ]);
+
+    // Pinned on another of the person's devices, which the check's own client plays: the gateway
+    // keeps it for them, and Home shows it at once.
+    const other = await operator("Clawtrate pins check", ["operator.read", "operator.write"]);
+    onTestFinished(() => other.close());
+    const held = await other.request<{ entries?: Record<string, unknown> }>("users.prefs.get", {
+      keys: [SIDEBAR_PREF_KEY],
+    });
+    const before = held.entries?.[SIDEBAR_PREF_KEY] ?? null;
+    const rev = before === null ? 0 : (parseSidebar(before).rev ?? 0);
+    const arranged = (pins: string[], at: number) => ({
+      pins,
+      sections: [],
+      hidden: [],
+      order: [],
+      rev: at,
+    });
+    const keep = async (value: unknown, expected: unknown) => {
+      const answer = await other.request<{ status?: string }>("users.prefs.set", {
+        entries: { [SIDEBAR_PREF_KEY]: value },
+        expectedEntries: { [SIDEBAR_PREF_KEY]: expected },
+      });
+      expect(answer.status).toBe("ok");
+    };
+    let now: unknown = arranged(["pip"], rev + 1);
+    await keep(now, before);
+    try {
+      await steps("pins-other-device", [waitFor({ id: "pin-pip" }, 60_000), see(row)]);
+      await shoot("pins-other-device");
+      // Nothing pinned again, on Home too.
+      await keep(arranged([], rev + 2), now);
+      now = arranged([], rev + 2);
+      await steps("pins-other-device-undone", [waitGone({ id: "pin-pip" }, 60_000)]);
+    } finally {
+      // The gateway's record as it was before (none deletes it), so the next read-only session
+      // keeps its arrangement on the phone, as this one did.
+      await keep(before, now);
+    }
+  });
+
   it("on iPhone, Settings shows the gateway, this device and the read scope it holds, and the fonts' licenses; a reinstall offers the old gateway as a choice; Disconnect keeps the pairing until Reconnect, and Use another gateway forgets the gateway but keeps the device", async ({
     annotate,
   }) => {
@@ -1665,6 +1937,9 @@ describe("the iOS app", () => {
     await shoot("settings");
     await steps("licenses", [
       scrollTo({ id: "licenses-open" }, "DOWN", SETTINGS_SCROLL_MS),
+      // The sheet's last row: Maestro calls it visible while it is still half below the sheet's
+      // edge, where a tap opens nothing. One more scroll goes to the end (#1275).
+      "scroll",
       tap({ id: "licenses-open" }),
       waitFor({ id: "licenses" }, 20_000),
       see("Figtree"),
@@ -2932,7 +3207,10 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-068 F-073 F-097 F-106: on iPhone, paired with write, a message typed in a task's chat is sent, shows once and gets the bot's reply, a draft stays with its task, and Stop stops a run going on and says that it stopped", async () => {
+  it("F-068 F-073 F-097 F-106: on iPhone, paired with write, a message typed in a task's chat is sent, shows once and gets the bot's reply, a draft stays with its task, and Stop stops a run going on and says that it stopped", async ({
+    annotate,
+  }) => {
+    await firstRun("marlow", annotate);
     const { key } = await gatewayTask("marlow", "Composer check");
     const hello = "Hello from the iPhone check";
     const draft = "A draft kept for later";
@@ -2968,7 +3246,7 @@ describe("the iOS app", () => {
       await shoot("composer-empty");
 
       // Sent: it shows at once, then once as history holds it, and the bot answers.
-      await steps("composer-send", [
+      await answered("composer-send", key, [
         typeInto("composer-field", hello),
         waitFor({ id: "send" }, 10_000),
         tap({ id: "send" }),
@@ -3081,7 +3359,118 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-112 F-113 F-114 F-292 F-302 F-303: on iPhone, paired with write, a bot's question is a card with its lettered options, their grey second lines, Dismiss and Type your own answer while the chat says Waiting for you; a tap answers it and the card folds to the letter and the answer, several answers go together, a typed answer goes as typed with the field and its Send above the keyboard, and Dismiss folds the card to Dismissed", async () => {
+  it("F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run the mode word opens the send menu in the system's sheet; Queue after this turn waits as Queued with Send now and Cancel, Cancel takes it away, and Start as new task starts one under the same bot while this chat stays open", async ({
+    annotate,
+  }) => {
+    await firstRun("marlow", annotate);
+    const { key } = await gatewayTask("marlow", "Send modes check");
+    const queued = "Queued from the iPhone";
+    const started = "A new task from the iPhone";
+    const before = new Set((await sessions()).map((row) => row.key));
+    let created: string | null = null;
+    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
+    /** Open the mode word's sheet and choose in it. */
+    const menu = (choice: string): Step[] => [
+      tap({ id: "mode-word" }),
+      waitFor(lit(choice), 10_000),
+      tap(lit(choice)),
+    ];
+    const unhold = holdStreamCompletion(key);
+    onTestFinished(unhold);
+    try {
+      // Paired with write at a protected address of its own, as F-002 pairs.
+      front = await protectedFront(Number(new URL(env.gateway).port));
+      launch({ fresh: true, devGateway: front.url });
+      await steps("modes-connect", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the app's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      await steps("modes-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "bot-marlow" }, 60_000),
+        tap({ id: "bot-marlow" }),
+        waitFor({ id: "bot-tasks-marlow" }, 20_000),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "composer-field" }, 120_000),
+      ]);
+      // A run held open until the check ends; with words, the mode word reads Steer.
+      await answered("modes-queue", key, [
+        typeInto("composer-field", "#stream 20"),
+        tap({ id: "send" }),
+        waitFor({ id: "stop", text: "Stop Marlow" }, 120_000),
+        typeInto("composer-field", queued),
+        waitFor({ id: "mode-word", text: "How to send: Steer" }, 10_000),
+        ...menu("Queue after this turn"),
+        waitFor({ id: "mode-word", text: "How to send: Queue" }, 10_000),
+        tap({ id: "send" }),
+        // The row reads as one element, its state after its words.
+        waitFor({ id: "outgoing-waiting", text: `${lit(queued)}, Queued` }, 30_000),
+        see({ id: "outgoing-sendQueuedNow", text: "Send now" }),
+        see({ id: "outgoing-cancelQueued", text: "Cancel" }),
+      ]);
+      await shoot("modes-queued");
+      // Cancel takes it away, and the run goes on. Send now isn't pressed here: a steer sent while
+      // the scripted model streams can end the run (docs/research/gateway-capabilities.md).
+      await steps("modes-cancel", [
+        tap({ id: "outgoing-cancelQueued" }),
+        waitGone({ text: `${lit(queued)}.*` }, 30_000),
+        see({ id: "stop", text: "Stop Marlow" }),
+      ]);
+      // Start as new task: this chat stays, its draft clears, and the task is the bot's.
+      await steps("modes-new-task", [
+        typeInto("composer-field", started),
+        ...menu("Start as new task"),
+        waitGone({ id: "send" }, 30_000),
+        see({ id: "transcript" }),
+        notSee({ text: `${lit(started)}.*` }),
+      ]);
+      created = await until("the task Start as new task made", async () => {
+        for (const row of await sessions()) {
+          if (before.has(row.key) || !row.key.startsWith("agent:marlow:")) continue;
+          if (
+            await storedAt(row.key, started).then(
+              () => true,
+              () => false,
+            )
+          )
+            return row.key;
+        }
+        return null;
+      });
+      // Once the run ends, its history holds the first message, and never the cancelled one.
+      unhold();
+      await until(
+        "the run's end",
+        async () => {
+          const row = (await sessions()).find((each) => each.key === key);
+          return row && !row.hasActiveRun && row.status !== "running" ? row : null;
+        },
+        120_000,
+      );
+      await storedAt(key, "#stream 20");
+      await expect(storedAt(key, queued)).rejects.toThrow();
+    } finally {
+      unhold();
+      await front?.close();
+      for (const each of [key, created])
+        if (each)
+          await gatewayCall("sessions.delete", { key: each, deleteTranscript: true }).catch(
+            () => {},
+          );
+    }
+  });
+
+  it("F-112 F-113 F-114 F-292 F-302 F-303: on iPhone, paired with write, a bot's question is a card with its lettered options, their grey second lines, Dismiss and Type your own answer while the chat says Waiting for you; a tap answers it and the card folds to the letter and the answer, several answers go together, a typed answer goes as typed with the field and its Send above the keyboard, and Dismiss folds the card to Dismissed", async ({
+    annotate,
+  }) => {
+    await firstRun("pip", annotate);
     const { key } = await gatewayTask("pip", "Question check");
     const route = "Which route should I plan for Saturday?";
     let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
@@ -3122,7 +3511,7 @@ describe("the iOS app", () => {
       expect(resting).toBeDefined();
 
       // One question that takes one answer: shown in full, and the chat waits for you.
-      await steps("questions-ask", [
+      await answered("questions-ask", key, [
         ...ask("#ask"),
         see({ id: "question-title", text: lit(route) }),
         see({ id: "question-dismiss", text: "Dismiss Pip's question" }),
@@ -3153,7 +3542,7 @@ describe("the iOS app", () => {
       await shoot("question-answered");
 
       // Several answers: two chosen, then sent together.
-      await steps("questions-multi", [
+      await answered("questions-multi", key, [
         ...ask("#ask-multi"),
         scrollTo({ id: "question-hint", text: lit("Choose all that apply.") }, "DOWN"),
         scrollTo({ id: "question-option-A", text: "A, Rain shell" }, "DOWN"),
@@ -3182,7 +3571,7 @@ describe("the iOS app", () => {
 
       // A typed answer goes as typed, from the keyboard's Send. While the keyboard is up, the
       // field and its round Send are above it, over the composer, which sits on the keyboard.
-      await steps("questions-typed-ask", [
+      await answered("questions-typed-ask", key, [
         ...ask("#ask-text"),
         scrollTo({ id: "question-own" }, "DOWN"),
       ]);
@@ -3216,8 +3605,11 @@ describe("the iOS app", () => {
       ]);
 
       // Dismissed: no answer is sent, the card folds to Dismissed, and the run goes on.
-      await steps("questions-dismiss", [
+      await answered("questions-dismiss", key, [
         ...ask("#ask"),
+        // With the keyboard up the card fills the view, its top under the header band, where
+        // Maestro still counts it visible: a drag down brings it out and puts the keyboard away.
+        { swipe: { start: "50%, 25%", end: "50%, 45%", duration: 600 } },
         tap({ id: "question-dismiss" }),
         waitFor({ id: "question-folded", text: lit(`${route} Dismissed.`) }, 60_000),
         waitGone({ id: "running" }, 180_000),
@@ -3242,7 +3634,10 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-243 F-260 F-283: on iPhone, paired with write, touching and holding a message offers Reply, React, Copy and Select Text; Copy copies it, a reaction shows as a badge under it and goes when pressed again, a reply names the message above the composer and then above the reply, and Select Text's Add to Chat quotes it in the composer, sent as a block quote", async () => {
+  it("F-243 F-260 F-283: on iPhone, paired with write, touching and holding a message offers Reply, React, Copy and Select Text; Copy copies it, a reaction shows as a badge under it and goes when pressed again, a reply names the message above the composer and then above the reply, and Select Text's Add to Chat quotes it in the composer, sent as a block quote", async ({
+    annotate,
+  }) => {
+    await firstRun("marlow", annotate);
     const { key } = await gatewayTask("marlow", "Held message check");
     const answer = "The disk is 61% full, and the backups ran at noon.";
     const reply = "Which backups?";
@@ -3658,6 +4053,34 @@ describe("the iOS app", () => {
       tap({ id: "back" }),
       waitFor({ id: "home" }, 20_000),
     ]);
+  });
+
+  it("F-081 F-084 F-089: on iPhone, while a bot works the chat ends in the status line, the bot's avatar moving beside the phrase, and the line goes only as the run ends", async ({
+    annotate,
+  }) => {
+    const { key } = await gatewayTask("marlow", "Status line check");
+    // Its steps, while the run is held and after its release, are in held-runs.ts.
+    const run = statusLineRun(key);
+    const held = runOnGateway(run, "marlow", key, "#stream 20");
+    try {
+      await until("the check's run on the gateway", async () =>
+        (await sessions()).find((r) => r.key === key && (r.hasActiveRun || r.status === "running")),
+      );
+      await steps("status-line", run.held["status-line"]);
+      await shoot("status-line");
+      // The avatar moves and the light crosses the phrase: frames of the line differ.
+      const shown = await layout();
+      const look = await moves(shown.get("running")![0]!, shown.get("transcript")![0]!.x2);
+      void annotate(`The status line: ${lookWords(look)}`);
+      if (look.answer === "still")
+        throw new Error(stillWords(look, (await layout()).has("running-avatar-live")));
+      held.release();
+      await steps("status-line-ended", run.released["status-line-ended"]);
+      await held.ended(annotate);
+    } finally {
+      held.release();
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    }
   });
 });
 

@@ -128,7 +128,7 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     expect(online("queued")).toBe("waiting | Queued | Cancel=cancelQueued");
     // The phone draws no question: the row says where it is answered.
     expect(online("held")).toBe(
-      "waiting | Held until you answer | Answer it in Clawtrate on your computer. | Cancel=cancelQueued",
+      "waiting | Held until you answer | Answer it in Clawtrate on your computer. | Edit=takeBackMessage,Cancel=cancelQueued",
     );
   });
 
@@ -202,6 +202,25 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     ]);
   });
 
+  it("F-280, F-421: a queued one offers Send now only while its run goes on, not while it stops; held, Edit; where the connection doesn't write, only Cancel", () => {
+    const shelf = (state: Run["state"], status: OutgoingStatus, writes = true) =>
+      withOutgoing(
+        [],
+        transcript({ runs: [run(state)], outbox: [message(status, { mode: "queue" })] }),
+        true,
+        "Otto",
+        writes,
+      ).map((row) => (row.kind === "outgoing" ? said(row) : row.kind));
+    expect(shelf("running", "queued")).toEqual([
+      "waiting | Queued | Send now=sendQueuedNow,Cancel=cancelQueued",
+    ]);
+    expect(shelf("stopping", "queued")).toEqual(["waiting | Queued | Cancel=cancelQueued"]);
+    expect(shelf("running", "queued", false)).toEqual(["waiting | Queued | Cancel=cancelQueued"]);
+    expect(shelf("running", "held", false)).toEqual([
+      "waiting | Held until you answer | Answer it in Clawtrate on your computer. | Cancel=cancelQueued",
+    ]);
+  });
+
   it("F-287: one written offline is marked to send after reconnect, until it has gone", () => {
     for (const status of ["sending", "awaiting-access"] as const)
       expect(said(outgoingRow(message(status), false))).toBe("waiting | Sends when reconnected");
@@ -212,7 +231,17 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
 describe("where your messages go among the chat's rows", () => {
   const history: ChatRow = { kind: "bot", id: "a-1", text: "Earlier answer" };
   const live: ChatRow = { kind: "bot", id: "live:run-1", text: "Writing…" };
-  const running: ChatRow = { kind: "running", id: "running", text: "Thinking", tone: "live" };
+  const running: ChatRow = {
+    kind: "running",
+    id: "running",
+    text: "Thinking",
+    name: "Otto",
+    tone: "live",
+    state: "thinking",
+    badge: null,
+    shimmer: true,
+    callId: null,
+  };
   const ids = (rows: ReturnType<typeof withOutgoing>) => rows.map((row) => row.id);
 
   it("each before the reply of the run it started, a steer after the reply it joined, those that wait last", () => {

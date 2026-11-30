@@ -437,6 +437,46 @@ const TABLE: Record<string, ActionKind> = {
 };
 
 /**
+ * What a `subagents` call does that gives the person nothing: listing helpers, waiting on them,
+ * stopping one, or steering one (OpenClaw 2026.11.10: `list`, `wait`, `cancel`; 2026.10.6: `list`,
+ * `kill`, `steer`). Their results come back to the bot, not to the person.
+ */
+const subagentWork = (action: string) =>
+  action === "list" ||
+  action === "wait" ||
+  action === "cancel" ||
+  action === "kill" ||
+  action === "steer";
+
+/**
+ * A call of this tool hands something back to the person, or will: a message to them or to
+ * another bot (whose result comes back), a task or helper it starts, a question, a picture or
+ * other media, a message in a chat. Every other call is work toward an answer, not one (#1244). A
+ * `subagents` call is judged by its action (`argumentsText`, as history keeps its arguments): one
+ * that gives the person nothing is work; an action that can't be read counts as handing back.
+ */
+export function handsBack(name: string, argumentsText?: string): boolean {
+  const kind = TABLE[name];
+  if (name === "subagents") {
+    let args: { action?: unknown } | null;
+    try {
+      args = JSON.parse(argumentsText ?? "") as { action?: unknown } | null;
+    } catch {
+      return true;
+    }
+    const action = args?.action;
+    return typeof action !== "string" || !subagentWork(action);
+  }
+  return (
+    kind === "message" ||
+    kind === "helper" ||
+    kind === "question" ||
+    kind === "media" ||
+    kind === "channel"
+  );
+}
+
+/**
  * A tool-server call's server and tool: as its result names them
  * (`details.mcpServer`, `details.mcpTool`), else as the gateway's name map
  * gives them for its effective name. `mapped` says which.

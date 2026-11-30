@@ -18,11 +18,13 @@ import {
   CREATE_TASK_TOOL,
   START_TASK_TOOL,
   type ActionCall,
+  type Bot,
   type ReadingContext,
   activeRun,
   isActive,
   runningRunId,
   questionPending,
+  steersInto,
   type OutgoingMessage,
   type Run,
   type Transcript,
@@ -148,12 +150,15 @@ export function statusLineFor(
     quiet?: boolean;
     /** "Show thinking" is on: the thinking shows under the phrase (7.11). */
     thinking?: boolean;
+    /** How this client reads a call before it words it: the iPhone scrubs its credentials. */
+    readCall?: (call: ActionCall) => ActionCall;
   },
 ): StatusLineView {
   let view: StatusLineView;
   // Read as the cards read it: with what the gateway said of the task's tools and workspace.
   const ctx: ReadingContext = { ...options.reading, ...readingContextOf(transcript) };
-  const call = phraseCallOf(run, ctx);
+  const found = phraseCallOf(run, ctx);
+  const call = found && options.readCall ? options.readCall(found) : found;
   if (run.state === "stopping") {
     view = {
       state: "idle",
@@ -240,6 +245,40 @@ export function statusLineFor(
     };
   }
   return view;
+}
+
+/**
+ * The status line's accessible name: the bot, its state and the phrase, and what a press does
+ * when it brings the running action's card into view (section 5).
+ */
+export function statusLineName(
+  bot: Pick<Bot, "name">,
+  view: Pick<StatusLineView, "state" | "phrase">,
+  shows: boolean,
+): string {
+  const words = view.state === "waiting" ? "waiting for you" : view.state;
+  if (shows) return `${bot.name}, ${words}: ${view.phrase}. Show the action.`;
+  return `${bot.name}, ${words}${view.phrase.toLowerCase() === words ? "" : `: ${view.phrase}`}.`;
+}
+
+/** The lifecycle words the announcer speaks for a run (section 2). */
+export function lifecycleWords(
+  bot: Pick<Bot, "name">,
+  run: Run | undefined,
+  last: Run | undefined,
+): string | null {
+  if (run) {
+    if (run.state === "stopping") return "Stopping";
+    if (run.state === "waiting" || run.pendingCards.length > 0)
+      return `${bot.name} is waiting for you`;
+    return `${bot.name} is working`;
+  }
+  // An ending nothing established is not announced as one.
+  if (!last || !last.outcomeKnown) return null;
+  if (last.state === "stopped") return "Stopped";
+  if (last.state === "completed") return `${bot.name} finished`;
+  if (last.state === "failed") return `${bot.name} couldn't finish`;
+  return null;
 }
 
 /** "0:42", "12:05", "1:04:09". */
@@ -486,6 +525,13 @@ export function notRunWords(
         reason: "Codex couldn't finish checking Computer Use, so your message didn't run.",
         ways: [],
       };
+    case "still-setting-up":
+      return {
+        title,
+        // "Try again." follows on the card only where Try again is offered (`RunEnding`).
+        reason: "The gateway was still setting up this task, so this message didn't run.",
+        ways: [],
+      };
     case "other":
       return {
         title,
@@ -529,6 +575,38 @@ export function userMessageAfter(
     return users[users.indexOf(anchor) + 1] ?? null;
   }
   return items.slice(at + 1).find((item) => item.role === "user")?.id ?? null;
+}
+
+/**
+ * Where a finished run that history holds draws its ending and its line: before the person's
+ * next message after every message sent into it, its steers included (#1244), or last (null).
+ */
+export function endingPlace(
+  run: Run,
+  transcript: Pick<Transcript, "items" | "runs" | "steerAliases" | "queueAliases">,
+): string | null {
+  const last = steersInto(run, transcript).at(-1)?.id ?? run.anchorItemId;
+  return last === null ? null : userMessageAfter(transcript.items, last);
+}
+
+/**
+ * Steers the gateway accepted into `run` that history does not hold yet, drawn as bubbles: the
+ * run's ending is drawn under them, in the foot, until history holds them (#1244). A steer is the
+ * run's while it is an alias of the run (through a rename, `queueAliases`), or once the gateway
+ * said it joined it; one that became a run of its own is not.
+ */
+export function steersOutside(run: Run, transcript: Transcript): OutgoingMessage[] {
+  const alias = (id: string) => {
+    const target = transcript.steerAliases[id];
+    return target === undefined ? null : (transcript.queueAliases[target] ?? target);
+  };
+  return outgoingBubbles(transcript).filter(
+    (message) =>
+      message.mode === "steer" &&
+      message.status === "sent" &&
+      !transcript.runs.some((each) => each.id === message.id) &&
+      (alias(message.id) === run.id || (message.steer === "joined" && message.runId === run.id)),
+  );
 }
 
 /**

@@ -138,6 +138,11 @@ export const TOUCH = {
   large: 48,
   /** The connection screens' column. */
   column: 360,
+  /** A search result's row, at least, and its avatar (search.md §11). */
+  searchRow: 56,
+  avatarSearch: 32,
+  /** The search field's pill. */
+  searchField: 44,
 } as const;
 
 /** The two faces, as iOS names the embedded fonts. */

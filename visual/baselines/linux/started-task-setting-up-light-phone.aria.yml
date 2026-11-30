@@ -1,0 +1,27 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:30 PM
+    - paragraph: Ask Marlow to look over the route.
+    - toolbar "Message actions":
+      - button "More"
+    - 'group "Started a task: Review the route"':
+      - text: Started a task Marlow Review the route Failed
+      - paragraph: Read over the Saturday route and say what you would change.
+      - paragraph: The task was made, but its first message didn't run.
+      - button "Open Review the route": Open task
+    - paragraph: I started a task for it under Marlow.
+    - toolbar "Message actions":
+      - button "More"
+    - group: Worked 1 action
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- status

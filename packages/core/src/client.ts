@@ -38,9 +38,16 @@ import {
   type HelloOk,
 } from "@openclaw/gateway-client/browser";
 import { isRefusedDecision } from "./approval-refusals.ts";
-import { answerKind, readAgain, READ_AGAIN_TRIES, type ReadAgainOptions } from "./read-again.ts";
+import {
+  answerKind,
+  askedAgain,
+  readAgain,
+  READ_AGAIN_TRIES,
+  type ReadAgainOptions,
+} from "./read-again.ts";
 import { fromBase64, randomId, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
 import { goesUnmarked, markerRefusal } from "./send-marker.ts";
+import { askedToSendAgain, stoppedBeforeItRan } from "./resend-answers.ts";
 import { chatSendParams, sendRefusal } from "./send-size.ts";
 import { GatewayScopeUpgrade } from "@openclaw/gateway-client/scope-upgrade";
 import { ConnectErrorDetailCodes } from "@openclaw/gateway-protocol/connect-error-details";
@@ -214,7 +221,7 @@ import {
   titledByGateway,
   type RawRecord,
 } from "./mapping.ts";
-import { holdsUpdateNotice, mainToReadAgain } from "./update-notice.ts";
+import { holdsUpdateNotice, mainToReadAgain, rowIdempotencyKey } from "./update-notice.ts";
 import {
   MAX_SKILL_CHANGES,
   reviewNotes,
@@ -275,9 +282,14 @@ import {
   cachedSize,
   isTerminal,
   markUnconfirmed,
+  STOPPED_BEFORE_IT_REACHED,
+  UNCONFIRMED_ERROR,
+  UNKNOWN_ERROR,
   parkAfterStop,
   markQuestion,
+  historyItemId,
   mergeHistoryRuns,
+  newRun,
   gatewayRunning,
   queueLocalRun,
   requeueLocalRun,
@@ -339,6 +351,7 @@ import {
   readComputerUse,
   repeatedNotRun,
   retryPlan,
+  settingUpByRow,
   startSeen,
 } from "./not-run.ts";
 import {
@@ -389,6 +402,7 @@ import {
   MAX_PENDING_APPROVAL_COUNT,
   MAX_REACTIONS_PER_MESSAGE,
   MAX_RUN_TEXT_CHARS,
+  MAX_STEERS_PER_RUN,
   MAX_STEPS_PER_TASK,
   MAX_TASK_LINE_CHARS,
   MAX_TEXT_BLOCK_CHARS,
@@ -403,7 +417,6 @@ import type { SetupState } from "./setup.ts";
 import { createStore, type Store } from "./store.ts";
 import {
   changeSidebar,
-  initialSidebar,
   readSidebar,
   sidebarRev,
   SIDEBAR_PREF_KEY,
@@ -609,6 +622,8 @@ export const MAX_TRACKED_TASKS = TRACKED_TASKS;
 export const MAX_NAMED_TASKS = 32;
 /** Messages with no text one empty task may have from this client before it gives up naming it. */
 export const MAX_TEXTLESS_SENDS = 4;
+/** Ends and steers of runs this client saw, kept after their task is let go (`endsSeen`). */
+export const MAX_ENDS_SEEN = 32;
 
 /** A session id from the gateway, kept when it is within the id bound. */
 function sessionOf(value: unknown): string | null {
@@ -1856,6 +1871,18 @@ export class ClawtrateClient {
   /** Tasks whose runs' `agent.wait` check is on its way, and the runs each last checked. */
   private readonly endChecking = new Set<string>();
   private readonly endChecked = new Map<string, string>();
+  /**
+   * Runs of tasks this client has let go whose completion it saw (`outcomeKnown`), or that it saw
+   * take steers in (`Run.steers`), by task and run id, for the rest of the session, with the
+   * gateway that said so and when the run ended. History keeps no row of a silent answer, so it can
+   * tell neither; a task opened again here, on the same gateway, takes them back (#1244). Nothing
+   * one gateway established is said of another: a change of gateway forgets them. At most
+   * `MAX_ENDS_SEEN`, the oldest let go first.
+   */
+  private readonly endsSeen = new Map<
+    string,
+    { completed: boolean; steers: string[]; gatewayId: string; endedAt: number | null }
+  >();
   private readonly expiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /**
    * Runs of sessions no viewer has open, kept small, so a bot-to-bot card can
@@ -2213,6 +2240,7 @@ export class ClawtrateClient {
     now: () => this.now(),
     randomId: () => this.randomId(),
     log: (message) => this.logEngine(message),
+    scrub: (text) => this.scrub(text),
   });
   /** The gateway's scheduled jobs (`routines.ts`); its state is `routines`. */
   private readonly routines = new RoutinesEngine({
@@ -3426,7 +3454,82 @@ export class ClawtrateClient {
     return this.openSessions.has(key) || this.retained.has(key);
   }
 
+  /** Keep what this client saw of a finished run's end and steers, as its task is let go. */
+  private keepEndSeen(key: string, run: Run): void {
+    const gatewayId = this.state.connection.gatewayId;
+    if (!isTerminal(run.state) || gatewayId === null) return;
+    const completed = run.state === "completed" && run.outcomeKnown;
+    const steers = (run.steers ?? []).slice(-MAX_STEERS_PER_RUN);
+    if (!completed && steers.length === 0) return;
+    const id = `${key}\u0000${run.id}`;
+    this.endsSeen.delete(id);
+    this.endsSeen.set(id, { completed, steers, gatewayId, endedAt: run.endedAt });
+    for (const oldest of this.endsSeen.keys()) {
+      if (this.endsSeen.size <= MAX_ENDS_SEEN) break;
+      this.endsSeen.delete(oldest);
+    }
+  }
+
+  /** What this client saw of a run of the task it let go, said by the gateway it is on now. */
+  private endSeen(key: string, runId: string) {
+    const seen = this.endsSeen.get(`${key}\u0000${runId}`);
+    return seen && seen.gatewayId === this.state.connection.gatewayId ? seen : undefined;
+  }
+
+  /**
+   * The runs a history read rebuilt, with what this client saw of each one's end and steers
+   * (`endsSeen`); and a run it saw complete that history builds none of, because no row of it
+   * follows its message (a turn answered with silence alone), when the read holds that message:
+   * the message's own row, keyed by the run.
+   */
+  private withEndsSeen(key: string, runs: Run[], messages: unknown): Run[] {
+    const rebuilt = runs.map((run) => this.withEndSeen(key, run));
+    const rows = Array.isArray(messages) ? messages : [];
+    for (const id of this.endsSeen.keys()) {
+      const [task, runId] = id.split("\u0000") as [string, string];
+      const seen = task === key ? this.endSeen(key, runId) : undefined;
+      if (!seen?.completed || rebuilt.some((run) => run.id === runId)) continue;
+      if (this.state.transcripts[key]?.runs.some((run) => run.id === runId)) continue;
+      const index = rows.findIndex((entry) => {
+        const row = asRecord(entry);
+        const rowKey = row?.role === "user" ? rowIdempotencyKey(row) : null;
+        return rowKey === runId || rowKey === `${runId}:user`;
+      });
+      if (index < 0) continue;
+      rebuilt.push(
+        newRun(
+          runId,
+          {
+            state: "completed",
+            origin: "history",
+            bound: true,
+            anchorItemId: historyItemId(asRecord(rows[index])!, index),
+            anchorKeyed: true,
+            endedAt: seen.endedAt,
+            ...(seen.steers.length > 0 ? { steers: seen.steers } : {}),
+          },
+          null,
+        ),
+      );
+    }
+    return rebuilt;
+  }
+
+  /** A run history rebuilt, with what this client saw of its end and its steers (`endsSeen`). */
+  private withEndSeen(key: string, run: Run): Run {
+    const seen = this.endSeen(key, run.id);
+    if (!seen) return run;
+    return {
+      ...run,
+      ...(seen.steers.length > 0 && run.steers === undefined ? { steers: seen.steers } : {}),
+      ...(seen.completed && run.state === "completed" && !run.outcomeKnown
+        ? { outcomeKnown: true }
+        : {}),
+    };
+  }
+
   private releaseTask(key: string): void {
+    for (const run of this.state.transcripts[key]?.runs ?? []) this.keepEndSeen(key, run);
     this.retained.delete(key);
     this.incarnations.delete(key);
     this.endChecked.delete(key);
@@ -4531,7 +4634,8 @@ export class ClawtrateClient {
 
   /**
    * Send a failed, unconfirmed or unknown message again, with the same idempotency key,
-   * so the gateway delivers it at most once. It already counts against the
+   * so the gateway delivers it at most once; a withdrawn one, or one the gateway stopped before it
+   * ran (#1299), under a new key. It already counts against the
    * outbox bounds, so a retry is never refused for room.
    */
   retryMessage(key: string, messageId: string): void {
@@ -4563,6 +4667,8 @@ export class ClawtrateClient {
       if (naming?.first === messageId) naming.first = id;
       if (naming?.later.includes(messageId))
         naming.later = naming.later.map((each) => (each === messageId ? id : each));
+      if (naming?.textless.includes(messageId))
+        naming.textless = naming.textless.map((each) => (each === messageId ? id : each));
       const kept = this.attachmentContent.get(messageId);
       if (kept) {
         this.attachmentContent.delete(messageId);
@@ -4578,12 +4684,15 @@ export class ClawtrateClient {
         this.unnamedSends.delete(messageId);
         this.unnamedSends.set(id, unnamed);
       }
+      // The sequence number the old id's answer gave names that id's row, never the new one's.
+      // Its steer alias stays: a late event under the old id is the withdrawn steer's, no run.
       this.updateActivity(key, (activity) => ({
         ...activity,
         outbox: activity.outbox.map((each) => {
           if (each.id !== messageId) return each;
-          const fresh = { ...each, id };
+          const fresh = { ...each, id, messageSeq: null };
           delete fresh.steer;
+          delete fresh.earlierDelivery;
           return fresh;
         }),
       }));
@@ -4609,6 +4718,14 @@ export class ClawtrateClient {
     // "Send" on one left Not sent after a Stop follows the normal send rules instead: it goes
     // as a message sent at that moment would, a steer into a run the person has since started.
     const fromQueue = message.mode === "queue" && message.status !== "not-sent";
+    // What was known of its delivery under this id when it went again (#1299): a "send the same
+    // again" answer leaves it so. A refusal settled a Failed one; a Not sent one keeps what it had.
+    const earlier =
+      message.status === "unknown" || message.status === "unconfirmed"
+        ? message.status
+        : message.status === "failed"
+          ? undefined
+          : message.earlierDelivery;
     const mode = fromQueue
       ? "queue"
       : !active
@@ -4646,7 +4763,8 @@ export class ClawtrateClient {
         ...changed,
         outbox: changed.outbox.map((each) => {
           if (each.id !== messageId) return each;
-          const { notSentReason: _, ...fresh } = each;
+          const { notSentReason: _, earlierDelivery: _earlier, ...rest } = each;
+          const fresh: OutgoingMessage = earlier ? { ...rest, earlierDelivery: earlier } : rest;
           if (activity.sessionId !== undefined) fresh.sessionId = activity.sessionId;
           else delete fresh.sessionId;
           if (fresh.sessionId !== each.sessionId) fresh.messageSeq = null;
@@ -5796,6 +5914,15 @@ export class ClawtrateClient {
       this.noteMissingScope(error);
       // A Stop withdrew it while the answer was on its way: it stays Not sent.
       if (this.outgoing(key, messageId)?.steer === "withdrawn") return;
+      // OpenClaw 2026.11.12 answers a send under an id it holds by what became of the first (#1299).
+      if (stoppedBeforeItRan(error)) {
+        this.settleStoppedBeforeItRan(key, messageId);
+        return;
+      }
+      if (askedToSendAgain(error) && this.outgoing(key, messageId)?.earlierDelivery) {
+        this.keepEarlierDelivery(key, messageId);
+        return;
+      }
       if (
         error instanceof GatewayProtocolRequestError ||
         error instanceof SendTooLargeError ||
@@ -5954,6 +6081,84 @@ export class ClawtrateClient {
         },
       ),
     );
+  }
+
+  /**
+   * The gateway says the message was stopped before it ran, and won't take its id again (#1299):
+   * nothing is sent again by itself. It settles as a withdrawn steer does (`markWithdrawn`): Not
+   * sent, its own run gone, its files kept, in Clawtrate's words. The person's next press takes the
+   * withdrawn steer's path in `retryMessage`: a new id, the same gateway, text, files and place, and
+   * a not-run retry, whose one key every device shares, is refused there. If the person pressed
+   * Stop on its own run, that Stop is confirmed here: what waits behind it is parked, Not sent, as
+   * after any confirmed Stop (`parkAfterStop`), in the same update that takes the run away.
+   */
+  private settleStoppedBeforeItRan(key: string, messageId: string): void {
+    if (!this.outgoing(key, messageId)) return;
+    this.updateActivity(key, (activity) => {
+      const own = (run: Run) => run.id === messageId && run.origin === "local";
+      const settled = updateMessage(activity, messageId, {
+        status: "not-sent",
+        steer: "withdrawn",
+        runId: null,
+        notSentReason: "stopped-before-it-ran",
+        error: STOPPED_BEFORE_IT_REACHED,
+      });
+      const parked = activity.runs.some((run) => own(run) && run.state === "stopping")
+        ? parkAfterStop(
+            activity,
+            {
+              ...settled,
+              runs: settled.runs.map((run) => (own(run) ? { ...run, state: "stopped" } : run)),
+            },
+            this.now(),
+          )
+        : settled;
+      return { ...parked, runs: parked.runs.filter((run) => !own(run)) };
+    });
+  }
+
+  /**
+   * The gateway asked for the same send again, of a message whose delivery under this id wasn't
+   * known (#1299): it keeps what was known (Unknown stays Unknown, Unconfirmed stays Unconfirmed),
+   * is never sent again by itself, and history is read again to settle it. The reads are one count:
+   * the first at once, then `READ_AGAIN_TRIES` (4) more, `READ_AGAIN_MS` (1 s) apart and doubling,
+   * at most 15 s of waits, each one `chat.history` request with no retry of its own; a read already
+   * under way for the task is waited for instead. Before each read the message must still be as
+   * this answer left it, the same attempt: settled, deleted or pressed again, nothing more is read.
+   * History holding its key settles it as sent; when the count ends it stays, with Resend and Delete.
+   */
+  private keepEarlierDelivery(key: string, messageId: string): void {
+    const message = this.outgoing(key, messageId);
+    const earlier = message?.earlierDelivery;
+    if (!message || !earlier) return;
+    const attempt = message.leftAt;
+    // Taken before the store's listeners are told: one of them may stop the client.
+    const generation = this.generation;
+    this.updateActivity(key, (activity) =>
+      dropUnboundRunUnlessStopping(
+        updateMessage(activity, messageId, {
+          status: earlier,
+          runId: null,
+          error: earlier === "unknown" ? UNKNOWN_ERROR : UNCONFIRMED_ERROR,
+        }),
+        messageId,
+      ),
+    );
+    const still = () => {
+      const now = this.outgoing(key, messageId);
+      return now?.status === earlier && now.leftAt === attempt;
+    };
+    void this.readAgain(
+      async () => {
+        if (generation !== this.generation || !still()) return false;
+        const load = this.loads.get(key);
+        await (load ? load.done : this.loadTranscript(key, false, null, 0));
+        return still();
+      },
+      () => generation === this.generation && this.tracked(key),
+      undefined,
+      { notReady: (unsettled) => unsettled },
+    ).catch((error: unknown) => this.logFailure("warn", "chat.history", error));
   }
 
   /**
@@ -6185,7 +6390,8 @@ export class ClawtrateClient {
         message.mode === "steer" &&
         (message.runId === runId || transcript.steerAliases[message.id] === runId) &&
         message.leftAt !== null &&
-        ["sending", "sent", "checking", "unknown"].includes(message.status) &&
+        // Unconfirmed too: a resend the gateway asked to send again stays so while it holds it.
+        ["sending", "sent", "checking", "unknown", "unconfirmed"].includes(message.status) &&
         message.steer === undefined,
     );
     await Promise.all(
@@ -11401,6 +11607,7 @@ export class ClawtrateClient {
     this.foreign.clear();
     this.foreignReads.clear();
     this.endChecked.clear();
+    this.endsSeen.clear();
     this.listRequested.clear();
     this.listApplied.clear();
     this.toolReads.clear();
@@ -12843,6 +13050,8 @@ export class ClawtrateClient {
     key: string,
     subscribe: boolean,
     resync: CaughtUp["reason"] | null,
+    /** How often this load's own `chat.history` is asked again; `readAgain`'s count if not given. */
+    historyTries?: number,
   ): Promise<void> {
     const load = this.loads.get(key);
     if (load) {
@@ -12865,8 +13074,11 @@ export class ClawtrateClient {
         subscribe,
         resync,
       };
+      // Only the first read is the caller's; one asked for meanwhile is asked as any read is.
+      let tries = historyTries;
       while (next) {
-        await this.readTranscript(key, next.subscribe, next.resync);
+        await this.readTranscript(key, next.subscribe, next.resync, tries);
+        tries = undefined;
         // If `releaseTask` dropped this entry while the read was in flight, stop instead of
         // running queued work under a reopened task's new incarnation.
         if (this.loads.get(key) !== entry) break;
@@ -12887,6 +13099,7 @@ export class ClawtrateClient {
     key: string,
     subscribe: boolean,
     resync: CaughtUp["reason"] | null,
+    historyTries?: number,
   ): Promise<void> {
     const generation = this.generation;
     const epoch = this.epoch;
@@ -12952,6 +13165,7 @@ export class ClawtrateClient {
           return { asked, askedOutbox, endsBefore, held, history: asRecord(raw) };
         },
         () => !stale(),
+        historyTries,
       );
       if (stale()) return;
       // Asked before the history shows, so a real note is drawn folded from the start.
@@ -12990,20 +13204,30 @@ export class ClawtrateClient {
       // The gateway has a turn of this task in flight or queued: a run history only infers to
       // have ended is not ended by this read.
       const busy = inFlightId !== null || holdsInput(history);
-      // What the rows alone rebuild, the run the row says failed unseen failed too (#766).
-      const fromHistory = failedByRow(
-        runsFromHistory(
+      // What the rows alone rebuild, the run the row says failed unseen failed too (#766), and a
+      // first message failed while its task was still being set up says so after a reload (#1314).
+      const fromHistory = settingUpByRow(
+        failedByRow(
+          runsFromHistory(
+            messages,
+            inFlight,
+            { ...ctx, raw: scratch },
+            { windowCut: history?.hasMore === true, busy },
+          ),
           messages,
-          inFlight,
-          { ...ctx, raw: scratch },
-          { windowCut: history?.hasMore === true, busy },
+          this.rows.get(key),
+          this.state.transcripts[key]?.queueAliases ?? {},
         ),
-        messages,
+        asRecord(history?.sessionInfo),
         this.rows.get(key),
-        this.state.transcripts[key]?.queueAliases ?? {},
       );
       const current = this.state.transcripts[key] ?? this.emptyTranscript(key);
-      const merge = mergeHistoryRuns(current.runs, fromHistory, ctx, busy);
+      const merge = mergeHistoryRuns(
+        current.runs,
+        this.withEndsSeen(key, fromHistory, messages),
+        ctx,
+        busy,
+      );
       for (const stepId of merge.fromHistory) {
         const payload = scratch.get(key, stepId);
         if (payload) this.raw.set(key, stepId, payload);
@@ -13019,7 +13243,7 @@ export class ClawtrateClient {
       const askedEnds = new Set(
         [...endsBefore].flatMap((id) => (aliases[id] === undefined ? [id] : [id, aliases[id]])),
       );
-      const runs = endsRead(
+      const ended = endsRead(
         settleQuietEnds(
           settleUnboundStops(
             settleVanishedRuns(merge.runs, activeBefore, historyIds, inFlightId, ctx, busy),
@@ -13037,6 +13261,21 @@ export class ClawtrateClient {
           ),
         ),
         askedEnds,
+      );
+      // A finished run this read holds whole, its end read: what it shows after the run's
+      // messages is all the gateway wrote of it (#1244).
+      const whole = coveredRuns(
+        history,
+        new Set(
+          ended
+            .filter((run) => isTerminal(run.state) && !run.endUnread && !run.endReadWhole)
+            .map((run) => run.id),
+        ),
+        (id) => startOf(ended, id),
+        aliases,
+      );
+      const runs = ended.map((run) =>
+        whole.has(run.id) ? { ...run, endReadWhole: true as const } : run,
       );
       // A Stop asked before the gateway named its run: the run in flight under the send's id
       // is that run, named now, and is stopped; so is one settled earlier with no known outcome.
@@ -13175,6 +13414,9 @@ export class ClawtrateClient {
       if (current.workspaceRoot === undefined) void this.readWorkspaceRoot(key, generation);
     } catch (error) {
       if (stale()) return;
+      // A background re-read with no retry of its own (`keepEarlierDelivery`): a refusal that may
+      // pass leaves the task as it was, and the next read of that count asks again.
+      if (historyTries === 0 && askedAgain(error)) return;
       const before = this.state.transcripts[key]?.runs ?? [];
       // Without its subscription, that is what the task says: Try again reads both again.
       this.setTranscript(key, (current) => ({
@@ -14092,16 +14334,45 @@ export class ClawtrateClient {
     return this.search((request) => searchFiles(request, query, botId, key));
   }
 
-  /** Change the rail's arrangement on the gateway; `base` is this device's, for the first change. */
+  /**
+   * Change the rail's arrangement on the gateway; `base` is this device's, for the first change.
+   * With `stamp` (where the arrangement was read), as for a task's action: a gateway the screen
+   * wasn't read on is never asked, not even for access, and every request goes on one connection.
+   * A write that connection lost the answer to is unconfirmed (`CONNECTION_CHANGED_AFTER_SEND`),
+   * not refused: the next read shows what the gateway kept.
+   */
   async changeSidebar(
     change: SidebarChange,
     base: SidebarPrefs | null,
-    options: { owner?: object } = {},
+    options: { owner?: object; stamp?: GatewayStamp } = {},
   ): Promise<void> {
     const generation = this.generation;
     // Asked now: a read asked after this write began outranks its answer when they tie.
     const issued = ++this.sidebarIssued;
-    const next = await changeSidebar(this.actionContext(options.owner ?? null), change, base);
+    const owner = options.owner ?? null;
+    let ctx: SidebarContext = this.actionContext(owner);
+    if (options.stamp) {
+      const bound = await this.settleTaskWrite(owner, options.stamp);
+      ctx = {
+        ensureWrite: bound.ensureWrite,
+        request: async (method, params) => {
+          const on = this.epoch;
+          try {
+            return await bound.request(method, params);
+          } catch (error) {
+            // Sent, and its connection closed before the gateway answered.
+            if (
+              method === "users.prefs.set" &&
+              this.epoch !== on &&
+              !(error instanceof GatewayProtocolRequestError)
+            )
+              throw new Error(CONNECTION_CHANGED_AFTER_SEND, { cause: error });
+            throw error;
+          }
+        },
+      };
+    }
+    const next = await changeSidebar(ctx, change, base);
     // Shown only if nothing newer, by the arrangement's own revision, is shown already.
     if (generation === this.generation) this.setSidebar(next, issued);
   }
@@ -14158,7 +14429,10 @@ export class ClawtrateClient {
     this.store.update((state) => ({ ...state, sidebar }));
   }
 
-  /** Read the arrangement the gateway keeps; on any failure the rail keeps its own. */
+  /**
+   * Read the arrangement the gateway keeps. A read that failed says nothing of whether it keeps
+   * one: what was read before stays, and one never read stays `unknown`. The rail keeps its own.
+   */
   private async loadSidebar(generation: number): Promise<void> {
     const issued = ++this.sidebarIssued;
     const epoch = this.epoch;
@@ -14170,8 +14444,6 @@ export class ClawtrateClient {
       if (generation === this.generation) this.setSidebar(sidebar, issued);
     } catch (error) {
       this.logFailure("warn", "users.prefs.get", error);
-      if (generation === this.generation && this.state.sidebar?.status !== "ok")
-        this.setSidebar({ ...initialSidebar, status: "unavailable" }, issued);
     }
   }
 
