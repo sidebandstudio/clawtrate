@@ -112,6 +112,8 @@ const ALLOWED: Record<string, string> = {
     "the words for those steps, one each, gone when it returns",
   "packages/core/src/accounts-engine.ts:readAll>sent":
     "one accounts read's number per listed bot, as its request was sent, at most `MAX_BOTS`, gone when it returns",
+  "packages/core/src/accounts-engine.ts:readViews>views":
+    "one accounts read's view per listed bot, at most `MAX_BOTS`, gone when it returns",
   "packages/core/src/accounts-engine.ts:writeModel>paths":
     "one model write's replaced paths, one, gone when it returns",
   "packages/core/src/scopes.ts:IMPLIED_BY_WRITE": "static, the scopes write implies",
