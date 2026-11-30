@@ -22,6 +22,7 @@ import { BackIcon, CopyIcon, DownloadIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { collect, isShown, type Shown } from "./content.ts";
 import { downloadBytes } from "./download.ts";
+import type { Line } from "./highlight.ts";
 import { folderOf, formatSize, limitSentence } from "./files-format.ts";
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
 
@@ -539,17 +540,40 @@ function FactsBlock({
   );
 }
 
-/** Code with line numbers. Lines scroll sideways; they wrap only when asked. */
-function CodeView({ text, wrap }: { text: string; wrap: boolean }) {
+/**
+ * Code with line numbers. Lines scroll sideways; they wrap only when asked. With `lines`, each
+ * line is drawn in its coloured pieces (`highlight.ts`), which join back to that line's text.
+ */
+export function CodeView({
+  text,
+  wrap,
+  lines: pieces,
+}: {
+  text: string;
+  wrap: boolean;
+  lines?: Line[] | undefined;
+}) {
   const lines = text.endsWith("\n") ? text.slice(0, -1).split("\n") : text.split("\n");
   return (
-    <pre className="code-view" data-wrap={wrap}>
+    <pre className="code-view" data-wrap={wrap} data-highlighted={pieces ? true : undefined}>
       {lines.map((line, index) => (
         <span className="code-line" key={index}>
           <span className="ln" aria-hidden="true">
             {index + 1}
           </span>
-          <span className="lc">{line || " "}</span>
+          <span className="lc">
+            {pieces?.[index]?.length
+              ? pieces[index].map((piece, at) =>
+                  piece.classes.length ? (
+                    <span key={at} className={piece.classes.join(" ")}>
+                      {piece.text}
+                    </span>
+                  ) : (
+                    piece.text
+                  ),
+                )
+              : line || " "}
+          </span>
           {"\n"}
         </span>
       ))}

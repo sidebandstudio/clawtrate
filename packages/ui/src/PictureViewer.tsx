@@ -213,7 +213,7 @@ function PictureMenu({
   );
 }
 
-function PictureViewer({
+export function PictureViewer({
   url,
   alt,
   onClose,
