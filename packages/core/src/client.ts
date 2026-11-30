@@ -448,6 +448,7 @@ import {
 import {
   GatewaySettingsEngine,
   initialGatewaySettings,
+  type ReadValue,
   type SettingChange,
   type SettingValue,
 } from "./gateway-settings.ts";
@@ -9065,23 +9066,47 @@ export class ClawtrateClient {
   }
 
   /**
-   * OpenClaw's settings (gateway-settings.md sections 5 and 7): one edit, only to the gateway the
-   * screen showed. It applies at once, or waits for Save and restart when it restarts OpenClaw.
+   * OpenClaw's settings (gateway-settings.md sections 5 and 7): one edit, made from `shown`, only
+   * to the gateway and on the connection the screen showed. It applies at once, or waits for Save
+   * and restart when it restarts OpenClaw.
    */
   async changeGatewaySetting(
     path: string,
     value: SettingValue,
-    stamp: GatewayStamp,
+    shown: ReadValue,
+    stamp: ReadStamp,
     label?: string | null,
   ): Promise<SettingChange> {
-    await this.requireSameGateway(stamp);
-    return this.gatewaySettings.change(path, value, label, this.sameConnection(stamp));
+    const guard = await this.requireShownConnection(stamp);
+    return this.gatewaySettings.change(path, value, shown, label, guard);
   }
 
-  /** Save and restart: every waiting edit in one write, on the gateway the screen showed. */
-  async saveGatewaySettings(stamp: GatewayStamp): Promise<void> {
+  /**
+   * Save and restart: every waiting edit in one write, on the gateway and the connection the
+   * screen showed. A press from before a reconnect sends nothing, whichever gateway answers now.
+   */
+  async saveGatewaySettings(stamp: ReadStamp): Promise<void> {
+    const guard = await this.requireShownConnection(stamp);
+    return this.gatewaySettings.save(guard);
+  }
+
+  /**
+   * A write from a screen drawn on one connection (its hello's `connectedAt`): refused unless that
+   * connection is still the one open and its gateway the screen's, and each later step is sent
+   * only on it.
+   */
+  private async requireShownConnection(stamp: ReadStamp): Promise<(sent: boolean) => void> {
+    const shownOn = () =>
+      stamp.connectedAt !== null && stamp.connectedAt === this.state.connection.connectedAt;
+    if (!shownOn()) throw new Error(CONNECTION_CHANGED);
+    const sameSocket = this.sameConnection(stamp);
     await this.requireSameGateway(stamp);
-    return this.gatewaySettings.save(this.sameConnection(stamp));
+    const guard = (sent: boolean) => {
+      sameSocket(sent);
+      if (!shownOn()) throw new Error(sent ? CONNECTION_CHANGED_AFTER_SEND : CONNECTION_CHANGED);
+    };
+    guard(false);
+    return guard;
   }
 
   /** Discard every waiting edit; nothing is written. */
@@ -9089,9 +9114,17 @@ export class ClawtrateClient {
     this.gatewaySettings.discard();
   }
 
-  /** A waiting edit another device changed since: keep this device's value, or theirs. */
-  settleGatewaySetting(path: string, keep: "mine" | "theirs"): void {
-    this.gatewaySettings.settle(path, keep);
+  /**
+   * A waiting edit another device changed since: keep this device's value, or theirs. The press
+   * names the conflict it answers: the other device's value and the edit's own.
+   */
+  settleGatewaySetting(
+    path: string,
+    keep: "mine" | "theirs",
+    since: ReadValue,
+    value: SettingValue,
+  ): void {
+    this.gatewaySettings.settle(path, keep, since, value);
   }
 
   /** Put back what the last Models change replaced, while its settings still match (section 6). */

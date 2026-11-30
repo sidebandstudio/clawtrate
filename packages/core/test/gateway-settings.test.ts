@@ -1,23 +1,36 @@
-// OpenClaw's own settings (docs/design/gateway-settings.md sections 5 and 7): a change that
-// restarts OpenClaw waits in the section's foot with its baseline; several go in one write with
-// a fresh read's hash; a staged setting another device changed since writes nothing until the
-// person settles it; the read-back comes through the restart. The frames are the ones OpenClaw
-// 2026.10.6 and 2026.11.12 sent on development gateways: `config.schema.lookup`'s `reloadKind`,
-// `config.patch`'s restart sentinel, and an invalid value's `details.issues`.
+// OpenClaw's own settings (docs/design/gateway-settings.md sections 2, 5 and 7): a change that
+// restarts OpenClaw waits in the section's foot with the value its control was drawn from; several
+// go in one write with a fresh read's hash; a staged setting another device changed writes nothing
+// until the person settles the conflict they saw; one Save at a time, on the connection the screen
+// showed; the foot says applied only once a read shows this write's own revision running. The
+// frames are the ones OpenClaw 2026.10.6 and 2026.11.12 send: `config.schema.lookup`'s
+// `reloadKind` and children, `config.patch`'s `hash` and restart sentinel, and an invalid value's
+// `details.issues`. Every credential here is made up.
 
+import { GatewayProtocolRequestError } from "@openclaw/gateway-client/browser";
 import { describe, expect, it } from "vitest";
 import { GatewayError, until } from "./fake-gateway.ts";
 import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
-import { gatewayStamp } from "../src/types.ts";
+import { gatewayStamp, type ReadStamp } from "../src/types.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
 import { enforceState } from "../src/state-bounds.ts";
 import {
+  CHANGED_SINCE_SHOWN,
+  GatewaySettingsEngine,
+  initialGatewaySettings,
+  ownedElsewhere,
   patchFor,
-  restartSentence,
-  restartingSentence,
-  restartWaitMs,
-  SINCE_CHANGED,
   REDACTED_SECRET,
+  restartingSentence,
+  restartSentence,
+  restartWaitMs,
+  SAVE_UNDER_WAY,
+  SECRET_REFUSED,
+  SETTLE_OUT_OF_DATE,
+  SINCE_CHANGED,
+  type GatewaySettingsState,
+  type ReadValue,
+  type SettingValue,
 } from "../src/gateway-settings.ts";
 
 type Config = Record<string, unknown>;
@@ -29,8 +42,16 @@ const KINDS: Record<string, string | null> = {
   "gateway.bind": "restart",
   "messages.ackReaction": "hot",
   "session.idleMinutes": "hot",
+  "hooks.relay": "restart",
+  "hooks.relay.endpoint": "restart",
   // A path no reload rule matches comes back without a kind.
   "plugins.unknownThing": null,
+};
+
+/** The schema's children of an object setting, for the secret check inside a value. */
+const CHILDREN: Record<string, Array<{ key: string; hint?: { sensitive?: boolean } }>> = {
+  "hooks.relay": [{ key: "endpoint" }, { key: "name" }],
+  "hooks.relay.endpoint": [{ key: "url" }, { key: "header", hint: { sensitive: true } }],
 };
 
 /** A gateway whose writes restart as the real ones do: the answer, then the connection drops. */
@@ -46,6 +67,7 @@ function settingsGateway(options: { restartDrops?: boolean } = {}) {
     return {
       path,
       hint: { label: path === "gateway.port" ? "Gateway Port" : undefined },
+      children: CHILDREN[path] ?? [],
       ...(kind === null ? {} : { reloadKind: kind }),
     };
   };
@@ -57,6 +79,7 @@ function settingsGateway(options: { restartDrops?: boolean } = {}) {
     if (restart && options.restartDrops !== false) setTimeout(() => fake.gateway.dropAll(), 5);
     return {
       ok: true,
+      hash: `h${fake.revision}`,
       sentinel: { payload: { stats: { requiresRestart: restart } } },
     };
   };
@@ -72,9 +95,32 @@ async function settings(
     ...(options.scopes ? { scopes: options.scopes } : {}),
     settingsWaits: { restartMs: options.restartMs ?? 4_000, pauseMs: 20 },
   });
-  const stamp = gatewayStamp(run.client.state.connection);
+  /** Where the screen is drawn now: the gateway and the connection. */
+  const shownStamp = (): ReadStamp => ({
+    ...gatewayStamp(run.client.state.connection),
+    connectedAt: run.client.state.connection.connectedAt,
+  });
+  const stamp = shownStamp();
   const state = () => run.client.state.gatewaySettings;
-  return { ...run, stamp, state };
+  /** What a control for `path` draws now: the gateway's value as the screen last read it. */
+  const shownOf = (path: string): ReadValue => {
+    let node: unknown = fake.config;
+    for (const key of path.split(".")) {
+      if (!node || typeof node !== "object" || !Object.hasOwn(node, key))
+        return { value: null, set: false };
+      node = (node as Config)[key];
+    }
+    return { value: node as SettingValue, set: true };
+  };
+  /** An edit from a control drawn now, unless `shown` says what it was drawn from. */
+  const change = (path: string, value: SettingValue, shown = shownOf(path), at = stamp) =>
+    run.client.changeGatewaySetting(path, value, shown, at);
+  /** A press on Use or Keep for the conflict the foot shows now. */
+  const settle = (path: string, keep: "mine" | "theirs") => {
+    const edit = state()!.staged.find((each) => each.path === path)!;
+    run.client.settleGatewaySetting(path, keep, edit.since!, edit.value);
+  };
+  return { ...run, stamp, shownStamp, state, change, settle };
 }
 
 const gatewayOf = (fake: AccountsGateway) => fake.config.gateway as Config & { controlUi: Config };
@@ -85,12 +131,21 @@ function otherDeviceWrites(fake: AccountsGateway, change: (config: Config) => vo
   fake.revision += 1;
 }
 
+/** A gateway handler that waits until `release` is called. */
+function held<T>(handler: (params: unknown) => T) {
+  const waiting: Array<() => void> = [];
+  return {
+    handler: (params: unknown) =>
+      new Promise<T>((resume) => waiting.push(() => resume(handler(params)))),
+    waiting: () => waiting.length,
+    release: () => waiting.splice(0).forEach((go) => go()),
+  };
+}
+
 describe("#794: OpenClaw's settings: changes that restart wait for one Save and restart", () => {
   it("a restart change waits in the foot with its baseline; a hot change applies at once", async () => {
-    const { client, fake, stamp, state } = await settings();
-    await expect(
-      client.changeGatewaySetting("gateway.controlUi.basePath", "/c794", stamp),
-    ).resolves.toBe("staged");
+    const { change, fake, state } = await settings();
+    await expect(change("gateway.controlUi.basePath", "/c794")).resolves.toBe("staged");
     expect(fake.gateway.calls("config.patch")).toHaveLength(0);
     expect(state()?.staged).toEqual([
       {
@@ -100,9 +155,7 @@ describe("#794: OpenClaw's settings: changes that restart wait for one Save and 
         baseline: { value: "/", set: true },
       },
     ]);
-    await expect(client.changeGatewaySetting("messages.ackReaction", "✅", stamp)).resolves.toBe(
-      "applied",
-    );
+    await expect(change("messages.ackReaction", "✅")).resolves.toBe("applied");
     expect(fake.gateway.calls("config.patch")).toHaveLength(1);
     expect((fake.config.messages as Config).ackReaction).toBe("✅");
     expect(state()?.save).toMatchObject({ status: "saved", restart: false });
@@ -112,16 +165,12 @@ describe("#794: OpenClaw's settings: changes that restart wait for one Save and 
   });
 
   it("a setting whose reload kind can't be read waits too, and so does every change with reload off", async () => {
-    const { client, fake, stamp, state } = await settings();
-    await expect(client.changeGatewaySetting("plugins.unknownThing", true, stamp)).resolves.toBe(
-      "staged",
-    );
+    const { change, fake, state } = await settings();
+    await expect(change("plugins.unknownThing", true)).resolves.toBe("staged");
     otherDeviceWrites(fake, (config) => {
       (config.gateway as Config).reload = { mode: "off" };
     });
-    await expect(client.changeGatewaySetting("messages.ackReaction", "✅", stamp)).resolves.toBe(
-      "staged",
-    );
+    await expect(change("messages.ackReaction", "✅")).resolves.toBe("staged");
     expect(fake.gateway.calls("config.patch")).toHaveLength(0);
     expect(state()?.staged.map((each) => each.path)).toEqual([
       "plugins.unknownThing",
@@ -130,34 +179,32 @@ describe("#794: OpenClaw's settings: changes that restart wait for one Save and 
   });
 
   it("an edit back to its baseline leaves the foot; a second edit keeps the first baseline", async () => {
-    const { client, stamp, state } = await settings();
-    await client.changeGatewaySetting("gateway.port", 18800, stamp);
-    await client.changeGatewaySetting("gateway.port", 18801, stamp);
+    const { change, state } = await settings();
+    await change("gateway.port", 18800);
+    await change("gateway.port", 18801);
     expect(state()?.staged).toMatchObject([
       { path: "gateway.port", label: "Gateway Port", value: 18801, baseline: { value: 18790 } },
     ]);
-    await expect(client.changeGatewaySetting("gateway.port", 18790, stamp)).resolves.toBe(
-      "unstaged",
-    );
+    await expect(change("gateway.port", 18790)).resolves.toBe("unstaged");
     expect(state()?.staged).toEqual([]);
   });
 
   it("a second edit after another device's change keeps the first baseline, so Save still sees it", async () => {
-    const { client, fake, stamp, state } = await settings();
-    await client.changeGatewaySetting("gateway.port", 18800, stamp);
+    const { change, client, fake, stamp, state } = await settings();
+    await change("gateway.port", 18800);
     otherDeviceWrites(fake, (config) => {
       (config.gateway as Config).port = 18810;
     });
-    await client.changeGatewaySetting("gateway.port", 18801, stamp);
+    await change("gateway.port", 18801, { value: 18790, set: true });
     expect(state()?.staged[0]?.baseline).toEqual({ value: 18790, set: true });
     await expect(client.saveGatewaySettings(stamp)).rejects.toThrow(SINCE_CHANGED);
     expect(fake.gateway.calls("config.patch")).toHaveLength(0);
   });
 
   it("two restart changes go in one write with a fresh hash, and read back applied after the restart", async () => {
-    const { client, fake, stamp, state } = await settings();
-    await client.changeGatewaySetting("gateway.controlUi.basePath", "/c794", stamp);
-    await client.changeGatewaySetting("gateway.port", 18800, stamp);
+    const { change, client, fake, stamp, state } = await settings();
+    await change("gateway.controlUi.basePath", "/c794");
+    await change("gateway.port", 18800);
     // Another device writes something else meanwhile: the save uses the newer hash.
     otherDeviceWrites(fake, (config) => {
       (config.messages as Config).ackReaction = "👍";
@@ -173,6 +220,8 @@ describe("#794: OpenClaw's settings: changes that restart wait for one Save and 
     expect(state()?.save).toMatchObject({
       status: "saved",
       restart: true,
+      acknowledged: true,
+      revision: "h3",
       written: [
         { path: "gateway.controlUi.basePath", value: "/c794" },
         { path: "gateway.port", value: 18800 },
@@ -182,8 +231,8 @@ describe("#794: OpenClaw's settings: changes that restart wait for one Save and 
   }, 15_000);
 
   it("a staged edit whose setting another device changed is refused until settled", async () => {
-    const { client, fake, stamp, state } = await settings();
-    await client.changeGatewaySetting("gateway.port", 18800, stamp);
+    const { change, client, fake, settle, stamp, state } = await settings();
+    await change("gateway.port", 18800);
     otherDeviceWrites(fake, (config) => {
       (config.gateway as Config).port = 18810;
     });
@@ -193,7 +242,7 @@ describe("#794: OpenClaw's settings: changes that restart wait for one Save and 
     // Pressed again before settling: still nothing written.
     await expect(client.saveGatewaySettings(stamp)).rejects.toThrow(SINCE_CHANGED);
     expect(fake.gateway.calls("config.patch")).toHaveLength(0);
-    client.settleGatewaySetting("gateway.port", "mine");
+    settle("gateway.port", "mine");
     expect(state()?.staged[0]).toEqual({
       path: "gateway.port",
       label: "Gateway Port",
@@ -205,36 +254,10 @@ describe("#794: OpenClaw's settings: changes that restart wait for one Save and 
     expect(gatewayOf(fake).port).toBe(18800);
   }, 15_000);
 
-  it("an edit made while Save reads the config keeps waiting after the save", async () => {
-    const fake = settingsGateway({ restartDrops: false });
-    const { client, stamp, state } = await settings({ fake });
-    await client.changeGatewaySetting("gateway.port", 18800, stamp);
-    const get = fake.gateway.handlers["config.get"]!;
-    let hold: (() => void) | null = null;
-    fake.gateway.handlers["config.get"] = (params) =>
-      hold === null && fake.gateway.calls("config.patch").length === 0
-        ? new Promise((resume) => {
-            hold = () => resume(get(params));
-          })
-        : get(params);
-    const saving = client.saveGatewaySettings(stamp);
-    await until(() => hold !== null);
-    fake.gateway.handlers["config.get"] = get;
-    await client.changeGatewaySetting("gateway.bind", "lan", stamp);
-    (hold as unknown as () => void)();
-    await saving;
-    expect(JSON.parse((fake.gateway.calls("config.patch")[0] as { raw: string }).raw)).toEqual({
-      gateway: { port: 18800 },
-    });
-    expect(state()?.staged.map((each) => [each.path, each.value])).toEqual([
-      ["gateway.bind", "lan"],
-    ]);
-  }, 15_000);
-
   it("keeping the other device's value drops the edit and writes nothing", async () => {
-    const { client, fake, stamp, state } = await settings();
-    await client.changeGatewaySetting("gateway.port", 18800, stamp);
-    await client.changeGatewaySetting("gateway.bind", "lan", stamp);
+    const { change, client, fake, settle, stamp, state } = await settings();
+    await change("gateway.port", 18800);
+    await change("gateway.bind", "lan");
     otherDeviceWrites(fake, (config) => {
       (config.gateway as Config).port = 18810;
     });
@@ -244,15 +267,44 @@ describe("#794: OpenClaw's settings: changes that restart wait for one Save and 
       ["gateway.port", 18810],
       ["gateway.bind", null],
     ]);
-    client.settleGatewaySetting("gateway.port", "theirs");
+    settle("gateway.port", "theirs");
     expect(state()?.staged.map((each) => each.path)).toEqual(["gateway.bind"]);
     expect(fake.gateway.calls("config.patch")).toHaveLength(0);
     expect(gatewayOf(fake).port).toBe(18810);
   });
 
+  it("an edit staged while a save is under way keeps waiting after it", async () => {
+    const fake = settingsGateway({ restartDrops: false });
+    const { change, client, stamp, state } = await settings({ fake });
+    await change("gateway.port", 18800);
+    // The bind edit's read is held, so it stages after the save has started; the save's answer
+    // is held until then.
+    const get = fake.gateway.handlers["config.get"]!;
+    const firstGet = held(get);
+    let gets = 0;
+    fake.gateway.handlers["config.get"] = (params) =>
+      (gets += 1) === 1 ? firstGet.handler(params) : get(params);
+    const patch = held(fake.gateway.handlers["config.patch"]!);
+    fake.gateway.handlers["config.patch"] = patch.handler;
+    const binding = change("gateway.bind", "lan");
+    await until(() => firstGet.waiting() === 1);
+    const saving = client.saveGatewaySettings(stamp);
+    await until(() => patch.waiting() === 1);
+    firstGet.release();
+    await binding;
+    patch.release();
+    await saving;
+    expect(JSON.parse((fake.gateway.calls("config.patch")[0] as { raw: string }).raw)).toEqual({
+      gateway: { port: 18800 },
+    });
+    expect(state()?.staged.map((each) => [each.path, each.value])).toEqual([
+      ["gateway.bind", "lan"],
+    ]);
+  }, 15_000);
+
   it("Discard sets every waiting edit aside and writes nothing", async () => {
-    const { client, fake, stamp, state } = await settings();
-    await client.changeGatewaySetting("gateway.port", 18800, stamp);
+    const { change, client, fake, state } = await settings();
+    await change("gateway.port", 18800);
     client.discardGatewaySettings();
     expect(state()?.staged).toEqual([]);
     expect(fake.gateway.calls("config.patch")).toHaveLength(0);
@@ -260,8 +312,8 @@ describe("#794: OpenClaw's settings: changes that restart wait for one Save and 
 
   it("OpenClaw's refusal is kept under the setting its path names, and the edit keeps waiting", async () => {
     const fake = settingsGateway();
-    const { client, stamp, state } = await settings({ fake });
-    await client.changeGatewaySetting("gateway.bind", "everywhere", stamp);
+    const { change, client, stamp, state } = await settings({ fake });
+    await change("gateway.bind", "everywhere");
     fake.gateway.handlers["config.patch"] = () => {
       throw new GatewayError({
         code: "INVALID_REQUEST",
@@ -277,7 +329,9 @@ describe("#794: OpenClaw's settings: changes that restart wait for one Save and 
         },
       });
     };
-    await expect(client.saveGatewaySettings(stamp)).rejects.toThrow();
+    await expect(client.saveGatewaySettings(stamp)).rejects.toThrow(
+      "OpenClaw refused this change. Nothing was changed.",
+    );
     expect(state()?.staged[0]).toMatchObject({
       path: "gateway.bind",
       issue: 'Invalid input (allowed: "auto", "lan", "loopback", "custom", "tailnet")',
@@ -289,10 +343,10 @@ describe("#794: OpenClaw's settings: changes that restart wait for one Save and 
     expect(gatewayOf(fake).bind).toBe("loopback");
   });
 
-  it("a write whose answer was lost is read back and never sent again", async () => {
+  it("a write whose answer was lost is read back, never sent again, and not said as applied", async () => {
     const fake = settingsGateway({ restartDrops: false });
-    const { client, stamp, state } = await settings({ fake });
-    await client.changeGatewaySetting("gateway.port", 18800, stamp);
+    const { change, client, stamp, state } = await settings({ fake });
+    await change("gateway.port", 18800);
     const patch = fake.gateway.handlers["config.patch"]!;
     fake.gateway.handlers["config.patch"] = (params) => {
       patch(params);
@@ -301,14 +355,16 @@ describe("#794: OpenClaw's settings: changes that restart wait for one Save and 
     };
     await client.saveGatewaySettings(stamp);
     expect(fake.gateway.calls("config.patch")).toHaveLength(1);
-    expect(state()?.save?.status).toBe("saved");
+    // The settings hold what was sent, but nothing says this write put it there.
+    expect(gatewayOf(fake).port).toBe(18800);
+    expect(state()?.save).toMatchObject({ status: "unconfirmed", acknowledged: false });
     expect(state()?.staged).toEqual([]);
   }, 15_000);
 
-  it("applied, but another device's value since: said, with no claim the change holds", async () => {
+  it("saved, then changed on another device: said as saved, with what is there now", async () => {
     const fake = settingsGateway({ restartDrops: false });
-    const { client, stamp, state } = await settings({ fake });
-    await client.changeGatewaySetting("gateway.port", 18800, stamp);
+    const { change, client, stamp, state } = await settings({ fake });
+    await change("gateway.port", 18800);
     const patch = fake.gateway.handlers["config.patch"]!;
     fake.gateway.handlers["config.patch"] = (params) => {
       const answer = patch(params);
@@ -332,14 +388,14 @@ describe("#794: OpenClaw's settings: changes that restart wait for one Save and 
       const answer = get(params) as Config;
       return applied ? answer : { ...answer, appliedConfigHash: "r-old" };
     };
-    const { client, stamp, state } = await settings({ fake, restartMs: 300 });
-    await client.changeGatewaySetting("gateway.port", 18800, stamp);
+    const { change, client, shownStamp, state } = await settings({ fake, restartMs: 300 });
+    await change("gateway.port", 18800);
     applied = false;
-    await client.saveGatewaySettings(stamp);
+    await client.saveGatewaySettings(shownStamp());
     expect(state()?.save?.status).toBe("notApplied");
     applied = true;
 
-    await client.changeGatewaySetting("gateway.port", 18801, stamp);
+    await change("gateway.port", 18801, undefined, shownStamp());
     fake.gateway.refuseConnections = true;
     const patch = fake.gateway.handlers["config.patch"]!;
     fake.gateway.handlers["config.patch"] = (params) => {
@@ -348,31 +404,25 @@ describe("#794: OpenClaw's settings: changes that restart wait for one Save and 
       fake.gateway.dropAll();
       return answer;
     };
-    await client.saveGatewaySettings(stamp);
+    await client.saveGatewaySettings(shownStamp());
     expect(state()?.save?.status).toBe("unreachable");
   }, 15_000);
 
   it("a setting that holds a secret is refused before anything is read back or written", async () => {
     const fake = settingsGateway();
     (fake.config.gateway as Config).auth = { token: REDACTED_SECRET };
-    KINDS["gateway.auth.token"] = "restart";
-    const { client, stamp } = await settings({ fake });
-    await expect(client.changeGatewaySetting("gateway.auth.token", "new", stamp)).rejects.toThrow(
-      "A setting that holds a secret can't be changed here.",
+    const { change } = await settings({ fake });
+    await expect(change("gateway.auth.token", "made-up-token-value")).rejects.toThrow(
+      SECRET_REFUSED,
     );
-    await expect(
-      client.changeGatewaySetting("gateway.port", REDACTED_SECRET, stamp),
-    ).rejects.toThrow();
+    await expect(change("gateway.port", REDACTED_SECRET)).rejects.toThrow();
     expect(fake.gateway.calls("config.patch")).toHaveLength(0);
-    delete KINDS["gateway.auth.token"];
   });
 
   it("nothing is staged or written without admin access", async () => {
-    const { client, fake, stamp } = await settings({
-      scopes: ["operator.read", "operator.write"],
-    });
+    const { change, fake } = await settings({ scopes: ["operator.read", "operator.write"] });
     const reads = fake.gateway.calls("config.get").length;
-    await expect(client.changeGatewaySetting("gateway.port", 18800, stamp)).rejects.toThrow(
+    await expect(change("gateway.port", 18800)).rejects.toThrow(
       "Changing OpenClaw's settings needs admin access.",
     );
     expect(fake.gateway.calls("config.get")).toHaveLength(reads);
@@ -380,10 +430,289 @@ describe("#794: OpenClaw's settings: changes that restart wait for one Save and 
   });
 
   it("the staged edits are kept within their bounds", async () => {
-    const { client, stamp } = await settings();
-    await client.changeGatewaySetting("gateway.port", 18800, stamp);
+    const { change, client } = await settings();
+    await change("gateway.port", 18800);
     const state = client.state;
     expect(enforceState(state).gatewaySettings).toEqual(state.gatewaySettings);
+  });
+});
+
+describe("#794: what a change and its save may write, and what the foot may say", () => {
+  it("1. an edit made from a value another device has changed since waits with both values", async () => {
+    const { change, client, fake, stamp, state } = await settings();
+    const shown = { value: 18790, set: true };
+    // Another device writes between the draw and the edit.
+    otherDeviceWrites(fake, (config) => {
+      (config.gateway as Config).port = 18810;
+    });
+    await expect(change("gateway.port", 18800, shown)).resolves.toBe("staged");
+    expect(state()?.staged[0]).toMatchObject({
+      value: 18800,
+      baseline: { value: 18790, set: true },
+      since: { value: 18810, set: true },
+    });
+    await expect(client.saveGatewaySettings(stamp)).rejects.toThrow(SINCE_CHANGED);
+    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+    // One that would apply at once is refused, and nothing is written.
+    const reaction = { value: "👀", set: true };
+    otherDeviceWrites(fake, (config) => {
+      (config.messages as Config).ackReaction = "👍";
+    });
+    await expect(change("messages.ackReaction", "✅", reaction)).rejects.toThrow(
+      CHANGED_SINCE_SHOWN,
+    );
+    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+    expect((fake.config.messages as Config).ackReaction).toBe("👍");
+  });
+
+  it("2. a late press for a conflict that is no longer the one waiting changes nothing", async () => {
+    const { change, client, fake, stamp, state } = await settings();
+    await change("gateway.port", 18800);
+    otherDeviceWrites(fake, (config) => {
+      (config.gateway as Config).port = 18810;
+    });
+    await expect(client.saveGatewaySettings(stamp)).rejects.toThrow(SINCE_CHANGED);
+    const first = state()!.staged[0]!.since!;
+    expect(first).toEqual({ value: 18810, set: true });
+    // "Use 18800" on the first conflict.
+    client.settleGatewaySetting("gateway.port", "mine", first, 18800);
+    // A second conflict, which the person hasn't seen yet.
+    otherDeviceWrites(fake, (config) => {
+      (config.gateway as Config).port = 18820;
+    });
+    await expect(client.saveGatewaySettings(stamp)).rejects.toThrow(SINCE_CHANGED);
+    expect(state()?.staged[0]?.since).toEqual({ value: 18820, set: true });
+    // A second press of the first conflict's button arrives late: nothing changes.
+    expect(() => client.settleGatewaySetting("gateway.port", "mine", first, 18800)).toThrow(
+      SETTLE_OUT_OF_DATE,
+    );
+    // Nor does one naming another value of the person's own.
+    expect(() =>
+      client.settleGatewaySetting("gateway.port", "mine", { value: 18820, set: true }, 18801),
+    ).toThrow(SETTLE_OUT_OF_DATE);
+    expect(state()?.staged[0]).toMatchObject({
+      baseline: { value: 18810 },
+      since: { value: 18820 },
+    });
+    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+    // The press on the conflict shown now settles it.
+    client.settleGatewaySetting("gateway.port", "mine", { value: 18820, set: true }, 18800);
+    expect(state()?.staged[0]?.baseline).toEqual({ value: 18820, set: true });
+  });
+
+  it("3. a Save pressed before a reconnect sends nothing on the connection that replaced it", async () => {
+    const fake = settingsGateway({ restartDrops: false });
+    const { change, client, shownStamp, state } = await settings({ fake });
+    await change("gateway.port", 18800);
+    const before = shownStamp();
+    await new Promise<void>((done) => setTimeout(done, 5));
+    fake.gateway.dropAll();
+    await until(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.connectedAt !== before.connectedAt,
+    );
+    // The same gateway answers again.
+    expect(client.state.connection.gatewayId).toBe(before.gatewayId);
+    await expect(client.saveGatewaySettings(before)).rejects.toThrow();
+    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+    expect(state()?.staged.map((each) => each.path)).toEqual(["gateway.port"]);
+    // Pressed again on the screen as it is now: it is sent.
+    await client.saveGatewaySettings(shownStamp());
+    expect(fake.gateway.calls("config.patch")).toHaveLength(1);
+  }, 15_000);
+
+  it("4. two Saves released together send one config.patch", async () => {
+    const fake = settingsGateway({ restartDrops: false });
+    const { change, client, stamp } = await settings({ fake });
+    await change("gateway.port", 18800);
+    const plain = fake.gateway.handlers["config.get"]!;
+    const get = held(plain);
+    fake.gateway.handlers["config.get"] = get.handler;
+    const first = client.saveGatewaySettings(stamp);
+    const second = client.saveGatewaySettings(stamp);
+    await until(() => get.waiting() >= 1);
+    fake.gateway.handlers["config.get"] = plain;
+    get.release();
+    const outcomes = await Promise.allSettled([first, second]);
+    expect(outcomes.map((each) => each.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(
+      outcomes.flatMap((each) => (each.status === "rejected" ? [String(each.reason)] : [])),
+    ).toEqual([`Error: ${SAVE_UNDER_WAY}`]);
+    expect(fake.gateway.calls("config.patch")).toHaveLength(1);
+  }, 15_000);
+
+  it("5. without the gateway's revisions, or with another one running, it is never said as applied", async () => {
+    const fake = settingsGateway({ restartDrops: false });
+    const get = fake.gateway.handlers["config.get"]!;
+    let revisions = false;
+    fake.gateway.handlers["config.get"] = (params) => {
+      const answer = get(params) as Config;
+      if (revisions) return answer;
+      const { configRevisionHash: _, appliedConfigHash: __, ...rest } = answer;
+      return rest;
+    };
+    const { change, client, shownStamp, state } = await settings({ fake, restartMs: 300 });
+    await change("gateway.port", 18800);
+    await client.saveGatewaySettings(shownStamp());
+    // The value reads back, but nothing shows it running.
+    expect(state()?.save?.status).toBe("savedUnconfirmed");
+
+    // The answer names no revision: the same.
+    revisions = true;
+    await change("gateway.port", 18801, undefined, shownStamp());
+    const patch = fake.gateway.handlers["config.patch"]!;
+    fake.gateway.handlers["config.patch"] = (params) => {
+      const { hash: _, ...answer } = patch(params) as Config;
+      return answer;
+    };
+    await client.saveGatewaySettings(shownStamp());
+    expect(state()?.save?.status).toBe("savedUnconfirmed");
+
+    // Another write saved and running since, with this one's value: not this write's revision.
+    fake.gateway.handlers["config.patch"] = (params) => {
+      const answer = patch(params);
+      otherDeviceWrites(fake, (config) => {
+        (config.messages as Config).ackReaction = "👍";
+      });
+      return answer;
+    };
+    await change("gateway.port", 18802, undefined, shownStamp());
+    await client.saveGatewaySettings(shownStamp());
+    expect(state()?.save?.status).toBe("savedUnconfirmed");
+    expect(gatewayOf(fake).port).toBe(18802);
+  }, 15_000);
+
+  it("6. a credential nested under a setting that isn't one is refused, and nothing of it is kept", async () => {
+    const { change, client, fake } = await settings();
+    const credential = "made-up-header-value-0000";
+    for (const value of [
+      // The schema marks the field sensitive.
+      { endpoint: { url: "https://relay.example.test", header: credential } },
+      // Its name says so, as OpenClaw's own redaction reads names.
+      { name: "relay", auth: { apiKey: credential } },
+    ]) {
+      await expect(change("hooks.relay", value)).rejects.toThrow(SECRET_REFUSED);
+    }
+    expect(client.state.gatewaySettings?.staged ?? []).toEqual([]);
+    expect(JSON.stringify(client.state)).not.toContain(credential);
+    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+    // The bridge refuses the redaction marker anywhere inside a value too.
+    expect(() =>
+      parseBridgeCommand({
+        type: "changeGatewaySetting",
+        path: "hooks.relay",
+        value: { endpoint: { header: REDACTED_SECRET } },
+        shown: { value: null, set: false },
+        stamp: { gatewayId: "gateway-a", target: 1, connectedAt: 1 },
+      }),
+    ).toThrow();
+  });
+
+  it("9. a setting another part of Clawtrate writes, or one OpenClaw doesn't have, is refused before anything is kept", async () => {
+    const { change, client, fake } = await settings();
+    for (const path of [
+      "agents.defaults.model",
+      "agents.defaults.model.primary",
+      "agents.defaults",
+      "agents",
+      "agents.entries.juniper.tools.exec",
+      "auth.order",
+      "plugins.entries.clawtrate-bots.enabled",
+      "channels.telegram",
+      "commands.ownerAllowFrom",
+      "bindings",
+    ])
+      await expect(change(path, "x"), path).rejects.toThrow(/This setting is changed in /);
+    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+    await expect(change("nothing.here", 1)).rejects.toThrow("OpenClaw doesn't have that setting.");
+    expect(client.state.gatewaySettings?.staged ?? []).toEqual([]);
+    expect(ownedElsewhere("agents.defaults.timeoutSeconds")).toBeNull();
+    expect(ownedElsewhere("plugins.entries.web-search.enabled")).toBeNull();
+    expect(ownedElsewhere("gateway.port")).toBeNull();
+    expect(ownedElsewhere("agents.defaults.model")).toBe("Models");
+  });
+});
+
+/** An engine on its own, with its context in the test's hands. */
+function engineWith(options: {
+  request: (method: string, params: unknown) => Promise<unknown>;
+  admin?: () => boolean;
+  scrub?: (text: string) => string;
+}) {
+  let state: GatewaySettingsState = initialGatewaySettings;
+  let ids = 0;
+  const engine = new GatewaySettingsEngine({
+    request: options.request,
+    get: () => state,
+    update: (change) => {
+      state = change(state);
+    },
+    connected: () => true,
+    admin: options.admin ?? (() => true),
+    gatewayNow: () => "gateway-a",
+    socketEpoch: () => 1,
+    serverVersion: () => "2026.11.12",
+    now: () => Date.now(),
+    randomId: () => `save-${(ids += 1)}`,
+    scrub: options.scrub ?? ((text) => text),
+    waits: () => ({ restartMs: 200, pauseMs: 5 }),
+  });
+  return { engine, state: () => state };
+}
+
+const config = { gateway: { port: 18790 } };
+const answers = (patch: () => unknown) => async (method: string) => {
+  if (method === "config.get")
+    return { config, hash: "h1", configRevisionHash: "r1", appliedConfigHash: "r1" };
+  if (method === "config.schema.lookup") return { reloadKind: "restart", children: [] };
+  if (method === "config.patch") return patch();
+  throw new Error(method);
+};
+
+describe("#794: the engine's own guards", () => {
+  it("7. a refusal crosses the bridge only as the scrubbed, bounded words kept", async () => {
+    const credential = "made-up-credential-1111";
+    const raw = `invalid config: gateway.port rejected for ${credential}`;
+    const { engine, state } = engineWith({
+      request: answers(() => {
+        throw new GatewayProtocolRequestError({ code: "INVALID_REQUEST", message: raw });
+      }),
+      scrub: (text) => text.split(credential).join("[credential]"),
+    });
+    await engine.change("gateway.port", 18800, { value: 18790, set: true });
+    const refused = await engine.save().then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(refused).toBeInstanceOf(Error);
+    expect(refused).not.toBeInstanceOf(GatewayProtocolRequestError);
+    expect((refused as Error).message).toBe(
+      "invalid config: gateway.port rejected for [credential]",
+    );
+    expect(JSON.stringify(state())).not.toContain(credential);
+  });
+
+  it("8. admin access gone during the fresh read: nothing is sent and the changes keep waiting", async () => {
+    let admin = true;
+    let patches = 0;
+    const plain = answers(() => {
+      patches += 1;
+      return { ok: true, hash: "h2" };
+    });
+    const { engine, state } = engineWith({
+      request: async (method) => {
+        // The grant goes while the save reads the config.
+        if (method === "config.get" && state().staged.length > 0) admin = false;
+        return plain(method);
+      },
+      admin: () => admin,
+    });
+    await engine.change("gateway.port", 18800, { value: 18790, set: true });
+    await expect(engine.save()).rejects.toThrow("Changing OpenClaw's settings needs admin access.");
+    expect(patches).toBe(0);
+    expect(state().staged.map((each) => each.path)).toEqual(["gateway.port"]);
+    expect(state().save).toBeNull();
   });
 });
 
@@ -426,26 +755,49 @@ describe("#794: a settings patch", () => {
     });
   });
 
-  it("the bridge takes a setting's key and a JSON value, and refuses the secret marker", () => {
-    const stamp = { gatewayId: "gateway-a", target: 1 };
+  it("the bridge takes a setting's key, a JSON value, what was shown and the connection, and refuses the secret marker", () => {
+    const stamp = { gatewayId: "gateway-a", target: 1, connectedAt: 1_000 };
+    const shown = { value: 18790, set: true };
     expect(
       parseBridgeCommand({
         type: "changeGatewaySetting",
         path: "gateway.port",
         value: 18800,
+        shown,
         stamp,
       }),
-    ).toEqual({ type: "changeGatewaySetting", path: "gateway.port", value: 18800, stamp });
+    ).toEqual({ type: "changeGatewaySetting", path: "gateway.port", value: 18800, shown, stamp });
     for (const bad of [
-      { path: "gateway..port", value: 1 },
-      { path: "__proto__.x", value: 1 },
-      { path: "gateway.port", value: REDACTED_SECRET },
-      { path: "gateway.port", value: { token: REDACTED_SECRET } },
-      { path: "gateway.port", value: "x".repeat(2_001) },
+      { path: "gateway..port", value: 1, shown },
+      { path: "__proto__.x", value: 1, shown },
+      { path: "gateway.port", value: REDACTED_SECRET, shown },
+      { path: "gateway.port", value: { token: REDACTED_SECRET }, shown },
+      { path: "gateway.port", value: "x".repeat(2_001), shown },
+      { path: "gateway.port", value: 1 },
+      { path: "gateway.port", value: 1, shown: { value: REDACTED_SECRET, set: true } },
     ])
       expect(() => parseBridgeCommand({ type: "changeGatewaySetting", ...bad, stamp })).toThrow();
+    expect(parseBridgeCommand({ type: "saveGatewaySettings", stamp })).toEqual({
+      type: "saveGatewaySettings",
+      stamp,
+    });
     expect(() =>
-      parseBridgeCommand({ type: "settleGatewaySetting", path: "gateway.port", keep: "both" }),
+      parseBridgeCommand({
+        type: "saveGatewaySettings",
+        stamp: { ...stamp, connectedAt: "now" },
+      }),
+    ).toThrow();
+    expect(() =>
+      parseBridgeCommand({
+        type: "settleGatewaySetting",
+        path: "gateway.port",
+        keep: "both",
+        since: shown,
+        value: 1,
+      }),
+    ).toThrow();
+    expect(() =>
+      parseBridgeCommand({ type: "settleGatewaySetting", path: "gateway.port", keep: "mine" }),
     ).toThrow();
   });
 });

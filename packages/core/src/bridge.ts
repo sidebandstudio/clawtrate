@@ -51,7 +51,7 @@ import {
 import { MAX_TASK_LABEL_CHARS, type ArchivedList, type ArchiveResult } from "./task-actions.ts";
 import { MAX_MESSAGE_LINE_CHARS } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
-import type { ClawtrateState, GatewayStamp, TranscriptItem } from "./types.ts";
+import type { ClawtrateState, GatewayStamp, ReadStamp, TranscriptItem } from "./types.ts";
 import type { MissingStep } from "./accounts.ts";
 import type { InstallAction, SetupHost, SetupOffer } from "./setup.ts";
 import {
@@ -93,6 +93,7 @@ import {
   MAX_SETTING_LABEL_CHARS,
   MAX_SETTING_VALUE_CHARS,
   settingPathProblem,
+  type ReadValue,
   type SettingValue,
 } from "./gateway-settings.ts";
 import {
@@ -473,18 +474,29 @@ export type BridgeCommand =
       changeId?: string;
     }
   | { type: "putBackModelDefaults"; stamp: GatewayStamp; changeId: string; restart?: boolean }
-  /** Settings › OpenClaw (gateway-settings.md sections 5 and 7): one edit of one setting. */
+  /**
+   * Settings › OpenClaw (gateway-settings.md sections 5 and 7): one edit of one setting, with the
+   * value its control was drawn from, on the connection the screen was drawn on.
+   */
   | {
       type: "changeGatewaySetting";
       path: string;
       value: SettingValue;
+      shown: ReadValue;
       label?: string;
-      stamp: GatewayStamp;
+      stamp: ReadStamp;
     }
-  /** Save and restart: every waiting edit, in one write. */
-  | { type: "saveGatewaySettings"; stamp: GatewayStamp }
+  /** Save and restart: every waiting edit, in one write, on the connection the screen showed. */
+  | { type: "saveGatewaySettings"; stamp: ReadStamp }
   | { type: "discardGatewaySettings" }
-  | { type: "settleGatewaySetting"; path: string; keep: "mine" | "theirs" }
+  /** Keep one value of the conflict the screen showed: the other device's and the edit's own. */
+  | {
+      type: "settleGatewaySetting";
+      path: string;
+      keep: "mine" | "theirs";
+      since: ReadValue;
+      value: SettingValue;
+    }
   /**
    * Put back the model a setup sign-in gave a bot (#932): `before` again, only while the bot still
    * has `after`.
@@ -1417,6 +1429,22 @@ function gatewayStampOf(value: unknown): GatewayStamp {
   };
 }
 
+/** A stamp with the connection (its hello's `connectedAt`) the screen was drawn on. */
+function readStampOf(value: unknown): ReadStamp {
+  const stamp = record(value, "gateway stamp");
+  const connectedAt = stamp.connectedAt;
+  if (connectedAt !== null && (typeof connectedAt !== "number" || !Number.isFinite(connectedAt)))
+    throw new Error("invalid gateway stamp");
+  return { ...gatewayStampOf(stamp), connectedAt };
+}
+
+/** A setting's value as a screen showed it, and whether the config held it. */
+function readValueOf(value: unknown): ReadValue {
+  const shown = record(value, "shown value");
+  if (typeof shown.set !== "boolean") throw new Error("invalid shown value");
+  return { value: settingValueOf(shown.value), set: shown.set };
+}
+
 function routineFields(value: Record<string, unknown>): RoutineFields {
   return {
     name: shortText(value.name, 256, "name"),
@@ -1653,17 +1681,24 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "changeGatewaySetting",
         path: settingPath(command.path),
         value,
+        shown: readValueOf(command.shown),
         ...(command.label === undefined ? {} : { label: settingLabel(command.label) }),
-        stamp: gatewayStampOf(command.stamp),
+        stamp: readStampOf(command.stamp),
       };
     }
     case "saveGatewaySettings":
-      return { type: "saveGatewaySettings", stamp: gatewayStampOf(command.stamp) };
+      return { type: "saveGatewaySettings", stamp: readStampOf(command.stamp) };
     case "discardGatewaySettings":
       return { type: "discardGatewaySettings" };
     case "settleGatewaySetting":
       if (command.keep !== "mine" && command.keep !== "theirs") throw new Error("invalid choice");
-      return { type: "settleGatewaySetting", path: settingPath(command.path), keep: command.keep };
+      return {
+        type: "settleGatewaySetting",
+        path: settingPath(command.path),
+        keep: command.keep,
+        since: readValueOf(command.since),
+        value: settingValueOf(command.value),
+      };
     case "putBackModelDefaults":
       return {
         type: "putBackModelDefaults",
@@ -2821,6 +2856,7 @@ class ViewerSession implements BridgeSession {
         return client.changeGatewaySetting(
           command.path,
           command.value,
+          command.shown,
           command.stamp,
           command.label,
         );
@@ -2829,7 +2865,12 @@ class ViewerSession implements BridgeSession {
       case "discardGatewaySettings":
         return client.discardGatewaySettings();
       case "settleGatewaySetting":
-        return client.settleGatewaySetting(command.path, command.keep);
+        return client.settleGatewaySetting(
+          command.path,
+          command.keep,
+          command.since,
+          command.value,
+        );
       case "putBackModel":
         return client.putBackModel(command.botId, command.before, command.after, command.stamp);
       case "setBotEffort":

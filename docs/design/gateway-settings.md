@@ -167,17 +167,18 @@ Read everything above that is `operator.read`: the redacted config, the schema, 
 
 **Proposed: one writer for each setting.** A new core module, `gateway-settings.ts`, owns reading the config and schema, the draft, the write with `baseHash`, the read-back and the restart watch. It owns no setting that another engine already writes. It holds one table, **owners**, from a path prefix to the engine that writes it and the Settings section that shows it:
 
-| Path                                                       | Owner                                 | Shown in                     |
-| ---------------------------------------------------------- | ------------------------------------- | ---------------------------- |
-| `agents.entries.<bot>.model`, `thinkingDefault`, `auth.*`  | `accounts-engine.ts`                  | the bot's settings, Accounts |
-| `agents.defaults.model`, `agents.defaults.thinkingDefault` | `accounts-engine.ts`, extended (§4.1) | Models                       |
-| `agents.entries.<bot>.heartbeat`                           | `check-ins.ts`                        | Check-ins                    |
-| `agents.entries.<bot>.tools.exec`                          | `machines.ts`                         | Machines                     |
-| `plugins.entries.clawtrate-*`                              | that plugin's own method              | Plugins                      |
-| `channels.*`, `bindings`, `commands.ownerAllowFrom`        | `gateway-settings.ts`, Chat apps      | Chat apps                    |
-| everything else                                            | `gateway-settings.ts`                 | All OpenClaw settings        |
+| Path                                                                                         | Owner                                 | Shown in              |
+| -------------------------------------------------------------------------------------------- | ------------------------------------- | --------------------- |
+| `agents.entries.<bot>`, `agents.entries.<bot>.model`, `agents.entries.<bot>.thinkingDefault` | `accounts-engine.ts`, `bot-names.ts`  | the bot's settings    |
+| `auth.*`                                                                                     | `accounts-engine.ts`                  | Accounts              |
+| `agents.defaults.model`, `agents.defaults.thinkingDefault`                                   | `accounts-engine.ts`, extended (§4.1) | Models                |
+| `agents.entries.<bot>.heartbeat`                                                             | `check-ins.ts`                        | Check-ins             |
+| `agents.entries.<bot>.tools.exec`                                                            | `machines.ts`                         | Machines              |
+| `plugins.entries.clawtrate-*`                                                                | that plugin's own method              | Plugins               |
+| `channels.*`, `bindings`, `commands.ownerAllowFrom`                                          | `gateway-settings.ts`, Chat apps      | Chat apps             |
+| everything else the gateway's schema has                                                     | `gateway-settings.ts`                 | All OpenClaw settings |
 
-All OpenClaw settings shows an owned path read-only, with its value and a link to the section that owns it ("Change in Models"). A change from a bot (section 8) is routed by the same table. A test fails if two engines' write paths overlap.
+All OpenClaw settings shows an owned path read-only, with its value and a link to the section that owns it ("Change in Models"). A change from a bot (section 8) is routed by the same table. **Built (step 2):** `SETTINGS_OWNED_ELSEWHERE` in `gateway-settings.ts` is this table's first seven rows, and a test fails when the two differ. The engine refuses, before anything is kept, a setting in those rows, one under them, and one that holds them (`agents`, `agents.defaults`), with "This setting is changed in Models." It refuses a setting the gateway's schema doesn't have ("OpenClaw doesn't have that setting.").
 
 ## 3. Where it lives in Settings
 
