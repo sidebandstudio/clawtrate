@@ -179,6 +179,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_QUESTION_CHARS` 2,048: questions
   - `MAX_RECORD_CHARS` 2,048: records as received
   - `MAX_RUN_TEXT_CHARS` 16,384: a run's text
+  - `MAX_SETUP_CODE_HOST_CHARS` 253: the host name a pasted setup code's screen keeps, as read from the code
   - `MAX_STEP_BODY_CHARS` 2,048: step texts
   - `MAX_TASK_LINE_CHARS` 1,024: task lines
   - `MAX_TEXT_BLOCK_CHARS` 16,384: a history item's text blocks, the words of a person's message or a bot's reply, as much as the live reply keeps, so a reply does not lose its end when history's row takes the live one's place, and the history page asks `chat.history` for that much text a row (`maxChars`, with a tool's plain-text result at the gateway's default 8,000, `toolResultMaxChars`) (#1257)
@@ -247,7 +248,9 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_PHONE_CODE_LIFE_MS` 660,000: how far ahead a phone code's expiry may be when it is taken, in milliseconds (OpenClaw's codes live 10 minutes)
   - `MAX_PREVIEW_CHARS` 262,144: characters of a handed-over text file the Work pane draws, cut before Markdown or lines are built
   - `MAX_PREVIEW_LINES` 5,000: lines of a handed-over text file the Work pane draws
+  - `MAX_SETUP_CODE_TEXT_CHARS` 8,192: the text pasted as a setup code that the bridge takes to the host, the parser's own limit (refused when longer, never cut)
   - `MAX_STREAMS_PER_TASK` 2: streaming runs whose text is kept per task
+  - `MAX_TRIED_CODES` 32: digests of pasted setup codes one run of the desktop app remembers having tried, each until the code expires, in memory only
   - `MAX_VIEWER_OPEN_TASKS` 4: open tasks per viewer, also the most a host may set (`BridgePolicy.maxOpenTasks`)
   - `MAX_VIEWER_PENDING_COMMANDS` 16: commands in flight per viewer
 
