@@ -161,3 +161,62 @@ test("F-627: New bot with a job: its first conversation sets it up, and a second
   expect(saw.system, "the scripted model saw the second chat's turn").not.toBeNull();
   expect(saw.system).toContain(JOB);
 });
+
+test("F-627: a bot made without a job: its conversation says so, Settings sets one, and Ask sends the first message", async () => {
+  const name = `Heron ${STAMP}`;
+  const created = await admin.request<{ agentId: string }>("agents.create", {
+    name,
+    model: "scripted/dev-1",
+  });
+  made.add(created.agentId);
+  const id = created.agentId;
+  const row = page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  await expect(row).toHaveCount(1, { timeout: 60_000 });
+  await row.click();
+
+  // The main conversation says so, quietly: the composer stays.
+  const line = page.getByTestId("job-line");
+  await expect(line).toContainText(`${name} has no job yet.`, { timeout: 30_000 });
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await line.getByRole("button", { name: "Set what it's for" }).click();
+  const jobRow = page.getByTestId("bot-job");
+  const empty = jobRow.getByRole("button", { name: "What it's for: Not set yet. Change" });
+  await expect(empty).toBeFocused({ timeout: 30_000 });
+
+  // Admin, asked for as a person asks, when this page doesn't have it yet.
+  await empty.click();
+  const field = page.getByRole("textbox", { name: `What ${name} is for` });
+  await field.fill(JOB);
+  await field.press("Enter");
+  const askAdmin = page.getByRole("button", { name: "Request admin access" }).first();
+  if (await askAdmin.isVisible().catch(() => false)) {
+    await askAdmin.click();
+    await approve();
+  }
+  await expect(jobRow).toContainText(JOB, { timeout: 30_000 });
+  await expect
+    .poll(
+      async () =>
+        (
+          await admin.request<{ file: { content: string } }>("agents.files.get", {
+            agentId: id,
+            name: "AGENTS.md",
+          })
+        ).file.content,
+      { timeout: 30_000 },
+    )
+    .toContain(`# Agent purpose\n\n${JOB}\n`);
+  await expect(line).toHaveCount(0);
+
+  // Saving sent nothing; Ask sends the first message once.
+  const main = `agent:${id}:main`;
+  expect((await modelSaw(main)).user).toBeNull();
+  await jobRow.getByRole("button", { name: `Ask ${name} to set up` }).click();
+  const mine = page.locator('.msg[data-role="user"]');
+  await expect(mine).toHaveCount(1, { timeout: 60_000 });
+  await expect(mine).toContainText(`What you're for: ${JOB}`);
+  await expect
+    .poll(async () => (await modelSaw(main)).user ?? "", { timeout: 60_000 })
+    .toContain(`What you're for: ${JOB}`);
+  await expect(page.getByText(NO_REPLY_WRITTEN).first()).toBeVisible({ timeout: 90_000 });
+});
