@@ -450,6 +450,7 @@ import {
   initialGatewaySettings,
   type ReadValue,
   type SettingChange,
+  type SettingsStamp,
   type SettingValue,
 } from "./gateway-settings.ts";
 import {
@@ -511,6 +512,16 @@ import {
 } from "./computer.ts";
 import { readMachine, type MachineFacts } from "./machine.ts";
 import {
+  isLoopbackOnlyRefusal,
+  phoneCodeOf,
+  phoneCodeUseOf,
+  type PhoneCodeAnswer,
+  type PhoneCodeFailure,
+  type PhoneCodeRead,
+  type PhoneCodeRemoval,
+  type PhoneCodeUse,
+} from "./phone-code.ts";
+import {
   CONNECTION_CHANGED_AFTER_SEND,
   gatewayStamp,
   initialConnectionState,
@@ -520,6 +531,7 @@ import {
   type ClawtrateState,
   type ConnectionState,
   type GatewayStamp,
+  type PhoneStamp,
   type ReadStamp,
   type DiscoveryState,
   type MessageReaction,
@@ -2260,6 +2272,8 @@ export class ClawtrateClient {
   private searches = 0;
   /** Changes with every hello and every close, so work started on one connection never runs on the next. */
   private epoch = 0;
+  /** Hellos this client has had (`ConnectionState.hello`): a count, never a clock value. */
+  private hellos = 0;
   /**
    * The host's target (`ConnectionState.target`): raised when the host is pointed at a gateway
    * anew, kept across reconnects to the same one. Never lowered, so no earlier screen matches.
@@ -9083,7 +9097,7 @@ export class ClawtrateClient {
     path: string,
     value: SettingValue,
     shown: ReadValue,
-    stamp: ReadStamp,
+    stamp: SettingsStamp,
     label?: string | null,
   ): Promise<SettingChange> {
     const guard = await this.requireShownConnection(stamp);
@@ -9094,25 +9108,39 @@ export class ClawtrateClient {
    * Save and restart: every waiting edit in one write, on the gateway and the connection the
    * screen showed. A press from before a reconnect sends nothing, whichever gateway answers now.
    */
-  async saveGatewaySettings(stamp: ReadStamp): Promise<void> {
+  async saveGatewaySettings(stamp: SettingsStamp): Promise<void> {
     const guard = await this.requireShownConnection(stamp);
     return this.gatewaySettings.save(guard);
   }
 
   /**
-   * A write from a screen drawn on one connection (its hello's `connectedAt`): refused unless that
-   * connection is still the one open and its gateway the screen's, and each later step is sent
-   * only on it.
+   * Whether the connection open now is the one a settings screen was drawn on: its hello count
+   * (never a clock value), the gateway it named and the host's target.
    */
-  private async requireShownConnection(stamp: ReadStamp): Promise<(sent: boolean) => void> {
-    const shownOn = () =>
-      stamp.connectedAt !== null && stamp.connectedAt === this.state.connection.connectedAt;
-    if (!shownOn()) throw new Error(CONNECTION_CHANGED);
+  private shownOn(stamp: SettingsStamp): boolean {
+    const connection = this.state.connection;
+    return (
+      connection.status === "connected" &&
+      connection.hello === stamp.hello &&
+      stamp.gatewayId !== null &&
+      connection.gatewayId === stamp.gatewayId &&
+      this.target === stamp.target
+    );
+  }
+
+  /**
+   * A write from a screen drawn on one connection: refused unless that connection is still the
+   * one open and its gateway the screen's, and each later step (after the fresh read, as the edit
+   * is kept, right before the patch leaves) is taken only on it.
+   */
+  private async requireShownConnection(stamp: SettingsStamp): Promise<(sent: boolean) => void> {
+    if (!this.shownOn(stamp)) throw new Error(CONNECTION_CHANGED);
     const sameSocket = this.sameConnection(stamp);
     await this.requireSameGateway(stamp);
     const guard = (sent: boolean) => {
       sameSocket(sent);
-      if (!shownOn()) throw new Error(sent ? CONNECTION_CHANGED_AFTER_SEND : CONNECTION_CHANGED);
+      if (!this.shownOn(stamp))
+        throw new Error(sent ? CONNECTION_CHANGED_AFTER_SEND : CONNECTION_CHANGED);
     };
     guard(false);
     return guard;
@@ -9125,15 +9153,19 @@ export class ClawtrateClient {
 
   /**
    * A waiting edit another device changed since: keep this device's value, or theirs. The press
-   * names the conflict it answers: the other device's value and the edit's own.
+   * names the conflict it answers (the other device's value and the edit's own) and the
+   * connection its screen was drawn on.
    */
   settleGatewaySetting(
     path: string,
     keep: "mine" | "theirs",
     since: ReadValue,
     value: SettingValue,
+    stamp: SettingsStamp,
   ): void {
-    this.gatewaySettings.settle(path, keep, since, value);
+    this.gatewaySettings.settle(path, keep, since, value, () => {
+      if (!this.shownOn(stamp)) throw new Error(CONNECTION_CHANGED);
+    });
   }
 
   /** Put back what the last Models change replaced, while its settings still match (section 6). */
@@ -9487,6 +9519,156 @@ export class ClawtrateClient {
     if (stamp === undefined) return this.machines.removeDevice(deviceId);
     await this.requireSameGateway(stamp);
     return this.machines.removeDevice(deviceId);
+  }
+
+  // Connect a phone (`phone-code.ts`, F-506) ---------------------------------------------
+  //
+  // Each of the three answers a value and never throws: no words of the gateway's or the engine's
+  // leave here. Each sends only on the connection `stamp` names (its hello count) and only while
+  // `caller` (the page that asked) is still there, both checked with no wait between the check and
+  // the send, and again before the answer goes back.
+
+  /**
+   * A limited setup code for a phone, made by the gateway (`device.pair.setupCode`). The host asks
+   * only after its own dialog. The code is the answer alone: it is not put in state, storage or a
+   * log line here.
+   */
+  async makePhoneCode(
+    stamp: PhoneStamp,
+    caller: () => boolean = () => true,
+  ): Promise<PhoneCodeAnswer> {
+    const here = await this.phoneCodeReady(stamp, caller);
+    if (typeof here === "string") return { kind: here };
+    let result: unknown;
+    try {
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return { kind: lost };
+      const sent = this.request("device.pair.setupCode", {
+        bootstrapProfile: "limited",
+        includeQr: false,
+      });
+      result = await sent;
+    } catch (error) {
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return { kind: lost };
+      return isLoopbackOnlyRefusal(error) ? { kind: "loopback" } : { kind: "refused" };
+    }
+    const lost = this.phoneCodeLost(here, caller);
+    if (lost) return { kind: lost };
+    return phoneCodeOf(result, this.now());
+  }
+
+  /** What became of the code `setupId` (`device.pair.setupStatus`). */
+  async readPhoneCodeUse(
+    setupId: string,
+    stamp: PhoneStamp,
+    caller: () => boolean = () => true,
+  ): Promise<PhoneCodeRead> {
+    const here = await this.phoneCodeReady(stamp, caller);
+    if (typeof here === "string") return { kind: here };
+    const use = await this.phoneCodeUse(setupId, here, caller);
+    return typeof use === "string" ? { kind: use } : { kind: "read", use };
+  }
+
+  /**
+   * Remove the device the code `setupId` let in: only once the gateway, read on this same
+   * connection, names `deviceId` as the device that used exactly this code; then
+   * `device.pair.remove`, and the paired list read back on the same connection without it.
+   */
+  async removePhoneCodeDevice(
+    setupId: string,
+    deviceId: string,
+    stamp: PhoneStamp,
+    caller: () => boolean = () => true,
+  ): Promise<PhoneCodeRemoval> {
+    const here = await this.phoneCodeReady(stamp, caller);
+    if (typeof here === "string") return { kind: here };
+    const use = await this.phoneCodeUse(setupId, here, caller);
+    if (typeof use === "string") return { kind: use };
+    if (!use.used || use.deviceId !== deviceId || deviceId === this.state.connection.deviceId)
+      return { kind: "failed" };
+    try {
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return { kind: lost };
+      const sent = this.request("device.pair.remove", { deviceId });
+      await sent;
+    } catch {
+      // Refused, or its answer lost: the read back below says whether it is gone.
+    }
+    let listed: unknown;
+    try {
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return { kind: lost };
+      const sent = this.deviceApprovals.listDevices();
+      listed = await sent;
+    } catch {
+      const lost = this.phoneCodeLost(here, caller);
+      return { kind: lost ?? "failed" };
+    }
+    const lost = this.phoneCodeLost(here, caller);
+    if (lost) return { kind: lost };
+    const paired = asRecord(listed)?.paired;
+    if (!Array.isArray(paired)) return { kind: "failed" };
+    return paired.some((row) => asRecord(row)?.deviceId === deviceId)
+      ? { kind: "failed" }
+      : { kind: "removed" };
+  }
+
+  /** `device.pair.setupStatus` for `setupId`, sent and answered on the connection `here` names. */
+  private async phoneCodeUse(
+    setupId: string,
+    here: () => boolean,
+    caller: () => boolean,
+  ): Promise<PhoneCodeUse | PhoneCodeFailure> {
+    let result: unknown;
+    try {
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return lost;
+      const sent = this.request("device.pair.setupStatus", { setupId });
+      result = await sent;
+    } catch {
+      return this.phoneCodeLost(here, caller) ?? "failed";
+    }
+    return this.phoneCodeLost(here, caller) ?? phoneCodeUseOf(result, setupId);
+  }
+
+  /**
+   * The connection a phone code belongs to, after the one wait before any send (the gateway's
+   * identity): admin on a host that writes, the gateway `stamp` names, and the very connection
+   * (its hello count) it was read on. A check of it, or why there is none.
+   */
+  private async phoneCodeReady(
+    stamp: PhoneStamp,
+    caller: () => boolean,
+  ): Promise<(() => boolean) | PhoneCodeFailure> {
+    const epoch = this.epoch;
+    const here = () =>
+      this.epoch === epoch &&
+      this.state.connection.status === "connected" &&
+      this.state.connection.hello === stamp.hello;
+    try {
+      this.requirePhoneCodeAccess();
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return lost;
+      await this.requireSameGateway(stamp);
+    } catch {
+      return this.phoneCodeLost(here, caller) ?? "failed";
+    }
+    return this.phoneCodeLost(here, caller) ?? here;
+  }
+
+  /** Why nothing may be sent or handed back now: the page left, or the connection is another. */
+  private phoneCodeLost(here: () => boolean, caller: () => boolean): PhoneCodeFailure | null {
+    if (!caller()) return "gone";
+    if (!here()) return "ended";
+    return null;
+  }
+
+  /** Making and following a code needs admin on a host that writes (the gateway's own rule). */
+  private requirePhoneCodeAccess(): void {
+    if (this.options.readOnly) throw new Error("This host only reads; it makes no codes.");
+    if (!this.holds(ADMIN_SCOPE) || !this.state.connection.scopes.includes(ADMIN_SCOPE))
+      throw new Error("Making a code for a phone needs admin access.");
   }
 
   // Deleting a bot (`bot-delete.ts`) ------------------------------------------------------
@@ -11849,6 +12031,7 @@ export class ClawtrateClient {
       onHello: (hello) => {
         if (generation !== this.generation) return;
         this.epoch += 1;
+        this.hellos += 1;
         this.endConnection();
         this.attemptGreeted = true;
         if (hello.protocol !== PROTOCOL_VERSION) {
@@ -12381,6 +12564,7 @@ export class ClawtrateClient {
       error: null,
       retryAt: null,
       connectedAt: this.now(),
+      hello: this.hellos,
       restart: null,
       paired: true,
       sendLimits: this.sendLimits(),

@@ -154,12 +154,14 @@ export function useSettingsFoot({
     requestAnimationFrame(() =>
       (line.current ?? document.getElementById("b-section-title"))?.focus(),
     );
-  // The screen as it was drawn: a press from before a reconnect is refused, not sent on the new one.
+  // The screen as it was drawn, on its connection (its hello count): a press from before a
+  // reconnect is refused, not sent on the new one.
   const shown = shownStamp(connection);
+  const hello = connection.hello;
   const saveAll = async () => {
     await run(async () => ({
       type: "saveGatewaySettings",
-      stamp: { ...(await screenStamp(bridge, shown)), connectedAt: shown.connectedAt },
+      stamp: { ...(await screenStamp(bridge, shown)), hello },
     }));
     refocus();
   };
@@ -168,7 +170,8 @@ export function useSettingsFoot({
     announce("Not changed");
     refocus();
   };
-  // Each press names the conflict its row showed: a late one for another changes nothing.
+  // Each press names the conflict its row showed, and its connection: a late one for another
+  // changes nothing.
   const settle = (edit: StagedSetting, keep: "mine" | "theirs") =>
     edit.since &&
     void run(async () => ({
@@ -177,6 +180,7 @@ export function useSettingsFoot({
       keep,
       since: edit.since!,
       value: edit.value,
+      stamp: { ...(await screenStamp(bridge, shown)), hello },
     }));
 
   const said = refused ?? (save ? saveLine(save, version) : null);

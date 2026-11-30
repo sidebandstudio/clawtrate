@@ -83,9 +83,8 @@ test.describe("Settings › OpenClaw's foot in the fixture", () => {
       since: { value: 18810, set: true },
       value: 18800,
     });
-    expect(sent[1]).toMatchObject({
-      stamp: { gatewayId: expect.any(String), connectedAt: expect.any(Number) },
-    });
+    expect(sent[0]).toMatchObject({ stamp: { gatewayId: expect.any(String), hello: 1 } });
+    expect(sent[1]).toMatchObject({ stamp: { gatewayId: expect.any(String), hello: 1 } });
   });
 
   test("Discard sets the changes aside, writes nothing, and focus goes to the section's heading", async ({

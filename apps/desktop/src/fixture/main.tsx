@@ -126,6 +126,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   fullPairing: params.get("full") === "1",
   device: params.get("device"),
   deviceRead: params.get("deviceread"),
+  phone: params.get("phone"),
   gatewayName: params.get("gatewayName"),
   showGatewayBot: params.get("gatewaybot") === "on",
   taskModel: params.get("taskmodel"),

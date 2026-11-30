@@ -15,6 +15,13 @@ import { GatewayProtocolRequestError } from "@openclaw/gateway-client/browser";
 import { isCertainRefusal } from "./accounts-engine.ts";
 import { openClawAtLeast } from "./gateway-version.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
+import type { GatewayStamp } from "./types.ts";
+
+/**
+ * Where a settings screen was drawn: the gateway, the host's target and the connection's hello
+ * count (`ConnectionState.hello`), which two connections never share, unlike a clock value.
+ */
+export type SettingsStamp = GatewayStamp & { hello: number };
 
 /** At most this many edits wait for one Save and restart. */
 export const MAX_STAGED_SETTINGS = 20;
@@ -623,6 +630,8 @@ export class GatewaySettingsEngine {
       return "applied";
     }
     this.refuseOverlap(path);
+    // Still the connection the screen was drawn on, as the edit is kept.
+    beforeSend?.(false);
     const staged = this.ctx.get().staged;
     const earlier = staged.find((each) => each.path === path);
     // The baseline is what the person saw: the gateway's value now never takes its place.
@@ -687,7 +696,14 @@ export class GatewaySettingsEngine {
    * conflict it answers (the other device's value and the edit's own): for any other, nothing
    * changes and the one waiting stays on screen.
    */
-  settle(path: string, keep: "mine" | "theirs", since: ReadValue, value: SettingValue): void {
+  settle(
+    path: string,
+    keep: "mine" | "theirs",
+    since: ReadValue,
+    value: SettingValue,
+    sameConnection?: (sent: boolean) => void,
+  ): void {
+    sameConnection?.(false);
     if (this.writing || this.saveUnderWay()) throw new Error(SAVE_UNDER_WAY);
     const edit = this.ctx.get().staged.find((each) => each.path === path);
     if (!edit?.since) throw new Error("That change has nothing to settle.");

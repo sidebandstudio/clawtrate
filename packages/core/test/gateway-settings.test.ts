@@ -8,10 +8,10 @@
 // `details.issues`. Every credential here is made up.
 
 import { GatewayProtocolRequestError } from "@openclaw/gateway-client/browser";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { GatewayError, until } from "./fake-gateway.ts";
 import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
-import { gatewayStamp, type ReadStamp } from "../src/types.ts";
+import { gatewayStamp } from "../src/types.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
 import { enforceState } from "../src/state-bounds.ts";
 import {
@@ -35,6 +35,7 @@ import {
   SINCE_CHANGED,
   type GatewaySettingsState,
   type ReadValue,
+  type SettingsStamp,
   type SettingValue,
 } from "../src/gateway-settings.ts";
 
@@ -115,9 +116,9 @@ async function settings(
     settingsWaits: { restartMs: options.restartMs ?? 4_000, pauseMs: 20 },
   });
   /** Where the screen is drawn now: the gateway and the connection. */
-  const shownStamp = (): ReadStamp => ({
+  const shownStamp = (): SettingsStamp => ({
     ...gatewayStamp(run.client.state.connection),
-    connectedAt: run.client.state.connection.connectedAt,
+    hello: run.client.state.connection.hello,
   });
   const stamp = shownStamp();
   const state = () => run.client.state.gatewaySettings;
@@ -135,9 +136,9 @@ async function settings(
   const change = (path: string, value: SettingValue, shown = shownOf(path), at = stamp) =>
     run.client.changeGatewaySetting(path, value, shown, at);
   /** A press on Use or Keep for the conflict the foot shows now. */
-  const settle = (path: string, keep: "mine" | "theirs") => {
+  const settle = (path: string, keep: "mine" | "theirs", at = stamp) => {
     const edit = state()!.staged.find((each) => each.path === path)!;
-    run.client.settleGatewaySetting(path, keep, edit.since!, edit.value);
+    run.client.settleGatewaySetting(path, keep, edit.since!, edit.value, at);
   };
   return { ...run, stamp, shownStamp, state, change, settle };
 }
@@ -494,7 +495,7 @@ describe("#794: what a change and its save may write, and what the foot may say"
     const first = state()!.staged[0]!.since!;
     expect(first).toEqual({ value: 18810, set: true });
     // "Use 18800" on the first conflict.
-    client.settleGatewaySetting("gateway.port", "mine", first, 18800);
+    client.settleGatewaySetting("gateway.port", "mine", first, 18800, stamp);
     // A second conflict, which the person hasn't seen yet.
     otherDeviceWrites(fake, (config) => {
       (config.gateway as Config).port = 18820;
@@ -502,12 +503,18 @@ describe("#794: what a change and its save may write, and what the foot may say"
     await expect(client.saveGatewaySettings(stamp)).rejects.toThrow(SINCE_CHANGED);
     expect(state()?.staged[0]?.since).toEqual({ value: 18820, set: true });
     // A second press of the first conflict's button arrives late: nothing changes.
-    expect(() => client.settleGatewaySetting("gateway.port", "mine", first, 18800)).toThrow(
+    expect(() => client.settleGatewaySetting("gateway.port", "mine", first, 18800, stamp)).toThrow(
       SETTLE_OUT_OF_DATE,
     );
     // Nor does one naming another value of the person's own.
     expect(() =>
-      client.settleGatewaySetting("gateway.port", "mine", { value: 18820, set: true }, 18801),
+      client.settleGatewaySetting(
+        "gateway.port",
+        "mine",
+        { value: 18820, set: true },
+        18801,
+        stamp,
+      ),
     ).toThrow(SETTLE_OUT_OF_DATE);
     expect(state()?.staged[0]).toMatchObject({
       baseline: { value: 18810 },
@@ -515,7 +522,7 @@ describe("#794: what a change and its save may write, and what the foot may say"
     });
     expect(fake.gateway.calls("config.patch")).toHaveLength(0);
     // The press on the conflict shown now settles it.
-    client.settleGatewaySetting("gateway.port", "mine", { value: 18820, set: true }, 18800);
+    client.settleGatewaySetting("gateway.port", "mine", { value: 18820, set: true }, 18800, stamp);
     expect(state()?.staged[0]?.baseline).toEqual({ value: 18820, set: true });
   });
 
@@ -524,12 +531,11 @@ describe("#794: what a change and its save may write, and what the foot may say"
     const { change, client, shownStamp, state } = await settings({ fake });
     await change("gateway.port", 18800);
     const before = shownStamp();
-    await new Promise<void>((done) => setTimeout(done, 5));
     fake.gateway.dropAll();
     await until(
       () =>
         client.state.connection.status === "connected" &&
-        client.state.connection.connectedAt !== before.connectedAt,
+        client.state.connection.hello !== before.hello,
     );
     // The same gateway answers again.
     expect(client.state.connection.gatewayId).toBe(before.gatewayId);
@@ -540,6 +546,60 @@ describe("#794: what a change and its save may write, and what the foot may say"
     await client.saveGatewaySettings(shownStamp());
     expect(fake.gateway.calls("config.patch")).toHaveLength(1);
   }, 15_000);
+
+  it("1. two connections with the same clock value are told apart when staging, settling, pressing Save and after the read", async () => {
+    // Every connection starts at the same millisecond.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    try {
+      const fake = settingsGateway({ restartDrops: false });
+      const { change, client, settle, shownStamp, state } = await settings({ fake });
+      await change("gateway.port", 18800);
+      otherDeviceWrites(fake, (config) => {
+        (config.gateway as Config).port = 18810;
+      });
+      await expect(client.saveGatewaySettings(shownStamp())).rejects.toThrow(SINCE_CHANGED);
+      const before = shownStamp();
+      const reconnect = async () => {
+        const hello = client.state.connection.hello;
+        const at = client.state.connection.connectedAt;
+        fake.gateway.dropAll();
+        await until(
+          () =>
+            client.state.connection.status === "connected" &&
+            client.state.connection.hello !== hello,
+        );
+        // The new connection's clock value is the old one's.
+        expect(client.state.connection.connectedAt).toBe(at);
+      };
+      await reconnect();
+      // Staging, from the screen drawn before.
+      await expect(change("gateway.bind", "lan", undefined, before)).rejects.toThrow();
+      // Use or Keep, from that screen.
+      expect(() => settle("gateway.port", "mine", before)).toThrow();
+      expect(state()?.staged[0]?.since).toEqual({ value: 18810, set: true });
+      settle("gateway.port", "mine", shownStamp());
+      // Save pressed on that screen.
+      await expect(client.saveGatewaySettings(before)).rejects.toThrow();
+      expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+      // A reconnect while the Save reads: nothing leaves on the new connection.
+      const plain = fake.gateway.handlers["config.get"]!;
+      const get = held(plain);
+      fake.gateway.handlers["config.get"] = get.handler;
+      const saving = client.saveGatewaySettings(shownStamp()).then(
+        () => "sent",
+        () => "refused",
+      );
+      await until(() => get.waiting() === 1);
+      fake.gateway.handlers["config.get"] = plain;
+      await reconnect();
+      get.release();
+      expect(await saving).toBe("refused");
+      expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+      expect(state()?.staged.map((each) => each.path)).toEqual(["gateway.port"]);
+    } finally {
+      clock.mockRestore();
+    }
+  }, 20_000);
 
   it("4. two Saves released together send one config.patch", async () => {
     const fake = settingsGateway({ restartDrops: false });
@@ -626,7 +686,7 @@ describe("#794: what a change and its save may write, and what the foot may say"
         path: "hooks.relay",
         value: { endpoint: { header: REDACTED_SECRET } },
         shown: { value: null, set: false },
-        stamp: { gatewayId: "gateway-a", target: 1, connectedAt: 1 },
+        stamp: { gatewayId: "gateway-a", target: 1, hello: 1 },
       }),
     ).toThrow();
   });
@@ -857,6 +917,54 @@ describe("#794: the engine's own guards", () => {
 });
 
 describe("#794 round 2: the engine's guards at Save", () => {
+  it("1. the connection is looked at when Save is pressed, after the read and right before the patch leaves", async () => {
+    const moments: string[] = [];
+    for (let failAt = 1; failAt <= 3; failAt += 1) {
+      let patches = 0;
+      const { engine, state } = engineWith({
+        request: answers(() => {
+          patches += 1;
+          return { ok: true, hash: "h2" };
+        }),
+      });
+      await engine.change("gateway.port", 18800, { value: 18790, set: true });
+      let calls = 0;
+      // The connection is gone from the `failAt`-th look on.
+      const guard = () => {
+        calls += 1;
+        if (calls >= failAt) throw new Error("The connection changed before saving.");
+      };
+      await expect(engine.save(guard)).rejects.toThrow("The connection changed before saving.");
+      expect(patches).toBe(0);
+      expect(state().staged.map((each) => each.path)).toEqual(["gateway.port"]);
+      moments.push(`look ${failAt}`);
+    }
+    expect(moments).toEqual(["look 1", "look 2", "look 3"]);
+  });
+
+  it("1. an edit is staged only while each look at the connection holds, the last as it is kept", async () => {
+    let looks = 0;
+    {
+      const { engine } = engineWith({ request: answers(() => ({ ok: true })) });
+      await engine.change("gateway.port", 18800, { value: 18790, set: true }, null, () => {
+        looks += 1;
+      });
+    }
+    // Before the read, after it, after the secret check inside the value, and as it is kept.
+    expect(looks).toBe(4);
+    for (let failAt = 1; failAt <= looks; failAt += 1) {
+      const { engine, state } = engineWith({ request: answers(() => ({ ok: true })) });
+      let calls = 0;
+      await expect(
+        engine.change("gateway.port", 18800, { value: 18790, set: true }, null, () => {
+          calls += 1;
+          if (calls >= failAt) throw new Error("The connection changed before saving.");
+        }),
+      ).rejects.toThrow("The connection changed before saving.");
+      expect(state().staged).toEqual([]);
+    }
+  });
+
   it("4. what is sent is what waits when it leaves: a change to the waiting edits meanwhile sends nothing", async () => {
     let patches = 0;
     let during: (() => void) | null = null;
@@ -948,7 +1056,7 @@ describe("#794: a settings patch", () => {
   });
 
   it("the bridge takes a setting's key, a JSON value, what was shown and the connection, and refuses the secret marker", () => {
-    const stamp = { gatewayId: "gateway-a", target: 1, connectedAt: 1_000 };
+    const stamp = { gatewayId: "gateway-a", target: 1, hello: 2 };
     const shown = { value: 18790, set: true };
     expect(
       parseBridgeCommand({
@@ -976,7 +1084,7 @@ describe("#794: a settings patch", () => {
     expect(() =>
       parseBridgeCommand({
         type: "saveGatewaySettings",
-        stamp: { ...stamp, connectedAt: "now" },
+        stamp: { ...stamp, hello: "now" },
       }),
     ).toThrow();
     expect(() =>
@@ -986,10 +1094,21 @@ describe("#794: a settings patch", () => {
         keep: "both",
         since: shown,
         value: 1,
+        stamp,
       }),
     ).toThrow();
     expect(() =>
       parseBridgeCommand({ type: "settleGatewaySetting", path: "gateway.port", keep: "mine" }),
+    ).toThrow();
+    // A settle names the connection too.
+    expect(() =>
+      parseBridgeCommand({
+        type: "settleGatewaySetting",
+        path: "gateway.port",
+        keep: "mine",
+        since: shown,
+        value: 1,
+      }),
     ).toThrow();
   });
 });
