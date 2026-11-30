@@ -7,7 +7,6 @@ import {
   afterRead,
   browserReason,
   desktopLine,
-  machineRows,
   prepareResult,
   withoutPlugin,
 } from "../src/work/computer-plain.ts";
@@ -20,49 +19,6 @@ describe("rows with nothing to report (#1243)", () => {
     // A hello without a method list, or none yet: unknown.
     expect(withoutPlugin({ plugin: null })).toBe(false);
     expect(withoutPlugin(undefined)).toBe(false);
-  });
-
-  it("F-147: with the plugin, every row shows as before, Not reported included", () => {
-    expect(
-      machineRows({ withoutPlugin: false, target: null, setting: { host: null }, browser: null }),
-    ).toEqual({ target: true, setting: true, browser: true });
-    expect(
-      machineRows({ withoutPlugin: false, target: null, setting: null, browser: null }).setting,
-    ).toBe(false);
-  });
-
-  it("F-147: without the plugin, a row with nothing to report is left out", () => {
-    expect(
-      machineRows({ withoutPlugin: true, target: null, setting: { host: null }, browser: null }),
-    ).toEqual({ target: false, setting: false, browser: false });
-    // An approval that named no machine is nothing to report either.
-    expect(
-      machineRows({
-        withoutPlugin: true,
-        target: { host: null, nodeId: null },
-        setting: null,
-        browser: null,
-      }).target,
-    ).toBe(false);
-  });
-
-  it("F-147: without the plugin, what the gateway does report stays", () => {
-    expect(
-      machineRows({
-        withoutPlugin: true,
-        target: { host: "gateway", nodeId: null },
-        setting: { host: "auto" },
-        browser: "The gateway's machine",
-      }),
-    ).toEqual({ target: true, setting: true, browser: true });
-    expect(
-      machineRows({
-        withoutPlugin: true,
-        target: { host: null, nodeId: "media-box" },
-        setting: { host: "node" },
-        browser: null,
-      }),
-    ).toEqual({ target: true, setting: true, browser: false });
   });
 });
 

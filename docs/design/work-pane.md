@@ -61,7 +61,7 @@ Reference
 
 When the person asked for a particular file or the computer, focus goes to it, docked or not: they chose to go there. Opening the pane by itself does not take focus while docked, as `visual-language.md` says.
 
-**The pane follows the open task, and says where something belongs to the whole bot.** Details and Files are the open task's: its files, its artifacts, its steps. Computer is about the bot's computer as this task uses it: its recent actions and commands are this task's, but the browser it shows is the bot's own, and every task of that bot shares it, with its tabs and its sign-ins (section 17). The pane never presents a tab of that browser as belonging to this task.
+**The pane follows the open task, and says where something belongs to the whole bot.** Details and Files are the open task's: its files, its artifacts, its steps. Computer is about the bot's computer: the browser it shows is the bot's own, and every task of that bot shares it, with its tabs and its sign-ins (section 17). The pane never presents a tab of that browser as belonging to this task.
 
 - **One rule for the chosen tab.** The chosen tab belongs to the pane, not to a task or a bot: it stays as it is when the person switches tasks, and when they switch bots, so Settings, which is about the bot, does not jump away. The pane opens on the tab last shown, and on Details the first time.
 - What the pane remembers for each task is where Files was (the folder or the file open, and the view) and how far each level was scrolled; coming back to a task restores it. Nothing else is kept per task.
@@ -161,7 +161,8 @@ Read
   file-row ...
 Sent in chat         (Part 2)
   artifact row ...
-Otto's workspace     a row that opens the workspace (section 5)
+Workspace            small grey word
+  Otto's workspace   a row that opens the workspace (section 5)
 ```
 
 **Groups.** Each group is headed by a small grey word and lists its rows newest first by modified time. A group with no rows is not shown.
@@ -174,7 +175,7 @@ Otto's workspace     a row that opens the workspace (section 5)
 
 A file the task both read and changed is in Changed only.
 
-**The workspace row** is the last row of the tab, always: a folder icon, "<Bot>'s workspace", a second line "All files, by folder", and a chevron. It opens section 5.
+**The workspace row** is the last row of the tab, always, under its own small grey word, "Workspace", so the tab reads as its groups at a glance (#1442): a folder icon, "<Bot>'s workspace", a second line "All files, by folder", and a chevron. It opens section 5.
 
 **Filter.** When the task has more than 12 files, a pill field (36 px, `--bg-inset`, placeholder "Filter by name") sits under the freshness line. It asks the gateway, which searches the task's files itself (`sessions.files.list` with `search`). While it is filtering, the groups show only matches, and a line under the field says "3 of 41 files". Clearing the field, or Escape in it, shows everything again. It filters this task's files only; "Sent in chat" is filtered by name on the device.
 
@@ -202,7 +203,7 @@ A file the task both read and changed is in Changed only.
 - **Icon**: a 32 px tile, radius 10, `--bg-bubble`, with a 16 px icon in `--text-muted` for the kind: a page for text, the picture for an image, a page with lines for a document, a folder for a folder. A file being written shows the working mark in its place.
 - **Name**: 14, `--text`, one line; a long name is cut in the middle so that its extension stays ("disk-report-…-final.md"). The full name is the row's tooltip.
 - **Time**: 12, `--text-faint`, tabular, in the rail's short form ("5:36 PM", "Mon", "Nov 9"), at the right.
-- **Second line**: 12, `--text-faint`: the folder it is in, relative to the task's root (absent at the root), the size, and, when it applies, one of:
+- **Second line**: 12, `--text-faint`: the folder it is in, relative to the bot's workspace (absent at the root), the size, and, when it applies, one of:
   - "Writing…" in `--text-muted`, while a file tool call for this path is running (section 9);
   - "Changed this run" in `--text-muted`, medium weight, while the task's run is active and a file tool result in that run named this path (F-321);
   - "Changed last run", the same, after that run ended, until the next run starts;
@@ -212,6 +213,8 @@ A file the task both read and changed is in Changed only.
 The run markers name only what a file tool's events established. A file a shell command changed carries no marker, because nothing reports which file a command touched; section 9 says how the tab says so. (F-321)
 
 **Accessible name**: "notes.md, in notes, 2.4 KB, changed 5:36 PM, changed this run". Writing: "notes.md, Otto is writing it".
+
+**Never an absolute path** (#1442). The folder comes from the file's path in the workspace when the list gives one, or from its own path when that is relative. A file outside the workspace, or named only by an absolute path, has no folder on its row, and the reader's facts say "Outside the workspace": a path of the person's home is never on screen, in a tooltip or in an accessible name.
 
 ## 5. The workspace
 
@@ -628,49 +631,22 @@ Pictures, video, PDF pages and pages open in one viewer that fills the window (F
 
 ## 15. The Computer tab
 
-The Computer tab is where a person sees what the bot is doing on a machine: its browser, live, when the gateway can show it; which machine it works on and how that machine is; and what it did there, in order, with every action one step from its raw call.
+The Computer tab shows one thing: the bot's computer, its browser live when the gateway can show it, with the controls of that view (#1440). What the bot did is in the conversation's run lines; where its commands run is on its "Where <Bot> runs" page; Settings › Machines has the machines.
 
-**Whose browser it is.** The computer plugin gives each bot one browser, and every task of that bot uses it: all its sessions see the same tabs and the same sign-ins, and one person's control blocks the bot in all of them (section 20). Nothing the gateway sends says which task opened a tab. So the screen section always names the browser as the bot's, never as this task's, and says it is shared by the bot's tasks; recent actions and commands are this task's own.
+**Whose browser it is.** The computer plugin gives each bot one browser, and every task of that bot uses it: all its sessions see the same tabs and the same sign-ins, and one person's control blocks the bot in all of them (section 20). Nothing the gateway sends says which task opened a tab. So the screen section always names the browser as the bot's, never as this task's, and says it is shared by the bot's tasks.
 
 ```
 needs-you banner     only while the bot waits on the person and its browser can be taken
 screen               the tile, its tabs, Watch / Open / Stop watching
-machine              where the bot's commands and browser run, and their state
-recent actions       the bot's browser and command actions in this task
-commands             what it ran, how each ended, what is still running
 ```
 
-Each section is headed by a small grey word, as Details' groups are. Sections without anything to say are left out, except the screen section, which always says why there is nothing to watch.
+The screen section is headed by a small grey word, as Details' groups are, and always says why there is nothing to watch.
 
 **The computer button and the tab's mark** (F-139). The conversation's header gains a round icon button with the screen icon, left of the Work pane button, once the open task has used the browser tool. It opens the pane on Computer. While a browser tool call is running in the task, the button carries an 8 px `--accent-line` dot at its top right, with a 2 px ring of the button's fill, and the Computer tab carries a 6 px dot after its word. The accent here is the bot working, its one allowed use. Names: "Juniper's computer. Show the computer" and, while the browser is in use, "Juniper's computer, in use. Show the computer". The dot is drawn from tool events, at `operator.read`, so it shows on every connection and with or without the plugin.
 
 ## 16. The machine
 
-The pane says where this task's work runs only as far as the gateway has established it, and labels each fact with where it came from (F-147). A setting is never shown as where a task's commands ran.
-
-| Row                     | Shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Established by                                                                                                         |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Command approval target | The machine the latest command approval request in this task asked to run on, with the request's time and status: "media-box · requested 5:31 PM · allowed" (or "· waiting for you", "· denied", "· expired"). With no approval request in this task: "Not reported in this task." (on a gateway without the computer plugin, the row is absent, as it is for an approval that named no machine). An approval names a proposed target: it is not evidence that the command ran there, or ran at all. | An exec approval request's `host` and `nodeId`, and its resolution; the interactive tier receives them                 |
-| Commands ran on         | Shown only when an execution record in this task names the machine: a command's result whose details carry the node it ran on (`nodeId`) and its exit code. "media-box · by the command at 5:36 PM". With no such record the row is absent. A command that ran on the gateway's own machine or in a sandbox returns no host in its result, so it never fills this row.                                                                                                                               | The exec tool's result for a node-routed command: `details {status, exitCode, durationMs, nodeId, cwd}`                |
-| Set for <Bot>           | The bot's setting, in `--text-faint`: "Commands: media-box", or "Commands: the gateway's machine"; under it, "A setting for Otto. A task can run somewhere else." On a gateway without the computer plugin, a bot with no setting has no row.                                                                                                                                                                                                                                                        | The bot's `tools.exec.host` and `tools.exec.node`, or the gateway's defaults when the bot sets none, from `config.get` |
-| Browser                 | "The gateway's machine, in Juniper's own browser" when the computer plugin is installed and Juniper is configured for it. Otherwise "Not reported."; on a gateway without the plugin, no row.                                                                                                                                                                                                                                                                                                        | The plugin pins a configured bot's browser calls to the gateway's machine                                              |
-
-The gateway does not report a task's effective routing to a client. A task's commands can be routed to a node by an admin, a whole task can be placed on a device, and neither shows on the task's row. So the panel keeps three things apart: the target an approval asked for, the machine a command's own result says it ran on, and the bot's setting, which is labelled as one.
-
-Under each node named above, one facts block (`.facts`):
-
-| Row       | Shows                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| State     | "Connected" or "Not connected", from the node's `connected`, with the done mark or the failed mark. Colour is never the only cue (F-148). Nothing reports a node that is reconnecting, so there is no such state. When the node's record couldn't be read: "Unknown", with the hollow ring, and the last value read, with its time: "Connected when last read, 5:38 PM". A failed read is never shown as "Not connected". |
-| Last seen | "40 s ago", "5:12 PM"; with the reason the node gave when it has one: "5:12 PM, while going to sleep". From the node's `lastSeenAtMs` and `lastSeenReason`: when the gateway last heard from the node, for any reason. It is not a heartbeat, and is never called one.                                                                                                                                                    |
-| Load      | "4 cores, 0.6 average"                                                                                                                                                                                                                                                                                                                                                                                                    |
-| Memory    | "3.1 of 8 GB free"                                                                                                                                                                                                                                                                                                                                                                                                        |
-| Disk      | "780 GB of 2 TB free", only when the node reports its disk                                                                                                                                                                                                                                                                                                                                                                |
-
-- Load, memory and disk come from the node's latest host stats: the `node.hostStats` event, or the copy on the node's record, which is how the pane starts. A line under them gives their time, "As of 5:40 PM", from the stats' `updatedAtMs`; when that is more than three minutes old the line reads "As of 5:31 PM. The node hasn't sent newer figures." A node started with a restricted command list sends none: then the rows are left out and one line says "media-box doesn't report its load." Nothing reads zero.
-- The block's foot is a link button, "Node settings", which opens Settings at that node (the Settings screen is not part of this design).
-- **When the bot is set to run commands on the gateway's own machine**, there is no node block; the gateway's connection is the rail's footer's.
-- **Machines and bots.** When other bots are set to use the same node, a line under the block says so, as a setting: "Pip is also set to run commands here." (F-275)
+The tab no longer shows a machine (#1440). The gateway's own desktop moved, unchanged, to the bot's "Where <Bot> runs" page (`controls.md` section 14), under its Commands group: when the desktop isn't available, one line, "The gateway's desktop isn't available.", with the gateway's reason behind an "i" and "Prepare it again", which asks the gateway to prepare it (`computer.status {probe: true}`). A prepare that fails, is refused or never answers says "Couldn't prepare the gateway's desktop." with the reason the prepare gave, and offers nothing more until the page is opened again, where the statement stays with the button beside it; a newer read that finds the desktop available ends it. A desktop that is only idle says nothing. Where the bot's commands are set to run is on the same page; whether a machine is connected is in Settings › Machines.
 
 ## 17. Watching
 
@@ -827,11 +803,8 @@ dock         "You have control" and its second line, full width ·
 Watching and taking control need Clawtrate's computer plugin on the gateway. The gateway's own browser view needs full admin access, which Clawtrate does not ask for (section 20). Where watching can't be offered, the tab doesn't offer it and doesn't explain why: it shows what the gateway reports (#1243). That is known only from this connection's hello, by a method list without the plugin's; a hello without a list leaves it unknown, and the tab shows the Screen section's checking tile as for any gateway it hasn't heard from yet.
 
 - There is no screen section. When the task's newest finished browser call failed, its place holds one line on `--danger-soft`, "Juniper couldn't use the browser.", with the gateway's reason behind an "i": its whole first sentence, without a leading code, and no "i" at all when that sentence tells a person to run something, has a command anywhere in it or names a credential. Only a call whose result the gateway confirmed counts as the newest: one a stopped run closed unanswered doesn't. Nothing in the app fixes it, so nothing else is offered.
-- Rows with nothing to report are left out of the machine (no approval in the task, an approval that named no machine, a bot with no setting, the browser); a machine with nothing left is no section.
-- A task with no browser or command action, and nothing in the machine either (a desktop that isn't available and a read that failed count), shows "Nothing to show yet" and "When Juniper uses the browser or runs a command in this task, it shows here."
-- The computer button and its dot, recent actions and commands are as with the plugin.
-
-On every gateway, failures that read the same, in a row, are one row in recent actions, "Couldn't use the browser" with "4 times", read as "Couldn't use the browser, 4 times, 5:38 PM. Show in chat"; choosing it shows the newest in the chat.
+- Otherwise the tab is one line, "Juniper has no computer to show.", and nothing else.
+- The computer button and its dot are as with the plugin.
 
 ### The plugin is installed, but not for this bot
 
@@ -841,11 +814,11 @@ On every gateway, failures that read the same, in a row, are one row in recent a
 
 A read-only connection receives no part of the live view, ever. The plugin's methods (`clawtrate-computer.tabs`, `view.open`, the stream, `view.renew`, `control.take`, `input`, `control.release`) all need a connection that may send, so on the read tier the device asks for none of them:
 
-| A read-only connection |                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Never receives         | A frame of the view; the list of the bot's tabs; control; the bot's pending questions (they need the questions scope), so there is no waiting banner                                                                                                                                                                                                                                            |
-| Still sees             | The conversation's history, with its steps and cards; the task's files and the workspace (Part 1); artifacts and the media viewer (Part 2); the machine section; recent actions and commands; the computer button and its dot; and the control state, because the gateway's control events reach every reader: "Someone on another device has control of Juniper's browser" and the event lines |
-| Is offered             | In the screen section: "Watching needs a connection that can send. This device is read-only." with "Request access", which starts the conversation's access request (`conversation.md` section 3)                                                                                                                                                                                               |
+| A read-only connection |                                                                                                                                                                                                                                                                                                                                               |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Never receives         | A frame of the view; the list of the bot's tabs; control; the bot's pending questions (they need the questions scope), so there is no waiting banner                                                                                                                                                                                          |
+| Still sees             | The conversation's history, with its steps and cards; the task's files and the workspace (Part 1); artifacts and the media viewer (Part 2); the computer button and its dot; and the control state, because the gateway's control events reach every reader: "Someone on another device has control of Juniper's browser" and the event lines |
+| Is offered             | In the screen section: "Watching needs a connection that can send. This device is read-only." with "Request access", which starts the conversation's access request (`conversation.md` section 3)                                                                                                                                             |
 
 The full view and control are guarded on the device as well: whatever the device is asked to show, a read-only connection never opens the full view, never shows "You have control" and never draws a picture of the browser. A picture of a web page that the bot itself attached to the conversation, or that a step's result holds, is part of the conversation's history like any other, and a read-only connection sees it there; it is not the live view.
 
@@ -855,12 +828,6 @@ The full view and control are guarded on the device as well: whatever the device
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The task has not used a browser                | The empty state from `visual-language.md`: "No screen to show", "When Juniper uses its browser, you can watch it here."                                                                                                                                                                                                            |
 | The gateway lists no tabs in the bot's browser | "Juniper's browser has no tabs open." and "If Juniper opens one, it appears here." It does not say the browser is stopped or will start: an empty list establishes only that there are no tabs. There is no "Wake" button: no way to start the browser is offered to this device, and no sleep state exists at the gateway (F-141) |
-
-### Recent actions and commands
-
-**Recent actions** (F-154) lists the task's browser and command actions, newest first, eight at a time with "Show all 23". Each row: the time (12, faint, tabular), the step's kind icon, the step's title in the step card's words ("Opened library.example", "Ran a command"; "Ran du" with "Show commands" on), and, when the gateway establishes it, what started the run: "Routine: Weekly cleanup" or "Message from Marlow". A run that the person's own message started has no label. Choosing a row is "Show in chat" for that step (section 10).
-
-**Commands** (F-153) lists the commands the bot ran in this task. Each row says what the gateway established about the call, as its action card reads it (`conversation.md`, 7.3): "Running" only while it runs, "Waiting for you" while it waits for approval, "Denied", "Not run" or "Failed" when it did not run or failed, and for a command that ran, its duration. With "Show commands" off, the default (`conversation.md`, 7.11), the row is the action in plain words ("Ran a command", "Wants to run a command", "Didn't run a command") and a command that ran says "Done", with no exit code; no command line is shown. With it on, the row is the command in mono, one line, and a command that ran says "exit 0" or "exit 1". Every row has "Show in chat", named by what the row shows: the command line, or, with commands hidden, the row's plain words, how it went and when it started ("Show Ran a command, Done · 0.4s, 5:26 PM, in the chat"). (F-531) A command still running has the working mark and "Running"; its output so far is in its step. "Running on media-box" heads the processes the gateway reports for the task (`sessions.processes.list`).
 
 ### When something is stuck
 
@@ -1087,16 +1054,14 @@ Nothing new for Part 1. Every call is `operator.read`.
 
 ### Part 3: what each part uses
 
-| Part                                  | Uses                                                      | New                                          |
-| ------------------------------------- | --------------------------------------------------------- | -------------------------------------------- |
-| The computer button and the tab's dot | The round icon button; `--accent-line`                    | `.computer-button[data-active]`, `.tab-mark` |
-| The screen section                    | The empty state; `.work-section h3`                       | `.screen` (the tile), `.screen-tabs`         |
-| The full view                         | The media viewer's frame and dark tokens (section 14)     | `.screen-view`                               |
-| The control bar                       | Buttons; state marks                                      | `.control-bar`                               |
-| The banner                            | The conversation's shelf row on `--warn-soft`             |                                              |
-| The machine                           | `.facts`, state marks                                     |                                              |
-| Recent actions and commands           | File rows' metrics; the step card's titles and kind icons | `.action-row`                                |
-| The stop confirmation                 | `.menu`'s surface                                         |                                              |
+| Part                                  | Uses                                                  | New                                          |
+| ------------------------------------- | ----------------------------------------------------- | -------------------------------------------- |
+| The computer button and the tab's dot | The round icon button; `--accent-line`                | `.computer-button[data-active]`, `.tab-mark` |
+| The screen section                    | The empty state; `.work-section h3`                   | `.screen` (the tile), `.screen-tabs`         |
+| The full view                         | The media viewer's frame and dark tokens (section 14) | `.screen-view`                               |
+| The control bar                       | Buttons; state marks                                  | `.control-bar`                               |
+| The banner                            | The conversation's shelf row on `--warn-soft`         |                                              |
+| The stop confirmation                 | `.menu`'s surface                                     |                                              |
 
 ### What the engine supplies for Part 3
 
@@ -1109,8 +1074,6 @@ Nothing new for Part 1. Every call is `operator.read`.
 - On leaving with ownership unconfirmed: end the view and drop its frames at once, stop renewing, and keep the "may still have control" state with "Give it back" on the Computer tab until a confirmation or an end is observed.
 - On reconnect after a drop that happened while control was held or being given back: read `question.list` and `clawtrate-computer.tabs` before offering the banner, answers or "Take control".
 - The pending question of the open task, matched to the bot whose browser the tab shows, with its shape (how many questions, single or multiple answers, options, own answer) and its lifecycle (`question.resolved`: answered, dismissed, expired), so the bar knows whether it can offer the answers and when to withdraw them.
-- The machine evidence for the open task, kept as three separate facts: the latest exec approval request's `host` and `nodeId` with its time and status (a proposed target); the latest exec tool result whose `details` carry `nodeId` and an `exitCode` (where a command ran); the bot's setting from `config.get` (a setting). Each named node's record from `node.list` or `node.describe`, and its stats from the `node.hostStats` event, each with the time it was read; a failed read kept as "unknown" beside the last good value. Which other bots are set to use the same node.
-- Recent actions and commands of the task, with each run's trigger where the session key or provenance establishes it.
 
 ### What the plugin must supply
 
@@ -1127,8 +1090,8 @@ Without the plugin, nothing in this part asks for more access: the client never 
 ### Order to build Part 3
 
 1. The computer button and the tab's dot from tool events. Check F-139.
-2. The machine section from approvals, `config.get` and the node methods, with "Not reported" and "Unknown". Check F-147 and F-148 as reworded.
-3. Recent actions and commands. Check F-153, F-154.
+2. (Taken out of the tab, #1440: the machine section. The gateway desktop's line moved to "Where <Bot> runs", section 16.)
+3. (Taken out of the tab, #1440: recent actions and commands; a run's actions are in its run line.)
 4. The screen section's states without the plugin, for an unconfigured bot, on a read-only connection, and with nothing to show. Check F-275 as stated, F-141 as reworded.
 5. Against a development gateway with the plugin: the tile, Watch, the view's end, the full view. Check F-140 as reworded, F-143.
 6. Control: take, waiting, refused, granted, the bar, input, handing back, the event lines, the banner. Check F-142, F-144, F-145 as reworded.

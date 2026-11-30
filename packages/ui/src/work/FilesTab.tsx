@@ -24,7 +24,7 @@ import { clockTime } from "../format.ts";
 import { BackIcon, FileIcon, FolderIcon, RefreshIcon, SortIcon, WarnIcon } from "../icons.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
 import { FileRow, onRowKeys } from "./FileRow.tsx";
-import { folderOf } from "./files-format.ts";
+import { shownFolder } from "./files-format.ts";
 import type { FileRequest } from "./links.tsx";
 import { ArtifactReader, type ArtifactRequest } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
@@ -447,25 +447,28 @@ function TaskLevel({
       : null;
 
   const workspaceRow = (
-    <ul className="file-list files-workspace" onKeyDown={onRowKeys}>
-      <li>
-        <button
-          type="button"
-          className="file-row"
-          data-row="workspace"
-          onClick={onWorkspace}
-          aria-label={`${bot}'s workspace, all files, by folder`}
-        >
-          <span className="file-icon" aria-hidden="true">
-            <FolderIcon />
-          </span>
-          <span className="file-name">{bot}'s workspace</span>
-          <span className="file-time" />
-          <span className="file-sub">All files, by folder</span>
-          <BackIcon className="chevron forward" />
-        </button>
-      </li>
-    </ul>
+    <>
+      <h3>Workspace</h3>
+      <ul className="file-list files-workspace" onKeyDown={onRowKeys}>
+        <li>
+          <button
+            type="button"
+            className="file-row"
+            data-row="workspace"
+            onClick={onWorkspace}
+            aria-label={`${bot}'s workspace, all files, by folder`}
+          >
+            <span className="file-icon" aria-hidden="true">
+              <FolderIcon />
+            </span>
+            <span className="file-name">{bot}'s workspace</span>
+            <span className="file-time" />
+            <span className="file-sub">All files, by folder</span>
+            <BackIcon className="chevron forward" />
+          </button>
+        </li>
+      </ul>
+    </>
   );
 
   if (!list && loading) {
@@ -604,7 +607,7 @@ function FileGroup({
             key={file.path}
             rowKey={`task:${file.path}`}
             name={file.name}
-            folder={folderOf(file.path) || null}
+            folder={shownFolder(file.path, file.workspacePath) || null}
             size={file.size}
             updatedAt={file.updatedAt}
             mark={marks.get(file.path)}
