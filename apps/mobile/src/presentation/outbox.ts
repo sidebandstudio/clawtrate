@@ -329,6 +329,13 @@ export function withOutgoing(
   const footStart = live.values().next().value ?? end;
   const afterHistoryRows = afterHistory.map(row);
   const reply = (active ? live.get(active.id) : undefined) ?? end;
+  const promptPlaces = new Map<string, number>();
+  let nextReply = end;
+  for (const run of [...foot].reverse()) {
+    const at = live.get(run.id);
+    if (at !== undefined) nextReply = at;
+    else if (run !== active && run.messageId !== null) promptPlaces.set(run.messageId, nextReply);
+  }
   const put = (map: Map<number, OutgoingRow[]>, at: number, message: OutgoingMessage) =>
     map.set(at, [...(map.get(at) ?? []), row(message)]);
   // Each message before the reply of the run it started, else before the running run's reply.
@@ -336,18 +343,24 @@ export function withOutgoing(
   // An ended run's steer right after its own reply, before a later run's messages; the running
   // run's after everything, beside the line that says what it does.
   const after = new Map<number, OutgoingRow[]>();
+  const steersWithoutReply = new Map<string, OutgoingRow[]>();
   const last: OutgoingRow[] = [];
   for (const message of bubbles) {
     if (afterHistory.includes(message)) continue;
-    const owner = joined.get(message.id) ?? message.runId;
-    if (
-      message.mode === "steer" &&
-      (joined.has(message.id) || owner === active?.id || live.has(owner))
-    ) {
+    const confirmed = joined.get(message.id);
+    const owner = confirmed ?? message.runId;
+    if (confirmed !== undefined && confirmed !== active?.id && !live.has(confirmed)) {
+      steersWithoutReply.set(confirmed, [
+        ...(steersWithoutReply.get(confirmed) ?? []),
+        row(message),
+      ]);
+      continue;
+    }
+    if (message.mode === "steer" && (owner === active?.id || live.has(owner))) {
       const at = owner === active?.id ? undefined : live.get(owner);
       if (at === undefined || at >= end) last.push(row(message));
       else put(after, at, message);
-    } else put(before, live.get(owner) ?? reply, message);
+    } else put(before, promptPlaces.get(message.id) ?? live.get(owner) ?? reply, message);
   }
   // Send now steers into the run, so not while it stops or a question holds every message.
   const sendNow = active?.state !== "stopping" && !questionPending(transcript, active);
@@ -365,7 +378,7 @@ export function withOutgoing(
     ...last,
   ];
   return [
-    ...withFootEndings(shown, transcript, foot, joined, bot, writes, bots),
+    ...withFootEndings(shown, transcript, foot, joined, steersWithoutReply, bot, writes, bots),
     ...rows.slice(end),
     ...shelfMessages(transcript).map((message) =>
       outgoingRow(message, connected, writes, answersHere, sendNow),
@@ -383,6 +396,7 @@ function withFootEndings(
   transcript: Transcript,
   foot: readonly Run[],
   joined: ReadonlyMap<string, string>,
+  steersWithoutReply: ReadonlyMap<string, OutgoingRow[]>,
   bot: string,
   writes: boolean,
   bots: readonly Pick<Bot, "id" | "name">[] | undefined,
@@ -405,10 +419,12 @@ function withFootEndings(
   const after = new Map<number, ShownRow[]>();
   foot.forEach((run, i) => {
     const ended = endingRows(run, transcript, bot, writes, bots);
-    if (ended.length === 0) return;
+    const steers = steersWithoutReply.get(run.id) ?? [];
+    if (steers.length === 0 && ended.length === 0) return;
+    // Without live text, the joined steers follow the prompt, or end before the next run.
     const later = foot.slice(i + 1).flatMap((each) => first.get(each.id) ?? []);
     const at = last.get(run.id) ?? (later.length > 0 ? Math.min(...later) - 1 : shown.length - 1);
-    after.set(at, [...(after.get(at) ?? []), ...ended]);
+    after.set(at, [...(after.get(at) ?? []), ...steers, ...ended]);
   });
   if (after.size === 0) return [...shown];
   return [

@@ -323,6 +323,38 @@ describe("where your messages go among the chat's rows", () => {
     expect(shown([history, ended, next], "completed")).toEqual(placed);
   });
 
+  it("F-616: an ended run without live text keeps its joined steer and stop note before the next run", () => {
+    const prompt = message("sent", { id: "first", runId: "run-1" });
+    const steer = message("sent", { id: "steer", mode: "steer", runId: "run-1", steer: "joined" });
+    const next = message("sent", { id: "second", runId: "run-2" });
+    const reply: ChatRow = { kind: "bot", id: "live:run-2", text: "The second answer." };
+    const ended = run("stopped", { messageId: prompt.id, outcomeKnown: true });
+
+    for (const second of ["running", "completed"] as const) {
+      const status = second === "running" ? [running] : [];
+      for (const first of [[prompt], []]) {
+        const shown = withOutgoing(
+          [history, reply, ...status],
+          transcript({
+            runs: [ended, run(second, { id: "run-2", messageId: next.id })],
+            outbox: [...first, steer, next],
+          }),
+          true,
+          "Otto",
+        );
+        expect(ids(shown)).toEqual([
+          "a-1",
+          ...first.map((message) => message.id),
+          "steer",
+          "ending:run-1",
+          "second",
+          "live:run-2",
+          ...status.map((row) => row.id),
+        ]);
+      }
+    }
+  });
+
   it("with nothing running, after history", () => {
     const shown = withOutgoing(
       [history],
