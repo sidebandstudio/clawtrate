@@ -1117,6 +1117,8 @@ describe("a task's own setting (section 8)", () => {
     const base = state(tasksByBot, options);
     return {
       ...base,
+      showChannelChats: true,
+      showOtherToolSessions: true,
       discovery: { ...base.discovery, partial: false, ...discovery },
     } as NoticeState;
   };
@@ -1151,6 +1153,17 @@ describe("a task's own setting (section 8)", () => {
     expect(wholeListRead(loading, read(full, { status: "ready" }))).toBeNull();
     full.marlow.pop();
     expect(wholeListRead(loading, read(full, { status: "ready" }))).toBe(GATEWAY);
+  });
+
+  it("F-367 never while channel chats or other tools' sessions are hidden from the list: it isn't the gateway's whole set", () => {
+    const rows = { marlow: [running(A)] };
+    const loading = read(rows, { status: "loading" });
+    for (const hidden of [
+      { showChannelChats: false },
+      { showOtherToolSessions: false },
+      { showChannelChats: undefined },
+    ])
+      expect(wholeListRead(loading, { ...read(rows, { status: "ready" }), ...hidden })).toBeNull();
   });
 
   it("F-367 a whole list keeps the choices of the tasks it lists, and every other gateway's", () => {

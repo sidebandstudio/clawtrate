@@ -23,6 +23,7 @@ import {
   notifyTaskListed,
   QUIET_HOURS_DEFAULT,
   quietHoursEnd,
+  rowsReadOn,
   wholeListRead,
   type ClockTime,
   type NoticeState,
@@ -280,16 +281,21 @@ export function startNotifications(options: {
     while (shown.length > MAX_NOTICES_SHOWN) shown.shift()!.close();
   };
 
-  // Quiet hours as last looked at; in force too whenever the clock says so now.
-  let inForce = false;
+  // The end of quiet hours waited for, by the wall clock, in milliseconds: handled once when the
+  // clock is found past it, whether or not the hours were ever seen in force. Null when there are
+  // none (off, or a start equal to the end).
+  let pendingEnd: number | null = null;
   const clockSaysQuiet = () => inQuietHours(quiet, new Date(options.now()));
+  // An end found passed and not handled yet holds everything back, so a state that comes with it
+  // isn't said twice: by its own event and again by the end.
+  const endPassed = () => pendingEnd !== null && options.now() >= pendingEnd;
   const notifier = createNotifier({
     view: () => ({
       onScreenBot: showing,
       focused: options.focused(),
       off,
       tasks,
-      quiet: inForce || clockSaysQuiet(),
+      quiet: clockSaysQuiet() || endPassed(),
     }),
     settling: (key) => options.settling?.(key) ?? false,
     show,
@@ -297,38 +303,60 @@ export function startNotifications(options: {
     clearTimer: options.clearTimer,
   });
 
-  // Quiet hours' end: one timer, always for the next end by the wall clock, set again when it goes
-  // off, when the setting changes and when the device wakes. Never polled. When it goes off with
-  // the clock still in them (the clock was set back), they go on and it is set again.
+  // Quiet hours' end: one timer, always for the end waited for, set again when it goes off, when
+  // the setting changes, when the device wakes and when an end is handled. Never polled.
   let endTimer: unknown = null;
-  const lookAtClock = (): boolean => {
-    const was = inForce;
-    inForce = clockSaysQuiet();
-    const ended = was && !inForce;
-    if (ended) notifier.waiting(options.current());
-    return ended;
-  };
-  const arm = () => {
+  // An end handled while the engine wasn't connected (the app had only just woken): said at the
+  // first whole task list read on the connection that follows.
+  let owed = false;
+  const setNext = () => {
     if (endTimer !== null) options.clearTimer(endTimer);
     endTimer = null;
     const now = options.now();
-    const end = quietHoursEnd(quiet, new Date(now));
-    if (end === null) return;
+    pendingEnd = quietHoursEnd(quiet, new Date(now));
+    if (pendingEnd === null) return;
     endTimer = options.setTimer(() => {
       endTimer = null;
-      // The minute before an end is always in them, whether or not a state came meanwhile.
-      inForce = true;
       lookAtClock();
+    }, pendingEnd - now);
+  };
+  // What still waits, said once for an end: now, from the engine's state, or once connected.
+  const sayWaiting = () => {
+    const state = options.current();
+    owed = rowsReadOn(state) === null;
+    if (!owed) notifier.waiting(state);
+  };
+  /**
+   * The end waited for set again, after `apply` changes the settings. Every setting of it comes
+   * through here, so an end already passed is never lost: it is handled first, once, and so are
+   * quiet hours in force before `apply` and not after it.
+   */
+  const arm = (apply: () => void = () => {}) => {
+    const wasQuiet = clockSaysQuiet();
+    const due = endPassed();
+    apply();
+    setNext();
+    if (due || (wasQuiet && !clockSaysQuiet())) sayWaiting();
+  };
+  /**
+   * The clock looked at (the timer, a wake, a state of the engine): an end it is past is handled
+   * once. With the clock set back, the end waited for is the next from now, and a timer that went
+   * off early is set again.
+   */
+  const lookAtClock = () => {
+    if (
+      endPassed() ||
+      endTimer === null ||
+      quietHoursEnd(quiet, new Date(options.now())) !== pendingEnd
+    )
       arm();
-    }, end - now);
   };
-  const takeSettings = (settings: NotificationSettings) => {
-    off = settings.off;
-    tasks = settings.tasks;
-    quiet = settings.quiet;
-    inForce = clockSaysQuiet();
-    arm();
-  };
+  const takeSettings = (settings: NotificationSettings) =>
+    arm(() => {
+      off = settings.off;
+      tasks = settings.tasks;
+      quiet = settings.quiet;
+    });
 
   // Nothing is compared until the switches are read: a bot switched off stays off from the start.
   // A state that comes meanwhile is the one the first after it is compared with, silently. A
@@ -380,14 +408,13 @@ export function startNotifications(options: {
       const settings = next({ off, quiet, tasks });
       if (settings !== null) {
         await options.file.write(notificationFileText(settings));
-        // Quiet hours in force under the setting before, changed now, end now if the new one
-        // isn't in force.
-        inForce = inForce || clockSaysQuiet();
-        off = settings.off;
-        tasks = settings.tasks;
-        quiet = settings.quiet;
-        lookAtClock();
-        arm();
+        // An end passed under the setting before is handled first. Quiet hours in force under it,
+        // and not under the new one, end now.
+        arm(() => {
+          off = settings.off;
+          tasks = settings.tasks;
+          quiet = settings.quiet;
+        });
         options.changed(snapshot());
       }
       return snapshot();
@@ -398,6 +425,11 @@ export function startNotifications(options: {
 
   // The state before, for a whole task list just read (`wholeListRead`).
   let last: NoticeState | null = null;
+  // The engine's states in order, and the one the task list being read began at: a list read
+  // drops no choice saved after it began (`savedAt`, by that order, never the clock).
+  let states = 0;
+  let readSince = 0;
+  const savedAt = new WeakMap<TaskNotifyChoice, number>();
 
   return {
     ready,
@@ -405,19 +437,38 @@ export function startNotifications(options: {
     update(state: NoticeState, live: boolean): void {
       const before = last;
       last = state;
+      states += 1;
+      // A read of the list begins as discovery leaves ready (or with the first state).
+      if (
+        state.discovery.status !== "ready" &&
+        (before === null || before.discovery.status === "ready")
+      )
+        readSince = states;
       if (!loaded) {
         early = state;
         return;
       }
       notifier.update(state, live);
       // The clock moved past their end since it was last looked at: what still waits is said.
-      if (lookAtClock()) arm();
-      // A whole list read on a gateway drops that gateway's tasks' own settings for tasks it no
-      // longer lists; never after a partial or failed read.
+      lookAtClock();
       const whole = wholeListRead(before, state);
-      if (whole !== null && listedChoices(tasks, state, whole).length !== tasks.length)
+      // An end handled while not connected is said at the first whole list read after it.
+      if (owed && whole !== null) {
+        owed = false;
+        notifier.waiting(state);
+      }
+      // A whole list read on a gateway drops that gateway's tasks' own settings for tasks it no
+      // longer lists; never after a partial or failed read, and never one saved after the read
+      // began.
+      if (whole === null) return;
+      const since = readSince;
+      const keeps = (now: TaskNotifyChoice[]) => {
+        const listed = listedChoices(now, state, whole);
+        return now.filter((each) => listed.includes(each) || (savedAt.get(each) ?? -1) >= since);
+      };
+      if (keeps(tasks).length !== tasks.length)
         void change((now) => {
-          const kept = listedChoices(now.tasks, state, whole);
+          const kept = keeps(now.tasks);
           return kept.length === now.tasks.length ? null : { ...now, tasks: kept };
         }).catch(() => {});
     },
@@ -466,14 +517,14 @@ export function startNotifications(options: {
         if (had?.on === on) return null;
         if (had === undefined && others.length >= MAX_TASK_NOTIFY_CHOICES)
           throw new Error(TASK_CHOICES_FULL);
-        return { ...now, tasks: [...others, { ...task, on }] };
+        const choice = { ...task, on };
+        savedAt.set(choice, states);
+        return { ...now, tasks: [...others, choice] };
       });
     },
     /** The device woke: quiet hours' end is looked for again by the clock now. */
     wake(): void {
-      if (!loaded) return;
-      lookAtClock();
-      arm();
+      if (loaded) lookAtClock();
     },
     /** The bot whose conversation is on screen, from the window; anything else is none. */
     showing(raw: unknown): void {

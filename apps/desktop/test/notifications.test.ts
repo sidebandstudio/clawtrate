@@ -13,6 +13,7 @@ import {
   MAX_NOTIFY_TASK_ID_CHARS,
   MAX_TASK_NOTIFY_CHOICES,
   QUIET_HOURS_DEFAULT,
+  MAX_LISTED_TASKS,
   type NoticeState,
   type NotificationsSnapshot,
   type Task,
@@ -68,6 +69,26 @@ function state(tasks: Task[], gatewayId = GATEWAY): NoticeState {
     transcripts: {},
   } as unknown as NoticeState;
 }
+
+/**
+ * A state as a read of the task list leaves it: discovery's status, whether the read was partial,
+ * and the list's filters (by default none: the gateway's whole set).
+ */
+const reading = (
+  tasks: Task[],
+  status: "loading" | "ready" | "error",
+  partial = false,
+  shown: { showChannelChats?: boolean; showOtherToolSessions?: boolean } = {},
+) => {
+  const base = state(tasks);
+  return {
+    ...base,
+    showChannelChats: true,
+    showOtherToolSessions: true,
+    ...shown,
+    discovery: { ...base.discovery, status, partial },
+  } as NoticeState;
+};
 
 /** Marlow's task `a` on the gateway, as the page names it for its own setting. */
 const TARGET_A = { gatewayId: GATEWAY, taskKey: "agent:marlow:a", sessionId: "s-agent:marlow:a" };
@@ -1013,11 +1034,6 @@ describe("a task's own setting on the desktop host (docs/design/notifications.md
     expect(run.changes).toEqual([]);
   });
 
-  const reading = (tasks: Task[], status: "loading" | "ready" | "error", partial = false) => {
-    const base = state(tasks);
-    return { ...base, discovery: { ...base.discovery, status, partial } } as NoticeState;
-  };
-
   it("F-367 a whole task list read on the gateway drops the choices of tasks it no longer lists, and keeps another gateway's", async () => {
     const elsewhere = { ...TARGET_A, gatewayId: "d".repeat(64), on: true };
     const gone = { ...TARGET_A, taskKey: "agent:marlow:gone", sessionId: "s-gone", on: true };
@@ -1040,5 +1056,134 @@ describe("a task's own setting on the desktop host (docs/design/notifications.md
     run.notifications.update(reading([task("agent:marlow:a")], "error"), false);
     expect((await run.notifications.setBot("pip", false)).tasks).toEqual([gone]);
     expect(run.written).toEqual([fileOf(["pip"], { tasks: [gone] })]);
+  });
+});
+
+describe("a task's own setting is dropped only on proof the gateway no longer has the task", () => {
+  const gone = { ...TARGET_A, taskKey: "agent:marlow:gone", sessionId: "s-gone", on: true };
+
+  it("F-367 a task hidden by either filter keeps its setting across a whole read", async () => {
+    for (const shown of [{ showChannelChats: false }, { showOtherToolSessions: false }]) {
+      const run = await host({ file: fileOf([], { tasks: [gone] }) });
+      run.notifications.update(reading([task("agent:marlow:a")], "loading", false, shown), false);
+      run.notifications.update(reading([task("agent:marlow:a")], "ready", false, shown), false);
+      expect((await run.notifications.setBot("pip", false)).tasks).toEqual([gone]);
+      expect(run.written).toEqual([fileOf(["pip"], { tasks: [gone] })]);
+    }
+  });
+
+  it("F-367 a task past the list's cap keeps its setting across a whole read", async () => {
+    const full = Array.from({ length: MAX_LISTED_TASKS }, (_, n) => task(`agent:marlow:${n}`));
+    const run = await host({ file: fileOf([], { tasks: [gone] }) });
+    run.notifications.update(reading(full, "loading"), false);
+    run.notifications.update(reading(full, "ready"), false);
+    expect((await run.notifications.setBot("pip", false)).tasks).toEqual([gone]);
+  });
+
+  it("F-367 a task the gateway no longer lists loses it", async () => {
+    const run = await host({ file: fileOf([], { tasks: [gone] }) });
+    run.notifications.update(reading([task("agent:marlow:a")], "loading"), false);
+    run.notifications.update(reading([task("agent:marlow:a")], "ready"), false);
+    expect((await run.notifications.setBot("pip", false)).tasks).toEqual([]);
+  });
+
+  it("F-367 a choice just saved is never dropped by a list read from before its task was made", async () => {
+    const made = {
+      gatewayId: GATEWAY,
+      taskKey: "agent:marlow:new",
+      sessionId: "s-agent:marlow:new",
+    };
+    const run = await host();
+    // The read begins; the task is made meanwhile, by an event, and its choice is saved.
+    run.notifications.update(reading([task("agent:marlow:a")], "loading"), false);
+    run.notifications.update(
+      reading([task("agent:marlow:a"), task("agent:marlow:new")], "loading"),
+      true,
+    );
+    await run.notifications.setTask(made, "off");
+    // The list read from before the task was made ends without it.
+    run.notifications.update(reading([task("agent:marlow:a")], "ready"), false);
+    expect((await run.notifications.setBot("pip", false)).tasks).toEqual([{ ...made, on: false }]);
+    // A later whole read that still doesn't list it is proof: it goes then.
+    run.notifications.update(reading([task("agent:marlow:a")], "loading"), false);
+    run.notifications.update(reading([task("agent:marlow:a")], "ready"), false);
+    expect((await run.notifications.setBot("pip", true)).tasks).toEqual([]);
+  });
+});
+
+describe("an end of quiet hours is handled once, whatever the device did meanwhile", () => {
+  const NIGHT = { on: true, from: { hour: 22, minute: 0 }, to: { hour: 8, minute: 0 } };
+  const night = fileOf([], { quiet: NIGHT });
+  const waiting = () => state([asking("agent:marlow:a"), task("agent:pip:b")]);
+
+  /** A host whose engine shows Marlow's `a` waiting, from `at`, with no state since. */
+  async function asleep(at: number) {
+    const run = await host({ file: night, at });
+    run.engineNow(waiting());
+    return run;
+  }
+
+  it("F-368 asleep from before the start until after the end, with no state between: said once on waking", async () => {
+    const run = await asleep(at(21));
+    run.clock.at = at(9, 0, 31);
+    run.notifications.wake();
+    expect(run.shown.map((each) => each.text.title)).toEqual(["Marlow"]);
+    // The timer, late by its own count, says nothing again; nor does the next state.
+    run.fire(at(9, 5, 31));
+    run.notifications.update(waiting(), false);
+    expect(run.shown).toHaveLength(1);
+  });
+
+  it("F-368 asleep from inside the hours until after the end: said once on waking", async () => {
+    const run = await asleep(at(23));
+    run.clock.at = at(9, 0, 31);
+    run.notifications.wake();
+    run.notifications.wake();
+    expect(run.shown).toHaveLength(1);
+  });
+
+  it("F-368 awake through the end: said once, by the timer, and not again by a wake or a state", async () => {
+    const run = await asleep(at(21));
+    run.fire(at(8, 0, 31));
+    run.clock.at = at(8, 30, 31);
+    run.notifications.wake();
+    run.notifications.update(waiting(), true);
+    expect(run.shown).toHaveLength(1);
+  });
+
+  it("F-368 a wake before the end says nothing, and the end is still said when it comes", async () => {
+    const run = await asleep(at(21));
+    run.clock.at = at(3, 0, 31);
+    run.notifications.wake();
+    expect(run.shown).toEqual([]);
+    run.fire(at(8, 0, 31));
+    expect(run.shown).toHaveLength(1);
+  });
+
+  it("F-368 a bot's switch saved after the end passed, before it was handled, doesn't lose it", async () => {
+    const run = await asleep(at(21));
+    run.clock.at = at(9, 0, 31);
+    await run.notifications.setBot("pip", false);
+    expect(run.shown.map((each) => each.text.title)).toEqual(["Marlow"]);
+    run.notifications.wake();
+    expect(run.shown).toHaveLength(1);
+  });
+
+  it("F-368 woken with the engine not connected: said at the first whole list read after it, once", async () => {
+    const run = await asleep(at(21));
+    const away = { ...waiting(), connection: { ...waiting().connection, status: "disconnected" } };
+    run.engineNow(away as NoticeState);
+    run.clock.at = at(9, 0, 31);
+    run.notifications.wake();
+    expect(run.shown).toEqual([]);
+    run.notifications.update(away as NoticeState, false);
+    const back = [asking("agent:marlow:a"), task("agent:pip:b")];
+    run.notifications.update(reading(back, "loading"), false);
+    expect(run.shown).toEqual([]);
+    run.notifications.update(reading(back, "ready"), false);
+    expect(run.shown.map((each) => each.text.title)).toEqual(["Marlow"]);
+    run.notifications.update(reading(back, "loading"), false);
+    run.notifications.update(reading(back, "ready"), false);
+    expect(run.shown).toHaveLength(1);
   });
 });

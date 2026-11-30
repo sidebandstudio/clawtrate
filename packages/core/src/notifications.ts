@@ -145,7 +145,10 @@ export const NOTICE_WORDS = {
   failed: "Couldn't finish.",
 } as const;
 
-export type NoticeState = Pick<ClawtrateState, "connection" | "discovery" | "bots" | "tasksByBot">;
+export type NoticeState = Pick<
+  ClawtrateState,
+  "connection" | "discovery" | "bots" | "tasksByBot" | "showChannelChats" | "showOtherToolSessions"
+>;
 
 /** The minute of the day a time is. */
 const minuteOf = (time: ClockTime) => time.hour * 60 + time.minute;
@@ -245,7 +248,7 @@ function readNow(state: NoticeState, read: ReadStamp | null | undefined): boolea
  * The gateway whose task rows `state` shows, read on its connection as it is now; null when the
  * rows were kept from an earlier connection, or the app isn't connected to a gateway it knows.
  */
-function rowsReadOn(state: NoticeState): string | null {
+export function rowsReadOn(state: NoticeState): string | null {
   const { connection } = state;
   return connection.status === "connected" &&
     connection.gatewayId !== null &&
@@ -371,14 +374,16 @@ export function noticesWaiting(state: NoticeState, view: NoticeView): TaskNotice
 }
 
 /**
- * The gateway whose whole task list `after` has just read, or null: discovery ready on this
- * connection, the read neither partial nor failed, and fewer rows than the engine keeps, so no
- * task was left out of it. Only the move to ready says so, once per read.
+ * The gateway whose whole set of tasks `after` has just read, or null: discovery ready on this
+ * connection, the read neither partial nor failed, fewer rows than the engine keeps, and neither
+ * channel chats nor other tools' sessions hidden from the list, so every task the gateway has is
+ * in it and one missing is gone. Only the move to ready says so, once per read.
  */
 export function wholeListRead(before: NoticeState | null, after: NoticeState): string | null {
   const gatewayId = rowsReadOn(after);
   const { discovery } = after;
   if (gatewayId === null || discovery.status !== "ready" || discovery.partial) return null;
+  if (after.showChannelChats !== true || after.showOtherToolSessions !== true) return null;
   if (before !== null && before.discovery.status === "ready") return null;
   let rows = 0;
   for (const tasks of Object.values(after.tasksByBot)) rows += tasks.length;
