@@ -199,7 +199,7 @@ Every form follows four rules. **Validated before the write:** the value against
 What a person sees ([picture](gateway-settings/models-done-desktop.png), [phone](gateway-settings/models-phone.png)):
 
 - **Default model** offers the models the gateway lists on shared accounts that every bot's auth view shows it can use. The picker names the account. The help beside it explains which bots inherit the default.
-- **If it can't answer** lists the backup models in order. Bots that use the default try them using their own accounts. The picker offers each model once. A backup list with more than 16 entries is read-only here.
+- **If it can't answer** lists the backup models in order. Bots that use the default try them using their own accounts. The picker offers each model once. A backup list with more than 16 entries is read-only here, and so is one the config takes from another file (`$include`) or a variable where the list itself would stand: it says so, with the file's name (never its path) or the variable's name behind an "i". A list written out at its own place stays editable whatever an enclosing level includes.
 - **Thinking** shows the level the gateway saved and offers the levels the current model lists. The model name and its levels come from the gateway's catalog, including its aliases.
 - **Each bot** shows its own model, or the default when the binding confirms it inherits. An unread binding says “Model unavailable.”
 

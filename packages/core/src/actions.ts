@@ -11,6 +11,7 @@
 // `action-words.ts`.
 
 import { T3_CODE_TOOLS } from "./cards.ts";
+import { mcpAppOf } from "./mapping.ts";
 import {
   FORMS,
   LABELS,
@@ -437,6 +438,46 @@ const TABLE: Record<string, ActionKind> = {
 };
 
 /**
+ * What a `subagents` call does that gives the person nothing: listing helpers, waiting on them,
+ * stopping one, or steering one (OpenClaw 2026.11.10: `list`, `wait`, `cancel`; 2026.10.6: `list`,
+ * `kill`, `steer`). Their results come back to the bot, not to the person.
+ */
+const subagentWork = (action: string) =>
+  action === "list" ||
+  action === "wait" ||
+  action === "cancel" ||
+  action === "kill" ||
+  action === "steer";
+
+/**
+ * A call of this tool hands something back to the person, or will: a message to them or to
+ * another bot (whose result comes back), a task or helper it starts, a question, a picture or
+ * other media, a message in a chat. Every other call is work toward an answer, not one (#1244). A
+ * `subagents` call is judged by its action (`argumentsText`, as history keeps its arguments): one
+ * that gives the person nothing is work; an action that can't be read counts as handing back.
+ */
+export function handsBack(name: string, argumentsText?: string): boolean {
+  const kind = TABLE[name];
+  if (name === "subagents") {
+    let args: { action?: unknown } | null;
+    try {
+      args = JSON.parse(argumentsText ?? "") as { action?: unknown } | null;
+    } catch {
+      return true;
+    }
+    const action = args?.action;
+    return typeof action !== "string" || !subagentWork(action);
+  }
+  return (
+    kind === "message" ||
+    kind === "helper" ||
+    kind === "question" ||
+    kind === "media" ||
+    kind === "channel"
+  );
+}
+
+/**
  * A tool-server call's server and tool: as its result names them
  * (`details.mcpServer`, `details.mcpTool`), else as the gateway's name map
  * gives them for its effective name. `mapped` says which.
@@ -641,6 +682,8 @@ export function withPayload(call: ActionCall, ctx: ReadingContext = {}): ActionC
     value && kindOf(call, ctx).kind === "computer" ? { result: value } : value,
   );
   if (!parsed) return call;
+  // Only the gateway's details mark an MCP App, never what the tool wrote.
+  delete parsed.mcpApp;
   return { ...call, details: { ...parsed, ...(call.details ?? {}) } };
 }
 
@@ -2577,10 +2620,14 @@ function prune(value: unknown, chars: number, items: number, depth: number): unk
   return out;
 }
 
-function fit(value: Rec, attempts: Array<[number, number, number]>): Rec | null {
+function fit(
+  value: Rec,
+  attempts: Array<[number, number, number]>,
+  max = MAX_ACTION_FACTS_CHARS,
+): Rec | null {
   for (const [chars, items, depth] of attempts) {
     const pruned = prune(value, chars, items, depth) as Rec;
-    if (JSON.stringify(pruned).length <= MAX_ACTION_FACTS_CHARS) return pruned;
+    if (JSON.stringify(pruned).length <= max) return pruned;
   }
   return null;
 }
@@ -2645,6 +2692,7 @@ export function projectDetails(details: unknown): Rec | null {
     kept.diffStat = diffStat(d);
     kept.diff = d.diff.slice(0, 600);
   }
+  const app = mcpAppOf(d);
   if (Array.isArray(d.results))
     kept.results = d.results.map((r) => {
       const each = rec(r);
@@ -2652,12 +2700,20 @@ export function projectDetails(details: unknown): Rec | null {
         ? { title: each.title, url: each.url, path: each.path, snippet: each.snippet }
         : r;
     });
-  return fit(kept, [
-    [256, 24, 4],
-    [96, 12, 3],
-    [48, 8, 2],
-    [24, 4, 2],
-  ]);
+  // The app's marker is bounded already and is never cut: a view id is whole or absent. The rest
+  // is fitted into the room it leaves.
+  const room = app ? MAX_ACTION_FACTS_CHARS - JSON.stringify({ mcpApp: app }).length : undefined;
+  const fitted = fit(
+    kept,
+    [
+      [256, 24, 4],
+      [96, 12, 3],
+      [48, 8, 2],
+      [24, 4, 2],
+    ],
+    room,
+  );
+  return app ? { ...fitted, mcpApp: app } : fitted;
 }
 
 // The readable view ---------------------------------------------------------------------
@@ -2889,6 +2945,8 @@ export function readableOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): 
       // The gateway's own English title for the call, shown as sent (8.3, point 5).
       if (kind === "tool") add(LABELS.gatewayCallsIt, call.gatewayTitle);
   }
+  const app = rec(d.mcpApp);
+  if (app) label = LABELS.appFrom(str(app.serverName));
   const received = result || (open ? (call.partial ?? "") : (call.text ?? ""));
   const text =
     ctx.quiet && kind === "command" && call.name !== "code_execution"
@@ -2903,6 +2961,9 @@ export function readableOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): 
     };
   } else if (open) {
     view.empty = kindOf(call, ctx).leaves ? LABELS.nothingUntilReturn : LABELS.noOutputYet;
+  } else if (app) {
+    // An app's result with no text (an image, say) is still there: the card names the app.
+    view.empty = LABELS.appFrom(str(app.serverName));
   } else if (!view.links.length && !view.plan.length && !view.files.length) {
     view.empty = LABELS.noResult;
   }
