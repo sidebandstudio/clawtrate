@@ -252,17 +252,21 @@ export type IssuedBytes =
        * (`artifact_download_unsupported`), or it named an address that isn't on the gateway, which
        * is never fetched (`elsewhere`, with that address as the gateway passed it).
        */
-      not?: { kind: "unsupported" } | { kind: "elsewhere"; url: string; host: string };
+      not?: { kind: "unsupported" } | { kind: "elsewhere"; url: string | null; host: string };
     };
 
 /** The gateway's refusal of a download for an item it lists without its content. */
 const UNSUPPORTED = "artifact_download_unsupported";
 
-/** An `http` or `https` address with a host whose origin isn't the gateway's, as given; else null. */
+/**
+ * An `http` or `https` address with a host whose origin isn't the gateway's; else null. `url` is
+ * the address as given, or null when it carries a user name or a password: such an address is
+ * never offered to open, and nothing but its parsed host leaves here.
+ */
 export function elsewhereAddress(
   url: unknown,
   origin: string,
-): { url: string; host: string } | null {
+): { url: string | null; host: string } | null {
   if (typeof url !== "string" || url.length > 4096 || !/^https?:\/\//i.test(url)) return null;
   let parsed: URL;
   try {
@@ -275,7 +279,8 @@ export function elsewhereAddress(
     `${parsed.protocol}//${parsed.host}`.toLowerCase() === origin.toLowerCase()
   )
     return null;
-  return { url, host: parsed.hostname };
+  const credentials = parsed.username !== "" || parsed.password !== "";
+  return { url: credentials ? null : url, host: parsed.hostname };
 }
 
 /** What a read calls the thing it reads, and what it takes. */

@@ -14,8 +14,16 @@ import { OpenablePicture } from "../PictureViewer.tsx";
 import { BackIcon, CollapseIcon, CopyIcon, DownloadIcon, ExpandIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
-import { ARTIFACT_WORDS, bodyOf, languageOf, metaLine, textOf, typeWords } from "./artifact.ts";
-import type { ArtifactBody } from "./artifact.ts";
+import {
+  ARTIFACT_WORDS,
+  bodyOf,
+  languageOf,
+  metaLine,
+  previewOf,
+  textOf,
+  typeWords,
+} from "./artifact.ts";
+import type { ArtifactBody, Preview } from "./artifact.ts";
 import { collectBytes } from "./content.ts";
 import { downloadBytes } from "./download.ts";
 import { formatSize } from "./files-format.ts";
@@ -38,21 +46,39 @@ export type ArtifactRequest = {
   nonce: number;
 };
 
+/**
+ * Whether `request` belongs to the gateway connected now and the task open now. A file opened
+ * from one gateway's conversation is never shown under another gateway's bot, even one whose
+ * task has the same key; a gateway that hasn't named itself yet is judged by the host's target.
+ */
+export function artifactBelongs(
+  request: Pick<ArtifactRequest, "taskKey" | "shown">,
+  connection: { gatewayId: string | null; target: number },
+  taskKey: string | null,
+): boolean {
+  if (request.taskKey !== taskKey || request.shown.target !== connection.target) return false;
+  const drawn = request.shown.gatewayId;
+  return drawn === null || connection.gatewayId === null || drawn === connection.gatewayId;
+}
+
 /** Where an opened file is: what the pane shows for it. */
 export type ArtifactPhase =
   | { status: "loading" }
   | { status: "failed"; message: string }
   | { status: "unsupported" }
   | { status: "not-handed-over" }
-  | { status: "elsewhere"; url: string; host: string }
+  /** `url` is null when the address carries a sign-in: then it is never a link. */
+  | { status: "elsewhere"; url: string | null; host: string }
   | { status: "too-large"; size: number | null }
   | {
       status: "content";
       mimeType: string | null;
       data: Uint8Array;
       body: ArtifactBody;
-      /** The text, for a body that shows text; null otherwise. */
+      /** The whole text, for a body that shows text (what Copy gives); null otherwise. */
       text: string | null;
+      /** The part of the text the pane draws, and what it leaves out; null with no text. */
+      preview: Preview | null;
     };
 
 /** What the pane shows before anything is read: some files are known not to open. */
@@ -72,12 +98,14 @@ export function contentPhase(
 ): ArtifactPhase {
   const type = mimeType || file.mimeType;
   const body = bodyOf(file.name, type, data);
+  const text = TEXT_BODIES.has(body) ? textOf(data) : null;
   return {
     status: "content",
     mimeType: type,
     data,
     body,
-    text: TEXT_BODIES.has(body) ? textOf(data) : null,
+    text,
+    preview: text === null ? null : previewOf(text),
   };
 }
 
@@ -232,7 +260,9 @@ export function ArtifactReader({
         onRetry={load}
         onShowInChat={() => onShowInChat(request.rowId)}
         onCannotDraw={() =>
-          setPhase((now) => (now.status === "content" ? { ...now, body: "none", text: null } : now))
+          setPhase((now) =>
+            now.status === "content" ? { ...now, body: "none", text: null, preview: null } : now,
+          )
         }
       />
     </div>
@@ -452,20 +482,27 @@ function ArtifactState({
       return (
         <div className="reader-cannot" data-testid="artifact-cannot">
           <ArtifactFacts file={file} sentAt={sentAt} from={phase.host} />
-          <p className="reader-why">{ARTIFACT_WORDS.elsewhere(phase.host)}</p>
-          {/* The person chooses: the system browser opens it; the full address is its tooltip. */}
-          <p className="reader-why">
-            <a
-              className="button"
-              data-variant="default"
-              href={phase.url}
-              target="_blank"
-              rel="noreferrer noopener"
-              title={phase.url}
-            >
-              Open in your browser
-            </a>
-          </p>
+          {phase.url === null ? (
+            // A sign-in in the address: its host as text, never a link.
+            <p className="reader-why">{ARTIFACT_WORDS.elsewhereNoLink(phase.host)}</p>
+          ) : (
+            <>
+              <p className="reader-why">{ARTIFACT_WORDS.elsewhere(phase.host)}</p>
+              {/* The person chooses: the system browser opens it. Its title names the host only. */}
+              <p className="reader-why">
+                <a
+                  className="button"
+                  data-variant="default"
+                  href={phase.url}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  title={`Opens ${phase.host} in your browser`}
+                >
+                  Open in your browser
+                </a>
+              </p>
+            </>
+          )}
         </div>
       );
     case "content":
@@ -528,7 +565,10 @@ function ArtifactBodyView({
   view: "preview" | "source";
   onCannotDraw: () => void;
 }) {
-  const { body, text, data, mimeType } = phase;
+  const { body, data, mimeType } = phase;
+  // Only the preview is drawn; the whole text stays for Copy and the bytes for Download.
+  const text = phase.preview?.text ?? null;
+  const cut = phase.preview?.cut ?? null;
   const language = body === "markdown" ? "markdown" : languageOf(name, mimeType);
   // The highlighter and its grammars load with the first file shown as code; plain until then.
   const [coloured, setColoured] = useState<{ text: string; lines: Line[] } | null>(null);
@@ -550,26 +590,42 @@ function ArtifactBodyView({
         : null,
     [body, mimeType, data],
   );
+  const note = cut && (
+    <p className="reader-why artifact-cut" data-testid="artifact-cut">
+      {ARTIFACT_WORDS.textCut(cut)}
+    </p>
+  );
   switch (body) {
     case "pdf":
       return <PdfPages data={data} name={name} onFail={onCannotDraw} />;
     case "markdown":
-      return view === "preview" ? (
-        <div className="reader-preview">
-          <Markdown text={text ?? ""} />
-        </div>
-      ) : (
-        <CodeView text={text ?? ""} wrap={false} lines={lines} />
+      return (
+        <>
+          {note}
+          {view === "preview" ? (
+            <div className="reader-preview">
+              <Markdown text={text ?? ""} />
+            </div>
+          ) : (
+            <CodeView text={text ?? ""} wrap={false} lines={lines} />
+          )}
+        </>
       );
     case "html":
       return (
         <>
           <p className="reader-why artifact-html-note">{ARTIFACT_WORDS.html}</p>
+          {note}
           <ArtifactHtml text={text ?? ""} lines={lines} />
         </>
       );
     case "code":
-      return <CodeView text={text ?? ""} wrap={false} lines={lines} />;
+      return (
+        <>
+          {note}
+          <CodeView text={text ?? ""} wrap={false} lines={lines} />
+        </>
+      );
     case "picture":
       return (
         <div className="reader-image">

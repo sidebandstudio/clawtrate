@@ -3,7 +3,14 @@
 // for what can't be shown. Everything here decides from the gateway's facts and
 // the bytes it sent; nothing in a file is run.
 
-import { isDrawnPicture, MAX_CHAT_FILE_BYTES, type ChatFile } from "@clawtrate/core";
+import {
+  isDrawnPicture,
+  MAX_CHAT_FILE_BYTES,
+  MAX_PDF_PAGES,
+  MAX_PREVIEW_CHARS,
+  MAX_PREVIEW_LINES,
+  type ChatFile,
+} from "@clawtrate/core";
 import { formatSize } from "./files-format.ts";
 
 /** What the pane draws for a file's bytes. */
@@ -152,6 +159,48 @@ export function bodyOf(name: string, mimeType: string | null, bytes: Uint8Array)
   return "none";
 }
 
+/** The part of a text the pane draws, and what was left out of it. */
+export type Preview = {
+  text: string;
+  /** Null when the preview is the whole text. */
+  cut: { by: "lines" | "chars"; shown: number; total: number } | null;
+};
+
+/**
+ * The first part of `text` the pane may draw: at most `MAX_PREVIEW_LINES` lines and
+ * `MAX_PREVIEW_CHARS` characters, cut before any Markdown is parsed or any line is built. Lines
+ * are counted as the code view counts them: a last newline ends the last line.
+ */
+export function previewOf(text: string): Preview {
+  let end = text.length;
+  let lines = 0;
+  let at = 0;
+  let lineCut: number | null = null;
+  for (;;) {
+    const newline = text.indexOf("\n", at);
+    if (newline === -1 || newline === text.length - 1) {
+      lines += 1;
+      break;
+    }
+    lines += 1;
+    if (lines === MAX_PREVIEW_LINES) lineCut = newline + 1;
+    at = newline + 1;
+  }
+  let cut: Preview["cut"] = null;
+  if (lineCut !== null && lines > MAX_PREVIEW_LINES) {
+    end = lineCut;
+    cut = { by: "lines", shown: MAX_PREVIEW_LINES, total: lines };
+  }
+  if (end > MAX_PREVIEW_CHARS) {
+    end = MAX_PREVIEW_CHARS;
+    // Never half a character: a pair of UTF-16 units stays whole or goes whole.
+    const code = text.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+    cut = { by: "chars", shown: end, total: text.length };
+  }
+  return { text: cut ? text.slice(0, end) : text, cut };
+}
+
 /** The highlighter's language for a file shown as code, or null for plain text. */
 export function languageOf(name: string, mimeType: string | null): string | null {
   const ext = extensionOf(name);
@@ -218,4 +267,14 @@ export const ARTIFACT_WORDS = {
   tooLarge: (name: string, size: number | null) =>
     `${name} is ${size === null ? `larger than ${LIMIT}` : formatSize(size)}. Clawtrate opens and saves files a bot hands over up to ${LIMIT}, Clawtrate's limit, so it can't be shown or downloaded here.`,
   html: "This page is shown as its source.",
+  /** A text preview cut at its bound: one sentence naming it. */
+  textCut: (cut: NonNullable<Preview["cut"]>) =>
+    `This preview shows the first ${count(cut.shown)} of ${count(cut.total)} ${cut.by === "lines" ? "lines" : "characters"}, the most it shows; Download and Copy give the whole file.`,
+  /** A PDF with more pages than the pane draws. */
+  pagesCut: (total: number) =>
+    `This preview shows the first ${count(MAX_PDF_PAGES)} of ${count(total)} pages, the most it shows; Download gives the whole file.`,
+  /** An address elsewhere that carries a user name or a password: its host as text, no link. */
+  elsewhereNoLink: (host: string) => `This file is at ${host}, outside the gateway.`,
 } as const;
+
+const count = (value: number) => value.toLocaleString("en-US");

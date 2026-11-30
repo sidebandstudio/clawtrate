@@ -26,9 +26,10 @@ export type ChatFileRead =
   | { status: "unsupported"; message: string }
   /**
    * The gateway named an address that isn't on it: never fetched. `url` is as the gateway passed
-   * it, for the person to open themselves; `host` is its host name.
+   * it, for the person to open themselves, or null when it carries a user name or a password
+   * (never passed on); `host` is its host name.
    */
-  | { status: "elsewhere"; url: string; host: string; message: string }
+  | { status: "elsewhere"; url: string | null; host: string; message: string }
   | { status: "failed"; message: string };
 
 /** What a Save says when the gateway lists a file without its content. */

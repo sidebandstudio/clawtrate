@@ -9,6 +9,7 @@
 // has no path that evaluates a string as code, and the app's content policy
 // (no 'unsafe-eval') would refuse one.
 
+import { MAX_CANVAS_PIXELS, MAX_CANVAS_SIDE } from "@clawtrate/core";
 import type * as PdfJsModule from "pdfjs-dist";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
@@ -39,29 +40,51 @@ export type PdfFile = {
 
 type PdfJs = typeof PdfJsModule;
 
+/** Why an open was given up: the file was closed or changed while it was being read. */
+export const CLOSED = "The PDF was closed while it was being read.";
+
 /**
  * Open a PDF from its bytes with `PDF_OPTIONS`, in `worker` when one is given (the app's), or in
  * pdf.js's own stand-in where there is none (a test under Node). The bytes are copied: pdf.js
- * takes the buffer it is given.
+ * takes the buffer it is given. `signal` ends everything at once, during parsing too: the
+ * loading task, its port and the worker.
  */
 export async function loadPdf(
   pdfjs: PdfJs,
   bytes: Uint8Array,
   worker: Worker | null,
+  signal?: AbortSignal,
 ): Promise<{ doc: PDFDocumentProxy; close: () => void }> {
+  if (signal?.aborted) {
+    worker?.terminate();
+    throw new Error(CLOSED);
+  }
   const port = worker ? pdfjs.PDFWorker.create({ port: worker }) : null;
   const task = pdfjs.getDocument({
     data: bytes.slice(),
     ...(port ? { worker: port } : {}),
     ...PDF_OPTIONS,
   });
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
     void task.destroy().catch(() => {});
     port?.destroy();
     worker?.terminate();
   };
+  const aborted = new Promise<never>((_, reject) =>
+    signal?.addEventListener(
+      "abort",
+      () => {
+        close();
+        reject(new Error(CLOSED));
+      },
+      { once: true },
+    ),
+  );
   try {
-    return { doc: await task.promise, close };
+    return { doc: await Promise.race([task.promise, aborted]), close };
   } catch (error) {
     close();
     throw error;
@@ -70,17 +93,19 @@ export async function loadPdf(
 
 /**
  * Open a PDF in a worker of its own, from the app's bundled copy of pdf.js. A worker that can't
- * start fails the open (the pane then says there's no preview, with Download), never a wait.
+ * start fails the open (the pane then says there's no preview, with Download), never a wait;
+ * `signal` ends the worker at once, before or during parsing.
  */
-export async function openPdf(bytes: Uint8Array): Promise<PdfFile> {
+export async function openPdf(bytes: Uint8Array, signal?: AbortSignal): Promise<PdfFile> {
   const pdfjs = await import("pdfjs-dist");
+  if (signal?.aborted) throw new Error(CLOSED);
   const worker = new Worker(workerUrl, { type: "module", name: "pdf" });
   const broken = new Promise<never>((_, reject) =>
     worker.addEventListener("error", () => reject(new Error("The PDF reader couldn't start.")), {
       once: true,
     }),
   );
-  const opening = loadPdf(pdfjs, bytes, worker);
+  const opening = loadPdf(pdfjs, bytes, worker, signal);
   try {
     const { doc, close } = await Promise.race([opening, broken]);
     return { pages: doc.numPages, page: (number) => doc.getPage(number), close };
@@ -95,8 +120,39 @@ export async function openPdf(bytes: Uint8Array): Promise<PdfFile> {
 }
 
 /**
- * Draw one page into a canvas `width` CSS pixels wide, sharp on this screen. `cancel` stops a
- * drawing still under way, so a newer one may use the same canvas.
+ * The canvas for a page `base` CSS pixels at scale 1, drawn `width` CSS pixels wide at `ratio`
+ * device pixels each, bounded: no side over `MAX_CANVAS_SIDE` and no more than
+ * `MAX_CANVAS_PIXELS` pixels. A larger page is drawn smaller, never refused. Null for a page with
+ * no usable size.
+ */
+export function canvasSize(
+  base: { width: number; height: number },
+  width: number,
+  ratio: number,
+): { width: number; height: number; scale: number } | null {
+  if (!(base.width > 0 && base.height > 0 && Number.isFinite(base.width * base.height)))
+    return null;
+  let scale = (width / base.width) * ratio;
+  if (!(scale > 0) || !Number.isFinite(scale)) return null;
+  const w = base.width * scale;
+  const h = base.height * scale;
+  const shrink = Math.min(
+    1,
+    MAX_CANVAS_SIDE / w,
+    MAX_CANVAS_SIDE / h,
+    Math.sqrt(MAX_CANVAS_PIXELS / (w * h)),
+  );
+  scale *= shrink;
+  return {
+    width: Math.max(1, Math.floor(base.width * scale)),
+    height: Math.max(1, Math.floor(base.height * scale)),
+    scale,
+  };
+}
+
+/**
+ * Draw one page into a canvas `width` CSS pixels wide, sharp on this screen within the canvas
+ * bounds. `cancel` stops a drawing still under way, so a newer one may use the same canvas.
  */
 export function drawPage(
   page: PDFPageProxy,
@@ -105,9 +161,11 @@ export function drawPage(
 ): { done: Promise<void>; cancel: () => void } {
   const base = page.getViewport({ scale: 1 });
   const ratio = Math.min(globalThis.devicePixelRatio || 1, 2);
-  const viewport = page.getViewport({ scale: (width / base.width) * ratio });
-  canvas.width = Math.floor(viewport.width);
-  canvas.height = Math.floor(viewport.height);
+  const size = canvasSize(base, width, ratio);
+  if (!size) return { done: Promise.reject(new Error("This page has no size.")), cancel: () => {} };
+  const viewport = page.getViewport({ scale: size.scale });
+  canvas.width = size.width;
+  canvas.height = size.height;
   canvas.style.aspectRatio = `${base.width} / ${base.height}`;
   const task = page.render({ canvas, viewport, annotationMode: 0 });
   return { done: task.promise, cancel: () => task.cancel() };

@@ -521,6 +521,19 @@ export const FILE_ANSWER_ROOM_CHARS = 8_192;
 /** The largest content any reader sends: the workspace reader's picture limit. */
 export const MAX_TRANSFER_BYTES = WORKSPACE_PICTURE_MAX_BYTES;
 
+// What a viewer draws of a file a bot handed over (work-pane.md, section 13). The whole file is
+// read and saved up to `MAX_TRANSFER_BYTES`; these bound only what the pane builds to show it.
+/** The most lines of a text file's preview: past them the pane shows the first part and says so. */
+export const MAX_PREVIEW_LINES = 5_000;
+/** The most characters of a text file's preview, counted before Markdown or lines are built. */
+export const MAX_PREVIEW_CHARS = 262_144;
+/** The most pages of a PDF the pane lists and draws: past them it says how many of how many. */
+export const MAX_PDF_PAGES = 100;
+/** The longest side, in pixels, of a drawn PDF page: a larger page is drawn smaller. */
+export const MAX_CANVAS_SIDE = 4_096;
+/** The most pixels of a drawn PDF page: a larger page is drawn smaller. */
+export const MAX_CANVAS_PIXELS = 8_388_608;
+
 /** Bytes per chunk so one chunk's base64 fits an answer of `maxChars`: always a multiple of 3. */
 export function chunkBytesFor(maxChars: number | undefined): number {
   const room = maxChars === undefined ? Infinity : Math.max(4, maxChars - FILE_ANSWER_ROOM_CHARS);
