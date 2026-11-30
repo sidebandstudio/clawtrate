@@ -12099,7 +12099,6 @@ export class ClawtrateClient {
           // A record saved meanwhile keeps what it holds, as a replacement token does. Queued
           // with every other token change, so a late rejection cannot remove it.
           const written = await this.changeConnection(async () => {
-            const previous = external ? await this.savedSettings() : null;
             const existing = await this.loadToken(settings.url, staged.deviceId, staged.role);
             if (externalHalted(external)) return false;
             if (!live() || generation !== this.generation || this.settings?.url !== settings.url)
@@ -12130,7 +12129,6 @@ export class ClawtrateClient {
               await this.commitExternalPairing({
                 settings,
                 staged,
-                previous,
                 choice,
                 current,
                 external,
@@ -15764,31 +15762,10 @@ export class ClawtrateClient {
     });
   }
 
-  /**
-   * The store as it is now, with a restore that puts it back exactly: the store's own savepoint,
-   * or else `keys`' values, each set back or removed as it was.
-   */
-  private async storeSavepoint(keys: readonly string[]): Promise<() => Promise<void>> {
-    const storage = this.host.storage;
-    if (storage.savepoint) return storage.savepoint();
-    const before = await Promise.all(
-      keys.map(async (key) => [key, await storage.get(key)] as const),
-    );
-    return async () => {
-      for (const [key, value] of before) {
-        const now = await storage.get(key);
-        if (now === value) continue;
-        if (value === null) await storage.delete(key);
-        else await storage.set(key, value);
-      }
-    };
-  }
-
   /** Within the connection queue, keep both records or undo the writes this attempt made. */
   private async commitExternalPairing({
     settings,
     staged,
-    previous,
     choice,
     current,
     external,
@@ -15796,27 +15773,36 @@ export class ClawtrateClient {
   }: {
     settings: ConnectionSettings;
     staged: StagedDeviceToken;
-    previous: ConnectionSettings | null;
     choice: number;
     current: () => boolean;
     external: ExternalSetupCode;
     record: StoredDeviceToken;
   }): Promise<void> {
     const key = this.tokenKey(settings.url, staged.deviceId, staged.role);
+    const storage = this.host.storage;
+    // Noted before this attempt's first write, in this process only and never logged: what its
+    // two keys held, and the one record its token's write retires besides (`keepRetired`). An
+    // undo touches only these, and each only while the store still holds what this attempt wrote.
+    let tokenBefore: string | null = null;
+    let settingsBefore: string | null = null;
+    let putBackRetired: (() => Promise<void>) | null = null;
+    let tokenWritten: string | null = null;
+    let settingsWritten: string | null = null;
     let wroteToken = false;
     let wroteSettings = false;
-    // What the store holds before this attempt's first write, for an undo that leaves it exactly
-    // so (in this process only, never logged).
-    let restore: (() => Promise<void>) | null = null;
     try {
-      restore = await this.storeSavepoint([key, SETTINGS_KEY]);
+      tokenBefore = await storage.get(key);
+      settingsBefore = await storage.get(SETTINGS_KEY);
+      putBackRetired = (await storage.keepRetired?.(settings.url)) ?? null;
       // Each write is asked for with no wait between the attempt's guard and the write.
       if (!current()) throw new Error("The setup code was cancelled.");
       await this.writeToken(settings.url, staged.deviceId, staged.role, record);
       wroteToken = true;
+      tokenWritten = await storage.get(key);
       if (current()) {
         await this.writeRecord(settings);
         wroteSettings = true;
+        settingsWritten = await storage.get(SETTINGS_KEY);
         if (current()) {
           this.settings = settings;
           this.writes.chosen = choice;
@@ -15830,20 +15816,35 @@ export class ClawtrateClient {
       // Settings or token storage failed. The same rollback applies.
     }
 
-    // No other core write on this store can start until the rollback finishes.
-    try {
-      if (wroteSettings) {
-        if (previous) await this.writeRecord(previous);
-        else await this.forgetRecord();
+    // No other core write on this store can start until the rollback finishes. The token first,
+    // then the record its write retired, then the settings: each put back as noted, and only if
+    // the store still holds what this attempt wrote there; what another writer saved since stays.
+    // Every step is tried even when an earlier one fails, and the first failure is thrown after
+    // all: the store then holds the attempt's write only at the key whose undo failed.
+    const failed: { error: unknown }[] = [];
+    const step = async (run: () => Promise<void>) => {
+      try {
+        await run();
+      } catch (error) {
+        failed.push({ error });
       }
-    } finally {
-      if (wroteToken) {
-        await this.host.storage.delete(key);
-        this.writes.grants.delete(key);
-      }
-      // Then exactly what was there before, whatever those writes changed besides.
-      if (restore) await restore();
+    };
+    if (wroteToken) {
+      await step(async () => {
+        if ((await storage.get(key)) !== tokenWritten) return;
+        if (tokenBefore === null) await storage.delete(key);
+        else await storage.set(key, tokenBefore);
+      });
+      this.writes.grants.delete(key);
     }
+    if (putBackRetired) await step(putBackRetired);
+    if (wroteSettings)
+      await step(async () => {
+        if ((await storage.get(SETTINGS_KEY)) !== settingsWritten) return;
+        if (settingsBefore === null) await this.forgetRecord();
+        else await this.writeRecord(JSON.parse(settingsBefore) as ConnectionSettings);
+      });
+    if (failed.length > 0) throw failed[0]!.error;
     if (!external.signal.aborted && this.setupIntent?.external === external) {
       this.pairingUnsaved();
     }

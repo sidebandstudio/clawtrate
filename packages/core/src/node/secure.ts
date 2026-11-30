@@ -707,39 +707,29 @@ export function createSecureCredentials(options: {
         });
         if (shouldRetire) await retireEarlier();
       },
-      // The record and the settings as of one moment, kept in this process only, and a restore
-      // that commits exactly them again: an undo of writes made since, an earlier build's token
-      // they retired included. Nothing of them is logged.
-      savepoint: async () => {
-        let kept: {
-          credentials: Credentials;
-          settings: Record<string, string>;
-          typed: typeof typed;
-        } | null = null;
+      // The one record a device token's write for `url` retires (`withoutRetiredEarlier`): an
+      // earlier build's saved token for exactly that address, noted in this process only. Its
+      // restore puts exactly that record back, in one commit, and only while the sealed record
+      // holds no earlier copy and no token of this device's own for `url`; nothing else in the
+      // record or the settings is read into the note or rewritten. Nothing of it is logged.
+      keepRetired: async (url) => {
+        const note: { value: string | null } = { value: null };
         await queued(async () => {
           const current = await mode();
-          if (current.kind === "locked") throw current.error;
-          kept = {
-            credentials:
-              current.kind === "secure" ? current.sealed.credentials : current.credentials,
-            settings,
-            typed,
-          };
+          if (current.kind === "locked") return;
+          const value = (
+            current.kind === "secure" ? current.sealed.credentials : current.credentials
+          ).values[SETTINGS_KEY];
+          if (value !== undefined && parseSettings(value)?.url === url) note.value = value;
         });
-        const point = kept!;
+        const value = note.value;
+        if (value === null) return null;
         return () =>
-          queued(async () => {
-            const current = await mode();
-            if (current.kind === "locked") throw current.error;
-            if (current.kind === "session") current.credentials = point.credentials;
-            else if (current.sealed.credentials !== point.credentials) {
-              const sealed = { ...current.sealed, credentials: point.credentials };
-              await commit(sealed);
-              current.sealed = sealed;
-            }
-            if (settings !== point.settings) await keepSettings(point.settings, point.typed);
-            else typed = point.typed;
-          });
+          change((current) =>
+            current.values[SETTINGS_KEY] !== undefined || hasOwnToken(current, url)
+              ? current
+              : { ...current, values: { ...current.values, [SETTINGS_KEY]: value } },
+          );
       },
       delete: async (key) => {
         if (isCredentialKey(key))

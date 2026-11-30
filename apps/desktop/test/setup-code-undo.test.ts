@@ -161,3 +161,165 @@ describe("F-508: an attempt that ends without a pairing leaves the store exactly
         expect(JSON.stringify(after.sealed).includes(SHARED)).toBe(true);
     });
 });
+
+const OTHER = "wss://other.example";
+const THIRD = "wss://third.example";
+/** Plainly made up: what another writer saves meanwhile. */
+const ROTATED = JSON.stringify({
+  token: "made-up-rotated-token-for-this-test",
+  grantedScopes: ["operator.read"],
+  heldScopes: ["operator.read"],
+});
+const THIRDS = JSON.stringify({
+  token: "made-up-third-gateway-token-for-this-test",
+  grantedScopes: ["operator.read"],
+  heldScopes: ["operator.read"],
+});
+
+const tokenKeyOf = (url: string, pem: string) =>
+  `deviceToken:${encodeURIComponent(url)}:${deviceIdOf(pem)}:operator`;
+
+/**
+ * A desktop on the secure store in `dir`, with the store's writes seen by `onWrite` and its
+ * deletes by `onDelete` (each may throw, as a failing store would), and a code's attempt for
+ * ADDRESS whose page is there while `here()` says so.
+ */
+async function attemptOn(
+  dir: string,
+  hooks: {
+    here: () => boolean;
+    onWrite?: (
+      key: string,
+      store: { set(key: string, value: string): Promise<void> },
+    ) => Promise<void>;
+    onDelete?: (key: string) => void;
+  },
+) {
+  const gateway = new FakeGateway();
+  gateway.connectReply = () => ({
+    ok: true,
+    payload: helloOk([...INTERACTIVE_SCOPES], "made-up-paired-token"),
+  });
+  const host = createNodeHost({
+    dataDir: dir,
+    secretBox: box,
+    client: { displayName: "Undo desk", version: "0.0.0", platform: "darwin" },
+  });
+  const { set, delete: remove } = host.storage;
+  const storage = {
+    ...host.storage,
+    set: async (key: string, value: string) => {
+      await set(key, value);
+      await hooks.onWrite?.(key, host.storage);
+    },
+    delete: async (key: string) => {
+      hooks.onDelete?.(key);
+      await remove(key);
+    },
+  };
+  const client = new ClawtrateClient(
+    { ...host, storage },
+    { reconnect: { initialMs: 15, maxMs: 30 }, readAgainMs: 5 },
+  );
+  onTestFinished(() => client.stop());
+  await host.signer.loadIdentity();
+  await client.start({ resume: false });
+  return {
+    client,
+    run: async () => {
+      const attempt = openSetupCode(client, code(), {
+        createSocket: gateway.createWebSocket,
+        allowed: hooks.here,
+      });
+      const result = await attempt.result;
+      await until(() => client.state.connection.status !== "connecting");
+      client.stop();
+      return result;
+    },
+  };
+}
+
+/** The data folder's settings file, as the store wrote it. */
+const settingsOf = (dir: string) =>
+  JSON.parse(readFileSync(join(dir, STATE_FILE), "utf8")) as Record<string, string>;
+
+describe("F-508: an attempt's undo touches only what the attempt's own writes touched", () => {
+  it("what another writer saved between the attempt's first write and its undo is still there", async () => {
+    // The gateway in use is OTHER, paired with this device's own token; the attempt is for ADDRESS.
+    const dir = mkdtempSync(join(tmpdir(), "clawtrate-code-undo-"));
+    dirs.push(dir);
+    const pem = newDeviceKeyPem();
+    writeFileSync(join(dir, DEVICE_KEY_FILE), pem);
+    writeFileSync(
+      join(dir, STATE_FILE),
+      JSON.stringify({
+        connection: JSON.stringify({ url: OTHER, token: null }),
+        [tokenKeyOf(OTHER, pem)]: RECORD,
+        "turn-limit-minutes": "30",
+      }),
+    );
+    let here = true;
+    let wrote = false;
+    const { run } = await attemptOn(dir, {
+      here: () => here,
+      onWrite: async (key, store) => {
+        if (wrote || key !== tokenKeyOf(ADDRESS, pem)) return;
+        wrote = true;
+        // Another writer, between this attempt's first write and its undo: another gateway's
+        // device token, a rotated token of the gateway in use, and a setting.
+        await store.set(tokenKeyOf(THIRD, pem), THIRDS);
+        await store.set(tokenKeyOf(OTHER, pem), ROTATED);
+        await store.set("turn-limit-minutes", "45");
+        here = false;
+      },
+    });
+    expect((await run()).kind === "paired").toBe(false);
+    const sealed = await sealedValues(dir);
+    // Compared as booleans: a failure never prints what the store holds.
+    expect(sealed[tokenKeyOf(THIRD, pem)] === THIRDS).toBe(true);
+    expect(sealed[tokenKeyOf(OTHER, pem)] === ROTATED).toBe(true);
+    expect(settingsOf(dir)["turn-limit-minutes"]).toBe("45");
+    // The attempt's own write is gone, and the gateway in use is still the one saved.
+    expect(tokenKeyOf(ADDRESS, pem) in sealed).toBe(false);
+    expect(JSON.parse(settingsOf(dir).connection!).url).toBe(OTHER);
+  });
+
+  it("an attempt that commits has retired the earlier credential and keeps nothing of the undo's notes", async () => {
+    const dir = folder("shared token");
+    const pem = readFileSync(join(dir, DEVICE_KEY_FILE), "utf8");
+    const { run } = await attemptOn(dir, { here: () => true });
+    expect((await run()).kind).toBe("paired");
+    const sealed = await sealedValues(dir);
+    // Only this device's own token for the address: the earlier build's token is retired.
+    expect(Object.keys(sealed)).toEqual([tokenKeyOf(ADDRESS, pem)]);
+    expect(JSON.stringify(sealed).includes(SHARED)).toBe(false);
+    expect(readFileSync(join(dir, STATE_FILE), "utf8").includes(SHARED)).toBe(false);
+  });
+
+  it("every step of the undo is tried: a token's delete that fails still puts the settings back", async () => {
+    const dir = folder("nothing");
+    const pem = readFileSync(join(dir, DEVICE_KEY_FILE), "utf8");
+    let here = true;
+    let failures = 0;
+    const { run } = await attemptOn(dir, {
+      here: () => here,
+      // The page leaves once both writes are done.
+      onWrite: async (key) => {
+        if (key === "connection") here = false;
+      },
+      onDelete: (key) => {
+        if (key === tokenKeyOf(ADDRESS, pem) && failures++ === 0)
+          throw new Error("made-up storage failure");
+      },
+    });
+    // As the store holds it once opened, before the attempt.
+    const before = readFileSync(join(dir, STATE_FILE));
+    expect((await run()).kind === "paired").toBe(false);
+    expect(failures).toBe(1);
+    expect(readFileSync(join(dir, STATE_FILE)).equals(before)).toBe(true);
+    // What the store holds then: the attempt's write at the key whose undo failed, and nothing else
+    // of the attempt.
+    const sealed = await sealedValues(dir);
+    expect(Object.keys(sealed)).toEqual([tokenKeyOf(ADDRESS, pem)]);
+  });
+});
