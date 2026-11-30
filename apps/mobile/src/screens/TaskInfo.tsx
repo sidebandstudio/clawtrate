@@ -501,7 +501,7 @@ function Reader({
   };
   return (
     <>
-      <Txt color="text-muted">{redact(facts?.path ?? file.path)}</Txt>
+      <Txt color="text-muted">{fileName(redact(facts?.path ?? file.path))}</Txt>
       {size !== null && <Txt color="text-muted">{formatSize(size)}</Txt>}
       {modified !== null && <Txt color="text-muted">Modified {stampTime(modified)}</Txt>}
       {mimeType && <Txt color="text-muted">{redact(mimeType)}</Txt>}

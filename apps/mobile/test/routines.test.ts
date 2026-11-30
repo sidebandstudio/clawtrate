@@ -498,6 +498,63 @@ it("F-252: a capped list keeps its last confirmed rows while a cron change refre
   expect(routineRows().map((row) => row.props.testID)).toEqual(["routine-Read agenda"]);
 });
 
+function removedFromCappedList(state: ClawtrateState): ClawtrateState {
+  return {
+    ...state,
+    routines: {
+      ...state.routines,
+      revision: state.routines.revision + 1,
+      removed: { id: active.id, ranOnce: false, runAt: null },
+    },
+  };
+}
+
+it("F-252: a removed routine stays out of a capped list while refresh is pending or failed", async () => {
+  const state = fixture();
+  state.routines = { ...state.routines, omitted: 2, routines: [] };
+  const pending = deferred<unknown>();
+  send
+    .mockResolvedValueOnce({ routines: [active, paused], omitted: 0 })
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce({ routines: [active, paused], omitted: 0 });
+  const shown = () => routineRows().map((row) => row.props.testID);
+  await render(state, null);
+  expect(shown()).toContain("routine-Check notes");
+
+  await render(removedFromCappedList(state), null);
+  expect(tree()).toContain("Loading routines…");
+  expect.soft(shown(), "pending").toEqual(["routine-Read agenda"]);
+  await act(async () => pending.reject(new Error("Read failed.")));
+  expect(tree()).toContain("Couldn't load this bot's routines.");
+  expect.soft(shown(), "failed").toEqual(["routine-Read agenda"]);
+
+  await press(labels("Try again")[0]!);
+  expect(shown()).toContain("routine-Check notes");
+});
+
+it("F-252: a removed routine's open detail keeps its schedule and deletion notice through a pending or failed refresh", async () => {
+  const state = fixture(true);
+  state.routines = { ...state.routines, omitted: 2, routines: [] };
+  const pending = deferred<unknown>();
+  send
+    .mockResolvedValueOnce({ routines: [active], omitted: 0 })
+    .mockResolvedValueOnce(EMPTY)
+    .mockReturnValueOnce(pending.promise);
+  await render(state);
+  expect(switchNode()).toBeDefined();
+
+  await render(removedFromCappedList(state));
+  expect(send).toHaveBeenLastCalledWith({ type: "readBotRoutines", botId: bot.id });
+  expect.soft(tree(), "pending").toContain("This routine was deleted.");
+  expect(tree()).toContain("Weekdays at 8:00 AM, New York");
+  await act(async () => pending.reject(new Error("Read failed.")));
+  expect(tree()).toContain("Couldn't load this bot's routines.");
+  expect.soft(tree(), "failed").toContain("This routine was deleted.");
+  expect(tree()).toContain("Weekdays at 8:00 AM, New York");
+  expect(view!.root.findAllByType(nativeType("Switch"))).toHaveLength(0);
+  expect(send.mock.calls.filter(([command]) => command.type === "readRoutineRuns")).toHaveLength(1);
+});
+
 it("F-252: the live running row stays visible while history loads and after a read failure", async () => {
   const pending = deferred<unknown>();
   send.mockReturnValueOnce(pending.promise);

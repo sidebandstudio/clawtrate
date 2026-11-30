@@ -496,6 +496,18 @@ describe("credentials the phone holds", () => {
     expect(row!.spoken).toContain(REDACTED);
   });
 
+  it("F-240: a link key keeps its ordinal within the message when another transcript loads", () => {
+    const own = history(DISK.key, "m-link", "https://first.example/ https://second.example/");
+    const otherKey = "agent:otto:other";
+    const other = history(otherKey, "m-other", "https://other.example/");
+    const key = (transcripts: ClawtrateState["transcripts"], query: string) =>
+      rows(view({ query, state: state({ transcripts }) }).groups.find((g) => g.id === "links")!)[0]
+        ?.key;
+    const shown = key({ [DISK.key]: own }, "second.example");
+    expect(shown).toBe(`link:${DISK.key}:m-link:1`);
+    expect(key({ [otherKey]: other, [DISK.key]: own }, "second.example")).toBe(shown);
+  });
+
   it("are scrubbed where core cut a task's title through one, in its row and its link's row", () => {
     const cut = `Disk check ${SECRET.slice(0, 12)}`;
     const leaky = state({

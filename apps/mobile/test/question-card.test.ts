@@ -1516,11 +1516,13 @@ describe("a task's files on iPhone", () => {
     expect(native.gatewayRead.mock.lastCall?.[2]).toBe(true);
   });
 
-  it("F-322: removes direction controls from file names without changing the path it opens", async () => {
+  it("F-322: removes direction controls from file names and displayed paths without changing the gateway path", async () => {
     const { drawn, gateway } = await setup();
     const path = "reports/notes\u202etxt.exe";
-    gateway.handlers["sessions.files.list"] = () => ({
-      files: [{ ...note, path, name: "notes\u202etxt.exe" }],
+    const fileFacts = { ...note, path, workspacePath: path, name: "notes\u202etxt.exe" };
+    gateway.handlers["sessions.files.list"] = () => ({ files: [fileFacts] });
+    gateway.handlers["sessions.files.get"] = () => ({
+      file: { ...answer().file, ...fileFacts },
     });
     await open(drawn);
     await rendered(() => all(drawn, "task-file-row").length === 1);
@@ -1530,6 +1532,10 @@ describe("a task's files on iPhone", () => {
     await press(file);
     await rendered(() => gateway.calls("sessions.files.get").length === 1);
     expect(gateway.calls("sessions.files.get")[0]).toMatchObject({ path });
+    await rendered(() => all(drawn, "task-file-text").length === 1);
+    const preview = textOf(one(drawn, "task-file-preview"));
+    expect(preview).toContain("reports/notestxt.exe");
+    expect(preview).not.toContain("\u202e");
   });
 
   it.each([true, false])(

@@ -34,7 +34,8 @@ export function routineList(
   const scoped = state.omitted > 0;
   const confirmed = read.status === "ready" ? read.value : kept;
   const all = scoped ? (confirmed?.routines ?? []) : state.routines;
-  const rows = ordered(all.filter((routine) => routine.botId === botId));
+  const removed = scoped && read.status !== "ready" ? state.removed?.id : undefined;
+  const rows = ordered(all.filter((routine) => routine.botId === botId && routine.id !== removed));
   const omitted = scoped ? (confirmed?.omitted ?? state.omitted) : state.omitted;
   const loading =
     state.status === "idle" || state.status === "loading" || (scoped && read.status === "loading");
