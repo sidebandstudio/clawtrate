@@ -127,7 +127,7 @@ export function quietInHistory(messages: unknown, runId: string): boolean {
  * mark `truncated: true`, `reason: "oversized"` (2026.10.6 and 2026.11.10 `chat-history-budget`,
  * `CHAT_HISTORY_OVERSIZED_PLACEHOLDER`). What the row said can't be read from it: it is no answer.
  */
-const OVERSIZED_PLACEHOLDER = "[chat.history omitted: message too large]";
+export const OVERSIZED_PLACEHOLDER = "[chat.history omitted: message too large]";
 
 const hasText = (message: RawRecord): boolean => {
   const meta = asRecord(message.__openclaw);
