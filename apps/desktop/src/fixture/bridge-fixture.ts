@@ -1726,7 +1726,7 @@ export function createFixtureBridge(
     const pick = command.type !== "refuseDevice" || command.why === "none-match";
     if (pick && (shown.blocked !== null || shown.spent))
       return Promise.resolve({ kind: "not-allowed" });
-    if ((command.type === "approveMoreAccess") !== shown.repair)
+    if (pick && (command.type === "approveMoreAccess") !== shown.repair)
       return Promise.resolve({ kind: "not-allowed" });
     const right = command.type === "approveDevice" && command.code === DEVICE_CODE;
     // F-621: what the paired device holds afterwards, as the host reads it back.
