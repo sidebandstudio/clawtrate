@@ -17,11 +17,14 @@ import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ConnectScreen } from "../src/ConnectScreen.tsx";
 import {
+  connectFor,
   failureLine,
   FULL_ACCESS_LINE,
   NOT_CONNECTED_LINE,
   PasteCode,
   readLine,
+  SEVERAL_GATEWAYS_LINE,
+  shownReading,
   UNREAD_LINE,
 } from "../src/setup/CodeScreens.tsx";
 import { SetupFlow, type SetupView } from "../src/setup/Setup.tsx";
@@ -120,6 +123,40 @@ describe("F-508: the field", () => {
       "This code gives full access, which Clawtrate doesn't take. Ask for a limited code.",
     );
     expect(readLine({ kind: "full-access" })).toBe(FULL_ACCESS_LINE);
+    expect(SEVERAL_GATEWAYS_LINE).toBe(
+      "This code names more than one gateway, so Clawtrate won't use it.",
+    );
+    expect(readLine({ kind: "several-gateways" })).toBe(SEVERAL_GATEWAYS_LINE);
+    // A port other than 443 is named, as it is dialled.
+    expect(
+      readLine({
+        kind: "ready",
+        host: "gateway.example:8443",
+        expiresAtMs: Date.UTC(2026, 0, 1),
+        readId: "read-1",
+      }),
+    ).toMatch(/^Connects to gateway\.example:8443, over an encrypted connection\./);
+  });
+
+  it("the line and Connect are for exactly the text the read was made from; editing takes both away at once", () => {
+    const ready = {
+      kind: "ready" as const,
+      host: "gateway.example",
+      expiresAtMs: Date.UTC(2026, 0, 1),
+      readId: "read-a",
+    };
+    const reading = { text: "code-a", answer: ready };
+    expect(shownReading("code-a", reading)).toBe(ready);
+    expect(shownReading("  code-a\n", reading)).toBe(ready);
+    expect(connectFor(shownReading("code-a", reading))).toEqual({
+      type: "setupConnectCode",
+      readId: "read-a",
+    });
+    // Code B pasted, its read not yet answered: no line, and no Connect.
+    expect(shownReading("code-b", reading)).toBeNull();
+    expect(connectFor(shownReading("code-b", reading))).toBeNull();
+    expect(shownReading("", reading)).toBeNull();
+    expect(connectFor({ kind: "invalid" })).toBeNull();
   });
 
   it("a read or a Connect the host didn't do is one fixed sentence, never anyone's words", () => {

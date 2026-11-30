@@ -477,13 +477,17 @@ describe("F-508: only the app's own page, and only while it is still that page",
     expect(storage.data.has("connection")).toBe(false);
   });
 
-  it("a page that leaves before the answer goes back gets gone", async () => {
-    const { setup } = harness();
+  it("a page that leaves before the answer goes back gets gone, and the read's code is dropped at once", async () => {
+    const { setup, sockets } = harness();
     // Checks: the arrival, the read's own, then the one before the answer.
     const leaves = leaving(3);
     expect(
       await answerSetupCodeCommand({ type: "setupReadCode", text: madeUp().value }, setup, leaves),
     ).toEqual({ kind: "gone" });
+    // The host read it (its id is known here), and holds it no longer.
+    expect(last(setup) === "no-read").toBe(false);
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "no-code" });
+    expect(sockets).toEqual([]);
   });
 });
 
