@@ -3574,7 +3574,11 @@ describe("the iOS app", () => {
       const avatar = config.agents.entries[id]?.identity?.avatar ?? "";
       expect(choiceFromPicture(avatar)).toEqual(firstChoice("shellfolk", "pink"));
       const png = Buffer.from(avatar.split(",")[1] ?? "", "base64");
-      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([128, 128]);
+      // The phone draws the picture at the screen's scale, so its side is a whole number of
+      // points near 128 pixels (126 on a 3x screen); the desktop's is exactly 128 (#1430).
+      const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)];
+      expect(width).toBe(height);
+      expect(Math.abs(width - 128)).toBeLessThanOrEqual(3);
       const { file } = await gatewayCall<{ file: { content?: string } }>("agents.files.get", {
         agentId: id,
         name: "IDENTITY.md",
