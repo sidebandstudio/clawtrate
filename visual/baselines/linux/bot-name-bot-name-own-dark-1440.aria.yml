@@ -21,6 +21,7 @@
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Johnny. Show details.": Johnny
   - button "Show work panel"
