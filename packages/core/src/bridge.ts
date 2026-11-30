@@ -553,7 +553,17 @@ export type BridgeCommand =
   | { type: "newMainTask"; botId: string }
   /** `stamp` as for archiving. */
   | { type: "listTaskModels"; task: TaskModelTarget; stamp: GatewayStamp }
-  | { type: "setTaskModel"; task: TaskModelTarget; stamp: GatewayStamp; patch: TaskModelPatch }
+  /**
+   * `connectedAt`: the hello of the connection the screen was read on; when given, the change is
+   * refused on any other connection, and the task is read fresh once before it is written.
+   */
+  | {
+      type: "setTaskModel";
+      task: TaskModelTarget;
+      stamp: GatewayStamp;
+      patch: TaskModelPatch;
+      connectedAt?: number | null;
+    }
   | { type: "renameTask"; key: string; label: string; stamp: GatewayStamp }
   | { type: "pinTask"; key: string; pinned: boolean; stamp: GatewayStamp }
   /**
@@ -2186,7 +2196,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         patch.thinkingLevel =
           input.thinkingLevel === null ? null : id(input.thinkingLevel, "thinking level");
       if (Object.keys(patch).length === 0) throw new Error("empty model change");
-      return { type: command.type, task, stamp, patch };
+      const connectedAt: unknown = command.connectedAt;
+      if (connectedAt === undefined) return { type: command.type, task, stamp, patch };
+      if (
+        connectedAt !== null &&
+        !(typeof connectedAt === "number" && Number.isSafeInteger(connectedAt))
+      )
+        throw new Error("invalid connection");
+      return { type: command.type, task, stamp, patch, connectedAt };
     }
     case "renameTask":
       if (typeof command.label !== "string" || command.label.length > MAX_TASK_LABEL_CHARS)
@@ -3020,7 +3037,13 @@ class ViewerSession implements BridgeSession {
       case "listTaskModels":
         return client.listTaskModels(command.task, command.stamp);
       case "setTaskModel":
-        return client.setTaskModel(command.task, command.stamp, command.patch, owner);
+        return client.setTaskModel(
+          command.task,
+          command.stamp,
+          command.patch,
+          owner,
+          ...(command.connectedAt === undefined ? [] : [{ connectedAt: command.connectedAt }]),
+        );
       case "renameTask":
         return client.renameTask(command.key, command.label, { owner, stamp: command.stamp });
       case "pinTask":

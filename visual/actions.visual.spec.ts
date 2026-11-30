@@ -448,7 +448,8 @@ test.describe("action cards", () => {
       "scripted/dev-1 · effort not reported",
     );
     await expect(page.getByRole("button", { name: "Copy run id" })).toBeVisible();
-    // The effort the task asks for, when its row records one.
+    // The task's effort set later doesn't relabel it: a run this app never saw under way has no
+    // recorded effort, and says so (F-044).
     await setState(
       page,
       `const tasks = Object.fromEntries(Object.entries(state.tasksByBot).map(([bot, list]) =>
@@ -456,8 +457,9 @@ test.describe("action cards", () => {
        return { ...state, tasksByBot: tasks };`,
     );
     await expect(page.getByTestId("run-line")).toContainText(
-      "scripted/dev-1 · requested effort high",
+      "scripted/dev-1 · effort not reported",
     );
+    await expect(page.getByTestId("run-line")).not.toContainText("requested effort high");
   });
 
   test("F-090: a stopped run's line reads Stopped after, under the stop note", async ({ page }) => {
