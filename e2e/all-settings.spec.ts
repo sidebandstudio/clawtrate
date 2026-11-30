@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { offered, settingsOfSchema } from "../packages/core/src/gateway-schema.ts";
-import { decidesReach, sensitiveSettingPath } from "../packages/core/src/gateway-settings.ts";
+import { closedHere, sensitiveSettingPath } from "../packages/core/src/gateway-settings.ts";
 import { ACCOUNT_CLIENTS } from "../tools/dev-gateway/src/account-checks.ts";
 import { openInstance, openOperator } from "../tools/dev-gateway/src/cli.ts";
 import type { OperatorSession } from "../tools/dev-gateway/src/operator.ts";
@@ -19,8 +19,8 @@ import { devGateway, listInstances, startHost, stopChild } from "./global-setup.
 const INSTANCE = ACCOUNTS;
 const STATIC = process.env.CLAWTRATE_E2E_STATIC!;
 /**
- * A switch outside `gateway`, so offered, that OpenClaw 2026.10.6 applies at once and that nothing
- * here uses.
+ * A switch outside `gateway`, `hooks` and `plugins`, so offered, that OpenClaw 2026.10.6 applies at
+ * once (its reload rules name it hot) and that nothing here uses.
  */
 const SWITCH = "diagnostics.enabled";
 
@@ -138,17 +138,19 @@ test("F-623: the gateway's whole schema is listed, and only a switch or a choice
     .filter(([, hint]) => hint.sensitive === true)
     .map(([path]) => path);
   const shown = settings.filter(offered);
-  expect(shown.length).toBeGreaterThan(500);
+  expect(shown.length).toBeGreaterThan(50);
+  expect(shown.map((each) => each.path)).toContain(SWITCH);
   for (const each of shown) {
-    expect(["switch", "choice"], each.path).toContain(each.kind);
+    expect(each.kind, each.path).toBe("switch");
     expect(each.secret || each.owner !== null || sensitiveSettingPath(each.path), each.path).toBe(
       false,
     );
     expect(sensitive.some((path) => path === each.path || each.path.startsWith(`${path}.`))).toBe(
       false,
     );
-    // Nothing that decides who can reach OpenClaw has a control yet.
-    expect(decidesReach(each.path), each.path).toBe(false);
+    // Nothing under gateway, hooks or plugins, nor anything else that decides who can reach
+    // OpenClaw, has a control.
+    expect(closedHere(each.path), each.path).toBe(false);
   }
   for (const path of ["gateway.bind", "gateway.tls.enabled", "gateway.auth.mode"]) {
     const setting = settings.find((each) => each.path === path)!;

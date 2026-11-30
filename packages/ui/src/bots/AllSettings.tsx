@@ -119,12 +119,28 @@ export function useAllSettingsPart({
   const settings = useClawtrateState().gatewaySettings;
   const admin = connection.canAdmin && !info.readOnly;
   const [query, setQuery] = useState("");
-  const [found, setFound] = useState<SettingsSearch | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  const [problems, setProblems] = useState<Record<string, string>>({});
-  const asked = useRef(0);
   const shown = shownStamp(connection);
   const hello = connection.hello;
+  // What was read is kept with the connection it was read on, and shown only while that is still
+  // the one here and the tab is shown: on a new connection, another gateway and when the tab is
+  // left, the rows and each row's error line are dropped, and an answer still on its way is too.
+  const readKey = `${String(active)}|${hello}|${connection.gatewayId ?? ""}|${connection.status}`;
+  const keyNow = useRef(readKey);
+  const [foundAt, setFound] = useState<{ key: string; answer: SettingsSearch } | null>(null);
+  const [failedAt, setFailed] = useState<string | null>(null);
+  const [problemsAt, setProblemsAt] = useState<{ key: string; byPath: Record<string, string> }>({
+    key: readKey,
+    byPath: {},
+  });
+  const found = foundAt?.key === readKey ? foundAt.answer : null;
+  const failed = failedAt === readKey ? SEARCH_FAILED : null;
+  const problems = problemsAt.key === readKey ? problemsAt.byPath : {};
+  const setProblems = (change: (current: Record<string, string>) => Record<string, string>) =>
+    setProblemsAt((current) => ({
+      key: readKey,
+      byPath: change(current.key === readKey ? current.byPath : {}),
+    }));
+  const asked = useRef(0);
   const saved = settings?.save?.status === "saved" ? settings.save.at : null;
 
   const stamp = async () => ({ ...(await screenStamp(bridge, shown)), hello });
@@ -137,23 +153,19 @@ export function useAllSettingsPart({
         stamp: await stamp(),
       });
       if (mine !== asked.current) return;
-      setFound(answer);
+      setFound({ key: readKey, answer });
       setFailed(null);
     } catch {
       if (mine !== asked.current) return;
       // One fixed sentence: nothing of the error reaches the screen.
-      setFailed(SEARCH_FAILED);
+      setFailed(readKey);
     }
   };
-  // On a new connection, another gateway and when the tab is left, the rows, an answer still on
-  // its way and each row's error line are dropped: nothing read on one connection is pressed on
-  // another.
+  // An answer asked for on the connection before is let go when it lands.
   useEffect(() => {
+    keyNow.current = readKey;
     asked.current += 1;
-    setFound(null);
-    setFailed(null);
-    setProblems({});
-  }, [active, hello, connection.gatewayId, connection.status]);
+  }, [readKey]);
   // Asked again as the person types, on a new connection, and once a write has read back.
   useEffect(() => {
     if (!active || connection.status !== "connected") return;
@@ -170,7 +182,7 @@ export function useAllSettingsPart({
       return;
     }
     setProblems(({ [row.path]: _, ...rest }) => rest);
-    const asking = asked.current;
+    const asking = readKey;
     try {
       const outcome = await bridge.invoke(pressOf(row, value, readOn));
       // Said as done only when a read showed it, or when it waits; the foot's line says the rest.
@@ -178,10 +190,10 @@ export function useAllSettingsPart({
         announce(
           `${row.label ?? row.path}: ${settingValueWords(value)}${outcome === "staged" ? ", waiting to be saved" : ""}`,
         );
-      if (asking === asked.current) void search(query);
+      if (asking === keyNow.current) void search(query);
     } catch (error) {
-      // A line for a row that is no longer on screen is not kept.
-      if (asking !== asked.current) return;
+      // A line for a row read on another connection is not kept.
+      if (asking !== keyNow.current) return;
       const said = error instanceof Error ? error.message : String(error);
       setProblems((current) => ({ ...current, [row.path]: said }));
     }

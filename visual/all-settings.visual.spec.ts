@@ -1,6 +1,6 @@
 // Settings › OpenClaw › All OpenClaw settings (docs/design/gateway-settings.md section 5), in the
-// fixture: every setting grouped, a search, two changes that restart OpenClaw waiting in the foot,
-// and the part read-only without admin. Dark, at the widest desktop size and at phone width: light
+// fixture: every setting grouped, a search, two switches whose change restarts OpenClaw waiting in
+// the foot, and the part read-only without admin. Dark, at the widest desktop size and at phone width: light
 // differs only in colour. Every value is made up.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
@@ -16,11 +16,11 @@ async function allSettings(page: Page) {
   await expect(page.getByTestId("all-setting").first()).toBeVisible();
 }
 
-/** Two changes that restart OpenClaw, made with the part's own controls. */
+/** Two changes that restart OpenClaw, made with the part's own switches. */
 async function twoWaiting(page: Page) {
   await allSettings(page);
-  await page.getByTestId("all-discovery-mdns-mode-control").selectOption("minimal");
-  await page.getByTestId("all-diagnostics-enabled-control").click();
+  await page.getByTestId("all-browser-tabCleanup-enabled-control").click();
+  await page.getByTestId("all-memory-search-cache-enabled-control").click();
   await expect(page.getByTestId("settings-foot")).toContainText("2 changes");
 }
 
@@ -60,7 +60,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
 test.describe("All OpenClaw settings in the fixture", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
 
-  test("a switch and a choice send one change each, with what the row showed and its connection", async ({
+  test("two switches send one change each, with what the row showed and its connection", async ({
     page,
   }) => {
     await openFixture(page, ADMIN);
@@ -72,13 +72,13 @@ test.describe("All OpenClaw settings in the fixture", () => {
     );
     expect(sent).toEqual([
       expect.objectContaining({
-        path: "discovery.mdns.mode",
-        value: "minimal",
-        shown: { value: "off", set: true },
+        path: "browser.tabCleanup.enabled",
+        value: false,
+        shown: { value: true, set: true },
         stamp: expect.objectContaining({ hello: 1 }),
       }),
       expect.objectContaining({
-        path: "diagnostics.enabled",
+        path: "memory.search.cache.enabled",
         value: true,
         shown: { value: false, set: true },
       }),
@@ -87,7 +87,7 @@ test.describe("All OpenClaw settings in the fixture", () => {
     await expect(page.getByText("Waiting to be saved", { exact: true })).toHaveCount(2);
   });
 
-  test("a secret shows only that it is set; every other kind shows its value and offers nothing", async ({
+  test("a secret or a text shows only that it is set; a number or a choice shows its value; neither offers anything", async ({
     page,
   }) => {
     await openFixture(page, ADMIN);
@@ -96,14 +96,17 @@ test.describe("All OpenClaw settings in the fixture", () => {
     await expect(page.locator("body")).not.toContainText("__OPENCLAW_REDACTED__");
     await expect(page.getByTestId("all-gateway-port-value")).toHaveText("18790");
     await expect(page.getByTestId("all-gateway-port-control")).toHaveCount(0);
-    // A switch and a choice that decide who can reach OpenClaw show their value and offer nothing.
+    // A choice shows its value and offers nothing; so does every switch under `gateway`.
+    await expect(page.getByTestId("all-discovery-mdns-mode-value")).toHaveText("off");
+    await expect(page.getByTestId("all-discovery-mdns-mode-control")).toHaveCount(0);
     await expect(page.getByTestId("all-gateway-bind-value")).toHaveText("loopback");
     await expect(page.getByTestId("all-gateway-bind-control")).toHaveCount(0);
     await expect(page.getByTestId("all-gateway-tls-enabled-control")).toHaveCount(0);
-    // So does any other switch under `gateway`.
     await expect(page.getByTestId("all-gateway-projects-nativeGitHubSearch-control")).toHaveCount(
       0,
     );
+    // A text is only set: its words are never on the page.
+    await expect(page.getByTestId("all-messages-ackReaction-value")).toHaveText("Set");
     await expect(page.getByText("Changed in Models")).toBeVisible();
   });
 

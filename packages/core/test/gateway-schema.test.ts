@@ -165,7 +165,7 @@ describe("F-623: All OpenClaw settings: the schema's settings and their kinds", 
     expect(find("browser.profile").group).toBe("browser");
   });
 
-  it("offers a control only for a switch or a choice that holds no secret and no other part writes", () => {
+  it("offers a control only for a switch that holds no secret and no other part writes", () => {
     const offeredPaths = settings.filter(offered).map((each) => each.path);
     expect(offeredPaths).toEqual(["browser.profile"]);
     // A number, a text and a list are shown, not offered.

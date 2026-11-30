@@ -1,7 +1,7 @@
 // Settings › OpenClaw › All OpenClaw settings (docs/design/gateway-settings.md section 5): a row's
-// words and control. A switch and a choice are offered; every other setting shows its value; a
-// secret shows only "Set" or "Not set"; a setting another part writes says where; the help and the
-// key sit behind an "i". Every value is made up.
+// words and control. Only a switch is offered; a choice and a number show their value; a text, a
+// list, a map and a secret show only "Set" or "Not set"; a setting another part writes says where;
+// the help and the key sit behind an "i". Every value is made up.
 import {
   initialAccountsState,
   initialState,
@@ -15,6 +15,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ALL_SETTINGS_NAME, rowValueWords, SettingRowView } from "../src/bots/AllSettings.tsx";
+import { readValueWords } from "../src/bots/SettingsFoot.tsx";
 import { useOpenClawSection } from "../src/bots/OpenClawSection.tsx";
 
 const info: HostInfo = { kind: "desktop", version: "test", devGateway: null, fullControl: true };
@@ -26,18 +27,26 @@ const connection: ConnectionState = {
 };
 
 const base: SettingRow = {
-  path: "gateway.bind",
-  label: "Who can reach OpenClaw",
-  help: "Which networks can connect to your OpenClaw.",
-  group: "Gateway",
-  kind: "choice",
-  check: { choices: ["loopback", "lan", "tailnet"] },
+  path: "browser.tabCleanup.enabled",
+  label: "Close the browser's idle tabs",
+  help: "Closes tabs OpenClaw's browser hasn't used for a while.",
+  group: "Browser",
+  kind: "switch",
+  check: {},
   secret: false,
   owner: null,
   set: true,
-  value: "loopback",
+  value: true,
   reload: "restart",
   offered: true,
+};
+const choice: Partial<SettingRow> = {
+  path: "discovery.mdns.mode",
+  label: "Show OpenClaw to nearby devices",
+  kind: "choice",
+  check: { choices: ["off", "minimal", "full"] },
+  value: "off",
+  offered: false,
 };
 
 const render = (node: ReactNode) =>
@@ -65,26 +74,30 @@ const row = (over: Partial<SettingRow>, admin = true, extra: Record<string, unkn
   );
 
 describe("F-623: All OpenClaw settings: a row", () => {
-  it("a choice is a picker of its values, with Restarts OpenClaw and its help and key behind an i", () => {
+  it("a switch is a switch, with Restarts OpenClaw and its help and key behind an i", () => {
     const html = row({});
-    expect(html).toContain('<span id="all-gateway-bind-label">Who can reach OpenClaw</span>');
-    expect(html).toContain('aria-label="About Who can reach OpenClaw"');
+    expect(html).toContain(
+      '<span id="all-browser-tabCleanup-enabled-label">Close the browser&#x27;s idle tabs</span>',
+    );
+    expect(html).toContain('aria-label="About Close the browser&#x27;s idle tabs"');
     expect(html).toContain('<span class="b-all-tag">Restarts OpenClaw</span>');
-    expect(html).toContain('<option value="loopback" selected="">loopback</option>');
-    expect(html).toContain("Which networks can connect to your OpenClaw.");
-    expect(html).toContain('<span class="b-all-key">gateway.bind</span>');
+    expect(html).toContain('role="switch" aria-checked="true"');
+    expect(html).toContain("Closes tabs OpenClaw&#x27;s browser hasn&#x27;t used for a while.");
+    expect(html).toContain('<span class="b-all-key">browser.tabCleanup.enabled</span>');
+    // Without admin access it can't be pressed.
+    expect(row({ value: false }, false)).toMatch(
+      /role="switch" aria-checked="false"[^>]*disabled=""/,
+    );
   });
 
-  it("a switch is a switch, and without admin access neither can be pressed", () => {
-    const on = row({ path: "gateway.tls.enabled", kind: "switch", check: {}, value: true });
-    expect(on).toContain('role="switch" aria-checked="true"');
-    expect(
-      row({ path: "gateway.tls.enabled", kind: "switch", check: {}, value: false }, false),
-    ).toMatch(/role="switch" aria-checked="false"[^>]*disabled=""/);
-    expect(row({}, false)).toMatch(/<select[^>]*disabled=""/);
+  it("a choice shows its value and offers nothing", () => {
+    const html = row(choice);
+    expect(html).toContain('data-testid="all-discovery-mdns-mode-value">off</span>');
+    expect(html).not.toContain("<select");
+    expect(html).not.toContain('role="switch"');
   });
 
-  it("every other kind shows its value and offers nothing", () => {
+  it("a number shows its value and offers nothing", () => {
     const port = row({
       path: "gateway.port",
       kind: "number",
@@ -111,28 +124,44 @@ describe("F-623: All OpenClaw settings: a row", () => {
     expect(token).toContain(">Set</span>");
     expect(token).not.toContain("made-up-never-shown");
     expect(rowValueWords({ ...base, secret: true, set: false, offered: false })).toBe("Not set");
+    // A text, a list or a map comes with no value: only whether it is set.
+    const { value: _, ...text } = { ...base, kind: "text" as const, offered: false };
+    expect(rowValueWords(text)).toBe("Set");
+    // The foot says "something else" for a value it keeps no content of.
+    expect(readValueWords({ value: null, set: true, other: true })).toBe("something else");
   });
 
   it("a setting another part writes says where it is changed", () => {
-    const model = row({
+    const { value: _, ...model } = {
+      ...base,
       path: "agents.defaults.model",
       label: "Default model",
-      kind: "text",
+      kind: "text" as const,
       owner: "Models",
-      value: "acme/swift-1",
       offered: false,
-    });
-    expect(model).toContain("Changed in Models");
-    expect(model).toContain(">acme/swift-1</span>");
+    };
+    const html = render(
+      createElement(SettingRowView, {
+        row: model,
+        admin: true,
+        waiting: null,
+        problem: null,
+        onChange: () => {},
+      }),
+    );
+    expect(html).toContain("Changed in Models");
+    expect(html).toContain(">Set</span>");
   });
 
   it("an unlabeled setting is named by its key; a waiting value and a refusal are said under it", () => {
     const html = row({ label: null }, true, {
-      waiting: { value: "tailnet" },
+      waiting: { value: false },
       problem: "OpenClaw refused this change. Nothing was changed.",
     });
-    expect(html).toContain('<span id="all-gateway-bind-label">gateway.bind</span>');
-    expect(html).toContain('<option value="tailnet" selected="">tailnet</option>');
+    expect(html).toContain(
+      '<span id="all-browser-tabCleanup-enabled-label">browser.tabCleanup.enabled</span>',
+    );
+    expect(html).toContain('role="switch" aria-checked="false"');
     expect(html).toContain("Waiting to be saved");
     expect(html).toContain("OpenClaw refused this change. Nothing was changed.");
   });
