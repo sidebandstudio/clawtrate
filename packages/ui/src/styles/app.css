@@ -3280,3 +3280,76 @@ textarea {
 .settings-full {
   margin-top: var(--space-4);
 }
+
+/* A fenced block in a reply (`ReplyCodeBlock`): the block keeps the reply's margins, and Copy
+   shows over its corner on hover or focus. */
+.md .reply-code {
+  position: relative;
+  margin: 0 0 0.6em;
+}
+
+.md > .reply-code:last-child {
+  margin-bottom: 0;
+}
+
+.md .reply-code > pre {
+  margin: 0;
+}
+
+.md .reply-code .code-line {
+  display: flex;
+  min-width: max-content;
+}
+
+.md .reply-code .ln {
+  flex: none;
+  width: 28px;
+  margin-right: 12px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+}
+
+.reply-code-copy {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  opacity: 0;
+}
+
+.reply-code:hover .reply-code-copy,
+.reply-code:focus-within .reply-code-copy {
+  opacity: 1;
+}
+
+.md .reply-code .hljs-keyword,
+.md .reply-code .hljs-built_in,
+.md .reply-code .hljs-selector-tag,
+.md .reply-code .hljs-type {
+  color: var(--accent);
+}
+
+.md .reply-code .hljs-string,
+.md .reply-code .hljs-regexp,
+.md .reply-code .hljs-attr,
+.md .reply-code .hljs-symbol {
+  color: var(--warn);
+}
+
+.md .reply-code .hljs-number,
+.md .reply-code .hljs-literal {
+  color: var(--danger);
+}
+
+.md .reply-code .hljs-comment,
+.md .reply-code .hljs-quote,
+.md .reply-code .hljs-meta {
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+.md .reply-code .hljs-title,
+.md .reply-code .hljs-section {
+  font-weight: 600;
+}

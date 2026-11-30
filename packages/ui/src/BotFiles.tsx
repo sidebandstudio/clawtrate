@@ -15,7 +15,8 @@ import {
 import { Fragment, useRef, useState } from "react";
 import { useBridge } from "./bridge.tsx";
 import { size } from "./Composer.tsx";
-import { HandedPage, isPageFile } from "./HandedPreview.tsx";
+import { HandedCode, HandedPage, isPageFile } from "./HandedPreview.tsx";
+import { codeLanguage } from "./work/CodeBlock.tsx";
 import { FileIcon } from "./icons.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { collectBytes } from "./work/content.ts";
@@ -155,10 +156,13 @@ export function BotFiles({ taskKey, files }: { taskKey: string; files: readonly 
       {files.map((file, index) => (
         <Fragment key={`${file.artifactId ?? "none"}:${index}`}>
           <BotFile taskKey={taskKey} file={file} />
-          {/* A page is drawn under its row (#1370). */}
-          {file.artifactId !== null && isPageFile(file) && (
-            <HandedPage taskKey={taskKey} file={file} />
-          )}
+          {/* A page is drawn under its row, and code shown there (#1370). */}
+          {file.artifactId !== null &&
+            (isPageFile(file) ? (
+              <HandedPage taskKey={taskKey} file={file} />
+            ) : codeLanguage(file.name, file.mimeType) !== null ? (
+              <HandedCode taskKey={taskKey} file={file} />
+            ) : null)}
         </Fragment>
       ))}
     </div>

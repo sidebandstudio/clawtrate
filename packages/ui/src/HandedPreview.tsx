@@ -10,6 +10,7 @@ import { useBridge } from "./bridge.tsx";
 import { size } from "./Composer.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { collectBytes } from "./work/content.ts";
+import { CodeBlock, codeLanguage } from "./work/CodeBlock.tsx";
 import { PageFrame, useLiveFrame, useOnScreen } from "./work/PageFrame.tsx";
 
 const LIMIT = `${MAX_DRAWN_PAGE_BYTES / 1_048_576} MB`;
@@ -155,6 +156,33 @@ export function HandedPage({ taskKey, file }: { taskKey: string; file: ChatFile 
         </div>
       ) : (
         <HandedNote name={file.name} read={read} kind="page" onRetry={retry} />
+      )}
+    </div>
+  );
+}
+
+/** Code a bot handed over, under its row: highlighted, with Copy, cut when long. */
+export function HandedCode({ taskKey, file }: { taskKey: string; file: ChatFile }) {
+  const [onScreen, watch] = useOnScreen<HTMLDivElement>();
+  const [read, retry] = useHandedText(taskKey, file, onScreen);
+  const language = codeLanguage(file.name, file.mimeType);
+  const waiting = read.status === "loading" || read.status === "waiting";
+  return (
+    <div
+      ref={watch}
+      className="handed handed-code"
+      data-testid="handed-code"
+      data-state={read.status}
+      aria-busy={waiting ? true : undefined}
+    >
+      {read.status === "shown" ? (
+        <CodeBlock text={read.text} language={language} name={file.name} />
+      ) : waiting ? (
+        <div className="handed-code-wait">
+          <span className="visually-hidden">{`Loading ${file.name}…`}</span>
+        </div>
+      ) : (
+        <HandedNote name={file.name} read={read} kind="code" onRetry={retry} />
       )}
     </div>
   );
