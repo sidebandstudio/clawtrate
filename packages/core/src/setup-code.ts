@@ -1,0 +1,272 @@
+import { fromBase64, toBase64 } from "./bytes.ts";
+import type { ClawtrateClient } from "./client.ts";
+import { loopbackHost } from "./gateway-url.ts";
+import type { WebSocketFactory } from "./host.ts";
+import type { ConnectionState } from "./types.ts";
+
+export type SetupCodeProblem =
+  "invalid" | "expired" | "full" | "unknown-access" | "cleartext" | "unsafe-address";
+
+export type SetupCodeOutcome =
+  | { kind: "waiting"; url: string; deviceCode: string | null }
+  | { kind: "paired"; url: string }
+  | {
+      kind:
+        | SetupCodeProblem
+        | "cancelled"
+        | "pairing-ended"
+        | "code-refused"
+        | "unreachable"
+        | "too-old"
+        | "failed";
+    };
+
+export type SetupCodeOpenOptions = {
+  /** Validates TLS for the given name and never follows a redirect. Required on every attempt. */
+  createSocket: WebSocketFactory;
+  onWaiting?: (outcome: Extract<SetupCodeOutcome, { kind: "waiting" }>) => void;
+  now?: () => number;
+};
+
+export type SetupCodeAttempt = {
+  result: Promise<Exclude<SetupCodeOutcome, { kind: "waiting" }>>;
+  cancel(): Promise<void>;
+};
+
+export type SetupCodeParseResult = { kind: "ready"; code: SetupCode } | { kind: SetupCodeProblem };
+
+/** The token lives in a private slot. It cannot enter a view, a snapshot or a JSON value. */
+class ParsedSetupCode {
+  #token: string | null;
+  readonly urls: readonly string[];
+  readonly expiresAtMs: number;
+  readonly access = "limited";
+
+  constructor(urls: readonly string[], expiresAtMs: number, token: string) {
+    this.#token = token;
+    this.urls = Object.freeze(urls);
+    this.expiresAtMs = expiresAtMs;
+    Object.freeze(this);
+  }
+
+  discard(): void {
+    this.#token = null;
+  }
+
+  open(client: ClawtrateClient, options: SetupCodeOpenOptions): SetupCodeAttempt {
+    const token = this.#token;
+    this.discard();
+    return openParsedCode(client, this, token, options);
+  }
+}
+
+export type SetupCode = ParsedSetupCode;
+
+const MAX_CODE_CHARS = 8192;
+const MAX_CODE_URLS = 8;
+const MAX_CODE_LIFETIME_MS = 600_000;
+const BASE64URL = /^[A-Za-z0-9_-]+$/u;
+
+function object(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function decode(encoded: string): Record<string, unknown> | null {
+  if (!BASE64URL.test(encoded) || encoded.length % 4 === 1) return null;
+  const standard = encoded.replace(/-/g, "+").replace(/_/g, "/");
+  const bytes = fromBase64(standard.padEnd(Math.ceil(standard.length / 4) * 4, "="));
+  if (!bytes || toBase64(bytes).replace(/=+$/, "") !== standard) return null;
+  // decodeURIComponent rejects malformed UTF-8, including a truncated sequence.
+  const escaped = Array.from(bytes, (byte) => `%${byte.toString(16).padStart(2, "0")}`).join("");
+  return object(JSON.parse(decodeURIComponent(escaped)));
+}
+
+function route(raw: unknown): URL | null {
+  // Check the original spelling too, since URL would normalize empty credentials and dot paths.
+  if (typeof raw !== "string" || !/^wss?:\/\/[^\s/@?#\\]+\/?$/iu.test(raw)) return null;
+  const url = new URL(raw);
+  return url.hostname && !loopbackHost(url.hostname) ? url : null;
+}
+
+/**
+ * OpenClaw's QR payload carries no access marker. A sender can preserve the gateway's
+ * access declaration by sharing its JSON result with just setupCode and access.
+ */
+export function parseSetupCode(value: string, now = Date.now()): SetupCodeParseResult {
+  if (value.length > MAX_CODE_CHARS) return { kind: "invalid" };
+  try {
+    const text = value.trim();
+    const envelope = text.startsWith("{") ? object(JSON.parse(text)) : null;
+    const raw = envelope ? envelope.setupCode : text;
+    if (typeof raw !== "string") return { kind: "invalid" };
+    const payload = decode(raw.replace(/^oc-pair:\/\//i, ""));
+    if (!payload) return { kind: "invalid" };
+    const { bootstrapToken, expiresAtMs, url, urls, tlsFingerprint } = payload;
+    if (
+      typeof bootstrapToken !== "string" ||
+      !/^[A-Za-z0-9_-]{32,128}$/u.test(bootstrapToken) ||
+      typeof expiresAtMs !== "number" ||
+      !Number.isSafeInteger(expiresAtMs) ||
+      expiresAtMs <= 0 ||
+      expiresAtMs > now + MAX_CODE_LIFETIME_MS ||
+      (urls !== undefined &&
+        (!Array.isArray(urls) || urls.length === 0 || urls.length > MAX_CODE_URLS))
+    ) {
+      return { kind: "invalid" };
+    }
+    if (expiresAtMs <= now) return { kind: "expired" };
+    if (envelope?.access === "full") return { kind: "full" };
+    // A bare OpenClaw code is equally consistent with full access. Do not send it.
+    if (envelope?.access !== "limited") return { kind: "unknown-access" };
+    // This interface uses platform TLS validation. A supplied pin needs a pin-aware route.
+    if (tlsFingerprint !== undefined) return { kind: "unsafe-address" };
+    const routes: string[] = [];
+    for (const rawUrl of [url, ...(Array.isArray(urls) ? urls : [])]) {
+      const address = route(rawUrl);
+      if (!address) return { kind: "unsafe-address" };
+      if (address.protocol === "ws:") return { kind: "cleartext" };
+      const normalized = address.toString().replace(/\/$/, "");
+      // An address displayed to the person must not repeat the code's credential.
+      if (normalized.toLowerCase().includes(bootstrapToken.toLowerCase()))
+        return { kind: "unsafe-address" };
+      if (!routes.includes(normalized)) routes.push(normalized);
+    }
+    if (routes.length > MAX_CODE_URLS) return { kind: "invalid" };
+    return {
+      kind: "ready",
+      code: new ParsedSetupCode(routes, expiresAtMs, bootstrapToken),
+    };
+  } catch {
+    return { kind: "invalid" };
+  }
+}
+
+export function openSetupCode(
+  client: ClawtrateClient,
+  code: SetupCode,
+  options: SetupCodeOpenOptions,
+): SetupCodeAttempt {
+  return code.open(client, options);
+}
+
+type Finished = Awaited<SetupCodeAttempt["result"]>;
+
+function failure(error: ConnectionState["error"]): Finished {
+  switch (error?.code) {
+    case "UNREACHABLE":
+    case "SETUP_ENDPOINT_CHANGED":
+      return { kind: "unreachable" };
+    case "PAIRING_ENDED":
+      // This gateway gives no separate answer for rejection and a vanished request.
+      return { kind: "pairing-ended" };
+    case "AUTH_BOOTSTRAP_TOKEN_INVALID":
+      // Invalid, expired, revoked and used all have the same gateway response.
+      return { kind: "code-refused" };
+    case "PROTOCOL_MISMATCH":
+      return error.protocol?.gateway !== null &&
+        error.protocol?.gateway !== undefined &&
+        error.protocol.gateway < error.protocol.client
+        ? { kind: "too-old" }
+        : { kind: "failed" };
+    default:
+      return { kind: "failed" };
+  }
+}
+
+function openParsedCode(
+  client: ClawtrateClient,
+  code: SetupCode,
+  token: string | null,
+  { createSocket, onWaiting, now = Date.now }: SetupCodeOpenOptions,
+): SetupCodeAttempt {
+  const controller = new AbortController();
+  const { signal } = controller;
+  let sent = false;
+  const external = {
+    signal,
+    onCredential: () => {
+      sent = true;
+    },
+    committing: false,
+  };
+  let expired = false;
+  let finished = false;
+  const terminal = (): Finished => ({ kind: expired ? "expired" : "cancelled" });
+  const cancel = async () => {
+    if (external.committing) return;
+    controller.abort();
+    await client.cancelExternalSetupCode(signal);
+  };
+
+  async function wait(url: string): Promise<Finished> {
+    return new Promise((resolve) => {
+      let pairing: string | null | undefined;
+      const done = (outcome: Finished) => {
+        signal.removeEventListener("abort", abort);
+        unsubscribe();
+        resolve(outcome);
+      };
+      const abort = () => done(terminal());
+      const inspect = () => {
+        const connection = client.state.connection;
+        if (signal.aborted || !client.ownsExternalSetupCode(signal)) return done(terminal());
+        if (connection.status === "connected") return done({ kind: "paired", url });
+        if (connection.status === "error")
+          return done(now() >= code.expiresAtMs ? { kind: "expired" } : failure(connection.error));
+        if (connection.status === "pairing" && connection.pairing?.code !== pairing) {
+          pairing = connection.pairing?.code ?? null;
+          try {
+            onWaiting?.({ kind: "waiting", url, deviceCode: pairing });
+          } catch {
+            // The observer does not own the pairing or its credential.
+          }
+        }
+      };
+      const unsubscribe = client.store.subscribe(inspect);
+      signal.addEventListener("abort", abort, { once: true });
+      inspect();
+    });
+  }
+
+  async function run(): Promise<Finished> {
+    if (!token) return { kind: "invalid" };
+    if (code.expiresAtMs <= now()) return { kind: "expired" };
+    const timer = setTimeout(() => {
+      if (external.committing) return;
+      expired = true;
+      void cancel().catch(() => {});
+    }, code.expiresAtMs - now());
+    try {
+      for (const url of code.urls) {
+        if (signal.aborted) return terminal();
+        if (now() >= code.expiresAtMs) return { kind: "expired" };
+        await client.connectWithSetupCode(
+          { url, bootstrapToken: token, expiresAtMs: code.expiresAtMs },
+          { createSocket },
+          external,
+        );
+        const outcome = await wait(url);
+        // A second address may belong to a different gateway. Once a frame could have
+        // carried the credential, keep this address alone, even if it stopped answering.
+        if (outcome.kind !== "unreachable" || sent) return outcome;
+      }
+      return { kind: "unreachable" };
+    } catch {
+      await client.cancelExternalSetupCode(signal).catch(() => {});
+      return signal.aborted ? terminal() : { kind: "failed" };
+    } finally {
+      clearTimeout(timer);
+      token = null;
+      finished = true;
+    }
+  }
+  return {
+    result: run(),
+    cancel: async () => {
+      if (!finished) await cancel();
+      else await client.cancelExternalSetupCode(signal);
+    },
+  };
+}
