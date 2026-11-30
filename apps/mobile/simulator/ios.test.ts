@@ -1757,7 +1757,9 @@ describe("the iOS app", () => {
         JSON.stringify({
           url: front.url,
           bootstrapToken: randomBytes(32).toString("base64url"),
-          expiresAtMs: Date.now() + 60_000,
+          // Maestro's start and its waits can take minutes before the paste: a life well inside
+          // core's ten-minute limit, so the code is still good when the app reads it.
+          expiresAtMs: Date.now() + 540_000,
         }),
       ).toString("base64url");
       setPasteboard(raw);
@@ -2119,7 +2121,8 @@ describe("the iOS app", () => {
       JSON.stringify({
         url: "wss://setup.example.test",
         bootstrapToken: randomBytes(32).toString("base64url"),
-        expiresAtMs: Date.now() + 120_000,
+        // Maestro's start and its waits can take minutes before the paste (see the check above).
+        expiresAtMs: Date.now() + 540_000,
       }),
     ).toString("base64url");
     setPasteboard(raw);
