@@ -92,7 +92,7 @@ export function botCopyCommands(params: BotCopyParams) {
   const rows = (from: BotCopySource, name: string, copy: string[], account?: string | null) => {
     const list: CopyRow[] = [row("made", name), row("identity", "its name")];
     if (copy.includes("picture")) {
-      if (from.picture) list.push(row("picture", "the picture"));
+      if (from.picture) list.push(row("picture", `${from.name}'s picture`));
       if (from.label) list.push(row("label", from.label, { start: "no label" }));
     }
     if (copy.includes("model") && from.model) {
@@ -123,8 +123,8 @@ export function botCopyCommands(params: BotCopyParams) {
     }
     if (copy.includes("instructions"))
       list.push(
-        row("AGENTS.md", "AGENTS.md", { start: "its starting file" }),
-        row("SOUL.md", "SOUL.md", {
+        row("AGENTS.md", `${from.name}'s AGENTS.md`, { start: "its starting file" }),
+        row("SOUL.md", `${from.name}'s SOUL.md`, {
           start: "its starting file",
           ...(params.result === "attention"
             ? { status: "changed" as const, observed: "another text" }

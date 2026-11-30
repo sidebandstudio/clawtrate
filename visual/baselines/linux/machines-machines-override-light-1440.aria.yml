@@ -218,6 +218,7 @@
     - heading "Runs on" [level=3]
     - 'button "Where Otto runs: Command setting: media-box · Same setting as Pip. Open."': "Where Otto runs Command setting: media-box · Same setting as Pip"
     - heading "Manage" [level=3]
+    - button "Duplicate…"
     - button "Delete bot…"
   - status
 - status

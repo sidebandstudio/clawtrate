@@ -25,6 +25,8 @@ import {
 import { parseBridgeCommand } from "../src/bridge.ts";
 import { sha256Hex, utf8Bytes } from "../src/bytes.ts";
 
+// The gateway's answers are read loosely here, as JSON.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = Record<string, any>;
 const STAMP = { gatewayId: "gateway-a", target: 1 };
 const PNG =
@@ -115,10 +117,13 @@ function gateway() {
       if (method === "config.patch") {
         if (params.baseHash !== configHash())
           throw refusal("config changed since last load; re-run config.get and retry");
-        let next = merge(config, JSON.parse(params.raw));
+        const next = merge(config, JSON.parse(params.raw));
         for (const path of (params.replacePaths ?? []) as string[]) {
           const parts = path.split(".");
-          const value = parts.reduce((at: any, part) => at?.[part], JSON.parse(params.raw));
+          const value = parts.reduce(
+            (at: Json | undefined, part) => at?.[part],
+            JSON.parse(params.raw),
+          );
           let at = next;
           for (const part of parts.slice(0, -1)) at = at[part];
           at[parts.at(-1)!] = value;

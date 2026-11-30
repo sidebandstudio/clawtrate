@@ -25,7 +25,8 @@ import { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import { MAX_REASON_CHARS } from "./machines.ts";
 import { asRecord, safeAvatarUrl, type RawRecord } from "./mapping.ts";
-import { MAX_AVATAR_CHARS, MAX_NAME_CHARS } from "./state-bounds.ts";
+import { MAX_PICTURE_CHARS as MAX_AVATAR_CHARS } from "./avatar.ts";
+import { MAX_SHOWN_NAME_CHARS as MAX_NAME_CHARS } from "./bot-delete.ts";
 import { sameStamp, type GatewayStamp } from "./types.ts";
 
 /** A bot's tool permissions or skills, as JSON, that a copy carries; past it, not offered. */
@@ -593,12 +594,14 @@ export async function duplicateBot(
   if (name === null) return notSent("The copy needs a name. Nothing was made.");
   let values: Values;
   let before: Set<string>;
+  let sourceName: string;
   try {
     const read = await ctx.readBots();
     const agents = agentsOf(read.result);
     const agent = agents.find((each) => each.id === request.botId);
     if (!read.current()) throw new Error("The bot list changed while Clawtrate read it.");
     if (!agent) throw new Error("The gateway no longer lists that bot.");
+    sourceName = cap(givenName(agent) ?? request.botId, MAX_NAME_CHARS);
     before = new Set(agents.map((each) => String(each.id)));
     values = await sourceValues(ctx, request, configOf(await ctx.request("config.get", {})), agent);
   } catch (error) {
@@ -625,7 +628,12 @@ export async function duplicateBot(
     if (isCertainRefusal(error)) return { kind: "refused", message: errorText(error) };
     return lostCreate(ctx, name, before);
   }
-  return writeCopy(ctx, { stamp: request.stamp, sourceId: request.botId, botId, name }, values);
+  return writeCopy(
+    ctx,
+    { stamp: request.stamp, sourceId: request.botId, botId, name },
+    values,
+    sourceName,
+  );
 }
 
 /** After a create whose answer didn't come: read the bot list once, and write nothing more. */
@@ -663,16 +671,19 @@ async function writeCopy(
   ctx: BotCopyContext,
   made: { stamp: GatewayStamp; sourceId: string; botId: string; name: string },
   values: Values,
+  /** The source's name, for what each row says was chosen. */
+  sourceName: string,
 ): Promise<BotCopyOutcome> {
   const { botId } = made;
   // The new bot's starting values, before anything is written to it.
-  let startConfig: RawRecord | null = null;
-  try {
-    startConfig = rec(await ctx.request("config.get", {}));
-    configOf(startConfig);
-  } catch {
-    startConfig = null;
-  }
+  const startConfig = await ctx.request("config.get", {}).then(
+    (answer) => {
+      const read = rec(answer);
+      configOf(read);
+      return read;
+    },
+    () => null,
+  );
   const startEntry = startConfig ? entryOf(configOf(startConfig), botId) : null;
   const defaults = startConfig ? defaultsOf(configOf(startConfig)) : { model: null, effort: null };
   const rows: CopyRow[] = [
@@ -687,14 +698,11 @@ async function writeCopy(
     },
   ];
   // OpenClaw's first run, ended as New bot ends it: the copy keeps the name and picture chosen.
-  let bootstrap: FileRead | null = null;
-  let identity: FileRead | null = null;
-  try {
-    bootstrap = await readFile(ctx, botId, "BOOTSTRAP.md", false);
-    if (!bootstrap.missing) identity = await readFile(ctx, botId, "IDENTITY.md", false);
-  } catch {
-    bootstrap = null;
-  }
+  const bootstrap = await readFile(ctx, botId, "BOOTSTRAP.md", false).catch(() => null);
+  const identity =
+    bootstrap && !bootstrap.missing
+      ? await readFile(ctx, botId, "IDENTITY.md", false).catch(() => null)
+      : null;
   if (bootstrap === null || !bootstrap.missing) {
     const text = identityFile(made.name, values.picture !== null);
     const row: CopyRow = {
@@ -713,7 +721,7 @@ async function writeCopy(
     rows.push({
       key: "picture",
       status: "unchecked",
-      requested: "the picture",
+      requested: `${sourceName}'s picture`,
       start: "the picture",
       observed: null,
       want: hashOf(values.picture),
@@ -756,7 +764,7 @@ async function writeCopy(
       rows.push({
         key: file.name,
         status: "no-source",
-        requested: file.name,
+        requested: `${sourceName}'s ${file.name}`,
         start: "its starting file",
         observed: null,
         want: "missing",
@@ -764,16 +772,11 @@ async function writeCopy(
       });
       continue;
     }
-    let start: FileRead | null = null;
-    try {
-      start = await readFile(ctx, botId, file.name, false);
-    } catch {
-      start = null;
-    }
+    const start = await readFile(ctx, botId, file.name, false).catch(() => null);
     rows.push({
       key: file.name,
       status: "unchecked",
-      requested: file.name,
+      requested: `${sourceName}'s ${file.name}`,
       start: start ? (start.missing ? "no file" : "its starting file") : null,
       observed: null,
       want: hashOf(file.content),

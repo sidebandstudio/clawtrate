@@ -183,6 +183,7 @@
     - heading "Runs on" [level=3]
     - 'button "Where Otto runs: Command setting: not set. Open."': "Where Otto runs Command setting: not set"
     - heading "Manage" [level=3]
+    - button "Duplicate…"
     - button "Delete bot…"
   - status
 - status
