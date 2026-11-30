@@ -30,8 +30,12 @@ import { RailEdge } from "./RailEdge.tsx";
 import {
   RAIL_PICTURES,
   railDefault,
+  isFoldKey,
+  railFoldToggled,
   railWidthShown,
+  readRailUnfolded,
   readRailWidth,
+  writeRailUnfolded,
   writeRailWidth,
 } from "./rail-width.ts";
 import {
@@ -217,10 +221,38 @@ export function Shell({
     shellWidth === null || onePane
       ? null
       : (railLive ?? railWidthShown(railKept ?? railDefault(shellWidth), shellWidth));
-  const keepRailWidth = useCallback((width: number | null) => {
+  // The width kept before ⌘B folded the sidebar (F-626), kept beside the width itself.
+  const [railBefore, setRailBefore] = useState(readRailUnfolded);
+  const keepRailWidth = useCallback((width: number | null, before: number | null = null) => {
     setRailLive(null);
     setRailKept(width);
     writeRailWidth(width);
+    setRailBefore(before);
+    writeRailUnfolded(before);
+  }, []);
+  // ⌘B (Ctrl+B) folds the sidebar to its rail of pictures and brings back the width it had, from
+  // anywhere in the window, a text field included, where it types nothing (F-626).
+  const foldKeys = useRef({ fold: () => {}, inert });
+  useLayoutEffect(() => {
+    foldKeys.current = {
+      fold: () => {
+        if (railWidth === null) return;
+        const next = railFoldToggled(railWidth, railKept, railBefore);
+        keepRailWidth(next.kept, next.before);
+      },
+      inert,
+    };
+  });
+  useEffect(() => {
+    const mac = isMac();
+    const onKey = (event: KeyboardEvent) => {
+      const keys = foldKeys.current;
+      if (keys.inert || !isFoldKey(event, mac)) return;
+      event.preventDefault();
+      if (!event.repeat) keys.fold();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
   // Whether Work is a drawer is decided here, from the width of .main-pane, and

@@ -386,6 +386,56 @@ test.describe("the sidebar's width, desktop", () => {
   });
 });
 
+test.describe("⌘B folds the sidebar, desktop", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("F-626: ⌘B (Ctrl+B) in the message field folds the sidebar to its pictures and types nothing; again, it brings back the width it had; the folded state is kept as the width is", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await drag(page, 344);
+    expect(await railWidth(page)).toBe(344);
+    const field = page.locator(".composer-input");
+    await field.click();
+    await field.fill("hello");
+    await page.keyboard.press("ControlOrMeta+b");
+    await expect.poll(() => railWidth(page)).toBe(72);
+    await expect(rail(page)).toHaveAttribute("data-width", "pictures");
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "72");
+    await expect(field).toHaveValue("hello");
+    await expect(field).toBeFocused();
+    expect(await kept(page)).toBe("72");
+    await settle(page);
+    await expect(page).toHaveScreenshot("rail-folded-by-key-dark-1440.png");
+    // Opened again, it is still folded, and the key still knows the width it had.
+    await page.reload();
+    await page.locator(".app").waitFor();
+    expect(await railWidth(page)).toBe(72);
+    await page.keyboard.press("ControlOrMeta+b");
+    await expect.poll(() => railWidth(page)).toBe(344);
+    expect(await kept(page)).toBe("344");
+    await expect(rail(page)).not.toHaveAttribute("data-width");
+    await settle(page);
+    await expect(page).toHaveScreenshot("rail-unfolded-by-key-dark-1440.png");
+  });
+
+  test("F-626: from the default width, ⌘B folds and brings back the default; dragged to the rail, ⌘B brings back the default", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await page.keyboard.press("ControlOrMeta+b");
+    await expect.poll(() => railWidth(page)).toBe(72);
+    await page.keyboard.press("ControlOrMeta+b");
+    await expect.poll(() => railWidth(page)).toBe(280);
+    expect(await kept(page)).toBeNull();
+    await drag(page, 340);
+    await drag(page, 20);
+    expect(await railWidth(page)).toBe(72);
+    await page.keyboard.press("ControlOrMeta+b");
+    await expect.poll(() => railWidth(page)).toBe(280);
+  });
+});
+
 test.describe("the sidebar's width, phone", () => {
   test.use(contextFor(PHONE, "dark"));
 
