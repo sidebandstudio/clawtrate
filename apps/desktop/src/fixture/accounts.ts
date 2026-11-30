@@ -2042,7 +2042,7 @@ export function accountCommand(
         );
       if (command.type === "renameBot") {
         const name = command.name.replace(/\s+/g, " ").trim();
-        if (params.botedit === "elsewhere" && bot.name === command.seen) {
+        if (params.botedit === "elsewhere" && command.seen !== "Juniper Two") {
           set({
             ...state,
             bots: state.bots.map((each) =>
@@ -2094,7 +2094,7 @@ export function accountCommand(
         return Promise.resolve();
       }
       const label = command.label.replace(/\s+/g, " ").trim() || null;
-      if (params.botedit === "elsewhere" && bot.theme === command.seen) {
+      if (params.botedit === "elsewhere" && command.seen !== "Writing") {
         set({
           ...state,
           bots: state.bots.map((each) =>

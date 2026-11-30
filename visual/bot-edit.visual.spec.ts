@@ -1,0 +1,262 @@
+// A bot's name and label edited where they are shown (bots.md section 24; F-026, F-038, F-039):
+// a double-click on a bot's name in the sidebar makes it a field in the row; the Work pane's name
+// and label are buttons on admin that turn into a field in place, the label's empty state "Add a
+// label" in grey. Enter saves, Escape leaves it, a click away saves; what can't be saved stays in
+// the field with the reason; a connection without admin shows them as text with the reason behind
+// an "i". The pictures are dark at 1440 and phone width. The live checks are in
+// e2e/bot-edit.spec.ts.
+import { test, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/types.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+
+const WIDE = SIZES.find((size) => size.name === "1440")!;
+const PHONE = SIZES.find((size) => size.phone)!;
+const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=open`;
+const BELOW = `scene=main&${OTTO_DISK}&panel=open`;
+type Fixture = {
+  clawtrateFixture: {
+    sent: Array<Record<string, unknown>>;
+    setState(change: (state: ClawtrateState) => ClawtrateState): void;
+  };
+};
+const sent = (page: Page, type: string) =>
+  page.evaluate(
+    (type) =>
+      (window as unknown as Fixture).clawtrateFixture.sent
+        .filter((each) => each.type === type)
+        .map((each) => ({ ...each })),
+    type,
+  );
+/** Otto with no label, so the hero shows its empty state. */
+const noLabel = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+      ...state,
+      bots: state.bots.map((bot) => (bot.id === "otto" ? { ...bot, theme: null } : bot)),
+    })),
+  );
+const hero = (page: Page) => page.locator(".work-hero");
+const row = (page: Page, name: string) =>
+  page.getByTestId("bot").filter({ has: page.getByText(name, { exact: true }) });
+/**
+ * Open a bot, then double-click its name. Opening a bot folds the one open before it, which can
+ * move the row out from under the pointer, so a double-click on a row that isn't open yet may land
+ * beside it: the person double-clicks once more.
+ */
+const renameInRow = async (page: Page, name: string) => {
+  await row(page, name).click();
+  await expect(row(page, name)).toHaveAttribute("aria-current", "true");
+  await row(page, name).locator(".bot-name").dblclick();
+};
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`bot edit ${size.name} dark`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test('F-039: on admin an empty label reads "Add a label" in grey under the name', async ({
+      page,
+    }) => {
+      await openFixture(page, ADMIN, "dark");
+      await noLabel(page);
+      await expect(hero(page).getByRole("button", { name: "Add a label to Otto" })).toBeVisible();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-edit-hero-admin-dark-${size.name}.png`);
+    });
+
+    test("F-038: the name as a field in the Work pane", async ({ page }) => {
+      await openFixture(page, ADMIN, "dark");
+      await hero(page).getByRole("button", { name: "Rename Otto" }).click();
+      await expect(page.getByRole("textbox", { name: "Rename Otto" })).toBeFocused();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-edit-name-field-dark-${size.name}.png`);
+    });
+
+    test("F-039: the label as a field in the Work pane", async ({ page }) => {
+      await openFixture(page, ADMIN, "dark");
+      await hero(page)
+        .getByRole("button", { name: /^Change Otto's label/ })
+        .click();
+      await expect(page.getByRole("textbox", { name: "Otto's label" })).toBeFocused();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-edit-label-field-dark-${size.name}.png`);
+    });
+
+    test("F-038: a name the gateway refused stays in the field with the reason", async ({
+      page,
+    }) => {
+      await openFixture(page, `${ADMIN}&botedit=refused`, "dark");
+      await hero(page).getByRole("button", { name: "Rename Otto" }).click();
+      const field = page.getByRole("textbox", { name: "Rename Otto" });
+      await field.fill("Otto the Second");
+      await field.press("Enter");
+      await expect(hero(page).getByRole("alert")).toHaveText(
+        "agents.update: INVALID_REQUEST (a gateway's own words)",
+      );
+      await expect(field).toHaveValue("Otto the Second");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-edit-refused-dark-${size.name}.png`);
+    });
+
+    test("F-039: a label changed elsewhere while the person typed is said, and their text kept", async ({
+      page,
+    }) => {
+      await openFixture(page, `${ADMIN}&botedit=elsewhere`, "dark");
+      await hero(page)
+        .getByRole("button", { name: /^Change Otto's label/ })
+        .click();
+      const field = page.getByRole("textbox", { name: "Otto's label" });
+      await field.fill("Backups");
+      await field.press("Enter");
+      await expect(hero(page).getByRole("alert")).toHaveText(
+        "The label was changed elsewhere to Writing. Press Enter to use yours.",
+      );
+      await expect(field).toHaveValue("Backups");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-edit-label-elsewhere-dark-${size.name}.png`);
+    });
+
+    test("F-038: below admin the name and label are text, with the reason behind an i", async ({
+      page,
+    }) => {
+      await openFixture(page, BELOW, "dark");
+      await expect(hero(page).getByRole("button", { name: "Rename Otto" })).toHaveCount(0);
+      const info = hero(page).getByRole("button", { name: "About changing Otto's name" });
+      await info.click();
+      await expect(hero(page).getByRole("note")).toHaveText(
+        "Changing Otto's name and label needs admin access.",
+      );
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-edit-below-admin-dark-${size.name}.png`);
+    });
+  });
+}
+
+test.describe("bot edit 1440 dark: the sidebar", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("F-026: double-clicking a bot's name makes it a field in its row", async ({ page }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`, "dark");
+    await renameInRow(page, "Pip");
+    const field = page.getByRole("textbox", { name: "Rename Pip" });
+    await expect(field).toBeFocused();
+    await settle(page);
+    await expect(page).toHaveScreenshot("bot-edit-rail-field-dark-1440.png");
+  });
+});
+
+test.describe("bot edit behaviour", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("F-026: in the sidebar Enter saves through the one rename path, held to the name the field opened on, and the row shows the name", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`, "dark");
+    await renameInRow(page, "Pip");
+    const field = page.getByRole("textbox", { name: "Rename Pip" });
+    await field.fill("  Pip   the Planner ");
+    await field.press("Enter");
+    await expect(field).toHaveCount(0);
+    await expect(row(page, "Pip the Planner")).toBeVisible();
+    expect(await sent(page, "renameBot")).toEqual([
+      expect.objectContaining({ botId: "pip", name: "Pip the Planner", seen: "Pip" }),
+    ]);
+    // Focus goes back to the row it was opened from.
+    await expect(row(page, "Pip the Planner")).toBeFocused();
+  });
+
+  test("F-026: Escape leaves the name as it was and sends nothing; an unchanged name sends nothing", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`, "dark");
+    await renameInRow(page, "Pip");
+    const field = page.getByRole("textbox", { name: "Rename Pip" });
+    await field.fill("Something else");
+    await field.press("Escape");
+    await expect(field).toHaveCount(0);
+    await expect(row(page, "Pip")).toBeVisible();
+    await renameInRow(page, "Pip");
+    await page.getByRole("textbox", { name: "Rename Pip" }).press("Enter");
+    expect(await sent(page, "renameBot")).toEqual([]);
+  });
+
+  test("F-026: a click away saves, as a task's title does", async ({ page }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`, "dark");
+    await renameInRow(page, "Pip");
+    await page.getByRole("textbox", { name: "Rename Pip" }).fill("Pipkin");
+    await page.locator(".composer-input").click();
+    await expect(row(page, "Pipkin")).toBeVisible();
+    expect(await sent(page, "renameBot")).toHaveLength(1);
+  });
+
+  test("F-026: below admin a double-click doesn't open a field", async ({ page }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`, "dark");
+    await renameInRow(page, "Pip");
+    await expect(page.getByRole("textbox", { name: "Rename Pip" })).toHaveCount(0);
+  });
+
+  test("F-038: renamed elsewhere while the person typed: said, their name kept, and Enter again sends it over the new name", async ({
+    page,
+  }) => {
+    await openFixture(page, `${ADMIN}&botedit=elsewhere`, "dark");
+    await hero(page).getByRole("button", { name: "Rename Otto" }).click();
+    // The field's name follows the bot's, which another writer changes meanwhile.
+    const field = page.getByTestId("work-name-field").getByRole("textbox");
+    await field.fill("Otto Prime");
+    await field.press("Enter");
+    await expect(hero(page).getByRole("alert")).toHaveText(
+      "Otto was renamed to Juniper Two elsewhere. Press Enter to use yours.",
+    );
+    await expect(field).toHaveValue("Otto Prime");
+    await field.press("Enter");
+    await expect(hero(page).getByRole("button", { name: "Rename Otto Prime" })).toBeVisible();
+    const renames = await sent(page, "renameBot");
+    expect(renames.map((each) => each.seen)).toEqual(["Otto", "Juniper Two"]);
+  });
+
+  test("F-038: a name being saved keeps its field, read-only and busy, until the gateway answers", async ({
+    page,
+  }) => {
+    await openFixture(page, `${ADMIN}&botedit=hold`, "dark");
+    await hero(page).getByRole("button", { name: "Rename Otto" }).click();
+    const field = page.getByRole("textbox", { name: "Rename Otto" });
+    await field.fill("Otto Prime");
+    await field.press("Enter");
+    await expect(field).toHaveAttribute("aria-busy", "true");
+    await expect(field).toHaveAttribute("readonly", "");
+  });
+
+  test("F-039: a label added and taken away, each announced, with the label line held to what the field opened on", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    await noLabel(page);
+    await hero(page).getByRole("button", { name: "Add a label to Otto" }).click();
+    const field = page.getByRole("textbox", { name: "Otto's label" });
+    await expect(field).toHaveAttribute("placeholder", "Add a label");
+    await field.fill("Backups");
+    await field.press("Enter");
+    const labelled = hero(page).getByRole("button", { name: "Change Otto's label, Backups" });
+    await expect(labelled).toBeFocused();
+    await labelled.click();
+    await page.getByRole("textbox", { name: "Otto's label" }).fill("");
+    await page.getByRole("textbox", { name: "Otto's label" }).press("Enter");
+    await expect(hero(page).getByRole("button", { name: "Add a label to Otto" })).toBeVisible();
+    expect((await sent(page, "setBotLabel")).map(({ label, seen }) => ({ label, seen }))).toEqual([
+      { label: "Backups", seen: null },
+      { label: "", seen: "Backups" },
+    ]);
+  });
+
+  test("F-038: the name is reached by keyboard and Escape returns focus to its button", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    const name = hero(page).getByRole("button", { name: "Rename Otto" });
+    await name.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("textbox", { name: "Rename Otto" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(name).toBeFocused();
+    expect(await sent(page, "renameBot")).toEqual([]);
+  });
+});

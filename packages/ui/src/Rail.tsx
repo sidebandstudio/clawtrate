@@ -1043,6 +1043,22 @@ export function Rail({
     onOpen();
   };
 
+  /**
+   * A double-click on a bot's row makes its name a field (F-026). The first click opens the bot,
+   * which draws its row anew, so the second lands elsewhere and the double-click reaches the list:
+   * the row is the one under the pointer now. Not in search, whose rows are another list's.
+   */
+  const onListDoubleClick = (event: MouseEvent<HTMLUListElement>) => {
+    if (!mayRename || query !== null) return;
+    const under = document
+      .elementFromPoint(event.clientX, event.clientY)
+      ?.closest<HTMLElement>('button.bot[data-testid="bot"]');
+    const bot = bots.find((each) => each.id === under?.dataset.bot);
+    if (!bot) return;
+    setTip(null);
+    setBotRenaming({ botId: bot.id, shown: listedOn(), seen: bot.name });
+  };
+
   /** Rename a bot in its row: the one rename path, held to the name the field opened on. */
   const renameBot = async (bot: Bot, name: string) => {
     const open = botRenaming;
@@ -2032,14 +2048,6 @@ export function Rail({
               loading: discovery.status === "loading",
             })}
             onClick={() => clickBot(bot)}
-            onDoubleClick={
-              mayRename && place !== "search"
-                ? () => {
-                    setTip(null);
-                    setBotRenaming({ botId: bot.id, shown: listedOn(), seen: bot.name });
-                  }
-                : undefined
-            }
             onContextMenu={onContextMenu(bot)}
           >
             <Presence bot={bot} state={summary.state} primary={bot.isDefault} />
@@ -2232,6 +2240,7 @@ export function Rail({
           data-dragging={drag ? "true" : undefined}
           ref={listRef}
           onKeyDown={onListKey}
+          onDoubleClick={onListDoubleClick}
           onScroll={() => setTip(null)}
           aria-busy={discovery.status === "loading" && bots.length === 0 ? true : undefined}
         >
