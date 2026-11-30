@@ -1229,7 +1229,7 @@ export function withAccess(state: ClawtrateState, params: AccountParams): Clawtr
 
 const REQUEST = "3f9a2c71-5b0e-4d6a-9c18-7e2f0a4b6d93";
 
-/** Each bot's instruction files in this fixture, made on first read: made-up text. */
+/** Each bot's instruction files in this fixture, made on first read: made-up text (the one too long to edit without Clawtrate's section). */
 const instructionFiles = new Map<string, Record<InstructionFile, string | null>>();
 /** Bots whose first save met another writer's version (`instructions=changed`). */
 const changedOnce = new Set<string>();
@@ -1239,7 +1239,10 @@ function fixtureInstructions(botId: string, long: boolean): Record<InstructionFi
     const rules = long
       ? "Keep each answer short and say what you changed.\n".repeat(1_600)
       : "# How you work\n\nKeep answers short. Say what you changed and what you left.\nAsk before you delete anything.\n";
-    files = { "AGENTS.md": withSection(rules), "SOUL.md": "Calm, plain and kind.\n" };
+    files = {
+      "AGENTS.md": long ? rules : withSection(rules),
+      "SOUL.md": "Calm, plain and kind.\n",
+    };
     instructionFiles.set(botId, files);
   }
   return files;
