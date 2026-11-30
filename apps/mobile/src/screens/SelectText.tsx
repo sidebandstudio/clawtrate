@@ -1,9 +1,10 @@
 // Select Text (F-243): a message's text in a sheet of its own, to select with the system's
 // handles, with Copy and, where the connection writes, Add to Chat, which puts what is selected
-// (all of it when nothing is) into the composer as a block quote (F-260). What it shows is what
-// the chat shows: any credential this device holds is scrubbed out. Under Reduce Motion, and
+// (all of it when nothing is) into the composer as a block quote (F-260). For a shortened message,
+// it waits for the whole read and offers a retry if only the start is available. Under Reduce Motion, and
 // until it is known to be off, the sheet fades in rather than sliding.
 
+import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useState } from "react";
 import { AccessibilityInfo, Modal, ScrollView, TextInput, View } from "react-native";
@@ -14,9 +15,9 @@ import { MESSAGE_ACTION_WORDS as W, selectedText } from "../presentation/message
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 
 /** Put text on the clipboard, and say whether it went there, as the desktop's copy does. */
-export async function copyAndSay(text: string): Promise<void> {
+export async function copyAndSay(text: string, success: string = W.copied): Promise<void> {
   const copied = await Clipboard.setStringAsync(text).catch(() => false);
-  AccessibilityInfo.announceForAccessibilityWithOptions(copied ? W.copied : W.notCopied, {
+  AccessibilityInfo.announceForAccessibilityWithOptions(copied ? success : W.notCopied, {
     queue: true,
   });
 }
@@ -40,11 +41,17 @@ function useReduceMotion(): boolean | null {
 }
 
 export function SelectText({
-  text,
+  result,
+  whole,
+  canUse,
+  onRetry,
   onAddToChat,
   onClose,
 }: {
-  text: string;
+  result: { text: string; failure?: string } | null;
+  whole: boolean;
+  canUse?: (() => boolean) | undefined;
+  onRetry?: (() => void) | undefined;
   /** Where the connection writes: the words go into the composer as a block quote. */
   onAddToChat: ((words: string) => void) | null;
   onClose: () => void;
@@ -52,6 +59,25 @@ export function SelectText({
   const { c, scheme } = useTheme();
   const reduce = useReduceMotion();
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
+  const field = result && (
+    <TextInput
+      testID="select-text-field"
+      value={result.text}
+      editable={false}
+      multiline
+      scrollEnabled={whole}
+      keyboardAppearance={scheme}
+      onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}
+      style={{
+        ...(whole ? { flex: 1, textAlignVertical: "top" } : {}),
+        fontFamily: FONTS.regular,
+        fontSize: TOUCH.bodyText,
+        lineHeight: lineHeight(TOUCH.bodyText),
+        color: c.text,
+        padding: 0,
+      }}
+    />
+  );
   return (
     <Modal
       visible
@@ -75,55 +101,86 @@ export function SelectText({
             <CloseIcon color={c.text} />
           </RoundButton>
         </View>
-        <ScrollView
-          testID="select-text"
-          contentContainerStyle={{ paddingHorizontal: S["space-4"] }}
-        >
-          {/* Selectable and never edited: the system's handles and its own Copy work here. */}
-          <TextInput
-            testID="select-text-field"
-            value={text}
-            editable={false}
-            multiline
-            scrollEnabled={false}
-            keyboardAppearance={scheme}
-            onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}
+        {result === null ? (
+          <Txt
+            testID="select-reading"
+            size={S["text-base"]}
+            color="text-muted"
+            style={{ paddingHorizontal: S["space-4"] }}
+          >
+            {W.reading}
+          </Txt>
+        ) : (
+          <>
+            {result.failure !== undefined && (
+              <View style={{ paddingHorizontal: S["space-4"], gap: S["space-2"] }}>
+                <Txt testID="select-partial" size={S["text-base"]} color="text-muted">
+                  {`${CUT_WORDS.notice} ${CUT_WORDS.readFailed} ${result.failure}`}
+                </Txt>
+                {onRetry && (
+                  <Button
+                    testID="select-retry"
+                    label={W.tryAgain}
+                    style={{ alignSelf: "flex-start", minHeight: TOUCH.taskRow }}
+                    onPress={() => {
+                      if (canUse?.() === false) return;
+                      setSelection(null);
+                      onRetry();
+                    }}
+                  />
+                )}
+              </View>
+            )}
+            {whole ? (
+              <View testID="select-text" style={{ flex: 1, paddingHorizontal: S["space-4"] }}>
+                {field}
+              </View>
+            ) : (
+              <ScrollView
+                testID="select-text"
+                contentContainerStyle={{ paddingHorizontal: S["space-4"] }}
+              >
+                {field}
+              </ScrollView>
+            )}
+          </>
+        )}
+        {result && (
+          <View
             style={{
-              fontFamily: FONTS.regular,
-              fontSize: TOUCH.bodyText,
-              lineHeight: lineHeight(TOUCH.bodyText),
-              color: c.text,
-              padding: 0,
+              flexDirection: "row",
+              flexWrap: "wrap",
+              gap: S["space-2"],
+              padding: S["space-4"],
             }}
-          />
-        </ScrollView>
-        <View
-          style={{
-            flexDirection: "row",
-            flexWrap: "wrap",
-            gap: S["space-2"],
-            padding: S["space-4"],
-          }}
-        >
-          {onAddToChat && (
+          >
+            {onAddToChat && (
+              <Button
+                testID="add-to-chat"
+                label={W.addToChat}
+                variant="primary"
+                style={{ minHeight: TOUCH.taskRow }}
+                onPress={() => {
+                  if (canUse?.() === false) return;
+                  onAddToChat(selectedText(result.text, selection));
+                  onClose();
+                }}
+              />
+            )}
             <Button
-              testID="add-to-chat"
-              label={W.addToChat}
-              variant="primary"
+              testID="select-copy"
+              label={result.failure === undefined ? W.copy : W.copyShown}
               style={{ minHeight: TOUCH.taskRow }}
               onPress={() => {
-                onAddToChat(selectedText(text, selection));
-                onClose();
+                if (canUse?.() === false) return;
+                void copyAndSay(
+                  selectedText(result.text, selection),
+                  result.failure === undefined ? W.copied : W.copiedShown,
+                );
               }}
             />
-          )}
-          <Button
-            testID="select-copy"
-            label={W.copy}
-            style={{ minHeight: TOUCH.taskRow }}
-            onPress={() => void copyAndSay(selectedText(text, selection))}
-          />
-        </View>
+          </View>
+        )}
       </SafeAreaView>
     </Modal>
   );

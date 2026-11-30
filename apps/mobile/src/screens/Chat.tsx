@@ -40,6 +40,7 @@ import {
   type ReadingContext,
   type Task,
 } from "@clawtrate/core";
+import { MESSAGE_ACTION_WORDS } from "../presentation/message-actions.ts";
 import { CONVERSATION_WORDS as W, emptyBody } from "../presentation/conversation-words.ts";
 import {
   useEffect,
@@ -485,6 +486,7 @@ function RowView({
           messageId={row.messageId}
           text={row.text}
           side="bot"
+          bubbleKey={row.id}
           testID="turn-bot"
           style={{
             alignSelf: "flex-start",
@@ -796,6 +798,7 @@ export function Chat({
     writes,
     connection: state.connection,
     opened,
+    covered,
   });
   const cards = useActionCards(task.key, transcript, state.connection, opened, taskOpen);
   // The Messaged cards: core's selection, each state only moving forward from the last, and each
@@ -1589,6 +1592,16 @@ export function Chat({
         />
       </View>
       <KeyboardAvoidingView behavior="padding">
+        {actions.copying && (
+          <Txt
+            testID="copy-reading"
+            size={S["text-sm"]}
+            color="text-muted"
+            style={{ paddingHorizontal: S["space-4"] }}
+          >
+            {MESSAGE_ACTION_WORDS.reading}
+          </Txt>
+        )}
         {actions.replying && (
           <View onLayout={({ nativeEvent }) => setReplyHeight(nativeEvent.layout.height)}>
             <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
