@@ -43,6 +43,7 @@ vi.mock("react", async (load) => ({
   useState,
   useRef: (initial: unknown) => ({ current: initial }),
   useEffect: () => {},
+  useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
   useLayoutEffect: () => {},
 }));
 vi.mock("react-native", () => ({

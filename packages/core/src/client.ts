@@ -416,6 +416,16 @@ import {
 import type { SetupState } from "./setup.ts";
 import { createStore, type Store } from "./store.ts";
 import {
+  isTaskModelRow,
+  missingTaskModelMethod,
+  readTaskModels,
+  writeTaskModel,
+  type TaskModelPatch,
+  type TaskModelReceipt,
+  type TaskModels,
+  type TaskModelTarget,
+} from "./task-model.ts";
+import {
   changeSidebar,
   readSidebar,
   sidebarRev,
@@ -828,11 +838,12 @@ const isElsewhere = (row: RawRecord) => externalChannelOf(row) !== null || isOth
 function newestRows(
   rows: RawRecord[],
   keeps: (key: string) => boolean = () => false,
+  taskModelSettings = false,
 ): Map<string, RawRecord> {
   const kept = new Map<string, RawRecord>();
   for (const row of rows) {
     if (!isTaskSession(row)) continue;
-    const bounded = SESSION_ROW(row);
+    const bounded = SESSION_ROW(row, taskModelSettings);
     const key = sessionRowKey(bounded);
     if (key !== null) kept.set(key, bounded);
   }
@@ -1004,6 +1015,8 @@ export type ClientOptions = {
    * sends, stops and answers, and changes nothing at the admin tier.
    */
   interactiveOnly?: boolean;
+  /** Keep session model overrides for the phone's picker and run records. */
+  taskModelSettings?: boolean;
   /** Read usage only on request. The desktop watches limits and warning budgets by default. */
   usageOnDemand?: boolean;
   /**
@@ -1852,6 +1865,8 @@ export class ClawtrateClient {
   });
   /** Tasks whose read on opening is on its way: one per task at a time, however often it is asked. */
   private readonly openedReads = new Set<string>();
+  private readonly taskModelWrites = new Set<string>();
+  private taskModelsAdvertised: boolean | null = null;
   /** Reads and writes of the rail's arrangement in the order they were asked, and the latest shown. */
   private sidebarIssued = 0;
   private sidebarShown = 0;
@@ -4325,7 +4340,9 @@ export class ClawtrateClient {
     }
     const active = activeRun(transcript);
     const resolved = !active
-      ? "new"
+      ? this.taskModelWrites.has(key)
+        ? "queue"
+        : "new"
       : active.state === "stopping" || options.mode === "queue"
         ? "queue"
         : "steer";
@@ -5793,7 +5810,7 @@ export class ClawtrateClient {
     // The active run may have changed while access was pending.
     if (message.mode === "steer") {
       const active = activeRun(this.state.transcripts[key]!);
-      if (!active) {
+      if (!active && !this.taskModelWrites.has(key)) {
         this.updateActivity(key, (activity) => {
           const next = updateMessage(activity, messageId, { mode: "new", runId: null });
           return startLocalRun(
@@ -5802,7 +5819,7 @@ export class ClawtrateClient {
             this.now(),
           );
         });
-      } else if (active.state === "stopping") {
+      } else if (!active || active.state === "stopping") {
         this.updateActivity(key, (activity) => {
           const next = updateMessage(activity, messageId, {
             mode: "queue",
@@ -10401,6 +10418,8 @@ export class ClawtrateClient {
       }
     }
     const active = activeRun(transcript);
+    // A model change takes its place between this run and the next local send.
+    if (this.taskModelWrites.has(key)) return;
     const held = transcript.outbox
       .filter((message) => message.status === "held")
       .map((message) => message.id);
@@ -12023,6 +12042,8 @@ export class ClawtrateClient {
       ? methods.filter((m): m is string => typeof m === "string")
       : null;
     this.voiceAdvertised = listed === null ? null : listed.includes(VOICE_GET);
+    this.taskModelsAdvertised =
+      listed === null ? null : listed.includes("models.list") && listed.includes("sessions.patch");
     this.setupAuthAdvertised = listed?.includes(SETUP_AUTH_START) ?? false;
     // A hello without a method list says nothing about the plugin: unknown, never absent.
     this.computer.hello(listed);
@@ -12513,7 +12534,11 @@ export class ClawtrateClient {
     this.listings.add(rows);
     try {
       for (let pages = 1; ; pages += 1) {
-        const next = newestRows([...rows.values(), ...sessionRowsFromList(page)], this.keeps);
+        const next = newestRows(
+          [...rows.values(), ...sessionRowsFromList(page)],
+          this.keeps,
+          this.options.taskModelSettings,
+        );
         rows.clear();
         for (const [key, row] of next) rows.set(key, row);
         const nextOffset = page?.nextOffset;
@@ -12941,7 +12966,15 @@ export class ClawtrateClient {
       return;
     }
     const merged = mergeSessionRow(cached, row);
-    if (isTaskSession(merged)) this.rows.set(key, SESSION_ROW(merged));
+    if (this.options.taskModelSettings && asRecord(asRecord(payload)?.session)) {
+      // A full event row omits session settings that were cleared.
+      merged.model = row.model;
+      merged.modelProvider = row.modelProvider;
+      merged.modelOverrideSource = row.modelOverrideSource;
+      merged.thinkingLevel = row.thinkingLevel;
+    }
+    if (isTaskSession(merged))
+      this.rows.set(key, SESSION_ROW(merged, this.options.taskModelSettings));
     else this.rows.delete(key);
     this.publishTasks();
   }
@@ -14027,7 +14060,11 @@ export class ClawtrateClient {
     const key = capId(created.key, MAX_ID_CHARS);
     if (!this.rows.has(key) && isTaskSession(created.row)) {
       // Within the same bound as a list read: the newest `MAX_LISTED_TASKS`, the oldest giving way.
-      this.rows = newestRows([...this.rows.values(), created.row], this.keeps);
+      this.rows = newestRows(
+        [...this.rows.values(), created.row],
+        this.keeps,
+        this.options.taskModelSettings,
+      );
       this.publishTasks();
     }
     // Made while the rows shown were read on an earlier connection: the list is read again, so
@@ -14229,6 +14266,132 @@ export class ClawtrateClient {
     const epoch = this.epoch;
     await this.requireSameGateway(stamp);
     return this.actionContext(owner, epoch, stamp.gatewayId);
+  }
+
+  private taskModelRow(target: TaskModelTarget): RawRecord {
+    const row = this.rows.get(target.key);
+    if (!row || !isTaskModelRow(row, target))
+      throw new Error("This chat has changed. Open it again.");
+    return row;
+  }
+
+  async listTaskModels(target: TaskModelTarget, stamp: GatewayStamp): Promise<TaskModels> {
+    const sameConnection = this.sameConnection(stamp);
+    await this.requireSameGateway(stamp);
+    sameConnection(false);
+    this.taskModelRow(target);
+    if (this.taskModelsAdvertised === false) return { status: "unsupported" };
+    const answer = await readTaskModels(
+      (method, params) => this.request(method, params),
+      target.botId,
+    );
+    sameConnection(false);
+    this.taskModelRow(target);
+    return answer;
+  }
+
+  private taskModelRunActive(target: TaskModelTarget): boolean {
+    const row = this.taskModelRow(target);
+    return (
+      row.hasActiveRun === true ||
+      row.status === "running" ||
+      this.state.transcripts[target.key]?.runs.some((run) => isActive(run.state)) === true
+    );
+  }
+
+  private waitForTaskModelTurn(target: TaskModelTarget, check: () => void): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const settled = () => {
+        try {
+          check();
+          if (this.taskModelRunActive(target)) return;
+          unsubscribe();
+          resolve();
+        } catch (error) {
+          unsubscribe();
+          reject(error);
+        }
+      };
+      const unsubscribe = this.store.subscribe(settled);
+      settled();
+    });
+  }
+
+  /** Change a chat's model between turns, with the write grant the device already holds. */
+  async setTaskModel(
+    target: TaskModelTarget,
+    stamp: GatewayStamp,
+    patch: TaskModelPatch,
+    owner: object | null,
+  ): Promise<TaskModelReceipt> {
+    const { key } = target;
+    if (this.taskModelWrites.has(key)) throw new Error("A model change is already waiting.");
+    if (this.taskModelWrites.size >= MAX_OPENED_READS)
+      throw new Error("Other model changes are still waiting. Try again.");
+    this.taskModelWrites.add(key);
+    try {
+      const sameConnection = this.sameConnection(stamp);
+      await this.requireSameGateway(stamp);
+      const check = () => {
+        sameConnection(false);
+        this.checkNotWithdrawn(owner);
+        if (
+          this.state.connection.status !== "connected" ||
+          this.options.readOnly ||
+          !this.holds(WRITE_SCOPE)
+        )
+          throw new Error(CONNECTION_CHANGED);
+      };
+      if (this.taskModelsAdvertised === false)
+        throw new Error("This gateway is too old to change a chat's model.");
+      check();
+      while (this.taskModelRunActive(target)) {
+        await this.waitForTaskModelTurn(target, check);
+        check();
+      }
+      const row = this.taskModelRow(target);
+      const previousEffort = typeof row.thinkingLevel === "string" ? row.thinkingLevel : null;
+      const result = await writeTaskModel(
+        (method, params) => this.request(method, params),
+        target,
+        patch,
+      ).catch((error: unknown) => {
+        if (missingTaskModelMethod(error))
+          throw new Error("This gateway is too old to change a chat's model.");
+        throw error;
+      });
+      const at = this.now();
+      let described: RawRecord | null = null;
+      try {
+        sameConnection(true);
+        const answer = await this.request("sessions.describe", { key });
+        sameConnection(true);
+        described = asRecord(asRecord(answer)?.session);
+      } catch {
+        // A reconnect reads the list on its own. On this connection try the list again.
+        if (this.state.connection.status === "connected" && this.target === stamp.target)
+          this.scheduleRefresh(this.generation);
+      }
+      if (
+        described &&
+        isTaskModelRow(described, target) &&
+        isTaskModelRow(this.rows.get(key), target)
+      ) {
+        // The read is a whole row. An omitted override clears the cached one.
+        this.rows.set(key, SESSION_ROW(described, this.options.taskModelSettings));
+        this.publishTasks();
+      }
+      if (result === "unconfirmed")
+        throw new OutcomeUnknownError("The gateway didn't confirm the model change.");
+      sameConnection(true);
+      if (described && !isTaskModelRow(described, target))
+        throw new Error("This chat has changed. Open it again.");
+      this.taskModelRow(target);
+      return { at, patch, previousEffort };
+    } finally {
+      this.taskModelWrites.delete(key);
+      this.afterActivity(key);
+    }
   }
 
   /** With `stamp`, as for `archiveTask`. */

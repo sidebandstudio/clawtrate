@@ -75,6 +75,7 @@ vi.mock("react", async (load) => {
     },
     useRef: (initial: unknown) => state.slots[slot(() => ({ current: initial }))],
     useEffect: () => {},
+    useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
     useLayoutEffect: (effect: () => void) => effect(),
   };
 });

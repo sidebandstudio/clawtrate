@@ -1022,6 +1022,8 @@ const task = flagged<Task>()({
   unreadMarker: NUMBER,
   context: object<TaskContext>()({ used: NUMBER, window: NUMBER, fresh: FLAG }),
   effort: NAME,
+  modelOverride: text(MAX_TASK_LINE_CHARS),
+  inheritedModel: text(MAX_TASK_LINE_CHARS),
   otherTool: FLAG,
   channel: NAME,
   startedBy: object<TaskStarter>()({ botId: ID, fromKey: ID }),
@@ -1189,6 +1191,14 @@ const SESSION_ROW_FIELDS = [
   "updatedAt",
 ] as const;
 
+/** The phone's task model picker reads these fields alongside the rail. */
+const TASK_MODEL_ROW_FIELDS = [
+  "model",
+  "modelOverrideSource",
+  "modelProvider",
+  "thinkingLevel",
+] as const;
+
 /** Session-row fields that are ids: kept under the id cap (`#digest` when longer), never cut. */
 const SESSION_ROW_IDS = new Set([
   "agentId",
@@ -1204,9 +1214,15 @@ const SESSION_ROW_IDS = new Set([
  * A session row as the client keeps it: the fields it reads, ids under the id
  * cap and every other string cut to `MAX_TASK_LINE_CHARS` (both 1,024).
  */
-export function SESSION_ROW(row: Record<string, unknown>): Record<string, unknown> {
+export function SESSION_ROW(
+  row: Record<string, unknown>,
+  taskModelSettings = false,
+): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const field of SESSION_ROW_FIELDS) {
+  const fields = taskModelSettings
+    ? [...SESSION_ROW_FIELDS, ...TASK_MODEL_ROW_FIELDS]
+    : SESSION_ROW_FIELDS;
+  for (const field of fields) {
     const value = row[field];
     if (value === undefined) continue;
     out[field] =
@@ -1223,7 +1239,10 @@ export function SESSION_ROW(row: Record<string, unknown>): Record<string, unknow
 /** Characters one kept session row can take. */
 export const WORST_ROW_CHARS =
   2 +
-  SESSION_ROW_FIELDS.reduce((sum, field) => sum + field.length + 3 + MAX_TASK_LINE_CHARS + 1, 0);
+  [...SESSION_ROW_FIELDS, ...TASK_MODEL_ROW_FIELDS].reduce(
+    (sum, field) => sum + field.length + 3 + MAX_TASK_LINE_CHARS + 1,
+    0,
+  );
 
 /** The Computer tab (`computer.ts`): codes, plain facts and short strings, never a ticket or a frame. */
 const COMPUTER_TEXT = text(MAX_COMPUTER_TEXT);
