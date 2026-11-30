@@ -76,6 +76,16 @@ const keptAddress = (value: string) => {
 export function pageDocument(html: string): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
   for (const element of doc.querySelectorAll(REMOVED)) element.remove();
+  // A form submits nowhere: its fields stay, in a box that is not a form.
+  for (const form of doc.querySelectorAll("form")) {
+    const box = doc.createElement("div");
+    for (const name of ["id", "class", "style", "lang", "dir"]) {
+      const value = form.getAttribute(name);
+      if (value !== null) box.setAttribute(name, value);
+    }
+    box.append(...form.childNodes);
+    form.replaceWith(box);
+  }
   for (const element of doc.querySelectorAll("*")) {
     const isLink = element.localName === "a" || element.localName === "area";
     for (const { name, value } of [...element.attributes]) {

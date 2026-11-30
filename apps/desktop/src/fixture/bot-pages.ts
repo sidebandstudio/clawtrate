@@ -148,7 +148,7 @@ export const READS_PAGE = `<!doctype html><html><head>
   tryTo("client", () => { top.clawtrateFixture.sent.push({ type: "pageReached" }); });
   tryTo("cookie", () => { document.cookie = "page-reached=1"; if (!document.cookie) throw 0; });
   tryTo("own-storage", () => localStorage.setItem("page-reached", "own"));
-  document.title = marks.join(",");
+  document.title = "ran:" + marks.join(",");
 </script>
 </head><body onload="top.document.body.dataset.pageLoaded = 'yes'"><p>Reads</p>
 <img src="data:," onerror="top.document.body.dataset.pageHandler = 'yes'">

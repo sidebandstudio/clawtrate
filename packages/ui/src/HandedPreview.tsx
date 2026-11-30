@@ -1,0 +1,161 @@
+// A page or code a bot handed over, shown under its file's row in the conversation
+// (#1370, docs/design/work-pane.md, "Drawing a bot's HTML"). A page is drawn in its
+// fence (`PageFrame`) at a fixed height with its own scroll; code is shown with
+// highlighting (`CodeBlock`). Each is read through the download the gateway issues,
+// as Save reads it, only once it is on screen, and only up to `MAX_DRAWN_PAGE_BYTES`.
+
+import { MAX_DRAWN_PAGE_BYTES, type ChatFile, type ClawtrateBridge } from "@clawtrate/core";
+import { useEffect, useRef, useState } from "react";
+import { useBridge } from "./bridge.tsx";
+import { size } from "./Composer.tsx";
+import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
+import { collectBytes } from "./work/content.ts";
+import { PageFrame, useLiveFrame, useOnScreen } from "./work/PageFrame.tsx";
+
+const LIMIT = `${MAX_DRAWN_PAGE_BYTES / 1_048_576} MB`;
+
+/** A page: an HTML file, by the type the gateway gave it or else by its name. */
+export function isPageFile(file: Pick<ChatFile, "name" | "mimeType">): boolean {
+  const type = file.mimeType?.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (type === "text/html" || type === "application/xhtml+xml") return true;
+  return !type && /\.x?html?$/i.test(file.name);
+}
+
+export type HandedRead =
+  | { status: "waiting" }
+  | { status: "loading" }
+  | { status: "shown"; text: string }
+  /** Over what is drawn: its size when known; null when only the host's refusal says so. */
+  | { status: "too-large"; bytes: number | null }
+  | { status: "not-text" }
+  | { status: "failed"; message: string };
+
+/** The words a handed-over page or code shows in place of itself, by why; null when it shows. */
+export function handedNote(name: string, read: HandedRead, kind: "page" | "code"): string | null {
+  switch (read.status) {
+    case "too-large":
+      return `${name} is ${read.bytes === null ? `over ${LIMIT}` : size(read.bytes)}. Clawtrate ${kind === "page" ? "draws pages" : "shows code"} here up to ${LIMIT}.`;
+    case "not-text":
+      return "There's no preview for this kind of file.";
+    case "failed":
+      return `Couldn't open ${name}. ${read.message}`;
+    default:
+      return null;
+  }
+}
+
+/** Read one handed-over file's text: whole, as UTF-8, or not at all. */
+async function readText(
+  bridge: ClawtrateBridge,
+  taskKey: string,
+  artifactId: string,
+  shown: ShownStamp,
+): Promise<HandedRead> {
+  const stamp = await screenStamp(bridge, shown);
+  const read = await bridge.invoke({ type: "readChatFile", key: taskKey, artifactId, stamp });
+  if (read.status === "too-large") return { status: "too-large", bytes: null };
+  if (read.status !== "content") return { status: "failed", message: read.message };
+  if (read.bytes > MAX_DRAWN_PAGE_BYTES) {
+    if (read.transfer.id) void bridge.send({ type: "releaseFile", id: read.transfer.id });
+    return { status: "too-large", bytes: read.bytes };
+  }
+  const data = await collectBytes(bridge, read.transfer, read.bytes);
+  if (!(data instanceof Uint8Array)) return { status: "failed", message: data.message };
+  try {
+    return { status: "shown", text: new TextDecoder("utf-8", { fatal: true }).decode(data) };
+  } catch {
+    return { status: "not-text" };
+  }
+}
+
+/** A handed-over file's text, read once it is on screen; `retry` reads it again. */
+export function useHandedText(
+  taskKey: string,
+  file: ChatFile,
+  onScreen: boolean,
+): [HandedRead, () => void] {
+  const bridge = useBridge();
+  // The gateway this message was drawn from: the file is read only while the host still has it.
+  const [shown] = useState(() => shownStamp(bridge.getState().connection));
+  const tooLarge = file.sizeBytes !== null && file.sizeBytes > MAX_DRAWN_PAGE_BYTES;
+  const [read, setRead] = useState<HandedRead>(
+    tooLarge ? { status: "too-large", bytes: file.sizeBytes! } : { status: "waiting" },
+  );
+  const [attempt, setAttempt] = useState(0);
+  // The attempt whose read has finished: a frame that comes back on screen isn't read again.
+  const settled = useRef(-1);
+  const artifactId = file.artifactId;
+  useEffect(() => {
+    if (tooLarge || !artifactId || !onScreen || settled.current === attempt) return;
+    let current = true;
+    const settle = (next: HandedRead) => {
+      if (!current) return;
+      settled.current = attempt;
+      setRead(next);
+    };
+    setRead({ status: "loading" });
+    readText(bridge, taskKey, artifactId, shown).then(settle, (error: unknown) =>
+      settle({ status: "failed", message: error instanceof Error ? error.message : String(error) }),
+    );
+    // Left before the answer came: the answer is dropped, and it is read again once back.
+    return () => {
+      current = false;
+    };
+  }, [bridge, taskKey, artifactId, tooLarge, onScreen, attempt, shown]);
+  return [read, () => setAttempt((n) => n + 1)];
+}
+
+/** What shows in place of a page or code that isn't shown: its one line, and Try again. */
+export function HandedNote({
+  name,
+  read,
+  kind,
+  onRetry,
+}: {
+  name: string;
+  read: HandedRead;
+  kind: "page" | "code";
+  onRetry: () => void;
+}) {
+  const note = handedNote(name, read, kind);
+  if (note === null) return null;
+  return (
+    <p className="handed-note" data-testid="handed-note" data-state={read.status}>
+      {note}
+      {read.status === "failed" && (
+        <button type="button" className="button handed-retry" onClick={onRetry}>
+          Try again
+        </button>
+      )}
+    </p>
+  );
+}
+
+/** A page a bot handed over, drawn under its row in a frame of a fixed height. */
+export function HandedPage({ taskKey, file }: { taskKey: string; file: ChatFile }) {
+  const [onScreen, watch] = useOnScreen<HTMLDivElement>();
+  const [read, retry] = useHandedText(taskKey, file, onScreen);
+  const live = useLiveFrame(onScreen && read.status === "shown");
+  const drawn = read.status === "shown" || read.status === "loading" || read.status === "waiting";
+  return (
+    <div
+      ref={watch}
+      className="handed handed-page"
+      data-testid="handed-page"
+      data-state={read.status === "shown" ? (live ? "drawn" : "resting") : read.status}
+      aria-busy={read.status === "loading" || read.status === "waiting" ? true : undefined}
+    >
+      {drawn ? (
+        <div className="handed-stage">
+          {read.status === "shown" && live ? (
+            <PageFrame html={read.text} title={`Page: ${file.name}`} />
+          ) : read.status !== "shown" ? (
+            <span className="visually-hidden">{`Loading ${file.name}…`}</span>
+          ) : null}
+        </div>
+      ) : (
+        <HandedNote name={file.name} read={read} kind="page" onRetry={retry} />
+      )}
+    </div>
+  );
+}
