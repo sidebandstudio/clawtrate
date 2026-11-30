@@ -238,18 +238,20 @@ export function WorkPanel({
           hidden={tab !== "details"}
         >
           {task ? (
-            <>
+            <div className="work-details">
               <p className="work-task">{task.title}</p>
               {bot && taskModelRef(task) && (
-                <TaskModel
-                  bot={bot}
-                  task={task}
-                  transcript={transcript}
-                  connection={connection}
-                  interactive={interactive}
-                  visible={tab === "details"}
-                  announce={announce}
-                />
+                <div className="work-details-group">
+                  <TaskModel
+                    bot={bot}
+                    task={task}
+                    transcript={transcript}
+                    connection={connection}
+                    interactive={interactive}
+                    visible={tab === "details"}
+                    announce={announce}
+                  />
+                </div>
               )}
               <dl className="facts">
                 {bot?.model && !taskModelRef(task) && (
@@ -271,7 +273,7 @@ export function WorkPanel({
                   announce={announce}
                 />
               )}
-            </>
+            </div>
           ) : (
             <p className="work-note">
               No task is open. Pick one of {name}'s tasks to see its details.
