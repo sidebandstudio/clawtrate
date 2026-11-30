@@ -468,7 +468,7 @@ describe("external setup codes: the attempt's guard and leaving it", () => {
     release.resolve();
     await cancelled;
     expect(await attempt.result).toEqual({ kind: "cancelled" });
-    await new Promise((done) => setTimeout(done, 50));
+    await new Promise<void>((done) => setTimeout(done, 50));
     expect(socket).not.toHaveBeenCalled();
     expect(nothingStored(storage)).toBe(true);
   });

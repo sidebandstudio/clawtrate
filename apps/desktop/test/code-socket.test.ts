@@ -2,17 +2,22 @@
 // fakes of the test's own: a certificate the system doesn't trust ends the attempt before any
 // HTTP request reaches the fake, and a redirect ends it without following it, so no frame, and
 // no credential, is ever sent. A trusted fake that answers the upgrade opens, so the checks
-// above fail for their own reason. The certificates are made with openssl in a temporary folder.
+// above fail for their own reason. The check holds whatever the process says: told to skip
+// certificate checks, no socket opens; with the process's own default switched off, an untrusted
+// certificate still ends it; and a proxy set for the process is never used. The certificates are
+// made with openssl in a temporary folder; every server is a loopback fake of this file's own.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:https";
+import { createServer as createPlainServer } from "node:http";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { join } from "node:path";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { getGlobalDispatcher, ProxyAgent, setGlobalDispatcher } from "undici";
 import { WebSocketServer } from "ws";
-import { codeSocket } from "../src/setup/code-socket.ts";
+import { codeSocket, codeSocketFor } from "../src/setup/code-socket.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 
 type Fake = {
@@ -74,9 +79,9 @@ async function fake(
 }
 
 /** Whether the socket opened, or how it ended, within a few seconds. */
-function outcome(url: string): Promise<"open" | "error" | "closed"> {
+function outcome(url: string, factory = codeSocket): Promise<"open" | "error" | "closed"> {
   return new Promise((resolve) => {
-    const socket = codeSocket(url) as unknown as WebSocket;
+    const socket = factory(url) as unknown as WebSocket;
     const timer = setTimeout(() => resolve("closed"), 5000);
     socket.onopen = () => {
       clearTimeout(timer);
@@ -148,6 +153,59 @@ describe("F-508: a setup code's socket", () => {
     expect(redirecting.upgrades).toBe(1);
     expect(redirecting.bytesAfterUpgrade).toBe(0);
     expect(target.upgrades + target.requests).toBe(0);
+  });
+
+  it("in a process told to skip certificate checks, no socket opens and nothing is dialled", async () => {
+    const control = await fake(trusted, (request, socket, head) =>
+      answer.handleUpgrade(request, socket, head, (ws) => ws.close()),
+    );
+    const told = codeSocketFor({ NODE_TLS_REJECT_UNAUTHORIZED: "0" });
+    expect(() => told(`wss://localhost:${control.port}`)).toThrow(
+      "This process doesn't check certificates, so no setup code is sent.",
+    );
+    expect(control.upgrades + control.requests).toBe(0);
+  });
+
+  it("checks the certificate even when the process's own default is switched off", async () => {
+    const unknown = await fake(untrusted, () => {});
+    const before = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+    // As if the environment were read wrong: the dispatcher's own check still holds.
+    process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+    try {
+      expect(await outcome(`wss://localhost:${unknown.port}`, codeSocketFor({}))).not.toBe("open");
+    } finally {
+      if (before === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+      else process.env.NODE_TLS_REJECT_UNAUTHORIZED = before;
+    }
+    expect(unknown.upgrades + unknown.requests).toBe(0);
+  });
+
+  it("never goes through a proxy set for the process", async () => {
+    const control = await fake(trusted, (request, socket, head) =>
+      answer.handleUpgrade(request, socket, head, (ws) => ws.close()),
+    );
+    // A proxy that tunnels nothing, and counts who asked.
+    let asked = 0;
+    const proxy = createPlainServer((_request, response) => {
+      asked += 1;
+      response.writeHead(403).end();
+    });
+    proxy.on("connect", (_request, socket) => {
+      asked += 1;
+      socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const port = (proxy.address() as { port: number }).port;
+    const before = getGlobalDispatcher();
+    setGlobalDispatcher(new ProxyAgent(`http://127.0.0.1:${port}`));
+    try {
+      expect(await outcome(`wss://localhost:${control.port}`)).toBe("open");
+    } finally {
+      setGlobalDispatcher(before);
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    }
+    expect(asked).toBe(0);
+    expect(control.upgrades).toBe(1);
   });
 
   it("refuses an address that isn't encrypted before any socket", () => {

@@ -64,7 +64,7 @@ describe("F-508: the web host refuses all three", () => {
     await new Promise((resolve) => socket.once("open", resolve));
     const commands = [
       { type: "setupReadCode", text: "a pasted code" },
-      { type: "setupConnectCode" },
+      { type: "setupConnectCode", readId: "read-1" },
       { type: "setupCancelCode" },
     ];
     commands.forEach((command, index) =>

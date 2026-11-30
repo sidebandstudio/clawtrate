@@ -44,6 +44,23 @@ export const FULL_ACCESS_LINE =
 export const UNREAD_LINE = "Clawtrate couldn't read this code.";
 /** Connect wasn't done: no code held, one already connecting, or the host failed. */
 export const NOT_CONNECTED_LINE = "Clawtrate couldn't connect with this code.";
+/** A code that names more than one gateway: shown as one, it could be sent to another. */
+export const SEVERAL_GATEWAYS_LINE =
+  "This code names more than one gateway, so Clawtrate won't use it.";
+
+/** A read's answer, with the text it was made from. */
+export type CodeReading = { text: string; answer: SetupCodeRead };
+
+/**
+ * What the field shows for `text`: the read made from exactly that text, or nothing. Editing the
+ * field takes the line, and Connect, away at once, not when the next read answers.
+ */
+export const shownReading = (text: string, reading: CodeReading | null): SetupCodeRead | null =>
+  reading && text.trim() && reading.text === text.trim() ? reading.answer : null;
+
+/** The Connect that uses the code this read found, and no other; none for a read that can't. */
+export const connectFor = (shown: SetupCodeRead | null) =>
+  shown?.kind === "ready" ? ({ type: "setupConnectCode", readId: shown.readId } as const) : null;
 
 /** What the host found, as the line under the field (§13's table). */
 export function readLine(read: SetupCodeRead): string {
@@ -59,6 +76,8 @@ export function readLine(read: SetupCodeRead): string {
       return "That isn't a setup code Clawtrate can use.";
     case "full-access":
       return FULL_ACCESS_LINE;
+    case "several-gateways":
+      return SEVERAL_GATEWAYS_LINE;
     case "elsewhere":
     case "gone":
     case "failed":
@@ -90,7 +109,7 @@ export function failureLine(failure: SetupCodeFailure, host: string): string {
 export function PasteCode({ onBack }: { onBack: () => void }) {
   const bridge = useBridge();
   const [text, setText] = useState("");
-  const [read, setRead] = useState<SetupCodeRead | null>(null);
+  const [reading, setReading] = useState<CodeReading | null>(null);
   const [problem, setProblem] = useState(false);
   // Only the newest read's answer is shown.
   const asked = useRef(0);
@@ -101,23 +120,24 @@ export function PasteCode({ onBack }: { onBack: () => void }) {
     const timer = setTimeout(() => {
       bridge.invoke({ type: "setupReadCode", text: value }).then(
         (answer) => {
-          if (ask === asked.current) setRead(answer);
+          if (ask === asked.current) setReading({ text: value, answer });
         },
         () => {
-          if (ask === asked.current) setRead({ kind: "failed" });
+          if (ask === asked.current) setReading({ text: value, answer: { kind: "failed" } });
         },
       );
     }, READ_AFTER_MS);
     return () => clearTimeout(timer);
   }, [text, bridge]);
-  // An empty field says nothing, whatever an earlier read said.
-  const shown = text.trim() ? read : null;
+  // Only the read of exactly what the field holds: an empty or edited field says nothing.
+  const shown = shownReading(text, reading);
   const ready = shown?.kind === "ready";
   const connect = () => {
-    if (!ready) return;
+    const command = connectFor(shown);
+    if (!command) return;
     setProblem(false);
     // The screen follows the host's state; an answer that did nothing says one fixed sentence.
-    bridge.invoke({ type: "setupConnectCode" }).then(
+    bridge.invoke(command).then(
       (answer) =>
         setProblem(
           answer?.kind === "no-code" || answer?.kind === "busy" || answer?.kind === "failed",

@@ -29,6 +29,7 @@ import {
   openSetupCode,
   parseSetupCode as parsePastedCode,
   phoneCodeConfirmation,
+  randomId,
   type ClawtrateClient,
   type ClawtrateState,
   type PhoneStamp,
@@ -251,6 +252,8 @@ export class SetupController implements SetupHost {
     code: SetupCode;
     host: string;
     expiry: ReturnType<typeof setTimeout>;
+    /** The read that found it, which Connect must name. */
+    readId: string;
   } | null = null;
   /**
    * Digests of codes this run of the app has started a connect with, each until the code
@@ -783,8 +786,9 @@ export class SetupController implements SetupHost {
 
   /**
    * A pasted setup code (§13): read and checked here, held in memory for one Connect until it is
-   * used, cancelled, replaced by another read, or expires. The answer names where it leads and
-   * when it expires, as the code itself says them, never its token. Never throws.
+   * used, cancelled, replaced by another read, or expires. The answer names the one address it
+   * leads to (its host, with its port when that isn't 443) and when it expires, as the code itself
+   * says them, with this read's own random id, never its token. Never throws.
    */
   async readCode(text: string, caller: () => boolean = () => true): Promise<SetupCodeRead> {
     try {
@@ -793,8 +797,10 @@ export class SetupController implements SetupHost {
       if (!caller()) return { kind: "gone" };
       const parsed = parsePastedCode(text, this.now());
       if (parsed.kind !== "ready") return { kind: parsed.kind };
-      const host = new URL(parsed.code.urls[0]!).hostname;
+      // Exactly what is dialled: the code's one address, its port too when it isn't 443.
+      const host = new URL(parsed.code.url).host;
       const code = parsed.code;
+      const readId = randomId();
       // Gone at its own expiry, read or not.
       const expiry = setTimeout(
         () => {
@@ -802,8 +808,8 @@ export class SetupController implements SetupHost {
         },
         Math.max(0, code.expiresAtMs - this.now()),
       );
-      this.heldCode = { code, host, expiry };
-      return { kind: "ready", host, expiresAtMs: code.expiresAtMs };
+      this.heldCode = { code, host, expiry, readId };
+      return { kind: "ready", host, expiresAtMs: code.expiresAtMs, readId };
     } catch {
       this.dropHeldCode();
       return { kind: "failed" };
@@ -811,12 +817,14 @@ export class SetupController implements SetupHost {
   }
 
   /**
-   * Connect with the code read last. Its request waits for the gateway's owner; the screen
-   * follows `SetupState.code`. A code this run has already tried isn't sent again, and a socket
-   * of it opens only while `caller`, the page that asked, is still the app's own: checked as the
-   * code is claimed and at the moment each socket opens, with no wait between. Never throws.
+   * Connect with the code the read `readId` found, if it is still the one held; else nothing is
+   * sent. Its request waits for the gateway's owner; the screen follows `SetupState.code`. A code
+   * this run has already tried isn't sent again. The attempt goes on only while `caller`, the page
+   * that asked, is still the app's own: asked as the code is claimed, and by the client with no
+   * wait before each socket, the frame that carries the code and each write of its pairing; a no
+   * ends it with nothing more sent and nothing kept. Never throws.
    */
-  async connectCode(caller: () => boolean = () => true): Promise<SetupCodeAnswer> {
+  async connectCode(readId: string, caller: () => boolean = () => true): Promise<SetupCodeAnswer> {
     let attempt: SetupCodeAttempt | null = null;
     let host: string | null = null;
     try {
@@ -824,7 +832,8 @@ export class SetupController implements SetupHost {
       if (!codeSocket) return { kind: "failed" };
       if (this.codeAttempt) return { kind: "busy" };
       const held = this.heldCode;
-      if (!held) return { kind: "no-code" };
+      // Only the code the person was shown: a Connect naming another read sends nothing.
+      if (!held || held.readId !== readId) return { kind: "no-code" };
       clearTimeout(held.expiry);
       this.heldCode = null;
       host = held.host;
@@ -834,20 +843,16 @@ export class SetupController implements SetupHost {
       }
       let triedHere = false;
       let left = false;
-      // Every socket of this connect, its retries included, opens only for the app's own page.
-      const createSocket: WebSocketFactory = (url) => {
-        if (!caller()) {
-          left = true;
-          // The attempt ends with nothing kept, rather than trying again.
-          queueMicrotask(() => void attempt?.cancel().catch(() => {}));
-          throw new Error("The page that asked has gone.");
-        }
-        return codeSocket(url);
-      };
       this.publishCode({ phase: "connecting", host, failure: null });
       const shown = host;
       attempt = openSetupCode(this.options.client, held.code, {
-        createSocket,
+        createSocket: codeSocket,
+        // The attempt's guard: a no ends it as cancelled, with nothing more sent and nothing kept.
+        allowed: () => {
+          if (caller()) return true;
+          left = true;
+          return false;
+        },
         claim: async (digest, expiresAtMs) => {
           if (!caller()) {
             left = true;

@@ -349,19 +349,20 @@ export type SetupState = {
 export type SetupCodeRefusal = "elsewhere" | "gone" | "failed";
 
 /**
- * What the host found in a pasted setup code (§13), before anything is sent: the address it
- * leads to and when it expires, as the code itself says them, or why it can't be used. Never the
- * code or its token.
+ * What the host found in a pasted setup code (§13), before anything is sent: the one address it
+ * leads to (its host, with the port when it isn't 443) and when it expires, as the code itself says
+ * them, or why it can't be used. Never the code or its token. `readId`: the host's own random name
+ * for this read, which Connect must name to use this code.
  */
 export type SetupCodeRead =
-  | { kind: "ready"; host: string; expiresAtMs: number }
+  | { kind: "ready"; host: string; expiresAtMs: number; readId: string }
   | { kind: SetupCodeProblem }
   | { kind: SetupCodeRefusal };
 
 /**
  * What a pasted code's Connect or Cancel came to; the screen follows `SetupState.code`.
  * `connected`, `cancelled`, `ended` (it ended without a pairing, as `SetupState.code` says);
- * `no-code`, no code is held to connect with; `busy`, a code is already connecting.
+ * `no-code`, no code is held for the read Connect named; `busy`, a code is already connecting.
  */
 export type SetupCodeAnswer =
   { kind: "connected" | "cancelled" | "ended" | "no-code" | "busy" } | { kind: SetupCodeRefusal };
@@ -445,10 +446,11 @@ export type SetupHost = {
    */
   readCode?(text: string, caller?: () => boolean): Promise<SetupCodeRead>;
   /**
-   * Connect with the code read last, checking `caller` at the moment each socket of it opens:
-   * its request waits for the gateway's owner.
+   * Connect with the code the read `readId` found, only if it is still the one held, checking
+   * `caller` with no wait before each socket, the frame that carries the code and each write of
+   * its pairing: its request waits for the gateway's owner.
    */
-  connectCode?(caller?: () => boolean): Promise<SetupCodeAnswer>;
+  connectCode?(readId: string, caller?: () => boolean): Promise<SetupCodeAnswer>;
   /** Stop that connect and drop the code held: nothing it began is kept. */
   cancelCode?(): Promise<SetupCodeAnswer>;
 };

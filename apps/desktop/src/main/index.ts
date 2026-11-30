@@ -700,7 +700,8 @@ async function main(): Promise<void> {
     open: opener.open,
     stopPrograms: () => programs.stopAll(),
     confirm: confirmNatively,
-    codeSocket,
+    // A pasted setup code only where it can pair this device: its token kept in secure storage.
+    ...(runtime.takesSetupCodes === true ? { codeSocket } : {}),
     log: (line) => console.log(line),
     // The settings reader's parse worker is an entry of the main bundle (electron.vite.config.ts).
     ...(LOCAL_CONNECT
@@ -721,7 +722,7 @@ async function main(): Promise<void> {
     platform: process.platform,
     local: !!LOCAL_CONNECT,
     install: installer !== null,
-    code: true,
+    code: runtime.takesSetupCodes === true,
     phone: true,
   };
   // With local connect, the look only reads files and proves a socket, so it runs before the

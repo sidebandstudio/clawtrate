@@ -50,7 +50,7 @@ import {
   type SidebarPrefs,
 } from "./sidebar.ts";
 import { MAX_TASK_LABEL_CHARS, type ArchivedList, type ArchiveResult } from "./task-actions.ts";
-import { MAX_MESSAGE_LINE_CHARS, MAX_PHONE_CODE_ID_CHARS } from "./state-bounds.ts";
+import { MAX_ID_CHARS, MAX_MESSAGE_LINE_CHARS, MAX_PHONE_CODE_ID_CHARS } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
 import type { ClawtrateState, GatewayStamp, PhoneStamp, TranscriptItem } from "./types.ts";
 import type { MissingStep } from "./accounts.ts";
@@ -140,7 +140,8 @@ export type BridgeCommand =
   | { type: "setupReset" }
   /** A pasted setup code (setup.md §13): the text goes to the host once, which reads it. */
   | { type: "setupReadCode"; text: string }
-  | { type: "setupConnectCode" }
+  /** Connect with the code the read `readId` found, and no other (`SetupCodeRead`). */
+  | { type: "setupConnectCode"; readId: string }
   | { type: "setupCancelCode" }
   /** Set OpenClaw up on the host's computer, after the host's own dialog (`setup.ts`). */
   | { type: "setupInstall"; action?: InstallAction }
@@ -1891,9 +1892,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setupConnect":
     case "setupStart":
     case "setupReset":
-    case "setupConnectCode":
     case "setupCancelCode":
       return { type: command.type };
+    case "setupConnectCode":
+      if (typeof command.readId !== "string" || command.readId.length > MAX_ID_CHARS)
+        throw new Error("That isn't a setup code Clawtrate can use.");
+      return { type: "setupConnectCode", readId: command.readId };
     case "setupReadCode":
       if (typeof command.text !== "string" || command.text.length > MAX_SETUP_CODE_TEXT_CHARS)
         throw new Error("That isn't a setup code Clawtrate can use.");
@@ -2720,7 +2724,7 @@ class ViewerSession implements BridgeSession {
         if (!setup?.readCode || !setup.connectCode || !setup.cancelCode)
           throw new Error("This host doesn't take setup codes.");
         if (command.type === "setupReadCode") return setup.readCode(command.text);
-        if (command.type === "setupConnectCode") return setup.connectCode();
+        if (command.type === "setupConnectCode") return setup.connectCode(command.readId);
         return setup.cancelCode();
       }
       case "suspend":

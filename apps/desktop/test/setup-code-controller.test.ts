@@ -65,6 +65,20 @@ const refusal = (code: string, details: object = {}) => ({
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
+/** The id of each controller's last ready read, which a Connect names (`track`). */
+const reads = new WeakMap<SetupController, string>();
+const last = (setup: SetupController) => reads.get(setup) ?? "no-read";
+/** Keep the id of every ready read `setup` answers, wherever it is asked from. */
+function track(setup: SetupController): SetupController {
+  const readCode = setup.readCode.bind(setup);
+  setup.readCode = async (text, caller) => {
+    const read = await readCode(text, caller);
+    if (read.kind === "ready") reads.set(setup, read.readId);
+    return read;
+  };
+  return setup;
+}
+
 function harness(storage = memoryStorage()) {
   const gateway = new FakeGateway();
   const host = testHost(gateway, storage);
@@ -76,14 +90,16 @@ function harness(storage = memoryStorage()) {
   const phases: Array<SetupCodeUse["phase"] | null> = [];
   const logs: string[] = [];
   const sockets: string[] = [];
-  const setup = new SetupController({
-    client,
-    open: () => Promise.reject(new Error("no look here")),
-    stopPrograms: () => {},
-    confirm: null,
-    codeSocket: (url) => (sockets.push(url), gateway.createWebSocket(url)),
-    log: (line) => void logs.push(line),
-  });
+  const setup = track(
+    new SetupController({
+      client,
+      open: () => Promise.reject(new Error("no look here")),
+      stopPrograms: () => {},
+      confirm: null,
+      codeSocket: (url) => (sockets.push(url), gateway.createWebSocket(url)),
+      log: (line) => void logs.push(line),
+    }),
+  );
   client.store.subscribe((state) => {
     const phase = state.setup?.code?.phase ?? null;
     if (phases.at(-1) !== phase) phases.push(phase);
@@ -97,7 +113,12 @@ describe("F-508: reading a pasted code in the host", () => {
     const expiresAtMs = Date.now() + 45_000;
     const made = madeUp({ url: "wss://studio.tailnet.example", expiresAtMs });
     const read = await setup.readCode(made.value);
-    expect(read).toEqual({ kind: "ready", host: "studio.tailnet.example", expiresAtMs });
+    expect(read).toEqual({
+      kind: "ready",
+      host: "studio.tailnet.example",
+      expiresAtMs,
+      readId: expect.any(String),
+    });
     expect(holds(read, made)).toBe(false);
     expect(holds(setup.current, made)).toBe(false);
     expect(holds(client.state, made)).toBe(false);
@@ -116,7 +137,7 @@ describe("F-508: reading a pasted code in the host", () => {
     expect(await setup.readCode(madeUp({ expiresAtMs: Date.now() - 1 }).value)).toEqual({
       kind: "expired",
     });
-    expect(await setup.connectCode()).toEqual({ kind: "no-code" });
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "no-code" });
     expect(gateway.connects).toHaveLength(0);
     expect(sockets).toEqual([]);
   });
@@ -127,7 +148,7 @@ describe("F-508: reading a pasted code in the host", () => {
     expect(await setup.readCode(madeUp({ access: "full" }, null).value)).toEqual({
       kind: "full-access",
     });
-    expect(await setup.connectCode()).toEqual({ kind: "no-code" });
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "no-code" });
     expect(sockets).toEqual([]);
     expect((await setup.readCode(madeUp({}, "limited").value)).kind).toBe("ready");
     expect((await setup.readCode(madeUp({}, null).value)).kind).toBe("ready");
@@ -144,7 +165,7 @@ describe("F-508: reading a pasted code in the host", () => {
       confirm: null,
     });
     expect(await setup.readCode(madeUp().value)).toEqual({ kind: "failed" });
-    expect(await setup.connectCode()).toEqual({ kind: "failed" });
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "failed" });
   });
 });
 
@@ -154,20 +175,20 @@ describe("F-508: the code is held for one Connect, in memory only", () => {
     gateway.connectReply = () => refusal("AUTH_BOOTSTRAP_TOKEN_INVALID");
     // Connect spends it.
     await setup.readCode(madeUp().value);
-    expect(await setup.connectCode()).toEqual({ kind: "ended" });
-    expect(await setup.connectCode()).toEqual({ kind: "no-code" });
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "ended" });
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "no-code" });
     // Cancel drops it.
     await setup.readCode(madeUp().value);
     expect(await setup.cancelCode()).toEqual({ kind: "cancelled" });
-    expect(await setup.connectCode()).toEqual({ kind: "no-code" });
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "no-code" });
     // Another read drops it, whatever that read finds.
     await setup.readCode(madeUp().value);
     await setup.readCode("not a code");
-    expect(await setup.connectCode()).toEqual({ kind: "no-code" });
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "no-code" });
     // Its own expiry drops it, though nothing was pressed.
     await setup.readCode(madeUp({ expiresAtMs: Date.now() + 60 }).value);
     await sleep(120);
-    expect(await setup.connectCode()).toEqual({ kind: "no-code" });
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "no-code" });
     expect(sockets).toHaveLength(1);
   });
 
@@ -180,7 +201,7 @@ describe("F-508: the code is held for one Connect, in memory only", () => {
         : refusal("PAIRING_REQUIRED", { requestId: "request-example" });
     const made = madeUp();
     const answers: unknown[] = [await setup.readCode(made.value)];
-    const connecting = setup.connectCode();
+    const connecting = setup.connectCode(last(setup));
     await until(() => setup.current.code?.phase === "waiting");
     const seen = [JSON.stringify(client.state), JSON.stringify(setup.current)];
     approved = true;
@@ -203,7 +224,7 @@ describe("F-508: connecting with a pasted code", () => {
         ? { ok: true, payload: helloOk([...INTERACTIVE_SCOPES], "paired-device-token") }
         : refusal("PAIRING_REQUIRED", { requestId: "request-example" });
     await setup.readCode(madeUp().value);
-    const connecting = setup.connectCode();
+    const connecting = setup.connectCode(last(setup));
     await until(() => setup.current.code?.phase === "waiting");
     expect(setup.current.code).toEqual({
       phase: "waiting",
@@ -225,7 +246,7 @@ describe("F-508: connecting with a pasted code", () => {
       payload: helloOk([...INTERACTIVE_SCOPES], "paired-device-token"),
     });
     await setup.readCode(madeUp().value);
-    expect(await setup.connectCode()).toEqual({ kind: "connected" });
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "connected" });
     expect(gateway.connects.length).toBeGreaterThan(0);
     for (const each of gateway.connects) {
       const params = each as {
@@ -248,7 +269,7 @@ describe("F-508: connecting with a pasted code", () => {
       payload: helloOk([...INTERACTIVE_SCOPES], "paired-device-token"),
     });
     await setup.readCode(madeUp().value);
-    expect(await setup.connectCode()).toEqual({ kind: "connected" });
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "connected" });
     expect(client.state.connection.status).toBe("connected");
     expect(phases).toEqual(["connecting", null]);
   });
@@ -258,7 +279,7 @@ describe("F-508: connecting with a pasted code", () => {
     gateway.connectReply = () => refusal("AUTH_BOOTSTRAP_TOKEN_INVALID");
     const { value } = madeUp();
     await setup.readCode(value);
-    expect(await setup.connectCode()).toEqual({ kind: "ended" });
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "ended" });
     expect(setup.current.code).toEqual({
       phase: "failed",
       host: "gateway.example",
@@ -268,7 +289,7 @@ describe("F-508: connecting with a pasted code", () => {
     // Back to the first screen, and the same code pasted again.
     setup.reset();
     await setup.readCode(value);
-    await setup.connectCode();
+    await setup.connectCode(last(setup));
     expect(setup.current.code?.failure).toBe("used-here");
     expect(gateway.connects).toHaveLength(1);
   });
@@ -294,7 +315,7 @@ describe("F-508: connecting with a pasted code", () => {
       payload: helloOk([...INTERACTIVE_SCOPES], "paired-device-token"),
     });
     await setup.readCode(madeUp().value);
-    const connecting = setup.connectCode();
+    const connecting = setup.connectCode(last(setup));
     await writing.promise;
     const cancelled = setup.cancelCode();
     held.resolve();
@@ -315,19 +336,22 @@ describe("F-508: only kinds cross from the host, none of the gateway's words", (
     const spies = (["error", "warn", "log", "info"] as const).map((level) =>
       vi.spyOn(console, level).mockImplementation((...args) => void printed.push(args.join(" "))),
     );
-    const commands: SetupCodeCommand[] = [
-      { type: "setupReadCode", text: madeUp().value },
-      { type: "setupConnectCode" },
-      { type: "setupCancelCode" },
+    // Each made as it is sent: Connect names the read before it.
+    const commands: Array<() => SetupCodeCommand> = [
+      () => ({ type: "setupReadCode", text: madeUp().value }),
+      () => ({ type: "setupConnectCode", readId: last(setup) }),
+      () => ({ type: "setupCancelCode" }),
     ];
     const settled = [];
-    for (const command of commands)
+    for (const make of commands) {
+      const command = make();
       settled.push(
         await answerSetupCodeCommand(command, setup, () => true).then(
           (value) => ({ ok: true, value }),
           () => ({ ok: false, value: null }),
         ),
       );
+    }
     for (const spy of spies) spy.mockRestore();
     expect(settled.map((each) => each.ok)).toEqual([true, true, true]);
     expect(settled.map((each) => each.value?.kind)).toEqual(["ready", "ended", "cancelled"]);
@@ -344,7 +368,7 @@ describe("F-508: only kinds cross from the host, none of the gateway's words", (
     };
     for (const command of [
       { type: "setupReadCode", text: "x" },
-      { type: "setupConnectCode" },
+      { type: "setupConnectCode", readId: "read-1" },
       { type: "setupCancelCode" },
     ] as SetupCodeCommand[])
       expect(await answerSetupCodeCommand(command, throwing, () => true)).toEqual({
@@ -368,8 +392,9 @@ describe("F-508: only kinds cross from the host, none of the gateway's words", (
         throw new Error(MARKER);
       },
     });
+    track(setup);
     await setup.readCode(madeUp().value);
-    const answer = await setup.connectCode();
+    const answer = await setup.connectCode(last(setup));
     expect(["ended", "failed"].includes(answer.kind)).toBe(true);
     expect(JSON.stringify([answer, setup.current]).includes(MARKER)).toBe(false);
   });
@@ -382,9 +407,15 @@ describe("F-508: only the app's own page, and only while it is still that page",
     expect(
       await answerSetupCodeCommand({ type: "setupReadCode", text: made.value }, setup, () => false),
     ).toEqual({ kind: "elsewhere" });
-    expect(await setup.connectCode()).toEqual({ kind: "no-code" });
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "no-code" });
     await setup.readCode(made.value);
-    expect(await answerSetupCodeCommand({ type: "setupConnectCode" }, setup, () => false)).toEqual({
+    expect(
+      await answerSetupCodeCommand(
+        { type: "setupConnectCode", readId: last(setup) },
+        setup,
+        () => false,
+      ),
+    ).toEqual({
       kind: "elsewhere",
     });
     expect(sockets).toEqual([]);
@@ -406,7 +437,7 @@ describe("F-508: only the app's own page, and only while it is still that page",
       await setup.readCode(value);
       // Checks: the command's arrival, Connect's own, the claim, then the socket.
       const answer = await answerSetupCodeCommand(
-        { type: "setupConnectCode" },
+        { type: "setupConnectCode", readId: last(setup) },
         setup,
         leaving(leaveAt),
       );
@@ -419,7 +450,7 @@ describe("F-508: only the app's own page, and only while it is still that page",
         // Not claimed: pasted again by a page that stays, it is sent.
         gateway.connectReply = () => refusal("AUTH_BOOTSTRAP_TOKEN_INVALID");
         await setup.readCode(value);
-        expect(await setup.connectCode()).toEqual({ kind: "ended" });
+        expect(await setup.connectCode(last(setup))).toEqual({ kind: "ended" });
         expect(setup.current.code?.failure).toBe("code-refused");
         expect(sockets).toHaveLength(1);
       }
@@ -430,7 +461,11 @@ describe("F-508: only the app's own page, and only while it is still that page",
     gateway.connectReply = () => refusal("PAIRING_REQUIRED", { requestId: "request-example" });
     let here = true;
     await setup.readCode(madeUp().value);
-    const connecting = answerSetupCodeCommand({ type: "setupConnectCode" }, setup, () => here);
+    const connecting = answerSetupCodeCommand(
+      { type: "setupConnectCode", readId: last(setup) },
+      setup,
+      () => here,
+    );
     await until(() => setup.current.code?.phase === "waiting");
     const opened = sockets.length;
     here = false;
@@ -449,5 +484,111 @@ describe("F-508: only the app's own page, and only while it is still that page",
     expect(
       await answerSetupCodeCommand({ type: "setupReadCode", text: madeUp().value }, setup, leaves),
     ).toEqual({ kind: "gone" });
+  });
+});
+
+describe("F-508: the code goes only to the one address the screen named", () => {
+  it("a code naming more than one gateway is refused at the read, and nothing is dialled", async () => {
+    const { setup, sockets, gateway } = harness();
+    // Two hosts: the screen would name the first, and the code could go to the second.
+    expect(
+      await setup.readCode(
+        madeUp({ url: "wss://a.example", urls: ["wss://a.example", "wss://b.example"] }).value,
+      ),
+    ).toEqual({ kind: "several-gateways" });
+    // One host on two ports.
+    expect(await setup.readCode(madeUp({ urls: ["wss://gateway.example:8443"] }).value)).toEqual({
+      kind: "several-gateways",
+    });
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "no-code" });
+    expect(sockets).toEqual([]);
+    expect(gateway.connects).toHaveLength(0);
+  });
+
+  it("the line names the port when it isn't 443, and that address is the one dialled", async () => {
+    const { setup, sockets, gateway } = harness();
+    gateway.connectReply = () => refusal("AUTH_BOOTSTRAP_TOKEN_INVALID");
+    const read = await setup.readCode(madeUp({ url: "wss://gateway.example:8443" }).value);
+    expect(read.kind === "ready" && read.host).toBe("gateway.example:8443");
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "ended" });
+    expect(setup.current.code?.host).toBe("gateway.example:8443");
+    expect(sockets).toEqual(["wss://gateway.example:8443"]);
+    // The default port isn't named.
+    const plain = await setup.readCode(madeUp({ url: "wss://gateway.example:443" }).value);
+    expect(plain.kind === "ready" && plain.host).toBe("gateway.example");
+  });
+});
+
+describe("F-508: Connect uses the code the person was shown, or nothing", () => {
+  it("a Connect naming an earlier read, after a newer one, sends nothing", async () => {
+    const { setup, sockets } = harness();
+    await setup.readCode(madeUp().value);
+    const first = last(setup);
+    await setup.readCode(madeUp({ url: "wss://other.example" }).value);
+    expect(last(setup) === first).toBe(false);
+    expect(await setup.connectCode(first)).toEqual({ kind: "no-code" });
+    expect(sockets).toEqual([]);
+    // The newer read's code is still held for its own Connect.
+    expect(setup.current.code ?? null).toBeNull();
+  });
+
+  it("paste A, A's read answers, paste B and Connect before B's read answers: nothing is sent", async () => {
+    const { setup, sockets } = harness();
+    await setup.readCode(madeUp().value);
+    const shown = last(setup);
+    // B's read is under way when Connect, naming A's read, arrives.
+    const reading = setup.readCode(madeUp({ url: "wss://other.example" }).value);
+    expect(await setup.connectCode(shown)).toEqual({ kind: "no-code" });
+    await reading;
+    expect(sockets).toEqual([]);
+  });
+});
+
+describe("F-508: the page is checked as the code leaves and before anything is stored", () => {
+  it("a page that leaves once the socket is open: no frame carries the code, nothing is kept", async () => {
+    const { setup, gateway, sockets, storage } = harness();
+    gateway.connectReply = () => ({
+      ok: true,
+      payload: helloOk([...INTERACTIVE_SCOPES], "paired-device-token"),
+    });
+    await setup.readCode(madeUp().value);
+    // The app's own page until the socket opens.
+    const answer = await answerSetupCodeCommand(
+      { type: "setupConnectCode", readId: last(setup) },
+      setup,
+      () => sockets.length === 0,
+    );
+    expect(answer).toEqual({ kind: "gone" });
+    expect(sockets).toHaveLength(1);
+    expect(gateway.connects).toHaveLength(0);
+    expect(storage.data.has(tokenKey(ADDRESS))).toBe(false);
+    expect(storage.data.has("connection")).toBe(false);
+  });
+
+  it("a page that leaves while the pairing is written: nothing of it is kept", async () => {
+    const storage = memoryStorage();
+    let here = true;
+    const set = storage.set;
+    storage.set = async (key, value) => {
+      await set(key, value);
+      // The page goes after the device token's write, before the gateway's.
+      if (key === tokenKey(ADDRESS)) here = false;
+    };
+    const { setup, gateway, client } = harness(storage);
+    gateway.connectReply = () => ({
+      ok: true,
+      payload: helloOk([...INTERACTIVE_SCOPES], "paired-device-token"),
+    });
+    await setup.readCode(madeUp().value);
+    const answer = await answerSetupCodeCommand(
+      { type: "setupConnectCode", readId: last(setup) },
+      setup,
+      () => here,
+    );
+    expect(answer).toEqual({ kind: "gone" });
+    await until(() => client.state.connection.status !== "connecting");
+    expect(storage.data.has(tokenKey(ADDRESS))).toBe(false);
+    expect(storage.data.has("connection")).toBe(false);
+    expect(client.state.connection.status === "connected").toBe(false);
   });
 });

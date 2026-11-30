@@ -815,7 +815,7 @@ export function createFixtureBridge(
     phone?: string | null;
     /**
      * A pasted setup code (`?code=`, F-508): what the host finds in whatever is pasted (`ready`
-     * unless `cleartext`, `unsafe-address`, `expired`, `invalid` or `full-access`), and with `refused`, a ready
+     * unless `cleartext`, `unsafe-address`, `expired`, `invalid`, `full-access` or `several-gateways`; `port`, one at port 8443), and with `refused`, a ready
      * code whose Connect the gateway refuses.
      */
     code?: string | null;
@@ -1837,9 +1837,16 @@ export function createFixtureBridge(
           kind === "unsafe-address" ||
           kind === "expired" ||
           kind === "invalid" ||
-          kind === "full-access"
+          kind === "full-access" ||
+          kind === "several-gateways"
             ? { kind }
-            : { kind: "ready", host: "gateway.example", expiresAtMs: Date.now() + 600_000 };
+            : {
+                kind: "ready",
+                // `port`: a code whose address has a port other than 443.
+                host: kind === "port" ? "gateway.example:8443" : "gateway.example",
+                expiresAtMs: Date.now() + 600_000,
+                readId: "fixture-read",
+              };
         return read as BridgeResultFor<C>;
       }
       case "readApprovalText": {
