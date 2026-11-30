@@ -93,8 +93,7 @@ export async function eraseLocalGateway(
 let runtime: Runtime | null = null;
 
 /**
- * The app's one client, with the phone's options (`PHONE_CLIENT`): it asks for the
- * interactive tier at most, at a first pairing or when the person asks for it.
+ * The app's one client, with the phone's pairing and access options (`PHONE_CLIENT`).
  */
 export function startRuntime(): Runtime {
   if (runtime) return runtime;

@@ -1684,6 +1684,27 @@ textarea {
   text-wrap: balance;
 }
 
+/* The Details tab (#1443): its groups one under the other, apart, none touching the next. */
+.work-details {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.work-details > .work-task {
+  margin: 4px 2px 0;
+}
+
+.work-details-group > .work-group:first-child {
+  margin-top: 0;
+}
+
+/* Model and effort keep apart, and go one under the other when the pane is too narrow for both. */
+.work-details .b-pair {
+  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  gap: 10px;
+}
+
 /* new: label and value rows in one soft block. */
 .facts {
   margin: 0;

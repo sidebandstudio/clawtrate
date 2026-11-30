@@ -5,58 +5,26 @@
 // commands. Words come from the engine's catalogue (`computerWords`).
 
 import {
-  approvalTarget,
   browserUse,
   browserFailure,
-  callFromStep,
-  commandRows,
-  commandsRanOn,
   computerWords as words,
-  foldFailures,
-  lineOf,
   pictureAge,
   stopProgress,
-  recentActions,
   type Bot,
   type ClawtrateBridge,
   type ComputerPane,
   type ComputerState,
   type ConnectionState,
-  type MachineFacts,
-  type NodeRecord,
   type QuestionCard,
-  type Run,
-  type Step,
   type Transcript,
 } from "@clawtrate/core";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
-import { KindIcon } from "../actions/icons.tsx";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
-import { clockTime } from "../format.ts";
-import { EyeIcon, EyeOffIcon, ExpandIcon, HandIcon, MachineIcon, ScreenIcon } from "../icons.tsx";
+import { EyeIcon, EyeOffIcon, ExpandIcon, HandIcon, ScreenIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { hostWords } from "../machines/words.ts";
-import { readPreference, useShowCommands, writePreference } from "../preferences.ts";
-import { commandRowWords } from "./command-row.ts";
-import {
-  afterRead,
-  browserReason,
-  desktopLine,
-  prepareResult,
-  machineRows,
-  withoutPlugin,
-  type PrepareTried,
-} from "./computer-plain.ts";
+import { readPreference, writePreference } from "../preferences.ts";
+import { browserReason, withoutPlugin } from "./computer-plain.ts";
 import { pictureWords, useFrames, useNow, type FrameCanvases, type Picture } from "./frames.ts";
-import { machineReader } from "./machine-reads.ts";
 import { ScreenView } from "./ScreenView.tsx";
 import "./computer.css";
 
@@ -138,7 +106,6 @@ export function ComputerTab(props: ComputerTabProps) {
   }, [bridge, shown, online, taskKey]);
 
   const use = browserUse(transcript);
-  const steps = transcript?.runs.reduce((sum, run) => sum + run.steps.length, 0) ?? 0;
   // A browser call's end can open or close a tab: the list is read again.
   const browserEnds = useMemo(
     () =>
@@ -307,14 +274,6 @@ export function ComputerTab(props: ComputerTabProps) {
 
   // Without the computer plugin watching can't be offered: the tab shows what the gateway reports.
   const noPlugin = withoutPlugin(computer);
-  // "Nothing to show yet" only when nothing at all is shown, the machine's facts included.
-  const [machineEmpty, setMachineEmpty] = useState(true);
-  const actionCount = useMemo(
-    () => (transcript ? recentActions(transcript, () => "").length : 0),
-    // Steps change with every event; their count and the transcript are enough.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [transcript, steps],
-  );
 
   return (
     <div className="computer" data-testid="computer">
@@ -322,11 +281,7 @@ export function ComputerTab(props: ComputerTabProps) {
       {banner}
       {stuck}
       {noPlugin ? (
-        <NoPluginScreen
-          name={name}
-          transcript={transcript}
-          nothing={actionCount === 0 && machineEmpty}
-        />
+        <NoPluginScreen name={name} transcript={transcript} />
       ) : (
         <section className="work-section computer-section" aria-labelledby="computer-screen">
           <h3 id="computer-screen">Screen</h3>
@@ -364,24 +319,6 @@ export function ComputerTab(props: ComputerTabProps) {
           />
         </section>
       )}
-      <MachineSection
-        bridge={bridge}
-        name={name}
-        taskKey={taskKey}
-        transcript={transcript}
-        withoutPlugin={noPlugin}
-        // Read only while the tab is in front of the person: nothing is asked of the gateway
-        // for a tab no one is looking at.
-        online={online && shown}
-        connected={online}
-        connectedAt={connection.connectedAt}
-        onOpenMachines={props.onOpenMachines}
-        browser={
-          pane?.availability === "ready" ? `The gateway's machine, in ${name}'s own browser` : null
-        }
-        onEmpty={setMachineEmpty}
-      />
-      <RecentSections transcript={transcript} steps={steps} onShowInChat={props.onShowInChat} />
       {fullShown && pane && (
         <ScreenView
           bot={bot}
@@ -616,18 +553,15 @@ function Failure({
 }
 
 /**
- * Where watching can't be offered, the screen isn't offered: only that the browser couldn't be
- * used, when the task's newest browser call failed, or that there is nothing yet.
+ * Where watching can't be offered, the screen isn't offered: one line, that the browser couldn't
+ * be used when the task's newest browser call failed, or that there is no computer to show.
  */
 function NoPluginScreen({
   name,
   transcript,
-  nothing,
 }: {
   name: string;
   transcript: Transcript | undefined;
-  /** The task has no browser or command action. */
-  nothing: boolean;
 }) {
   const failure = browserFailure(transcript, browserReason);
   if (failure)
@@ -639,16 +573,15 @@ function NoPluginScreen({
         detail={words.reasonDetail(failure.reason)}
       />
     );
-  if (nothing)
-    return (
-      <div data-testid="computer-nothing">
-        <Empty icon={<ScreenIcon />} title={words.nothingTitle}>
-          <p>{words.nothingBody(name)}</p>
-        </Empty>
-      </div>
-    );
-  return null;
+  return (
+    <p className="computer-none" data-testid="computer-nothing">
+      {noComputerLine(name)}
+    </p>
+  );
 }
+
+/** A bot with no computer to show: the tab's one line. */
+export const noComputerLine = (name: string) => `${name} has no computer to show.`;
 
 // The screen section ---------------------------------------------------------------------------
 
@@ -1011,561 +944,6 @@ function Tile({
         />{" "}
         Show live when I open Computer
       </label>
-    </>
-  );
-}
-
-// The machine ------------------------------------------------------------------------------------
-
-const GB = 1024 ** 3;
-const size = (bytes: number) =>
-  bytes >= 1024 * GB
-    ? `${Math.round((bytes / (1024 * GB)) * 10) / 10} TB`
-    : `${Math.round((bytes / GB) * 10) / 10} GB`;
-const ago = (at: number, now: number) => {
-  const s = Math.max(0, Math.round((now - at) / 1000));
-  return s < 90 ? `${s} s ago` : clockTime(at);
-};
-
-function MachineSection({
-  bridge,
-  name,
-  taskKey,
-  transcript,
-  withoutPlugin: noPlugin,
-  online,
-  connected,
-  connectedAt,
-  onOpenMachines,
-  browser,
-  onEmpty,
-}: {
-  bridge: ClawtrateBridge;
-  name: string;
-  taskKey: string;
-  transcript: Transcript | undefined;
-  /** The gateway has no computer plugin: rows with nothing to report are left out. */
-  withoutPlugin: boolean;
-  /** Read only while shown and connected. */
-  online: boolean;
-  /** The gateway connection is up: after a drop the facts are the last read, at their time. */
-  connected: boolean;
-  connectedAt: number | null;
-  onOpenMachines?: (() => void) | undefined;
-  browser: string | null;
-  /** Whether the section shows nothing: "Nothing to show yet" needs that. */
-  onEmpty?: ((empty: boolean) => void) | undefined;
-}) {
-  const target = transcript ? approvalTarget(transcript) : null;
-  const ran = transcript ? commandsRanOn(transcript) : null;
-  const named = [target?.nodeId, ran?.nodeId].filter((each): each is string => !!each);
-  // Kept by a key the memo can compare: one id a line, as an id may hold a comma but no line break.
-  const namedKey = named.join("\n");
-  const [facts, setFacts] = useState<MachineFacts | null>(null);
-  const [lastGood, setLastGood] = useState<Record<string, { record: NodeRecord; at: number }>>({});
-  const [checking, setChecking] = useState(false);
-  const [checked, setChecked] = useState<number | null>(null);
-  const [readStatus, setReadStatus] = useState<"waiting" | "current" | "failed">("waiting");
-  const ask = useCallback(
-    (probe: boolean) =>
-      bridge.invoke({
-        type: "readMachine",
-        key: taskKey,
-        nodes: namedKey ? namedKey.split("\n") : [],
-        probe,
-      }),
-    [bridge, taskKey, namedKey],
-  );
-  // What "Prepare it again" found, and whether one is out. Reads are numbered as they start: a
-  // kept failure is ended only by a read begun after the prepare answered. The failure is kept
-  // while the tab lives, since the gateway gives its reason only to the prepare; each showing of
-  // the tab has its number, and a failure from an earlier showing offers Prepare it again.
-  const [tried, setTried] = useState<PrepareTried | null>(null);
-  const [triedIn, setTriedIn] = useState(0);
-  const [showing, setShowing] = useState(0);
-  const [preparing, setPreparing] = useState(false);
-  const preparingNow = useRef(false);
-  const started = useRef(0);
-  const triedAt = useRef(0);
-  const shownFor = useRef(0);
-  // Leaving the tab (or the connection) ends a prepare still out; a failure it found stays, and
-  // opened again, the tab offers Prepare it again beside it.
-  useEffect(() => {
-    if (!online) return;
-    return () => {
-      shownFor.current += 1;
-      preparingNow.current = false;
-      setPreparing(false);
-      setShowing(shownFor.current);
-    };
-  }, [online]);
-  const keep = useCallback((answer: MachineFacts, seq: number) => {
-    setTried((before) => afterRead(before, answer.desktop, seq > triedAt.current));
-    setFacts(answer);
-    setReadStatus("current");
-    // Only the nodes named now: a node no longer named leaves with its last record.
-    setLastGood((before) => {
-      const next: typeof before = {};
-      for (const [id, record] of Object.entries(answer.nodes)) {
-        if (typeof record === "object") next[id] = { record, at: answer.readAt };
-        else if (before[id]) next[id] = before[id];
-      }
-      return next;
-    });
-  }, []);
-  // Only the newest read's answer or failure is kept, by either path (`machine-reads.ts`). A
-  // failed read keeps what was shown, as the last read: never "not connected".
-  const [reader] = useState(() =>
-    machineReader<{ answer: MachineFacts; seq: number }>({
-      keep: ({ answer, seq }, manual) => {
-        keep(answer, seq);
-        if (manual) setChecked(answer.readAt);
-      },
-      fail: () => setReadStatus("failed"),
-      checking: setChecking,
-    }),
-  );
-  // A read asks for the nodes named now: the refresh after a prepare too, though the prepare began
-  // when other nodes were named.
-  const askNow = useRef(ask);
-  useLayoutEffect(() => {
-    askNow.current = ask;
-  }, [ask]);
-  const readNumbered = () => {
-    const seq = ++started.current;
-    return askNow.current(false).then((answer) => ({ answer, seq }));
-  };
-  // "Check again": the same read, and when it was made.
-  const read = (manual: boolean) => {
-    if (!online) return;
-    reader.read(readNumbered, manual);
-  };
-  // "Prepare it again": its own request, one at a time, whose own answer is what it found,
-  // whatever else is read while it is out. A refused or failed request is a failed prepare.
-  const prepare = () => {
-    if (!online || preparingNow.current) return;
-    preparingNow.current = true;
-    setPreparing(true);
-    const shown = shownFor.current;
-    const seq = ++started.current;
-    const found = (result: PrepareTried | null, answer: MachineFacts | null) => {
-      if (shown !== shownFor.current) return;
-      triedAt.current = started.current;
-      setTried(result);
-      setTriedIn(shown);
-      preparingNow.current = false;
-      setPreparing(false);
-      // Its facts are the newest when nothing was asked since. A read begun while it was out may
-      // have found the desktop as it was before: a fresh read, begun now, says how it is.
-      if (answer && seq === started.current)
-        reader.read(() => Promise.resolve({ answer, seq }), false);
-      else if (answer) reader.read(readNumbered, false);
-    };
-    ask(true).then(
-      (answer) => found(prepareResult(answer.desktop), answer),
-      (error: unknown) => found({ reason: error instanceof Error ? error.message : null }, null),
-    );
-  };
-  useEffect(() => {
-    if (!online) return;
-    reader.read(readNumbered, false);
-    // The nodes, the task or the connection changed: what is still out is no longer asked for.
-    return () => {
-      reader.invalidate();
-      setReadStatus("waiting");
-    };
-    // `ask` is listed: other nodes named are read again (`readNumbered` asks with the newest).
-  }, [ask, online, reader, connectedAt]);
-  // Times are read against when the facts were read.
-  const now = facts?.readAt ?? 0;
-  // After a failed read or a dropped connection, what is shown is the last read, at its time.
-  const failed = readStatus === "failed";
-  const stale = facts !== null && (!connected || readStatus !== "current");
-  const setting = facts?.setting;
-  // As "Where it runs" says it: unset and auto are not resolved, and never the gateway's machine.
-  const settingWords = setting ? `Commands: ${hostWords(setting)}` : null;
-  const unresolved = setting ? setting.host === null || setting.host === "auto" : false;
-  const nodeIds = [
-    ...new Set([...named, ...(setting?.nodeSelector ? [setting.nodeSelector] : [])]),
-  ];
-  const rows = machineRows({
-    withoutPlugin: noPlugin,
-    target,
-    setting: setting ?? null,
-    browser,
-  });
-  const desktop = desktopLine(facts?.desktop ?? null, tried, tried !== null && triedIn !== showing);
-  // Without the plugin, a machine with nothing to report is no section at all; a read that failed
-  // is something to report.
-  const empty =
-    noPlugin &&
-    !rows.target &&
-    !ran &&
-    !rows.setting &&
-    !rows.browser &&
-    !nodeIds.length &&
-    !desktop &&
-    !(failed && connected);
-  useLayoutEffect(() => onEmpty?.(empty), [empty, onEmpty]);
-  if (empty) return null;
-  return (
-    <section className="work-section computer-section" aria-labelledby="computer-machine">
-      <h3 id="computer-machine">Machine</h3>
-      <div data-testid="computer-machine">
-        {stale && (
-          <p
-            className="files-alert"
-            data-tone="quiet"
-            role="status"
-            data-testid="computer-machine-stale"
-          >
-            {!connected
-              ? "Not connected to the gateway."
-              : failed
-                ? "Couldn't read this again."
-                : "Reading again."}{" "}
-            As read at {clockTime(facts.readAt)}.
-            {connected && failed && (
-              <button
-                type="button"
-                className="button"
-                data-size="sm"
-                disabled={checking}
-                onClick={() => read(true)}
-              >
-                {checking ? "Checking…" : "Check again"}
-              </button>
-            )}
-          </p>
-        )}
-        {failed && facts === null && connected && (
-          <p className="files-alert" role="alert" data-testid="computer-machine-failed">
-            Couldn't read this.
-            <button type="button" className="button" data-size="sm" onClick={() => read(true)}>
-              {checking ? "Checking…" : "Check again"}
-            </button>
-          </p>
-        )}
-        {nodeIds.map((id) => {
-          const got = facts?.nodes[id];
-          if (stale || typeof got !== "object" || got.connected) return null;
-          // Above the machine: the node is not connected, and the one thing to do about it.
-          return (
-            <p key={id} className="files-alert" role="alert" data-testid="computer-node-offline">
-              {id} isn't connected to the gateway. Nodes reconnect by themselves when they can;
-              check that it's on and online.
-              <button type="button" className="button" data-size="sm" onClick={() => read(true)}>
-                {checking ? "Checking…" : "Check again"}
-              </button>
-              {checked && <span className="machine-sub">Checked {clockTime(checked)}</span>}
-            </p>
-          );
-        })}
-        {(rows.target || ran || rows.setting || rows.browser) && (
-          <dl className="facts">
-            {rows.target && (
-              <div>
-                <dt>Command approval target</dt>
-                <dd>
-                  {target ? (
-                    <>
-                      {words.approvalTargetLine(target.host, target.nodeId)}
-                      <span className="machine-sub">
-                        Requested {target.requestedAt ? clockTime(target.requestedAt) : "earlier"} ·{" "}
-                        {target.status === "pending" ? "waiting for you" : target.status}
-                      </span>
-                    </>
-                  ) : (
-                    "Not reported in this task."
-                  )}
-                </dd>
-              </div>
-            )}
-            {ran && (
-              <div>
-                <dt>Commands ran on</dt>
-                <dd>
-                  {ran.nodeId}
-                  <span className="machine-sub">
-                    By the command at {ran.at ? clockTime(ran.at) : "an earlier time"}, from its
-                    result
-                  </span>
-                </dd>
-              </div>
-            )}
-            {settingWords && rows.setting && (
-              <div>
-                <dt>Set for {name}</dt>
-                <dd className="machine-setting">
-                  {settingWords}
-                  <span className="machine-sub">
-                    {unresolved
-                      ? `Not resolved: the gateway chooses where each of ${name}'s commands runs. Where one ran is only in its own result.`
-                      : `A setting for ${name}. A task can run somewhere else.`}
-                  </span>
-                </dd>
-              </div>
-            )}
-            {rows.browser && (
-              <div>
-                <dt>Browser</dt>
-                <dd>{browser ?? "Not reported."}</dd>
-              </div>
-            )}
-          </dl>
-        )}
-        {desktop && (
-          <Failure
-            id={`computer-desktop-${desktop.kind}`}
-            testId={
-              desktop.kind === "prepare-failed" ? "computer-prepare-failed" : "computer-desktop"
-            }
-            line={
-              desktop.kind === "prepare-failed"
-                ? words.prepareFailedLine
-                : "The gateway's desktop isn't available."
-            }
-            detail={desktop.detail}
-          >
-            {(desktop.kind === "unavailable" || desktop.again) && (
-              <button
-                type="button"
-                className="button"
-                data-size="sm"
-                disabled={preparing}
-                onClick={prepare}
-              >
-                {preparing ? "Preparing…" : "Prepare it again"}
-              </button>
-            )}
-          </Failure>
-        )}
-        {nodeIds.map((id) => {
-          const got = facts?.nodes[id];
-          const record = typeof got === "object" ? got : null;
-          const unknown = got === "unknown";
-          const last = lastGood[id];
-          const stats = record?.stats;
-          const statsAt = stats?.updatedAtMs ?? null;
-          return (
-            <div key={id} data-testid="computer-node">
-              <p className="machine-name">
-                <MachineIcon />
-                {record?.name ?? id}
-              </p>
-              <dl className="facts">
-                <div>
-                  <dt>State</dt>
-                  <dd className="machine-state">
-                    {stale && record ? (
-                      <>
-                        {glyph("queued")}
-                        {record.connected ? "Connected" : "Not connected"} when last read,{" "}
-                        {clockTime(now)}
-                      </>
-                    ) : unknown || !got ? (
-                      <>
-                        {glyph("queued")}Unknown
-                        {last && (
-                          <span className="machine-sub">
-                            {last.record.connected ? "Connected" : "Not connected"} when last read,{" "}
-                            {clockTime(last.at)}
-                          </span>
-                        )}
-                      </>
-                    ) : got === "not-listed" ? (
-                      <>{glyph("queued")}Not listed by the gateway</>
-                    ) : record!.connected ? (
-                      <>{glyph("done")}Connected</>
-                    ) : (
-                      <>{glyph("failed")}Not connected</>
-                    )}
-                  </dd>
-                </div>
-                {record?.lastSeenAtMs != null && (
-                  <div>
-                    <dt>Last seen</dt>
-                    <dd>
-                      {ago(record.lastSeenAtMs, now)}
-                      {record.lastSeenReason ? `, ${record.lastSeenReason}` : ""}
-                    </dd>
-                  </div>
-                )}
-                {stats && stats.cpuCount !== null && stats.loadAverage !== null && (
-                  <div>
-                    <dt>Load</dt>
-                    <dd>
-                      {stats.cpuCount} cores, {stats.loadAverage.toFixed(1)} average
-                    </dd>
-                  </div>
-                )}
-                {stats && stats.memoryFreeBytes !== null && stats.memoryTotalBytes !== null && (
-                  <div>
-                    <dt>Memory</dt>
-                    <dd>
-                      {size(stats.memoryFreeBytes)} of {size(stats.memoryTotalBytes)} free
-                    </dd>
-                  </div>
-                )}
-                {stats && stats.diskAvailableBytes !== null && stats.diskTotalBytes !== null && (
-                  <div>
-                    <dt>Disk</dt>
-                    <dd>
-                      {size(stats.diskAvailableBytes)} of {size(stats.diskTotalBytes)} free
-                    </dd>
-                  </div>
-                )}
-              </dl>
-              {record && !stats && <p className="machine-asof">{id} doesn't report its load.</p>}
-              {statsAt !== null && (
-                <p className="machine-asof">
-                  As of {clockTime(statsAt)}
-                  {now - statsAt > 180_000 ? ". The node hasn't sent newer figures." : ""}
-                </p>
-              )}
-              {onOpenMachines && (
-                <button
-                  type="button"
-                  className="link-button"
-                  data-tone="muted"
-                  aria-label={`Node settings for ${record?.name ?? id}`}
-                  onClick={onOpenMachines}
-                >
-                  Node settings
-                </button>
-              )}
-              <p className="machine-foot">
-                {(facts?.sharedWith[id] ?? []).length > 0 && (
-                  <span>
-                    {facts!.sharedWith[id]!.join(" and ")}{" "}
-                    {facts!.sharedWith[id]!.length > 1 ? "are" : "is"} also set to run commands
-                    here.
-                  </span>
-                )}
-              </p>
-            </div>
-          );
-        })}
-      </div>
-    </section>
-  );
-}
-
-// Recent actions and commands -----------------------------------------------------------------
-
-function RecentSections({
-  transcript,
-  steps,
-  onShowInChat,
-}: {
-  transcript: Transcript | undefined;
-  steps: number;
-  onShowInChat: (stepId: string) => void;
-}) {
-  const [all, setAll] = useState(false);
-  // Plain words unless the person chose to see commands (conversation.md, 7.11).
-  const [commandsShown] = useShowCommands();
-  const actions = useMemo(
-    () =>
-      transcript
-        ? recentActions(transcript, (step, run) => {
-            const line = lineOf(callFromStep(step, run), commandsShown ? {} : { quiet: true });
-            return `${line.verb} ${line.object}`.trim();
-          })
-        : [],
-    // Steps change with every event; their count and the transcript are enough.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [transcript, steps, commandsShown],
-  );
-  const commands = useMemo(() => (transcript ? commandRows(transcript) : []), [transcript]);
-  // Each command's step and run, for the outcome its card reads.
-  const stepOf = useMemo(() => {
-    const index = new Map<string, { step: Step; run: Run }>();
-    for (const run of transcript?.runs ?? [])
-      for (const step of run.steps) index.set(step.id, { step, run });
-    return (id: string) => index.get(id);
-    // Steps change with every event; their count and the transcript are enough.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [transcript, steps]);
-  // Failures that read the same, in a row, are one row with how many there were.
-  const rows = useMemo(() => foldFailures(actions), [actions]);
-  const shown = all ? rows : rows.slice(0, 8);
-  return (
-    <>
-      {actions.length > 0 && (
-        <section className="work-section computer-section" aria-labelledby="computer-actions">
-          <h3 id="computer-actions">Recent actions</h3>
-          <ul className="action-list" data-testid="computer-actions">
-            {shown.map((action) => {
-              const trigger =
-                action.trigger?.kind === "routine"
-                  ? "Routine"
-                  : action.trigger?.kind === "bot"
-                    ? `Message from ${action.trigger.name}`
-                    : null;
-              const time = action.at ? clockTime(action.at) : "";
-              const times = action.count > 1 ? words.timesLine(action.count) : null;
-              return (
-                <li key={action.key}>
-                  <button
-                    type="button"
-                    className="action-row"
-                    aria-label={`${action.title}${times ? `, ${times}` : ""}${time ? `, ${time}` : ""}${trigger ? `, ${trigger}` : ""}. Show in chat`}
-                    onClick={() => onShowInChat(action.stepId)}
-                  >
-                    <time>{time}</time>
-                    <KindIcon icon={action.kind === "web" ? "web" : "command"} />
-                    <span>
-                      {action.title}
-                      {times && <span className="action-count"> {times}</span>}
-                    </span>
-                    {action.running && glyph("working")}
-                    {trigger && <em>{trigger}</em>}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          {!all && rows.length > 8 && (
-            <button type="button" className="link-button" onClick={() => setAll(true)}>
-              Show all {rows.length}
-            </button>
-          )}
-        </section>
-      )}
-      {commands.length > 0 && (
-        <section className="work-section computer-section" aria-labelledby="computer-commands">
-          <h3 id="computer-commands">Commands</h3>
-          <ul className="command-list" data-testid="computer-commands">
-            {commands.map((row) => {
-              // How each went, as the gateway established it; plain words unless commands are shown.
-              const said = commandRowWords(row, stepOf(row.stepId), commandsShown);
-              return (
-                <li key={row.stepId} className="command-row">
-                  {commandsShown ? (
-                    <code>{said.label}</code>
-                  ) : (
-                    <span className="command-plain">{said.label}</span>
-                  )}
-                  <span>
-                    {said.running && glyph("working")}
-                    {said.state}
-                  </span>
-                  <button
-                    type="button"
-                    className="link-button"
-                    data-tone="muted"
-                    aria-label={said.showName}
-                    onClick={() => onShowInChat(row.stepId)}
-                  >
-                    Show in chat
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
     </>
   );
 }
