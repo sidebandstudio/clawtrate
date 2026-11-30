@@ -15,11 +15,13 @@ import {
   type DeviceRequestsState,
   type HostInfo,
   type PhoneCode,
+  type PhoneCodeRead,
+  type PhoneStamp,
 } from "@clawtrate/core";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { toQR } from "toqr";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { decisionWords, type SheetOutcome } from "../src/DeviceApproval.tsx";
 import {
@@ -32,8 +34,11 @@ import {
   ENDED_LINE,
   EXPIRED_LINE,
   FAILED_LINE,
+  followedOf,
+  followPhoneCode,
   LOOPBACK_LINE,
   MISMATCH_LINE,
+  PHONE_CODE_POLL_MS,
   PHONE_SCOPES,
   phoneScreenAfter,
   PROFILE_LINE,
@@ -47,6 +52,7 @@ import {
   UNUSABLE_LINE,
   usedLine,
   withinCode,
+  type PhoneEvent,
   type PhoneScreen,
 } from "../src/ConnectPhone.tsx";
 
@@ -346,11 +352,17 @@ describe("F-506: a code leaves the screen", () => {
   const other: PhoneCode = { ...CODE, setupId: "setup-2" };
 
   it("when a phone is approved here while it is shown, saying the phone is connected", () => {
-    const after = phoneScreenAfter({ kind: "made", code: CODE }, { kind: "approved", code: CODE });
-    expect(after).toEqual({ kind: "approved" });
+    const after = phoneScreenAfter(
+      { kind: "made", code: CODE },
+      { kind: "approved", setupId: CODE.setupId },
+    );
+    expect(after).toEqual({
+      kind: "approved",
+      watch: { setupId: CODE.setupId, expiresAtMs: CODE.expiresAtMs },
+    });
     // An approval's callback retires only the code it was shown with.
     const newer: PhoneScreen = { kind: "made", code: other };
-    expect(phoneScreenAfter(newer, { kind: "approved", code: CODE })).toBe(newer);
+    expect(phoneScreenAfter(newer, { kind: "approved", setupId: CODE.setupId })).toBe(newer);
     const html = screen(after);
     expect(APPROVED_LINE).toBe("The phone is connected.");
     expect(html).toContain(APPROVED_LINE);
@@ -363,15 +375,15 @@ describe("F-506: a code leaves the screen", () => {
     expect(MAX_PHONE_CODE_READ_FAILURES).toBe(3);
     let now: PhoneScreen = { kind: "made", code: CODE };
     for (let i = 1; i < MAX_PHONE_CODE_READ_FAILURES; i++)
-      now = phoneScreenAfter(now, { kind: "unread", code: CODE });
+      now = phoneScreenAfter(now, { kind: "unread", setupId: CODE.setupId });
     expect(now.kind).toBe("made");
     // A read that answers resets the count.
-    now = phoneScreenAfter(now, { kind: "use", code: CODE, use: unused });
+    now = phoneScreenAfter(now, { kind: "use", setupId: CODE.setupId, use: unused });
     for (let i = 1; i < MAX_PHONE_CODE_READ_FAILURES; i++)
-      now = phoneScreenAfter(now, { kind: "unread", code: CODE });
+      now = phoneScreenAfter(now, { kind: "unread", setupId: CODE.setupId });
     expect(now.kind).toBe("made");
     // The third failed read in a row.
-    now = phoneScreenAfter(now, { kind: "unread", code: CODE });
+    now = phoneScreenAfter(now, { kind: "unread", setupId: CODE.setupId });
     expect(now).toEqual({ kind: "unknown" });
     const html = screen(now);
     expect(UNKNOWN_LINE).toBe(
@@ -402,17 +414,19 @@ describe("F-506: a code leaves the screen", () => {
 
   it("when it is used or expires; an answer about another code changes nothing", () => {
     const shown: PhoneScreen = { kind: "made", code: CODE };
-    expect(phoneScreenAfter(shown, { kind: "use", code: CODE, use })).toEqual({
+    expect(phoneScreenAfter(shown, { kind: "use", setupId: CODE.setupId, use })).toEqual({
       kind: "used",
       setupId: CODE.setupId,
       use,
       removal: "idle",
     });
-    expect(phoneScreenAfter(shown, { kind: "expired", code: CODE })).toEqual({ kind: "expired" });
+    expect(phoneScreenAfter(shown, { kind: "expired", setupId: CODE.setupId })).toEqual({
+      kind: "expired",
+    });
     for (const event of [
-      { kind: "use", code: other, use },
-      { kind: "expired", code: other },
-      { kind: "unread", code: other },
+      { kind: "use", setupId: other.setupId, use },
+      { kind: "expired", setupId: other.setupId },
+      { kind: "unread", setupId: other.setupId },
     ] as const)
       expect(phoneScreenAfter(shown, event)).toBe(shown);
   });
@@ -425,7 +439,10 @@ describe("F-506: a code leaves the screen", () => {
     expect(made).toEqual({ kind: "made", code: CODE, approvals: 4 });
     expect(phoneScreenAfter(made, { kind: "approvals", count: 4 })).toBe(made);
     const after = phoneScreenAfter(made, { kind: "approvals", count: 5 });
-    expect(after).toEqual({ kind: "approved-elsewhere" });
+    expect(after).toEqual({
+      kind: "approved-elsewhere",
+      watch: { setupId: CODE.setupId, expiresAtMs: CODE.expiresAtMs },
+    });
     const html = screen(after);
     expect(APPROVED_ELSEWHERE_LINE).toBe(
       "A device was approved while this code was shown, so the code isn't shown any more.",
@@ -477,5 +494,216 @@ describe("F-506: the approve sheet on this screen says only fixed words", () => 
     expect(words({ kind: "undo-failed", what: ["scopes"], message: MARKER })).not.toContain(MARKER);
     // Elsewhere the sheet still says the gateway's words.
     expect(decisionWords({ kind: "refused", message: MARKER })).toContain(MARKER);
+  });
+});
+
+describe("F-506: a code an approval took off is still followed, so the device it let in is named", () => {
+  const STAMP: PhoneStamp = { gatewayId: "g", target: 1, hello: 2 };
+  const used = { used: true as const, deviceId: "dev-1", name: "Spare tablet", uncertain: false };
+  const other: PhoneCode = { ...CODE, setupId: "setup-2", text: "another-made-up-code" };
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /**
+   * The screen as the view runs it: the reducer, and the follower started for the code
+   * `followedOf` names and stopped as soon as it names another or none. `reads` keeps the setup id
+   * and the stamp of each read sent.
+   */
+  function run(start: PhoneScreen, answer: (setupId: string) => Promise<PhoneCodeRead>) {
+    const reads: { setupId: string; stamp: PhoneStamp }[] = [];
+    let screen = start;
+    let following: string | null = null;
+    let stop: (() => void) | null = null;
+    const sync = () => {
+      const followed = followedOf(screen);
+      if ((followed?.setupId ?? null) === following) return;
+      stop?.();
+      stop = null;
+      following = followed?.setupId ?? null;
+      if (followed)
+        stop = followPhoneCode(
+          (setupId, stamp) => (reads.push({ setupId, stamp }), answer(setupId)),
+          followed,
+          STAMP,
+          tell,
+        );
+    };
+    const tell = (event: PhoneEvent) => {
+      screen = phoneScreenAfter(screen, event);
+      sync();
+    };
+    sync();
+    return {
+      reads,
+      tell,
+      get screen() {
+        return screen;
+      },
+      /** What the view's Make a new code does: a new ask, then its answer. */
+      make(code: PhoneCode) {
+        screen = { kind: "asking" };
+        sync();
+        tell({ kind: "answer", answer: { kind: "made", code }, approvals: 9 });
+      },
+    };
+  }
+  const shown = (): PhoneScreen => ({ kind: "made", code: CODE, approvals: 4 });
+  /** The two ways an approval takes the code off: anywhere (the gateway's event or a list read
+   * that finds the device paired, both raise the client's count), or from this screen's sheet. */
+  const takeOffs: [string, PhoneEvent][] = [
+    ["an approval anywhere", { kind: "approvals", count: 5 }],
+    ["an approval from this screen's sheet", { kind: "approved", setupId: CODE.setupId }],
+  ];
+  const holdsCode = (value: unknown) => {
+    const text = JSON.stringify(value);
+    return text.includes(CODE.text) || text.includes(CODE.qr) || text.includes('"code"');
+  };
+
+  for (const [how, takeOff] of takeOffs)
+    it(`${how} first, then a read naming the device for this setup id: the used screen with Remove it`, async () => {
+      vi.useFakeTimers({ now: CODE.expiresAtMs - 60_000 });
+      let use = false;
+      const view = run(shown(), async () => ({
+        kind: "read",
+        use: use ? used : { used: false },
+      }));
+      view.tell(takeOff);
+      expect(view.screen.kind).toBe(
+        takeOff.kind === "approved" ? "approved" : "approved-elsewhere",
+      );
+      expect(view.screen).toEqual({
+        kind: view.screen.kind,
+        watch: { setupId: CODE.setupId, expiresAtMs: CODE.expiresAtMs },
+      });
+      await vi.advanceTimersByTimeAsync(PHONE_CODE_POLL_MS);
+      expect(view.screen.kind).not.toBe("used");
+      use = true;
+      await vi.advanceTimersByTimeAsync(PHONE_CODE_POLL_MS);
+      expect(view.screen).toEqual({
+        kind: "used",
+        setupId: CODE.setupId,
+        use: used,
+        removal: "idle",
+      });
+      // The same pace, on the same connection, for this code only; nothing after the device is named.
+      expect(view.reads).toEqual([
+        { setupId: CODE.setupId, stamp: STAMP },
+        { setupId: CODE.setupId, stamp: STAMP },
+      ]);
+      await vi.advanceTimersByTimeAsync(10 * PHONE_CODE_POLL_MS);
+      expect(view.reads.length).toBe(2);
+      const html = screen(view.screen);
+      expect(html).toContain("This code let in Spare tablet (reported) without your approval.");
+      expect(buttons(html)).toEqual(["Remove it", "Make a new code", "Close"]);
+    });
+
+  it("after an approval nothing in the screen's state holds the code or the QR's content, nor in what is drawn", () => {
+    for (const [, takeOff] of takeOffs) {
+      const after = phoneScreenAfter(shown(), takeOff);
+      expect(Object.keys(after).sort()).toEqual(["kind", "watch"]);
+      const watch = followedOf(after)!;
+      expect(Object.keys(watch).sort()).toEqual(["expiresAtMs", "setupId"]);
+      expect(holdsCode(after)).toBe(false);
+      const failed = phoneScreenAfter(after, { kind: "unread", setupId: CODE.setupId });
+      expect(holdsCode(failed)).toBe(false);
+      const html = screen(after);
+      expect(html.includes(CODE.text)).toBe(false);
+      expect(html.includes("phone-qr")).toBe(false);
+    }
+    // The made screen did hold it, so the check can see it.
+    expect(holdsCode(shown())).toBe(true);
+  });
+
+  it("an unrelated approval and no use named before the expiry: the screen stays, and the reads stop at the expiry", async () => {
+    vi.useFakeTimers({ now: CODE.expiresAtMs - 5 * PHONE_CODE_POLL_MS + 1 });
+    const view = run(shown(), async () => ({ kind: "read", use: { used: false } }));
+    view.tell({ kind: "approvals", count: 5 });
+    await vi.advanceTimersByTimeAsync(5 * PHONE_CODE_POLL_MS);
+    expect(view.reads.length).toBe(4);
+    expect(view.screen).toEqual({ kind: "approved-elsewhere" });
+    await vi.advanceTimersByTimeAsync(30 * PHONE_CODE_POLL_MS);
+    expect(view.reads.length).toBe(4);
+    const html = screen(view.screen);
+    expect(html).toContain(APPROVED_ELSEWHERE_LINE);
+    expect(buttons(html)).toEqual(["Make a new code", "Close"]);
+  });
+
+  it("three failed reads in a row while following end the watch quietly; a good read starts the count again", async () => {
+    vi.useFakeTimers({ now: CODE.expiresAtMs - 600_000 });
+    const answers: PhoneCodeRead[] = [
+      { kind: "failed" },
+      { kind: "failed" },
+      { kind: "read", use: { used: false } },
+      { kind: "failed" },
+      { kind: "gone" },
+    ];
+    const view = run(shown(), async () => {
+      const next = answers.shift();
+      if (next) return next;
+      throw new Error("made up");
+    });
+    view.tell({ kind: "approvals", count: 5 });
+    await vi.advanceTimersByTimeAsync(5 * PHONE_CODE_POLL_MS);
+    expect(followedOf(view.screen)).toEqual({
+      setupId: CODE.setupId,
+      expiresAtMs: CODE.expiresAtMs,
+      failures: 2,
+    });
+    await vi.advanceTimersByTimeAsync(PHONE_CODE_POLL_MS);
+    expect(view.reads.length).toBe(6);
+    expect(view.screen).toEqual({ kind: "approved-elsewhere" });
+    await vi.advanceTimersByTimeAsync(30 * PHONE_CODE_POLL_MS);
+    expect(view.reads.length).toBe(6);
+    expect(screen(view.screen)).toContain(APPROVED_ELSEWHERE_LINE);
+  });
+
+  it("Make a new code ends the old watch, and a late answer for the old code does nothing to the new one", async () => {
+    vi.useFakeTimers({ now: CODE.expiresAtMs - 600_000 });
+    let late: ((read: PhoneCodeRead) => void) | null = null;
+    const view = run(shown(), (setupId) =>
+      setupId === CODE.setupId
+        ? new Promise<PhoneCodeRead>((resolve) => (late = resolve))
+        : Promise.resolve({ kind: "read", use: { used: false } }),
+    );
+    view.tell({ kind: "approvals", count: 5 });
+    await vi.advanceTimersByTimeAsync(PHONE_CODE_POLL_MS);
+    expect(view.reads.map((read) => read.setupId)).toEqual([CODE.setupId]);
+    view.make(other);
+    late!({ kind: "read", use: used });
+    await vi.advanceTimersByTimeAsync(3 * PHONE_CODE_POLL_MS);
+    expect(view.screen.kind === "made" && view.screen.code === other).toBe(true);
+    expect(view.reads.map((read) => read.setupId)).toEqual([
+      CODE.setupId,
+      other.setupId,
+      other.setupId,
+      other.setupId,
+    ]);
+    // And by the reducer alone: an answer about the old code changes nothing.
+    const newer: PhoneScreen = { kind: "made", code: other };
+    for (const event of [
+      { kind: "use", setupId: CODE.setupId, use: used },
+      { kind: "unread", setupId: CODE.setupId },
+      { kind: "expired", setupId: CODE.setupId },
+    ] as const)
+      expect(phoneScreenAfter(newer, event)).toBe(newer);
+  });
+
+  it("a connection that ends or is replaced ends the watch, and nothing more is sent", async () => {
+    vi.useFakeTimers({ now: CODE.expiresAtMs - 600_000 });
+    const ending = run(shown(), async () => ({ kind: "ended" }));
+    ending.tell({ kind: "approvals", count: 5 });
+    await vi.advanceTimersByTimeAsync(10 * PHONE_CODE_POLL_MS);
+    expect(ending.reads.length).toBe(1);
+    expect(ending.screen).toEqual({ kind: "approved-elsewhere" });
+    // Replaced: the view sees the connection is no longer the live one and says so.
+    const replaced = run(shown(), async () => ({ kind: "read", use: { used: false } }));
+    replaced.tell({ kind: "approved", setupId: CODE.setupId });
+    await vi.advanceTimersByTimeAsync(PHONE_CODE_POLL_MS);
+    replaced.tell({ kind: "gone" });
+    await vi.advanceTimersByTimeAsync(10 * PHONE_CODE_POLL_MS);
+    expect(replaced.reads.length).toBe(1);
+    expect(replaced.screen).toEqual({ kind: "approved" });
+    expect(screen(replaced.screen)).toContain(APPROVED_LINE);
   });
 });

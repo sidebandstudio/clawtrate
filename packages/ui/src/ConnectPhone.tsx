@@ -2,17 +2,16 @@
 // the screen says what the phone will ask for; the host's own dialog says what holding the code
 // gives anyone, and only on yes does the gateway make a limited code. The code is on screen only
 // while this screen is open, in React state alone, and only while the connection it came from is
-// the live one; it leaves when it is used, when a phone is approved here, when it expires, and
-// when Clawtrate can no longer tell whether it was used. No words of the gateway's are drawn here.
+// the live one; it leaves when it is used, when a phone is approved here or anywhere, when it
+// expires, and when Clawtrate can no longer tell whether it was used. After an approval its use is
+// still read, so a device the code let in is named with Remove it. No words of the gateway's are
+// drawn here.
 
 import {
   INTERACTIVE_SCOPES,
-  MAX_PHONE_CODE_READ_FAILURES,
   PHONE_CODE_HOLDING,
   type DeviceRequest,
   type PhoneCode,
-  type PhoneCodeAnswer,
-  type PhoneCodeUse,
   type PhoneStamp,
 } from "@clawtrate/core";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
@@ -22,6 +21,27 @@ import { Dialog } from "./bots/Dialog.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
 import { ALLOWED_WORDS, DeviceRequestSheet } from "./DeviceApproval.tsx";
 import { gatewayTitle } from "./format.ts";
+import {
+  followedOf,
+  followPhoneCode,
+  phoneScreenAfter,
+  stillLive,
+  type PhoneEvent,
+  type PhoneScreen,
+  type UsedCode,
+} from "./phone-screen.ts";
+
+export {
+  followedOf,
+  followPhoneCode,
+  PHONE_CODE_POLL_MS,
+  phoneScreenAfter,
+  stillLive,
+  type PhoneEvent,
+  type PhoneScreen,
+  type PhoneWatch,
+  type Removal,
+} from "./phone-screen.ts";
 
 /** What Clawtrate's phone asks for with a limited code: the four of its six. */
 export const PHONE_SCOPES: readonly string[] = INTERACTIVE_SCOPES;
@@ -52,8 +72,6 @@ export const APPROVED_ELSEWHERE_LINE =
 export const MISMATCH_LINE =
   "The gateway's answer didn't agree with its own code, so no code is shown.";
 export const REMOVE_FAILED_LINE = "Clawtrate couldn't remove it. Remove it in Settings, Machines.";
-/** How often the screen asks whether the code was used. */
-export const PHONE_CODE_POLL_MS = 2000;
 
 const ADDRESS_WORDS: Record<PhoneCode["address"]["kind"], string> = {
   tailscale: "a Tailscale name",
@@ -91,132 +109,6 @@ export function PhoneQr({ text }: { text: string }) {
     </svg>
   );
 }
-
-export type PhoneScreen =
-  | { kind: "offer"; error: "refused" | "failed" | null }
-  | { kind: "asking" }
-  | { kind: "loopback" }
-  | { kind: "unusable" }
-  | { kind: "mismatch" }
-  /**
-   * `failures`: reads of its use that failed in a row (`MAX_PHONE_CODE_READ_FAILURES`);
-   * `approvals`: the approvals the client had learned of when it was shown.
-   */
-  | { kind: "made"; code: PhoneCode; failures?: number; approvals?: number }
-  | { kind: "expired" }
-  | { kind: "ended" }
-  | { kind: "unknown" }
-  | { kind: "approved" }
-  | { kind: "approved-elsewhere" }
-  /** `setupId`: the code that let the device in, which Remove it names to the host. */
-  | {
-      kind: "used";
-      setupId: string;
-      use: Extract<PhoneCodeUse, { used: true }>;
-      removal: Removal;
-    };
-
-export type Removal = "idle" | "removing" | "removed" | "failed";
-
-type UsedCode = Extract<PhoneCodeUse, { used: true }>;
-
-/** What happens to the screen: each names the code or the use it is about, where it has one. */
-export type PhoneEvent =
-  /**
-   * The answer to the newest Make a code (an answer for an earlier press never comes here), with
-   * the approvals the client had learned of when it came.
-   */
-  | { kind: "answer"; answer: PhoneCodeAnswer; approvals?: number }
-  /** The newest Make a code failed before the gateway answered. */
-  | { kind: "failed" }
-  | { kind: "expired"; code: PhoneCode }
-  /** A read of `code`'s use: used, or not yet. */
-  | { kind: "use"; code: PhoneCode; use: PhoneCodeUse }
-  /** A read of `code`'s use failed. */
-  | { kind: "unread"; code: PhoneCode }
-  /** A device was approved from this screen, with `code` shown. */
-  | { kind: "approved"; code: PhoneCode }
-  /** The approvals the client has learned of, anywhere, now. */
-  | { kind: "approvals"; count: number }
-  /** The connection the screen was opened on is no longer the live one. */
-  | { kind: "gone" }
-  /** Removing the device `use` names went this far. */
-  | { kind: "removal"; use: UsedCode; removal: Removal };
-
-/**
- * The screen after `event`. A code leaves when it expires, is used, a phone is approved here or
- * any device is approved anywhere, its connection is gone, or its use can't be read
- * `MAX_PHONE_CODE_READ_FAILURES` times in a row. An event about another code or another use than
- * the one shown changes nothing.
- */
-export function phoneScreenAfter(now: PhoneScreen, event: PhoneEvent): PhoneScreen {
-  const shown = (code: PhoneCode) => now.kind === "made" && now.code === code;
-  switch (event.kind) {
-    case "answer": {
-      const { answer } = event;
-      switch (answer.kind) {
-        case "made":
-          return event.approvals === undefined
-            ? { kind: "made", code: answer.code }
-            : { kind: "made", code: answer.code, approvals: event.approvals };
-        case "loopback":
-          return { kind: "loopback" };
-        case "unusable-address":
-          return { kind: "unusable" };
-        case "mismatch":
-          return { kind: "mismatch" };
-        case "ended":
-          return { kind: "ended" };
-        case "cancelled":
-          return { kind: "offer", error: null };
-        case "refused":
-          return { kind: "offer", error: "refused" };
-        default:
-          return { kind: "offer", error: "failed" };
-      }
-    }
-    case "failed":
-      return { kind: "offer", error: "failed" };
-    case "expired":
-      return shown(event.code) ? { kind: "expired" } : now;
-    case "use":
-      if (!shown(event.code) || now.kind !== "made") return now;
-      return event.use.used
-        ? { kind: "used", setupId: now.code.setupId, use: event.use, removal: "idle" }
-        : { ...now, failures: 0 };
-    case "unread": {
-      if (!shown(event.code) || now.kind !== "made") return now;
-      const failures = (now.failures ?? 0) + 1;
-      return failures >= MAX_PHONE_CODE_READ_FAILURES ? { kind: "unknown" } : { ...now, failures };
-    }
-    case "approved":
-      return shown(event.code) ? { kind: "approved" } : now;
-    case "approvals":
-      return now.kind === "made" && now.approvals !== undefined && event.count !== now.approvals
-        ? { kind: "approved-elsewhere" }
-        : now;
-    case "gone":
-      return now.kind === "made" ? { kind: "ended" } : now;
-    case "removal":
-      return now.kind === "used" && now.use === event.use
-        ? { ...now, removal: event.removal }
-        : now;
-  }
-}
-
-/**
- * Whether the connection a screen was opened on (`stamp`) is still the live one: the same
- * gateway, target and hello count.
- */
-export const stillLive = (
-  stamp: PhoneStamp,
-  connection: { status: string; gatewayId: string | null; target: number; hello: number },
-) =>
-  connection.status === "connected" &&
-  stamp.hello > 0 &&
-  connection.hello === stamp.hello &&
-  connection.gatewayId === stamp.gatewayId &&
-  connection.target === stamp.target;
 
 /** The connection a screen was opened on: its gateway, target and hello count. */
 const phoneStampOf = (connection: {
@@ -276,9 +168,10 @@ export function ConnectPhoneView({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     approvalsNow.current = approvals;
   }, [approvals]);
-  // A code from a connection that is no longer the live one leaves the screen at once, and so
-  // does one shown while any device was approved, here or anywhere.
-  if (screen.kind === "made") {
+  // A code from a connection that is no longer the live one leaves the screen at once, and its use
+  // is no longer read; a code shown while any device was approved, here or anywhere, leaves too.
+  const followed = followedOf(screen);
+  if (followed !== null) {
     const next = live
       ? phoneScreenAfter(screen, { kind: "approvals", count: approvals })
       : phoneScreenAfter(screen, { kind: "gone" });
@@ -299,49 +192,20 @@ export function ConnectPhoneView({ onClose }: { onClose: () => void }) {
     );
   };
 
-  // The code leaves the screen when it expires.
-  const madeCode = screen.kind === "made" && live ? screen.code : null;
+  // While a code is shown, and after an approval took it off, the gateway is asked whether it let a
+  // device in by the code alone, until its expiry; this stops as soon as the screen no longer
+  // follows that code. Only its setup id and expiry are held here, never the code.
+  const followedId = live ? (followed?.setupId ?? null) : null;
+  const followedUntil = followed?.expiresAtMs ?? 0;
   useEffect(() => {
-    if (!madeCode) return;
-    const timer = setTimeout(
-      () => after({ kind: "expired", code: madeCode }),
-      Math.max(0, madeCode.expiresAtMs - Date.now()),
+    if (followedId === null) return;
+    return followPhoneCode(
+      (setupId, on) => bridge.invoke({ type: "readPhoneCodeUse", setupId, stamp: on }),
+      { setupId: followedId, expiresAtMs: followedUntil },
+      stamp,
+      after,
     );
-    return () => clearTimeout(timer);
-  }, [madeCode]);
-
-  // While it is shown, the gateway is asked whether it let a device in by the code alone; once the
-  // code leaves the screen, this stops.
-  useEffect(() => {
-    if (!madeCode) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const ask = () => {
-      bridge.invoke({ type: "readPhoneCodeUse", setupId: madeCode.setupId, stamp }).then(
-        (read) => {
-          if (stopped) return;
-          if (read.kind === "read") {
-            after({ kind: "use", code: madeCode, use: read.use });
-            if (read.use.used) return;
-          } else if (read.kind === "ended") {
-            after({ kind: "gone" });
-            return;
-          } else after({ kind: "unread", code: madeCode });
-          timer = setTimeout(ask, PHONE_CODE_POLL_MS);
-        },
-        () => {
-          if (stopped) return;
-          after({ kind: "unread", code: madeCode });
-          timer = setTimeout(ask, PHONE_CODE_POLL_MS);
-        },
-      );
-    };
-    timer = setTimeout(ask, PHONE_CODE_POLL_MS);
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [madeCode, bridge, stamp]);
+  }, [followedId, followedUntil, bridge, stamp]);
 
   // A screen that changes its content moves focus to its title (setup.md §2, Input).
   useEffect(() => {
@@ -360,8 +224,8 @@ export function ConnectPhoneView({ onClose }: { onClose: () => void }) {
   };
 
   // A phone approved from this screen has used, or is about to use, the code it was shown with:
-  // that code leaves.
-  const approved = (code: PhoneCode) => after({ kind: "approved", code });
+  // that code leaves, and its use is still read.
+  const approved = (code: PhoneCode) => after({ kind: "approved", setupId: code.setupId });
 
   return (
     <ConnectPhoneBody
