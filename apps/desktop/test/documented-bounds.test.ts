@@ -67,6 +67,7 @@ import * as notifications from "../../../packages/core/src/notifications.ts";
 import * as pictures from "../../../packages/core/src/pictures.ts";
 import * as runs from "../../../packages/core/src/runs.ts";
 import * as search from "../../../packages/core/src/search.ts";
+import * as setupCode from "../../../packages/core/src/setup.ts";
 import * as stateBounds from "../../../packages/core/src/state-bounds.ts";
 import * as usageEngine from "../../../packages/core/src/usage-engine.ts";
 import {
@@ -81,6 +82,7 @@ import {
   MAX_WEB_VIEWERS,
 } from "../src/web-host/server.ts";
 import * as webHost from "../src/web-host/server.ts";
+import * as setupController from "../src/setup/controller.ts";
 import {
   PARSE_GROWTH,
   PARSE_RETRIES,
@@ -386,6 +388,8 @@ const constantModules = {
   pictures,
   runs,
   search,
+  setupCode,
+  setupController,
   stateBounds,
   usageEngine,
   webHost,

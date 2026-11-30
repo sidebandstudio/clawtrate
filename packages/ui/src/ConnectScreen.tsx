@@ -176,9 +176,12 @@ const SCOPE_WORDS: Record<string, string> = {
 function PairingPanel({
   connection,
   onForgot,
+  codeAttempt = false,
 }: {
   connection: ConnectionState;
   onForgot: () => void;
+  /** A pasted setup code's request waits (setup.md §13): leaving ends that attempt, undone. */
+  codeAttempt?: boolean;
 }) {
   const send = useCommand();
   const { forget, failure } = useForget();
@@ -253,9 +256,12 @@ function PairingPanel({
             data-variant="quiet"
             data-size="lg"
             onClick={() =>
-              void forget(gatewayUrl).then((forgot) => {
-                if (forgot) onForgot();
-              })
+              // A code's attempt ends through its own Cancel, which keeps none of it.
+              codeAttempt
+                ? void send({ type: "setupCancelCode" }).then(onForgot, onForgot)
+                : void forget(gatewayUrl).then((forgot) => {
+                    if (forgot) onForgot();
+                  })
             }
           >
             Use another gateway
@@ -738,7 +744,9 @@ export function ConnectScreen({
   };
   const setupOwns =
     setup !== undefined &&
-    (setup.phase === "installing" ||
+    // A pasted code's connect (setup.md §13); a pairing it waits on shows the pairing screen first.
+    ((setup.code !== undefined && setup.code !== null) ||
+      setup.phase === "installing" ||
       setup.phase === "install-failed" ||
       setup.phase === "confirming" ||
       setup.phase === "connecting" ||
@@ -793,7 +801,11 @@ export function ConnectScreen({
             <header className="connect-brand">
               <img src={logoUrl} alt={PRODUCT_NAME} width={56} height={56} />
             </header>
-            <PairingPanel connection={connection} onForgot={clearDraft} />
+            <PairingPanel
+              connection={connection}
+              onForgot={clearDraft}
+              codeAttempt={!!setup?.code}
+            />
             <p className="connect-foot">
               Request {pairing.requestId.slice(0, 8)} · this device{" "}
               {(connection.deviceId ?? pairing.deviceId).slice(0, 8)} · {host}
