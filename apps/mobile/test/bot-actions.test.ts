@@ -91,14 +91,21 @@ describe("where the arrangement lives, as the desktop's rail decides it", () => 
 describe("a held bot's choices and the sheet", () => {
   it("F-014 F-027: New task where the connection writes, Pin or Unpin, then Hide from sidebar, in the desktop's order and words; a hidden bot has Unhide and no Pin", () => {
     const shown = { pinned: false, hidden: false };
-    expect(botActions({ writes: true, editable: true, ...shown })).toEqual(["new", "pin", "hide"]);
+    expect(botActions({ writes: true, editable: true, ...shown })).toEqual([
+      "new",
+      "profile",
+      "pin",
+      "hide",
+    ]);
     expect(botActions({ writes: true, editable: true, pinned: true, hidden: false })).toEqual([
       "new",
+      "profile",
       "unpin",
       "hide",
     ]);
     expect(botActions({ writes: true, editable: true, pinned: false, hidden: true })).toEqual([
       "new",
+      "profile",
       "unhide",
     ]);
     const place = { synced: true, editable: true };
@@ -119,11 +126,20 @@ describe("a held bot's choices and the sheet", () => {
     ]);
   });
 
-  it("F-014: where the arrangement can't change, only New task, and on a read-only connection nothing", () => {
+  it("F-014: where the arrangement can't change, Profile remains available", () => {
     expect(botActions({ writes: true, editable: false, pinned: true, hidden: false })).toEqual([
       "new",
+      "profile",
     ]);
-    expect(botActions({ writes: false, editable: false, pinned: false, hidden: true })).toEqual([]);
+    const choices = botActions({ writes: false, editable: false, pinned: false, hidden: true });
+    expect(choices).toEqual(["profile"]);
+    const place = { synced: false, editable: false };
+    expect(botSheet("Otto", choices, place)).toEqual({
+      title: "Otto",
+      options: ["Profile", "Cancel"],
+      cancelButtonIndex: 1,
+    });
+    expect(spokenBotWords("profile", place)).toBe("Profile");
   });
 
   it("F-266 F-014: kept on this phone, the sheet says This device only, and so do VoiceOver's actions; New task alone says nothing of it", () => {
@@ -143,7 +159,7 @@ describe("a held bot's choices and the sheet", () => {
   it("F-244 F-399: a swiped row has Pin or Unpin, and Hide", () => {
     expect(swipeActions(["new", "pin", "hide"])).toEqual(["pin", "hide"]);
     expect(swipeActions(["new", "unpin", "hide"])).toEqual(["unpin", "hide"]);
-    expect(swipeActions(["new"])).toEqual([]);
+    expect(swipeActions(["new", "profile"])).toEqual([]);
   });
 
   it("each choice is core's change", () => {

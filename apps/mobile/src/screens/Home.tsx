@@ -203,6 +203,7 @@ export function Home({
   now,
   kept,
   onOpenBot,
+  onProfile,
   onNewTask,
   onSettings,
   onSearch,
@@ -213,6 +214,7 @@ export function Home({
   /** The bot the person keeps open, listed even when F-562 would leave it out. */
   kept: string | null;
   onOpenBot: (botId: string) => void;
+  onProfile: (botId: string) => void;
   /** A held bot's New task: its new task's chat. */
   onNewTask: (botId: string) => void;
   onSettings: () => void;
@@ -222,7 +224,7 @@ export function Home({
   const { send, redact } = useRuntime();
   const { c } = useTheme();
   const [refreshing, setRefreshing] = useState(false);
-  const actions = useBotActions({ state, onNewTask });
+  const actions = useBotActions({ state, onNewTask, onProfile });
   const model = homeModel(state, seen, now, kept, actions.arrangement);
   // The row swiped open: one at a time, closed by a scroll or a tap on any row, and when its bot
   // leaves the rows, as one pinned or hidden on another device does.
