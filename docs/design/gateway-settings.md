@@ -265,6 +265,15 @@ What a person sees ([picture](gateway-settings/plugins-desktop.png)): **Clawtrat
 
 **Each staged edit keeps its baseline**: the value Clawtrate read when the person made the edit. At **Save and restart**, Clawtrate reads the config again. If any staged setting no longer holds its baseline because another device changed it, nothing is written. That row shows both values: "Changed on another device since you started: Port is now 18810. **Use 18800** · **Keep 18810**". Save is offered again once each such row is settled, and the write carries the fresh `baseHash`. A fresh hash alone would have let the staged value overwrite the other device's without anyone seeing it. The press is the request: no confirmation follows, unless the change is one that asks (the asks of section 8.3 are a bot's; the person's own change asks only where it could lock this device out, below).
 
+**Built (step 3, first slice).** All OpenClaw settings is the section's second part, so the parts' tabs show: Models, All OpenClaw settings.
+
+- It lists every setting the gateway's schema names, from `config.schema` read once per connection (`settingsOfSchema`, at most 8,000), grouped and found by search. At most 40 rows are answered for a search, with "Showing 40 of N. Search to find the others." Each row has its label, or its key when the schema gives none, and OpenClaw's help and the key behind an "i".
+- A control is offered only for a switch or a closed choice. The schema walk tells them by the same test a change meets (`controlOf`), and only when the setting can hold no secret and no other part of Clawtrate writes it. A change to one goes through the engine of section 7: it applies at once, or waits in the foot.
+- Every other setting shows its value when the value is plain (a boolean, a number, a short text or a list of those), else "Set" or "Not set", and offers nothing.
+- A setting that can hold a secret shows only "Set" or "Not set". That is decided by the schema's `sensitive` mark or `url-secret` tag at the setting or anywhere below it, OpenClaw's key-name rules at the setting or any key below it, and a link that can carry a credential. Its value is never in a row, the state or the bridge's answer.
+- A setting another part writes says "Changed in Models" (or its own section) and offers nothing.
+- Numbers, bounded text, lists, the JSON field and the lock-out ask come in later steps.
+
 **Getting back from a mistake:** Put back on the line, and **Recent changes** at the top of the section, each with Put back for 7 days (section 6).
 
 **Locking yourself out.** Before saving a change to the address, port, bind, auth mode, TLS or Tailscale settings, Clawtrate works out whether this device could still connect afterwards from how it connects now (loopback, the address it dialled, its auth). If not, it asks: "After this, this device can't reach OpenClaw: it connects over your local network, and OpenClaw would listen on this computer only. **Change anyway** · **Keep**". This is the one ask the person's own change meets, because what follows can't be undone from Clawtrate.
