@@ -765,7 +765,8 @@ export class GatewaySettingsEngine {
           }),
           save: { ...save, status: "failed", error: line, at: ctx.now() },
         }));
-        // Only the line kept crosses the bridge: never the gateway's own error.
+        // Only the line kept crosses the bridge: never the gateway's own error, not even as a cause.
+        // eslint-disable-next-line preserve-caught-error
         throw new Error(line);
       }
     }
