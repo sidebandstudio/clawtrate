@@ -108,7 +108,7 @@ const screen = (shown: PhoneScreen, requests?: Partial<DeviceRequestsState>) =>
       onRemove: () => {},
       onClose: () => {},
     }),
-    { requests },
+    requests ? { requests } : {},
   );
 const buttons = (html: string) =>
   [...html.matchAll(/<button([^>]*)>(.*?)<\/button>/g)].map(
