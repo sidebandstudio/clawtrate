@@ -159,7 +159,7 @@ describe("a bot's memory page", () => {
         path: "USER.md",
         text: tea!.text,
         item: { file: file("USER.md", USER, 2), item: tea! },
-        stamp: { gatewayId: "gateway-a", target: 1, connectedAt: 1 },
+        stamp: { gatewayId: "gateway-a", target: 1 },
       },
     });
     expect(editing).toMatch(/<textarea[^>]*>Prefer tea in the afternoon\.<\/textarea>/);
