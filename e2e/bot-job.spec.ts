@@ -52,6 +52,14 @@ async function pairedPage(browser: Browser): Promise<Page> {
   await expect
     .poll(() => next.getByTestId("bot").count(), { timeout: 30_000 })
     .toBeGreaterThanOrEqual(2);
+  // Write access, as a person asks for it: New bot is offered only where the connection may write.
+  const asking = next.getByRole("button", { name: /^Request (access|again)$/ }).first();
+  await expect(asking).toBeVisible({ timeout: 30_000 });
+  await asking.click();
+  await approve();
+  await expect(next.getByRole("button", { name: /^Request (access|again)$/ })).toHaveCount(0, {
+    timeout: 60_000,
+  });
   return next;
 }
 
