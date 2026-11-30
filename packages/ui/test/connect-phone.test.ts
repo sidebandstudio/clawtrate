@@ -84,6 +84,8 @@ const request = (extra: Partial<DeviceRequest> = {}): DeviceRequest => ({
   roles: ["operator"],
   scopes: [...INTERACTIVE_SCOPES],
   at: 1,
+  repair: false,
+  paired: null,
   blocked: null,
   choices: [],
   spent: false,

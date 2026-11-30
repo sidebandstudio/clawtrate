@@ -611,6 +611,8 @@ const offerRequest = (page: Page) =>
             roles: ["operator"],
             scopes: ["operator.read"],
             at: 1,
+            repair: false,
+            paired: null,
             blocked: null,
             choices: ["4C7R-MZ2D", "9H3K-TQ8B", "K7QF-2MXA", "WX5N-0PJ6"],
             spent: false,
