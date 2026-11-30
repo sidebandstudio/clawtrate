@@ -39,6 +39,7 @@ import {
   NOT_COPIED_HEADING,
   notCopied,
   refusedLine,
+  sourceAfterAccountChange,
   reviewLines,
   rowLabel,
   rowWord,
@@ -171,12 +172,23 @@ export function DuplicateBot({
       // Asked again with what is true now: the bot and its accounts read afresh, nothing chosen.
       setChoice({ chosen: false });
       void bridge.send({ type: "refreshAccounts" }).catch(() => {});
+      // Always back to the form: a fresh read from elsewhere leaves the dialog's own source, and
+      // the notice of the changed connection with its Close.
       bridge.invoke({ type: "readBotCopy", botId: bot.id }).then(
         (fresh) =>
           live.current &&
-          !fromElsewhere(fresh.stamp) &&
-          setPhase({ at: "form", source: fresh, note: { text: outcome.message } }),
-        () => live.current && setPhase({ at: "form", source, note: { text: outcome.message } }),
+          setPhase({
+            at: "form",
+            source: sourceAfterAccountChange(source, fresh, fromElsewhere(fresh.stamp)),
+            note: { text: outcome.message },
+          }),
+        () =>
+          live.current &&
+          setPhase({
+            at: "form",
+            source: sourceAfterAccountChange(source, null, false),
+            note: { text: outcome.message },
+          }),
       );
       setSaid(outcome.message);
     } else if (outcome.kind === "unconfirmed") {

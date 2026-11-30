@@ -18,6 +18,7 @@ import {
   rowLabel,
   rowWord,
   sharedAccounts,
+  sourceAfterAccountChange,
   unconfirmedLine,
 } from "../src/bots/copy-words.ts";
 
@@ -316,5 +317,15 @@ describe("F-048 skills and sizes, said plainly", () => {
     expect(reviewable(row({ key: "tools", status: "changed" }))).toBe(false);
     expect(reviewable(row({ key: "skills", status: "changed" }))).toBe(false);
     expect(reviewable(row({ key: "effort", status: "changed" }))).toBe(true);
+  });
+});
+
+describe("F-048 the dialog never stays at Duplicating… after the accounts changed", () => {
+  it("F-048 the form comes back with the fresh read, or the dialog's own when the fresh one is from elsewhere or failed", () => {
+    const own = source();
+    const fresh = source({ stamp: { gatewayId: "gateway-a", target: 1, connectedAt: 6 } });
+    expect(sourceAfterAccountChange(own, fresh, false)).toBe(fresh);
+    expect(sourceAfterAccountChange(own, fresh, true)).toBe(own);
+    expect(sourceAfterAccountChange(own, null, false)).toBe(own);
   });
 });
