@@ -7,12 +7,13 @@
 // block's content takes the hold, so it still scrolls sideways (`HeldContent`).
 
 import * as Clipboard from "expo-clipboard";
-import { Fragment, useMemo } from "react";
+import { createContext, Fragment, useContext, useMemo } from "react";
 import { ActionSheetIOS, Linking, ScrollView, View } from "react-native";
 import {
   besideShown,
   carriesCredential,
   columnWidths,
+  inlineText,
   LINK_WORDS,
   parseMarkdown,
   type Block,
@@ -51,9 +52,18 @@ function showAddress(url: string, redact: (text: string) => string) {
   );
 }
 
+const FilePreview = createContext(false);
+
 function Inlines({ nodes }: { nodes: Inline[] }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
+  const preview = useContext(FilePreview);
+  if (preview) {
+    // Markdown can join or decode characters before drawing them.
+    const text = inlineText(nodes);
+    const safe = redact(text);
+    if (safe !== text) return <>{safe}</>;
+  }
   return (
     <>
       {nodes.map((node, index) => {
@@ -93,7 +103,7 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
           case "link": {
             // An address that carries a known credential, or one already scrubbed, is
             // never handed to the system: the link is its text.
-            if (carriesCredential(node.url, redact))
+            if (preview || carriesCredential(node.url, redact))
               return <Inlines key={index} nodes={node.children} />;
             // What is beside the text is part of the link, so VoiceOver reads it in the link's
             // name: iOS names a link inside text by its own words, not by a label.
@@ -130,6 +140,8 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
 function Blocks({ blocks }: { blocks: Block[] }) {
   const { c } = useTheme();
   const held = useHeldText();
+  const preview = useContext(FilePreview);
+  const { redact } = useRuntime();
   return (
     <View style={{ gap: S["space-2"] }}>
       {blocks.map((block, index) => {
@@ -181,7 +193,7 @@ function Blocks({ blocks }: { blocks: Block[] }) {
                     selectable={held === null}
                     {...held}
                   >
-                    {block.text}
+                    {preview ? redact(block.text) : block.text}
                   </Txt>
                 </HeldContent>
               </ScrollView>
@@ -247,7 +259,11 @@ function Blocks({ blocks }: { blocks: Block[] }) {
   );
 }
 
-export function Markdown({ text }: { text: string }) {
+export function Markdown({ text, filePreview = false }: { text: string; filePreview?: boolean }) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
-  return <Blocks blocks={blocks} />;
+  return (
+    <FilePreview.Provider value={filePreview}>
+      <Blocks blocks={blocks} />
+    </FilePreview.Provider>
+  );
 }
