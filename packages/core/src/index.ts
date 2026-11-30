@@ -58,6 +58,7 @@ export * from "./task-actions.ts";
 export * from "./task-model.ts";
 export * from "./waiting.ts";
 export * from "./machines.ts";
+export * from "./phone-code.ts";
 export * from "./device-approval.ts";
 export * from "./bot-delete.ts";
 export * from "./file-paths.ts";
@@ -99,6 +100,7 @@ export {
   SETUP_ENDPOINT_CHANGED,
   SETUP_PAIRING_APPEARED,
   SETUP_PAIRING_GONE,
+  TASK_TURN_UNREAD,
   validateGatewayUrl,
   hasUnsettledWork,
   type ProvedRoute,

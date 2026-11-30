@@ -505,6 +505,16 @@ import {
 } from "./computer.ts";
 import { readMachine, type MachineFacts } from "./machine.ts";
 import {
+  isLoopbackOnlyRefusal,
+  phoneCodeOf,
+  phoneCodeUseOf,
+  type PhoneCodeAnswer,
+  type PhoneCodeFailure,
+  type PhoneCodeRead,
+  type PhoneCodeRemoval,
+  type PhoneCodeUse,
+} from "./phone-code.ts";
+import {
   CONNECTION_CHANGED_AFTER_SEND,
   gatewayStamp,
   initialConnectionState,
@@ -514,6 +524,7 @@ import {
   type ClawtrateState,
   type ConnectionState,
   type GatewayStamp,
+  type PhoneStamp,
   type ReadStamp,
   type DiscoveryState,
   type MessageReaction,
@@ -553,6 +564,9 @@ export const LIVE_UPDATES_NOT_STARTED = "Live updates for this task couldn't be 
 const IDENTITY_RETRIES = 4;
 const IDENTITY_RETRY_MS = 500;
 
+/** A task's model change whose fresh read couldn't tell whether a turn runs: nothing was written. */
+export const TASK_TURN_UNREAD =
+  "Couldn't read whether this task's turn has ended. Nothing was changed.";
 /** Why a write stamped on an earlier connection target is not sent (`requireSameGateway`). */
 export const CONNECTION_CHANGED =
   "The connection changed since this screen was read, so nothing was sent. Look again, then try again.";
@@ -1035,6 +1049,12 @@ export type ClientOptions = {
   interactiveOnly?: boolean;
   /** Keep session model overrides for the phone's picker and run records. */
   taskModelSettings?: boolean;
+  /**
+   * Whether a task's model change waiting for its turn holds this client's own sends to the task
+   * until it is written. On unless false; the desktop sets it off, so its messages go as they
+   * would with no change waiting.
+   */
+  taskModelHoldsSends?: boolean;
   /** Read usage only on request. The desktop watches limits and warning budgets by default. */
   usageOnDemand?: boolean;
   /** Keep the selected gateway's outbox while it has messages the person can still act on. */
@@ -2243,6 +2263,8 @@ export class ClawtrateClient {
   private searches = 0;
   /** Changes with every hello and every close, so work started on one connection never runs on the next. */
   private epoch = 0;
+  /** Hellos this client has had (`ConnectionState.hello`): a count, never a clock value. */
+  private hellos = 0;
   /**
    * The host's target (`ConnectionState.target`): raised when the host is pointed at a gateway
    * anew, kept across reconnects to the same one. Never lowered, so no earlier screen matches.
@@ -4475,7 +4497,7 @@ export class ClawtrateClient {
     }
     const active = activeRun(transcript);
     const resolved = !active
-      ? this.taskModelWrites.has(key)
+      ? this.taskModelHolds(key)
         ? "queue"
         : "new"
       : active.state === "stopping" || options.mode === "queue"
@@ -5946,7 +5968,7 @@ export class ClawtrateClient {
     // The active run may have changed while access was pending.
     if (message.mode === "steer") {
       const active = activeRun(this.state.transcripts[key]!);
-      if (!active && !this.taskModelWrites.has(key)) {
+      if (!active && !this.taskModelHolds(key)) {
         this.updateActivity(key, (activity) => {
           const next = updateMessage(activity, messageId, { mode: "new", runId: null });
           return startLocalRun(
@@ -9433,6 +9455,156 @@ export class ClawtrateClient {
     return this.machines.removeDevice(deviceId);
   }
 
+  // Connect a phone (`phone-code.ts`, F-506) ---------------------------------------------
+  //
+  // Each of the three answers a value and never throws: no words of the gateway's or the engine's
+  // leave here. Each sends only on the connection `stamp` names (its hello count) and only while
+  // `caller` (the page that asked) is still there, both checked with no wait between the check and
+  // the send, and again before the answer goes back.
+
+  /**
+   * A limited setup code for a phone, made by the gateway (`device.pair.setupCode`). The host asks
+   * only after its own dialog. The code is the answer alone: it is not put in state, storage or a
+   * log line here.
+   */
+  async makePhoneCode(
+    stamp: PhoneStamp,
+    caller: () => boolean = () => true,
+  ): Promise<PhoneCodeAnswer> {
+    const here = await this.phoneCodeReady(stamp, caller);
+    if (typeof here === "string") return { kind: here };
+    let result: unknown;
+    try {
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return { kind: lost };
+      const sent = this.request("device.pair.setupCode", {
+        bootstrapProfile: "limited",
+        includeQr: false,
+      });
+      result = await sent;
+    } catch (error) {
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return { kind: lost };
+      return isLoopbackOnlyRefusal(error) ? { kind: "loopback" } : { kind: "refused" };
+    }
+    const lost = this.phoneCodeLost(here, caller);
+    if (lost) return { kind: lost };
+    return phoneCodeOf(result, this.now());
+  }
+
+  /** What became of the code `setupId` (`device.pair.setupStatus`). */
+  async readPhoneCodeUse(
+    setupId: string,
+    stamp: PhoneStamp,
+    caller: () => boolean = () => true,
+  ): Promise<PhoneCodeRead> {
+    const here = await this.phoneCodeReady(stamp, caller);
+    if (typeof here === "string") return { kind: here };
+    const use = await this.phoneCodeUse(setupId, here, caller);
+    return typeof use === "string" ? { kind: use } : { kind: "read", use };
+  }
+
+  /**
+   * Remove the device the code `setupId` let in: only once the gateway, read on this same
+   * connection, names `deviceId` as the device that used exactly this code; then
+   * `device.pair.remove`, and the paired list read back on the same connection without it.
+   */
+  async removePhoneCodeDevice(
+    setupId: string,
+    deviceId: string,
+    stamp: PhoneStamp,
+    caller: () => boolean = () => true,
+  ): Promise<PhoneCodeRemoval> {
+    const here = await this.phoneCodeReady(stamp, caller);
+    if (typeof here === "string") return { kind: here };
+    const use = await this.phoneCodeUse(setupId, here, caller);
+    if (typeof use === "string") return { kind: use };
+    if (!use.used || use.deviceId !== deviceId || deviceId === this.state.connection.deviceId)
+      return { kind: "failed" };
+    try {
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return { kind: lost };
+      const sent = this.request("device.pair.remove", { deviceId });
+      await sent;
+    } catch {
+      // Refused, or its answer lost: the read back below says whether it is gone.
+    }
+    let listed: unknown;
+    try {
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return { kind: lost };
+      const sent = this.deviceApprovals.listDevices();
+      listed = await sent;
+    } catch {
+      const lost = this.phoneCodeLost(here, caller);
+      return { kind: lost ?? "failed" };
+    }
+    const lost = this.phoneCodeLost(here, caller);
+    if (lost) return { kind: lost };
+    const paired = asRecord(listed)?.paired;
+    if (!Array.isArray(paired)) return { kind: "failed" };
+    return paired.some((row) => asRecord(row)?.deviceId === deviceId)
+      ? { kind: "failed" }
+      : { kind: "removed" };
+  }
+
+  /** `device.pair.setupStatus` for `setupId`, sent and answered on the connection `here` names. */
+  private async phoneCodeUse(
+    setupId: string,
+    here: () => boolean,
+    caller: () => boolean,
+  ): Promise<PhoneCodeUse | PhoneCodeFailure> {
+    let result: unknown;
+    try {
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return lost;
+      const sent = this.request("device.pair.setupStatus", { setupId });
+      result = await sent;
+    } catch {
+      return this.phoneCodeLost(here, caller) ?? "failed";
+    }
+    return this.phoneCodeLost(here, caller) ?? phoneCodeUseOf(result, setupId);
+  }
+
+  /**
+   * The connection a phone code belongs to, after the one wait before any send (the gateway's
+   * identity): admin on a host that writes, the gateway `stamp` names, and the very connection
+   * (its hello count) it was read on. A check of it, or why there is none.
+   */
+  private async phoneCodeReady(
+    stamp: PhoneStamp,
+    caller: () => boolean,
+  ): Promise<(() => boolean) | PhoneCodeFailure> {
+    const epoch = this.epoch;
+    const here = () =>
+      this.epoch === epoch &&
+      this.state.connection.status === "connected" &&
+      this.state.connection.hello === stamp.hello;
+    try {
+      this.requirePhoneCodeAccess();
+      const lost = this.phoneCodeLost(here, caller);
+      if (lost) return lost;
+      await this.requireSameGateway(stamp);
+    } catch {
+      return this.phoneCodeLost(here, caller) ?? "failed";
+    }
+    return this.phoneCodeLost(here, caller) ?? here;
+  }
+
+  /** Why nothing may be sent or handed back now: the page left, or the connection is another. */
+  private phoneCodeLost(here: () => boolean, caller: () => boolean): PhoneCodeFailure | null {
+    if (!caller()) return "gone";
+    if (!here()) return "ended";
+    return null;
+  }
+
+  /** Making and following a code needs admin on a host that writes (the gateway's own rule). */
+  private requirePhoneCodeAccess(): void {
+    if (this.options.readOnly) throw new Error("This host only reads; it makes no codes.");
+    if (!this.holds(ADMIN_SCOPE) || !this.state.connection.scopes.includes(ADMIN_SCOPE))
+      throw new Error("Making a code for a phone needs admin access.");
+  }
+
   // Deleting a bot (`bot-delete.ts`) ------------------------------------------------------
 
   /**
@@ -10674,7 +10846,7 @@ export class ClawtrateClient {
     }
     const active = activeRun(transcript);
     // A model change takes its place between this run and the next local send.
-    if (this.taskModelWrites.has(key)) return;
+    if (this.taskModelHolds(key)) return;
     const held = transcript.outbox
       .filter((message) => message.status === "held")
       .map((message) => message.id);
@@ -11793,6 +11965,7 @@ export class ClawtrateClient {
       onHello: (hello) => {
         if (generation !== this.generation) return;
         this.epoch += 1;
+        this.hellos += 1;
         this.endConnection();
         this.attemptGreeted = true;
         if (hello.protocol !== PROTOCOL_VERSION) {
@@ -12324,6 +12497,7 @@ export class ClawtrateClient {
       error: null,
       retryAt: null,
       connectedAt: this.now(),
+      hello: this.hellos,
       restart: null,
       paired: true,
       sendLimits: this.sendLimits(),
@@ -14659,12 +14833,58 @@ export class ClawtrateClient {
     });
   }
 
-  /** Change a chat's model between turns, with the write grant the device already holds. */
+  /** Whether a waiting model change holds the task's local sends (`taskModelHoldsSends`). */
+  private taskModelHolds(key: string): boolean {
+    return this.options.taskModelHoldsSends !== false && this.taskModelWrites.has(key);
+  }
+
+  /**
+   * Whether a turn of the task runs, read once, fresh: the bot's sessions with running or queued
+   * work (`sessions.list {activeOnly}`). Unknown when the read fails or is not the whole answer.
+   * A row there of another session under the task's key means the task has changed.
+   */
+  private async readTaskModelTurn(
+    target: TaskModelTarget,
+    sameConnection: (sent: boolean) => void,
+  ): Promise<"active" | "idle" | "unknown"> {
+    let answer: RawRecord | null;
+    try {
+      answer = asRecord(
+        await this.request("sessions.list", {
+          agentId: target.botId,
+          activeOnly: true,
+          limit: MAX_LISTED_TASKS,
+        }),
+      );
+    } catch {
+      sameConnection(false);
+      return "unknown";
+    }
+    sameConnection(false);
+    if (!Array.isArray(answer?.sessions) || answer.hasMore === true) return "unknown";
+    const row = sessionRowsFromList(answer).find((each) => sessionRowKey(each) === target.key);
+    if (!row) return "idle";
+    if (!isTaskModelRow(row, target)) throw new Error("This chat has changed. Open it again.");
+    if (isTaskModelRow(this.rows.get(target.key), target)) {
+      this.rows.set(target.key, SESSION_ROW(row, this.options.taskModelSettings));
+      this.publishTasks();
+    }
+    return "active";
+  }
+
+  /**
+   * Change a chat's model between turns, with the write grant the device already holds. With
+   * `seen`, the hello of the connection its screen was read on: refused on any other connection,
+   * and the task is read fresh once first. A read that shows no turn running lets the change be
+   * written then; one that shows a turn waits for that turn's end, from events or a later read of
+   * the task list; one that can't be read refuses with `TASK_TURN_UNREAD`, and nothing is written.
+   */
   async setTaskModel(
     target: TaskModelTarget,
     stamp: GatewayStamp,
     patch: TaskModelPatch,
     owner: object | null,
+    seen?: { connectedAt: number | null },
   ): Promise<TaskModelReceipt> {
     const { key } = target;
     if (this.taskModelWrites.has(key)) throw new Error("A model change is already waiting.");
@@ -14680,17 +14900,22 @@ export class ClawtrateClient {
         if (
           this.state.connection.status !== "connected" ||
           this.options.readOnly ||
-          !this.holds(WRITE_SCOPE)
+          !this.holds(WRITE_SCOPE) ||
+          (seen !== undefined && this.state.connection.connectedAt !== seen.connectedAt)
         )
           throw new Error(CONNECTION_CHANGED);
       };
       if (this.taskModelsAdvertised === false)
         throw new Error("This gateway is too old to change a chat's model.");
       check();
-      while (this.taskModelRunActive(target)) {
-        await this.waitForTaskModelTurn(target, check);
-        check();
-      }
+      const fresh = seen ? await this.readTaskModelTurn(target, sameConnection) : null;
+      if (fresh === "unknown") throw new Error(TASK_TURN_UNREAD);
+      check();
+      if (fresh !== "idle")
+        while (this.taskModelRunActive(target)) {
+          await this.waitForTaskModelTurn(target, check);
+          check();
+        }
       const row = this.taskModelRow(target);
       const previousEffort = typeof row.thinkingLevel === "string" ? row.thinkingLevel : null;
       const result = await writeTaskModel(

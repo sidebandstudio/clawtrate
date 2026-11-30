@@ -172,6 +172,10 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_MESSAGE_LINE_CHARS` 2,048: status lines
   - `MAX_NAME_CHARS` 256: names
   - `MAX_OPTION_CHARS` 512: options
+  - `MAX_PHONE_CODE_CHARS` 2,048: a setup code Connect a phone takes from the gateway, no more than its QR can draw with its envelope (`phone-code.ts`; the code is never in state)
+  - `MAX_PHONE_CODE_HOST_CHARS` 253: the host name Connect a phone shows for a code's address
+  - `MAX_PHONE_CODE_ID_CHARS` 128: a phone code's setup id and the id of the device it let in
+  - `MAX_PHONE_CODE_NAME_CHARS` 64: the name a device that used a phone code reported, as shown
   - `MAX_QUESTION_CHARS` 2,048: questions
   - `MAX_RECORD_CHARS` 2,048: records as received
   - `MAX_RUN_TEXT_CHARS` 16,384: a run's text
@@ -200,6 +204,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_PENDING_APPROVAL_COUNT` 16: pending approvals per task (128 in total, more wait unrouted)
   - `MAX_PENDING_CARDS` 4: pending cards per run
   - `MAX_PENDING_QUESTIONS_PER_TASK` 4: pending questions per task (32 in total)
+  - `MAX_PHONE_CODE_READ_FAILURES` 3: failed reads of a phone code's use in a row that take the code off the screen, or end the reading of its use after an approval took it off
   - `MAX_PREAMBLES_PER_RUN` 8: texts beside a tool call per run, each at most `MAX_BLOCK_CHARS`
   - `MAX_QUESTION_ITEMS` 3: questions of each pending or settled question card
   - `MAX_QUESTION_OPTIONS` 8: options of each of those questions
@@ -220,7 +225,10 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_APPROVAL_READERS` 8: viewers remembered as having read one approval's whole text
   - `MAX_CANVAS_PIXELS` 8,388,608: pixels of one drawn page of a PDF a bot handed over; a larger page is drawn smaller
   - `MAX_CANVAS_SIDE` 4,096: the longest side, in pixels, of one drawn page of a PDF a bot handed over
+  - `MAX_DRAWN_PAGE_BYTES` 262,144: the bytes of a page a bot handed over that a frame draws, and of code shown under its message (a larger one shows its facts and the limit)
   - `MAX_FULL_READS` 4: whole reads from history in flight
+  - `MAX_HIGHLIGHT_NESTING` 32: levels of the highlighter's spans that carry their classes in code a bot handed over or a fenced block; a deeper span keeps the classes at the bound, and its text stays whole
+  - `MAX_LIVE_PAGE_FRAMES` 3: frames drawing a bot's pages alive at once in one conversation (one far from the view is not alive)
   - `MAX_MARKDOWN_NESTING` 32: levels of nesting (quotation and list markers, and indent) of a handed-over Markdown file the Work pane renders; deeper, it shows the source
   - `MAX_NOTICES_HELD` 16: "Finished." notifications waiting a moment to give way to a question, an approval or a failure of the same task
   - `MAX_NOTICES_SHOWN` 16: system notifications the desktop app keeps for their choice, the oldest closed first
@@ -233,8 +241,10 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_OPENED_PICTURE_PIXELS` 67,108,864: pixels, width times height, of a picture the desktop host writes to open in the default app
   - `MAX_OPENED_PICTURE_SIDE` 16,384: the width and the height, each, of a picture the desktop host writes to open in the default app
   - `MAX_OUTCOME_LOOKUPS` 16: outcome lookups in flight
+  - `MAX_PAGE_CLEAN_WORK` 524,288: characters the cleaning of one handed-over page's styles may look at, each once (a page that spends it is not drawn, and says so)
   - `MAX_PDF_IMAGE_PIXELS` 4,194,304: pixels of one picture inside a handed-over PDF that pdf.js decodes; a larger one is left out of the page
   - `MAX_PDF_PAGES` 100: pages of a PDF a bot handed over that the Work pane lists and draws
+  - `MAX_PHONE_CODE_LIFE_MS` 660,000: how far ahead a phone code's expiry may be when it is taken, in milliseconds (OpenClaw's codes live 10 minutes)
   - `MAX_PREVIEW_CHARS` 262,144: characters of a handed-over text file the Work pane draws, cut before Markdown or lines are built
   - `MAX_PREVIEW_LINES` 5,000: lines of a handed-over text file the Work pane draws
   - `MAX_STREAMS_PER_TASK` 2: streaming runs whose text is kept per task
