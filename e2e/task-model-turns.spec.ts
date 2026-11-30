@@ -105,7 +105,7 @@ async function turn(composer: Locator, text: string, settle = true): Promise<voi
 }
 
 /** The record of the `n`th run line: its model and the effort it asked for. */
-const record = (n: number) => runLines().nth(n).locator("summary");
+const record = (n: number) => runLines().nth(n).locator(":scope > summary");
 
 test.beforeAll(async ({ accountsInstance, browser }) => {
   expect(accountsInstance).toBe(INSTANCE);

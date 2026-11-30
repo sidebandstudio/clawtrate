@@ -2,6 +2,7 @@
 // implements the same ClawtrateBridge the desktop and web hosts do, holds
 // everything in memory, and never opens a socket or makes a request.
 
+import { taskModelAnswer, withTaskModels } from "./task-model.ts";
 import { holdableTimers } from "./timers.ts";
 import { fixtureRoutines, routineCommands, type RoutineParams } from "./routines.ts";
 import {
@@ -778,6 +779,8 @@ export function createFixtureBridge(
      * `main` is out of view beside Juniper, the Main Bot; `gatewaybot=on` shows it.
      */
     showGatewayBot?: boolean;
+    /** A task's own model and effort (`?taskmodel=`, `task-model.ts`). */
+    taskModel?: string | null;
   } = {},
 ): ClawtrateBridge & {
   setState(change: (state: ClawtrateState) => ClawtrateState): void;
@@ -890,6 +893,7 @@ export function createFixtureBridge(
       },
       accountParams,
     );
+  if (options.taskModel) state = withTaskModels(state, options.taskModel);
   if (accountParams.openclaw)
     state = {
       ...state,
@@ -1678,6 +1682,10 @@ export function createFixtureBridge(
   }
 
   async function answer<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> {
+    const taskModel = options.taskModel
+      ? taskModelAnswer(command, options.taskModel, () => state, set)
+      : null;
+    if (taskModel) return taskModel;
     switch (command.type) {
       case "readApprovalText": {
         const whole = wholeApproval(name, now, command.approvalId);
