@@ -28,11 +28,16 @@ import {
 import { BotTasks } from "../src/screens/BotTasks.tsx";
 import { Routines } from "../src/screens/Routines.tsx";
 import { ThemeContext, themeFor, TOUCH } from "../src/theme/index.ts";
+import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { DARK } from "../src/theme/tokens.ts";
 
-vi.mock("react-native", () => ({
+vi.mock("react-native", async () => ({
+  ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
-  Animated: { View: "Animated.View" },
+  AccessibilityInfo: {
+    addEventListener: () => ({ remove: () => {} }),
+    isReduceMotionEnabled: async () => true,
+  },
   Text: "Text",
   ScrollView: "ScrollView",
   Pressable: "Pressable",
@@ -115,12 +120,25 @@ afterEach(async () => {
   onRoutine.mockReset();
 });
 
-async function render(state: ClawtrateState, id: string | null = active.id) {
+async function render(
+  state: ClawtrateState,
+  id: string | null = active.id,
+  back?: { onBack: () => void; covered: boolean },
+) {
   latest = state;
   const content = createElement(
     ThemeContext.Provider,
     { value: themeFor("dark") },
-    createElement(Routines, { state, bot, id, now: NOW, onBack: vi.fn(), onRoutine, onTask }),
+    createElement(Routines, {
+      state,
+      bot,
+      id,
+      now: NOW,
+      onRoutine,
+      onTask,
+      onBack: back?.onBack ?? vi.fn(),
+      ...(back ? { backSwipe: { page: id ?? "list" }, covered: back.covered } : {}),
+    }),
   );
   await act(async () => {
     if (view) view.update(content);
@@ -254,6 +272,37 @@ it("F-252: reads the bot's own capped list and says how many of its routines are
   await press(labels("Try again")[0]!);
   expect(tree()).toContain("The gateway has 2 more routines than Clawtrate keeps.");
   expect(routineRows()).toHaveLength(1);
+});
+
+it("F-618: previews the real routine list without reading it and goes Back once", async () => {
+  const state = fixture();
+  state.routines = { ...state.routines, omitted: 2 };
+  send.mockImplementation(async (command) =>
+    command.type === "readBotRoutines" ? { routines: [active, paused], omitted: 0 } : EMPTY,
+  );
+  const onBack = vi.fn();
+  await render(state, active.id, { onBack, covered: false });
+  const front = swipeHandlers(view!.root)[0]!;
+  expect(send).toHaveBeenCalledTimes(2);
+  const short = await startSwipe(front);
+  expect(tree()).toContain("Read agenda");
+  expect(send).toHaveBeenCalledTimes(2);
+  await short.release(40);
+  expect(onBack).not.toHaveBeenCalled();
+  const long = await startSwipe(front);
+  await long.release(250);
+  expect(onBack).toHaveBeenCalledOnce();
+
+  await render(
+    {
+      ...state,
+      routines: { ...state.routines, revision: state.routines.revision + 1 },
+    },
+    active.id,
+    { onBack, covered: true },
+  );
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(swipeHandlers(view!.root)).toHaveLength(0);
 });
 
 it("F-252: shows the scrubbed instruction, schedule and next run, and links only listed run tasks", async () => {

@@ -10,7 +10,7 @@ import {
 import { useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Switch, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
+import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
 import {
   runKey,
   runOutcome,
@@ -18,6 +18,7 @@ import {
   when,
 } from "../../../../packages/ui/src/routines/schedule.ts";
 import { shownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { SwipeBack, type SwipeBackProps } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import {
@@ -33,6 +34,18 @@ import {
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 
+function useRoutineRead<T>(
+  key: string | null,
+  read: () => Promise<T>,
+  covered: boolean,
+): [Read<T>, () => void] {
+  // Keep the already loaded page available while covered. New revisions are read on return.
+  const [asked, setAsked] = useState(covered ? null : key);
+  if (!covered && asked !== key) setAsked(key);
+  const [answer, retry] = useKeyedRead(asked, read);
+  return [asked === key ? answer : { status: "loading" }, retry];
+}
+
 export function Routines({
   state,
   bot,
@@ -41,6 +54,8 @@ export function Routines({
   onBack,
   onRoutine,
   onTask,
+  backSwipe,
+  covered = false,
 }: {
   state: ClawtrateState;
   bot: Bot;
@@ -49,12 +64,14 @@ export function Routines({
   onBack: () => void;
   onRoutine: (id: string) => void;
   onTask: (target: { botId: string; key: string }) => void;
+  backSwipe?: SwipeBackProps;
+  covered?: boolean;
 }) {
   const { c } = useTheme();
   const { send, redact, redactExcerpt } = useRuntime();
   const { connection, routines } = state;
   const scoped = routines.omitted > 0;
-  const [botRead, retryBot] = useKeyedRead(
+  const [botRead, retryBot] = useRoutineRead(
     scoped && connection.status === "connected"
       ? JSON.stringify([
           connection.target,
@@ -65,6 +82,7 @@ export function Routines({
         ])
       : null,
     () => send({ type: "readBotRoutines", botId: bot.id }),
+    covered,
   );
   const list = routineList(routines, bot.id, botRead);
   const routine = list.rows.find((row) => row.id === id);
@@ -78,7 +96,7 @@ export function Routines({
       (routines.status === "loaded" && !list.loading && !list.error && !list.omitted));
   const title = detail ? redactExcerpt(detail.name) : "Routines";
   const refresh = () => void send({ type: "refreshRoutines" }).catch(() => {});
-  return (
+  const page = (id: string | null, content: ReactNode) => (
     <SafeAreaView
       edges={["top", "left", "right", "bottom"]}
       style={{ flex: 1, backgroundColor: c.bg }}
@@ -103,7 +121,7 @@ export function Routines({
             weight="medium"
             testID="routines-title"
           >
-            {title}
+            {id === null ? "Routines" : title}
           </Txt>
           <Txt color="text-muted">{redact(bot.name)}</Txt>
         </View>
@@ -126,46 +144,65 @@ export function Routines({
             onPress={list.error.scoped ? retryBot : refresh}
           />
         )}
-        {detail ? (
-          <RoutineDetail
-            key={detail.id}
-            state={state}
-            routine={detail}
-            listed={!!routine}
-            deleted={deleted}
-            now={now}
-            onTask={onTask}
-            rereadBot={scoped ? retryBot : undefined}
-          />
-        ) : (
-          <>
-            {list.loading && <Txt>Loading routines…</Txt>}
-            {list.empty && id === null && <Txt>No routines yet</Txt>}
-            {id !== null && !list.loading && !list.error && (
-              <Txt>This routine is no longer listed.</Txt>
-            )}
-            {id === null &&
-              list.rows.map((row) => {
-                const words = routineRow(row, now, redact, redactExcerpt);
-                return (
-                  <Row
-                    key={row.id}
-                    testID={`routine-${redact(row.id)}`}
-                    spoken={words.spoken}
-                    onPress={() => onRoutine(row.id)}
-                  >
-                    <Txt weight="medium">{words.title}</Txt>
-                    <Txt color="text-muted">{words.schedule}</Txt>
-                    <Txt color={words.status ? "text-faint" : "text-muted"}>
-                      {words.status ?? (row.nextRunAt === null ? words.next : `Next ${words.next}`)}
-                    </Txt>
-                  </Row>
-                );
-              })}
-          </>
-        )}
+        {content}
       </ScrollView>
     </SafeAreaView>
+  );
+  const rows = () => (
+    <>
+      {list.loading && <Txt>Loading routines…</Txt>}
+      {list.empty && <Txt>No routines yet</Txt>}
+      {list.rows.map((row) => {
+        const words = routineRow(row, now, redact, redactExcerpt);
+        return (
+          <Row
+            key={row.id}
+            testID={`routine-${redact(row.id)}`}
+            spoken={words.spoken}
+            onPress={() => onRoutine(row.id)}
+          >
+            <Txt weight="medium">{words.title}</Txt>
+            <Txt color="text-muted">{words.schedule}</Txt>
+            <Txt color={words.status ? "text-faint" : "text-muted"}>
+              {words.status ?? (row.nextRunAt === null ? words.next : `Next ${words.next}`)}
+            </Txt>
+          </Row>
+        );
+      })}
+    </>
+  );
+  const current = page(
+    id,
+    id === null ? (
+      rows()
+    ) : detail ? (
+      <RoutineDetail
+        key={detail.id}
+        state={state}
+        routine={detail}
+        listed={!!routine}
+        deleted={deleted}
+        now={now}
+        onTask={onTask}
+        rereadBot={scoped ? retryBot : undefined}
+        covered={covered}
+      />
+    ) : list.loading ? (
+      <Txt>Loading routines…</Txt>
+    ) : !list.error ? (
+      <Txt>This routine is no longer listed.</Txt>
+    ) : null,
+  );
+  return backSwipe ? (
+    <SwipeBack
+      {...backSwipe}
+      onBack={covered ? undefined : onBack}
+      preview={id === null ? backSwipe.preview : () => page(null, rows())}
+    >
+      {current}
+    </SwipeBack>
+  ) : (
+    current
   );
 }
 
@@ -177,6 +214,7 @@ function RoutineDetail({
   now,
   onTask,
   rereadBot,
+  covered,
 }: {
   state: ClawtrateState;
   routine: Routine;
@@ -185,6 +223,7 @@ function RoutineDetail({
   now: number;
   onTask: (target: { botId: string; key: string }) => void;
   rereadBot: (() => void) | undefined;
+  covered: boolean;
 }) {
   const { c } = useTheme();
   const { client, send, redact, redactExcerpt } = useRuntime();
@@ -235,9 +274,10 @@ function RoutineDetail({
     setFinished(ranOnce ? { connection: historyConnection, removal: ranOnce } : null);
   const gone = deleted || ranOnce !== null;
   const readKey = runReadKey(connection, routine);
-  const [first, retry] = useKeyedRead(
+  const [first, retry] = useRoutineRead(
     connection.status === "connected" && !gone ? readKey : null,
     () => send({ type: "readRoutineRuns", id, offset: 0 }),
+    covered,
   );
   const [older, setOlder] = useState<{
     base: RoutineRuns;

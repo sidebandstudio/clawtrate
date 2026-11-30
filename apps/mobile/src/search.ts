@@ -76,6 +76,13 @@ export function createSearch({ ask, read }: SearchDeps) {
   };
   const listeners = new Set<() => void>();
   let connection = read().connection;
+  let covered = false;
+  const waiting = new Set<() => void>();
+  const wake = () => {
+    for (const resume of waiting) resume();
+    waiting.clear();
+  };
+  const untilVisible = () => new Promise<void>((resume) => waiting.add(resume));
   let timer: ReturnType<typeof setTimeout> | null = null;
   // One message search in flight: the next waits for it, or for its 8 seconds.
   let lane: Promise<void> = Promise.resolve();
@@ -99,6 +106,7 @@ export function createSearch({ ask, read }: SearchDeps) {
   async function searchMessages(gen: number, q: string) {
     setMessages(gen, () => ({ status: "searching" }));
     await lane;
+    while (covered && gen === state.generation) await untilVisible();
     if (gen !== state.generation) return;
     const on = read().connection;
     const asked = withDeadline(ask(q, null));
@@ -140,6 +148,7 @@ export function createSearch({ ask, read }: SearchDeps) {
       messages: { status: !asks ? "idle" : connected() ? "searching" : "offline" },
       on: read().connection,
     });
+    wake();
     return state.generation;
   }
 
@@ -162,6 +171,8 @@ export function createSearch({ ask, read }: SearchDeps) {
   }
 
   async function searchBot(gen: number, q: string, botId: string) {
+    while (covered && gen === state.generation) await untilVisible();
+    if (gen !== state.generation) return;
     const on = state.on;
     botState(gen, botId, { state: "pending" }, on);
     try {
@@ -248,12 +259,18 @@ export function createSearch({ ask, read }: SearchDeps) {
       askNow(restart());
     },
 
+    cover(hidden: boolean) {
+      covered = hidden;
+      if (!hidden) wake();
+    },
+
     /** Search left the navigation stack: nothing still out changes it. */
     dispose() {
       if (timer !== null) clearTimeout(timer);
       timer = null;
       set({ generation: state.generation + 1 });
       listeners.clear();
+      wake();
     },
   };
 }

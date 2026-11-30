@@ -28,6 +28,7 @@ import { createSwitchSaves } from "../src/switch-saves.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { themeFor, ThemeContext } from "../src/theme/index.ts";
 import { DARK, TOUCH } from "../src/theme/tokens.ts";
+import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import type { Panes } from "../src/presentation/panes.ts";
 
 const native = vi.hoisted(() => ({
@@ -45,10 +46,7 @@ vi.mock("react-native", async () => {
     ScrollView: "ScrollView",
     Pressable: "Pressable",
     RefreshControl: "RefreshControl",
-    StyleSheet: {
-      absoluteFill: { position: "absolute", top: 0, bottom: 0, right: 0, left: 0 },
-      hairlineWidth: 1,
-    },
+    ...(await import("./swipe-back-native.ts")).swipeBackNative(),
     AccessibilityInfo: {
       addEventListener: () => ({ remove: () => {} }),
       isReduceMotionEnabled: async () => true,
@@ -72,11 +70,13 @@ vi.mock("react-native", async () => {
       visible,
       children,
       animationType,
+      ...props
     }: {
       visible?: boolean;
       children?: ReactNode;
       animationType?: string;
-    }) => (visible === false ? null : createElement("Modal", { animationType }, children)),
+    }) =>
+      visible === false ? null : createElement("Modal", { ...props, animationType }, children),
   };
 });
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
@@ -521,6 +521,45 @@ async function usageSettings(
 }
 
 describe("Usage in iPhone Settings", () => {
+  it("F-618: swipes back inside Settings and reuses Usage figures without reading the preview", async () => {
+    const screen = await usageSettings();
+    try {
+      await screen.button("usage-open");
+      await screen.button("usage-bot-pip");
+      const front = swipeHandlers(screen.renderer.root)[0]!;
+      const calls = screen.send.mock.calls.length;
+      const short = await startSwipe(front);
+      expect(short.captured).toBe(true);
+      const preview = screen.renderer.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID === "usage-all-total",
+      )[0]!;
+      expect(textOf(preview)).toContain("Every bot: 1,000 tokens");
+      expect(hidden(preview)).toBe(true);
+      expect(screen.send).toHaveBeenCalledTimes(calls);
+      await short.release(40);
+      expect(screen.byId("usage-input")).toBeDefined();
+      const detail = await startSwipe(front);
+      await detail.release(250);
+      expect(screen.byId("usage-all-total")).toBeDefined();
+      const overview = await startSwipe(front);
+      await overview.release(250);
+      expect(() => screen.byId("usage-screen")).toThrow();
+      expect(screen.byId("settings")).toBeDefined();
+      expect(screen.renderer.root.findByType("Modal" as never).props.allowSwipeDismissal).toBe(
+        true,
+      );
+
+      await screen.button("licenses-open");
+      const licenses = await startSwipe(swipeHandlers(screen.renderer.root)[0]!);
+      expect(hidden(screen.byId("settings"))).toBe(true);
+      await licenses.release(250);
+      expect(screen.byId("settings")).toBeDefined();
+      expect(swipeHandlers(screen.renderer.root)).toHaveLength(0);
+    } finally {
+      await screen.dispose();
+    }
+  });
+
   it("F-131 F-232 F-233 F-235 F-237: shows accessible limits and bot bars, bot facts, and rereads on selection or pull", async () => {
     const screen = await usageSettings();
     const { renderer, send, text, byId, button } = screen;
@@ -728,7 +767,7 @@ describe("Usage in iPhone Settings", () => {
       expect(screen.byId("usage-screen")).toBeDefined();
       expect(screen.byId("settings")).toBeDefined();
       const side = screen.renderer.root
-        .findAll((node) => node.type === ("SafeAreaView" as never))
+        .findAll((node) => node.type === ("View" as never))
         .find((node) => Array.isArray(node.props.style) && node.props.style[1]?.left === 400);
       expect(side?.props.style[1].width).toBe(375);
       expect(screen.send).toHaveBeenCalledTimes(3);

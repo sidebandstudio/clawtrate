@@ -1128,6 +1128,23 @@ describe("the iOS app", () => {
     ]);
   });
 
+  it("F-618: on iPhone, a left-edge swipe returns from chat to its task list and then Home, while a short drag stays in chat", async () => {
+    const swipeBack = { swipe: { start: "1%,50%", end: "80%,50%", duration: 400 } };
+    await steps("swipe-back", [
+      tap({ id: "bot-otto" }),
+      waitFor({ id: "bot-tasks-otto" }),
+      tap({ id: `task-${lit("agent:otto:disk-space")}` }),
+      waitFor({ id: "transcript" }),
+      { swipe: { start: "1%,50%", end: "22%,50%", duration: 650 } },
+      still,
+      see({ id: "transcript" }),
+      swipeBack,
+      waitFor({ id: "bot-tasks-otto" }),
+      swipeBack,
+      waitFor({ id: "home" }),
+    ]);
+  });
+
   it("on iPhone, Search opens from Home's top right with its field ready, asks the gateway once typing pauses, opens a message's chat, and Back returns to the same results; Cancel empties it", async ({
     annotate,
   }) => {
