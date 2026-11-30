@@ -153,6 +153,7 @@ function rawContent(source: RawSource, cards: ActionCards | null, panel: Panel):
 export function MessagedCard({
   view,
   viewKey,
+  callId,
   taskKey,
   cards,
   held,
@@ -163,6 +164,7 @@ export function MessagedCard({
   view: MessagedView;
   /** What its open state is kept under: the call's id, as its action card's (`viewKeys.call`). */
   viewKey: string;
+  callId?: string | undefined;
   taskKey: string;
   /** What reads a call's Raw (`useActionCards`). */
   cards: ActionCards | null;
@@ -271,6 +273,12 @@ export function MessagedCard({
       }}
     >
       <Pressable
+        ref={(node) => {
+          if (!node || !cards || !callId) return;
+          const id = callId;
+          cards.lines.set(id, node);
+          return () => void (cards.lines.get(id) === node && cards.lines.delete(id));
+        }}
         testID="messaged-toggle"
         accessibilityRole="button"
         accessibilityLabel={view.spoken}

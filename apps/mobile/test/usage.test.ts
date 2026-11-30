@@ -92,6 +92,50 @@ describe("iPhone usage reads", () => {
     }
   });
 
+  it("F-237: a cancelled detail sends no more history requests and releases the reader", async () => {
+    const gateway = identifiedGateway();
+    gateway.handlers["usage.cost"] = () => ({ totals: { totalTokens: 100 } });
+    gateway.handlers["sessions.usage"] = () => ({
+      totals: { totalTokens: 100 },
+      sessions: Array.from({ length: 10 }, (_, i) => ({
+        key: `agent:pip:task-${i}`,
+        usage: { totalTokens: 10 },
+      })),
+    });
+    const first = deferred<unknown>();
+    gateway.handlers["chat.history"] = () => first.promise;
+    const client = new ClawtrateClient(testHost(gateway), { ...FAST, ...PHONE_CLIENT });
+    const session = createBridgeSession(client);
+    const send: Parameters<ReturnType<typeof createUsageReader>>[0] = async (command, current) => {
+      if (command.type === "readUsage")
+        return (await client.readUsage(command, command.stamp, current)) as never;
+      return session.apply(command);
+    };
+    try {
+      await client.connect({ url: URL_A, token: "fixture" });
+      await until(
+        () =>
+          client.state.discovery.status === "ready" && client.state.connection.gatewayId !== null,
+      );
+      const asked = { ...request, stamp: gatewayStamp(client.state.connection) };
+      const read = createUsageReader();
+      let active = true;
+      const pending = read(send, asked, () => active, clean);
+      await until(() => gateway.calls("chat.history").length === 4);
+      active = false;
+      first.resolve({ messages: [] });
+      await expect(pending).resolves.toBeNull();
+      expect(gateway.calls("chat.history")).toHaveLength(4);
+      await expect(read(send, { ...asked, botId: null }, () => true, clean)).resolves.toMatchObject(
+        {
+          report: { status: "ready" },
+        },
+      );
+    } finally {
+      client.stop();
+    }
+  });
+
   it("serializes reads across screens, skips obsolete queued periods, and drops the old answer", async () => {
     const read = createUsageReader();
     const first = deferred<UsageReport>();

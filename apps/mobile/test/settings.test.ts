@@ -32,6 +32,7 @@ import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import type { Panes } from "../src/presentation/panes.ts";
 
 const native = vi.hoisted(() => ({
+  focus: vi.fn(),
   app: {
     currentState: "active",
     addEventListener: vi.fn(() => ({ remove: () => {} })),
@@ -50,6 +51,7 @@ vi.mock("react-native", async () => {
     AccessibilityInfo: {
       addEventListener: () => ({ remove: () => {} }),
       isReduceMotionEnabled: async () => true,
+      sendAccessibilityEvent: native.focus,
     },
     AppState: native.app,
     Switch: ({
@@ -486,7 +488,9 @@ async function usageSettings(
     );
   let renderer!: ReactTestRenderer;
   await act(async () => {
-    renderer = create(tree());
+    renderer = create(tree(), {
+      createNodeMock: (element) => (element.props as { testID?: string }).testID ?? null,
+    });
   });
   const byId = (id: string) =>
     renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
@@ -611,10 +615,10 @@ describe("Usage in iPhone Settings", () => {
         TOUCH.taskRow,
       );
       await button("usage-period-today");
-      expect(send.mock.calls[3]?.[0]).toMatchObject({ botId: null, period: "today" });
+      expect(send.mock.calls[2]?.[0]).toMatchObject({ botId: null, period: "today" });
       expect(textOf(byId("usage-counting"))).toContain("still being counted");
       await button("usage-bot-pip");
-      expect(send.mock.calls[4]?.[0]).toMatchObject({
+      expect(send.mock.calls[3]?.[0]).toMatchObject({
         botId: "pip",
         period: "today",
         detail: true,
@@ -628,19 +632,90 @@ describe("Usage in iPhone Settings", () => {
       expect(textOf(byId("usage-source-bots"))).toBe("80 tokens");
       expect(text()).toContain("Messages from other bots");
       await act(async () => byId("usage-screen").props.refreshControl.props.onRefresh());
-      expect(send.mock.calls[5]?.[0]).toMatchObject({
+      expect(send.mock.calls[4]?.[0]).toMatchObject({
         botId: "pip",
         period: "today",
         detail: true,
       });
       await button("usage-back");
-      expect(send.mock.calls[7]?.[0]).toMatchObject({ botId: null, period: "today" });
+      expect(send.mock.calls[5]?.[0]).toMatchObject({ botId: null, period: "today" });
       await button("usage-back");
       expect(() => byId("usage-screen")).toThrow();
       await button("usage-open");
-      expect(send.mock.calls[9]?.[0]).toMatchObject({ botId: null, period: "week" });
+      expect(send.mock.calls[7]?.[0]).toMatchObject({ botId: null, period: "week" });
     } finally {
       screen.dispose();
+    }
+  });
+
+  it("F-237: an absent source still has a row marked unavailable", async () => {
+    const screen = await usageSettings(async (command) => {
+      const value = readUsage(command);
+      return command.type === "readUsage" && command.botId
+        ? { ...(value as UsageReport), sources: null, detailError: "Unavailable." }
+        : value;
+    });
+    try {
+      await screen.button("usage-open");
+      await screen.button("usage-bot-pip");
+      expect(screen.text()).toContain("Messages from other bots");
+      expect(textOf(screen.byId("usage-source-bots"))).toBe("Unavailable");
+    } finally {
+      await screen.dispose();
+    }
+  });
+
+  it("F-232: a fully priced bot report names the time of its figures", async () => {
+    const asOf = Date.UTC(2026, 10, 29, 12);
+    const screen = await usageSettings(async (command) => {
+      const value = readUsage(command) as UsageReport;
+      return command.type === "readUsage" && command.botId
+        ? { ...value, figure: { ...value.figure, asOf, cost: { status: "estimate", usd: 0 } } }
+        : value;
+    });
+    try {
+      await screen.button("usage-open");
+      await screen.button("usage-bot-pip");
+      expect(textOf(screen.byId("usage-cost"))).toBe("About $0.00");
+      expect(textOf(screen.byId("usage-as-of"))).toMatch(/^as of .+/);
+    } finally {
+      await screen.dispose();
+    }
+  });
+
+  it("F-235: keeps limits across period changes and Back, and refreshes on pull", async () => {
+    const screen = await usageSettings();
+    const limits = () => screen.send.mock.calls.filter(([call]) => call.type === "readUsageLimits");
+    try {
+      await screen.button("usage-open");
+      await screen.button("usage-period-today");
+      await screen.button("usage-bot-pip");
+      await screen.button("usage-back");
+      expect(limits()).toHaveLength(1);
+      await act(async () => screen.byId("usage-screen").props.refreshControl.props.onRefresh());
+      expect(limits()).toHaveLength(2);
+    } finally {
+      await screen.dispose();
+    }
+  });
+
+  it("F-237: periods expose checked radio state and regain VoiceOver focus on Back", async () => {
+    const screen = await usageSettings();
+    native.focus.mockClear();
+    try {
+      await screen.button("usage-open");
+      await screen.button("usage-period-today");
+      expect(screen.byId("usage-period-today").props).toMatchObject({
+        accessibilityRole: "radio",
+        accessibilityState: { checked: true },
+      });
+      expect(screen.byId("usage-period-week").props.accessibilityState).toEqual({ checked: false });
+      await screen.button("usage-bot-pip");
+      expect(native.focus).not.toHaveBeenCalled();
+      await screen.button("usage-back");
+      expect(native.focus).toHaveBeenCalledExactlyOnceWith("usage-period-today", "focus");
+    } finally {
+      await screen.dispose();
     }
   });
 
@@ -773,7 +848,10 @@ describe("Usage in iPhone Settings", () => {
       expect(screen.send).toHaveBeenCalledTimes(3);
       await screen.render({
         connection: { gatewayId: "other-gateway", target: 2, connectedAt: 2 },
+        bots: [{ id: "pip", name: "Replacement bot" } as ClawtrateState["bots"][number]],
       });
+      expect(screen.text()).not.toContain("Replacement bot");
+      expect(screen.text()).toContain("pip");
       await act(async () => wait.resolve(readUsage(screen.send.mock.calls[2]![0])));
       expect(screen.text()).not.toContain("120 tokens");
       expect(screen.text()).toContain("The connection to the gateway changed.");
@@ -799,7 +877,7 @@ describe("Usage in iPhone Settings", () => {
       expect(screen.text()).not.toContain("Every bot:");
       expect(screen.send).toHaveBeenCalledTimes(3);
       await act(async () => wait.resolve(readUsage(screen.send.mock.calls[2]![0])));
-      expect(screen.send.mock.calls[4]![0]).toMatchObject({ botId: null, period: "week" });
+      expect(screen.send.mock.calls[3]![0]).toMatchObject({ botId: null, period: "week" });
       expect(screen.text()).toContain("Every bot:");
     } finally {
       screen.dispose();

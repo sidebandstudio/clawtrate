@@ -38,7 +38,9 @@ import {
   opened,
   panesFor,
   settled,
+  settledUnder,
   startedTask,
+  sameRoutineGateway,
   type Route,
 } from "./navigation.ts";
 import { panes } from "./presentation/panes.ts";
@@ -120,9 +122,11 @@ function Screens() {
 
   const keep = settled(route, state);
   if (keep !== route) setRoute(keep);
+  const keptUnder = under && settledUnder(under, state);
+  if (keptUnder !== under) setUnder(keptUnder);
   // A task a message opened over another chat that the list no longer holds: back to that chat,
   // letting go of its route and of the card it opened at.
-  const gone = dropped(route, under, state);
+  const gone = dropped(route, keptUnder, state);
   if (gone) {
     setRoute(gone);
     setUnder(null);
@@ -167,6 +171,7 @@ function Screens() {
           botId: listedBot.id,
           id: null,
           target: state.connection.target,
+          gatewayId: state.connection.gatewayId,
         })
       }
       // Archived or deleted here, its chat closes for good: a Restore doesn't reopen it.
@@ -406,7 +411,7 @@ function Screens() {
             {covered}
           </BackLayer>
         ),
-        routinePlace && routineBot && routinePlace.target === state.connection.target && (
+        routinePlace && routineBot && sameRoutineGateway(routinePlace, state.connection) && (
           <BackLayer
             key={routineKey}
             style={chatStyle}

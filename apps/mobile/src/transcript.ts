@@ -53,6 +53,7 @@ import { ENDING_WORDS, endPlaces, endingRows, type EndingRow } from "./presentat
 import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-words.ts";
 import { createKept } from "./presentation/kept.ts";
 import { isMessagedStep } from "./presentation/messaged.ts";
+import type { ChatShownRow } from "./presentation/questions.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
 import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
 import { replyCutOff, statusLineFor, type AvatarState } from "../../../packages/ui/src/live.ts";
@@ -110,6 +111,16 @@ export type ChatRow =
   | ({ kind: "running"; id: string } & RunningLine)
   /** How a run ended: the stop's note or the failed turn's card, then its run line. */
   | EndingRow;
+
+/** The row a tap on the status line brings into view. */
+export function runningActionRow(rows: readonly ChatShownRow[], callId: string | null) {
+  if (callId === null) return undefined;
+  return rows.find(
+    (row) =>
+      (row.kind === "action" && row.calls.some((call) => call.id === callId)) ||
+      (row.kind === "messaged" && row.callId === callId),
+  );
+}
 
 /**
  * The status line of a run going on now (conversation.md, section 5): what it is doing, in the

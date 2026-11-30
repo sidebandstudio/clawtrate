@@ -105,6 +105,19 @@ describe("the message search", () => {
     search.dispose();
   });
 
+  it("F-240: a queued query never reaches the replacement gateway before Search redraws", async () => {
+    const { search, asked, now } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    search.type("disk full");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    expect(asked).toHaveLength(1);
+    now.state = at({ gatewayId: "gateway-b", connectedAt: 2 });
+    asked[0]!.answer(REPLY);
+    await flush();
+    expect(asked).toHaveLength(1);
+  });
+
   it("asks nothing for an empty field, or one of spaces", async () => {
     const { search, asked } = searching();
     search.type("   ");

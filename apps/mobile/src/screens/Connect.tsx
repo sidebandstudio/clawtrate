@@ -258,11 +258,11 @@ export function UseAnotherGateway({
     const forgotten = await forgetGateway(send, gatewayUrl, onForgotten, {
       // The words and the files written for it, how this phone arranged its bots, and what it
       // read there.
-      forget: () => {
+      forget: async () => {
         attached.forget();
-        arrangements.forget();
         if (gatewayId !== null) reads.forget(gatewayId);
-        return drafts.forget();
+        await drafts.forget();
+        arrangements.forget();
       },
     });
     pending.current = false;

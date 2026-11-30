@@ -189,6 +189,7 @@ export function Settings({
   const [licenses, setLicenses] = useState(false);
   const [usage, setUsage] = useState<{
     botId: string | null;
+    botName?: string;
     period: UsagePeriod;
     overview?: UsageSnapshot;
   } | null>(null);
@@ -408,10 +409,11 @@ export function Settings({
         state={state}
         now={now}
         botId={selection.botId}
+        botName={selection.botName}
         period={selection.period}
         {...(preview ? { preview } : {})}
         onPeriod={(period) => setUsage({ ...selection, period })}
-        onBot={(botId, overview) => setUsage({ ...selection, botId, overview })}
+        onBot={(botId, botName, overview) => setUsage({ ...selection, botId, botName, overview })}
       />
     </SafeAreaView>
   );
