@@ -897,7 +897,7 @@ test.describe("1440", () => {
     );
   });
 
-  test("F-193: the bot shortcut opens the selected bot's conversation from Routines", async ({
+  test("F-193: the bot shortcut opens the selected bot's main conversation from Routines", async ({
     page,
   }) => {
     await openFixture(page, "scene=main&bot=otto&task=agent:otto:disk-space&routines=on", "light");
@@ -906,9 +906,10 @@ test.describe("1440", () => {
     // The rail's order is recent activity, so ⌘1 targets the selected bot itself.
     await page.keyboard.press("ControlOrMeta+1");
     await expect(view(page)).toHaveCount(0);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-      "Disk almost full on the media box",
-    );
+    // A bot shortcut opens the bot's main conversation, also the open bot's
+    // (docs/design/bot-opens-main.md): Otto has none on the gateway yet, so it is empty.
+    await expect(page.locator(".title-pill")).toHaveAccessibleName("Otto. Show details.");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing here yet");
   });
 
   test("the view has Back to the conversation, closes Work, and returns focus to the Routines button", async ({
