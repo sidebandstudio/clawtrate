@@ -2006,6 +2006,49 @@ button.b-open > .icon {
   overflow-wrap: anywhere;
 }
 
+/* Settings › OpenClaw's foot: changes waiting for one Save and restart (gateway-settings.md
+   sections 5 and 7). */
+.b-settings-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm);
+}
+
+.b-settings-foot-line,
+.b-settings-since {
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  overflow-wrap: anywhere;
+}
+
+.b-settings-foot-line:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+.b-settings-foot-row,
+.b-settings-since {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.b-settings-foot-row > span,
+.b-settings-since > span {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.b-settings-issue {
+  margin: 0;
+  color: var(--danger);
+}
+
 /* Settings › OpenClaw's parts, once there are two (gateway-settings.md section 3). */
 .b-parts {
   display: flex;
