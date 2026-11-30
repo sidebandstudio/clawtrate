@@ -179,6 +179,10 @@ export async function startHostRuntime(options: {
     },
     ...(options.readOnly ? { readOnly: true } : {}),
     ...(options.localConnect ? { localConnect: options.localConnect } : {}),
+    // A task's own model and effort, in its Details (F-045). A change waiting for its turn never
+    // holds, delays or reorders a message here.
+    taskModelSettings: true,
+    taskModelHoldsSends: false,
   });
   const devOnly = options.devOnly ? dev : null;
   if (devOnly) {

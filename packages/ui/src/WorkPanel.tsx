@@ -9,6 +9,7 @@ import {
   type Task,
   type Transcript,
 } from "@clawtrate/core";
+import { TaskModel, taskModelRef } from "./TaskModel.tsx";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Avatar } from "./Avatar.tsx";
 import { EditPicture } from "./bots/EditPicture.tsx";
@@ -235,8 +236,19 @@ export function WorkPanel({
           {task ? (
             <>
               <p className="work-task">{task.title}</p>
+              {bot && taskModelRef(task) && (
+                <TaskModel
+                  bot={bot}
+                  task={task}
+                  transcript={transcript}
+                  connection={connection}
+                  interactive={interactive}
+                  visible={tab === "details"}
+                  announce={announce}
+                />
+              )}
               <dl className="facts">
-                {bot?.model && (
+                {bot?.model && !taskModelRef(task) && (
                   <div>
                     <dt>Model</dt>
                     <dd>{bot.model}</dd>
