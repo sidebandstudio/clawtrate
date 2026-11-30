@@ -210,6 +210,51 @@
   text-align: center;
 }
 
+/* new: a bot's job in its Settings: one row whose text wraps, changed in place. */
+.b-job-fact > div {
+  align-items: flex-start;
+  padding-block: 11px;
+}
+
+.b-job-fact dd {
+  flex: 1;
+  white-space: normal;
+  text-align: right;
+}
+
+.b-job-text {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+button.b-job-text {
+  cursor: text;
+}
+
+.b-job-text[data-empty] {
+  color: var(--text-faint);
+}
+
+/* new: what the bot is for, in a sentence or two, under its name. */
+.b-job {
+  display: block;
+  height: auto;
+  min-height: 72px;
+  padding: 12px 18px;
+  border-radius: var(--radius-lg, 18px);
+  font: inherit;
+  font-size: var(--text-base);
+  line-height: 1.45;
+  resize: none;
+}
+
 .b-label {
   margin: 20px 2px 8px;
   font-size: var(--text-sm);
