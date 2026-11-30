@@ -197,6 +197,20 @@ export const stampPattern = (at: number) =>
 export const see = (selector: Selector | string): Step => ({ assertVisible: selector });
 export const notSee = (selector: Selector | string): Step => ({ assertNotVisible: selector });
 export const tap = (selector: Selector | string): Step => ({ tapOn: selector });
+
+/** Open the bot's task list through its conversation. */
+export const openBotTasks = (botId: string): Step[] => [
+  tap({ id: `bot-${botId}` }),
+  tap({ id: "conversation-tasks" }),
+];
+
+/** Back from the list, through the bot's conversation, to Home. */
+export const backToBots = (): Step[] => [
+  tap({ id: "back" }),
+  waitFor({ id: "conversation-tasks" }),
+  tap({ id: "back", text: "Back to bots" }),
+];
+
 export const waitFor = (selector: Selector | string, ms = 60_000): Step => ({
   extendedWaitUntil: { visible: selector, timeout: ms },
 });
