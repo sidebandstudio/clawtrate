@@ -20,7 +20,13 @@ import {
   GatewayProtocolRequestTimeoutError,
 } from "@openclaw/gateway-client/browser";
 import { AdminNeededError, identityFile, isCertainRefusal } from "./accounts-engine.ts";
-import { formatModelRef, parseModelRef, readModelConfig, type ModelRef } from "./accounts.ts";
+import {
+  formatModelRef,
+  parseModelRef,
+  readModelConfig,
+  type CatalogModel,
+  type ModelRef,
+} from "./accounts.ts";
 import { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import { MAX_REASON_CHARS } from "./machines.ts";
@@ -386,6 +392,13 @@ export type BotCopyContext = {
   pause?(ms: number): Promise<void>;
   /** The gateway's accounts, read now, with whose store keeps each. Throws when unread. */
   accounts(): Promise<CopyAccount[]>;
+  /**
+   * The gateway's models as the account read has them on this connection, read first when they
+   * haven't been (`models.list`, beside which the gateway refuses another): the rows, and the
+   * providers whose list was cut. Null when that read didn't work. Without it, the check asks
+   * `models.list` itself.
+   */
+  catalog?(): Promise<ImportCatalog | null>;
   /** Keep what this host made: only a copy kept here is read or written again. */
   remember(made: MadeCopy): void;
   recall(botId: string): MadeCopy | null;
@@ -1432,7 +1445,49 @@ export type ImportModelCheck = {
   defaultModel: string | null;
 };
 
-/** The review's read: `models.list` and the default model (`operator.read`); nothing written. */
+/** The gateway's models, as the account read found them: its rows, and the providers it cut. */
+export type ImportCatalog = { models: readonly CatalogModel[]; cut: readonly string[] };
+
+/**
+ * The file's model in this gateway's models, read once they are (null), or "unread" when the
+ * read failed or can't tell: a model past a cut list may be there.
+ */
+async function listedModel(
+  ctx: BotCopyContext,
+  ref: ModelRef | null,
+): Promise<{ levels: string[] | null } | null | "unread"> {
+  if (ctx.catalog) {
+    const catalog = await ctx.catalog().catch(() => null);
+    if (catalog === null) return "unread";
+    const row = catalog.models.find(
+      (each) => each.provider === ref?.provider && each.id === ref?.model,
+    );
+    if (row) return { levels: row.levels.length > 0 ? [...row.levels] : null };
+    return ref !== null && catalog.cut.includes(ref.provider) ? "unread" : null;
+  }
+  try {
+    const answer = rec(await ctx.request("models.list", {}));
+    if (!Array.isArray(answer.models)) return "unread";
+    const row = answer.models
+      .map(rec)
+      .find((each) => each.provider === ref?.provider && each.id === ref?.model);
+    if (!row) return null;
+    return {
+      levels: Array.isArray(row.thinkingLevels)
+        ? row.thinkingLevels
+            .map((level) => str(rec(level).id) ?? str(level))
+            .filter((id) => id !== null)
+        : null,
+    };
+  } catch {
+    return "unread";
+  }
+}
+
+/**
+ * The review's read: the gateway's models and the default model (`operator.read`); nothing
+ * written. "Left out" (`unlisted`) only from a read that worked; a read that didn't is `unknown`.
+ */
 export async function checkImportModel(
   ctx: BotCopyContext,
   model: string | null,
@@ -1444,25 +1499,13 @@ export async function checkImportModel(
     .catch(() => null);
   if (model === null)
     return { model: "none", effort: effort === null ? "none" : "refused", defaultModel };
-  const ref = parseModelRef(model);
-  let listed: RawRecord | undefined;
-  try {
-    const answer = rec(await ctx.request("models.list", {}));
-    if (!Array.isArray(answer.models)) throw new Error("no models");
-    listed = answer.models
-      .map(rec)
-      .find((each) => each.provider === ref?.provider && each.id === ref?.model);
-  } catch {
+  const listed = await listedModel(ctx, parseModelRef(model));
+  if (listed === "unread")
     return { model: "unknown", effort: effort === null ? "none" : "unknown", defaultModel };
-  }
-  if (!listed)
+  if (listed === null)
     return { model: "unlisted", effort: effort === null ? "none" : "refused", defaultModel };
   if (effort === null) return { model: "listed", effort: "none", defaultModel };
-  const levels = Array.isArray(listed.thinkingLevels)
-    ? listed.thinkingLevels
-        .map((level) => str(rec(level).id) ?? str(level))
-        .filter((id) => id !== null)
-    : null;
+  const levels = listed.levels;
   return {
     model: "listed",
     effort: levels === null ? "unknown" : levels.includes(effort) ? "offered" : "refused",
@@ -1470,7 +1513,15 @@ export async function checkImportModel(
   };
 }
 
-export type ImportRequest = { stamp: ReadStamp; name: string };
+export type ImportRequest = {
+  stamp: ReadStamp;
+  name: string;
+  /** The person chose to go on without the file's model when the models couldn't be read. */
+  withoutModel?: boolean;
+};
+
+export const IMPORT_MODELS_UNREAD =
+  "Clawtrate couldn't read this gateway's models, so it can't check the file's model.";
 
 /**
  * Add Bot: the file is read again here, in its order, untrusted, whatever the page made of it.
@@ -1502,10 +1553,15 @@ export async function importBot(
     const read = await ctx.readBots();
     before = new Set(agentsOf(read.result).map((each) => String(each.id)));
     defaults = defaultsOf(configOf(await ctx.request("config.get", {})));
-    check = await checkImportModel(ctx, file.model, file.effort);
+    check =
+      request.withoutModel === true
+        ? { model: "unlisted", effort: "none", defaultModel: defaults.model }
+        : await checkImportModel(ctx, file.model, file.effort);
   } catch (error) {
     return notSent(`${errorText(error).replace(/\.$/, "")}. Nothing was made.`);
   }
+  // Nothing is made with the model unchecked, unless the person chose to go on without it.
+  if (check.model === "unknown") return notSent(`${IMPORT_MODELS_UNREAD} Nothing was made.`);
   const wanted: Wanted[] = [];
   const add = (key: CopyRowKey, value: unknown) =>
     wanted.push({ key, value, requested: describe(key, value, defaults) });
