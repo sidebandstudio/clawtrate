@@ -8,7 +8,8 @@
 // is given a made-up plain local address with its own CLI (`gateway.remote.url`, which a gateway in
 // local mode only names in its codes), and no code is shown: Clawtrate's phone refuses one. Then
 // that address is removed and a made-up encrypted public origin set, and the gateway makes limited
-// codes; a stamp read on the connection before the gateway restarted makes none. The
+// codes; once the desktop's connection drops and it reconnects to the same gateway, a stamp read
+// on the earlier connection makes no code and reads no use. The
 // phone is Clawtrate's core client in this process, redeeming the code; every development
 // instance keeps local auto-approval off, so its request waits as one from a phone does, and the
 // desktop approves it by the phone's own code. A device that says it is OpenClaw's own phone app
@@ -129,20 +130,25 @@ async function config(...args: string[]) {
   expect(changed.status).toBe(0);
 }
 
-/** Ask for a code until the gateway answers with anything but loopback, on a live connection. */
-async function codeAfterOrigin(): Promise<Awaited<ReturnType<SetupController["phoneCode"]>>> {
-  let last: Awaited<ReturnType<SetupController["phoneCode"]>> | null = null;
+type Answer = Awaited<ReturnType<SetupController["phoneCode"]>>;
+
+/**
+ * Ask for a code until the gateway, having taken its new setting, gives an answer of `kind`, on a
+ * live connection; the answer's kind alone is compared, never the answer.
+ */
+async function answerOf(kind: Answer["kind"]): Promise<Answer> {
+  let last: Answer | null = null;
   await expect
     .poll(
       async () => {
         if (!desktop.state.connection.canAdmin) return "waiting";
         const answer = await setup.phoneCode(stampNow()).catch(() => null);
-        if (answer && answer.kind !== "loopback" && answer.kind !== "ended") last = answer;
-        return last ? "answered" : "waiting";
+        if (answer?.kind === kind) last = answer;
+        return last ? kind : (answer?.kind ?? "waiting");
       },
       { timeout: 120_000, intervals: [2000] },
     )
-    .toBe("answered");
+    .toBe(kind);
   return last!;
 }
 
@@ -222,20 +228,28 @@ test("F-506: a plain local address gives no code that Clawtrate's phone would re
   test.setTimeout(240_000);
   await config("set", "gateway.remote.url", PLAIN_ADDRESS);
   // The gateway takes its new setting, restarting if it must; the desktop reconnects by itself.
-  expect((await codeAfterOrigin()).kind).toBe("unusable-address");
+  await answerOf("unusable-address");
 });
 
 test("F-506: with an encrypted address, the gateway makes a limited code, and a phone's request is approved here by its own code", async () => {
   test.setTimeout(240_000);
-  // A stamp read on the connection before the gateway restarts with its new address.
-  const before = stampNow();
   await config("unset", "gateway.remote.url");
   await config("set", "gateway.publicOrigin", ORIGIN);
-  const answer = await codeAfterOrigin();
-  expect(answer.kind).toBe("made");
-  const made = (answer as Extract<typeof answer, { kind: "made" }>).code;
-  // A code belongs to one connection: the stamp of the earlier one makes none.
-  expect(desktop.state.connection.connectedAt === before.connectedAt).toBe(false);
+  const answer = await answerOf("made");
+  const made = (answer as Extract<Answer, { kind: "made" }>).code;
+  // A code belongs to one connection: after a drop and a reconnect to the same gateway, the stamp
+  // of the earlier connection makes none and reads nothing.
+  const before = stampNow();
+  proxy.drop();
+  await expect
+    .poll(
+      () =>
+        desktop.state.connection.canAdmin &&
+        desktop.state.connection.gatewayId === before.gatewayId &&
+        desktop.state.connection.connectedAt !== before.connectedAt,
+      { timeout: 60_000 },
+    )
+    .toBe(true);
   const madeBefore = asked.length;
   expect((await setup.phoneCode(before)).kind).toBe("ended");
   expect(asked.length).toBe(madeBefore);
