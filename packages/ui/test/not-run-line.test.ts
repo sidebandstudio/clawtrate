@@ -955,7 +955,7 @@ describe("F-480: #1314: a task's first message the gateway failed while the task
     expect(html).not.toContain("session changed before");
   });
 
-  it("with no Try again on offer, the reason ends without \"Try again.\"", () => {
+  it('with no Try again on offer, the reason ends without "Try again."', () => {
     const row = { lastRunId: "run-a", lastRunError: SAID, status: "failed" };
     // No brief in history, so nothing to send; and a message that went to another gateway.
     const noBrief = transcriptOf([failedRow("run-a", 2)], row);

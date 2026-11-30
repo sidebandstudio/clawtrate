@@ -3425,5 +3425,4 @@ describe("F-480: #1314: a task's first message the gateway failed while the task
       client.stop();
     }
   });
-
 });
