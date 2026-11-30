@@ -3,7 +3,7 @@
 // `agents.files.set`, held to the hash that file was read with, or to its absence. Clawtrate's own
 // guide section at the top of `AGENTS.md` (`guides.ts`) isn't the person's to edit: it stays out
 // of the text shown and is written back in front of it as it was read. A file is the bot's and the
-// person's text: it is only ever drawn as text, and one past `MAX_INSTRUCTION_BYTES` is shown, not
+// person's text: it is only ever drawn as text, and one past `MAX_INSTRUCTION_EDIT_BYTES` is shown, not
 // offered for editing, so no save can cut it. Nothing is kept here.
 
 import { sha256Hex, utf8Bytes } from "./bytes.ts";
@@ -13,7 +13,7 @@ import { asRecord } from "./mapping.ts";
 import { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 
 /** A file longer than this is shown cut, and not offered for editing. */
-export const MAX_INSTRUCTION_BYTES = 64 * 1024;
+export const MAX_INSTRUCTION_EDIT_BYTES = 64 * 1024;
 /** How much of a file too long to edit is shown. */
 export const INSTRUCTION_PREVIEW_CHARS = 4_000;
 
@@ -28,7 +28,7 @@ export type InstructionRead = {
   guide: string;
   /** What the person sees and edits: the file without Clawtrate's section. */
   text: string;
-  /** Past `MAX_INSTRUCTION_BYTES`: `text` is its first part, and it isn't offered for editing. */
+  /** Past `MAX_INSTRUCTION_EDIT_BYTES`: `text` is its first part, and it isn't offered for editing. */
   tooLong: boolean;
   lines: number;
   updatedAt: number | null;
@@ -84,7 +84,7 @@ export function instructionOf(
     };
   if (typeof file.content !== "string" || !isHash(file.hash))
     throw new Error(`The gateway did not return ${name} whole.`);
-  const tooLong = utf8Length(file.content) > MAX_INSTRUCTION_BYTES;
+  const tooLong = utf8Length(file.content) > MAX_INSTRUCTION_EDIT_BYTES;
   const { guide, text } = tooLong
     ? { guide: "", text: file.content }
     : splitGuide(name, file.content);
@@ -143,7 +143,7 @@ export async function writeInstruction(
   },
 ): Promise<InstructionWrite> {
   if (!INSTRUCTION_FILES.includes(name)) throw new Error("Unknown instruction file.");
-  if (utf8Length(content) > MAX_INSTRUCTION_BYTES)
+  if (utf8Length(content) > MAX_INSTRUCTION_EDIT_BYTES)
     throw new Error(`${name} is too long to save from here.`);
   const sent = sha256Hex(utf8Bytes(content));
   const readNow = async () => {

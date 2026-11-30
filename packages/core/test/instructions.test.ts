@@ -11,7 +11,7 @@ import { GUIDES_SECTION, withSection } from "../src/guides.ts";
 import {
   instructionContent,
   instructionOf,
-  MAX_INSTRUCTION_BYTES,
+  MAX_INSTRUCTION_EDIT_BYTES,
   readInstructions,
   writeInstruction,
 } from "../src/instructions.ts";
@@ -199,12 +199,12 @@ describe("F-040: a bot's instructions", () => {
   });
 
   it("F-040: a file past its bound is shown cut and not offered for editing; no save can send one", async () => {
-    const big = "rule\n".repeat(MAX_INSTRUCTION_BYTES / 4);
+    const big = "rule\n".repeat(MAX_INSTRUCTION_EDIT_BYTES / 4);
     const gw = gateway({ "AGENTS.md": big, "SOUL.md": null });
     const [agents] = await readInstructions(gw.request, "pip");
     expect(agents!.tooLong).toBe(true);
     expect(agents!.text.length).toBeLessThan(big.length);
-    expect(agents!.lines).toBe(MAX_INSTRUCTION_BYTES / 4);
+    expect(agents!.lines).toBe(MAX_INSTRUCTION_EDIT_BYTES / 4);
     await expect(
       writeInstruction(gw.request, "pip", "AGENTS.md", big, agents!.hash, gw.options),
     ).rejects.toThrow("AGENTS.md is too long to save from here.");
