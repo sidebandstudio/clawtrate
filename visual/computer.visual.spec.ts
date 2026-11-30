@@ -236,12 +236,6 @@ const SCENES: Scene[] = [
     },
   },
   {
-    name: "computer-offline",
-    rows: "F-150",
-    query: `${OTTO_COMPUTER}&computer=offline`,
-    ready: (page) => expect(panel(page).getByTestId("computer-offline")).toBeVisible(),
-  },
-  {
     // The gateway's desktop, on the page where Otto's machine is set (moved there, #1440).
     name: "runs-on-desktop-preparefail",
     rows: "F-150",

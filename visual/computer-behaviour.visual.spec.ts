@@ -732,7 +732,8 @@ test.describe("the computer button, recovery and the machine", () => {
     await page.getByRole("tab", { name: "Computer" }).click();
     await tileReady(page);
     expect(await sentOf(page, "computerShow")).toHaveLength(1);
-    expect((await sentOf(page, "readMachine")).length).toBeGreaterThan(0);
+    // The machine is no longer the tab's (#1440): it is never read here.
+    expect(await sentOf(page, "readMachine")).toEqual([]);
   });
 
   test("F-139: a task that never used the browser has no computer button", async ({ page }) => {
@@ -1403,7 +1404,7 @@ test.describe("the Computer tab shows the computer and nothing else (#1440)", ()
   }) => {
     await openFixture(page, OTTO_COMPUTER, "light");
     const tab = computerPanel(page);
-    await expect(tab.getByRole("heading", { name: "Screen" })).toBeVisible();
+    await expect(tab.getByRole("heading", { name: "Screen", exact: true })).toBeVisible();
     for (const name of ["Machine", "Recent actions", "Commands"])
       await expect(tab.getByRole("heading", { name })).toHaveCount(0);
     await page.waitForTimeout(300);
