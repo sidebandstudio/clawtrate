@@ -802,7 +802,7 @@ describe("F-048 nothing that can hold a secret or a place of the source's own is
       scope: "agent",
       workspaceAccess: "ro",
       docker: { env: { TOKEN: SECRETS[0] }, setupCommand: `echo ${SECRETS[1]}` },
-      ssh: { target: "builder@box.invalid", identityFile: SECRETS[2] },
+      ssh: { target: "box.invalid", identityFile: SECRETS[2] },
     },
     tools: {
       deny: ["browser"],
