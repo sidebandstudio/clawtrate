@@ -230,6 +230,8 @@ export function Home({
   const listedRows = [...model.rows, ...model.sections.flatMap((section) => section.rows)];
   if (swiped !== null && !listedRows.some((row) => row.bot.id === swiped)) setSwiped(null);
   const [hiddenOpen, setHiddenOpen] = useState(false);
+  // The section goes with its last bot, and comes back folded.
+  if (hiddenOpen && model.hidden.length === 0) setHiddenOpen(false);
   const everyBotHidden =
     model.hidden.length > 0 &&
     model.pinned.length === 0 &&

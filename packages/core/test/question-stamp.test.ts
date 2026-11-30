@@ -201,8 +201,10 @@ describe("an answer stamped with the gateway its card was shown on (#57)", () =>
       await listed.promise;
       return { questions: [...open.values()] };
     };
+    // The retry's own read of the list, not one made as the task opened.
+    const reads = gateway.calls("question.list").length;
     const retry = client.answerQuestion(KEY, ASK, { color: ["Teal"] }, { stamp: stamp() });
-    await until(() => gateway.calls("question.list").length > 0 && card().submitting);
+    await until(() => gateway.calls("question.list").length > reads && card().submitting);
     // Another device answers while the list is read, and the list no longer has it.
     open.clear();
     gateway.emit("question.resolved", {
@@ -321,8 +323,10 @@ describe("an answer stamped with the gateway its card was shown on (#57)", () =>
     };
     const left = createBridgeSession(client);
     await left.apply({ type: "openSession", key: KEY });
+    // The retry's own read of the list, not one the session's opening made.
+    const reads = gateway.calls("question.list").length;
     const retried = answer(left);
-    await until(() => gateway.calls("question.list").length > 0);
+    await until(() => gateway.calls("question.list").length > reads);
     await left.apply({ type: "closeSession", key: KEY });
     listed.resolve();
     await expect(retried).rejects.toThrow();

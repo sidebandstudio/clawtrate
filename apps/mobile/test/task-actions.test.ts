@@ -28,6 +28,7 @@ import {
   shownArchived,
   shownTitle,
   spokenTaskWords,
+  stillGone,
   stillOn,
   taskSheet,
   type Renaming,
@@ -156,6 +157,7 @@ describe("a sheet bound to the gateway its list was read on", () => {
 describe("a rename's title", () => {
   const sending: Renaming = {
     key: "agent:otto:disk",
+    sessionId: "s-disk",
     label: "Disk check",
     from: "Disk space",
     status: "sending",
@@ -180,6 +182,13 @@ describe("a rename's title", () => {
     // While this phone's is on its way, its own name shows.
     expect(shownTitle(task({ title: "Renamed on the desktop" }), [sending])).toBe("Disk check");
     expect(pendingRenames([sending], [])).toEqual([sending]);
+  });
+
+  it("a rename waiting on its answer names only its session: another under the same key keeps its own title", () => {
+    const replaced = task({ sessionId: "s-new", title: "Fresh start" });
+    expect(shownTitle(replaced, [sending])).toBe("Fresh start");
+    expect(shownTitle(replaced, [{ ...sending, status: "sent" }])).toBe("Fresh start");
+    expect(shownTitle(task(), [sending])).toBe("Disk check");
   });
 
   it("a name is one line, trimmed, as the gateway keeps it", () => {
@@ -208,6 +217,9 @@ describe("after a task leaves the list", () => {
     const gone = new Map([["agent:otto:old", 5]]);
     expect(shownArchived([row(5)], gone)).toEqual([]);
     expect(shownArchived([row(9)], gone)).toEqual([row(9)]);
+    // A read that still lists it keeps it gone; one that doesn't lets that go.
+    expect(stillGone(gone, [row(5)])).toBe(gone);
+    expect(stillGone(gone, [])).toEqual(new Map());
   });
 });
 

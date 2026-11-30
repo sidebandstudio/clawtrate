@@ -335,8 +335,8 @@ async function attachNotes(drawn: Drawn) {
 const holdOn = (drawn: Drawn, id: string) =>
   act(async () => {
     const bubble = one(drawn, id);
-    bubble.props.onPressIn();
-    bubble.props.onLongPress();
+    bubble.props.onPressIn({ nativeEvent: {} });
+    bubble.props.onLongPress({ nativeEvent: {} });
   });
 /** Everything a control and what is in it show and say. */
 const wordsOf = (node: ReactTestInstance) =>
@@ -434,7 +434,7 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     expect(actionsOf(one(drawn, "mode-word"))).toEqual(items);
     expect(actionsOf(one(drawn, "send"))).toEqual(items);
     // Touch and hold on Send opens the same sheet.
-    await act(async () => one(drawn, "send").props.onLongPress());
+    await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
     expect(sheet().options).toEqual([...items.map((l, i) => (i ? l : `✓ ${l}`)), "Cancel"]);
     client.stop();
   });
@@ -475,7 +475,7 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     await type(drawn, "Plan Sunday");
     expect(all(drawn, "mode-word")).toHaveLength(0);
     expect(actionsOf(one(drawn, "send"))).toEqual(["Send", "Start as new task"]);
-    await act(async () => one(drawn, "send").props.onLongPress());
+    await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
     expect(sheet().options).toEqual(["Send", "Start as new task", "Cancel"]);
     await choose("Send");
     await settle(() => gateway.calls("chat.send").length === 1);
@@ -516,7 +516,7 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     expect(field(drawn).props.value).toBe("Later");
     await named();
     // Gone from the screen: a choice from its sheet does nothing.
-    await act(async () => one(drawn, "send").props.onLongPress());
+    await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
     act(() => drawn.renderer.unmount());
     await choose("Start as new task");
     expect(of(drawn, "createTask")).toEqual([]);
@@ -529,7 +529,7 @@ describe("F-061 F-096: a Send goes as it was pressed", () => {
     const { client, gateway, transcript } = await plain();
     const drawn = await draw(client);
     await type(drawn, "Plan Sunday");
-    await act(async () => one(drawn, "send").props.onLongPress());
+    await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
     await runStarts(gateway);
     await settle(() => transcript().runs.length === 1);
     await choose("Send");
@@ -556,6 +556,27 @@ describe("F-061 F-096: a Send goes as it was pressed", () => {
     expect(texts(drawn, "composer-notice")).toEqual([CHANGED]);
     expect(field(drawn).props.value).toBe("With the map");
     expect(all(drawn, "attached-file")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("a steer with a file, its run ending and another starting while the file is read, sends nothing into the new run", async () => {
+    const { client, gateway, transcript } = await plain();
+    const drawn = await draw(client);
+    await working(drawn, transcript);
+    await type(drawn, "With the map");
+    await attachNotes(drawn);
+    expect(textOf(one(drawn, "mode-word"))).toBe("Steer");
+    const read = deferred<void>();
+    drawn.pickers.hold = read.promise;
+    await press(one(drawn, "send"));
+    gateway.emit("chat", { runId: "run-1", sessionKey: KEY, seq: 2, state: "final" });
+    await runStarts(gateway);
+    await settle(() => transcript().runs.some((run) => run.id === "run-x"));
+    await act(async () => read.resolve());
+    await settle(() => all(drawn, "composer-notice").length === 1);
+    expect(of(drawn, "sendMessage")).toHaveLength(1);
+    expect(texts(drawn, "composer-notice")).toEqual([CHANGED]);
+    expect(field(drawn).props.value).toBe("With the map");
     client.stop();
   });
 
@@ -594,6 +615,19 @@ describe("F-061 F-096: a Send goes as it was pressed", () => {
     expect(transcript().outbox[0]).toMatchObject({ mode: "queue" });
     client.stop();
   });
+  it("Hold until you answer, chosen after Queue, takes the Queue back: the message is held, not queued", async () => {
+    const { client, transcript } = await asked();
+    const drawn = await draw(client);
+    await type(drawn, "Then pack");
+    await press(one(drawn, "mode-word"));
+    await choose("Queue after this turn");
+    await press(one(drawn, "mode-word"));
+    await choose("✓ Hold until you answer");
+    await press(one(drawn, "send"));
+    await settle(() => transcript().outbox[0]?.status === "held");
+    expect(of(drawn, "sendMessage")).toMatchObject([{ text: "Then pack", mode: "auto" }]);
+    client.stop();
+  });
 });
 
 describe("F-282: Start as new task", () => {
@@ -601,7 +635,7 @@ describe("F-282: Start as new task", () => {
     const { client, gateway, transcript } = await plain();
     const drawn = await draw(client);
     await type(drawn, "Plan Sunday");
-    await act(async () => one(drawn, "send").props.onLongPress());
+    await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
     await choose("Start as new task");
     await settle(() => gateway.calls("chat.send").length === 1);
     expect(of(drawn, "createTask")).toEqual([
@@ -653,7 +687,7 @@ describe("F-282: Start as new task whose answer doesn't come", () => {
     gateway.handlers["sessions.create"] = () => made.promise;
     const drawn = await draw(client);
     await type(drawn, "Plan Sunday");
-    await act(async () => one(drawn, "send").props.onLongPress());
+    await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
     await choose("Start as new task");
     await settle(() => client.state.creations[0]?.status === "checking");
     await act(() => sleep(20));
@@ -686,7 +720,7 @@ describe("F-282: Start as new task whose answer doesn't come", () => {
     const drawn = await draw(client);
     act(() => drawn.drafts.setChip(draftKey(client.state.connection, KEY), WEATHER));
     await type(drawn, "Rain on Sunday?");
-    await act(async () => one(drawn, "send").props.onLongPress());
+    await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
     await choose("Start as new task");
     await settle(() => client.state.creations[0]?.status === "checking");
     expect(field(drawn).props.value).toBe("");
@@ -705,7 +739,7 @@ describe("F-282: Start as new task whose answer doesn't come", () => {
     gateway.handlers["sessions.create"] = () => made.promise;
     const drawn = await draw(client);
     await type(drawn, "Plan Sunday");
-    await act(async () => one(drawn, "send").props.onLongPress());
+    await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
     await choose("Start as new task");
     // A reply chosen while the task is made stays.
     await holdOn(drawn, "turn-bot");
@@ -716,7 +750,7 @@ describe("F-282: Start as new task whose answer doesn't come", () => {
     // Pressed with it, it goes with the draft.
     gateway.handlers["sessions.create"] = () => ({ ok: true, key: `${FRESH}-2`, sessionId: "s-2" });
     await type(drawn, "Also Monday");
-    await act(async () => one(drawn, "send").props.onLongPress());
+    await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
     await choose("Start as new task");
     await settle(() => all(drawn, "reply-bar").length === 0);
     client.stop();
@@ -735,8 +769,8 @@ describe("F-280 F-281 F-421: waiting messages' buttons", () => {
     await settle(() => transcript().outbox[1]?.status === "queued");
     const now = one(drawn, "outgoing-sendQueuedNow");
     await act(async () => {
-      now.props.onPress();
-      now.props.onPress();
+      now.props.onPress({ nativeEvent: {} });
+      now.props.onPress({ nativeEvent: {} });
     });
     await settle(() => gateway.calls("chat.send").length === 2);
     expect(of(drawn, "sendQueuedNow")).toHaveLength(1);
@@ -782,12 +816,14 @@ describe("F-280 F-281 F-421: waiting messages' buttons", () => {
     await settle(() => transcript().outbox.filter((m) => m.status === "queued").length === 2);
     // The history read again after the reconnect is held, so the run still goes.
     gateway.handlers["chat.history"] = () => new Promise(() => {});
-    const sendNow = all(drawn, "outgoing-sendQueuedNow")[0]!.props.onPress as () => void;
+    const sendNow = all(drawn, "outgoing-sendQueuedNow")[0]!.props.onPress as (
+      event: unknown,
+    ) => void;
     const named = await reconnecting(client, gateway);
     // While it says who it is, the rows offer only what sends nothing; a press already on its way
     // sends nothing either.
     expect(all(drawn, "outgoing-sendQueuedNow")).toHaveLength(0);
-    await act(async () => sendNow());
+    await act(async () => sendNow({ nativeEvent: {} }));
     expect(of(drawn, "sendQueuedNow")).toEqual([]);
     expect(texts(drawn, "outgoing-note")).toEqual([COMPOSER_WORDS.naming]);
     expect(native.announced).toContain(COMPOSER_WORDS.naming);
@@ -831,8 +867,8 @@ describe('Edit on a held message (conversation.md, section 15, "The shelf")', ()
     const drawn = await draw(client);
     await act(async () => {
       const bubble = one(drawn, "turn-bot");
-      bubble.props.onPressIn();
-      bubble.props.onLongPress();
+      bubble.props.onPressIn({ nativeEvent: {} });
+      bubble.props.onLongPress({ nativeEvent: {} });
     });
     await choose("Reply");
     act(() => drawn.drafts.setChip(draftKey(client.state.connection, KEY), WEATHER));
@@ -908,6 +944,80 @@ describe('Edit on a held message, its files and its reply (conversation.md, sect
     await press(one(drawn, "outgoing-takeBackMessage"));
     await settle(() => field(drawn).props.value === "Take the map");
     expect(all(drawn, "attached-file")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("files copied while the app left the front take nothing back: the message stays held, and Edit in front brings it back", async () => {
+    const { client, transcript } = await asked();
+    const drawn = await draw(client);
+    await type(drawn, "Take the map");
+    await attachNotes(drawn);
+    await press(one(drawn, "send"));
+    await settle(() => transcript().outbox[0]?.status === "held");
+    const copied = deferred<void>();
+    drawn.pickers.hold = copied.promise;
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    native.app.currentState = "background";
+    await act(async () => copied.resolve());
+    await act(() => sleep(20));
+    native.app.currentState = "active";
+    expect(of(drawn, "takeBackMessage")).toEqual([]);
+    expect(transcript().outbox[0]).toMatchObject({ status: "held" });
+    expect(field(drawn).props.value).toBe("");
+    expect(all(drawn, "attached-file")).toHaveLength(0);
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => field(drawn).props.value === "Take the map");
+    expect(all(drawn, "attached-file")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("files copied while another gateway came to answer at the address take nothing back: the message stays held, and the row says so", async () => {
+    const { client, gateway, transcript } = await asked();
+    const drawn = await draw(client);
+    await type(drawn, "Take the map");
+    await attachNotes(drawn);
+    await press(one(drawn, "send"));
+    await settle(() => transcript().outbox[0]?.status === "held");
+    const copied = deferred<void>();
+    drawn.pickers.hold = copied.promise;
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    gateway.handlers["chat.history"] = () => new Promise(() => {});
+    const named = await reconnecting(client, gateway, "gateway-other");
+    await named();
+    await settle(() => client.state.connection.gatewayId === "gateway-other");
+    await act(async () => copied.resolve());
+    await settle(() => all(drawn, "outgoing-note").length === 1);
+    expect(texts(drawn, "outgoing-note")).toEqual([COMPOSER_WORDS.elsewhere]);
+    expect(of(drawn, "takeBackMessage")).toEqual([]);
+    expect(transcript().outbox[0]).toMatchObject({ status: "held" });
+    expect(field(drawn).props.value).toBe("");
+    expect(all(drawn, "attached-file")).toHaveLength(0);
+    client.stop();
+  });
+
+  it("a reply chosen while its files are copied stays the reply, and the words still come back", async () => {
+    const { client, transcript } = await asked();
+    const drawn = await draw(client);
+    const replyTo = (id: string) =>
+      act(async () => {
+        const bubble = one(drawn, id);
+        bubble.props.onPressIn({ nativeEvent: {} });
+        bubble.props.onLongPress({ nativeEvent: {} });
+      }).then(() => choose("Reply"));
+    await replyTo("turn-bot");
+    await type(drawn, "Take the ridge");
+    await attachNotes(drawn);
+    await press(one(drawn, "send"));
+    await settle(() => transcript().outbox[0]?.status === "held");
+    const copied = deferred<void>();
+    drawn.pickers.hold = copied.promise;
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await replyTo("turn-user");
+    await settle(() => all(drawn, "reply-bar").length === 1);
+    expect(textOf(one(drawn, "reply-bar"))).toContain("Plan Saturday");
+    await act(async () => copied.resolve());
+    await settle(() => field(drawn).props.value === "Take the ridge");
+    expect(textOf(one(drawn, "reply-bar"))).toContain("Plan Saturday");
     client.stop();
   });
 

@@ -1373,8 +1373,17 @@ export const SCENARIOS: Scenario[] = [
     name: "message",
     phrase: "message your partner",
     bots: "Marlow or Pip",
-    summary: "A message to the other bot of the pair, answered in the same call.",
-    steps: () => message("#reply", "Could you look over the plan?", SAME_CALL_REPLY_SECONDS),
+    summary:
+      "A message to the other bot of the pair, answered in the same call: to its main conversation, or to its task the directive names (`#message <task key>`).",
+    steps: (_arg, after = "") => {
+      const sessionKey = lineArg(after);
+      return message(
+        "#reply",
+        "Could you look over the plan?",
+        SAME_CALL_REPLY_SECONDS,
+        sessionKey ? { sessionKey } : {},
+      );
+    },
   },
   {
     name: "message-slow",
@@ -1772,15 +1781,3 @@ export function resolveRound(round: Step[], ctx: PlanContext, callSeed: string):
     return { ...step, id: `call_${id}` };
   });
 }
-
-/** The scenarios that emit a shell command. They are meant for the shell bot only. */
-export const SHELL_SCENARIOS = SCENARIOS.filter((scenario) =>
-  scenario.steps(scenario.defaultArg ?? 1).some(
-    (step) =>
-      typeof step !== "function" &&
-      step.kind === "tool" &&
-      step.name === "exec" &&
-      // A Code Mode cell is `exec` with JavaScript, not a command.
-      "command" in step.arguments,
-  ),
-).map((scenario) => scenario.name);

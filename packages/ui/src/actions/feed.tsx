@@ -1183,11 +1183,6 @@ export function RunLine({
   );
 }
 
-/** The calls of a run, for the status line's phrase. */
-export function runCalls(run: Run) {
-  return run.steps.filter((s) => s.kind === "tool").map((s) => callFromStep(s, run));
-}
-
 /**
  * Bring a call's card into view and move focus to its line without opening
  * it (7.8). A call in a closed fold brings the fold's line. Returns whether

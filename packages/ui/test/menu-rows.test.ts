@@ -41,6 +41,11 @@ describe("the composer menus' rules (F-071, F-070)", () => {
       text: "ask @Otto later",
       caret: 10,
     });
+    // Before a line break, the break stays where it was.
+    expect(chosenText("ask @ot\nlater", menuAt("ask @ot", false)!, 7, otto)).toEqual({
+      text: "ask @Otto \nlater",
+      caret: 10,
+    });
     expect(chosenText("/wea and then", menuAt("/wea", false)!, 4, weather)).toEqual({
       text: "and then",
       caret: null,

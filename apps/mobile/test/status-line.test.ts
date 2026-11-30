@@ -33,6 +33,7 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { StatusLine, useRunAnnouncement } from "../src/components/StatusLine.tsx";
 import { StateMark } from "../src/components/StateMark.tsx";
+import { useInFront } from "../src/components/motion.ts";
 import { PROTECTED_BAND } from "../src/components/Top.tsx";
 import { createDrafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
@@ -49,9 +50,13 @@ const native = vi.hoisted(() => ({
   /** The app's state as iOS reports it, and who listens for its changes. */
   app: "active",
   appListeners: new Set<(state: string) => void>(),
-  /** Reduce Motion, and who listens for its changes. */
+  /** Reduce Motion, who listens for its changes, and an answer to a read of it held back. */
   reduce: false,
   reduceListeners: new Set<(on: boolean) => void>(),
+  reduceRead: null as Promise<boolean> | null,
+  /** The views drawn, by the handle iOS gives each, and where VoiceOver was sent. */
+  views: new Map<number, { props: Record<string, unknown> }>(),
+  focused: [] as number[],
   /** The native driver's loops running now. */
   loops: 0,
   scrolledTo: [] as Array<{ y: number; animated: boolean }>,
@@ -90,8 +95,10 @@ vi.mock("react-native", async () => {
         native.reduceListeners.add(listener);
         return { remove: () => native.reduceListeners.delete(listener) };
       },
-      isReduceMotionEnabled: async () => native.reduce,
+      isReduceMotionEnabled: async () => native.reduceRead ?? native.reduce,
+      setAccessibilityFocus: (node: number) => native.focused.push(node),
     },
+    findNodeHandle: (view: { handle?: number } | null) => view?.handle ?? null,
     Animated: {
       Value: class {
         value: number;
@@ -144,6 +151,9 @@ beforeEach(() => {
   native.appListeners.clear();
   native.reduce = false;
   native.reduceListeners.clear();
+  native.reduceRead = null;
+  native.views.clear();
+  native.focused = [];
   native.loops = 0;
   native.scrolledTo = [];
   native.toEnd = 0;
@@ -192,13 +202,19 @@ const HISTORY = [
   ]),
 ];
 
-const createNodeMock = (element: ReactElement) =>
-  element.type === "ScrollView"
+const createNodeMock = (element: ReactElement) => {
+  if (element.type === "View" || element.type === "Pressable") {
+    const handle = native.views.size + 1;
+    native.views.set(handle, element as { props: Record<string, unknown> });
+    return { handle };
+  }
+  return element.type === "ScrollView"
     ? {
         scrollTo: (to: { y: number; animated: boolean }) => native.scrolledTo.push(to),
         scrollToEnd: () => (native.toEnd += 1),
       }
     : null;
+};
 
 const isHost = (node: ReactTestInstance) => typeof node.type === "string";
 const all = (renderer: ReactTestRenderer, id: string) =>
@@ -334,7 +350,7 @@ describe("#55: the status line while a bot works", () => {
     gateway.handlers["chat.send"] = () => answer.promise;
     expect(all(renderer, "running")).toHaveLength(0);
     await act(async () => one(renderer, "composer-field").props.onChangeText("Is the disk full?"));
-    await act(async () => one(renderer, "send").props.onPress());
+    await act(async () => one(renderer, "send").props.onPress({ nativeEvent: {} }));
     expect(gateway.calls("chat.send")).toHaveLength(1);
     expect(textOf(one(renderer, "running-text"))).toBe("Thinking");
     expect(avatarOf(renderer).props).toMatchObject({ bot: BOT, size: 28, state: "thinking" });
@@ -390,16 +406,27 @@ describe("#55: the status line while a bot works", () => {
     // The card 500 points down the rows, above the view at the end.
     await lay(renderer, 2_400, { "action-card": 500 });
     native.scrolledTo = [];
-    await act(async () => one(renderer, "running").props.onPress());
+    await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
     expect(native.scrolledTo).toEqual([
       { y: 60 + 500 - PROTECTED_BAND - S["space-2"], animated: true },
     ]);
     expect(all(renderer, "action-body")).toHaveLength(0);
-    // In view already: nothing moves.
+    // VoiceOver goes to the card's line, the element it stands on, once the reveal brings it in.
+    const focusedOn = () => native.views.get(native.focused.at(-1)!)?.props;
+    expect(native.focused).toEqual([]);
+    await scrollEvent(renderer, native.scrolledTo[0]!.y);
+    expect(native.focused).toHaveLength(1);
+    expect(focusedOn()).toMatchObject({
+      testID: "action-line",
+      accessibilityLabel: one(renderer, "action-line").props.accessibilityLabel,
+    });
+    // In view already: nothing moves, and VoiceOver goes there at once.
     await lay(renderer, 400, { "action-card": 500 });
     native.scrolledTo = [];
-    await act(async () => one(renderer, "running").props.onPress());
+    await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
     expect(native.scrolledTo).toEqual([]);
+    expect(native.focused).toHaveLength(2);
+    expect(focusedOn()?.testID).toBe("action-line");
     client.stop();
   });
 
@@ -407,7 +434,7 @@ describe("#55: the status line while a bot works", () => {
     const { client, renderer, emit } = await opened();
     await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
     await lay(renderer, 2_400, { "action-card": 500 });
-    await act(async () => one(renderer, "running").props.onPress());
+    await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
     native.toEnd = 0;
     // On its way up, the scroll still reports a place near the end, and the content grows.
     await scrollEvent(renderer, 2_380);
@@ -420,7 +447,7 @@ describe("#55: the status line while a bot works", () => {
     expect(native.toEnd).toBe(1);
     // A second reveal, which the reader takes over by dragging.
     await lay(renderer, 2_400, { "action-card": 500 });
-    await act(async () => one(renderer, "running").props.onPress());
+    await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
     await act(async () => one(renderer, "transcript").props.onScrollBeginDrag());
     native.toEnd = 0;
     await scrollEvent(renderer, 2_400);
@@ -563,6 +590,20 @@ describe("the status line, alone", () => {
     expect([native.appListeners.size, native.reduceListeners.size]).toEqual([0, 0]);
   });
 
+  it("F-084 F-291: Reduce Motion turned on while the line is off screen: back on screen, nothing moves before iOS answers, nor after", async () => {
+    const { renderer, redraw } = await drawLine(LINE);
+    expect(moving(renderer)).toEqual({ light: true, creature: true });
+    await redraw(LINE, false);
+    // Turned on in Settings meanwhile, with nothing listening.
+    native.reduce = true;
+    const read = deferred<boolean>();
+    native.reduceRead = read.promise;
+    await redraw(LINE, true);
+    expect(moving(renderer)).toEqual({ light: false, creature: false });
+    await act(async () => read.resolve(true));
+    expect(moving(renderer)).toEqual({ light: false, creature: false });
+  });
+
   it("F-084 F-291: nothing moves with Reduce Motion on from the start, and the light only while the bot thinks or works", async () => {
     native.reduce = true;
     const still = await drawLine(LINE);
@@ -616,7 +657,7 @@ describe("the status line, alone", () => {
       accessibilityRole: "button",
       accessibilityLabel: "Otto, working: Running du -sh /srv. Show the action.",
     });
-    await act(async () => pressable.props.onPress());
+    await act(async () => pressable.props.onPress({ nativeEvent: {} }));
     expect(onShow).toHaveBeenCalledTimes(1);
   });
 });
@@ -728,6 +769,40 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
     expect(line(run(), { connected: false, closed: true }).text).toBe(
       "Disconnected. Last seen thinking",
     );
+    // A running action's card stays the one the line brings into view, offline too.
+    const working = run({
+      steps: [
+        {
+          id: "tool:c1",
+          kind: "tool",
+          title: "exec",
+          toolName: "exec",
+          toolCallId: "c1",
+          status: "running",
+          startedAt: 1,
+          endedAt: null,
+          argsText: null,
+          args: { command: "du -sh /srv" },
+          output: null,
+          result: null,
+          error: null,
+          approvalId: null,
+          failureKind: null,
+          truncated: false,
+          replaceable: false,
+          correction: 0,
+          continuation: null,
+          raw: null,
+          rawSize: null,
+        } as Run["steps"][number],
+      ],
+    });
+    expect(line(working).callId).toBe("c1");
+    for (const closed of [false, true])
+      expect(line(working, { connected: false, closed })).toMatchObject({
+        state: "blocked",
+        callId: "c1",
+      });
   });
 
   it("a confirmed end wins over an older row that says the task runs; the row speaks for a run the transcript hasn't seen", () => {
@@ -794,14 +869,46 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
     // The later run ends first; the one followed goes on.
     await hear(transcript([run({ id: "run-a" }), ending("run-b", "completed")]));
     expect(native.announced).toEqual(["Otto is working"]);
+    // A failure is heard in its card's words, once.
     await hear(transcript([ending("run-a", "failed"), ending("run-b", "completed")]));
-    expect(native.announced).toEqual(["Otto is working", "Otto couldn't finish"]);
+    expect(native.announced).toEqual([
+      "Otto is working",
+      "The gateway couldn't run an earlier message. The gateway didn't say why.",
+    ]);
     // An end nothing confirmed isn't said.
     native.announced = [];
     const unconfirmed = await hearing(transcript([]));
     await unconfirmed(transcript([run({ id: "run-c" })]));
     await unconfirmed(transcript([ending("run-c", "failed", false)]));
     expect(native.announced).toEqual(["Otto is working"]);
+  });
+
+  it("is in front once the app came to the front between drawing and listening, which iOS doesn't tell again", async () => {
+    native.app = "background";
+    const seen: boolean[] = [];
+    function Front() {
+      seen.push(useInFront(true));
+      return null;
+    }
+    const listen = native.appListeners.add.bind(native.appListeners);
+    vi.spyOn(native.appListeners, "add").mockImplementationOnce((listener) => {
+      native.app = "active";
+      return listen(listener);
+    });
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(createElement(Front));
+    });
+    expect(seen.at(-1)).toBe(true);
+    act(() => renderer.unmount());
+  });
+
+  it("says nothing for a run the history shows once it loads after a failed first read", async () => {
+    const hear = await hearing({ ...transcript([]), status: "error" });
+    await hear(transcript([run({ id: "run-a" })]));
+    expect(native.announced).toEqual([]);
+    await hear(transcript([ending("run-a", "completed")]));
+    expect(native.announced).toEqual([expect.stringContaining("Otto")]);
   });
 
   it("says the wait in the line's words: Waiting for an answer where this phone can't answer", async () => {

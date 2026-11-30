@@ -17,7 +17,7 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { rowTime } from "../../../packages/ui/src/format.ts";
-import { withoutSaidErrors } from "../../../packages/ui/src/live.ts";
+import { saidErrorRow } from "../../../packages/ui/src/live.ts";
 import {
   dayAndTime,
   openingOutcome,
@@ -223,7 +223,7 @@ describe("the rows", () => {
     ]);
   });
 
-  it("find and open a failed run's error row, which this phone draws: no card says it here", () => {
+  it("neither find nor open a failed run's error row, which its card says, as the chat draws it", () => {
     const failed = [
       { role: "user", content: "Check it", timestamp: 1, __openclaw: { id: "u-1", seq: 1 } },
       {
@@ -240,15 +240,18 @@ describe("the rows", () => {
       items: mapHistory(failed),
       runs: runsFromHistory(failed, null, { raw: new RawTable(), sessionKey: DISK.key, now: NOW }),
     } as Transcript;
-    // The desktop leaves the row to its card: here it is drawn, so it is found and opens.
-    expect(withoutSaidErrors(transcript).items.map((item) => item.messageId)).not.toContain("a-2");
+    // The card says the row's words: the chat leaves the row to it, and so does search.
+    expect(saidErrorRow(transcript.runs[0]!)).toBe(
+      transcript.items.find((item) => item.messageId === "a-2")?.id,
+    );
     const now = state({ transcripts: { [DISK.key]: transcript } });
     const links = view({ query: "status", state: now }).groups.find((g) => g.id === "links");
-    expect(links && rows(links).map((row) => row.first)).toEqual(["status.example.com"]);
+    expect(links).toBeUndefined();
     const hit = { key: DISK.key, botId: "otto", messageId: "a-2", timestamp: 2 };
     expect(
-      openingOutcome(now, (id) => id, { ...hit, sessionId: null, wasListed: true }, drawnHere),
-    ).toEqual({ status: "open" });
+      openingOutcome(now, (id) => id, { ...hit, sessionId: null, wasListed: true }, drawnHere)
+        ?.status,
+    ).not.toBe("open");
   });
 
   it("show a link's host, then its whole address, and a link that can't be handed over says why", () => {
@@ -316,6 +319,54 @@ describe("what the message search returned", () => {
     );
   });
 
+  it("#1317: while it has failed, no line says there are no results, on screen or to VoiceOver", () => {
+    const failed = view({ query: "zephyr", messages: { status: "failed", error: "busy" } });
+    expect(failed.groups.map((group) => group.id)).toEqual(["messages"]);
+    expect(failed.status).toEqual([]);
+    expect(failed.said).toBe("Messages couldn't be searched.");
+    // Asked again and answered with nothing, it says so.
+    expect(view({ query: "zephyr", messages: done({}) }).status).toEqual([
+      "No results for “zephyr”.",
+    ]);
+  });
+
+  it("a bot whose own search failed keeps what the first search found in it, beside its Try again", () => {
+    const messages = {
+      ...done({ hits: [hit(1)], truncated: true }),
+      each: { bots: [{ botId: "otto", state: "failed", error: "busy" }] },
+    } as MessagesState;
+    const group = view({ messages }).groups.find((g) => g.id === "messages")!;
+    expect(rows(group).map((row) => row.second)).toContain("disk 1");
+    expect(group.actions.map((a) => a.first)).toContain("Try again for Otto");
+  });
+
+  it("while the next bots are searched, what the bots settled before found stays, and nothing more is offered until they answer", () => {
+    const reply = { hits: [hit(2)], titles: {}, truncated: false, indexing: false };
+    const first = done({ hits: [hit(1, { botId: "pip" })], truncated: true });
+    const ottoFound = { botId: "otto", state: "done", reply: { ...reply, archivedExcluded: 0 } };
+    const ottoFailed = { botId: "otto", state: "failed", error: "busy" };
+    const pipAsked = { botId: "pip", state: "pending" };
+    const pipFound = {
+      botId: "pip",
+      state: "done",
+      reply: { ...reply, hits: [], archivedExcluded: 0 },
+    };
+    const group = (...bots: object[]) => {
+      const messages = { ...first, each: { bots } } as MessagesState;
+      return view({ messages }).groups.find((g) => g.id === "messages")!;
+    };
+    // Otto's own find, and the first search's in Pip, which is still being asked.
+    expect(rows(group(ottoFound, pipAsked)).map((row) => row.second)).toEqual(["disk 2", "disk 1"]);
+    expect(group(ottoFound, pipAsked).actions).toEqual([]);
+    expect(
+      view({ messages: { ...first, each: { bots: [ottoFound, pipAsked] } } as MessagesState })
+        .pending,
+    ).toBe(true);
+    // A bot that failed before waits too: its Try again comes once the others have answered.
+    expect(group(ottoFailed, pipAsked).actions).toEqual([]);
+    expect(group(ottoFailed, pipFound).actions.map((a) => a.first)).toContain("Try again for Otto");
+  });
+
   it("while it searches, says Searching… and draws no Messages group", () => {
     const shown = view({ messages: { status: "searching" } });
     expect(shown.groups.map((group) => group.id)).toEqual(["tasks"]);
@@ -376,7 +427,7 @@ describe("what VoiceOver hears once it settles", () => {
       "No results for “zephyr”. Some messages are still being indexed.",
     );
     expect(view({ query: "zephyr", messages: { status: "failed", error: "busy" } }).said).toBe(
-      "Messages couldn't be searched. No results for “zephyr”.",
+      "Messages couldn't be searched.",
     );
     expect(view({ messages: { status: "searching" } })).toMatchObject({ pending: true });
   });
@@ -412,6 +463,54 @@ describe("credentials the phone holds", () => {
     expect(JSON.stringify(failed)).not.toContain(SECRET);
   });
 
+  it("are scrubbed from a link's row, its key included, and the row is drawn", () => {
+    const leaky = state({
+      transcripts: {
+        [DISK.key]: history(DISK.key, "m-link", `https://disk.example/?t=${SECRET}`),
+      },
+    });
+    const shown = view({ query: "disk.example", state: leaky });
+    const links = shown.groups.find((g) => g.id === "links")!;
+    expect(rows(links).map((row) => row.address)).toEqual([`https://disk.example/?t=${REDACTED}`]);
+    expect(JSON.stringify(shown)).not.toContain(SECRET);
+  });
+
+  it("are scrubbed from a link's address that carries one percent-encoded, the whole address as an action's, before it is matched, drawn or said; its key and what it opens stay", () => {
+    const encoded = [...SECRET].map((ch) => `%${ch.charCodeAt(0).toString(16)}`).join("");
+    const address = `https://disk.example/?t=${encoded}`;
+    const leaky = state({
+      transcripts: { [DISK.key]: history(DISK.key, "m-link", `See ${address} now`) },
+    });
+    // What is left of it to match is what the chat draws of it: neither its host nor its escapes.
+    expect(view({ query: "disk.example", state: leaky }).groups).toEqual([]);
+    expect(view({ query: encoded.slice(0, 12), state: leaky }).groups).toEqual([]);
+    const shown = view({ query: REDACTED, state: leaky });
+    const [row] = rows(shown.groups.find((g) => g.id === "links")!);
+    expect(row).toMatchObject({
+      key: `link:${DISK.key}:m-link:${address}`,
+      first: "disk.example",
+      address: REDACTED,
+      open: { kind: "message", hit: { key: DISK.key, messageId: "m-link" } },
+    });
+    const { key: _key, ...drawn } = row!;
+    expect(JSON.stringify(drawn)).not.toContain(encoded);
+    expect(row!.spoken).toContain(REDACTED);
+  });
+
+  it("are scrubbed where core cut a task's title through one, in its row and its link's row", () => {
+    const cut = `Disk check ${SECRET.slice(0, 12)}`;
+    const leaky = state({
+      tasksByBot: { otto: [task(DISK.key, "otto", cut)] },
+      transcripts: { [DISK.key]: history(DISK.key, "m-link", "https://disk.example/") },
+    });
+    const shown = view({ query: "disk", state: leaky });
+    const [taskRow] = rows(shown.groups.find((g) => g.id === "tasks")!);
+    const [linkRow] = rows(shown.groups.find((g) => g.id === "links")!);
+    expect(taskRow!.first).toBe(`Disk check ${REDACTED}`);
+    expect(linkRow!.second).toContain(`Disk check ${REDACTED}`);
+    expect(JSON.stringify(shown)).not.toContain(SECRET.slice(0, 12));
+  });
+
   it("are scrubbed from the no-results line once, before it is drawn or said", () => {
     const shown = view({ query: `disk ${SECRET}` });
     expect(shown.status).toEqual([`No results for “disk ${REDACTED}”.`]);
@@ -437,6 +536,15 @@ describe("credentials the phone holds", () => {
       `${REDACTED} was the token`,
       "the disk is good",
     ]);
+  });
+  it("are scrubbed at an edge the gateway's spaced marker cut, and a spaced piece after a marker too", () => {
+    const own = createSecrets();
+    own.learn("deviceToken:wss://a.example", JSON.stringify({ token: "abcdefgh12345678" }));
+    own.learn("connection", JSON.stringify({ url: "wss://a.example", token: "k3y-start xyz" }));
+    expect(own.excerpt(" … efgh12345678 was it")).toBe(` … ${REDACTED} was it`);
+    expect(own.excerpt("the abcdefgh123 … ")).toBe(`the ${REDACTED} … `);
+    // The piece's own space makes it long enough to tell.
+    expect(own.excerpt("… xyz and more")).toBe(`…${REDACTED} and more`);
   });
 });
 

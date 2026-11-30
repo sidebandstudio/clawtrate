@@ -7,7 +7,14 @@ import {
   neverRan,
   neverStarted,
   notRunCause,
+  notRunRetryKey,
+  notRunRetryRecorded,
+  replyAwaited,
+  repeatedNotRun,
+  retryPlan,
   type NotRunCause,
+  type RetryPlan,
+  type TranscriptItem,
   actionWords,
   callFromStep,
   kindOf,
@@ -29,6 +36,7 @@ import {
   type Run,
   type Transcript,
 } from "@clawtrate/core";
+import { itemText } from "./message-words.ts";
 
 /** The state avatar's states (section 4). */
 export type AvatarState =
@@ -639,6 +647,203 @@ export function endingOf(run: Run, _transcript?: Transcript): RunEnding | null {
     return { kind: "failed", reason: run.error?.message || "The gateway gave no reason." };
   }
   return null;
+}
+
+/**
+ * A terminal run's reply is shown from the engine only until history holds its message, and its
+ * reply's row where that row's place is known (`replyAwaited`).
+ */
+export function heldByEngine(run: Run, transcript: Transcript): boolean {
+  return (
+    (run.messageId !== null && transcript.outbox.some((message) => message.id === run.messageId)) ||
+    replyAwaited(run, transcript.items)
+  );
+}
+
+/** A history item whose visible text is exactly a failed run's error: the gateway's own row of it. */
+export function echoesError(item: TranscriptItem, run: Run): boolean {
+  // The row's text may escape punctuation for markdown ("fail\\."); the event's does not.
+  const plain = (text: string) => text.replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, "$1").trim();
+  const error = plain(run.error?.message ?? "");
+  return error !== "" && plain(itemText(item)) === error;
+}
+
+/** A reply the engine holds was cut off: not complete when its run stopped or failed. */
+export function replyCutOff(run: Pick<Run, "state" | "textComplete">): boolean {
+  return !run.textComplete && (run.state === "stopped" || run.state === "failed");
+}
+
+/**
+ * Where a finished run that history holds draws its ending (#1244): before the item `at` (null:
+ * last), or in the foot under the steers of it history doesn't hold yet (`foot`, non-empty); and,
+ * either way, the row of it the ending speaks for (`cutRow`).
+ */
+export function historyEnding(
+  run: Run,
+  transcript: Transcript,
+): { at: string | null; foot: OutgoingMessage[]; cut: ReturnType<typeof cutRow> } {
+  const at = endingPlace(run, transcript);
+  return { at, foot: steersOutside(run, transcript), cut: cutRow(run, transcript.items, at) };
+}
+
+/**
+ * The row of a stopped or failed run that history holds, between its message and `at`, that its
+ * ending speaks for: its last text, when the gateway wrote the failure as that row (`echo`, the
+ * card says it once), or a reply the gateway had not reported complete (`incomplete`).
+ */
+export function cutRow(
+  run: Run,
+  items: readonly TranscriptItem[],
+  at: string | null,
+): { kind: "echo" | "incomplete"; itemId: string } | null {
+  if (run.state !== "stopped" && run.state !== "failed") return null;
+  const group = items.slice(
+    items.findIndex((item) => item.id === run.anchorItemId) + 1,
+    at === null ? undefined : items.findIndex((item) => item.id === at),
+  );
+  const last = [...group]
+    .reverse()
+    .find(
+      (item) =>
+        item.role === "assistant" &&
+        item.runless !== true &&
+        item.blocks.some((block) => block.kind === "text" && block.text.trim()),
+    );
+  if (!last) return null;
+  if (run.state === "failed" && echoesError(last, run))
+    return last.blocks.every((block) => block.kind === "text")
+      ? { kind: "echo", itemId: last.id }
+      : null;
+  return run.textComplete ? null : { kind: "incomplete", itemId: last.id };
+}
+
+/** A bot's name from one of its session keys (`agent:<bot>:…`), or the key's bot id. */
+export function botOfSession(bots: readonly Pick<Bot, "id" | "name">[], key: string): string {
+  const id = /^agent:([^:]+):/.exec(key)?.[1] ?? key;
+  return bots.find((each) => each.id === id)?.name ?? id;
+}
+
+/** "a, b and c". */
+function listed(words: string[]): string {
+  return words.length <= 1
+    ? (words[0] ?? "")
+    : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
+/**
+ * The lines under a stop's note: every helper run and bot run the gateway reported stopped with
+ * the run, each recipient whose stop it refused or did not answer, and each message whose delivery
+ * is not known (F-298). No process is named: the gateway does not say which run started one.
+ */
+export function stoppedWithLines(run: Run, nameOf: (sessionKey: string) => string): string[] {
+  const also = run.stoppedWith;
+  if (!also) return [];
+  const lines: string[] = [];
+  const stopped: string[] = [];
+  if (also.helpers > 0)
+    stopped.push(also.helpers === 1 ? "1 helper run" : `${also.helpers} helper runs`);
+  for (const key of also.bots) stopped.push(`${nameOf(key)}'s run for this message`);
+  if (stopped.length > 0) lines.push(`Stopped with it: ${listed(stopped)}.`);
+  for (const key of also.refused)
+    lines.push(`The gateway refused to stop ${nameOf(key)}'s run for this message.`);
+  for (const key of also.unanswered)
+    lines.push(`${nameOf(key)}'s run for this message may still be going: its stop got no answer.`);
+  for (const key of also.uncertain)
+    lines.push(`The message to ${nameOf(key)} may or may not have been delivered.`);
+  for (const key of also.followUps)
+    lines.push(
+      `Then stopped: the turn the gateway started here on its own once ${nameOf(key)}'s run was stopped.`,
+    );
+  if (also.omitted > 0)
+    lines.push(
+      `${also.omitted} more ${also.omitted === 1 ? "run was" : "runs were"} asked to stop, not listed here.`,
+    );
+  return lines;
+}
+
+/**
+ * A steer of a stopped run left for the gateway and never showed as taken in: the gateway may
+ * still run it. Its parent as Stop found it: a send that got no answer names it only by alias.
+ */
+export function steersMayRun(run: Run, transcript: Transcript): boolean {
+  return transcript.outbox.some(
+    (message) =>
+      (message.runId === run.id || transcript.steerAliases[message.id] === run.id) &&
+      message.mode === "steer" &&
+      message.leftAt !== null &&
+      message.steer === undefined,
+  );
+}
+
+/** An ending the failed-turn card says: a failure, a time limit, or a message the gateway couldn't run. */
+export type TurnErrorEnding = Exclude<
+  RunEnding,
+  { kind: "stopped" | "stop-unknown" | "finished-before-stop" }
+>;
+
+/** What Try again sends: the message again, the copy the host holds, or its words. */
+export type Resend = Extract<NonNullable<RetryPlan>, { kind: "again" | "retained" | "text" }>;
+
+/**
+ * What the failed-turn card says, and what its Try again sends (section 17; #663, #686): its title
+ * and reason, a message the gateway couldn't run in plain words (`notRun`), whether it happened on
+ * the previous attempt too, and the not-run retry already on its way (`retried`).
+ */
+export function turnErrorOf(
+  run: Run,
+  ending: TurnErrorEnding,
+  transcript: Transcript,
+  taskKey: string,
+  bot: string,
+) {
+  // No message is known to have started it: said to be for an earlier one, with no Try again.
+  const earlier = forEarlierMessage(run, transcript);
+  const notRun =
+    ending.kind === "not-run" || ending.kind === "not-started"
+      ? notRunWords(ending, bot, earlier)
+      : null;
+  // A message the gateway couldn't run while the task was still being set up is a race of its own
+  // (#1314): a second one is no sign that sending again won't help, and says the same.
+  const repeated =
+    ending.kind === "not-run" &&
+    ending.cause?.kind !== "still-setting-up" &&
+    repeatedNotRun(run, transcript.runs, transcript.items);
+  const cause = ending.kind === "not-run" ? ending.cause : null;
+  // The app's own limit and the gateway's are worded apart: each says who ended the turn.
+  const title = notRun
+    ? notRun.title
+    : ending.kind === "turn-limit"
+      ? `${bot}'s turn reached its ${ending.minutes} minute limit`
+      : ending.kind === "gateway-timeout"
+        ? `${bot}'s turn reached the gateway's time limit`
+        : failedTurnTitle(bot, earlier);
+  const retry = retryPlan(run, transcript);
+  const retryId = notRun ? notRunRetryKey(taskKey, run.id) : null;
+  const retried = retryId ? transcript.outbox.find((message) => message.id === retryId) : undefined;
+  const retryRecorded = !retried && retryId !== null && notRunRetryRecorded(transcript, retryId);
+  const resend: Resend | null =
+    !retryRecorded &&
+    (retry?.kind === "again" || retry?.kind === "retained" || retry?.kind === "text")
+      ? retry
+      : null;
+  // A not-run retry that left and has not settled as a failure.
+  const sending =
+    retried !== undefined &&
+    !["failed", "unknown", "not-sent", "cancelled"].includes(retried.status);
+  const reason = notRun
+    ? cause?.kind === "other" && (repeated || !resend) && !run.retryGatewayChanged
+      ? "Choose another model for this bot."
+      : cause?.kind === "still-setting-up" && resend
+        ? `${notRun.reason} Try again.`
+        : notRun.reason
+    : ending.kind === "turn-limit"
+      ? "Clawtrate stopped it at the Turn time limit in Settings, and the gateway confirmed. Send a message to pick up where it left off."
+      : ending.kind === "gateway-timeout"
+        ? "The gateway ended the turn so it would not hang. Send a message to pick up where it left off."
+        : ending.kind === "failed"
+          ? ending.reason
+          : null;
+  return { earlier, notRun, repeated, cause, title, retry, resend, sending, reason };
 }
 
 /**

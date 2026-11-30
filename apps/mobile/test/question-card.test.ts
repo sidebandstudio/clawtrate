@@ -722,13 +722,13 @@ describe("when answering fails (F-113)", () => {
     await act(async () => one(drawn, "question-own").props.onChangeText("Coast"));
     await press(one(drawn, "question-send-own"));
     await settle(() => all(drawn, "question-try-again").length === 1);
-    const retry = one(drawn, "question-try-again").props.onPress as () => void;
+    const retry = one(drawn, "question-try-again").props.onPress as (event: unknown) => void;
     // Edited: the failure and its Try again go, and an old Try again sends nothing.
     await act(async () => one(drawn, "question-own").props.onChangeText("Coast weekend"));
     expect(all(drawn, "question-try-again")).toHaveLength(0);
     expect(all(drawn, "question-error")).toHaveLength(0);
     gateway.handlers["question.resolve"] = take;
-    await act(async () => retry());
+    await act(async () => retry({ nativeEvent: {} }));
     await sleep(20);
     expect(gateway.calls("question.resolve")).toHaveLength(1);
     await press(one(drawn, "question-send-own"));
@@ -746,11 +746,11 @@ describe("when answering fails (F-113)", () => {
     const take = gateway.handlers["question.resolve"]!;
     gateway.handlers["question.resolve"] = (params) => reply.promise.then(() => take(params));
     const drawn = await draw(client);
-    const a = option(drawn, "A").props.onPress as () => void;
-    const b = option(drawn, "B").props.onPress as () => void;
+    const a = option(drawn, "A").props.onPress as (event: unknown) => void;
+    const b = option(drawn, "B").props.onPress as (event: unknown) => void;
     await act(async () => {
-      a();
-      b();
+      a({ nativeEvent: {} });
+      b({ nativeEvent: {} });
     });
     expect(["A", "B"].map((l) => option(drawn, l).props.accessibilityState.selected)).toEqual([
       true,
@@ -979,7 +979,7 @@ describe("an answer belongs to the gateway its card was shown for (F-113)", () =
   it("a press from a render of the first gateway, made once another is connected, sends nothing and leaves the other's card as it is", async () => {
     const { client, gateway, transcript } = await asked([ROUTE]);
     const drawn = await draw(client);
-    const late = option(drawn, "A").props.onPress as () => void;
+    const late = option(drawn, "A").props.onPress as (event: unknown) => void;
     gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-b" });
     gateway.dropAll();
     await settle(
@@ -987,7 +987,7 @@ describe("an answer belongs to the gateway its card was shown for (F-113)", () =
         client.state.connection.gatewayId === "gateway-b" &&
         transcript().questions[0]?.status === "pending",
     );
-    await act(async () => late());
+    await act(async () => late({ nativeEvent: {} }));
     await sleep(50);
     expect(gateway.calls("question.resolve")).toEqual([]);
     expect(transcript().questions[0]).toMatchObject({ submitting: false, error: null });
@@ -1043,9 +1043,9 @@ describe("a card no longer in the chat", () => {
   it("takes no press: one made after the chat was left sends nothing", async () => {
     const { client, gateway } = await asked([ROUTE]);
     const drawn = await draw(client);
-    const late = option(drawn, "A").props.onPress as () => void;
+    const late = option(drawn, "A").props.onPress as (event: unknown) => void;
     await act(async () => drawn.renderer.unmount());
-    await act(async () => late());
+    await act(async () => late({ nativeEvent: {} }));
     await sleep(20);
     expect(drawn.commands.filter((c) => c.type === "answerQuestion")).toEqual([]);
     expect(gateway.calls("question.resolve")).toEqual([]);

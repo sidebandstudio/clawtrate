@@ -178,19 +178,12 @@ export function messagesGroup(
     const notAsked = listed.filter((id) => !each.bots.some((bot) => bot.botId === id));
     const failed = each.bots.filter((bot) => bot.state === "failed");
     const running = each.bots.some((bot) => bot.state === "pending" || bot.state === "queued");
-    if (running)
-      return {
-        drawn: "yes",
-        count: reply.hits.length,
-        lines: [],
-        sections: [{ line: null, hits: reply.hits, reply }],
-        actions: [],
-        searching: true,
-      };
     // A bot's rows carry no line of their own, except a failure (with its Try again below)
-    // and a bot whose index is still catching up. A bot that found nothing isn't named.
+    // and a bot whose index is still catching up. A bot that found nothing isn't named, nor one
+    // still being searched: what the bots settled before it found stays meanwhile.
     const sections: HitSection[] = each.bots.flatMap((bot): HitSection[] => {
       const name = botName(bot.botId);
+      if (bot.state === "pending" || bot.state === "queued") return [];
       if (bot.state === "failed")
         return [
           {
@@ -210,35 +203,41 @@ export function messagesGroup(
       ];
     });
     // A message already found never vanishes for asking more: the first search's hits in
-    // bots this pass did not ask (one out of view, F-562, or not asked yet) stay.
-    const asked = new Set(each.bots.map((bot) => bot.botId));
-    const earlier = reply.hits.filter((hit) => !asked.has(hit.botId));
+    // bots this pass did not ask (one out of view, F-562, or not asked yet) stay, and in a bot
+    // whose own search failed.
+    const answered = new Set(
+      each.bots.filter((bot) => bot.state === "done").map((bot) => bot.botId),
+    );
+    const earlier = reply.hits.filter((hit) => !answered.has(hit.botId));
     if (earlier.length) sections.push({ line: null, hits: earlier, reply });
-    const actions: MessagesAction[] = [
-      ...failed.map((bot): MessagesAction => ({
-        kind: "retry-bot",
-        key: `messages:retry:${bot.botId}`,
-        label: SEARCH_WORDS.tryAgainFor(botName(bot.botId)),
-        botId: bot.botId,
-      })),
-      ...(notAsked.length
-        ? [
-            {
-              kind: "each-next" as const,
-              key: "messages:each-next" as const,
-              label: SEARCH_WORDS.nextBots(Math.min(EACH_BOTS, notAsked.length)),
-              bots: notAsked.slice(0, EACH_BOTS),
-            },
-          ]
-        : []),
-    ];
+    // Nothing more is offered until every bot asked has answered.
+    const actions: MessagesAction[] = running
+      ? []
+      : [
+          ...failed.map((bot): MessagesAction => ({
+            kind: "retry-bot",
+            key: `messages:retry:${bot.botId}`,
+            label: SEARCH_WORDS.tryAgainFor(botName(bot.botId)),
+            botId: bot.botId,
+          })),
+          ...(notAsked.length
+            ? [
+                {
+                  kind: "each-next" as const,
+                  key: "messages:each-next" as const,
+                  label: SEARCH_WORDS.nextBots(Math.min(EACH_BOTS, notAsked.length)),
+                  bots: notAsked.slice(0, EACH_BOTS),
+                },
+              ]
+            : []),
+        ];
     return {
       drawn: "yes",
       count: sections.reduce((sum, section) => sum + section.hits.length, 0),
       lines: [],
       sections,
       actions,
-      searching: false,
+      searching: running,
     };
   }
   return {
@@ -442,13 +441,14 @@ export const isDrawn = (group: GroupFacts) =>
  * nothing found, what the message search left out when it found nothing (`firstReply`, before
  * "Search each bot for more"; beside matches they are Messages' own lines), a list that couldn't
  * be read where none of its rows matched, and offline. A group still searching isn't drawn until
- * it finds something. `notSearched` names the gateway's sources this search asks, or is null
- * where it asks none.
+ * it finds something. "No results" only where no group asked has failed: beside one that did,
+ * its own line says what is known. `notSearched` names the gateway's sources this search asks,
+ * or is null where it asks none.
  */
 export function searchStatus(at: {
   query: string;
   pending: boolean;
-  groups: readonly Pick<GroupFacts, "id" | "count">[];
+  groups: readonly Pick<GroupFacts, "id" | "count" | "tone">[];
   firstReply: MessageSearch | null;
   discoveryFailed: boolean;
   connected: boolean;
@@ -457,6 +457,7 @@ export function searchStatus(at: {
 }): string[] {
   if (!at.query) return [];
   const found = at.groups.reduce((sum, group) => sum + group.count, 0);
+  const failed = at.groups.some((group) => group.tone === "danger");
   const unshown = at.firstReply && at.firstReply.hits.length === 0 ? replyFlags(at.firstReply) : [];
   // A list that couldn't be read is still said where none of its rows matched, as a status line
   // in its own words: what was searched is the list loaded before. Beside a match it is the
@@ -473,7 +474,11 @@ export function searchStatus(at: {
       )
     : [];
   return [
-    at.pending ? SEARCH_WORDS.searching : found === 0 ? SEARCH_WORDS.nothing(at.query) : "",
+    at.pending
+      ? SEARCH_WORDS.searching
+      : found === 0 && !failed
+        ? SEARCH_WORDS.nothing(at.query)
+        : "",
     ...(at.pending ? [] : unshown),
     ...stale,
     at.connected || at.notSearched === null

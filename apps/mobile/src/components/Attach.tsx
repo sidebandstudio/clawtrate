@@ -190,16 +190,23 @@ export function AttachedFiles({
   view,
   line,
   onRemove,
+  onHeight,
 }: {
   view: AttachedView;
   line: string | null;
   onRemove: (key: string) => void;
+  /** How tall they are drawn. */
+  onHeight?: (height: number) => void;
 }) {
   const { c } = useTheme();
   const { height } = useWindowDimensions();
   if (view.rows.length === 0 && line === null) return null;
   return (
-    <View testID="attached" style={{ gap: S["space-2"] }}>
+    <View
+      testID="attached"
+      style={{ gap: S["space-2"] }}
+      onLayout={({ nativeEvent }) => onHeight?.(nativeEvent.layout.height)}
+    >
       {line !== null && (
         <Txt testID="attach-line" size={S["text-sm"]} color="text-muted">
           {line}

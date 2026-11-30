@@ -135,7 +135,19 @@ async function asked() {
 beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 });
-afterEach(() => vi.unstubAllGlobals());
+/** What each test drew and opened: put away after it, also when an assertion failed. */
+const live = { renderers: [] as ReactTestRenderer[], clients: [] as ClawtrateClient[] };
+afterEach(async () => {
+  for (const renderer of live.renderers.splice(0)) {
+    try {
+      await act(async () => renderer.unmount());
+    } catch {
+      // A test that unmounted it already.
+    }
+  }
+  for (const client of live.clients.splice(0)) client.stop();
+  vi.unstubAllGlobals();
+});
 
 const createNodeMock = (element: ReactElement) =>
   element.type === "ScrollView"
@@ -167,10 +179,12 @@ async function draw(client: ClawtrateClient, screen: () => ReactElement) {
       { value: runtime },
       createElement(ThemeContext.Provider, { value: themeFor(scheme) }, screen()),
     );
+  live.clients.push(client);
   let renderer!: ReactTestRenderer;
   await act(async () => {
     renderer = create(tree("light"), { createNodeMock });
   });
+  live.renderers.push(renderer);
   return {
     renderer,
     appearance: (scheme: "light" | "dark") => act(async () => renderer.update(tree(scheme))),

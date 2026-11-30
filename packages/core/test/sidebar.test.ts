@@ -170,6 +170,27 @@ describe("the rail's arrangement on the gateway", () => {
     ).toThrow(`At most ${MAX_SIDEBAR_BOTS} bots can be pinned.`);
   });
 
+  it("F-014: hiding past the cap is refused before the pin is touched; Unhide and a Hide below the cap still work", () => {
+    const hidden = Array.from({ length: MAX_SIDEBAR_BOTS }, (_, index) => `b${index}`);
+    const full = parseSidebar({ pins: ["otto"], hidden });
+    expect(() => applySidebarChange(full, { op: "hide", botId: "otto", hidden: true })).toThrow(
+      `At most ${MAX_SIDEBAR_BOTS} bots can be hidden.`,
+    );
+    const fewer = applySidebarChange(full, { op: "hide", botId: "b0", hidden: false });
+    expect(applySidebarChange(fewer, { op: "hide", botId: "otto", hidden: true })).toMatchObject({
+      pins: [],
+      hidden: [...hidden.slice(1), "otto"],
+    });
+  });
+
+  it("F-014: a hidden bot can't be pinned; a pin it kept can still be taken away", () => {
+    const prefs = parseSidebar({ pins: ["otto"], hidden: ["otto", "pip"] });
+    expect(() => applySidebarChange(prefs, { op: "pin", botId: "pip", pinned: true })).toThrow(
+      "A hidden bot can't be pinned.",
+    );
+    expect(applySidebarChange(prefs, { op: "pin", botId: "otto", pinned: false }).pins).toEqual([]);
+  });
+
   it("F-014: a move keeps every other bot where the gateway holds it, so another device's move made meanwhile survives", async () => {
     // Another device moves Cato to the front between our read and our write.
     let value: unknown = {
