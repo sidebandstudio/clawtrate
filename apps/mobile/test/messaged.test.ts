@@ -744,6 +744,7 @@ type Screen = {
   listed?: Task[];
   dark?: boolean;
   onTasks?: () => void;
+  backLabel?: string;
   covered?: boolean;
   arrive?: { runId: string } | null;
 };
@@ -779,7 +780,7 @@ async function draw(
     for (const each of listed) tasksByBot[each.botId] = [...(tasksByBot[each.botId] ?? []), each];
     return { ...state, bots: BOTS, tasksByBot };
   };
-  function Live({ listed = [], covered = false, arrive = null, onTasks }: Screen) {
+  function Live({ listed = [], covered = false, arrive = null, onTasks, backLabel }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     return createElement(Chat, {
       state: shape(live, listed),
@@ -792,6 +793,7 @@ async function draw(
       covered,
       arrive,
       onTasks,
+      ...(backLabel ? { backLabel } : {}),
     });
   }
   const tree = (each: Screen) =>
@@ -991,8 +993,14 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     const drawn = await draw(client, main, OTTO, {
       listed: [task("otto", "agent:otto:one", "One")],
       onTasks: () => {},
+      backLabel: `Back to ${SECRET}`,
     });
     expect(textOf(one(drawn, "task-line"))).toBe("Otto");
+    // Back's label names a bot, whose name is scrubbed before it is said.
+    const back = drawn.renderer.root.findAll((node) => node.props.accessibilityLabel);
+    const said = back.map((node) => node.props.accessibilityLabel as string);
+    expect(said).toContain(`Back to ${REDACTED}`);
+    expect(said.join(" ")).not.toContain(SECRET);
     const tasks = one(drawn, "conversation-tasks");
     expect(tasks.props.accessibilityLabel).toBe("Otto's tasks, 1");
     expect(styleOf(tasks).minHeight).toBeGreaterThanOrEqual(44);
