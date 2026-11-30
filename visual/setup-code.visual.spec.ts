@@ -1,7 +1,7 @@
 // F-508: a pasted setup code on the desktop (docs/design/setup.md §13), on the fixture with a
 // plainly made-up code. In dark, at 1440 px and the phone: the field with each line the host can
-// give, a code marked for full access included, the connect under way, and a code the gateway
-// refused. Then what a person meets: Connect waits for a code the host can use, Back and Escape
+// give, a code marked for full access, one naming more than one gateway and one whose address has
+// a port included, the connect under way, and a code the gateway refused. Then what a person meets: Connect waits for a code the host can use, Back and Escape
 // return to the question, a refusal offers another code, Another computer offers no code, and what
 // was pasted is kept in no page storage. The pairing that waits for approval is the pairing
 // screen's own picture; the first screen with its link is `setup.visual.spec.ts`'s.
@@ -32,6 +32,8 @@ const LINES: Record<string, RegExp> = {
   invalid: /^That isn't a setup code Clawtrate can use\.$/,
   "full-access":
     /^This code gives full access, which Clawtrate doesn't take\. Ask for a limited code\.$/,
+  "several-gateways": /^This code names more than one gateway, so Clawtrate won't use it\.$/,
+  port: /^Connects to gateway\.example:8443, over an encrypted connection\. Expires at .+\.$/,
 };
 
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
