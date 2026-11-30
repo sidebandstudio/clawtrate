@@ -4,6 +4,7 @@
 
 import { createContext, useContext } from "react";
 import { readView, viewKeys, writeView } from "../actions/view-state.ts";
+import type { ArtifactRequest } from "./ArtifactReader.tsx";
 
 /** What "Open file" asks the pane to show. */
 export type FileRequest = {
@@ -22,6 +23,8 @@ export type WorkLinks = {
   /** The file "Show in chat" left from, while the pane is not open on it. */
   back: { path: string; stepId: string } | null;
   goBack(): void;
+  /** A file a bot handed over, opened in the pane (section 13). */
+  openArtifact?(request: Omit<ArtifactRequest, "nonce" | "openedOn">): void;
 };
 
 export const WorkLinksContext = createContext<WorkLinks | null>(null);
