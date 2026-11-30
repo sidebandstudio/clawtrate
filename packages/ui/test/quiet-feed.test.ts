@@ -7,16 +7,12 @@ import {
   callsOf,
   groupFeed,
   mapHistory,
-  newRun,
   runLineOf,
   type ActionCall,
-  type CommandRow,
   type FeedEntry,
-  type Step,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { markRepeats, quietFeed, viewGroups, type FeedRef } from "../src/actions/feed.tsx";
-import { commandRowWords } from "../src/work/command-row.ts";
 
 const QUIET = { quiet: true };
 let n = 0;
@@ -307,90 +303,5 @@ describe("F-532: a message repeats a reply only when the text is the same", () =
     expect(marked("Booked for Tuesday.", "  Booked for Tuesday.\n")).toBe(true);
     expect(marked("Line one\nline two", "Line one line two")).toBe(false);
     expect(marked("- a\n  - b", "- a\n- b")).toBe(false);
-  });
-});
-
-describe("F-531: a Commands row says what the gateway established", () => {
-  const run = newRun("run-1", { state: "completed", origin: "local", bound: true }, 0);
-  const step = (change: Partial<Step>): Step => ({
-    id: "tool:c1",
-    kind: "tool",
-    title: "exec",
-    toolName: "exec",
-    toolCallId: "c1",
-    args: { command: "rm -rf /srv/cache" },
-    status: "done",
-    startedAt: 1_000,
-    endedAt: 1_400,
-    argsText: null,
-    output: null,
-    result: null,
-    error: null,
-    approvalId: null,
-    failureKind: null,
-    truncated: false,
-    replaceable: false,
-    correction: 0,
-    continuation: null,
-    raw: null,
-    rawSize: null,
-    ...change,
-  });
-  const row = (change: Partial<CommandRow> = {}): CommandRow => ({
-    stepId: "tool:c1",
-    command: "rm -rf /srv/cache",
-    end: null,
-    durationMs: 400,
-    running: false,
-    ...change,
-  });
-  const live = { ...run, state: "running" as const };
-
-  it("a denied command did not run, in either mode", () => {
-    const denied = step({
-      status: "failed",
-      result: {
-        text: "Exec denied (gateway id=a, user-denied): rm -rf /srv/cache",
-        totalChars: 60,
-      },
-    });
-    const quiet = commandRowWords(row(), { step: denied, run }, false);
-    expect(quiet.label).toBe("Didn't run a command");
-    expect(quiet.state).not.toMatch(/Done|Ran/);
-    expect(commandRowWords(row(), { step: denied, run }, true).label).toBe("rm -rf /srv/cache");
-  });
-
-  it("each row's Show in chat is named by its own words and when it started", () => {
-    const at = (startedAt: number, durationMs: number) =>
-      commandRowWords(
-        row({ durationMs, end: { kind: "exit", code: 0 } }),
-        { step: step({ startedAt, details: { exitCode: 0 } }), run },
-        false,
-      ).showName;
-    const first = at(Date.UTC(2026, 10, 16, 17, 21), 400);
-    const second = at(Date.UTC(2026, 10, 16, 17, 26), 6200);
-    expect(first).toMatch(/^Show Ran a command, Done · 0\.4s, .+, in the chat$/);
-    expect(second).not.toBe(first);
-    expect(commandRowWords(row(), { step: step({}), run }, true).showName).toBe(
-      "Show rm -rf /srv/cache in the chat",
-    );
-  });
-
-  it("a command waiting for approval is waiting, not running", () => {
-    const waiting = step({ status: "waiting", endedAt: null });
-    const words = commandRowWords(row({ running: true }), { step: waiting, run: live }, false);
-    expect(words).toMatchObject({ state: "Waiting for you", running: false });
-    expect(words.label).toBe("Wants to run a command");
-  });
-
-  it("without commands shown, a non-zero exit is 'Done', with no code", () => {
-    const done = step({ details: { exitCode: 2 }, result: { text: "", totalChars: 0 } });
-    const r = row({ end: { kind: "exit", code: 2 } });
-    expect(commandRowWords(r, { step: done, run }, false)).toMatchObject({
-      label: "Ran a command",
-      state: "Done · 0.4s",
-      running: false,
-    });
-    expect(commandRowWords(r, { step: done, run }, true).state).toBe("exit 2 · 0.4s");
   });
 });

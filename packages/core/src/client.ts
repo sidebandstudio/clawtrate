@@ -5,9 +5,11 @@ import { readOpenClawUpdate, type OpenClawUpdate } from "./gateway-update.ts";
 import { OpenClawUpdates } from "./openclaw-update.ts";
 import {
   DeviceApprovals,
+  holdsFullControl,
   pairCode,
   type DeviceDecision,
   type DeviceListRead,
+  type ShownRequest,
 } from "./device-approval.ts";
 import {
   INSTRUCTION_FILES,
@@ -68,6 +70,7 @@ import {
   isCertainRefusal,
 } from "./accounts-engine.ts";
 import { BotNames, CLAIM_DELAY_MS, NAME_RECORD_KEY } from "./bot-names.ts";
+import { saveBotLabel } from "./bot-label.ts";
 import {
   SETUP_AUTH_START,
   SETUP_TOKEN_SIGN_IN_ENABLED,
@@ -9292,6 +9295,51 @@ export class ClawtrateClient {
   }
 
   /**
+   * A name the person typed for a bot where its name is shown (F-026, F-038): the one rename path
+   * (`bot-names.ts`), with its record and Undo, only while the bot is still called `seen` on the
+   * gateway its field was read from (`stamp`).
+   */
+  renameBot(botId: string, name: string, seen: string, stamp: GatewayStamp): Promise<void> {
+    if (this.options.readOnly) return Promise.reject(new Error("This host only reads."));
+    return this.botNames.rename(botId, name, seen, stamp);
+  }
+
+  /**
+   * A bot's label, the line under its name (F-039, `bot-label.ts`): saved while the gateway's
+   * label is still `seen`, held to the config read, only on the gateway the field was read from.
+   */
+  async setBotLabel(
+    botId: string,
+    label: string,
+    seen: string | null,
+    stamp: GatewayStamp,
+  ): Promise<{ label: string | null; confirmed: boolean }> {
+    if (this.options.readOnly) throw new Error("This host only reads.");
+    if (!this.state.connection.canAdmin)
+      throw new Error("Changing a bot's label needs admin access.");
+    await this.requireSameGateway(stamp);
+    // Each request goes only while the connection is the one the field's bot list was read on:
+    // the same target, socket and gateway; an answer after a change is not taken as this one's.
+    const generation = this.generation;
+    const same = this.sameConnection(stamp);
+    const sameConnection = (sent: boolean) => {
+      same(sent);
+      if (this.generation !== generation || !sameStamp(gatewayStamp(this.state.connection), stamp))
+        throw new Error(sent ? CONNECTION_CHANGED_AFTER_SEND : CONNECTION_CHANGED);
+    };
+    return saveBotLabel(
+      {
+        request: (method, params) => this.request(method, params),
+        sameConnection,
+        refreshBots: () => this.refreshBots(),
+      },
+      botId,
+      label,
+      seen,
+    );
+  }
+
+  /**
    * Update OpenClaw (#565): the person's press, after the confirmation. One `update.run`, only to
    * the gateway the screen showed (`stamp`), and only while it reports a newer OpenClaw.
    */
@@ -9343,6 +9391,24 @@ export class ClawtrateClient {
   ): Promise<DeviceDecision> {
     await this.requireSameGateway(stamp);
     return this.deviceApprovals.approve(requestId, code, scopes, listedOn);
+  }
+
+  /**
+   * The person pressed Approve for a device already paired, on the sheet that showed `shown`,
+   * read on connection `listedOn` of the gateway of `stamp`. Only with full control.
+   */
+  async approveMoreAccess(
+    requestId: string,
+    shown: ShownRequest,
+    listedOn: number,
+    stamp: GatewayStamp,
+  ): Promise<DeviceDecision> {
+    await this.requireSameGateway(stamp);
+    // Full control, not admin alone: every one of the six confirmed on this connection.
+    const connection = this.state.connection;
+    if (connection.status !== "connected" || !holdsFullControl(connection.scopes))
+      return { kind: "not-allowed" };
+    return this.deviceApprovals.approveMore(requestId, shown, listedOn);
   }
 
   /** "I didn't start this" denies the request; "None of these match" sends nothing. */

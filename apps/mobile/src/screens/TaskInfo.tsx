@@ -34,6 +34,8 @@ import { ChevronIcon, FileIcon, FolderIcon } from "../components/icons.tsx";
 import { useReduceMotion } from "../components/motion.ts";
 import { Markdown } from "../components/Markdown.tsx";
 import { SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
+import { barBack } from "../presentation/vertical-bar.ts";
+import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import { PREVIEW_WORDS } from "../host/preview.ts";
@@ -704,6 +706,7 @@ export function TaskInfo({
     setFolders((previous) => [...previous, { path, name }]);
   const marks = changeMarks(transcript);
   const sorted = sortFiles(list?.files ?? [], sort);
+  const vertical = useVerticalBar();
 
   const page = (
     folder: { path: string; name: string } | undefined,
@@ -712,9 +715,11 @@ export function TaskInfo({
     preview = false,
   ) => (
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
-      <View style={styles.header}>
-        <BackButton label={redact(backLabel)} onPress={goBack} />
-      </View>
+      {!vertical && (
+        <View style={styles.header}>
+          <BackButton label={redact(backLabel)} onPress={goBack} />
+        </View>
+      )}
       <ScrollView
         key={JSON.stringify([folder?.path, file?.source, file?.path])}
         contentContainerStyle={styles.content}
@@ -851,6 +856,11 @@ export function TaskInfo({
   );
   return (
     <View testID={task ? "task-info" : "bot-files"} accessibilityViewIsModal style={styles.overlay}>
+      {vertical && (
+        <VerticalBar
+          actions={[barBack(pickingModel ? "Back to task info" : redact(back), goBack)]}
+        />
+      )}
       <SwipeBack
         page={pickingModel ? "model" : JSON.stringify([folder?.path, file?.source, file?.path])}
         left={left}
@@ -872,9 +882,11 @@ export function TaskInfo({
       >
         {pickingModel && task ? (
           <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
-            <View style={styles.header}>
-              <BackButton label="Back to task info" onPress={goBack} />
-            </View>
+            {!vertical && (
+              <View style={styles.header}>
+                <BackButton label="Back to task info" onPress={goBack} />
+              </View>
+            )}
             <ScrollView
               testID="task-model-page"
               keyboardShouldPersistTaps="handled"

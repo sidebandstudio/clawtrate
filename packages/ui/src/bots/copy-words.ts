@@ -294,6 +294,19 @@ export function copyEnding(plan: CopyPlan, sourceName: string): CopyEnding {
   };
 }
 
+/**
+ * The source the form shows again after the accounts changed at the press: the fresh read, or the
+ * dialog's own when the fresh read failed or came from another gateway or connection. There is
+ * always one, so the dialog never stays at "Duplicating…" with Close disabled.
+ */
+export function sourceAfterAccountChange(
+  source: BotCopySource,
+  fresh: BotCopySource | null,
+  fromElsewhere: boolean,
+): BotCopySource {
+  return fresh !== null && !fromElsewhere ? fresh : source;
+}
+
 export const refusedLine = (message: string) => ({
   lead: "The gateway didn't make the copy:",
   rest: `“${message}”. Nothing was made.`,

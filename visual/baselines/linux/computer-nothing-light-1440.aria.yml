@@ -60,6 +60,7 @@
 - complementary "Work":
   - button "Close work panel"
   - heading "Juniper" [level=2]
+  - button "About changing Juniper's name"
   - paragraph: research
   - tablist "Work":
     - tab "Details"
@@ -67,7 +68,6 @@
     - tab "Computer" [selected]
     - tab "Settings"
   - tabpanel "Computer":
-    - heading "Nothing to show yet" [level=4]
-    - paragraph: When Juniper uses the browser or runs a command in this task, it shows here.
+    - paragraph: Juniper has no computer to show.
   - status
 - status

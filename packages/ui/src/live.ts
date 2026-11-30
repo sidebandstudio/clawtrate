@@ -597,6 +597,63 @@ export function endingPlace(
   return last === null ? null : userMessageAfter(transcript.items, last);
 }
 
+/** A run's calls, by their ids. */
+function callIds(run: Run): Set<string> {
+  return new Set(run.steps.flatMap((step) => (step.toolCallId ? [step.toolCallId] : [])));
+}
+
+/** A row of the run's own, by id: it holds one of the run's calls, or it is the run's error row. */
+function ownRow(run: Run, calls: ReadonlySet<string>, item: TranscriptItem): boolean {
+  return (
+    item.id === run.errorItemId ||
+    item.blocks.some((block) => block.kind === "tool-call" && calls.has(block.callId))
+  );
+}
+
+/**
+ * Where the foot's block of a finished run with no message on the page moves, whole and unchanged
+ * (#1373): before the message of the next run on the page, when row order and ids alone settle
+ * it. The run has a row of its own on the page; after the last of them comes, before any other
+ * person's message, another run's row or a row naming no run, a message that another run on the
+ * page answers. Between them are only rows no id ties to another run, such as its reply or a
+ * compaction, and every other run with no message on the page has a row of its own there, so none
+ * of them can be one of its turns. Null otherwise: the block stays at the foot, as it always was.
+ */
+export function earlierPlace(
+  run: Run,
+  transcript: Pick<Transcript, "items" | "runs">,
+): string | null {
+  const items = transcript.items;
+  const others = transcript.runs
+    .filter((other) => other !== run)
+    .map((other) => ({ run: other, calls: callIds(other) }));
+  const othersRow = (item: TranscriptItem) =>
+    others.some(
+      (other) => other.run.anchorItemId === item.id || ownRow(other.run, other.calls, item),
+    );
+  const placedOnPage = (other: Run) =>
+    other.state === "queued" ||
+    other.state === "cancelled" ||
+    (other.anchorItemId !== null && items.some((item) => item.id === other.anchorItemId)) ||
+    items.some((item) => ownRow(other, callIds(other), item));
+  if (!others.every((other) => placedOnPage(other.run))) return null;
+  const calls = callIds(run);
+  const own = items.flatMap((item, at) => (ownRow(run, calls, item) ? [at] : []));
+  if (own.length === 0) return null;
+  for (const item of items.slice(own[0], own.at(-1)! + 1)) {
+    if (ownRow(run, calls, item)) continue;
+    if (othersRow(item) || item.runless === true) return null;
+  }
+  for (const item of items.slice(own.at(-1)! + 1)) {
+    if (othersRow(item))
+      return item.role === "user" && others.some((other) => other.run.anchorItemId === item.id)
+        ? item.id
+        : null;
+    if (item.role === "user" || item.runless === true) return null;
+  }
+  return null;
+}
+
 /**
  * Steers the gateway accepted into `run` that history does not hold yet, drawn as bubbles: the
  * run's ending is drawn under them, in the foot, until history holds them (#1244). A steer is the

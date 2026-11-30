@@ -1,4 +1,4 @@
-import type { BridgeCommand, MemoryDocument } from "@clawtrate/core";
+import { USER_TEMPLATES, type BridgeCommand, type MemoryDocument } from "@clawtrate/core";
 
 const hash = (revision: number) => `${revision}c7e9a4b`.repeat(8).slice(0, 64);
 
@@ -7,12 +7,18 @@ export function memoryCommands(now: number) {
   const root = "MEMORY.md";
   const note = "memory/meeting-notes.md";
   let revision = 1;
-  for (const [path, content] of [
-    [root, "Run the checks before opening a pull request.\n\nKeep meeting notes in Markdown.\n"],
-    ["USER.md", "Prefers weekly summaries on Friday.\n"],
-    [note, "Discuss the next release at the weekly meeting.\n"],
+  // Pip's USER.md holds only the template OpenClaw writes: nothing saved yet.
+  for (const [key, content] of [
+    [
+      `otto/${root}`,
+      "Run the checks before opening a pull request.\n\nKeep meeting notes in Markdown.\n",
+    ],
+    ["otto/USER.md", "Prefers weekly summaries on Friday.\n"],
+    [`otto/${note}`, "Discuss the next release at the weekly meeting.\n"],
+    ["pip/USER.md", USER_TEMPLATES[1]],
   ] as const) {
-    documents.set(`otto/${path}`, {
+    const path = key.slice(key.indexOf("/") + 1);
+    documents.set(key, {
       path,
       content,
       hash: hash(revision++),

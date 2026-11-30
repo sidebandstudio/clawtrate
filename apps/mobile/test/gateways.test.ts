@@ -1,10 +1,14 @@
 import {
   ClawtrateClient,
   GATEWAY_SWITCH_WAITING,
+  INTERACTIVE_SCOPES,
+  randomId,
+  toBase64,
+  utf8Bytes,
   validateGatewayUrl,
   type Task,
 } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   helloOk,
   deferred,
@@ -22,9 +26,12 @@ import { manageGateways } from "../src/gateways.ts";
 import {
   createGatewayStore,
   GATEWAYS_KEY,
+  GATEWAY_LIMIT,
   MAX_GATEWAYS,
   savedConnectAddress,
 } from "../src/host/gateways.ts";
+import { SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
+import { createSetupCodes } from "../src/setup-code.ts";
 import { createReadsForget, loadReads, readTask, saveReads } from "../src/reads.ts";
 
 const connection = (url: string, token: string | null = null) => JSON.stringify({ url, token });
@@ -34,6 +41,24 @@ const saved = (gatewayUrl: string, gatewayId = gatewayUrl) => ({
   gatewayName: null,
 });
 const KEY = "agent:pip:main";
+const SETUP_ADDRESS = "wss://setup.example.test";
+
+function codeFor(url = SETUP_ADDRESS) {
+  const bootstrapToken = randomId();
+  const encoded = toBase64(
+    utf8Bytes(JSON.stringify({ url, bootstrapToken, expiresAtMs: Date.now() + 60_000 })),
+  )
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+  return { encoded, bootstrapToken };
+}
+
+function reviewCode(codes: ReturnType<typeof createSetupCodes>, value: string) {
+  const inspected = codes.inspect(value);
+  if ("problem" in inspected) throw new Error("Expected a code review");
+  return inspected.review;
+}
 
 async function paired(store: ReturnType<typeof createGatewayStore>, url: string, id?: string) {
   await store.storage.set("connection", connection(url));
@@ -64,6 +89,89 @@ describe("iPhone gateways", () => {
     await relaunched.load();
     expect(relaunched.entries().map((entry) => entry.url)).toEqual([URL_A, URL_B]);
     expect(await relaunched.storage.get("connection")).toBe(connection(URL_B, "new"));
+  });
+
+  it("F-230 F-389 F-507: code pairing selects and saves the gateway across launches", async () => {
+    const a = new QuietGateway("gw-a");
+    const b = new QuietGateway("gw-b");
+    b.fake.connectReply = () => ({
+      ok: true,
+      payload: helloOk([...INTERACTIVE_SCOPES], "b-device-token"),
+    });
+    const original = connection(URL_A);
+    const keychain = memoryStorage({ connection: original });
+    const store = createGatewayStore(keychain);
+    const client = new ClawtrateClient(
+      {
+        ...testHost(a.fake, keychain),
+        storage: store.storage,
+        secureCredentials: async () => true,
+      },
+      PHONE_CLIENT,
+    );
+    onTestFinished(() => client.stop());
+    const installed = vi.fn();
+    const gateways = manageGateways(store, client, false, installed, async () => {});
+    client.store.subscribe(gateways.observe);
+    await gateways.start();
+
+    const codes = createSetupCodes(
+      client,
+      b.fake.createWebSocket,
+      installed,
+      gateways.prepareSetup,
+    );
+    const { encoded, bootstrapToken } = codeFor();
+    expect(await reviewCode(codes, encoded).redeem()).toBe("paired");
+    await until(() => store.entries().length === 2);
+    expect(client.state.connection).toMatchObject({
+      gatewayUrl: SETUP_ADDRESS,
+      status: "connected",
+      paired: true,
+    });
+    expect(installed).toHaveBeenCalledOnce();
+    expect(keychain.data.get("connection")).toMatch(SETUP_ADDRESS);
+    expect(keychain.data.get(tokenKey(SETUP_ADDRESS))).toContain("b-device-token");
+    expect([...keychain.data.values()].join(" ")).not.toContain(bootstrapToken);
+    const relaunched = createGatewayStore(keychain);
+    await relaunched.load();
+    expect(relaunched.entries().map(({ url }) => url)).toEqual([URL_A, SETUP_ADDRESS]);
+    expect(relaunched.settings(URL_A)).toEqual(JSON.parse(original));
+    expect(await relaunched.storage.get("connection")).toEqual(keychain.data.get("connection"));
+  });
+
+  it("F-230 F-507: the ninth gateway gets the same limit before opening a code socket", async () => {
+    const a = new QuietGateway("gw-a");
+    const keychain = memoryStorage();
+    const store = createGatewayStore(keychain);
+    const client = new ClawtrateClient(
+      {
+        ...testHost(a.fake, keychain),
+        storage: store.storage,
+        secureCredentials: async () => true,
+      },
+      PHONE_CLIENT,
+    );
+    onTestFinished(() => client.stop());
+    for (let i = 0; i < MAX_GATEWAYS; i++) await paired(store, `wss://gateway-${i}.example.test`);
+    const gateways = manageGateways(
+      store,
+      client,
+      false,
+      () => {},
+      async () => {},
+    );
+    await gateways.start();
+    const installed = vi.fn();
+    const dial = vi.fn(a.fake.createWebSocket);
+    const codes = createSetupCodes(client, dial, installed, gateways.prepareSetup);
+    const { encoded } = codeFor();
+    const before = [...keychain.data];
+    expect(await reviewCode(codes, encoded).redeem()).toBe("gateway-limit");
+    expect(SETUP_CODE_WORDS.problems["gateway-limit"]).toBe(GATEWAY_LIMIT);
+    expect(dial).not.toHaveBeenCalled();
+    expect(installed).not.toHaveBeenCalled();
+    expect([...keychain.data]).toEqual(before);
   });
 
   it("F-230: refuses a ninth gateway before replacing the current record", async () => {
@@ -286,6 +394,7 @@ describe("iPhone gateways", () => {
       {
         ...testHost(a.fake, keychain),
         storage: store.storage,
+        secureCredentials: async () => true,
         createWebSocket: (url) => (url === URL_A ? a : b).fake.createWebSocket(url),
       },
       PHONE_CLIENT,
@@ -337,7 +446,36 @@ describe("iPhone gateways", () => {
         text: "Waiting on A",
         attachments: files,
       });
+      const installed = vi.fn();
+      const secure = new QuietGateway("setup-gateway");
+      secure.fake.connectReply = () => ({
+        ok: false,
+        error: {
+          code: "INVALID_REQUEST",
+          message: "Setup response",
+          details: { code: "AUTH_BOOTSTRAP_TOKEN_INVALID" },
+        },
+      });
+      const codes = createSetupCodes(
+        client,
+        secure.fake.createWebSocket,
+        installed,
+        gateways.prepareSetup,
+      );
+      const { encoded } = codeFor();
+      const before = [...keychain.data];
+      expect(await reviewCode(codes, encoded).redeem()).toBe("switch-waiting");
+      expect(SETUP_CODE_WORDS.problems["switch-waiting"]).toBe(GATEWAY_SWITCH_WAITING);
+      expect(secure.fake.sockets).toHaveLength(0);
+      expect([...keychain.data]).toEqual(before);
+      expect(client.state.connection.gatewayUrl).toBe(URL_A);
+      expect(installed).not.toHaveBeenCalled();
+
       client.takeBack(KEY, messageId);
+      // A new review of the same code can redeem it once the waiting message is gone.
+      expect(await reviewCode(codes, encoded).redeem()).toBe("code-refused");
+      expect(secure.fake.connects).toHaveLength(1);
+      await codes.cancel();
       const writing = deferred<void>();
       const release = deferred<void>();
       const set = keychain.set;

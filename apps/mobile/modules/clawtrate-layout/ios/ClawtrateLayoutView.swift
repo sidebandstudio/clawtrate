@@ -38,6 +38,7 @@ final class ClawtrateLayoutView: ExpoView {
           // Having a hinge is the device's; the angle and the status do not change it.
           guard let self, update.hinge != nil, !self.hasHinge else { return }
           self.hasHinge = true
+          self.installVerticalBarWhenAttached()
           self.report()
         })
       registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) {
@@ -51,6 +52,7 @@ final class ClawtrateLayoutView: ExpoView {
   override func didMoveToWindow() {
     super.didMoveToWindow()
     sent = nil
+    installVerticalBarWhenAttached()
     report()
   }
 
@@ -62,6 +64,16 @@ final class ClawtrateLayoutView: ExpoView {
   override func safeAreaInsetsDidChange() {
     super.safeAreaInsetsDidChange()
     report()
+  }
+
+  private func installVerticalBarWhenAttached() {
+    guard hasHinge, let window, !ClawtrateVerticalBar.isInstalled(in: window) else { return }
+    // Leave UIKit's interaction or window-attachment callback before moving the root.
+    DispatchQueue.main.async { [weak self, weak window] in
+      guard let self, let window, self.window === window else { return }
+      ClawtrateVerticalBar.install(in: window, hingeConfirmed: self.hasHinge)
+      self.report()
+    }
   }
 
   private func report() {
@@ -94,12 +106,14 @@ final class ClawtrateLayoutView: ExpoView {
     ClawtrateOrientation.allowTurning(window, hasHinge && regular)
     let insets = safeAreaInsets
     let (width, height) = (bounds.width, bounds.height)
+    let nativeBar = ClawtrateVerticalBar.isInstalled(in: window)
     let metrics: [String: Any] = [
       "width": width,
       "height": height,
       "hasHinge": hasHinge,
       "sizeClass": regular ? "regular" : "compact",
       "verticalBarEdge": barEdge,
+      "nativeBar": nativeBar,
       "safeArea": [
         "top": insets.top, "bottom": insets.bottom, "left": insets.left, "right": insets.right,
       ],
@@ -114,7 +128,7 @@ final class ClawtrateLayoutView: ExpoView {
     let safe = [insets.top, insets.bottom, insets.left, insets.right].map { String(Int($0)) }
       .joined(separator: ",")
     Self.log.notice(
-      "window \(Int(width), privacy: .public)x\(Int(height), privacy: .public) hinge=\(hinge, privacy: .public) sizeClass=\(sizeClass, privacy: .public) bar=\(barEdge, privacy: .public) regions=\(count, privacy: .public) safe=\(safe, privacy: .public)"
+      "window \(Int(width), privacy: .public)x\(Int(height), privacy: .public) hinge=\(hinge, privacy: .public) sizeClass=\(sizeClass, privacy: .public) bar=\(barEdge, privacy: .public) regions=\(count, privacy: .public) safe=\(safe, privacy: .public) nativeBar=\(nativeBar, privacy: .public)"
     )
   }
 }

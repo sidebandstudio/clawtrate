@@ -12,6 +12,7 @@ import {
   PAIRING,
   SUITE,
   checkPattern,
+  duoPattern,
   jobPattern,
   jobProblems,
   startsOnItsOwn,
@@ -42,7 +43,10 @@ describe("the iOS job lists", () => {
       expect(titles.length).toBeGreaterThan(10);
       expect(jobProblems(titles)).toEqual([]);
       const left = unlisted(titles);
-      expect(left.some((title) => title.startsWith("F-230 F-389 F-390:"))).toBe(false);
+      for (const prefix of ["F-230 F-389 F-390:", "F-230 F-507:"]) {
+        expect(titles.some((title) => title.startsWith(prefix))).toBe(true);
+        expect(left.some((title) => title.startsWith(prefix))).toBe(false);
+      }
       // Not a failure: it runs in the last job until someone places it.
       if (left.length > 0)
         console.log(`In no list yet, so in the last iOS job: ${left.join("; ")}`);
@@ -58,6 +62,20 @@ describe("the iOS job lists", () => {
     LISTING,
   );
 
+  it(
+    "gives each setup-code check its own app launch and places it in one job",
+    async () => {
+      const titles = (await listChecks()).map((path) => path[1]!);
+      const codeChecks = titles.filter((title) => title.startsWith("F-507"));
+      expect(codeChecks).toHaveLength(3);
+      for (const title of codeChecks) {
+        expect(startsOnItsOwn(title)).toBe(true);
+        expect(JOBS.flat().filter((entry) => title.startsWith(entry))).toHaveLength(1);
+      }
+    },
+    LISTING,
+  );
+
   it("runs the PDF preview check once, with its own protected pairing", () => {
     const title = "F-115: on iPhone, tapping a PDF opens the system preview";
     const jobs = JOBS.flatMap((_, i) =>
@@ -67,11 +85,34 @@ describe("the iOS job lists", () => {
     expect(startsOnItsOwn(title)).toBe(true);
   });
 
+  it(
+    "runs F-622 only in the iPhone Duo job",
+    async () => {
+      const { stdout } = await promisify(execFile)(
+        join(ROOT, "node_modules/.bin/vitest"),
+        ["list", "--json", "--staticParse=false", "--root", join(ROOT, "apps/mobile/simulator")],
+        { env: { ...process.env, CLAWTRATE_IOS_FORM: "duo" } },
+      );
+      const titles = (JSON.parse(stdout) as { name: string }[]).map(({ name }) =>
+        name.slice(`${SUITE} > `.length),
+      );
+      expect(selected(duoPattern(), titles)).toEqual([expect.stringMatching(/^F-622:/)]);
+      expect((await listChecks()).some((path) => /^F-622:/.test(path[1]!))).toBe(false);
+    },
+    LISTING,
+  );
+
   it("are the ones CI's iOS workflow runs, one job each", () => {
     const ios = readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8");
     const job = ios.slice(ios.indexOf("\n  simulator:\n"), ios.indexOf("\n  report:\n"));
-    // Every run that names no check has one job per list.
-    expect(job).toContain(`|| '[${JOBS.map((_, i) => i + 1).join(", ")}]'`);
+    // A pull request's run has one job per numbered list; every other run that names no check
+    // adds one for Duo.
+    const numbered = JOBS.map((_, i) => i + 1).join(", ");
+    expect(job).toContain(
+      `(github.event_name == 'pull_request' && '[${numbered}]' || '[${numbered}, "duo"]')`,
+    );
+    expect(job).toContain("CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo");
+    expect(job).toContain("CLAWTRATE_IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-1");
     expect(job).toContain("fail-fast: false");
     expect(job).toContain("pattern=$(node apps/mobile/simulator/jobs.ts ${{ matrix.job }})");
     expect(job).toContain(
