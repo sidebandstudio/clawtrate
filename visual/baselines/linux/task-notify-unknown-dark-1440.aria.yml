@@ -120,6 +120,6 @@
     - heading "Notifications About this task's notifications" [level=3]:
       - text: Notifications
       - button "About this task's notifications"
-    - 'button "Notifications: Otto''s own (On)" [disabled]': Notifications Otto's own (On)
+    - 'button "Notifications: Otto''s own (On)" [disabled]': Otto's own (On)
   - status
 - status
