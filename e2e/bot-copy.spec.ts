@@ -278,7 +278,7 @@ test("F-048: with boxes unticked, the copy keeps its starting files and the gate
   expect(entry.skills).toBeUndefined();
   expect((await fileOf(made!.id, "AGENTS.md")).content).not.toContain(AGENTS.trim());
   expect((await fileOf(made!.id, "SOUL.md")).hash).not.toBe(sha(SOUL));
-  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.locator(".b-foot").getByRole("button", { name: "Close" }).click();
 });
 
 test("F-048: a taken name is refused in the gateway's words, and nothing is made", async () => {
