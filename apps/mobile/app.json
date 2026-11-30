@@ -36,7 +36,7 @@
         {
           "photosPermission": false,
           "microphonePermission": false,
-          "cameraPermission": "Clawtrate uses the camera when you choose Camera, to take a photo to send in a task."
+          "cameraPermission": "Clawtrate uses the camera to scan a setup code or take a photo to send in a task."
         }
       ],
       [

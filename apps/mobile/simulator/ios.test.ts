@@ -49,6 +49,7 @@ import {
   pairingLede,
   PRODUCT_NAME,
   scopeWords,
+  SETUP_CODE_WORDS,
   SLOGAN,
 } from "../src/presentation/connect-words.ts";
 import { ENSEMBLE } from "../src/presentation/ensemble.ts";
@@ -602,7 +603,7 @@ afterEach(({ task }) => {
 });
 
 describe("the iOS app", () => {
-  it("F-001 F-009 F-263: on iPhone, the first screen is the welcome with the mark, the tagline and Connect a gateway; an empty address, a gateway nobody answers and one on another protocol each get the desktop's words and a way on, and Retry repeats only the handshake", async ({
+  it("F-001 F-009 F-263: on iPhone, the first screen is the welcome with the mark, the tagline and setup choices; an empty address, a gateway nobody answers and one on another protocol each get the desktop's words and a way on, and Retry repeats only the handshake", async ({
     annotate,
   }) => {
     launch({
@@ -615,9 +616,9 @@ describe("the iOS app", () => {
       see({ id: "mark" }),
       see(lit(PRODUCT_NAME)),
       see(lit(SLOGAN)),
-      see(lit(CONNECT_WORDS.hint)),
-      see({ id: "connect-a-gateway", text: lit(CONNECT_WORDS.connect) }),
-      // One action: nothing saved to reconnect to, nothing else to press.
+      see(lit(SETUP_CODE_WORDS.hint)),
+      see({ id: "connect-a-gateway", text: lit(SETUP_CODE_WORDS.advanced) }),
+      // Nothing saved to reconnect to, and no manual form yet.
       notSee({ id: "reconnect-saved" }),
       notSee({ id: "connect-button" }),
     ]);
@@ -1688,6 +1689,23 @@ describe("the iOS app", () => {
       // Whatever happened, the checks after this one see the usual size.
       textSize("large");
     }
+  });
+
+  it("F-507: on iPhone, a device without a camera offers the paste field and clears it on Back", async () => {
+    launch({ fresh: true, devGateway: gateway });
+    await steps("code-entry", [
+      waitFor({ id: "welcome" }),
+      see({ id: "paste-setup-code", text: lit(SETUP_CODE_WORDS.paste) }),
+      tap({ id: "scan-setup-code" }),
+      waitFor({ id: "setup-code-camera-note", text: lit(SETUP_CODE_WORDS.noCamera) }),
+      tap({ id: "setup-code-field" }),
+      { inputText: "test" },
+      waitFor({ id: "review-setup-code", enabled: true }),
+      tap({ id: "setup-code-back" }),
+      tap({ id: "paste-setup-code" }),
+      waitFor({ id: "setup-code-field" }),
+      see({ id: "review-setup-code", enabled: false }),
+    ]);
   });
 
   it("F-519: on iPhone, on a read-only connection, chats from Discord and Slack stay out of Home and the bot's task list until Settings, Conversation shows them, at once and without reconnecting; the main conversation stays, and the choice is kept when the app opens again", async () => {

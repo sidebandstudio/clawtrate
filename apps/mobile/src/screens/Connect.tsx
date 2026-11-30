@@ -1,13 +1,17 @@
 // The connection screens (visual-language.md, section 10, at phone size): the
-// welcome screen with the mark and its one action (and, for a gateway an earlier
-// install saved, the choice to reconnect to it), the gateway's address with the
+// welcome and setup-code screens (and, for a gateway an earlier install saved,
+// the choice to reconnect to it), the gateway's address with the
 // notice for an unencrypted one, the step list while it connects and loads, the
 // pending approval with the scopes this device signed and its command to copy,
 // and the notice for a gateway on another protocol. The row of creatures stands
-// at the foot. Every word comes from `@clawtrate/ui/connect-words`, as on the
-// desktop, and nothing the gateway sent back shows a credential.
+// at the foot. Gateway text is shown with credentials removed.
 
-import type { ConnectionError, ConnectionState, DiscoveryState } from "@clawtrate/core";
+import {
+  spokenCode,
+  type ConnectionError,
+  type ConnectionState,
+  type DiscoveryState,
+} from "@clawtrate/core";
 import { ENSEMBLE, showEnsemble } from "../presentation/ensemble.ts";
 import {
   CLEARTEXT_WORDS,
@@ -23,12 +27,13 @@ import {
   scopesDifferWords,
   scopeWords,
   setupSteps,
+  SETUP_CODE_WORDS as C,
   SLOGAN,
 } from "../presentation/connect-words.ts";
 import { gatewayLabel } from "../../../../packages/ui/src/format.ts";
 import { addressWords } from "../presentation/gateway-state.ts";
 import * as Clipboard from "expo-clipboard";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   Image,
   KeyboardAvoidingView,
@@ -44,8 +49,15 @@ import { Creature } from "../components/Creature.tsx";
 import { EyeIcon } from "../components/icons.tsx";
 import { Button, Dot, Txt } from "../components/ui.tsx";
 import { checkPairing, forgetGateway } from "../gateway-actions.ts";
-import { APP_VERSION } from "../host/index.ts";
+import { APP_VERSION, SetupCodeScanner } from "../host/index.ts";
 import { localNetworkHint } from "../local-network.ts";
+import {
+  inspectSetupCode,
+  setupCodeConnectionProblem,
+  setupCodeSelection,
+  type SetupCodeProblem,
+  type SetupCodeSource,
+} from "../setup-code.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 
@@ -303,9 +315,11 @@ function errorFor(error: ConnectionError, url: string | null, redact: (text: str
 
 export function Welcome({
   onConnect,
+  onCode,
   connection,
 }: {
   onConnect: () => void;
+  onCode: (source: SetupCodeSource) => void;
   connection: ConnectionState;
 }) {
   const { send, redact } = useRuntime();
@@ -314,9 +328,23 @@ export function Welcome({
   return (
     <Column testID="welcome">
       <Brand />
+      <Txt accessibilityRole="header" weight="medium" style={{ textAlign: "center" }}>
+        {C.title}
+      </Txt>
       <Button
-        label={W.connect}
+        label={C.scan}
         variant="primary"
+        large
+        onPress={() => onCode("scan")}
+        testID="scan-setup-code"
+      />
+      <Button label={C.paste} large onPress={() => onCode("paste")} testID="paste-setup-code" />
+      <Txt size={S["text-sm"]} color="text-muted" style={{ textAlign: "center" }}>
+        {C.hint}
+      </Txt>
+      <Button
+        label={C.advanced}
+        variant="quiet"
         large
         onPress={onConnect}
         testID="connect-a-gateway"
@@ -329,9 +357,6 @@ export function Welcome({
           testID="reconnect-saved"
         />
       )}
-      <Txt size={S["text-sm"]} color="text-faint" style={{ textAlign: "center" }}>
-        {W.hint}
-      </Txt>
       <Foot>{footWords("connect", connection, HOST)}</Foot>
     </Column>
   );
@@ -384,6 +409,262 @@ function Field({
         fontSize: TOUCH.bodyText,
       }}
     />
+  );
+}
+
+function EndCodeAttempt({
+  label,
+  testID,
+  onEnded,
+}: {
+  label: string;
+  testID: string;
+  onEnded: () => void;
+}) {
+  const { setupCodes } = useRuntime();
+  const ending = useRef(false);
+  const [status, setStatus] = useState<"idle" | "ending" | "failed">("idle");
+  const end = async () => {
+    if (!setupCodes || ending.current) return;
+    ending.current = true;
+    setStatus("ending");
+    try {
+      await setupCodes.cancel();
+      onEnded();
+    } catch {
+      setStatus("failed");
+    } finally {
+      ending.current = false;
+    }
+  };
+  return (
+    <>
+      <Button
+        label={label}
+        large
+        busy={status === "ending"}
+        disabled={status === "ending"}
+        onPress={() => void end()}
+        testID={testID}
+      />
+      {status === "failed" && <Txt accessibilityRole="alert">Could not end setup. Try again.</Txt>}
+    </>
+  );
+}
+
+function CameraScan({
+  onCode,
+  onFallback,
+}: {
+  onCode: (value: string) => void;
+  onFallback: (message: string) => void;
+}) {
+  const { prepareScan, setupCodes } = useRuntime();
+  const { c } = useTheme();
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let current = true;
+    const fallback = (message: string) => {
+      if (current) onFallback(message);
+    };
+    void prepareScan(!!setupCodes, () => current).then(
+      (status) => {
+        if (!current) return;
+        if (status === "ready") setReady(true);
+        else if (status === "no-camera") fallback(C.noCamera);
+        else if (status === "camera-off") fallback(C.cameraOff);
+        else fallback(C.problems.unavailable);
+      },
+      () => fallback(C.cameraFailed),
+    );
+    return () => {
+      current = false;
+    };
+  }, [onFallback, prepareScan, setupCodes]);
+  return (
+    <>
+      <Txt size={S["text-sm"]} color="text-muted">
+        {C.aim}
+      </Txt>
+      {ready && (
+        <SetupCodeScanner
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          onCode={({ nativeEvent }) => onCode(nativeEvent.value)}
+          onScanFailed={() => onFallback(C.cameraFailed)}
+          style={{
+            width: "100%",
+            height: 184,
+            backgroundColor: c["bg-inset"],
+            borderRadius: S["radius-md"],
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+type CodePage =
+  | { name: "scan" }
+  | { name: "paste"; note?: string; problem?: SetupCodeProblem }
+  | { name: "review"; url: string; expiresAtMs: number }
+  | { name: "connecting" };
+
+export function SetupCodeEntry({
+  source,
+  onBack,
+  onAdvanced,
+  onConnect,
+  onFailure,
+}: {
+  source: SetupCodeSource;
+  onBack: () => void;
+  onAdvanced: () => void;
+  onConnect: () => void;
+  onFailure: () => void;
+}) {
+  const { setupCodes } = useRuntime();
+  const [page, setPage] = useState<CodePage>(
+    source === "scan" ? { name: "scan" } : { name: "paste" },
+  );
+  const [value, setValue] = useState("");
+  const [selection] = useState(setupCodeSelection);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      selection.clear();
+    };
+  }, [selection]);
+
+  const fallback = useCallback(
+    (note: string) => {
+      if (!selection.pending) setPage({ name: "paste", note });
+    },
+    [selection],
+  );
+  const inspect = (from: SetupCodeSource, candidate: string) => {
+    if (!mounted.current || selection.pending) return;
+    const found = inspectSetupCode(setupCodes, from, candidate);
+    if (from === "paste") setValue("");
+    if (!found) return;
+    if ("problem" in found) {
+      setPage({ name: "paste", problem: found.problem });
+    } else if (selection.choose(found.review)) {
+      setPage({ name: "review", url: found.review.url, expiresAtMs: found.review.expiresAtMs });
+    }
+  };
+  const restart = () => {
+    selection.clear();
+    setValue("");
+    setPage(source === "scan" ? { name: "scan" } : { name: "paste" });
+  };
+  const leave = (next: () => void) => {
+    selection.clear();
+    setValue("");
+    next();
+  };
+  const connect = async () => {
+    const found = selection.take(Date.now());
+    if (!found) return;
+    if ("problem" in found) {
+      setPage({ name: "paste", problem: found.problem });
+      return;
+    }
+    setPage({ name: "connecting" });
+    onConnect();
+    let problem: SetupCodeProblem | void;
+    try {
+      problem = await found.review.redeem();
+    } catch {
+      problem = "failed";
+    }
+    if (problem && mounted.current) {
+      onFailure();
+      setPage({ name: "paste", problem });
+    }
+  };
+
+  if (page.name === "connecting") {
+    return (
+      <Column testID="setup-code-connecting">
+        <Txt accessibilityRole="header">{W.connecting}</Txt>
+      </Column>
+    );
+  }
+
+  const address = page.name === "review" ? new URL(page.url).host : null;
+  const back = page.name === "review" ? restart : () => leave(onBack);
+  return (
+    <Column testID={`setup-code-${page.name}`} onAccessibilityEscape={back}>
+      <Button label="Back" variant="quiet" large onPress={back} testID="setup-code-back" />
+      <Txt accessibilityRole="header" weight="strong" size={S["text-title"]}>
+        {address ? C.connectTo(address) : page.name === "scan" ? C.scan : C.paste}
+      </Txt>
+      {page.name === "scan" && (
+        <>
+          <CameraScan onCode={(code) => inspect("scan", code)} onFallback={fallback} />
+          <Button label={C.paste} large onPress={() => setPage({ name: "paste" })} />
+        </>
+      )}
+      {page.name === "paste" && (
+        <>
+          {page.note && (
+            <Txt accessibilityRole="alert" testID="setup-code-camera-note">
+              {page.note}
+            </Txt>
+          )}
+          <Field
+            testID="setup-code-field"
+            label={C.field}
+            placeholder={C.paste}
+            value={value}
+            onChange={setValue}
+            onSubmit={() => inspect("paste", value)}
+            secret
+          />
+          {page.problem && (
+            <Txt accessibilityRole="alert" testID="setup-code-problem">
+              {C.problems[page.problem]}
+            </Txt>
+          )}
+          <Button
+            label={C.review}
+            variant="primary"
+            large
+            disabled={!value.trim()}
+            onPress={() => inspect("paste", value)}
+            testID="review-setup-code"
+          />
+          {page.problem && source === "scan" && (
+            <Button label={W.tryAgain} large onPress={restart} />
+          )}
+          <Button label={C.advanced} variant="quiet" large onPress={() => leave(onAdvanced)} />
+        </>
+      )}
+      {page.name === "review" && address && (
+        <>
+          <Txt testID="setup-code-address">{C.address(address)}</Txt>
+          <Txt testID="setup-code-expiry" color="text-muted">
+            {C.expires(
+              new Date(page.expiresAtMs).toLocaleTimeString([], {
+                hour: "numeric",
+                minute: "2-digit",
+              }),
+            )}
+          </Txt>
+          <Button
+            label={C.connect}
+            variant="primary"
+            large
+            onPress={() => void connect()}
+            testID="connect-setup-code"
+          />
+          <Button label="Cancel" variant="quiet" large onPress={() => leave(onBack)} />
+        </>
+      )}
+    </Column>
   );
 }
 
@@ -564,10 +845,14 @@ export function Setup({
   connection,
   discovery,
   onAnother,
+  onNewCode,
+  onCodeBack,
 }: {
   connection: ConnectionState;
   discovery: DiscoveryState;
   onAnother: () => void;
+  onNewCode?: (() => void) | undefined;
+  onCodeBack?: (() => void) | undefined;
 }) {
   const { send, redact } = useRuntime();
   const loadingBots = connection.status === "connected" && discovery.status === "loading";
@@ -578,11 +863,23 @@ export function Setup({
       <Steps connection={connection} loadingBots={loadingBots} />
       {error && !loadingBots && (
         <Failure
-          {...errorFor(error, connection.gatewayUrl, redact)}
-          onTryAgain={() => void send({ type: "retry" })}
+          {...(onNewCode
+            ? {
+                title: failureTitle(error.code),
+                message: C.problems[setupCodeConnectionProblem(error.code)],
+              }
+            : errorFor(error, connection.gatewayUrl, redact))}
+          {...(!onNewCode && { onTryAgain: () => void send({ type: "retry" }) })}
         />
       )}
-      <UseAnotherGateway gatewayUrl={connection.gatewayUrl} onForgotten={onAnother} />
+      {error && !loadingBots && onNewCode && (
+        <EndCodeAttempt onEnded={onNewCode} label={W.tryAgain} testID="try-again" />
+      )}
+      {onCodeBack ? (
+        <EndCodeAttempt onEnded={onCodeBack} label="Back" testID="setup-back" />
+      ) : (
+        <UseAnotherGateway gatewayUrl={connection.gatewayUrl} onForgotten={onAnother} />
+      )}
       <Foot>{footWords("connect", connection, HOST)}</Foot>
     </Column>
   );
@@ -591,9 +888,11 @@ export function Setup({
 export function Pairing({
   connection,
   onAnother,
+  onCodeBack,
 }: {
   connection: ConnectionState;
   onAnother: () => void;
+  onCodeBack?: (() => void) | undefined;
 }) {
   const { send, redact } = useRuntime();
   const { c } = useTheme();
@@ -631,13 +930,30 @@ export function Pairing({
       : `${checkStatus === "checked" ? W.notYet : W.waiting}${countdownWords(connection.retryAt, now)}`;
   return (
     <Column testID="pairing">
+      {onCodeBack && <EndCodeAttempt onEnded={onCodeBack} label="Back" testID="pairing-back" />}
       <Mark named />
       <Txt size={22} weight="strong" accessibilityRole="header" style={{ textAlign: "center" }}>
-        {W.approveTitle}
+        {onCodeBack ? W.waitingStep : W.approveTitle}
       </Txt>
       <Txt size={S["text-base"]} color="text-muted" style={{ textAlign: "center" }}>
-        {redact(pairingLede(connection.gatewayUrl, !checking && !checkFailed))}
+        {redact(
+          onCodeBack
+            ? gatewayLabel(connection.gatewayUrl)
+            : pairingLede(connection.gatewayUrl, !checking && !checkFailed),
+        )}
       </Txt>
+      {onCodeBack && pairing.code && (
+        <>
+          <Txt>{C.approval}</Txt>
+          <Txt
+            weight="strong"
+            accessibilityLabel={spokenCode(redact(pairing.code))}
+            testID="pairing-device-code"
+          >
+            {redact(pairing.code)}
+          </Txt>
+        </>
+      )}
       {pairing.approveNote && (
         <Txt size={S["text-sm"]} color="text-muted" testID="approve-note">
           {redact(pairing.approveNote)}
@@ -715,7 +1031,9 @@ export function Pairing({
         onPress={() => void check()}
         testID="check-now"
       />
-      <UseAnotherGateway gatewayUrl={connection.gatewayUrl} onForgotten={onAnother} />
+      {!onCodeBack && (
+        <UseAnotherGateway gatewayUrl={connection.gatewayUrl} onForgotten={onAnother} />
+      )}
       <Foot>{redact(footWords("pairing", connection, HOST))}</Foot>
     </Column>
   );
@@ -725,10 +1043,14 @@ export function Protocol({
   connection,
   error,
   onAnother,
+  onNewCode,
+  onCodeBack,
 }: {
   connection: ConnectionState;
   error: ConnectionError;
   onAnother: () => void;
+  onNewCode?: (() => void) | undefined;
+  onCodeBack?: (() => void) | undefined;
 }) {
   const { send, redact } = useRuntime();
   const retrying = connection.status === "connecting" || connection.status === "reconnecting";
@@ -746,21 +1068,29 @@ export function Protocol({
       >
         {redact(protocolLede(connection.gatewayUrl, error.protocol))}
       </Txt>
-      <Button
-        label={retrying ? W.retrying : W.retry}
-        large
-        busy={retrying}
-        onPress={() => {
-          if (!retrying) void send({ type: "retry" });
-        }}
-        testID="protocol-retry"
-      />
-      <UseAnotherGateway
-        gatewayUrl={connection.gatewayUrl}
-        label={W.chooseAnother}
-        onForgotten={onAnother}
-        testID="choose-another"
-      />
+      {onNewCode ? (
+        <EndCodeAttempt onEnded={onNewCode} label={W.tryAgain} testID="protocol-retry" />
+      ) : (
+        <Button
+          label={retrying ? W.retrying : W.retry}
+          large
+          busy={retrying}
+          onPress={() => {
+            if (!retrying) void send({ type: "retry" });
+          }}
+          testID="protocol-retry"
+        />
+      )}
+      {onCodeBack ? (
+        <EndCodeAttempt onEnded={onCodeBack} label="Back" testID="protocol-back" />
+      ) : (
+        <UseAnotherGateway
+          gatewayUrl={connection.gatewayUrl}
+          label={W.chooseAnother}
+          onForgotten={onAnother}
+          testID="choose-another"
+        />
+      )}
       <Foot>{redact(footWords("protocol", connection, HOST))}</Foot>
     </Column>
   );

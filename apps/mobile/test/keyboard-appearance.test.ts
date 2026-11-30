@@ -24,7 +24,7 @@ import { createDrafts } from "../src/drafts.ts";
 import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
-import { Address } from "../src/screens/Connect.tsx";
+import { Address, SetupCodeEntry } from "../src/screens/Connect.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
 vi.mock("react-native", async () => {
@@ -161,10 +161,15 @@ const createNodeMock = (element: ReactElement) =>
       : { measureInWindow: (done: (...at: number[]) => void) => done(0, 300, 390, 48) };
 
 /** A screen over the app's runtime, in an appearance that can change while it is drawn. */
-async function draw(client: ClawtrateClient, screen: () => ReactElement) {
+async function draw(
+  client: ClawtrateClient,
+  screen: () => ReactElement,
+  extras: Pick<Runtime, "setupCodes"> = {},
+) {
   const store = new AttachmentStore({ newId: () => "held-file" });
   const session = createBridgeSession(client, { attachments: store });
   const runtime = {
+    ...extras,
     client,
     send: session.apply.bind(session),
     redact: (text: string) => text,
@@ -248,5 +253,77 @@ describe("the keyboard and the app's appearance", () => {
       "token-field": "dark",
     });
     client.stop();
+  });
+
+  it("F-507: holds the setup code in a secure field, clears it on submit, and follows appearance", async () => {
+    const { client } = await openTask();
+    const drawn = await draw(client, () =>
+      createElement(SetupCodeEntry, {
+        source: "paste",
+        onBack: () => {},
+        onAdvanced: () => {},
+        onConnect: () => {},
+        onFailure: () => {},
+      }),
+    );
+    const id = "setup-code-field";
+    const field = () =>
+      drawn.renderer.root.find(
+        (node) => (node.type as unknown) === "TextInput" && node.props.testID === id,
+      );
+    expect(keyboards(drawn.renderer, [id])).toEqual({ [id]: "light" });
+    await drawn.appearance("dark");
+    expect(keyboards(drawn.renderer, [id])).toEqual({ [id]: "dark" });
+    expect(field().props).toMatchObject({
+      secureTextEntry: true,
+      autoCapitalize: "none",
+      autoCorrect: false,
+      spellCheck: false,
+      autoComplete: "off",
+      textContentType: "none",
+    });
+    await act(async () => field().props.onChangeText("test input"));
+    expect(field().props.value).toBe("test input");
+    await act(async () => field().props.onSubmitEditing());
+    expect(field().props.value).toBe("");
+  });
+
+  it("F-507: reviews only the address and expiry before Connect", async () => {
+    const { client } = await openTask();
+    const candidate = "input accepted by the stand-in";
+    const redeem = vi.fn(async () => {});
+    const onConnect = vi.fn();
+    const inspect = vi.fn(() => ({
+      review: { url: "wss://gateway.example/", expiresAtMs: Date.now() + 60_000, redeem },
+    }));
+    const { renderer } = await draw(
+      client,
+      () =>
+        createElement(SetupCodeEntry, {
+          source: "paste",
+          onBack: () => {},
+          onAdvanced: () => {},
+          onConnect,
+          onFailure: () => {},
+        }),
+      { setupCodes: { inspect, cancel: vi.fn() } },
+    );
+    const element = (type: string, id: string) =>
+      renderer.root.find((node) => (node.type as unknown) === type && node.props.testID === id);
+    await act(async () => element("TextInput", "setup-code-field").props.onChangeText(candidate));
+    await act(async () =>
+      element("Pressable", "review-setup-code").props.onPress({ nativeEvent: {} }),
+    );
+    expect(inspect).toHaveBeenCalledWith(candidate);
+    expect(redeem).not.toHaveBeenCalled();
+    expect(onConnect).not.toHaveBeenCalled();
+    expect(JSON.stringify(renderer.toJSON())).not.toContain(candidate);
+    expect(element("Text", "setup-code-address").children.join("")).toContain("gateway.example");
+    expect(element("Text", "setup-code-expiry").children.join("")).toMatch(/^Expires at /);
+    await act(async () =>
+      element("Pressable", "connect-setup-code").props.onPress({ nativeEvent: {} }),
+    );
+    expect(onConnect).toHaveBeenCalledOnce();
+    expect(redeem).toHaveBeenCalledOnce();
   });
 });

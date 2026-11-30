@@ -16,7 +16,7 @@ import { BotTasks } from "./screens/BotTasks.tsx";
 import { Routines } from "./screens/Routines.tsx";
 import { HISTORY_BACK } from "./presentation/routines.ts";
 import { Chat, NoChat } from "./screens/Chat.tsx";
-import { Address, Pairing, Protocol, Setup, Welcome } from "./screens/Connect.tsx";
+import { Address, Pairing, Protocol, Setup, SetupCodeEntry, Welcome } from "./screens/Connect.tsx";
 import { Home } from "./screens/Home.tsx";
 import { NewTask } from "./screens/NewTask.tsx";
 import { Search, type SearchTarget } from "./screens/Search.tsx";
@@ -49,6 +49,7 @@ import { keptAfterOpening } from "./lists.ts";
 import { READS_STORE } from "./reads-store.ts";
 import { usePhoneReads } from "./reads.ts";
 import { RuntimeContext, startRuntime, useClawtrateState, useRuntime } from "./runtime.ts";
+import { setupWindowInsets, type SetupCodeSource } from "./setup-code.ts";
 import { useSwitcherProbe } from "./switcher-probe.ts";
 import { ThemeContext, themeFor, useTheme } from "./theme/index.ts";
 import { useWindowShape, WindowShapeProvider } from "./window-shape.tsx";
@@ -70,6 +71,8 @@ function Screens() {
   const shape = useWindowShape();
   const [route, setRoute] = useState<Route>(HOME);
   const [addressOpen, setAddressOpen] = useState(false);
+  const [codeSource, setCodeSource] = useState<SetupCodeSource | null>(null);
+  const [codeAttempt, setCodeAttempt] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
   // What this phone has read, by gateway: the gateway's unread marks need write to change.
@@ -95,6 +98,8 @@ function Screens() {
   if (kept !== mismatch) setMismatch(kept);
 
   const another = () => {
+    setCodeSource(null);
+    setCodeAttempt(false);
     setMismatch(null);
     setAddressOpen(true);
     setSettingsOpen(false);
@@ -106,19 +111,91 @@ function Screens() {
 
   if (!inShell(state, kept)) {
     const { connection } = state;
-    switch (connectView(state, kept, addressOpen)) {
-      case "protocol":
-        return <Protocol connection={connection} error={kept!} onAnother={another} />;
-      case "pairing":
-        return <Pairing connection={connection} onAnother={another} />;
-      case "setup":
-        return <Setup connection={connection} discovery={state.discovery} onAnother={another} />;
-      case "address":
-        return <Address connection={connection} onBack={() => setAddressOpen(false)} />;
-      case "welcome":
-        return <Welcome connection={connection} onConnect={() => setAddressOpen(true)} />;
-    }
+    const view = connectView(state, kept, addressOpen);
+    const retryCode = codeAttempt
+      ? () => {
+          setMismatch(null);
+          setCodeAttempt(false);
+        }
+      : undefined;
+    const cancelCode = codeAttempt
+      ? () => {
+          setCodeAttempt(false);
+          setCodeSource(null);
+        }
+      : undefined;
+    const connectScreen = () => {
+      switch (view) {
+        case "protocol":
+          return (
+            <Protocol
+              connection={connection}
+              error={kept!}
+              onAnother={another}
+              onNewCode={retryCode}
+              onCodeBack={cancelCode}
+            />
+          );
+        case "pairing":
+          return <Pairing connection={connection} onAnother={another} onCodeBack={cancelCode} />;
+        case "setup":
+          return (
+            <Setup
+              connection={connection}
+              discovery={state.discovery}
+              onAnother={another}
+              onNewCode={retryCode}
+              onCodeBack={cancelCode}
+            />
+          );
+        case "address":
+          if (codeAttempt && connection.error) {
+            return (
+              <Setup
+                connection={connection}
+                discovery={state.discovery}
+                onAnother={another}
+                onNewCode={retryCode}
+                onCodeBack={cancelCode}
+              />
+            );
+          }
+          if (addressOpen || !codeSource) {
+            return <Address connection={connection} onBack={() => setAddressOpen(false)} />;
+          }
+          break;
+        case "welcome":
+          break;
+      }
+      if (codeSource) {
+        return (
+          <SetupCodeEntry
+            source={codeSource}
+            onBack={() => setCodeSource(null)}
+            onAdvanced={another}
+            onConnect={() => setCodeAttempt(true)}
+            onFailure={() => setCodeAttempt(false)}
+          />
+        );
+      }
+      return (
+        <Welcome
+          connection={connection}
+          onConnect={() => setAddressOpen(true)}
+          onCode={setCodeSource}
+        />
+      );
+    };
+    const insets = setupWindowInsets(shape);
+    const content = connectScreen();
+    return insets ? (
+      <View style={[{ flex: 1, backgroundColor: theme.c.bg }, insets]}>{content}</View>
+    ) : (
+      content
+    );
   }
+  if (codeSource) setCodeSource(null);
+  if (codeAttempt) setCodeAttempt(false);
 
   const keep = settled(route, state);
   if (keep !== route) setRoute(keep);

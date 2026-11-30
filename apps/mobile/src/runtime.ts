@@ -23,12 +23,13 @@ import { PHONE_CLIENT } from "./client-options.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
-import { createIosHost } from "./host/index.ts";
+import { createIosHost, type IosHost } from "./host/index.ts";
 import type { DevGatewayHint } from "./host/dev-gateway.ts";
 import type { Pickers } from "./host/pickers.ts";
 import type { ShareFile } from "./host/share.ts";
 import { READS_STORE } from "./reads-store.ts";
 import { createReadsForget, hasRead, type ReadsForget } from "./reads.ts";
+import type { SetupCodes } from "./setup-code.ts";
 import { createSwitchSaves, type SwitchSaves } from "./switch-saves.ts";
 
 export type Runtime = {
@@ -55,6 +56,9 @@ export type Runtime = {
   drafts: Drafts;
   /** The system's pickers for "+" (`host/pickers.ts`). */
   pickers: Pickers;
+  prepareScan: IosHost["prepareScan"];
+  /** Supplied by core once it supports external setup codes on this host. */
+  setupCodes?: SetupCodes;
   /** Files chosen for each draft and not sent yet, kept while the app runs (`attached.ts`). */
   attached: Attached;
   /** Question cards' answers so far, kept while the app runs (`question-drafts.ts`). */
@@ -73,8 +77,16 @@ let runtime: Runtime | null = null;
  */
 export function startRuntime(): Runtime {
   if (runtime) return runtime;
-  const { host, devGateway, secrets, installedBefore, markInstalled, shareFile, pickers } =
-    createIosHost();
+  const {
+    host,
+    devGateway,
+    secrets,
+    installedBefore,
+    markInstalled,
+    shareFile,
+    pickers,
+    prepareScan,
+  } = createIosHost();
   // A gateway saved by an earlier install of the app is kept, not reopened: the
   // welcome screen offers it as a choice.
   const client = new ClawtrateClient(host, {
@@ -111,6 +123,7 @@ export function startRuntime(): Runtime {
     saves: createSwitchSaves(send, secrets.redact),
     drafts: createDrafts(host.storage, client.store),
     pickers,
+    prepareScan,
     attached: createAttached(attachments, pickers),
     questions: createQuestionDrafts(client.store),
     arrangements: createArrangements(READS_STORE),

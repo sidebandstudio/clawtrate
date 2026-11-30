@@ -56,6 +56,19 @@ describe("the iOS job lists", () => {
     LISTING,
   );
 
+  it(
+    "gives the setup-code check its own app launch and places it in one job",
+    async () => {
+      const titles = (await listChecks()).map((path) => path[1]!);
+      const codeChecks = titles.filter((title) => title.startsWith("F-507:"));
+      expect(codeChecks).toHaveLength(1);
+      const [title] = codeChecks;
+      expect(startsOnItsOwn(title!)).toBe(true);
+      expect(JOBS.flat().filter((entry) => title!.startsWith(entry))).toEqual(["F-507:"]);
+    },
+    LISTING,
+  );
+
   it("are the ones CI's iOS workflow runs, one job each", () => {
     const ios = readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8");
     const job = ios.slice(ios.indexOf("\n  simulator:\n"), ios.indexOf("\n  report:\n"));
