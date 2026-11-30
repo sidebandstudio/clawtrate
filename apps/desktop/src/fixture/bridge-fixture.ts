@@ -82,7 +82,7 @@ import {
   longItems,
   type LiveScene,
 } from "./live.ts";
-import { isRailScene, RAIL_SCENES, railCommands, railScene } from "./rail.ts";
+import { emptyTranscript, isRailScene, RAIL_SCENES, railCommands, railScene } from "./rail.ts";
 import { ACTION_SCENES, actionScene, isActionScene } from "./actions.ts";
 import {
   isPictureScene,
@@ -1363,6 +1363,20 @@ export function createFixtureBridge(
             if (restored) publish();
             return;
           }
+        }
+        // A bot's main conversation the gateway holds no session for yet reads as an empty
+        // history, as the gateway answers it (docs/design/bot-opens-main.md); nothing is made.
+        if (
+          !history &&
+          !current &&
+          command.type === "openSession" &&
+          /^agent:[^:]+:main$/.test(key)
+        ) {
+          set({
+            ...state,
+            transcripts: { ...state.transcripts, [key]: emptyTranscript(key, Date.now()) },
+          });
+          return;
         }
         if (!history || history === current || (current && current.status !== "error")) {
           if (restored) publish();
