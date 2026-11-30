@@ -3,7 +3,7 @@
 // keeps the width. In the rail each bot is its picture, named by its tooltip and its accessible
 // name, with the unread dot, and the buttons stack at the bottom. At phone width nothing changes.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, showList, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, showList, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -331,5 +331,50 @@ test.describe("the sidebar's width, phone", () => {
     expect(await railWidth(page)).toBe(PHONE.width);
     await expect(rail(page)).not.toHaveAttribute("data-width");
     await expect(bot(page, "Pip").locator(".bot-line")).toBeVisible();
+  });
+});
+
+// The pictures: the sidebar dragged to three widths and to the rail of pictures, on the desktop,
+// dark and light, beside `main` in shell.visual.spec.ts, which is the default width; at phone width
+// a kept width changes nothing.
+const MAIN = `scene=main&${OTTO_DISK}&panel=closed`;
+const KEPT_WIDTHS = [
+  { name: "narrowest", width: "208" },
+  { name: "dragged", width: "320" },
+  { name: "widest", width: "400" },
+  { name: "pictures", width: "72" },
+];
+
+for (const theme of ["dark", "light"] as const) {
+  test.describe(`the sidebar's width, 1440 ${theme}`, () => {
+    test.use(contextFor(WIDE, theme));
+    for (const kept of KEPT_WIDTHS) {
+      test(`#792: the sidebar at ${kept.width} px (${kept.name})`, async ({ page }) => {
+        await page.addInitScript(
+          (width) => localStorage.setItem("clawtrate.railWidth", width),
+          kept.width,
+        );
+        await openFixture(page, MAIN, theme);
+        await expect(page.getByTestId("transcript-turn").first()).toBeVisible();
+        expect(await railWidth(page)).toBe(Number(kept.width));
+        await settle(page);
+        await expect(page).toHaveScreenshot(`rail-width-${kept.name}-${theme}-${WIDE.name}.png`);
+      });
+    }
+  });
+}
+
+test.describe("the sidebar's width, phone dark", () => {
+  test.use(contextFor(PHONE, "dark"));
+
+  test("#792: at phone width a kept width changes nothing: the list as before", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => localStorage.setItem("clawtrate.railWidth", "72"));
+    await openFixture(page, MAIN, "dark");
+    await page.getByRole("button", { name: "Back to bots" }).click();
+    await expect(page.getByTestId("bot-list")).toBeVisible();
+    await settle(page);
+    await expect(page).toHaveScreenshot(`rail-width-kept-dark-${PHONE.name}.png`);
   });
 });
