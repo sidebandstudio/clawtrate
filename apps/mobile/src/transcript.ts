@@ -25,6 +25,7 @@
 import {
   activeRun,
   callFromBlock,
+  cleanFileName,
   type Bot,
   foldLineOf,
   groupFeed,
@@ -39,6 +40,7 @@ import {
   type InterSessionMessage,
   type ReadingContext,
   type ChatFile,
+  type ChatPicture,
   type ReplyReference,
   type Run,
   type SentAttachment,
@@ -76,7 +78,7 @@ export type ChatRow =
       replyTo?: ReplyReference;
     }
   | { kind: "bot"; id: string; text: string; messageId?: string }
-  /** The files a bot handed over that aren't pictures, under the message that carried them (F-115). */
+  /** The files a bot handed over, under the message that carried them (F-115). */
   | { kind: "files"; id: string; files: readonly ChatFile[] }
   | {
       kind: "action";
@@ -310,6 +312,25 @@ function noteRow(item: TranscriptItem, reply = -1): ChatRow[] {
   return text ? [{ kind: "note", id: `shortened:${item.id}`, text }] : [];
 }
 
+/** The gateway gives pictures their own block. They can use the same stamped file row. */
+function pictureFile(picture: ChatPicture): ChatFile {
+  const mimeType = picture.mimeType?.toLowerCase() ?? null;
+  const name = cleanFileName(picture.alt ?? "Picture");
+  const extension = /^image\/(png|jpeg|gif|webp|heic|heif|avif|tiff|bmp)$/.exec(
+    mimeType ?? "",
+  )?.[1];
+  return {
+    artifactId: picture.artifactId,
+    name:
+      extension && !/\.[a-z0-9]+$/i.test(name)
+        ? cleanFileName(`${name}.${extension === "jpeg" ? "jpg" : extension}`)
+        : name,
+    mimeType,
+    sizeBytes: picture.sizeBytes,
+    ...(picture.messageId === undefined ? {} : { messageId: picture.messageId }),
+  };
+}
+
 /** A bot's turn with each of its files under the bubble of the row that carried it, the rest at its end. */
 function placeFiles(
   item: TranscriptItem,
@@ -318,7 +339,7 @@ function placeFiles(
 ): ChatRow[] {
   // By the place in the turn each goes after; `turn.length` is its end.
   const under = new Map<number, ChatFile[]>();
-  for (const file of item.files ?? []) {
+  for (const file of [...(item.files ?? []), ...(item.pictures ?? []).map(pictureFile)]) {
     const at =
       (file.messageId === undefined ? undefined : rowOf.get(file.messageId)) ?? turn.length;
     under.set(at, [...(under.get(at) ?? []), file]);

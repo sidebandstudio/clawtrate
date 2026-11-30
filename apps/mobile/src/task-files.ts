@@ -113,6 +113,8 @@ export async function readPreview(
     : { status: "failed", message: "The file's content arrived incomplete." };
 }
 
+export const isHtmlSource = (name: string) => /\.(html?|xhtml|shtml)$/i.test(name);
+
 export type PreviewBody =
   | { kind: "text"; text: string; markdown: boolean }
   | { kind: "image"; uri: string }
@@ -164,4 +166,17 @@ export function previewBody(
         return { kind: "image", uri: `data:${preview.mimeType};base64,${toBase64(preview.data)}` };
       return { kind: "note", text: "This iPhone can't preview this type of file." };
   }
+}
+
+/** The system can try data the existing reader received but couldn't draw. A refusal has no data. */
+export function taskDocumentBytes(
+  preview: Preview | null,
+  body: PreviewBody | null,
+  name: string,
+  imageFailed = false,
+): Uint8Array | null {
+  if (preview?.status !== "content" || isHtmlSource(name)) return null;
+  if (body?.kind !== "note" && !imageFailed) return null;
+  if (preview.mimeType === "image/gif" || !["text", "image"].includes(preview.kind)) return null;
+  return preview.data;
 }

@@ -36,21 +36,24 @@ import { Markdown } from "../components/Markdown.tsx";
 import { SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { Button, Txt } from "../components/ui.tsx";
+import { PREVIEW_WORDS } from "../host/preview.ts";
 import { createViewer } from "../host/share.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
 import {
   changeMarks,
   fileConnection,
+  isHtmlSource,
   previewBody,
   previewVersion,
   readPreview,
   sortFiles,
+  taskDocumentBytes,
   workspaceMarks,
   type FileSelection,
   type Preview,
   type Sort,
 } from "../task-files.ts";
-import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 
 // Wait for a burst of file-tool results to settle, as the desktop Files tab does.
 const REFETCH_AFTER_MS = 600;
@@ -417,7 +420,7 @@ function Reader({
   list: TaskFileList | null;
   transcript: Transcript | undefined;
 }) {
-  const { redact, send, shareFile } = useRuntime();
+  const { redact, send, shareFile, previews } = useRuntime();
   const load = useCallback<Loader<Preview>>(
     (current) => readPreview(send, file, taskKey, bot.id, current),
     [send, file, taskKey, bot.id],
@@ -427,6 +430,9 @@ function Reader({
   const [sharing, setSharing] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
   const activeShare = useRef<ReturnType<typeof createViewer> | null>(null);
+  const activePreview = useRef<ReturnType<typeof createViewer> | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [previewError, setPreviewError] = useState<{ file: Preview; message: string } | null>(null);
   const value = read.value;
   const { connectedAt, current } = scope;
   const online = connectedAt !== null;
@@ -434,6 +440,7 @@ function Reader({
   useLayoutEffect(
     () => () => {
       activeShare.current?.leave();
+      activePreview.current?.leave();
     },
     [connectedAt, current],
   );
@@ -457,12 +464,50 @@ function Reader({
     lastHash.current = value.hash;
   }, [name, value]);
 
+  const imageFailed = value?.status === "content" && failedImage === value.hash;
+  const document = taskDocumentBytes(value, body, file.name, imageFailed);
+  const open = () => {
+    if (
+      !value ||
+      !document ||
+      !canShare ||
+      current() !== connectedAt ||
+      activeShare.current ||
+      activePreview.current
+    )
+      return;
+    const viewer = createViewer();
+    activePreview.current = viewer;
+    const stop = subscribe(() => {
+      if (current() !== connectedAt) viewer.leave();
+    });
+    const fail = (message: string) => {
+      if (viewer.gone()) return;
+      setPreviewError({ file: value, message });
+      announce(message);
+    };
+    setPreviewing(true);
+    setPreviewError(null);
+    void previews
+      .open(name, document, viewer)
+      .then((end) => {
+        if (end !== "closed") fail(PREVIEW_WORDS[end]);
+      })
+      .catch(() => fail(PREVIEW_WORDS.failed))
+      .finally(() => {
+        stop();
+        activePreview.current = null;
+        setPreviewing(false);
+      });
+  };
+
   const share = () => {
     if (
       value?.status !== "content" ||
       !canShare ||
       current() !== connectedAt ||
-      activeShare.current
+      activeShare.current ||
+      activePreview.current
     )
       return;
     const viewer = createViewer();
@@ -493,7 +538,6 @@ function Reader({
       });
   };
 
-  const imageFailed = value?.status === "content" && failedImage === value.hash;
   const failed = read.error ?? (value?.status === "failed" ? value.message : null);
   const retry = () => {
     if (imageFailed) setFailedImage(null);
@@ -507,12 +551,22 @@ function Reader({
       {mimeType && <Txt color="text-muted">{redact(mimeType)}</Txt>}
       {value?.status === "content" && (
         <View style={styles.controls}>
+          {document !== null && (
+            <Button
+              label="Preview"
+              hint="Opens a preview"
+              onPress={open}
+              busy={previewing}
+              disabled={!canShare || sharing || previewing}
+              style={target}
+            />
+          )}
           <Button
             label="Share"
             hint="Opens the share sheet"
             onPress={share}
             busy={sharing}
-            disabled={!canShare || sharing}
+            disabled={!canShare || sharing || previewing}
             style={target}
           />
           <Button
@@ -520,11 +574,12 @@ function Reader({
             hint="Choose Save to Files in the share sheet"
             onPress={share}
             busy={sharing}
-            disabled={!canShare || sharing}
+            disabled={!canShare || sharing || previewing}
             style={target}
           />
         </View>
       )}
+      {previewError?.file === value && <Txt>{previewError.message}</Txt>}
       {shareError !== null && <Trouble text={shareError} retry={share} online={canShare} />}
       {(failed !== null || imageFailed || value?.status === "missing") && (
         <Trouble
@@ -545,7 +600,12 @@ function Reader({
           {body.markdown ? (
             <Markdown text={redact(body.text)} filePreview />
           ) : (
-            <Txt selectable>{redact(body.text)}</Txt>
+            <Txt
+              selectable
+              style={isHtmlSource(file.name) ? { fontFamily: FONTS.mono } : undefined}
+            >
+              {redact(body.text)}
+            </Txt>
           )}
         </View>
       )}

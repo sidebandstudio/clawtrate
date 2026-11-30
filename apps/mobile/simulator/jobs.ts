@@ -55,7 +55,8 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, a long bot name", // 16 (11 to 24)
     "F-017:", // 13 (10 to 21)
     "F-557:", // 12 (8 to 15)
-    "F-115:", // 13 (8 to 16)
+    "F-115: on iPhone, a file a bot attaches", // 13 (8 to 16)
+    "F-115: on iPhone, tapping a PDF",
     "F-252: on iPhone, a bot's routines", // with the job's read pairing
     "F-252: on iPhone, Next run",
   ],
@@ -92,7 +93,8 @@ export const OWN_START: readonly string[] = [
   "on iPhone, a long bot name",
   "F-017:",
   "F-557:", // pairs at a loopback address and at a protected one of its own
-  "F-115:", // pairs at a protected address of its own
+  "F-115: on iPhone, a file a bot attaches", // pairs at a protected address of its own
+  "F-115: on iPhone, tapping a PDF", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own
   "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
   "F-022 F-056 F-277 F-278:", // pairs with write at a protected address of its own
@@ -135,9 +137,14 @@ export const VERSION_SENSITIVE: readonly VersionSensitive[] = [
     why: "its F-562 steps show agents.list's defaultId alone, then leave it out, as the check above does",
   },
   {
-    check: "F-115:",
+    check: "F-115: on iPhone, a file a bot attaches",
     versions: "2026.11.10 and later",
     why: "Save reads the file through artifacts.download, whose ticket is signed (v1.) on 2026.10.6 and a grant naming the connection on 2026.11.10 (packages/core/src/pictures.ts)",
+  },
+  {
+    check: "F-115: on iPhone, tapping a PDF",
+    versions: "2026.11.10 and later",
+    why: "Preview reads through the same ticketed download as Save",
   },
   {
     check: null,

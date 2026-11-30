@@ -531,6 +531,7 @@ function RowView({
           files={row.files}
           drawnOn={files.drawnOn}
           canLoad={files.canLoad}
+          onScreen={onScreen}
         />
       ) : null;
     case "action":
@@ -794,6 +795,7 @@ export function Chat({
   const place = useRef<ReadingPlace | null>(null);
   const scrollY = useRef(0);
   const returning = useRef<Returning>(null);
+  const [visibleBotFiles, setVisibleBotFiles] = useState<ReadonlySet<string>>(() => new Set());
   // The messages with files that have been on screen: their pictures are read.
   const [onScreen, setOnScreen] = useState<ReadonlySet<string>>(() => new Set());
   // The status line is inside the view: only then does it move.
@@ -1164,11 +1166,15 @@ export function Chat({
           : [],
       ),
     );
-    const visible = rowsOnScreen(
-      laidOut().filter((box) => withFiles.has(box.key)),
-      scrollY.current,
-      view,
-    );
+    const botFiles = new Set(rows.filter((row) => row.kind === "files").map(rowKey));
+    const visibleRows = rowsOnScreen(laidOut(), scrollY.current, view);
+    const visibleFiles = visibleRows.filter((key) => botFiles.has(key));
+    if (
+      visibleFiles.length !== visibleBotFiles.size ||
+      !visibleFiles.every((key) => visibleBotFiles.has(key))
+    )
+      setVisibleBotFiles(new Set(visibleFiles));
+    const visible = visibleRows.filter((key) => withFiles.has(key));
     if (visible.every((key) => onScreen.has(key))) return;
     setOnScreen((was) =>
       visible.every((key) => was.has(key)) ? was : new Set([...was, ...visible]),
@@ -1420,7 +1426,9 @@ export function Chat({
                   [
                     task.key,
                     generation,
-                    !obscured && onScreen.has(rowKey(row)),
+                    row.kind === "files"
+                      ? !obscured && visibleBotFiles.has(rowKey(row))
+                      : !obscured && onScreen.has(rowKey(row)),
                     files?.drawnOn,
                     files?.canLoad,
                     row.kind === "action" ? cards?.drawn : actions.env?.drawn,
@@ -1439,7 +1447,11 @@ export function Chat({
                     <RowView
                       row={row}
                       taskKey={task.key}
-                      onScreen={onScreen.has(rowKey(row))}
+                      onScreen={
+                        row.kind === "files"
+                          ? !obscured && visibleBotFiles.has(rowKey(row))
+                          : onScreen.has(rowKey(row))
+                      }
                       files={files}
                       actions={actions.env}
                       cards={cards}
