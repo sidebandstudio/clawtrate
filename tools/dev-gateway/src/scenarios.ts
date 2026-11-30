@@ -15,7 +15,12 @@ import { MESSAGING_PAIR, messagingPartner, SEED_BOTS } from "./seed-data.ts";
 import { CODING_AGENT_SERVER } from "./coding-agent-mcp.ts";
 import { PICTURE_PATH } from "./seed-files.ts";
 import {
+  ATTACH_CODE,
+  ATTACH_CODE_PATH,
   ATTACH_NOTE,
+  ATTACH_PAGE,
+  ATTACH_PAGE_PATH,
+  ATTACH_PAGE_TEXT,
   ATTACH_PDF_PATH,
   ATTACH_TEXT,
   ATTACH_TEXT_PATH,
@@ -810,6 +815,16 @@ export const SCENARIOS: Scenario[] = [
       tool("write", { path: ATTACH_PDF_PATH, content: reviewsDraftPdf() }),
       tool("write", { path: ATTACH_TEXT_PATH, content: ATTACH_NOTE }),
       say(`${ATTACH_TEXT}\nMEDIA:./${ATTACH_PDF_PATH}\nMEDIA:./${ATTACH_TEXT_PATH}`),
+    ],
+  },
+  {
+    name: "attach-page",
+    phrase: "attach the trail page",
+    summary: `Writes a page (${ATTACH_PAGE_PATH}, with a script and an outside link) and a Python script (${ATTACH_CODE_PATH}) in the bot's workspace, then ends its answer with a \`MEDIA:\` line for each: the gateway hands both over as files on the reply.`,
+    steps: () => [
+      tool("write", { path: ATTACH_PAGE_PATH, content: ATTACH_PAGE }),
+      tool("write", { path: ATTACH_CODE_PATH, content: ATTACH_CODE }),
+      say(`${ATTACH_PAGE_TEXT}\nMEDIA:./${ATTACH_PAGE_PATH}\nMEDIA:./${ATTACH_CODE_PATH}`),
     ],
   },
   {
