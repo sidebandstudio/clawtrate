@@ -1053,7 +1053,7 @@ export class GatewaySettingsEngine {
     try {
       return await this.searchNow(query, beforeSend);
     } catch (error) {
-      throw kept(error, this.ctx.scrub, this.waitingValues());
+      throw kept(error);
     }
   }
 

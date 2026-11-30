@@ -11,6 +11,8 @@
 
 import { asRecord } from "./mapping.ts";
 import {
+  controlOf,
+  fitsControl,
   holdsSecret,
   MAX_SETTING_LABEL_CHARS,
   MAX_SETTING_PATH_CHARS,
@@ -43,7 +45,7 @@ export type SettingKind = "switch" | "choice" | "number" | "text" | "list" | "li
 
 /** What a value must be, for the kinds that are offered. */
 export type SettingCheck = {
-  choices?: string[];
+  choices?: Array<string | number>;
   min?: number;
   max?: number;
   integer?: boolean;
@@ -121,20 +123,6 @@ function usablePattern(value: unknown): string | null {
   }
 }
 
-/** A closed set of text choices (`enum`, or alternatives that are each a `const`), or null. */
-function choicesOf(node: Record<string, unknown>): string[] | null {
-  if (Array.isArray(node.enum))
-    return node.enum.every((each) => typeof each === "string") ? (node.enum as string[]) : null;
-  const variants = Array.isArray(node.anyOf)
-    ? node.anyOf
-    : Array.isArray(node.oneOf)
-      ? node.oneOf
-      : null;
-  if (!variants || variants.length === 0) return null;
-  const values = variants.map((each) => asRecord(each)?.const);
-  return values.every((each) => typeof each === "string") ? (values as string[]) : null;
-}
-
 /** The bounds of a number, from `minimum`, `maximum` and their exclusive forms. */
 function numberCheck(node: Record<string, unknown>, integer: boolean): SettingCheck {
   const check: SettingCheck = integer ? { integer: true } : {};
@@ -164,15 +152,15 @@ function textCheck(node: Record<string, unknown>): SettingCheck {
 function scalarOf(
   node: Record<string, unknown>,
 ): { kind: SettingKind; check: SettingCheck } | null {
-  const choices = choicesOf(node);
-  if (choices)
-    return choices.length > 0 && choices.length <= MAX_SETTING_CHOICES
-      ? {
-          kind: "choice",
-          check: { choices: choices.map((each) => cut(each, MAX_SETTING_LABEL_CHARS)) },
-        }
+  // A switch or a choice is told by the engine's own test, the one a change meets.
+  const control = controlOf(node);
+  if (control?.kind === "switch") return { kind: "switch", check: {} };
+  if (control?.kind === "choice")
+    return control.choices.length <= MAX_SETTING_CHOICES &&
+      control.choices.every((each) => String(each).length <= MAX_SETTING_LABEL_CHARS)
+      ? { kind: "choice", check: { choices: control.choices } }
       : null;
-  if (node.type === "boolean") return { kind: "switch", check: {} };
+  if (node.type === "boolean") return null;
   if (node.type === "integer") return { kind: "number", check: numberCheck(node, true) };
   if (node.type === "number") return { kind: "number", check: numberCheck(node, false) };
   if (node.type === "string") return { kind: "text", check: textCheck(node) };
@@ -388,8 +376,8 @@ const NOTHING = " Nothing was changed.";
 export function settingProblem(setting: SchemaSetting, value: SettingValue): string | null {
   if (!offered(setting)) return "This setting can't be changed here." + NOTHING;
   if (setting.kind === "switch")
-    return typeof value === "boolean" ? null : "Choose on or off." + NOTHING;
-  return typeof value === "string" && (setting.check.choices ?? []).includes(value)
+    return fitsControl({ kind: "switch" }, value) ? null : "Choose on or off." + NOTHING;
+  return fitsControl({ kind: "choice", choices: setting.check.choices ?? [] }, value)
     ? null
     : "Choose one of the offered values." + NOTHING;
 }
