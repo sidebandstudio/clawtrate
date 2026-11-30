@@ -205,10 +205,16 @@ describe("a picture opened in the default app", () => {
     expect(existsSync(opened[0]!)).toBe(false);
   });
 
-  it("#1385: a file's name is cut by its bytes and is never one of Windows' device names", () => {
+  it("#1385: a file's name is cut by its bytes and is never one of Windows' device names", async () => {
     const long = pictureFileName(`${"𝒜".repeat(70)}.png`);
     expect(long).toBe(`${"𝒜".repeat(30)}.png`);
     expect(Buffer.byteLength(long)).toBeLessThan(128);
+    // And the system takes it: the file is written under that name and opened.
+    const { root, opened, pictures } = setUp();
+    expect(await pictures.open({ name: `${"𝒜".repeat(70)}.png`, data: buffer(PNG) })).toEqual({
+      status: "opened",
+    });
+    expect(openedFile(root, opened[0]!, PNG)).toBe(long);
     expect(pictureFileName(`${"a".repeat(300)}.png`)).toBe(`${"a".repeat(64)}.png`);
     for (const name of ["CON", "con.png", "Prn.txt", "aux", "NUL.tar.gz", "com1.png", "LPT9"])
       expect(pictureFileName(name)).toBe("picture.png");
