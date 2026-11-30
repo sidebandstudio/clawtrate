@@ -4740,7 +4740,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
         }),
         [
           ["attachment", "document", "loop-stops.csv", "text/csv"],
-          ["attachment_error", "image", "loop-map.svg", null],
+          ["attachment_error", "image", "loop-map.svg", "image/svg+xml"],
         ],
         "the answer's files",
       );
