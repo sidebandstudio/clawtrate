@@ -1321,6 +1321,12 @@ function setupSettings(url: string, setup: SetupEndpointCheck): ConnectionSettin
   return { url, token: null, ...(setup.route !== undefined ? { route: setup.route } : {}) };
 }
 
+type ExternalSetupCode = {
+  signal: AbortSignal;
+  onCredential: () => void;
+  committed?: boolean;
+};
+
 /** A setup connection's first device token, held in memory until its grant is checked. */
 type StagedDeviceToken = { deviceId: string; role: string; token: string; scopes: string[] };
 
@@ -1683,6 +1689,7 @@ export class ClawtrateClient {
   private setupIntent: {
     url: string;
     reuse: boolean;
+    external?: ExternalSetupCode;
     /** A rejected code can recheck for a saved pairing. A changed pairing needs fresh consent. */
     refusal?: "invalid-code" | "pairing-changed";
   } | null = null;
@@ -2951,6 +2958,7 @@ export class ClawtrateClient {
   async connectWithSetupCode(
     options: { url: string; bootstrapToken: string; expiresAtMs: number },
     setup: SetupEndpointCheck = {},
+    external?: ExternalSetupCode,
   ): Promise<void> {
     const stops = this.stops;
     const selection = ++this.selectionAsked;
@@ -2962,6 +2970,7 @@ export class ClawtrateClient {
     };
     this.waitingConnects = waiting;
     return this.settleConnect(waiting, async () => {
+      if (external?.signal.aborted || (external && stops !== this.stops)) return;
       const url = validateGatewayUrl(options.url);
       if (!this.isAllowed(url)) throw new GatewayNotAllowedError(url);
       if (!options.bootstrapToken) throw new Error("A setup code needs its token.");
@@ -2972,11 +2981,18 @@ export class ClawtrateClient {
       this.planHadToken = false;
       this.typedAttempt = null;
       if (this.settings?.url !== url) this.abandonAccessRequest("Switched to another gateway.");
+      if (external) {
+        if (!setup.createSocket) throw new Error("A setup code needs a verified socket.");
+        this.replacing = {
+          url,
+          previous: this.replacing ? this.replacing.previous : this.settings,
+        };
+      }
       this.settings = setupSettings(url, setup);
       this.setupChosen = { url, choice: ++this.writes.choices };
       this.pairingSeen = null;
       this.setupCheck = setupCheckFor(url, setup);
-      this.setupIntent = { url, reuse: false };
+      this.setupIntent = { url, reuse: false, ...(external ? { external } : {}) };
       this.setupCode = {
         url,
         bootstrapToken: options.bootstrapToken,
@@ -2984,6 +3000,22 @@ export class ClawtrateClient {
       };
       if (stops === this.stops) await this.open({ newTarget: true });
     });
+  }
+
+  /** Scope cancellation to the code attempt, even if a later Connect chose the same URL. */
+  async cancelExternalSetupCode(signal: AbortSignal): Promise<void> {
+    await this.connectionCommand(async () => {
+      const external = this.setupIntent?.external;
+      if (external?.signal !== signal || external.committed) return;
+      this.dropSetupCredentials();
+      const previous = this.replacing?.previous ?? null;
+      this.replacing = null;
+      this.selectAgain(++this.selectionAsked, previous);
+    });
+  }
+
+  ownsExternalSetupCode(signal: AbortSignal): boolean {
+    return this.setupIntent?.external?.signal === signal;
   }
 
   /**
@@ -3168,6 +3200,8 @@ export class ClawtrateClient {
     await this.connectionCommand(async (stops) => {
       if (!this.settings) return;
       if (this.setupIntent?.refusal === "pairing-changed") return;
+      if (this.setupIntent?.external && !this.setupCode && !this.setupIntent.external.committed)
+        return;
       if (this.protocol?.connected && this.state.connection.status === "connected") {
         reload = this.generation;
         return;
@@ -3382,6 +3416,10 @@ export class ClawtrateClient {
     this.startReads.clear();
     this.restoring = null;
     for (const stop of this.stopWaiters) stop();
+    if (this.setupIntent?.external) {
+      this.dropSetupCredentials();
+      this.setupIntent = null;
+    }
     this.close();
     this.target += 1;
     this.setConnection({ target: this.target });
@@ -10897,6 +10935,21 @@ export class ClawtrateClient {
     const secure = routed ? await this.secureCredentials() : false;
     if (generation !== this.generation) return;
     this.fullAccess = routed && secure;
+    const external = this.setupIntent?.external;
+    if (external && (!this.fullAccess || external.signal.aborted)) {
+      this.dropSetupCredentials();
+      this.setConnection({
+        status: "error",
+        gatewayUrl: settings.url,
+        error: {
+          code: SETUP_CONNECT_REFUSED,
+          message: "This host cannot open the setup code.",
+          hint: null,
+        },
+      });
+      return;
+    }
+
     // The same device at another spelling of this address is the same pairing (§6): a protected
     // address with no record of its own uses the one saved at another wss:// spelling of its
     // endpoint.
@@ -11073,6 +11126,18 @@ export class ClawtrateClient {
         } catch (error) {
           // A setup socket that couldn't start is a terminal path: its code goes.
           if (this.isSetup(settings.url)) this.dropSetupCredentials();
+          if (external) {
+            this.setConnection({
+              status: "error",
+              retryAt: null,
+              pairing: null,
+              error: {
+                code: "UNREACHABLE",
+                message: "Could not open this setup address.",
+                hint: null,
+              },
+            });
+          }
           throw error;
         }
         let end = () => {};
@@ -11335,6 +11400,12 @@ export class ClawtrateClient {
         // may name this token, so none goes, and the next attempt plans again.
         if (plan.selectedAuth.usingStoredDeviceToken && this.writes.refusals !== refusalsAtRead)
           throw new Error("a device token was refused since the plan's last read");
+        if (external?.signal.aborted) {
+          this.dropSetupCredentials();
+          this.close();
+          throw new Error("The setup code was cancelled.");
+        }
+        if (plan.auth?.bootstrapToken) external?.onCredential();
         return {
           minProtocol: PROTOCOL_VERSION,
           maxProtocol: PROTOCOL_VERSION,
@@ -11449,14 +11520,21 @@ export class ClawtrateClient {
         if (this.setupCheck?.url === settings.url) delete this.setupCheck.consent;
         const gate = this.tokenGate;
         if (gate?.generation === generation) {
+          const staged = gate.staged;
+          const echoedBootstrap =
+            staged !== null && staged.token === this.setupCode?.bootstrapToken;
           // The code is used: it is forgotten whatever the grant.
           this.tokenGate = null;
           this.setupCode = null;
           // Another protocol: nothing is written, and the protocol notice says so (onHello).
           if (hello.protocol !== PROTOCOL_VERSION) return;
-          const staged = gate.staged;
           const grant = setupGrant(hello, context.plan.scopes);
-          if (grant === "other" || staged === null || staged.role !== "operator") {
+          if (
+            echoedBootstrap ||
+            grant === "other" ||
+            staged === null ||
+            staged.role !== "operator"
+          ) {
             this.refuseSetupGrant();
             return;
           }
@@ -11470,27 +11548,42 @@ export class ClawtrateClient {
           // A record saved meanwhile keeps what it holds, as a replacement token does. Queued
           // with every other token change, so a late rejection cannot remove it.
           const written = await this.changeConnection(async () => {
+            const previous = external ? await this.savedSettings() : null;
             const existing = await this.loadToken(settings.url, staged.deviceId, staged.role);
+            if (external?.signal.aborted) return false;
             if (!live() || generation !== this.generation || this.settings?.url !== settings.url)
               return false;
             if (
               !tokenStore.ownsToken(staged.deviceId, staged.role) ||
               (this.writes.rotations.get(key) ?? 0) !== rotationsAtPlan
             ) {
-              // Another connection on this store opened since, or an approved access request
-              // rotated this token, which the setup's token mustn't replace. So the pairing isn't
-              // saved and the one-time code is used. Setup ends here and asks for a new consent, as
-              // when the saved pairing changes: no retry sends a token the person didn't agree to.
-              this.endChangedPairing();
-              this.setConnection({
-                status: "error",
-                retryAt: null,
-                error: {
-                  code: SETUP_PAIRING_UNSAVED,
-                  message:
-                    "Another connection from this device started while the pairing was being saved, so it wasn't saved.",
-                  hint: null,
-                },
+              this.pairingUnsaved();
+              return false;
+            }
+            if (external) {
+              if (existing) {
+                this.pairingAppeared();
+                return false;
+              }
+              const current = () =>
+                !external.signal.aborted &&
+                live() &&
+                generation === this.generation &&
+                this.settings?.url === settings.url &&
+                tokenStore.ownsToken(staged.deviceId, staged.role);
+              const choice = this.setupMaySave(settings.url);
+              if (choice === null) {
+                this.pairingUnsaved();
+                return false;
+              }
+              await this.commitExternalPairing({
+                settings,
+                staged,
+                previous,
+                choice,
+                current,
+                external,
+                record: fullRecord(staged.token, staged.scopes, context.plan.scopes),
               });
               return false;
             }
@@ -14873,6 +14966,78 @@ export class ClawtrateClient {
     });
   }
 
+  /** A different connection took this pairing's place before it could be saved. */
+  private pairingUnsaved(): void {
+    this.endChangedPairing();
+    this.setConnection({
+      status: "error",
+      retryAt: null,
+      error: {
+        code: SETUP_PAIRING_UNSAVED,
+        message:
+          "Another connection from this device started while the pairing was being saved, so it wasn't saved.",
+        hint: null,
+      },
+    });
+  }
+
+  /** Within the connection queue, keep both records or undo the writes this attempt made. */
+  private async commitExternalPairing({
+    settings,
+    staged,
+    previous,
+    choice,
+    current,
+    external,
+    record,
+  }: {
+    settings: ConnectionSettings;
+    staged: StagedDeviceToken;
+    previous: ConnectionSettings | null;
+    choice: number;
+    current: () => boolean;
+    external: ExternalSetupCode;
+    record: StoredDeviceToken;
+  }): Promise<void> {
+    const key = this.tokenKey(settings.url, staged.deviceId, staged.role);
+    let wroteToken = false;
+    let wroteSettings = false;
+    try {
+      await this.writeToken(settings.url, staged.deviceId, staged.role, record);
+      wroteToken = true;
+      if (current()) {
+        await this.writeRecord(settings);
+        wroteSettings = true;
+        if (current()) {
+          this.settings = settings;
+          this.writes.chosen = choice;
+          this.replacing = null;
+          this.planHadToken = true;
+          external.committed = true;
+          return;
+        }
+      }
+    } catch {
+      // Settings or token storage failed. The same rollback applies.
+    }
+
+    // No other core write on this store can start until the rollback finishes.
+    try {
+      if (wroteSettings) {
+        if (previous) await this.writeRecord(previous);
+        else await this.forgetRecord();
+      }
+    } finally {
+      if (wroteToken) {
+        await this.host.storage.delete(key);
+        this.writes.grants.delete(key);
+      }
+    }
+    if (!external.signal.aborted && this.setupIntent?.external === external) {
+      this.pairingUnsaved();
+    }
+  }
+
   /** A setup reuse found no saved token for its gateway: nothing is sent, the person consents again. */
   private pairingGone(): void {
     this.endChangedPairing();
@@ -14994,6 +15159,8 @@ export class ClawtrateClient {
    */
   private scopesToAsk(url: string, token: StoredDeviceToken | null): string[] {
     if (this.options.readOnly) return [...READ_SCOPES];
+    if (this.setupIntent?.url === url && this.setupIntent.external)
+      return token ? this.withinCap(token.heldScopes) : [...INTERACTIVE_SCOPES];
     if (!token)
       return this.fullAccess && this.fullEligible && this.firstPairingMayAskFull(url)
         ? [...(this.options.interactiveOnly ? INTERACTIVE_SCOPES : FULL_SCOPES)]
