@@ -6,6 +6,7 @@ import {
 } from "@clawtrate/core";
 
 export const MAX_GATEWAYS = 8;
+export const GATEWAY_LIMIT = "This iPhone can keep up to 8 gateways. Remove one to add another.";
 export const GATEWAYS_KEY = "clawtrate.gateways";
 const CONNECTION = "connection";
 
@@ -158,7 +159,7 @@ export function createGatewayStore(keychain: KeyValueStore) {
                 ),
               });
             } else if (catalog.entries.length >= MAX_GATEWAYS) {
-              throw new Error("This iPhone can keep up to 8 gateways. Remove one to add another.");
+              throw new Error(GATEWAY_LIMIT);
             }
             // The address and any typed bootstrap token stay in memory until a paired hello.
             current = settings;

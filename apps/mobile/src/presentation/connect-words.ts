@@ -1,13 +1,15 @@
 // The copy and setup steps for the iOS connection and pairing screens.
 
-import type { ConnectionState } from "@clawtrate/core";
+import type { SetupCodeProblem } from "../setup-code.ts";
+import { GATEWAY_SWITCH_WAITING, type ConnectionState } from "@clawtrate/core";
+import { GATEWAY_LIMIT } from "../host/gateways.ts";
 import { gatewayLabel } from "../../../../packages/ui/src/format.ts";
 
 export const PRODUCT_NAME = "Clawtrate";
 export const SLOGAN = "Your OpenClaw agents, orchestrated.";
 
 export const CONNECT_WORDS = {
-  /** The welcome screen's one action (F-001), and the connect form's submit on the desktop. */
+  /** The address form's submit, as on the desktop. */
   connect: "Connect a gateway",
   connecting: "Connecting…",
   connectTitle: "Connect to your gateway",
@@ -44,6 +46,46 @@ export const CONNECT_WORDS = {
   preparingIdentity: "Preparing device identity…",
   /** The welcome screen's choice for a gateway kept from before: never taken without asking. */
   reconnectTo: (gateway: string) => `Reconnect to ${gateway}`,
+} as const;
+
+export const SETUP_CODE_WORDS = {
+  title: "Connect to your OpenClaw",
+  scan: "Scan a setup code",
+  paste: "Paste a setup code",
+  hint: "Get a setup code from the gateway's owner, made on the gateway's computer.",
+  advanced: "Advanced",
+  field: "Setup code",
+  review: "Review code",
+  aim: "Point the camera at the setup code.",
+  unreadable: "Could not read a Clawtrate setup code. Try again or paste it.",
+  severalCodes: "More than one QR code is visible. Show one setup code at a time.",
+  savedGateway: "Go to saved gateways",
+  noCamera: "This device has no camera. Paste a setup code instead.",
+  cameraOff: "The camera is off for Clawtrate. Paste a setup code instead.",
+  cameraFailed: "Could not open the camera. Paste a setup code instead.",
+  connect: "Connect",
+  address: (address: string) => `This code leads to ${address}, over an encrypted connection.`,
+  connectTo: (host: string) => `Connect to ${host}?`,
+  expires: (time: string) => `Expires at ${time}.`,
+  approval: "Ask the gateway's owner to approve this iPhone. Its device code is:",
+  problems: {
+    invalid: "That isn't a setup code Clawtrate can use.",
+    "unsafe-address":
+      "That address can't be used safely. Clawtrate needs an encrypted address that isn't this phone's own.",
+    cleartext:
+      "That code leads to an unencrypted address. Ask for a code with an encrypted address.",
+    expired: "This code has expired. Make a new one on the gateway's computer.",
+    "code-refused": "This code couldn't be used. Make a new one on the gateway's computer.",
+    "pairing-appeared": "This iPhone already has a pairing for this gateway. The pairing was kept.",
+    "pairing-ended": "The pairing request is no longer pending.",
+    unreachable: "Could not reach this gateway from your iPhone.",
+    "too-old": "Update the gateway to use a setup code.",
+    "switch-waiting": GATEWAY_SWITCH_WAITING,
+    "gateway-limit": GATEWAY_LIMIT,
+    unavailable: "Setup codes aren't available in this version. Use Advanced to connect.",
+    // Also a setup that threw before the gateway answered: say only what it confirmed.
+    failed: "Couldn't complete the setup connection.",
+  } satisfies Record<SetupCodeProblem, string>,
 } as const;
 
 /**
