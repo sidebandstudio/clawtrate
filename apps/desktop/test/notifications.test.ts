@@ -113,13 +113,41 @@ describe("the desktop host's notifications", () => {
     expect(shown.map((each) => each.text.title)).toEqual(["Pip"]);
   });
 
-  it("F-204 a bot the window names that is no bot id silences nothing", async () => {
+  it("F-204 the window saying no bot is on screen lets that bot notify again", async () => {
     const { notifications, shown } = await host({ focused: true });
     notifications.showing("marlow");
-    notifications.showing(42);
+    notifications.showing(null);
     notifications.update(state([task("agent:marlow:a")]));
     notifications.update(state([asking("agent:marlow:a")]));
     expect(shown).toHaveLength(1);
+  });
+
+  it("F-202 nothing is compared until the switches are read: a bot switched off stays off from the start", async () => {
+    let answer: (text: string) => void = () => {};
+    const shown: string[] = [];
+    const notifications = startNotifications({
+      system: {
+        show: (text) => (shown.push(text.title), { close: () => {} }),
+      },
+      file: {
+        read: () => new Promise<string>((done) => (answer = done)),
+        write: async () => {},
+      },
+      platform: "win32",
+      focused: () => false,
+      setTimer: () => null,
+      clearTimer: () => {},
+      changed: () => {},
+      chosen: () => {},
+    });
+    notifications.update(state([task("agent:marlow:a")]));
+    notifications.update(state([asking("agent:marlow:a")]));
+    answer(JSON.stringify({ off: ["marlow"] }));
+    await notifications.ready;
+    notifications.update(state([task("agent:marlow:b")]));
+    notifications.update(state([asking("agent:marlow:b")]));
+    expect(shown).toEqual([]);
+    expect(notifications.get()).toEqual({ off: ["marlow"], system: "unknown", platform: "win32" });
   });
 
   it("F-202 a switch turned off is kept in the file first, then silences that bot", async () => {
