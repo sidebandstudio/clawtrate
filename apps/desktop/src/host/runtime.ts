@@ -179,6 +179,8 @@ export async function startHostRuntime(options: {
     },
     ...(options.readOnly ? { readOnly: true } : {}),
     ...(options.localConnect ? { localConnect: options.localConnect } : {}),
+    // A task's own model and effort, in its Details (F-045).
+    taskModelSettings: true,
   });
   const devOnly = options.devOnly ? dev : null;
   if (devOnly) {

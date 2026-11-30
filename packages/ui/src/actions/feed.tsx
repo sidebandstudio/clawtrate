@@ -630,6 +630,7 @@ export function ActionScope({
   lost,
   readOnly,
   effort = null,
+  runEfforts,
   ctx: given,
   children,
 }: {
@@ -640,6 +641,8 @@ export function ActionScope({
   readOnly: boolean;
   /** The reasoning effort the task asks for, for the run line's record. */
   effort?: string | null;
+  /** The effort each run asked for, by run id, where it differs from the task's now (F-044). */
+  runEfforts?: ReadonlyMap<string, string | null>;
   ctx: ReadingContext;
   children: ReactNode;
 }) {
@@ -874,9 +877,20 @@ export function ActionScope({
       lost,
       readOnly,
       effort,
+      ...(runEfforts ? { runEfforts } : {}),
       arriving: () => drawn.current,
     };
-  }, [taskKey, transcript.runs, transcript.sessionKey, ctx, rawState, lost, readOnly, effort]);
+  }, [
+    taskKey,
+    transcript.runs,
+    transcript.sessionKey,
+    ctx,
+    rawState,
+    lost,
+    readOnly,
+    effort,
+    runEfforts,
+  ]);
 
   useKeepFocus(env.stepOf);
   // Cards drawn with the feed's first drawing are not arrivals; later ones are.

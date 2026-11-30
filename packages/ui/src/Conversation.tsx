@@ -11,6 +11,7 @@ import type {
 } from "@clawtrate/core";
 import {
   browserUse,
+  gatewayStamp,
   isSteerRow,
   isTerminal,
   lastSaidItem,
@@ -21,6 +22,7 @@ import {
   updateNoticeScope,
 } from "@clawtrate/core";
 import { refreshNoteWords } from "./StatusStrip.tsx";
+import { changesHere, requestedEffort, useModelChanges } from "./task-model.ts";
 import {
   Fragment,
   useCallback,
@@ -342,6 +344,30 @@ function TranscriptView({
     [bots, tasksByBot, connection, openclawUpdating],
   );
   const openTask = useContext(OpenTaskContext);
+  // This device's changes to the task's model and effort (F-045): a grey line each, where the
+  // gateway took it, and the effort each turn asked for (F-044).
+  const allChanges = useModelChanges();
+  const changes = useMemo(
+    () =>
+      changesHere(
+        allChanges,
+        { key: task.key, botId: task.botId, sessionId: task.sessionId ?? null },
+        gatewayStamp(connection),
+      ),
+    [allChanges, task.key, task.botId, task.sessionId, connection],
+  );
+  const runEfforts = useMemo(
+    () =>
+      changes.length === 0
+        ? undefined
+        : new Map(
+            transcript.runs.map((run) => [
+              run.id,
+              requestedEffort(changes, run.startedAt, task.effort ?? null),
+            ]),
+          ),
+    [changes, transcript.runs, task.effort],
+  );
   // The thread open over the transcript, and what opened it, for focus to go back to.
   const [thread, setThread] = useState<{ messageId: string; from: HTMLElement | null } | null>(
     null,
@@ -498,6 +524,22 @@ function TranscriptView({
   const rows: ReactNode[] = [];
   let previous: number | null = null;
   const endingsBefore = live.endingsBefore;
+  let changeAt = 0;
+  const changeLines = (until: number) => {
+    while (changeAt < changes.length && changes[changeAt]!.at <= until) {
+      const change = changes[changeAt++]!;
+      rows.push(
+        <p
+          className="event-line"
+          data-side="center"
+          data-testid="model-change"
+          key={`model-change-${change.id}`}
+        >
+          {change.text}
+        </p>,
+      );
+    }
+  };
   for (const item of items) {
     // A skill note folded into its run's line is drawn there (F-560).
     if (live.folded.has(item.id)) continue;
@@ -508,6 +550,7 @@ function TranscriptView({
       if (before) rows.push(...before);
     }
     const at = item.timestamp;
+    if (at !== null) changeLines(at);
     if (
       at !== null &&
       (previous === null || at - previous > STAMP_GAP_MS || daysAgo(previous, at) !== 0)
@@ -545,6 +588,7 @@ function TranscriptView({
   }
   const trailing = endingsBefore.get(null);
   if (trailing) rows.push(...trailing);
+  changeLines(Infinity);
 
   return (
     <div className="transcript-wrap">
@@ -567,6 +611,7 @@ function TranscriptView({
               lost={!liveOptions.current}
               readOnly={!liveOptions.interactive}
               effort={task.effort ?? null}
+              {...(runEfforts ? { runEfforts } : {})}
               ctx={reading}
             >
               <WholeReadsProvider reads={wholeReads}>
