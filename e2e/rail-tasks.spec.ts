@@ -314,6 +314,8 @@ test.afterAll(async () => {
       );
   } finally {
     // The hosts go first, whatever happens to the rest.
+    await page?.context().close();
+    await second?.context().close();
     await stopHosts();
   }
   // What the checks made on the gateway, removed in parallel within a deadline.
