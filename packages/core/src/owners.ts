@@ -568,6 +568,8 @@ export const CLIENT_NOT_WALKED: Record<string, string> = {
   "accounts.signInAbort": "a handle that ends the one sign-in request that waits",
   "routines.ctx": "the client's own functions, handed to the routines engine",
   "usage.ctx": "the client's own functions, handed to the usage engine",
+  "gatewaySettings.ctx":
+    "the client's own functions, handed to OpenClaw's settings engine, which keeps its edits in the state",
   "quietTails.ctx":
     "the client's own functions, handed to the reads of tasks' last rows, which keep their results in the state",
   "botNames.ctx": "the client's own functions, handed to the bot names engine",
@@ -593,6 +595,7 @@ export const CLIENT_PARTS: Record<string, string> = {
   accounts: "AccountsEngine",
   routines: "RoutinesEngine",
   usage: "UsageEngine",
+  gatewaySettings: "GatewaySettingsEngine",
   botNames: "BotNames",
   openclawUpdates: "OpenClawUpdates",
   deviceApprovals: "DeviceApprovals",

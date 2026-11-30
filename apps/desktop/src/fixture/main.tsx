@@ -39,6 +39,7 @@ import { accountParams } from "./accounts.ts";
 import { checkInParams } from "./check-ins.ts";
 import { releaseRoutineReads, routineParams } from "./routines.ts";
 import { usageParams } from "./usage.ts";
+import { settingsParam } from "./gateway-settings.ts";
 import { fixtureUpdates } from "./updates.ts";
 import { machineParams } from "./machines.ts";
 import { botCopyParams } from "./bot-copy.ts";
@@ -118,6 +119,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   checkIns: checkInParams(params),
   routines: routineParams(params),
   usage: usageParams(params),
+  settings: settingsParam(params),
   machines: machineParams(params),
   botDelete: botDeleteParams(params),
   botCopy: botCopyParams(params),
@@ -134,8 +136,19 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   desktopPictures: params.get("pictures") === "desktop",
 });
 if (params.has("hold")) bridge.hold();
-// System notifications as the desktop host has them (`notify=on`, `system-off`, `bot-off`).
-const notifications = fixtureNotifications(params.get("notify"));
+// System notifications as the desktop host has them (`notify=on`, `system-off`, `bot-off`,
+// `quiet`, `task-on`, `task-off`, `failing`).
+const notifications = fixtureNotifications(params.get("notify"), () => {
+  const state = bridge.getState();
+  const key = params.get("task") ?? OPEN_TASK;
+  const task = Object.values(state.tasksByBot)
+    .flat()
+    .find((each) => each.key === key);
+  const gatewayId = state.connection.gatewayId;
+  return task?.sessionId && gatewayId
+    ? { gatewayId, taskKey: task.key, sessionId: task.sessionId }
+    : null;
+});
 if (notifications) bridge.notifications = notifications;
 // "Show sessions from other tools" on, for checks of what it lists (F-563, F-193).
 if (params.get("others") === "show")

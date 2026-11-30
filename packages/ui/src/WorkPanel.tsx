@@ -13,6 +13,7 @@ import { TaskModel, taskModelRef } from "./TaskModel.tsx";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Avatar } from "./Avatar.tsx";
 import { EditPicture } from "./bots/EditPicture.tsx";
+import { TaskNotificationsRow } from "./bots/NotificationsRow.tsx";
 import { useBridge } from "./bridge.tsx";
 import { stampTime } from "./format.ts";
 import { CloseIcon } from "./icons.tsx";
@@ -265,6 +266,14 @@ export function WorkPanel({
                   <dd>{task.updatedAt === null ? "Unknown" : stampTime(task.updatedAt)}</dd>
                 </div>
               </dl>
+              {bot && (
+                <TaskNotificationsRow
+                  bot={bot}
+                  task={task}
+                  connection={connection}
+                  announce={announce}
+                />
+              )}
             </>
           ) : (
             <p className="work-note">

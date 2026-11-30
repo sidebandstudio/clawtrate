@@ -53,6 +53,7 @@ const WALKED = new Set([
   "AccountsEngine",
   "RoutinesEngine",
   "UsageEngine",
+  "GatewaySettingsEngine",
   "BotNames",
   "OpenClawUpdates",
   "DeviceApprovals",
