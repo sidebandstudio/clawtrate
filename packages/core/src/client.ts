@@ -453,7 +453,7 @@ import {
   type SettingsStamp,
   type SettingValue,
 } from "./gateway-settings.ts";
-import type { SettingsSearch } from "./gateway-schema.ts";
+import { changeRefusal, type SettingsSearch } from "./gateway-schema.ts";
 import {
   UsageEngine,
   type UsageBusy,
@@ -9153,7 +9153,17 @@ export class ClawtrateClient {
    */
   async searchGatewaySettings(query: string, stamp: SettingsStamp): Promise<SettingsSearch> {
     const guard = await this.requireShownConnection(stamp);
-    return this.gatewaySettings.search(query, guard);
+    // The answer names the connection it was read on: a press on its rows is sent with it.
+    return { ...(await this.gatewaySettings.search(query, guard)), stamp };
+  }
+
+  /**
+   * Why All OpenClaw settings may not change `path`, by the rule its rows were offered by
+   * (`changeRefusal`) and the schema read on the connection the screen showed; null when it may.
+   */
+  async gatewaySettingRefusal(path: string, stamp: SettingsStamp): Promise<string | null> {
+    const guard = await this.requireShownConnection(stamp);
+    return changeRefusal(await this.gatewaySettings.listed(path, guard));
   }
 
   /** Discard every waiting edit; nothing is written. */

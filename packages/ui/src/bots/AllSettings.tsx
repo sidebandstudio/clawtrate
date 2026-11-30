@@ -1,16 +1,21 @@
 // Settings › OpenClaw › All OpenClaw settings (docs/design/gateway-settings.md section 5): every
 // setting the gateway's schema names, found by search and grouped by the schema's groups, each
 // with its label, OpenClaw's help and key behind an "i", "Restarts OpenClaw" where it does, and
-// its value. A control is offered only for a switch or a choice that can hold no secret and that
-// no other part of Clawtrate writes; a change that restarts OpenClaw waits in the section's foot.
-// Every other setting shows its value and offers nothing; a secret shows only "Set" or "Not set".
+// what may be shown of its value. A control is offered only for a switch core offers one for
+// (`changeRefusal`); a change that restarts OpenClaw waits in the section's foot. Every other
+// setting offers nothing: a boolean, a number or a choice shows its value, anything else only
+// "Set" or "Not set". A press goes only to the connection its rows were read on.
 
 import {
+  MAX_INDEXED_SETTINGS,
+  pressOf,
+  SEARCH_FAILED,
   settingProblem,
   type ConnectionState,
   type HostInfo,
   type SettingRow,
   type SettingsSearch,
+  type SettingsStamp,
   type SettingValue,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -26,14 +31,11 @@ export const ALL_SETTINGS_NAME = "All OpenClaw settings";
 /** How long typing rests before the search is asked. */
 const SEARCH_REST_MS = 200;
 
-/** What a row shows where it offers nothing: its value, or for a secret only whether it is set. */
+/** What a row shows where it offers nothing: its value, or only whether it is set. */
 export function rowValueWords(row: SettingRow): string {
   if (row.secret || row.value === undefined) return row.set ? "Set" : "Not set";
   return settingValueWords(row.value, row.set);
 }
-
-/** A choice's words: the value itself, as OpenClaw names it. */
-const choiceWords = (choice: string | number) => String(choice);
 
 export function SettingRowView({
   row,
@@ -67,29 +69,6 @@ export function SettingRowView({
         data-testid={`${id}-control`}
         onClick={() => onChange(row, !on)}
       />
-    );
-  } else if (row.offered && row.kind === "choice") {
-    const choices = row.check.choices ?? [];
-    const known = choices.some((each) => each === value);
-    control = (
-      <select
-        className="input"
-        aria-labelledby={`${id}-label`}
-        value={known ? String(value) : ""}
-        disabled={disabled}
-        data-testid={`${id}-control`}
-        onChange={(event) => {
-          const chosen = choices.find((each) => String(each) === event.target.value);
-          if (chosen !== undefined) onChange(row, chosen);
-        }}
-      >
-        {!known && <option value="">{row.set ? "Something else" : "Not set"}</option>}
-        {choices.map((each) => (
-          <option key={String(each)} value={String(each)}>
-            {choiceWords(each)}
-          </option>
-        ))}
-      </select>
     );
   } else {
     control = (
@@ -160,11 +139,21 @@ export function useAllSettingsPart({
       if (mine !== asked.current) return;
       setFound(answer);
       setFailed(null);
-    } catch (error) {
+    } catch {
       if (mine !== asked.current) return;
-      setFailed(error instanceof Error ? error.message : String(error));
+      // One fixed sentence: nothing of the error reaches the screen.
+      setFailed(SEARCH_FAILED);
     }
   };
+  // On a new connection, another gateway and when the tab is left, the rows, an answer still on
+  // its way and each row's error line are dropped: nothing read on one connection is pressed on
+  // another.
+  useEffect(() => {
+    asked.current += 1;
+    setFound(null);
+    setFailed(null);
+    setProblems({});
+  }, [active, hello, connection.gatewayId, connection.status]);
   // Asked again as the person types, on a new connection, and once a write has read back.
   useEffect(() => {
     if (!active || connection.status !== "connected") return;
@@ -173,29 +162,26 @@ export function useAllSettingsPart({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, query, hello, connection.status, saved]);
 
-  const change = async (row: SettingRow, value: SettingValue) => {
+  /** A press on a row, sent with the stamp of the answer the row came in. */
+  const change = async (row: SettingRow, value: SettingValue, readOn: SettingsStamp) => {
     const problem = settingProblem(row, value);
     if (problem) {
       setProblems((current) => ({ ...current, [row.path]: problem }));
       return;
     }
     setProblems(({ [row.path]: _, ...rest }) => rest);
+    const asking = asked.current;
     try {
-      const outcome = await bridge.invoke({
-        type: "changeGatewaySetting",
-        path: row.path,
-        value,
-        shown: row.set ? { value: row.value ?? null, set: true } : { value: null, set: false },
-        ...(row.label ? { label: row.label } : {}),
-        stamp: await stamp(),
-      });
+      const outcome = await bridge.invoke(pressOf(row, value, readOn));
       // Said as done only when a read showed it, or when it waits; the foot's line says the rest.
       if (outcome === "applied" || outcome === "staged")
         announce(
           `${row.label ?? row.path}: ${settingValueWords(value)}${outcome === "staged" ? ", waiting to be saved" : ""}`,
         );
-      void search(query);
+      if (asking === asked.current) void search(query);
     } catch (error) {
+      // A line for a row that is no longer on screen is not kept.
+      if (asking !== asked.current) return;
       const said = error instanceof Error ? error.message : String(error);
       setProblems((current) => ({ ...current, [row.path]: said }));
     }
@@ -255,7 +241,7 @@ export function useAllSettingsPart({
                   admin={admin}
                   waiting={waitingFor(row.path)}
                   problem={problems[row.path] ?? issueFor(row.path)}
-                  onChange={(each, value) => void change(each, value)}
+                  onChange={(each, value) => void change(each, value, found!.stamp)}
                 />
               ))}
             </ul>
@@ -265,6 +251,12 @@ export function useAllSettingsPart({
       {found !== null && found.matched > found.rows.length && (
         <p className="b-hint">
           Showing {found.rows.length} of {found.matched}. Search to find the others.
+        </p>
+      )}
+      {found?.more && (
+        <p className="b-hint" data-testid="all-more">
+          OpenClaw has more than {MAX_INDEXED_SETTINGS.toLocaleString("en-US")} settings. Clawtrate
+          lists the first {MAX_INDEXED_SETTINGS.toLocaleString("en-US")}.
         </p>
       )}
     </div>

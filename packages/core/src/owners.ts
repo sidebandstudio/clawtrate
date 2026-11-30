@@ -76,7 +76,13 @@ import {
 } from "./computer.ts";
 import { MAX_STORE_LISTENERS } from "./store.ts";
 import { MAX_INDEXED_SETTINGS, MAX_SCHEMA_SETTING_CHARS } from "./gateway-schema.ts";
-import { MAX_EDITS_UNDER_WAY, MAX_SETTING_PATH_CHARS } from "./gateway-settings.ts";
+import {
+  MAX_CHOICES,
+  MAX_EDITS_UNDER_WAY,
+  MAX_KEPT_CONTROLS,
+  MAX_SETTING_LABEL_CHARS,
+  MAX_SETTING_PATH_CHARS,
+} from "./gateway-settings.ts";
 import {
   MAX_CHECKED_RUN_CHARS,
   MAX_CHECKED_RUNS,
@@ -460,6 +466,13 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   "gatewaySettings.schemaSettings": {
     max: MAX_INDEXED_SETTINGS,
     each: MAX_SCHEMA_SETTING_CHARS,
+    row: "bookkeeping",
+  },
+  // The control of each setting with an edit waiting, written or under way: a switch, or a choice
+  // of at most `MAX_CHOICES` values no longer than a label, to say its value in the foot.
+  "gatewaySettings.controls": {
+    max: MAX_KEPT_CONTROLS,
+    each: MAX_SETTING_PATH_CHARS + MAX_CHOICES * (MAX_SETTING_LABEL_CHARS + 3) + SHORT,
     row: "bookkeeping",
   },
   // Names bots wrote for themselves (`bot-names.ts`): one line per listed bot, the reads under

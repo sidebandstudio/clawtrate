@@ -14,12 +14,13 @@
 // `searchSettings` and `rowOf`, so a row shows what the real one would: a secret only as set.
 
 import {
-  offered,
+  changeRefusal,
   rowOf,
   searchSettings,
   settingProblem,
   type SchemaSetting,
   type SettingsSearch,
+  type SettingsStamp,
   type SettingValue,
   SAVE_UNDER_WAY,
   SETTLE_OUT_OF_DATE,
@@ -168,10 +169,17 @@ const SCHEMA: SchemaSetting[] = [
   }),
   setting({ path: "gateway.projects.nativeGitHubSearch", kind: "switch" }),
   setting({
-    path: "diagnostics.enabled",
-    label: "Diagnostics in OpenClaw's logs",
-    help: "Writes extra detail about what OpenClaw does to its logs.",
-    group: "Diagnostics",
+    path: "browser.tabCleanup.enabled",
+    label: "Close the browser's idle tabs",
+    help: "Closes tabs OpenClaw's browser hasn't used for a while.",
+    group: "Browser",
+    kind: "switch",
+  }),
+  setting({
+    path: "memory.search.cache.enabled",
+    label: "Keep memory search's cache",
+    help: "Keeps what memory search worked out, so it reindexes faster.",
+    group: "Memory",
     kind: "switch",
   }),
   setting({
@@ -203,7 +211,8 @@ const values = new Map<string, SettingValue>([
   ["gateway.auth.token", "__OPENCLAW_REDACTED__"],
   ["gateway.tls.enabled", false],
   ["discovery.mdns.mode", "off"],
-  ["diagnostics.enabled", false],
+  ["browser.tabCleanup.enabled", true],
+  ["memory.search.cache.enabled", false],
   ["messages.ackReaction", "👀"],
   ["messages.groupChat.mentionOnly", true],
   ["agents.defaults.model", "openai/gpt-5.5"],
@@ -213,18 +222,20 @@ const RESTARTS = new Set([
   "gateway.port",
   "gateway.tls.enabled",
   "discovery.mdns.mode",
-  "diagnostics.enabled",
+  "browser.tabCleanup.enabled",
+  "memory.search.cache.enabled",
 ]);
 
 /** The group sizes a whole schema has, made up. */
 const GROUP_TOTALS: Record<string, number> = {
   Gateway: 212,
-  Diagnostics: 9,
+  Browser: 14,
+  Memory: 40,
   Messages: 31,
   Agents: 165,
 };
 
-function searchFixture(query: string): SettingsSearch {
+function searchFixture(query: string, stamp: SettingsStamp): SettingsSearch {
   const found = searchSettings(SCHEMA, query);
   return {
     rows: found.shown.map((each) =>
@@ -242,6 +253,8 @@ function searchFixture(query: string): SettingsSearch {
     })),
     matched: found.matched,
     total: 3_215,
+    more: false,
+    stamp,
   };
 }
 
@@ -296,11 +309,12 @@ export function gatewaySettingsCommand(
       return Promise.resolve();
     }
     case "searchGatewaySettings":
-      return Promise.resolve(searchFixture(command.query));
+      return Promise.resolve(searchFixture(command.query, command.stamp));
     case "changeGatewaySetting": {
+      // As the bridge: the rule the rows were offered by.
       const found = SCHEMA.find((each) => each.path === command.path);
-      if (!found || !offered(found))
-        return Promise.reject(new Error("Clawtrate can't change that setting here yet."));
+      const refused = changeRefusal(found);
+      if (refused || !found) return Promise.reject(new Error(refused ?? ""));
       const problem = settingProblem(found, command.value);
       if (problem) return Promise.reject(new Error(problem));
       const label = found.label ?? found.path;

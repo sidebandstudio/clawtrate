@@ -2,25 +2,28 @@
 // gateway's own schema (`config.schema`, read once per connection) as a bounded list of settings,
 // each with its label, help, group and kind, and the check a value meets before it is sent.
 //
-// A control is offered only for a switch or a closed choice that can hold no secret. Every other
-// setting is shown with its value and not offered; a setting that can hold a secret shows only
-// whether it is set. Whether a setting can hold
-// a secret is decided by the checks the engine already has: the schema's `sensitive` mark at the
-// setting or anywhere below it, the key names OpenClaw redacts (`sensitiveSettingPath`), and the
-// owners' table (`ownedElsewhere`). A setting another part of Clawtrate writes is shown read-only.
+// A control is offered only for a switch that can hold no secret, that no other part of Clawtrate
+// writes, and that is outside the subtrees this part never changes (`closedHere`); the bridge's
+// command refuses every other change by the same function (`changeRefusal`). A row carries a value
+// only when it is a boolean, a number, or a closed choice's own listed value: every text, list, map
+// and object is only "set" or "not set". Whether a setting can hold a secret is decided by the
+// schema's `sensitive` mark or `url-secret` tag at the setting, above it or below it, and the key
+// names OpenClaw redacts (`sensitiveSettingPath`). A setting another part writes is shown read-only.
 
 import { asRecord } from "./mapping.ts";
 import {
+  CANT_CHANGE_HERE,
+  closedHere,
   controlOf,
   fitsControl,
-  holdsSecret,
   MAX_SETTING_LABEL_CHARS,
   MAX_SETTING_PATH_CHARS,
-  MAX_SETTING_VALUE_CHARS,
   ownedElsewhere,
-  decidesReach,
+  SECRET_REFUSED,
   sensitiveSettingPath,
+  settingPathProblem,
   type ReadValue,
+  type SettingsStamp,
   type SettingValue,
 } from "./gateway-settings.ts";
 
@@ -34,6 +37,8 @@ export const MAX_SETTING_HELP_CHARS = 400;
 export const MAX_SETTING_CHOICES = 32;
 /** The longest text a text control takes, whatever the schema allows. */
 export const MAX_SETTING_TEXT_CHARS = 200;
+/** Said for a change to a setting the schema read on this connection doesn't list. */
+export const NOT_LISTED = "OpenClaw doesn't list that setting. Nothing was changed.";
 /** The most entries a list control takes, whatever the schema allows. */
 export const MAX_SETTING_LIST_ENTRIES = 32;
 /** The longest pattern kept to check a text before it is sent. */
@@ -82,23 +87,41 @@ export type SchemaSetting = {
 
 /** One row a search answers: the setting and, only where it may be shown, its value. */
 export type SettingRow = SchemaSetting & {
-  /** Whether the config holds the setting: all that is said of a secret. */
+  /** Whether the config holds the setting: all that is said of a secret, a text, a list or a map. */
   set: boolean;
-  /** The value, only when it is plain (`shownValue`) and the setting holds no secret. */
-  value?: SettingValue;
+  /** The value, only when it is a boolean, a number or the choice's own listed value (`rowValue`). */
+  value?: boolean | number | string;
   /** `reloadKind` from `config.schema.lookup`: "restart", "hot", "none", or null when unknown. */
   reload: string | null;
   /** A control is offered and may be pressed. */
   offered: boolean;
 };
 
-/** A setting's row from what the config holds there: a secret's value is never put in it. */
+/**
+ * What a row may carry of a value: a boolean, a finite number, or a closed choice's current value
+ * when it is one of the schema's own listed values. Never a secret's, and never a text, list, map
+ * or object: those are only set or not.
+ */
+export function rowValue(
+  setting: SchemaSetting,
+  read: ReadValue,
+): boolean | number | string | undefined {
+  if (!read.set || read.other || setting.secret) return undefined;
+  const value = read.value;
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  if (typeof value === "string" && setting.kind === "choice")
+    return (setting.check.choices ?? []).find((each) => each === value);
+  return undefined;
+}
+
+/** A setting's row from what the config holds there: no text of the config is put in it. */
 export function rowOf(setting: SchemaSetting, read: ReadValue, reload: string | null): SettingRow {
-  const shown = setting.secret ? undefined : shownValue(read);
+  const value = rowValue(setting, read);
   return {
     ...setting,
     set: read.set,
-    ...(shown?.set ? { value: shown.value } : {}),
+    ...(value === undefined ? {} : { value }),
     reload,
     offered: offered(setting),
   };
@@ -111,6 +134,10 @@ export type SettingsSearch = {
   groups: Array<{ group: string; matched: number; total: number }>;
   matched: number;
   total: number;
+  /** The schema named more settings than are kept: the list says so. */
+  more: boolean;
+  /** The connection the rows were read on: a press on one of them is sent with it. */
+  stamp: SettingsStamp;
 };
 
 const cut = (text: string, max: number) =>
@@ -228,24 +255,34 @@ function secretNameBelow(node: Record<string, unknown>, path: string, depth = 0)
   );
 }
 
-/** Whether a hint's key covers `path` or something under it (`*` and `[]` match one part). */
+/**
+ * Whether a hint's key is at `path`, above it or below it (`*` and `[]` match one part): a mark on
+ * a parent covers each setting under it.
+ */
 function hintCovers(hintPath: string, path: string): boolean {
   const hint = hintPath.replace(/\[\]/g, ".*").split(".");
   const parts = path.split(".");
-  if (hint.length < parts.length) return false;
-  return parts.every((part, i) => hint[i] === "*" || hint[i] === part);
+  const shared = Math.min(hint.length, parts.length);
+  return parts.slice(0, shared).every((part, i) => hint[i] === "*" || hint[i] === part);
+}
+
+/** The settings of a `config.schema` answer (`indexSchema`). */
+export function settingsOfSchema(answer: unknown): SchemaSetting[] {
+  return indexSchema(answer).settings;
 }
 
 /**
  * The settings of a `config.schema` answer, in the schema's order: each named setting the
  * schema's properties reach, down to a value; a map, a list of objects or any other shape is one
- * listed setting. Bounded by `MAX_INDEXED_SETTINGS`; nothing of any value is read here.
+ * listed setting. Bounded by `MAX_INDEXED_SETTINGS`, with `more` when the schema named more;
+ * nothing of any value is read here.
  */
-export function settingsOfSchema(answer: unknown): SchemaSetting[] {
+export function indexSchema(answer: unknown): { settings: SchemaSetting[]; more: boolean } {
   const response = asRecord(answer);
   const root = asRecord(response?.schema);
   const hints = asRecord(response?.uiHints) ?? {};
-  if (!root) return [];
+  let more = false;
+  if (!root) return { settings: [], more };
   // The schema's secret marks: `sensitive`, and a link OpenClaw tags as carrying one.
   const sensitiveHints = Object.entries(hints)
     .filter(([, each]) => {
@@ -260,7 +297,10 @@ export function settingsOfSchema(answer: unknown): SchemaSetting[] {
   const hintOf = (path: string) => asRecord(hints[path]);
   const out: SchemaSetting[] = [];
   const walk = (node: Record<string, unknown>, path: string, group: string, depth: number) => {
-    if (out.length >= MAX_INDEXED_SETTINGS) return;
+    if (out.length >= MAX_INDEXED_SETTINGS) {
+      more = true;
+      return;
+    }
     const properties = asRecord(node.properties);
     if (properties && depth < MAX_DEPTH) {
       for (const [key, child] of Object.entries(properties)) {
@@ -306,21 +346,28 @@ export function settingsOfSchema(answer: unknown): SchemaSetting[] {
     });
   };
   walk(root, "", "", 0);
-  return out;
+  return { settings: out, more };
 }
 
 /**
- * Whether a setting is offered a control: a switch or a closed choice, holding no secret, that no
- * other part of Clawtrate writes and that does not decide who can reach OpenClaw (`decidesReach`).
- * Numbers, texts and lists are shown with their value and come in a later step.
+ * Why a setting gets no control here, or null when it gets one: the one rule the list and the
+ * bridge's command share. Only a switch, holding no secret, that no other part of Clawtrate writes,
+ * spelled as a key Clawtrate writes, outside `gateway`, `hooks`, `plugins` and the settings that
+ * decide who can reach OpenClaw (`closedHere`). A setting the schema doesn't list (null) is refused.
+ * Choices, numbers, texts and lists are shown and come in a later step.
  */
+export function changeRefusal(setting: SchemaSetting | null | undefined): string | null {
+  if (!setting) return NOT_LISTED;
+  if (setting.secret) return SECRET_REFUSED;
+  if (setting.owner !== null) return `This setting is changed in ${setting.owner}.`;
+  if (settingPathProblem(setting.path) || closedHere(setting.path) || setting.kind !== "switch")
+    return CANT_CHANGE_HERE;
+  return null;
+}
+
+/** Whether a setting is offered a control (`changeRefusal`). */
 export function offered(setting: SchemaSetting): boolean {
-  return (
-    (setting.kind === "switch" || setting.kind === "choice") &&
-    !setting.secret &&
-    setting.owner === null &&
-    !decidesReach(setting.path)
-  );
+  return changeRefusal(setting) === null;
 }
 
 /**
@@ -360,22 +407,34 @@ export function searchSettings(
 }
 
 /**
- * A value as the row may show it: only a plain value (a boolean, a number, a short text or a list
- * of them) that holds no secret marker; otherwise absent.
+ * The command a press on `row` sends: the value shown is the row's ("holds something else" when
+ * the row carries none), and the connection is the one the row was read on (`readOn`, its
+ * answer's stamp), never the one on screen at the press.
  */
-export function shownValue(read: ReadValue): ReadValue | undefined {
-  if (!read.set) return read;
-  const plain = (each: unknown) =>
-    typeof each === "boolean" ||
-    (typeof each === "number" && Number.isFinite(each)) ||
-    (typeof each === "string" && each.length <= MAX_SETTING_TEXT_CHARS);
-  const value = read.value;
-  const ok = Array.isArray(value)
-    ? value.length <= MAX_SETTING_LIST_ENTRIES && value.every(plain)
-    : plain(value);
-  if (!ok || holdsSecret(value) || JSON.stringify(value).length > MAX_SETTING_VALUE_CHARS)
-    return undefined;
-  return read;
+export function pressOf(
+  row: SettingRow,
+  value: SettingValue,
+  readOn: SettingsStamp,
+): {
+  type: "changeGatewaySetting";
+  path: string;
+  value: SettingValue;
+  shown: ReadValue;
+  label?: string;
+  stamp: SettingsStamp;
+} {
+  return {
+    type: "changeGatewaySetting",
+    path: row.path,
+    value,
+    shown: !row.set
+      ? { value: null, set: false }
+      : row.value === undefined
+        ? { value: null, set: true, other: true }
+        : { value: row.value, set: true },
+    ...(row.label ? { label: row.label } : {}),
+    stamp: readOn,
+  };
 }
 
 const NOTHING = " Nothing was changed.";
@@ -383,9 +442,5 @@ const NOTHING = " Nothing was changed.";
 /** What is wrong with a value for a setting, in a person's words; null when it may be sent. */
 export function settingProblem(setting: SchemaSetting, value: SettingValue): string | null {
   if (!offered(setting)) return "This setting can't be changed here." + NOTHING;
-  if (setting.kind === "switch")
-    return fitsControl({ kind: "switch" }, value) ? null : "Choose on or off." + NOTHING;
-  return fitsControl({ kind: "choice", choices: setting.check.choices ?? [] }, value)
-    ? null
-    : "Choose one of the offered values." + NOTHING;
+  return fitsControl({ kind: "switch" }, value) ? null : "Choose on or off." + NOTHING;
 }

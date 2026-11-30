@@ -1,7 +1,8 @@
 // All OpenClaw settings (docs/design/gateway-settings.md section 5): the gateway's schema as a
-// list of settings, each with its kind; controls offered only for a switch or a closed choice
-// that can hold no secret and that no other part of Clawtrate writes; a secret shown only as set
-// or not set, its value in no row; the search, its groups and counts. The schema here is a small
+// list of settings, each with its kind; a control offered only for a switch that can hold no
+// secret, that no other part of Clawtrate writes, outside `gateway`, `hooks` and `plugins`; a row
+// carries a value only when it is a boolean, a number or a choice's listed value, and anything
+// else only as set or not set; the search, its groups and counts. The schema here is a small
 // one in the shape both OpenClaw versions serve (`config.schema`: `schema` and `uiHints`); every
 // value and credential is made up.
 
@@ -10,24 +11,30 @@ import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
 import { gatewayStamp } from "../src/types.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
 import {
+  changeRefusal,
+  indexSchema,
+  MAX_INDEXED_SETTINGS,
   MAX_SCHEMA_SETTING_CHARS,
   MAX_SETTING_CHOICES,
   MAX_SETTING_HELP_CHARS,
   MAX_SHOWN_SETTINGS,
+  NOT_LISTED,
   offered,
   rowOf,
   searchSettings,
   settingProblem,
   settingsOfSchema,
-  shownValue,
   type SchemaSetting,
 } from "../src/gateway-schema.ts";
 import {
+  CANT_CHANGE_HERE,
+  closedHere,
   MAX_SETTING_LABEL_CHARS,
   MAX_SETTING_PATH_CHARS,
-  decidesReach,
   REDACTED_SECRET,
+  SECRET_REFUSED,
   sensitiveSettingPath,
+  type SettingValue,
 } from "../src/gateway-settings.ts";
 
 const SCHEMA = {
@@ -166,58 +173,42 @@ describe("F-623: All OpenClaw settings: the schema's settings and their kinds", 
       expect(offered(find(path)), path).toBe(false);
   });
 
-  it("a switch or a choice that decides who can reach OpenClaw is shown with its value and never offered", () => {
-    // Each is a switch or a choice by its schema: only the reach rule keeps its control away.
-    for (const path of ["gateway.bind", "gateway.tls.enabled", "gateway.auth.mode"]) {
-      const setting = find(path);
-      expect(["switch", "choice"], path).toContain(setting.kind);
-      expect(setting, path).toMatchObject({ secret: false, owner: null });
-      expect(offered(setting), path).toBe(false);
-      expect(rowOf(setting, { value: "x", set: true }, "restart"), path).toMatchObject({
-        value: "x",
-        offered: false,
-      });
-    }
-    // The rule covers the whole `gateway` subtree, and what holds it.
-    for (const path of [
-      "gateway",
-      "gateway.mode",
-      "gateway.port",
-      "gateway.bind",
-      "gateway.auth.mode",
-      "gateway.auth.allowTailscale",
-      "gateway.auth.trustedProxy.allowLoopback",
-      "gateway.tls.enabled",
-      "gateway.tailscale.mode",
-      "gateway.remote.transport",
-      "gateway.http.endpoints.responses.enabled",
-      "gateway.nodes.pairing.autoApproveLocal",
-      "gateway.controlUi.enabled",
-      "gateway.controlUi.dangerouslyDisableDeviceAuth",
-      "gateway.allowRealIpFallback",
-      "gateway.projects.nativeGitHubSearch",
-      "gateway.terminal.enabled",
-    ])
-      expect(decidesReach(path), path).toBe(true);
-    // A setting outside it is not.
-    for (const path of [
-      "discovery.mdns.mode",
-      "diagnostics.enabled",
-      "gateways.enabled",
-      "browser.profile",
-    ])
-      expect(decidesReach(path), path).toBe(false);
-  });
-
-  it("a switch under `gateway` that no version named yet is shown with its value and never offered", () => {
-    const made = { ...find("gateway.tls.enabled"), path: "gateway.futureListener.enabled" };
-    expect(made).toMatchObject({ kind: "switch", secret: false, owner: null });
-    expect(decidesReach(made.path)).toBe(true);
-    expect(offered(made)).toBe(false);
-    expect(rowOf(made, { value: true, set: true }, "restart")).toMatchObject({
-      value: true,
+  it("B. a closed choice shows its value and offers nothing", () => {
+    // `browser.mode` sits outside every closed subtree: only its kind keeps its control away.
+    const choice = { ...find("gateway.bind"), path: "browser.mode" };
+    expect(choice).toMatchObject({ kind: "choice", secret: false, owner: null });
+    expect(closedHere(choice.path)).toBe(false);
+    expect(offered(choice)).toBe(false);
+    expect(changeRefusal(choice)).toBe(CANT_CHANGE_HERE);
+    expect(rowOf(choice, { value: "lan", set: true }, "restart")).toMatchObject({
+      value: "lan",
       offered: false,
     });
+  });
+
+  it("C. a made-up switch under gateway, hooks or plugins, on no list, is offered nothing", () => {
+    for (const path of [
+      "gateway.futureListener.enabled",
+      "hooks.futureRelay.enabled",
+      "plugins.entries.acme.config.futureSwitch",
+    ]) {
+      const made = { ...find("browser.profile"), path };
+      expect(made, path).toMatchObject({ kind: "switch", secret: false, owner: null });
+      expect(closedHere(path), path).toBe(true);
+      expect(offered(made), path).toBe(false);
+      expect(changeRefusal(made), path).toBe(CANT_CHANGE_HERE);
+    }
+    // The subtrees whole, what holds them, and a setting outside them that decides who can reach
+    // OpenClaw; nothing that only shares a prefix.
+    for (const path of ["gateway", "hooks", "plugins", "gateway.bind", "mcp.apps.enabled"])
+      expect(closedHere(path), path).toBe(true);
+    for (const path of [
+      "gateways.enabled",
+      "discovery.mdns.mode",
+      "browser.profile",
+      "mcp.servers",
+    ])
+      expect(closedHere(path), path).toBe(false);
   });
 
   it("a setting that can hold a secret is listed and never offered: by its mark, a mark below it, its name, a link's tag", () => {
@@ -229,6 +220,24 @@ describe("F-623: All OpenClaw settings: the schema's settings and their kinds", 
       "hooks.mappings",
     ])
       expect(find(path), path).toMatchObject({ secret: true, kind: "listed" });
+    // A mark on a parent covers each setting under it.
+    const marked = settingsOfSchema({
+      schema: {
+        type: "object",
+        properties: {
+          relay: {
+            type: "object",
+            properties: { enabled: { type: "boolean" }, mode: { enum: ["a", "b"] } },
+          },
+        },
+      },
+      uiHints: { relay: { sensitive: true } },
+    });
+    expect(marked.map((each) => [each.path, each.secret])).toEqual([
+      ["relay.enabled", true],
+      ["relay.mode", true],
+    ]);
+    expect(changeRefusal(marked[0])).toBe(SECRET_REFUSED);
     // A link can carry a credential whatever its name says: listed, not secret by name.
     expect(find("gateway.relay.endpoint")).toMatchObject({ kind: "listed", secret: false });
     expect(sensitiveSettingPath("browser.cdpUrl")).toBe(true);
@@ -245,9 +254,50 @@ describe("F-623: All OpenClaw settings: the schema's settings and their kinds", 
     expect(plugin).toMatchObject({ kind: "switch", owner: "Plugins" });
     expect(offered(plugin)).toBe(false);
     expect(find("agents.defaults.timeoutSeconds").owner).toBeNull();
+    // The Computer Use card writes its own switch.
+    expect(
+      changeRefusal({
+        ...plugin,
+        path: "plugins.entries.codex.config.computerUse.enabled",
+        owner: null,
+      }),
+    ).toBe(CANT_CHANGE_HERE);
+    expect(
+      settingsOfSchema({
+        schema: {
+          type: "object",
+          properties: {
+            plugins: {
+              type: "object",
+              properties: {
+                entries: {
+                  type: "object",
+                  properties: {
+                    codex: {
+                      type: "object",
+                      properties: {
+                        config: {
+                          type: "object",
+                          properties: {
+                            computerUse: {
+                              type: "object",
+                              properties: { enabled: { type: "boolean" } },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      })[0],
+    ).toMatchObject({ owner: "the Computer Use card" });
   });
 
-  it("a row never carries a secret's value: it says only whether the setting is set", () => {
+  it("A. a row carries a boolean, a number or a choice's listed value; any text, list or map only as set", () => {
     const token = rowOf(
       find("gateway.auth.token"),
       { value: REDACTED_SECRET, set: true },
@@ -262,17 +312,28 @@ describe("F-623: All OpenClaw settings: the schema's settings and their kinds", 
       null,
     );
     expect(JSON.stringify(plain)).not.toContain("made-up-plain-0000");
-    const extra = rowOf(
-      find("gateway.extra"),
-      { value: { key: "made-up-value-0000" }, set: true },
-      null,
+    // Texts the schema doesn't mark: a link with a user part, a text under an unmarked key, a list
+    // of texts, a map. Each is set, with no content.
+    for (const [path, value] of [
+      ["gateway.relay.endpoint", "https://made-up-user:made-up-pass@relay.example"],
+      ["messages.ackReaction", "made-up-prompt-0000"],
+      ["gateway.trustedProxies", ["made-up-host-0000"]],
+      ["gateway.extra", { key: "made-up-value-0000" }],
+    ] as Array<[string, SettingValue]>) {
+      const row = rowOf(find(path), { value, set: true }, null);
+      expect(row, path).toMatchObject({ set: true });
+      expect("value" in row, path).toBe(false);
+      expect(JSON.stringify(row), path).not.toMatch(/made-up-(pass|prompt|host|value)/);
+    }
+    // A choice's value is shown only when it is one of the schema's own.
+    expect(rowOf(find("gateway.bind"), { value: "loopback", set: true }, null).value).toBe(
+      "loopback",
     );
-    expect(JSON.stringify(extra)).not.toContain("made-up-value-0000");
-    // A plain value is shown; a value too large or not plain is not.
+    expect(
+      "value" in rowOf(find("gateway.bind"), { value: "made-up-other-0000", set: true }, null),
+    ).toBe(false);
     expect(rowOf(find("gateway.port"), { value: 18790, set: true }, "restart").value).toBe(18790);
-    expect(shownValue({ value: { nested: true }, set: true })).toBeUndefined();
-    expect(shownValue({ value: "x".repeat(201), set: true })).toBeUndefined();
-    expect(shownValue({ value: ["a", REDACTED_SECRET], set: true })).toBeUndefined();
+    expect(rowOf(find("browser.profile"), { value: false, set: true }, "hot").value).toBe(false);
     expect(rowOf(find("browser.profile"), { value: null, set: false }, "hot")).toMatchObject({
       set: false,
       offered: true,
@@ -280,11 +341,9 @@ describe("F-623: All OpenClaw settings: the schema's settings and their kinds", 
   });
 
   it("refuses a value that isn't one the setting takes, in a person's words", () => {
-    // The schema's choice and switch, as they would be where nothing decides who can reach OpenClaw.
-    const choice = { ...find("gateway.bind"), path: "discovery.mdns.mode" };
-    expect(settingProblem(choice, "lan")).toBeNull();
-    expect(settingProblem(choice, "everywhere")).toBe(
-      "Choose one of the offered values. Nothing was changed.",
+    expect(settingProblem(find("browser.profile"), true)).toBeNull();
+    expect(settingProblem({ ...find("gateway.bind"), path: "discovery.mdns.mode" }, "lan")).toBe(
+      "This setting can't be changed here. Nothing was changed.",
     );
     expect(settingProblem(find("browser.profile"), "yes")).toBe(
       "Choose on or off. Nothing was changed.",
@@ -297,6 +356,21 @@ describe("F-623: All OpenClaw settings: the schema's settings and their kinds", 
 });
 
 describe("#794: All OpenClaw settings: bounds", () => {
+  it("says when the schema names more settings than are kept", () => {
+    const wide = (count: number) => ({
+      schema: {
+        type: "object",
+        properties: Object.fromEntries(
+          Array.from({ length: count }, (_, i) => [`s${i}`, { type: "boolean" }]),
+        ),
+      },
+    });
+    expect(indexSchema(wide(MAX_INDEXED_SETTINGS)).more).toBe(false);
+    const cut = indexSchema(wide(MAX_INDEXED_SETTINGS + 1));
+    expect(cut.settings).toHaveLength(MAX_INDEXED_SETTINGS);
+    expect(cut.more).toBe(true);
+  });
+
   it("one listed setting's bound covers its parts", () => {
     expect(MAX_SCHEMA_SETTING_CHARS).toBeGreaterThanOrEqual(
       MAX_SETTING_PATH_CHARS +
@@ -375,7 +449,8 @@ describe("#794: All OpenClaw settings: the engine's search", () => {
     };
     const found = await client.searchGatewaySettings("gateway", stamp);
     expect(found.total).toBe(settings.length);
-    // A choice that decides who can reach OpenClaw: its value, and no control.
+    expect(found).toMatchObject({ more: false, stamp });
+    // A choice under `gateway`: its listed value, and no control.
     expect(found.rows.find((each) => each.path === "gateway.bind")).toMatchObject({
       value: "loopback",
       set: true,

@@ -1130,7 +1130,7 @@ const providerLimit = object<ProviderLimit>()({
 const settingText = text(MAX_SETTING_PATH_CHARS + 2);
 const settingLabel = text(MAX_SETTING_LABEL_CHARS + 2);
 const settingValue = json(MAX_SETTING_VALUE_CHARS);
-const readValue = object<ReadValue>()({ value: settingValue, set: FLAG });
+const readValue = object<ReadValue>()({ value: settingValue, set: FLAG, other: FLAG });
 export const GATEWAY_SETTINGS: Bound = object<GatewaySettingsState>()({
   gatewayId: ID,
   staged: list(
@@ -1163,6 +1163,7 @@ export const GATEWAY_SETTINGS: Bound = object<GatewaySettingsState>()({
         label: settingLabel,
         value: settingValue,
         set: FLAG,
+        other: FLAG,
       }),
     ),
     acknowledged: FLAG,

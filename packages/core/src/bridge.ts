@@ -94,8 +94,6 @@ import {
   holdsSecret,
   MAX_SETTING_LABEL_CHARS,
   settingPathProblem,
-  decidesReach,
-  REACH_REFUSED,
   MAX_SETTINGS_QUERY_CHARS,
   type ReadValue,
   type SettingChange,
@@ -1515,7 +1513,11 @@ const plainOf = (command: Record<string, unknown>): { plain?: true } =>
 function readValueOf(value: unknown): ReadValue {
   const shown = record(value, "shown value");
   if (typeof shown.set !== "boolean") throw new Error("invalid shown value");
-  // A setting the config doesn't hold reads as null.
+  // A setting the config doesn't hold reads as null; "holds something else" carries no value.
+  if (shown.other === true) {
+    if (!shown.set) throw new Error("invalid shown value");
+    return { value: null, set: true, other: true };
+  }
   return { value: shown.set ? settingValueOf(shown.value) : null, set: shown.set };
 }
 
@@ -2960,10 +2962,14 @@ class ViewerSession implements BridgeSession {
       case "putBackModelDefaults":
         return client.putBackModelDefaults(command.stamp, command.changeId, command.restart);
       case "changeGatewaySetting":
-        // A setting that decides who can reach OpenClaw is refused by the same list the screen
-        // uses, before the gateway is asked anything. The engine does not check it: whoever calls
-        // the engine's `changeGatewaySetting` another way applies `decidesReach` first.
-        if (decidesReach(command.path)) throw new Error(REACH_REFUSED);
+        // Refused unless All OpenClaw settings offers the setting a control, by the very function
+        // its rows were offered by and the schema read on this connection (`changeRefusal`), before
+        // anything is written. The engine doesn't apply it: whoever calls the engine's
+        // `changeGatewaySetting` another way applies `changeRefusal` first.
+        {
+          const refused = await client.gatewaySettingRefusal(command.path, command.stamp);
+          if (refused) throw new Error(refused);
+        }
         return client.changeGatewaySetting(
           command.path,
           command.value,

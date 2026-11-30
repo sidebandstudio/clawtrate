@@ -175,6 +175,7 @@ Read everything above that is `operator.read`: the redacted config, the schema, 
 | `agents.entries.<bot>.heartbeat`                                                             | `check-ins.ts`                        | Check-ins             |
 | `agents.entries.<bot>.tools.exec`                                                            | `machines.ts`                         | Machines              |
 | `plugins.entries.clawtrate-*`                                                                | that plugin's own method              | Plugins               |
+| `plugins.entries.codex.config.computerUse.enabled`                                           | `client.ts`, the Computer Use card    | the Computer Use card |
 | `channels.*`, `bindings`, `commands.ownerAllowFrom`                                          | `gateway-settings.ts`, Chat apps      | Chat apps             |
 | everything else the gateway's schema has                                                     | `gateway-settings.ts`                 | All OpenClaw settings |
 
