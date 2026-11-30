@@ -130,6 +130,8 @@ export function DeviceRequestSheet(props: {
   onClose: () => void;
   /** Where focus goes when the control that opened it is gone (its row decided and removed). */
   fallbackFocus?: RefObject<HTMLElement | null>;
+  /** A decision's outcome, as the host answered it (Connect a phone takes its code off on approved). */
+  onDecided?: (decision: DeviceDecision) => void;
 }) {
   const { fallbackFocus, ...view } = props;
   return (
@@ -173,9 +175,11 @@ type Check = {
 export function DeviceRequestView({
   requestId,
   onClose,
+  onDecided,
 }: {
   requestId: string;
   onClose: () => void;
+  onDecided?: ((decision: DeviceDecision) => void) | undefined;
 }) {
   const { connection, deviceRequests } = useClawtrateState();
   const bridge = useBridge();
@@ -254,6 +258,7 @@ export function DeviceRequestView({
             return;
           }
           setOutcome({ shown: decision, act });
+          onDecided?.(decision);
           if (decision.kind === "unknown") readAgain("unknown");
         },
         (error: unknown) => {
