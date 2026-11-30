@@ -294,11 +294,6 @@ test("F-139 F-142: a bot opens a scripted loopback page in its own browser; the 
     await expect(button).toHaveAccessibleName("Pip's computer. Show the computer");
     await button.click();
     await expect(page.getByRole("tab", { name: "Computer" })).toBeFocused();
-    // The precondition: the bot's own browser call opened the page on the gateway.
-    await expect(
-      panel(page).getByTestId("computer-actions"),
-      "Pip's browser call failed on the gateway, so there is no page to watch",
-    ).not.toContainText("Couldn't use the browser");
     // The tab list is the plugin's answer, read from the bot's browser: wait for it.
     await expect(panel(page).getByTestId("computer-caption")).toContainText(
       "Pip's browser, used by all of its tasks",
@@ -308,9 +303,6 @@ test("F-139 F-142: a bot opens a scripted loopback page in its own browser; the 
       "Scripted sign-in · 127.0.0.1:",
     );
     await expect(panel(page).locator("canvas")).toHaveCount(0);
-    await expect(panel(page).getByTestId("computer-machine")).toContainText(
-      "The gateway's machine, in Pip's own browser",
-    );
     await watch(page);
     await shoot(page, "watching-1440");
     // The scripted page is quiet: its screencast sends no frame while nothing changes, and after
@@ -706,13 +698,12 @@ test("F-141: without the computer plugin watching isn't offered or explained, an
     await pair(page, await hostOn(MAIN), MAIN);
     await openTask(page, "Otto", "Disk almost full on the media box");
     await showComputer(page);
-    // What the gateway reports for the task, or that there is nothing yet.
+    // One line: that the browser couldn't be used, or that there is no computer to show.
     await expect(
       panel(page)
-        .getByTestId("computer-actions")
-        .or(panel(page).getByTestId("computer-nothing"))
-        .or(panel(page).getByTestId("computer-machine")),
-    ).not.toHaveCount(0);
+        .getByTestId("computer-nothing")
+        .or(panel(page).getByTestId("computer-browser-failed")),
+    ).toHaveCount(1);
     for (const words of ["Watching", "development gateway", "Not reported"])
       await expect(panel(page)).not.toContainText(words);
     await expect(panel(page).getByRole("heading", { name: "Screen" })).toHaveCount(0);

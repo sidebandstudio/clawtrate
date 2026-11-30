@@ -23,7 +23,7 @@ import { Markdown } from "../Markdown.tsx";
 import { collect, isShown, type Shown } from "./content.ts";
 import { downloadBytes } from "./download.ts";
 import type { Line } from "./highlight.ts";
-import { folderOf, formatSize, limitSentence } from "./files-format.ts";
+import { formatSize, limitSentence, shownFolder } from "./files-format.ts";
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
 
 /** Where the file is read from. */
@@ -179,6 +179,8 @@ export function Reader({
 
   // A newer modified time in the list (a command changed it): read it again.
   const listed = list?.files.find((file) => file.path === path);
+  // Where it sits in the bot's workspace; never an absolute path (#1442).
+  const folder = shownFolder(path, listed?.workspacePath ?? null);
   const listedAt = listed?.updatedAt ?? null;
   const loadedFor = shown?.facts.updatedAt ?? null;
   useEffect(() => {
@@ -282,7 +284,7 @@ export function Reader({
       </div>
       <p className="reader-meta">
         {[
-          folderOf(path) || null,
+          folder || null,
           formatSize(facts?.size ?? null) || null,
           facts?.updatedAt ? stampTime(facts.updatedAt, now) : null,
         ]
@@ -362,6 +364,7 @@ export function Reader({
         sourceStep={sourceStep}
         onShowInChat={onShowInChat}
         facts={facts}
+        folder={folder}
       />
       {loading && !shown && !outcome && (
         <div className="files-loading" aria-busy="true" aria-label={`Opening ${name}`}>
@@ -450,6 +453,7 @@ function Outcome({
   sourceStep,
   onShowInChat,
   facts,
+  folder,
 }: {
   outcome: FileRead | null;
   name: string;
@@ -466,6 +470,8 @@ function Outcome({
     updatedAt: number | null;
     mimeType: string | null;
   } | null;
+  /** Its folder in the workspace (`shownFolder`): "" at the root, null outside it. */
+  folder: string | null;
 }) {
   if (!outcome) return null;
   if (outcome.status === "failed") {
@@ -493,7 +499,7 @@ function Outcome({
   if (outcome.status !== "cannot-show") return null;
   return (
     <div className="reader-cannot" data-testid="reader-cannot">
-      <FactsBlock facts={facts ?? outcome.facts} />
+      <FactsBlock facts={facts ?? outcome.facts} folder={folder} />
       <p className="reader-why">{limitSentence(name, outcome.limit, bot)}</p>
       {sourceStep && (
         <p className="reader-why">
@@ -512,6 +518,7 @@ function Outcome({
 
 function FactsBlock({
   facts,
+  folder,
 }: {
   facts: {
     name: string;
@@ -520,6 +527,7 @@ function FactsBlock({
     updatedAt: number | null;
     mimeType: string | null;
   };
+  folder: string | null;
 }) {
   const rows: Array<[string, ReactNode]> = [
     ["Name", facts.name],
@@ -527,7 +535,7 @@ function FactsBlock({
     ["Modified", facts.updatedAt ? stampTime(facts.updatedAt) : "Not reported"],
   ];
   if (facts.mimeType) rows.push(["Type", facts.mimeType]);
-  rows.push(["Folder", folderOf(facts.path) || "The task's folder"]);
+  rows.push(["Folder", folder === null ? "Outside the workspace" : folder || "The task's folder"]);
   return (
     <dl className="facts reader-facts">
       {rows.map(([label, value]) => (
