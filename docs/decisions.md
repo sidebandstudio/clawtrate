@@ -232,8 +232,6 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_STREAMS_PER_TASK` 2: streaming runs whose text is kept per task
   - `MAX_VIEWER_OPEN_TASKS` 4: open tasks per viewer, also the most a host may set (`BridgePolicy.maxOpenTasks`)
   - `MAX_VIEWER_PENDING_COMMANDS` 16: commands in flight per viewer
-  - `TASK_MODEL_READ_MS` 2,000: how often a task's row is read again while its model change waits for a turn to end
-  - `TASK_MODEL_SEND_HOLD_MS` 5,000: the longest a message waits behind a task's model change
 
 - **The worst case of each item:**
 

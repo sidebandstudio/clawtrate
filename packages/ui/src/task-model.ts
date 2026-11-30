@@ -109,8 +109,12 @@ export function modelChangeWords(
   botName: string,
   previousEffort: string | null,
   effort: string | null,
+  /** A turn that was already waiting started before the change could be written. */
+  overtaken = false,
 ): string {
-  const next = " · from the next turn";
+  const next = overtaken
+    ? " · a message already waiting ran first, so from the turn after it"
+    : " · from the next turn";
   if (patch.model === null) return `Back to ${botName}'s own model and effort${next}`;
   const effortWord = effort ? levelWord(effort) : `${botName}'s own`;
   if (patch.model !== undefined) {

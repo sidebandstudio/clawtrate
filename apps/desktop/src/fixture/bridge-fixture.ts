@@ -1697,7 +1697,11 @@ export function createFixtureBridge(
     const taskModel = options.taskModel
       ? taskModelAnswer(command, options.taskModel, () => state, set)
       : null;
-    if (taskModel) return taskModel;
+    if (taskModel) {
+      // Asked of the host like any other command, and recorded with them.
+      sent.push({ ...command });
+      return taskModel;
+    }
     switch (command.type) {
       case "readApprovalText": {
         const whole = wholeApproval(name, now, command.approvalId);
