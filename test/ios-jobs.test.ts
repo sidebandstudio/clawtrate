@@ -88,8 +88,12 @@ describe("the iOS job lists", () => {
   it("are the ones CI's iOS workflow runs, one job each", () => {
     const ios = readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8");
     const job = ios.slice(ios.indexOf("\n  simulator:\n"), ios.indexOf("\n  report:\n"));
-    // Every run that names no check has one job per numbered list and one for Duo.
-    expect(job).toContain(`|| '[${JOBS.map((_, i) => i + 1).join(", ")}, "duo"]'`);
+    // A pull request's run has one job per numbered list; every other run that names no check
+    // adds one for Duo.
+    const numbered = JOBS.map((_, i) => i + 1).join(", ");
+    expect(job).toContain(
+      `(github.event_name == 'pull_request' && '[${numbered}]' || '[${numbered}, "duo"]')`,
+    );
     expect(job).toContain("CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo");
     expect(job).toContain("CLAWTRATE_IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-1");
     expect(job).toContain("fail-fast: false");

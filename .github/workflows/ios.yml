@@ -113,14 +113,17 @@ jobs:
   # job's checks; the last job also runs every check no list names. Each job builds, boots and
   # seeds on its own (about 30 minutes here) and then runs about an hour of checks. One job's
   # failure doesn't stop the others, so a run reports every job's result. A run started by hand
-  # that names a check runs one job, "check", instead; every other run has six numbered jobs and a Duo job.
+  # that names a check runs one job, "check", instead. A pull request's run has the six numbered
+  # jobs; every other run (scheduled, or started by hand with no check) adds a seventh, "duo",
+  # which runs the iPhone Duo checks on that device. A pull request that changes the Duo's layout
+  # gets a run by hand naming its check before it merges.
   simulator:
     needs: resolve
     runs-on: xcode-27
     strategy:
       fail-fast: false
       matrix:
-        job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || '[1, 2, 3, 4, 5, 6, "duo"]') }}
+        job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '[1, 2, 3, 4, 5, 6]' || '[1, 2, 3, 4, 5, 6, "duo"]')) }}
     # About 1.25 times the longest job seen on GitHub's runner, 143 minutes on a loaded one.
     timeout-minutes: 180
     env:
