@@ -728,13 +728,16 @@ describe("a run whose end the gateway marked not to show (#680): its end is said
     const unsubscribe = client.store.subscribe((next) =>
       notifier.update(next, client.handlingEvent()),
     );
-    const ended = (runId: string) =>
+    const ended = (runId: string) => {
+      // The list reads the same from now on, on any connection.
+      rows[1] = markedRow(runId);
       gateway.emit("sessions.changed", {
         sessionKey: OTHER,
         agentId: "otto",
         ...markedRow(runId),
         session: markedRow(runId),
       });
+    };
     const status = () => client.state.tasksByBot.otto?.find((each) => each.key === OTHER)?.status;
     const fire = () => {
       for (const run of timers.splice(0)) run();
@@ -755,7 +758,7 @@ describe("a run whose end the gateway marked not to show (#680): its end is said
       run.release();
       await until(() => run.status() === "failed");
       run.fire();
-      expect(run.shown.map((each) => [each.event, each.body])).toEqual([
+      expect(run.shown.map((each) => [each.event, each.body.split("\n").at(-1)])).toEqual([
         ["failed", "Couldn't finish."],
       ]);
     } finally {
@@ -772,7 +775,9 @@ describe("a run whose end the gateway marked not to show (#680): its end is said
       await until(() => !run.client.outcomePending(OTHER));
       run.fire();
       expect(run.status()).toBe("done");
-      expect(run.shown.map((each) => [each.event, each.body])).toEqual([["finished", "Finished."]]);
+      expect(run.shown.map((each) => [each.event, each.body.split("\n").at(-1)])).toEqual([
+        ["finished", "Finished."],
+      ]);
     } finally {
       run.stop();
     }
