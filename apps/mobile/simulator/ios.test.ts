@@ -4051,6 +4051,41 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-322 F-450: on iPhone, task info lists changed and read files, opens a workspace file with share actions, and Back restores the chat", async () => {
+    const key = "agent:otto:disk-space";
+    const file = { id: "task-file-row", text: "2026-transcode-cache\\.md, .*" };
+    const folder = { id: "task-folder-row", text: "changes, .*" };
+    await steps("task-files", [
+      tap({ id: "bot-otto" }),
+      waitFor({ id: "bot-tasks-otto" }, 20_000),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor({ id: "title-pill" }, 60_000),
+      tap({ id: "title-pill" }),
+      waitFor({ id: "task-info-details" }),
+      waitFor(file, 60_000),
+      scrollTo({ text: "Read" }, "DOWN"),
+      scrollTo({ id: "task-folder-row", text: "Otto's workspace, .*" }, "DOWN"),
+      tap({ id: "task-folder-row", text: "Otto's workspace, .*" }),
+      waitFor(folder, 60_000),
+      tap(folder),
+      waitFor(file, 60_000),
+      tap(file),
+      waitFor({ id: "task-file-text" }, 60_000),
+      still,
+      see("Cleared transcode cache"),
+      see("Share"),
+      see("Save to Files"),
+      tap({ id: "back", text: "Back to changes" }),
+      tap({ id: "back", text: "Back to Otto's workspace" }),
+      tap({ id: "back", text: "Back to this task's files" }),
+      tap({ id: "back", text: "Back to chat" }),
+      see({ id: "transcript" }),
+      tap({ id: "back", text: "Back to Otto's tasks" }),
+      tap({ id: "back", text: "Back to bots" }),
+      waitFor({ id: "home" }),
+    ]);
+  });
+
   it("F-091 F-093 F-293 F-429 F-430 F-431: on iPhone, an action is a card the column's width that opens where it was tapped to its readable view, with Raw a tab further, stays open after leaving the task and coming back, and touch and hold copies exactly the result it shows", async () => {
     const key = "agent:otto:disk-space";
     // The seeded task's read of Otto's own instructions, as its card's line starts.
