@@ -525,6 +525,64 @@ describe("the keyboard and the app's appearance", () => {
     },
   );
 
+  it("F-507: a setup that fails without the gateway's answer doesn't say it refused", async () => {
+    const { client } = await openTask();
+    const onFailure = vi.fn();
+    const redeem = vi.fn(async () => {
+      throw new Error("socket closed before any reply");
+    });
+    const entry = await draw(
+      client,
+      () =>
+        createElement(SetupCodeEntry, {
+          source: "paste",
+          onBack: vi.fn(),
+          onAdvanced: vi.fn(),
+          onConnect: vi.fn(),
+          onFailure,
+        }),
+      {
+        setupCodes: {
+          inspect: () => ({
+            review: { url: "wss://gateway.example", expiresAtMs: Date.now() + 60_000, redeem },
+          }),
+          cancel: vi.fn(),
+        },
+      },
+    );
+    const find = (root: typeof entry.renderer.root, type: string, id: string) =>
+      root.find((node) => (node.type as unknown) === type && node.props.testID === id);
+    await act(async () =>
+      find(entry.renderer.root, "TextInput", "setup-code-field").props.onChangeText("input"),
+    );
+    await act(async () =>
+      find(entry.renderer.root, "Pressable", "review-setup-code").props.onPress({
+        nativeEvent: {},
+      }),
+    );
+    await act(async () =>
+      find(entry.renderer.root, "Pressable", "connect-setup-code").props.onPress({
+        nativeEvent: {},
+      }),
+    );
+    expect(onFailure).toHaveBeenCalledWith("failed");
+    const shown = await draw(client, () =>
+      createElement(Setup, {
+        connection: { ...client.state.connection, status: "error", error: null },
+        discovery: client.state.discovery,
+        onAnother: vi.fn(),
+        onNewCode: vi.fn(),
+        onCodeBack: vi.fn(),
+        onSavedGateway: vi.fn(),
+        codeProblem: "failed",
+      }),
+    );
+    const message = find(shown.renderer.root, "Text", "connect-error-message").children.join("");
+    expect(message).toBe(SETUP_CODE_WORDS.problems.failed);
+    expect(message).not.toMatch(/refused/i);
+    client.stop();
+  });
+
   it("F-507: reviews only the address and expiry before Connect", async () => {
     const { client } = await openTask();
     const candidate = "input accepted by the stand-in";

@@ -83,7 +83,8 @@ export const SETUP_CODE_WORDS = {
     "switch-waiting": GATEWAY_SWITCH_WAITING,
     "gateway-limit": GATEWAY_LIMIT,
     unavailable: "Setup codes aren't available in this version. Use Advanced to connect.",
-    failed: "The gateway refused the setup connection.",
+    // Also a setup that threw before the gateway answered: say only what it confirmed.
+    failed: "Couldn't complete the setup connection.",
   } satisfies Record<SetupCodeProblem, string>,
 } as const;
 
