@@ -237,6 +237,16 @@ function mergePatches(a: RawRecord, b: RawRecord): RawRecord {
   return out;
 }
 
+/** The waiting edits, less those a write sent as they stand: one edited since stays. */
+function withoutWritten(
+  staged: StagedSetting[],
+  written: ReadonlyArray<{ path: string; value: SettingValue }>,
+): StagedSetting[] {
+  return staged.filter(
+    (each) => !written.some((edit) => edit.path === each.path && sameJson(edit.value, each.value)),
+  );
+}
+
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const cut = (text: string, max: number) =>
@@ -506,7 +516,7 @@ export class GatewaySettingsEngine {
       } catch (error) {
         if (!certainRefusal(error)) {
           // The answer was lost: the write may have landed. It is read back, never sent again.
-          if (restart) ctx.update((state) => ({ ...state, staged: [] }));
+          ctx.update((state) => ({ ...state, staged: withoutWritten(state.staged, edits) }));
         } else {
           if (retired()) throw error;
           const said = errorText(error);
@@ -554,10 +564,8 @@ export class GatewaySettingsEngine {
         (requiresRestart === true || (requiresRestart === undefined && restart));
       ctx.update((state) => ({
         ...state,
-        // What was sent is no longer waiting; a hot change leaves the foot as it was.
-        staged: restart
-          ? []
-          : state.staged.filter((each) => !edits.some((edit) => edit.path === each.path)),
+        // What was sent is no longer waiting; an edit made while it was sent keeps waiting.
+        staged: withoutWritten(state.staged, edits),
         save: {
           ...save,
           status: restarting ? "restarting" : "saving",

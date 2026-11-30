@@ -6,7 +6,7 @@
 // `config.patch`'s restart sentinel, and an invalid value's `details.issues`.
 
 import { describe, expect, it } from "vitest";
-import { GatewayError } from "./fake-gateway.ts";
+import { GatewayError, until } from "./fake-gateway.ts";
 import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
 import { gatewayStamp } from "../src/types.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
@@ -84,7 +84,7 @@ function otherDeviceWrites(fake: AccountsGateway, change: (config: Config) => vo
   fake.revision += 1;
 }
 
-describe("F-794: OpenClaw's settings: changes that restart wait for one Save and restart", () => {
+describe("#794: OpenClaw's settings: changes that restart wait for one Save and restart", () => {
   it("a restart change waits in the foot with its baseline; a hot change applies at once", async () => {
     const { client, fake, stamp, state } = await settings();
     await expect(
@@ -190,6 +190,32 @@ describe("F-794: OpenClaw's settings: changes that restart wait for one Save and
     await client.saveGatewaySettings(stamp);
     expect(fake.gateway.calls("config.patch")).toHaveLength(1);
     expect(gatewayOf(fake).port).toBe(18800);
+  }, 15_000);
+
+  it("an edit made while Save reads the config keeps waiting after the save", async () => {
+    const fake = settingsGateway({ restartDrops: false });
+    const { client, stamp, state } = await settings({ fake });
+    await client.changeGatewaySetting("gateway.port", 18800, stamp);
+    const get = fake.gateway.handlers["config.get"]!;
+    let hold: (() => void) | null = null;
+    fake.gateway.handlers["config.get"] = (params) =>
+      hold === null && fake.gateway.calls("config.patch").length === 0
+        ? new Promise((resume) => {
+            hold = () => resume(get(params));
+          })
+        : get(params);
+    const saving = client.saveGatewaySettings(stamp);
+    await until(() => hold !== null);
+    fake.gateway.handlers["config.get"] = get;
+    await client.changeGatewaySetting("gateway.bind", "lan", stamp);
+    (hold as unknown as () => void)();
+    await saving;
+    expect(JSON.parse((fake.gateway.calls("config.patch")[0] as { raw: string }).raw)).toEqual({
+      gateway: { port: 18800 },
+    });
+    expect(state()?.staged.map((each) => [each.path, each.value])).toEqual([
+      ["gateway.bind", "lan"],
+    ]);
   }, 15_000);
 
   it("keeping the other device's value drops the edit and writes nothing", async () => {
@@ -348,7 +374,7 @@ describe("F-794: OpenClaw's settings: changes that restart wait for one Save and
   });
 });
 
-describe("F-794: the words for running work while OpenClaw restarts, by version", () => {
+describe("#794: the words for running work while OpenClaw restarts, by version", () => {
   it("names what each version does, and neutral words for one Clawtrate doesn't know", () => {
     expect(restartSentence("2026.10.6")).toBe(
       "Saving restarts OpenClaw once its bots finish what they're doing, which can take up to 5 minutes.",
@@ -366,7 +392,7 @@ describe("F-794: the words for running work while OpenClaw restarts, by version"
   });
 });
 
-describe("F-794: a settings patch", () => {
+describe("#794: a settings patch", () => {
   it("writes an object key by key with null for a key it no longer has, and a list whole", () => {
     expect(
       patchFor("hooks.mapping", { value: { a: 1, b: [1] }, set: true }, { b: [2], c: "x" }),
