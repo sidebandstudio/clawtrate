@@ -55,7 +55,12 @@ test("F-012 F-054: on a writing connection a round + sits at the top right besid
   await plus.click();
   const menu = page.getByRole("menu", { name: "New" });
   // New task first; New bot follows it in the same menu.
-  await expect(menu.getByRole("menuitem")).toHaveText(["New task for Otto⌥T", "New bot⌘N"]);
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "New task for Otto⌥T",
+    "New bot⌘N",
+    // A writing connection without admin: shown and not offered, with its reason.
+    "Import a bot…Importing a bot needs admin access.",
+  ]);
   await expect(menu.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.press("Enter");
   // Selected, first under Otto, and the composer has focus.

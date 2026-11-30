@@ -62,6 +62,7 @@ export * from "./machines.ts";
 export * from "./phone-code.ts";
 export * from "./device-approval.ts";
 export * from "./bot-copy.ts";
+export * from "./bot-file.ts";
 export * from "./bot-delete.ts";
 export * from "./file-paths.ts";
 export * from "./check-ins.ts";
