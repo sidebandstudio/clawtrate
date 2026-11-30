@@ -315,7 +315,7 @@ describe("F-623: All OpenClaw settings: the schema's settings and their kinds", 
     // Texts the schema doesn't mark: a link with a user part, a text under an unmarked key, a list
     // of texts, a map. Each is set, with no content.
     for (const [path, value] of [
-      ["gateway.relay.endpoint", "https://made-up-user:made-up-pass@relay.example"],
+      ["gateway.relay.endpoint", "https://made-up-user:made-up-pass@relay/"],
       ["messages.ackReaction", "made-up-prompt-0000"],
       ["gateway.trustedProxies", ["made-up-host-0000"]],
       ["gateway.extra", { key: "made-up-value-0000" }],

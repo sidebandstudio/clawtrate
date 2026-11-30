@@ -1342,7 +1342,7 @@ describe("F-623: All OpenClaw settings: the list and the command", () => {
     );
     otherDeviceWrites(fake, (config) => {
       ((config.gateway as Config).tls as Config).enabled =
-        "https://made-up-user:made-up-pass@relay.example";
+        "https://made-up-user:made-up-pass@relay/";
     });
     await expect(client.saveGatewaySettings(shownStamp())).rejects.toThrow(SINCE_CHANGED);
     expect(state()?.staged[0]?.since).toEqual(OTHER_VALUE);
