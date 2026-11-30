@@ -178,6 +178,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_SETTING_ISSUE_CHARS` 300: OpenClaw's refusal of one of its settings, and a settings write's error line
   - `MAX_SETTING_LABEL_CHARS` 80: the name kept for one of OpenClaw's settings
   - `MAX_SETTING_PATH_CHARS` 200: the key of one of OpenClaw's settings that Clawtrate changes
+  - `MAX_SETTING_REVISION_CHARS` 256: the revision a settings write's answer names, kept to tell its own revision running
   - `MAX_SETTING_VALUE_CHARS` 2,000: one of OpenClaw's settings' values, waiting, written or read back
   - `MAX_STEP_BODY_CHARS` 2,048: step texts
   - `MAX_TASK_LINE_CHARS` 1,024: task lines
@@ -280,7 +281,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - Accounts: 64 accounts, 32 sign-in methods, 64 key providers, 128 models and 64 providers' cut counts, the config's model list, 32 bots' bindings, one sign-in, one creation, one write
   - Routines: 200 routines from `cron.list`, each instruction at most 4,096, and the last one removed; runs and conversations are not kept
   - Usage: 16 warning budgets and their counts, 16 providers' limits × 8 windows
-  - OpenClaw's settings: 20 edits waiting for one Save and restart, each with its value, its baseline, what another device wrote since and the gateway's refusal, and the last write's 20 settings with what they read back as (`gateway-settings.ts`)
+  - OpenClaw's settings: 20 edits waiting for one Save and restart, each with its value, its baseline, what another device wrote since and the gateway's refusal, and the last write's 20 settings with what they read back as and the revision its answer named (`gateway-settings.ts`)
   - Check-ins: 32 bots' IDs, jobs and settings, the default (33 bots, a prompt), scheduler and save; prompts of at most 4,000
   - Task list, connection and the rest: 500 listed tasks across 32 bots, the connection, setup on this computer, field names
   - Computer tab: 8 viewers' panes (16 tabs, a view and a control each), 32 control events
