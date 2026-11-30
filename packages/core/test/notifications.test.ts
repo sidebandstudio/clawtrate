@@ -1158,12 +1158,11 @@ describe("a task's own setting (section 8)", () => {
   it("F-367 never while channel chats or other tools' sessions are hidden from the list: it isn't the gateway's whole set", () => {
     const rows = { marlow: [running(A)] };
     const loading = read(rows, { status: "loading" });
-    for (const hidden of [
-      { showChannelChats: false },
-      { showOtherToolSessions: false },
-      { showChannelChats: undefined },
-    ])
+    for (const hidden of [{ showChannelChats: false }, { showOtherToolSessions: false }])
       expect(wholeListRead(loading, { ...read(rows, { status: "ready" }), ...hidden })).toBeNull();
+    // A state that doesn't say: not known to be the whole set.
+    const { showChannelChats: _unsaid, ...unsaid } = read(rows, { status: "ready" });
+    expect(wholeListRead(loading, unsaid)).toBeNull();
   });
 
   it("F-367 a whole list keeps the choices of the tasks it lists, and every other gateway's", () => {
