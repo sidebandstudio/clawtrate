@@ -1,7 +1,7 @@
 // F-508: a pasted setup code on the desktop (docs/design/setup.md §13): "Have a setup code?" on
-// the first screen and under Another computer, the field, the line for what the host found, and
-// how a connect ended. While the gateway's owner approves, the pairing screen shows; nothing here
-// ever says a device was approved.
+// the first screen, its only change, and nothing on Another computer; the field, the line for what
+// the host found, and how a connect ended, each a fixed sentence. While the gateway's owner
+// approves, the pairing screen shows; nothing here ever says a device was approved.
 import {
   initialSetupState,
   initialState,
@@ -16,7 +16,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ConnectScreen } from "../src/ConnectScreen.tsx";
-import { failureLine, PasteCode, readLine } from "../src/setup/CodeScreens.tsx";
+import {
+  failureLine,
+  FULL_ACCESS_LINE,
+  NOT_CONNECTED_LINE,
+  PasteCode,
+  readLine,
+  UNREAD_LINE,
+} from "../src/setup/CodeScreens.tsx";
 import { SetupFlow, type SetupView } from "../src/setup/Setup.tsx";
 
 const info: HostInfo = {
@@ -66,8 +73,14 @@ describe("F-508: where a setup code is offered", () => {
     ).not.toContain("Have a setup code?");
   });
 
-  it("Another computer offers Have a setup code instead?", () => {
-    expect(flow("another")).toContain("Have a setup code instead?");
+  it("the link is the first screen's only change, and Another computer doesn't change at all", () => {
+    const without = { ...info, setup: { ...info.setup!, code: false } };
+    const link = /<button[^>]*>Have a setup code\?<\/button>/;
+    const first = flow("first");
+    expect(link.test(first)).toBe(true);
+    expect(first.replace(link, "")).toBe(flow("first", initialSetupState, without));
+    expect(flow("another")).toBe(flow("another", initialSetupState, without));
+    expect(flow("another")).not.toContain("setup code");
   });
 });
 
@@ -103,6 +116,17 @@ describe("F-508: the field", () => {
       "This code has expired. Make a new one on the gateway's computer.",
     );
     expect(readLine({ kind: "invalid" })).toBe("That isn't a setup code Clawtrate can use.");
+    expect(FULL_ACCESS_LINE).toBe(
+      "This code gives full access, which Clawtrate doesn't take. Ask for a limited code.",
+    );
+    expect(readLine({ kind: "full-access" })).toBe(FULL_ACCESS_LINE);
+  });
+
+  it("a read or a Connect the host didn't do is one fixed sentence, never anyone's words", () => {
+    expect(UNREAD_LINE).toBe("Clawtrate couldn't read this code.");
+    for (const kind of ["elsewhere", "gone", "failed"] as const)
+      expect(readLine({ kind })).toBe(UNREAD_LINE);
+    expect(NOT_CONNECTED_LINE).toBe(failureLine("failed", "gateway.example"));
   });
 });
 
