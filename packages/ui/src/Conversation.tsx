@@ -55,7 +55,7 @@ import {
   lifecycleWords,
   offPage,
   outgoingBubbles,
-  pageAnchor,
+  pagePlace,
   saidErrorRow,
   statusLineFor,
   steersOutside,
@@ -503,12 +503,11 @@ function TranscriptView({
   for (const item of items) {
     // A skill note folded into its run's line is drawn there (F-560).
     if (live.folded.has(item.id)) continue;
-    if (item.role === "user") {
-      // What ended the turn before this message sits under that turn: above the time
-      // that introduces this message, which is not when that turn's work happened.
-      const before = endingsBefore.get(item.id);
-      if (before) rows.push(...before);
-    }
+    // What ended the turn before this message, or before a turn the bot started (#1373), sits
+    // under that turn: above the time that introduces this item, which is not when that turn's
+    // work happened.
+    const before = endingsBefore.get(item.id);
+    if (before) rows.push(...before);
     const at = item.timestamp;
     if (
       at !== null &&
@@ -770,14 +769,14 @@ export function buildLive(
 
   // A finished run the page starts inside goes with its rows, and one of an earlier page is not
   // drawn: neither is the foot's (#1373).
-  const anchorOf = (run: Run) => run.anchorItemId ?? pageAnchor(run, transcript.items);
+  const anchorOf = (run: Run) => run.anchorItemId ?? pagePlace(run, transcript)?.item ?? null;
   const footRuns = transcript.runs.filter(
     (run) =>
       run.state !== "queued" &&
       run.state !== "cancelled" &&
       (run === active ||
         heldByEngine(run, transcript) ||
-        (anchorOf(run) === null && !offPage(run, transcript.items))),
+        (anchorOf(run) === null && !offPage(run, transcript))),
   );
   // A finished run with a steer history doesn't hold yet draws its ending in the foot, under it.
   const afterSteers: Run[] = [];

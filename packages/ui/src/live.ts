@@ -599,40 +599,94 @@ export function endingPlace(
 }
 
 /**
- * A finished run history rebuilt without its message, because the loaded page starts inside it:
- * no failure (its card is for an earlier message, at the end, #686) and nothing still going.
+ * A run earlier than another of the task: one that started later. The latest run is never one, so
+ * whatever of it the page holds shows as it always has, at the foot (#1373).
  */
-function cutByPage(run: Run): boolean {
+function earlierRun(run: Run, runs: readonly Run[]): boolean {
+  const at = run.startedAt;
+  return (
+    at !== null &&
+    runs.some(
+      (other) =>
+        other !== run &&
+        other.state !== "queued" &&
+        other.state !== "cancelled" &&
+        other.startedAt !== null &&
+        other.startedAt > at,
+    )
+  );
+}
+
+/**
+ * An earlier finished run history rebuilt without its message, because the loaded page starts
+ * inside it or the bot started it before the page's first message: no failure (its card is for an
+ * earlier message, at the end, #686) and nothing still going.
+ */
+function cutByPage(run: Run, runs: readonly Run[]): boolean {
   return (
     run.anchorItemId === null &&
     run.ranInHistory === true &&
     isTerminal(run.state) &&
     run.state !== "failed" &&
-    run.state !== "cancelled"
+    run.state !== "cancelled" &&
+    earlierRun(run, runs)
   );
 }
 
 /**
- * Where such a run stands among the rows (#1373): the first item holding one of its calls, so its
- * ending and line go with its rows, before the next message, never at the foot under a later
- * run's. Null for any other run, or when the page holds none of its calls.
+ * The turns before the page's first message or system line: each bot item that starts one (a run's
+ * rows make one item; a row naming no run and a skill note follow the turn before them), with the
+ * item that starts the next turn of any kind (null: the end).
  */
-export function pageAnchor(run: Run, items: readonly TranscriptItem[]): string | null {
-  if (!cutByPage(run)) return null;
-  const calls = new Set(run.steps.flatMap((step) => (step.toolCallId ? [step.toolCallId] : [])));
+function leadTurns(
+  items: readonly TranscriptItem[],
+): { item: TranscriptItem; next: string | null }[] {
+  const stop = items.findIndex((item) => item.role !== "assistant");
+  const lead = stop < 0 ? items : items.slice(0, stop);
+  const turns = lead.filter((item) => item.runless !== true && item.skillNote === undefined);
+  const after = stop < 0 ? null : items[stop]!.id;
+  return turns.map((item, i) => ({ item, next: turns[i + 1]?.id ?? after }));
+}
+
+/** The item holds the run's rows: one of its calls, or a row written while it ran. */
+function holds(run: Run, item: TranscriptItem, by: "calls" | "time"): boolean {
+  if (by === "calls") {
+    const calls = new Set(run.steps.flatMap((step) => (step.toolCallId ? [step.toolCallId] : [])));
+    return item.blocks.some((block) => block.kind === "tool-call" && calls.has(block.callId));
+  }
+  const at = item.timestamp;
   return (
-    items.find((item) =>
-      item.blocks.some((block) => block.kind === "tool-call" && calls.has(block.callId)),
-    )?.id ?? null
+    at !== null &&
+    run.startedAt !== null &&
+    run.endedAt !== null &&
+    run.startedAt <= at &&
+    at <= run.endedAt
   );
+}
+
+/**
+ * Where such a run's rows stand on the page (#1373): its own item, so its ending and line go under
+ * it, before the next turn of any kind (`next`), never at the foot under a later run's line. Null
+ * for any other run, or when the page holds nothing of it.
+ */
+export function pagePlace(
+  run: Run,
+  transcript: Pick<Transcript, "items" | "runs">,
+): { item: string; next: string | null } | null {
+  if (!cutByPage(run, transcript.runs)) return null;
+  const turns = leadTurns(transcript.items);
+  const turn =
+    turns.find((each) => holds(run, each.item, "calls")) ??
+    turns.find((each) => holds(run, each.item, "time"));
+  return turn ? { item: turn.item.id, next: turn.next } : null;
 }
 
 /**
  * Such a run whose rows the page no longer holds: an earlier page's. Nothing of it is drawn at the
  * foot; its line comes back with its rows (#1373).
  */
-export function offPage(run: Run, items: readonly TranscriptItem[]): boolean {
-  return cutByPage(run) && pageAnchor(run, items) === null;
+export function offPage(run: Run, transcript: Pick<Transcript, "items" | "runs">): boolean {
+  return cutByPage(run, transcript.runs) && pagePlace(run, transcript) === null;
 }
 
 /**
@@ -720,10 +774,14 @@ export function historyEnding(
   run: Run,
   transcript: Transcript,
 ): { at: string | null; foot: OutgoingMessage[]; cut: ReturnType<typeof cutRow> } {
-  // A run the page starts inside stands at its first call there (`pageAnchor`, #1373).
-  const anchor = run.anchorItemId ?? pageAnchor(run, transcript.items);
-  const at = endingPlace({ ...run, anchorItemId: anchor }, transcript);
-  return { at, foot: steersOutside(run, transcript), cut: cutRow(run, transcript.items, at) };
+  // An earlier run the page starts inside ends at the next turn of any kind (`pagePlace`, #1373),
+  // and only its own rows can be its cut reply.
+  const place = run.anchorItemId === null ? pagePlace(run, transcript) : null;
+  const at = place ? place.next : endingPlace(run, transcript);
+  const items = place
+    ? transcript.items.slice(transcript.items.findIndex((item) => item.id === place.item))
+    : transcript.items;
+  return { at, foot: steersOutside(run, transcript), cut: cutRow(run, items, at) };
 }
 
 /**
