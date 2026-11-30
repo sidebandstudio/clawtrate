@@ -233,6 +233,15 @@ describe("#1370: a JSON file in the pane", () => {
     );
   });
 
+  it("#1370: a text cut where its first part happens to be JSON is still not laid out: the rest is unknown", () => {
+    const text = `{"route":"Ridge loop"}${"\n".repeat(MAX_PREVIEW_LINES + 5)}, "more": true}`;
+    const phase = content(contentPhase(json, "application/json", bytes(text)));
+    expect(phase.preview?.cut?.by).toBe("lines");
+    expect(() => JSON.parse(phase.preview!.text)).not.toThrow();
+    expect(phase.layout).toBeNull();
+    expect(phase.body).toBe("code");
+  });
+
   it("#1370: a layout past the line bound is cut there and says how many of how many lines", () => {
     const text = `[${Array.from({ length: MAX_PREVIEW_LINES + 100 }, () => "1").join(",")}]`;
     const layout = formatJson({ text, cut: null });

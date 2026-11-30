@@ -178,8 +178,8 @@ export function bodyOf(name: string, mimeType: string | null, bytes: Uint8Array)
   // An SVG is a picture made of text: drawn only when its bytes are an SVG document.
   if (isSvgName(name, type) && (type === "image/svg+xml" || !type?.startsWith("image/"))) {
     const text = textOf(bytes);
+    // Not one: an `image/svg+xml` goes on to the picture check below, which draws no SVG.
     if (text !== null && looksLikeSvg(text)) return "svg";
-    if (type === "image/svg+xml") return "none";
   }
   if (type?.startsWith("image/")) return type && isDrawnPicture(type, bytes) ? "picture" : "none";
   if (type?.startsWith("audio/")) return "audio";
