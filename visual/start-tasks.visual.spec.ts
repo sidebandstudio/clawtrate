@@ -27,7 +27,9 @@ test.describe("whether a bot can start tasks", () => {
         (window as unknown as { clawtrateFixture: { sent: { type: string }[] } }).clawtrateFixture
           .sent,
     );
-    expect(sent.filter((command) => /tool|config|Bot(?!Voice|Job)/.test(command.type))).toEqual([]);
+    expect(
+      sent.filter((command) => /tool|config|Bot(?!Voice|Instructions|Job)/.test(command.type)),
+    ).toEqual([]);
   });
 
   test("F-566: without a reason from the gateway, none is made up", async ({ page }) => {

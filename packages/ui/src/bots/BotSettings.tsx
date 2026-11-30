@@ -44,6 +44,7 @@ import { ManageGroup } from "./DeleteBot.tsx";
 import { connectionKey, RunsOnPage, RunsOnRow, usePlacement } from "../machines/RunsOn.tsx";
 import { DesktopState, type DesktopKept } from "../machines/DesktopState.tsx";
 import { BotMemory, MemoryRow } from "../memory/BotMemory.tsx";
+import { BotInstructions, InstructionsRow } from "./Instructions.tsx";
 import { StartTasksRow } from "./StartTasks.tsx";
 import { NotificationsRow } from "./NotificationsRow.tsx";
 import { NameChanges } from "./NameLine.tsx";
@@ -117,7 +118,7 @@ function StoppedSteps({
   );
 }
 
-type View = "main" | "account" | "change" | "connect" | "runs" | "memory";
+type View = "main" | "account" | "change" | "connect" | "runs" | "memory" | "instructions";
 
 export function BotSettings({
   bot,
@@ -435,6 +436,33 @@ export function BotSettings({
     );
   }
 
+  if (view === "instructions") {
+    return (
+      <div ref={rootRef} className="b-tab" data-testid="bot-settings">
+        <BotInstructions
+          // Another bot or gateway: another page, and no answer of this one's lands on it.
+          key={`${bot.id}\n${connection.gatewayId ?? ""}\n${connection.target}`}
+          botId={bot.id}
+          name={name}
+          connection={connection}
+          info={info}
+          visible={visible}
+          announce={announce}
+          onBack={() => go("main", "[data-bs='instructions']")}
+        />
+      </div>
+    );
+  }
+
+  const instructionsRow = (
+    <InstructionsRow
+      botId={bot.id}
+      connection={connection}
+      visible={visible && view === "main"}
+      onOpen={() => go("instructions")}
+    />
+  );
+
   if (view === "memory") {
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
@@ -495,6 +523,7 @@ export function BotSettings({
             <div className="skeleton" style={{ height: 52, width: "100%" }} />
           </div>
         )}
+        {instructionsRow}
         <MemoryRow onOpen={() => go("memory")} />
         <NotificationsRow botId={bot.id} name={name} announce={announce} />
         <StartTasksRow name={name} botId={bot.id} transcripts={transcripts} />
@@ -597,6 +626,7 @@ export function BotSettings({
     };
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
+        {instructionsRow}
         <JobRow
           bot={bot}
           connection={connection}

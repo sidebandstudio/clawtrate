@@ -72,6 +72,12 @@ import {
   INTERACTIVE_SCOPES,
   gatewayStamp,
   initialAccountsState,
+  INSTRUCTION_FILES,
+  instructionOf,
+  sha256Hex,
+  utf8Bytes,
+  withSection,
+  type InstructionFile,
   labelChangedElsewhere,
   renamedElsewhere,
   runTag,
@@ -131,6 +137,13 @@ export type AccountParams = {
    * "Writing").
    */
   botedit: "hold" | "refused" | "elsewhere" | null;
+  /**
+   * A bot's instructions (F-040): how a save is answered (refused as changed elsewhere, its answer
+   * lost, refused by the gateway, never), or AGENTS.md too long to edit. `unknownlanded`: the
+   * save lands but its answer is lost, and the read after it (Check again) waits for
+   * `releaseInstructionsCheck()`.
+   */
+  instructions: "changed" | "unknown" | "unknownlanded" | "refused" | "hold" | "long" | null;
   /** New bot's Finish answered, or refused, when the page calls `releaseFinish()`. */
   finish: "release" | "release-failed" | null;
   /** How "View more" and the picker load. */
@@ -200,6 +213,10 @@ export function accountParams(params: URLSearchParams): AccountParams {
       params.get("picturesave") === "release"
         ? (params.get("picturesave") as "hold" | "refused" | "unconfirmed" | "release")
         : null,
+    instructions:
+      (["changed", "unknown", "unknownlanded", "refused", "hold", "long"] as const).find(
+        (each) => each === params.get("instructions"),
+      ) ?? null,
     botedit:
       params.get("botedit") === "hold" ||
       params.get("botedit") === "refused" ||
@@ -269,6 +286,7 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   keyread: false,
   picturesave: null,
   botedit: null,
+  instructions: null,
   finish: null,
   catalog: null,
   model: null,
@@ -1225,6 +1243,27 @@ export function withAccess(state: ClawtrateState, params: AccountParams): Clawtr
 
 const REQUEST = "3f9a2c71-5b0e-4d6a-9c18-7e2f0a4b6d93";
 
+/** Each bot's instruction files in this fixture, made on first read: made-up text (the one too long to edit without Clawtrate's section). */
+const instructionFiles = new Map<string, Record<InstructionFile, string | null>>();
+/** Bots whose save landed with its answer lost; their next read waits (`instructions=unknownlanded`). */
+const landedUnanswered = new Set<string>();
+/** Bots whose first save met another writer's version (`instructions=changed`). */
+const changedOnce = new Set<string>();
+function fixtureInstructions(botId: string, long: boolean): Record<InstructionFile, string | null> {
+  let files = instructionFiles.get(botId);
+  if (!files) {
+    const rules = long
+      ? "Keep each answer short and say what you changed.\n".repeat(1_600)
+      : "# How you work\n\nKeep answers short. Say what you changed and what you left.\nAsk before you delete anything.\n";
+    files = {
+      "AGENTS.md": long ? rules : withSection(rules),
+      "SOUL.md": "Calm, plain and kind.\n",
+    };
+    instructionFiles.set(botId, files);
+  }
+  return files;
+}
+
 /** The read a "Check again" makes, when the read after a direct key save failed (`keyread=fail`). */
 let pendingRead: (() => void) | null = null;
 /** Sign-ins started so far: each gets an id of its own, as the gateway's do. */
@@ -2034,6 +2073,70 @@ export function accountCommand(
             resolve(save());
         });
       return Promise.resolve(save());
+    }
+    case "readBotInstructions":
+    case "writeBotInstruction": {
+      if (!sameStamp(command.stamp, gatewayStamp(get().connection)))
+        return Promise.reject(
+          new Error("This bot was read on another gateway, so nothing was sent."),
+        );
+      const files = fixtureInstructions(command.botId, params.instructions === "long");
+      const read = (name: InstructionFile) =>
+        instructionOf(
+          {
+            agentId: command.botId,
+            file:
+              files[name] === null
+                ? { name, missing: true }
+                : {
+                    name,
+                    missing: false,
+                    hash: sha256Hex(utf8Bytes(files[name]!)),
+                    content: files[name],
+                    updatedAtMs: Date.now(),
+                  },
+          },
+          command.botId,
+          name,
+        );
+      if (command.type === "readBotInstructions") {
+        if (params.instructions === "unknownlanded" && landedUnanswered.delete(command.botId))
+          return new Promise((resolve) => {
+            (
+              globalThis as unknown as { releaseInstructionsCheck: () => Promise<void> }
+            ).releaseInstructionsCheck = () => {
+              resolve(INSTRUCTION_FILES.map(read));
+              return new Promise((done) => setTimeout(done, 0));
+            };
+          });
+        return Promise.resolve(INSTRUCTION_FILES.map(read));
+      }
+      if (params.instructions === "hold") return new Promise(() => {});
+      if (params.instructions === "refused")
+        return Promise.reject(
+          new Error("agents.files.set: INVALID_REQUEST (a gateway's own words)"),
+        );
+      if (params.instructions === "unknownlanded") {
+        files[command.name] = command.content;
+        landedUnanswered.add(command.botId);
+        return Promise.resolve({ outcome: "unknown", error: "The gateway didn't answer." });
+      }
+      if (params.instructions === "unknown")
+        return Promise.resolve({ outcome: "unknown", error: "The gateway didn't answer." });
+      const now = files[command.name];
+      const held =
+        command.expectedHash === null
+          ? now === null
+          : now !== null && sha256Hex(utf8Bytes(now)) === command.expectedHash;
+      if (params.instructions === "changed" && held && !changedOnce.has(command.botId)) {
+        // Another writer first: the gateway's version is someone else's now.
+        changedOnce.add(command.botId);
+        files[command.name] = `${now ?? ""}Answer in the language you were asked in.\n`;
+        return Promise.resolve({ outcome: "changed", file: read(command.name) });
+      }
+      if (!held) return Promise.resolve({ outcome: "changed", file: read(command.name) });
+      files[command.name] = command.content;
+      return Promise.resolve({ outcome: "written", file: read(command.name), at: Date.now() });
     }
     case "renameBot":
     case "setBotLabel": {
