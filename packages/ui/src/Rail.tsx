@@ -2567,6 +2567,7 @@ export function Rail({
           entries={botEntries(menuBot)}
           onClose={closeMenu}
           trigger={menu.trigger}
+          fitWindow
         />
       )}
       {menu?.kind === "plus" && ((interactive && selection.bot) || onNewBot) && (

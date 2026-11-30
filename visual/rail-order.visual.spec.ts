@@ -325,6 +325,29 @@ test.describe("your order and the bots this device leaves out", () => {
   });
 });
 
+test.describe("a bot's menu longer than its room", () => {
+  test.use(contextFor(WIDE));
+
+  test("F-624: a bot's menu, Move up and Move down included, that would pass the window's foot moves up until it fits, every row in reach", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=rail-write&${OTTO_DISK}`);
+    // Taller rows stand in for a bot whose menu also holds its task's actions.
+    await page.addStyleTag({ content: ".rail-menu .menu-item { min-height: 60px; }" });
+    await bot(page, "Quartermaster").focus();
+    await page.keyboard.press("Shift+F10");
+    const menu = page.getByRole("menu", { name: /^Quartermaster/ });
+    await expect(menu.getByRole("menuitem", { name: "Move up" })).toBeVisible();
+    const height = page.viewportSize()!.height;
+    const box = (await menu.boundingBox())!;
+    expect(box.height).toBeGreaterThan(480);
+    expect(box.y).toBeGreaterThanOrEqual(8);
+    expect(box.y + box.height).toBeLessThanOrEqual(height - 8 + 1);
+    const last = (await menu.getByRole("menuitem").last().boundingBox())!;
+    expect(last.y + last.height).toBeLessThanOrEqual(height);
+  });
+});
+
 test.describe("your order, phone", () => {
   test.use(contextFor(PHONE, "dark"));
 
