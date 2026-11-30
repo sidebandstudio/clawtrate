@@ -105,13 +105,13 @@ export function placeOf(
   return { pinned: !hidden && (arrangement?.pins.includes(botId) ?? false), hidden };
 }
 
-/** What a bot offers: New task, Pin or Unpin, Hide or Unhide. */
-export type BotAction = "new" | "pin" | "unpin" | "hide" | "unhide";
+/** Profile, New task and the choices that change the sidebar. */
+export type ArrangementAction = "pin" | "unpin" | "hide" | "unhide";
+export type BotAction = "new" | "profile" | ArrangementAction;
 
 /**
- * A bot's choices, in the desktop menu's order: New task where the connection writes; Pin or Unpin
- * for a bot that isn't hidden, and Hide from sidebar or Unhide, where the arrangement can be
- * changed. None, and nothing to hold, when there is nothing to offer.
+ * The held bot's choices. Profile is available on read connections. New task and the choices
+ * that change the sidebar depend on what this connection can do.
  */
 export function botActions(options: {
   writes: boolean;
@@ -122,19 +122,21 @@ export function botActions(options: {
   const { writes, editable, pinned, hidden } = options;
   return [
     ...(writes ? (["new"] as const) : []),
+    "profile",
     ...(editable && !hidden ? [pinned ? ("unpin" as const) : ("pin" as const)] : []),
     ...(editable ? [hidden ? ("unhide" as const) : ("hide" as const)] : []),
   ];
 }
 
 /** A row's swipe: Pin or Unpin, and Hide. */
-export function swipeActions(actions: BotAction[]): BotAction[] {
-  return actions.filter((action) => action !== "new");
+export function swipeActions(actions: BotAction[]): ArrangementAction[] {
+  return actions.filter((action) => action !== "new" && action !== "profile");
 }
 
 /** The phone's words, the desktop's where it has them; iOS says Unhide (F-027). */
 export const BOT_ACTION_WORDS = {
   newTask: COMPOSER_WORDS.newTask,
+  profile: "Profile",
   pin: TASK_MENU_WORDS.pin,
   unpin: TASK_MENU_WORDS.unpin,
   hide: "Hide from sidebar",
@@ -149,7 +151,7 @@ export const BOT_ACTION_WORDS = {
   deviceOnly: "This device only",
   hidden: (botName: string) => `${botName} is hidden. Hidden bots keep working.`,
   /** What a refusal says the phone couldn't do, as the desktop's rail says it. */
-  failed: (action: Exclude<BotAction, "new">, botName: string) => `${action} ${botName}`,
+  failed: (action: ArrangementAction, botName: string) => `${action} ${botName}`,
   /** A choice whose bot, or where its arrangement is kept, changed since it was offered. */
   changed: "Home changed since this was shown, so nothing was done. Look again, then try again.",
   /** A change sent whose answer the connection lost: the gateway's next read shows what it kept. */
@@ -163,6 +165,8 @@ export function botActionWords(action: BotAction): string {
   switch (action) {
     case "new":
       return W.newTask;
+    case "profile":
+      return W.profile;
     case "pin":
       return W.pin;
     case "unpin":
@@ -177,7 +181,9 @@ export function botActionWords(action: BotAction): string {
 /** A choice as VoiceOver's custom action names it: the sheet's words, and where it is kept. */
 export function spokenBotWords(action: BotAction, place: ArrangementPlace): string {
   const words = botActionWords(action);
-  return action === "new" || place.synced ? words : `${words}, ${W.deviceOnly.toLowerCase()}`;
+  return action === "new" || action === "profile" || place.synced
+    ? words
+    : `${words}, ${W.deviceOnly.toLowerCase()}`;
 }
 
 /**
@@ -185,7 +191,7 @@ export function spokenBotWords(action: BotAction, place: ArrangementPlace): stri
  * this phone's own, the line under the name says so.
  */
 export function botSheet(name: string, actions: BotAction[], place: ArrangementPlace): TaskSheet {
-  const local = !place.synced && actions.some((action) => action !== "new");
+  const local = !place.synced && swipeActions(actions).length > 0;
   return {
     title: name,
     ...(local ? { message: W.deviceOnly } : {}),
@@ -195,7 +201,7 @@ export function botSheet(name: string, actions: BotAction[], place: ArrangementP
 }
 
 /** The change a choice makes. */
-export function changeFor(action: Exclude<BotAction, "new">, botId: string): SidebarChange {
+export function changeFor(action: ArrangementAction, botId: string): SidebarChange {
   return action === "pin" || action === "unpin"
     ? { op: "pin", botId, pinned: action === "pin" }
     : { op: "hide", botId, hidden: action === "hide" };

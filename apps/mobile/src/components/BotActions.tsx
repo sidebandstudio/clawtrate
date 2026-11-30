@@ -1,5 +1,5 @@
 // A bot's actions on Home (F-014, F-027, F-244, F-399): touching and holding its row or pinned tile
-// opens the system's sheet, headed by its name, with New task where the connection writes, Pin or
+// opens the system's sheet, headed by its name, with Profile, New task where the connection writes, Pin or
 // Unpin, and Hide from sidebar (Unhide for a hidden bot); swiping a row gives Pin or Unpin and Hide;
 // VoiceOver gets the same choices as the row's actions. A change goes where the arrangement lives
 // (presentation/bot-actions.ts): to the gateway through core (`changeSidebar`, a compare-and-set,
@@ -61,10 +61,12 @@ const saving = new WeakMap<object, Promise<unknown>>();
 export function useBotActions({
   state,
   onNewTask,
+  onProfile,
 }: {
   state: ClawtrateState;
   /** Open a new task's chat for the bot. */
   onNewTask: (botId: string) => void;
+  onProfile: (botId: string) => void;
 }) {
   const { send, redact, arrangements, client } = useRuntime();
   const { scheme } = useTheme();
@@ -78,9 +80,9 @@ export function useBotActions({
   if (still !== pending) setPending(still);
   const [notice, setNotice] = useState<{ text: string; tone: "danger" } | null>(null);
   // What Home drew last, for a choice made later.
-  const latest = useRef({ onNewTask, pending: still });
+  const latest = useRef({ onNewTask, onProfile, pending: still });
   useEffect(() => {
-    latest.current = { onNewTask, pending: still };
+    latest.current = { onNewTask, onProfile, pending: still };
   });
   const mounted = useRef(false);
   // The owner of Home's sheets: putting them away never closes another screen's.
@@ -136,6 +138,7 @@ export function useBotActions({
     )
       return tell(W.changed);
     if (action === "new") return latest.current.onNewTask(bot.id);
+    if (action === "profile") return latest.current.onProfile(bot.id);
     const change = changeFor(action, bot.id);
     const refused = (failure: unknown) =>
       tell(`Couldn't ${W.failed(action, bot.name)}. ${refusalWords(failure, redact)}`);
@@ -187,7 +190,7 @@ export function useBotActions({
   /** A bot's row or tile, held: its sheet; with VoiceOver, the same choices as actions. */
   const held = (bot: Bot, shown: BotPlace): HeldRow => {
     const actions = botActions({ writes, editable: place.editable, ...shown });
-    if (actions.length === 0 || stamp.gatewayId === null) return {};
+    if (stamp.gatewayId === null) return {};
     const offer: Offer = { at: stamp, synced: place.synced };
     return {
       delayLongPress: HOLD_MS,
