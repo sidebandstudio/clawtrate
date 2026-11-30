@@ -1008,6 +1008,17 @@ export function Shell({
   useEffect(() => {
     if (!panelOpen) setWorkWide(false);
   }, [panelOpen]);
+  // Escape anywhere gives the window back (the reader's own Escape comes first, and stops there).
+  useEffect(() => {
+    if (!wideShown) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      setWorkWide(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [wideShown]);
 
   return (
     <PlacementSavesProvider connection={state.connection}>
