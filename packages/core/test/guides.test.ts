@@ -157,7 +157,7 @@ describe("the section", () => {
     expect(GUIDES_SECTION.split(VOICE_GUIDE)).toHaveLength(2);
     expect(GUIDES_SECTION.split(WHERE_GUIDE)).toHaveLength(2);
     // It is in every run's prompt: bounded.
-    expect(GUIDES_SIZE).toBe(4_506);
+    expect(GUIDES_SIZE).toBe(4_456);
     // Version 5's paragraph on making a bot took it past 4,100 (#1444).
     expect(GUIDES_SIZE).toBeLessThanOrEqual(4_600);
   });
@@ -1531,10 +1531,10 @@ describe("the sections earlier builds wrote", () => {
     expect(inner(v4).replace(sentence, "")).toBe(inner(v3));
   });
 
-  it("F-628: version 5 adds only the paragraph on making a bot, for the Main Bot", () => {
+  it("F-628: version 5 adds only the paragraph on making a bot", () => {
     const v4 = PUBLISHED_SECTIONS.find((each) => each.version === 4)!.section;
     const paragraph =
-      "**Making a bot.** When your person asks you for a new bot, ask what to call it, then what it's for, each with its own question (`ask_user`). Then write `NEW-BOT.md` at the top of your folder with exactly two lines, `Name: ` and the name, then `Job: ` and what it's for in their words, and nothing else. Clawtrate makes the bot for the bot your person treats as their main one, and says so here. Don't make a bot any other way.\n\n";
+      "**Making a bot.** When your person asks you for a new bot, ask what to call it, then what it's for, each with its own question (`ask_user`). Then write `NEW-BOT.md` at the top of your folder with exactly two lines, `Name: ` and the name, then `Job: ` and what it's for in their words, and nothing else. Clawtrate makes the bot and says so here. Don't make a bot any other way.\n\n";
     expect(WHERE_GUIDE).toContain(paragraph);
     const inner = (section: string) => section.split("\n").slice(1).join("\n");
     expect(inner(GUIDES_SECTION).replace(paragraph, "")).toBe(inner(v4));

@@ -1,4 +1,4 @@
-// The Main Bot makes a bot with the person (#1444, F-628) in the fixture mode: its conversation
+// A bot makes a bot with the person (#1444, F-628) in the fixture mode: Juniper's conversation
 // after the request, "Made Wren" with Open and Undo; Open lands on Wren's conversation, which
 // hasn't been asked to set itself up yet; Undo removes Wren; Undo isn't offered once Wren was
 // written to; and the line when no bot was made.
@@ -12,7 +12,7 @@ const JUNIPER =
 const line = (page: Page) => page.getByTestId("new-bot-line");
 
 for (const size of [WIDE, PHONE]) {
-  test.describe(`the Main Bot makes a bot, ${size.name}`, () => {
+  test.describe(`a bot makes a bot, ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
     test("F-628: Made Wren, with Open and Undo", async ({ page }) => {

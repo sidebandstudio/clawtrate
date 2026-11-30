@@ -1,4 +1,4 @@
-// The Main Bot makes a bot with the person (#1444, F-628): the request is a write of its own among
+// A bot makes a bot with the person (#1444, F-628): the request is a write of its own among
 // the run's steps, read strictly, judged by the test a rename is held to, and made at most once a
 // run; Undo removes only the bot it made, and only while nobody has written to it.
 
@@ -7,7 +7,6 @@ import type { BotDeleteRead } from "../src/bot-delete.ts";
 import type { RunFacts, RunStepFacts } from "../src/bot-names.ts";
 import {
   judgeNewBot,
-  mainBotOf,
   MAX_NEW_BOT_REQUEST_CHARS,
   newBotLineWords,
   newBotWrites,
@@ -27,7 +26,7 @@ const step = (toolName: string, args: unknown, ok = true): RunStepFacts => ({
 });
 const asked = (answer: string) => step("ask_user", { questions: [{ question: answer }] });
 const write = (content: string, path = "NEW-BOT.md") => step("write", { path, content });
-/** The run as the Main Bot's: two question cards, then the block. */
+/** The run in the bot's own main conversation: two question cards, then the block. */
 const STEPS = [asked("What should it be called?"), asked("What is it for?"), write(BLOCK)];
 /** The person's own message, sent from this device in this conversation. */
 const mine = (steps: RunStepFacts[] = STEPS): RunFacts => ({
@@ -38,9 +37,9 @@ const mine = (steps: RunStepFacts[] = STEPS): RunFacts => ({
   steps,
 });
 const judge = (over: Partial<Parameters<typeof judgeNewBot>[0]> = {}) =>
-  judgeNewBot({ steps: STEPS, facts: mine(), main: true, control: true, ...over });
+  judgeNewBot({ steps: STEPS, facts: mine(), own: true, control: true, ...over });
 
-describe("F-628: the request is a write of the Main Bot's own, read strictly", () => {
+describe("F-628: the request is a write of the bot's own, read strictly", () => {
   it("F-628: a name line and a job line, and nothing else, is a request", () => {
     expect(parseNewBotRequest(BLOCK)).toEqual({ name: "Wren", job: JOB });
     expect(parseNewBotRequest(`Name: Wren\nJob: ${JOB}`)).toEqual({ name: "Wren", job: JOB });
@@ -80,8 +79,8 @@ describe("F-628: the request is a write of the Main Bot's own, read strictly", (
   });
 });
 
-describe("F-628: a bot is made only for the person's own ask, of the Main Bot", () => {
-  it("F-628: made when the Main Bot wrote it in its own conversation, for the person's own message, with full control", () => {
+describe("F-628: a bot is made only for the person's own ask, where it was asked", () => {
+  it("F-628: made when the bot wrote it in its own main conversation, for the person's own message, with full control", () => {
     expect(judge()).toEqual({ kind: "make", request: { name: "Wren", job: JOB } });
   });
 
@@ -114,12 +113,16 @@ describe("F-628: a bot is made only for the person's own ask, of the Main Bot", 
     expect(judge({ facts: { ...mine(), attachments: true } })).toMatchObject({ reason: "outside" });
   });
 
-  it("F-628: a request from any bot but the Main Bot makes nothing and says only the Main Bot makes one", () => {
-    const verdict = judge({ main: false });
-    expect(verdict).toMatchObject({ kind: "refused", reason: "not-main" });
-    expect(newBotLineWords(line({ status: "refused", reason: "not-main" }), "Juniper")).toBe(
-      "No bot was made: only Juniper makes a bot for you.",
+  it("F-628: a request written in a task's conversation, or by a bot other than the conversation's own, makes nothing", () => {
+    expect(judge({ own: false })).toMatchObject({ kind: "refused", reason: "not-asked" });
+    expect(newBotLineWords(line({ status: "refused", reason: "not-asked" }))).toBe(
+      "No bot was made: only a message you send here can ask for one.",
     );
+  });
+
+  it("F-628: the same request written by a bot in its own main conversation makes the bot, whichever bot it is", () => {
+    // Nothing about which bot it is decides: only where it was asked, and by whom.
+    expect(judge({ own: true })).toEqual({ kind: "make", request: { name: "Wren", job: JOB } });
   });
 
   it("F-628: a connection without full control makes nothing", () => {
@@ -167,9 +170,9 @@ const empty = { tasksByBot: {}, transcripts: {} };
 
 describe("F-628: Made, with Open and Undo", () => {
   it("F-628: the line says Made and what became of it", () => {
-    expect(newBotLineWords(line(), "Juniper")).toBe("Made Wren");
-    expect(newBotLineWords(line({ status: "undone" }), "Juniper")).toBe("Wren was removed.");
-    expect(newBotLineWords(line({ status: "refused", reason: "not-asked" }), null)).toBe(
+    expect(newBotLineWords(line())).toBe("Made Wren");
+    expect(newBotLineWords(line({ status: "undone" }))).toBe("Wren was removed.");
+    expect(newBotLineWords(line({ status: "refused", reason: "not-asked" }))).toBe(
       "No bot was made: only a message you send here can ask for one.",
     );
   });
@@ -208,7 +211,7 @@ describe("F-628: Made, with Open and Undo", () => {
     });
   });
 
-  it("F-628: Undo never removes another bot: one made again under the id, or the Main Bot", () => {
+  it("F-628: Undo never removes another bot: one made again under the id, or the gateway's own bot", () => {
     expect(undoRequest(line(), read({ createdAt: 1_800 }), false)).toEqual({
       error: "This is no longer the bot made here, so it stays.",
     });
@@ -223,20 +226,5 @@ describe("F-628: Made, with Open and Undo", () => {
     });
     expect(undoOffered(line({ createdAt: null }), empty)).toBe(false);
     expect(undoOffered(line({ status: "undone" }), empty)).toBe(false);
-  });
-});
-
-describe("F-628: which bot is the Main Bot", () => {
-  const bot = (id: string, isDefault = false, ownerless = false) => ({
-    id,
-    isDefault,
-    ...(ownerless ? { ownerless } : {}),
-  });
-  it("F-628: clawtrate-main-bot when listed, else the gateway's default bot when it names an owner", () => {
-    expect(mainBotOf([bot("main", true), bot("clawtrate-main-bot")])?.id).toBe(
-      "clawtrate-main-bot",
-    );
-    expect(mainBotOf([bot("main", true), bot("pip")])?.id).toBe("main");
-    expect(mainBotOf([bot("main", true, true), bot("pip")])).toBeNull();
   });
 });

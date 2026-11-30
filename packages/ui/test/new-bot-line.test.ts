@@ -1,4 +1,4 @@
-// The Main Bot's conversation after a request for a new bot (#1444, F-628): "Made <Bot>" with
+// A bot's main conversation after a request for a new bot (#1444, F-628): "Made <Bot>" with
 // Open and Undo, Undo gone once the bot was written to, and the plain line when none was made.
 import {
   initialState,
@@ -77,11 +77,11 @@ describe("F-628: Made, with Open and Undo", () => {
     expect(html).not.toContain(`>${UNDO}</button>`);
   });
 
-  it("F-628: a request from another bot says only the Main Bot makes one, with nothing to press but Close", () => {
+  it("F-628: a request that made nothing says why, with nothing to press but Close", () => {
     const html = render([
-      line({ status: "refused", reason: "not-main", made: null, createdAt: null }),
+      line({ status: "refused", reason: "not-asked", made: null, createdAt: null }),
     ]);
-    expect(html).toContain("No bot was made: only Juniper makes a bot for you.");
+    expect(html).toContain("No bot was made: only a message you send here can ask for one.");
     expect(html).not.toContain(`>${OPEN}</button>`);
     expect(html).not.toContain(`>${UNDO}</button>`);
   });

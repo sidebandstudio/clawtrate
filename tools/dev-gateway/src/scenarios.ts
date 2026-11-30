@@ -1369,7 +1369,7 @@ export const SCENARIOS: Scenario[] = [
     name: "make-bot",
     phrase: "make me a new bot",
     summary:
-      "As Clawtrate's guide tells the Main Bot (#1444): asks the new bot's name, then what it's for, each with a question card, then writes the two lines to `NEW-BOT.md`.",
+      "As Clawtrate's guide tells a bot (#1444): asks the new bot's name, then what it's for, each with a question card, then writes the two lines to `NEW-BOT.md`.",
     steps: () => [
       tool("ask_user", { questions: [NEW_BOT_NAME], timeoutSeconds: 600 }),
       tool("ask_user", { questions: [NEW_BOT_JOB], timeoutSeconds: 600 }),

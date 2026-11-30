@@ -1,9 +1,8 @@
-// The Main Bot's conversation after it asked for a new bot (#1444, F-628): one line, "Made <Bot>"
+// A bot's main conversation after it asked for a new bot (#1444, F-628): one line, "Made <Bot>"
 // with Open and Undo, or why no bot was made. Open goes to the new bot, whose conversation says it
 // hasn't been asked to set itself up yet; Undo removes that bot while nobody has written to it.
 
 import {
-  mainBotOf,
   newBotLineWords,
   setupMessage,
   undoOffered,
@@ -43,7 +42,7 @@ export function NewBotLines({ bot }: { bot: Bot }) {
           data-testid="new-bot-line"
         >
           <p className="name-line-words" role="status">
-            {newBotLineWords(line, mainBotOf(state.bots)?.name ?? null)}
+            {newBotLineWords(line)}
             {line.error && <span>. {line.error}</span>}
           </p>
           <div className="name-line-actions">

@@ -105,7 +105,7 @@ export type AccountParams = {
   /** Every bot has no job, as one made before #1444 has none. */
   nojob: boolean;
   /**
-   * The Main Bot's conversation after a request for a new bot (F-628): `made` (Wren made, with
+   * Juniper's main conversation after a request for a new bot (F-628): `made` (Wren made, with
    * Open and Undo), `written` (made, and written to since), or `refused` (from a routine's run).
    */
   newbot: string | null;

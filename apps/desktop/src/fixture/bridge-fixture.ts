@@ -1011,7 +1011,7 @@ export function createFixtureBridge(
     fileParams.state === null
       ? initial
       : { ...initial, transcripts: withFileRuns(initial.transcripts, now, fileParams) };
-  // The Main Bot's conversation after a request for a new bot (F-628): its main conversation, and
+  // Juniper's main conversation after a request for a new bot (F-628): its main conversation, and
   // for `made` and `written` the bot it made, Wren, with no conversation yet.
   if (accountParams.newbot) {
     const kind = accountParams.newbot;

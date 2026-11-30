@@ -1,10 +1,11 @@
-// The Main Bot makes a bot with the person (#1444). Asked for a new bot, the Main Bot asks its
-// name and what it is for (the gateway's question cards), then writes a short block of its own,
-// `NEW-BOT.md`, with its file tools: a name line and a job line, nothing else. Clawtrate takes
-// the request only from that write as a step of the run it is judging, never from the file read
-// at any other time, and makes the bot through New bot's create path, with the job, only when the
-// person asked for it (`judgeAsk`, the test a rename is held to) and every other rule holds. One
-// bot a run. Undo removes exactly that bot, through the delete, while nobody has written to it.
+// A bot makes a bot with the person (#1444). Asked for a new bot in its own main conversation, a
+// bot asks its name and what it is for (the gateway's question cards), then writes a short block
+// of its own, `NEW-BOT.md`, with its file tools: a name line and a job line, nothing else.
+// Clawtrate takes the request only from that write as a step of the run it is judging, never
+// from the file read at any other time, and makes the bot through New bot's create path, with the
+// job, only when the person asked for it there (`judgeAsk`, the test a rename is held to) and
+// every other rule holds. One bot a run. Undo removes exactly that bot, through the delete, while
+// nobody has written to it.
 //
 // The block is a bot's text: bounded before it is read, parsed strictly, and only ever drawn as
 // text. Nothing else is written to the gateway for it, and the file is left as the bot wrote it.
@@ -22,7 +23,7 @@ import {
 import { asRecord } from "./mapping.ts";
 import type { ClawtrateState } from "./types.ts";
 
-/** The file the Main Bot writes a request into, at the top of its own folder. */
+/** The file a bot writes a request into, at the top of its own folder. */
 export const NEW_BOT_FILE = "NEW-BOT.md";
 /** The most of a request's text that is read at all: a name, a job and their labels fit. */
 export const MAX_NEW_BOT_REQUEST_CHARS = 1_024;
@@ -30,24 +31,6 @@ export const MAX_NEW_BOT_REQUEST_CHARS = 1_024;
 export const MAX_NEW_BOT_LINES = 4;
 
 export type NewBotRequest = { name: string; job: string };
-
-/** The id the Main Bot's first run gives it (`docs/design/main-bot-onboarding.md` section 4). */
-export const MAIN_BOT_ID = "clawtrate-main-bot";
-
-/**
- * The Main Bot, by the design's read order without Clawtrate's bot tools: `clawtrate-main-bot`
- * when the gateway lists it; otherwise the gateway's default bot, when the gateway names an owner
- * (the bot the app already calls "your Main Bot"). Null when there is none.
- */
-export function mainBotOf<T extends { id: string; isDefault: boolean; ownerless?: boolean }>(
-  bots: readonly T[],
-): T | null {
-  return (
-    bots.find((bot) => bot.id === MAIN_BOT_ID) ??
-    bots.find((bot) => bot.isDefault && bot.ownerless !== true) ??
-    null
-  );
-}
 
 /**
  * A request's text read strictly: exactly a `Name:` line and then a `Job:` line, each with a
@@ -98,9 +81,10 @@ export function newBotWrites(
 
 /** Why a request made nothing. */
 export type NewBotRefusal =
-  /** Another bot than the Main Bot wrote it, or the Main Bot outside its own conversation. */
-  | "not-main"
-  /** The run wasn't started by the person's own message sent from this app. */
+  /**
+   * The run wasn't started by the person's own message sent from this app, in the writer's own
+   * main conversation: a task, a routine, a helper or another bot's conversation.
+   */
   | "not-asked"
   /** Something from outside was read before the request was written. */
   | "outside"
@@ -113,7 +97,7 @@ export type NewBotRefusal =
 
 /** One line in the Main Bot's conversation: a bot made, or why none was. */
 export type NewBotLine = {
-  /** The Main Bot, whose conversation shows the line. */
+  /** The bot that asked, whose main conversation shows the line. */
   botId: string;
   /** The run whose write it was. */
   run: string;
@@ -140,8 +124,8 @@ export function judgeNewBot(input: {
   steps: readonly RunStepFacts[];
   /** What this device knows of the run (`BotNames.factsOf`); null when it can't be judged. */
   facts: RunFacts | null;
-  /** The writer is the Main Bot, in its own main conversation. */
-  main: boolean;
+  /** The run is in the writer's own main conversation, the bot whose folder it wrote in. */
+  own: boolean;
   /** This app's connection has full control of the gateway. */
   control: boolean;
 }):
@@ -151,7 +135,7 @@ export function judgeNewBot(input: {
   const first = newBotWrites(input.steps)[0];
   if (!first?.request) return null;
   const { request } = first;
-  if (!input.main) return { kind: "refused", reason: "not-main", request };
+  if (!input.own) return { kind: "refused", reason: "not-asked", request };
   if (!input.facts) return { kind: "refused", reason: "not-asked", request };
   const { asked, source } = judgeAsk(input.facts, first.index);
   if (!asked) return { kind: "refused", reason: source ? "outside" : "not-asked", request };
@@ -160,8 +144,7 @@ export function judgeNewBot(input: {
 }
 
 /** The line's words, as the conversation shows them. */
-export function newBotLineWords(line: NewBotLine, mainBot: string | null): string {
-  const main = mainBot ?? "your Main Bot";
+export function newBotLineWords(line: NewBotLine): string {
   switch (line.status) {
     case "making":
       return `Making ${line.name}…`;
@@ -173,8 +156,6 @@ export function newBotLineWords(line: NewBotLine, mainBot: string | null): strin
       return `${line.name} was removed.`;
     default:
       switch (line.reason) {
-        case "not-main":
-          return `No bot was made: only ${main} makes a bot for you.`;
         case "outside":
           return `No bot was made: it was asked after reading something from outside this conversation.`;
         case "no-control":
@@ -217,7 +198,7 @@ export const undoOffered = (
 
 /**
  * The delete Undo sends, or why it sends none: only the bot the line made (its id, and the
- * gateway's creation record as it was when it was made), never the Main Bot, and only while
+ * gateway's creation record as it was when it was made), never the gateway's own bot, and only while
  * nobody has written to it. Its folder goes with it when it is its own.
  */
 export function undoRequest(

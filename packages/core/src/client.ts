@@ -73,7 +73,6 @@ import {
 import { BotNames, CLAIM_DELAY_MS, NAME_RECORD_KEY, type RunStepFacts } from "./bot-names.ts";
 import {
   judgeNewBot,
-  mainBotOf,
   MAX_NEW_BOT_LINES,
   newBotWrites,
   undoRequest,
@@ -9910,7 +9909,7 @@ export class ClawtrateClient {
     };
   }
 
-  // The Main Bot makes a bot (`bot-requests.ts`) -------------------------------------------
+  // A bot makes a bot (`bot-requests.ts`) --------------------------------------------------
 
   /** One judgement of a run's request at a time, so one run never makes two bots. */
   private newBotTurn: Promise<void> = Promise.resolve();
@@ -9933,7 +9932,7 @@ export class ClawtrateClient {
 
   /**
    * A run of an open conversation ended: a request for a new bot among its steps is made, once,
-   * when the Main Bot wrote it in its own conversation for the person's own message sent from
+   * when the run's own bot wrote it in its own main conversation for the person's message sent from
    * this device, nothing from outside came before it, and this connection has full control;
    * otherwise one line says why nothing was made. A run already judged is never judged again.
    */
@@ -9947,14 +9946,12 @@ export class ClawtrateClient {
     if ((this.state.botRequests ?? []).some((line) => line.run === runId)) return;
     // The owner's own message sent from another device, or one not read through: that device's.
     if (this.runFactsOf(sessionKey, runId).owner && !facts?.sentHere) return;
-    const bot = this.state.bots.find((each) => each.id === botId);
     const verdict = judgeNewBot({
       steps: run.steps,
       facts,
-      main:
-        bot !== undefined &&
-        mainBotOf(this.state.bots)?.id === bot.id &&
-        sessionKey === `agent:${botId}:main`,
+      // The run's own bot wrote in its own folder: only in its main conversation does it count.
+      own:
+        this.state.bots.some((each) => each.id === botId) && sessionKey === `agent:${botId}:main`,
       control: this.state.connection.canAdmin && !this.options.readOnly,
     });
     if (!verdict) return;
@@ -10016,7 +10013,7 @@ export class ClawtrateClient {
   }
 
   /**
-   * Undo of a bot the Main Bot made: the delete, with its checks, of exactly that bot (its id and
+   * Undo of a bot a request made: the delete, with its checks, of exactly that bot (its id and
    * creation record), only while nobody has written to it. Anything else changes nothing.
    */
   async undoNewBot(run: string, stamp: GatewayStamp): Promise<void> {

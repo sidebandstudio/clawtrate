@@ -221,7 +221,7 @@ test("F-627: a bot made without a job: its conversation says so, Settings sets o
   await expect(page.getByText(NO_REPLY_WRITTEN).first()).toBeVisible({ timeout: 90_000 });
 });
 
-test("F-628: the Main Bot makes a bot with the person: two question cards, Made, Open, and Undo", async () => {
+test("F-628: a bot makes a bot with the person in its own main conversation: two question cards, Made, Open, and Undo", async () => {
   const main = page.getByTestId("bot-list").getByRole("button", { name: /^Juniper\b/ });
   await expect(main).toHaveCount(1, { timeout: 60_000 });
   await main.click();
