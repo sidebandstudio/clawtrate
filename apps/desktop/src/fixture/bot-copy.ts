@@ -48,6 +48,7 @@ export function botCopyCommands(params: BotCopyParams) {
   const stampOf = (state: ClawtrateState) => ({
     gatewayId: state.connection.gatewayId ?? FIXTURE_GATEWAY,
     target: state.connection.target,
+    connectedAt: state.connection.connectedAt,
   });
   const source = (state: ClawtrateState, botId: string): BotCopySource => {
     const bot = state.bots.find((each) => each.id === botId);
@@ -69,6 +70,7 @@ export function botCopyCommands(params: BotCopyParams) {
       tools: true,
       skills: botId === "pip",
       toolsTooLarge: false,
+      limitsLeftOut: [],
       files: {
         "AGENTS.md": { state: "present", lines: 12 },
         "SOUL.md": { state: "present", lines: 3 },

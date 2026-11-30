@@ -17,7 +17,7 @@ import {
   type CopyItem,
   type CopyPlan,
   type GatewayAccount,
-  type GatewayStamp,
+  type ReadStamp,
   type HostInfo,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -33,6 +33,7 @@ import {
   GATEWAY_CHOOSES,
   gatewayChoosesLine,
   keptAlone,
+  limitsLeftOutLines,
   NAME_LABEL,
   NOT_COPIED_HEADING,
   notCopied,
@@ -96,12 +97,18 @@ export function DuplicateBot({
   const [choice, setChoice] = useState<Choice>({ chosen: false });
   const [review, setReview] = useState<string | null>(null);
   const [said, setSaid] = useState("");
-  const origin = useRef<GatewayStamp>(gatewayStamp(connection));
+  // Where the dialog opened: the gateway, the target and the connection's start. Another of any
+  // of them, a reconnect to the same gateway included, ends it.
+  const origin = useRef<ReadStamp>({
+    ...gatewayStamp(connection),
+    connectedAt: connection.connectedAt,
+  });
   const [elsewhere, setElsewhere] = useState<"gateway" | "connection" | null>(null);
-  const fromElsewhere = useCallback((stamp: GatewayStamp) => {
+  const fromElsewhere = useCallback((stamp: ReadStamp) => {
     const opened = origin.current;
     if (opened.gatewayId === null && stamp.target === opened.target) origin.current = stamp;
-    if (sameStamp(stamp, origin.current)) return false;
+    if (sameStamp(stamp, origin.current) && stamp.connectedAt === origin.current.connectedAt)
+      return false;
     setElsewhere(stamp.gatewayId !== origin.current.gatewayId ? "gateway" : "connection");
     return true;
   }, []);
@@ -113,8 +120,9 @@ export function DuplicateBot({
       connection.gatewayId !== opened.gatewayId
     )
       setElsewhere("gateway");
-    else if (connection.target !== opened.target) setElsewhere((was) => was ?? "connection");
-  }, [connection.gatewayId, connection.target]);
+    else if (connection.target !== opened.target || connection.connectedAt !== opened.connectedAt)
+      setElsewhere((was) => was ?? "connection");
+  }, [connection.gatewayId, connection.target, connection.connectedAt]);
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -158,6 +166,18 @@ export function DuplicateBot({
       const line = refusedLine(outcome.message);
       setPhase({ at: "form", source, note: { lead: line.lead, text: line.rest } });
       setSaid("The gateway didn't make the copy");
+    } else if (outcome.kind === "account-changed") {
+      // Asked again with what is true now: the bot and its accounts read afresh, nothing chosen.
+      setChoice({ chosen: false });
+      void bridge.send({ type: "refreshAccounts" }).catch(() => {});
+      bridge.invoke({ type: "readBotCopy", botId: bot.id }).then(
+        (fresh) =>
+          live.current &&
+          !fromElsewhere(fresh.stamp) &&
+          setPhase({ at: "form", source: fresh, note: { text: outcome.message } }),
+        () => live.current && setPhase({ at: "form", source, note: { text: outcome.message } }),
+      );
+      setSaid(outcome.message);
     } else if (outcome.kind === "unconfirmed") {
       setPhase({ at: "unconfirmed", source, listed: outcome.listed, botId: outcome.botId });
       setSaid("Couldn't confirm creation");
@@ -315,6 +335,11 @@ export function DuplicateBot({
     title = ending.title;
     body = (
       <>
+        {ending.warning && (
+          <Note tone="warn" testId="copy-limits">
+            <p>{ending.warning}</p>
+          </Note>
+        )}
         <p className="b-delete-lead">{ending.line}</p>
         <p className="b-hint b-copy-lead">{ROWS_LEAD}</p>
         <ul className="b-copy-rows" data-testid="copy-rows">
@@ -384,7 +409,7 @@ export function DuplicateBot({
             Try again
           </button>
         )}
-        {ending.open && !ending.check && !ending.retry && (
+        {ending.open && (
           <button
             type="button"
             className="button"
@@ -408,6 +433,7 @@ export function DuplicateBot({
       offer === "ready" &&
       named !== null &&
       sameStamp(gatewayStamp(connection), source.stamp) &&
+      connection.connectedAt === source.stamp.connectedAt &&
       (!needsChoice || choice.chosen);
     const ref = parseModelRef(source.model);
     body = (
@@ -470,6 +496,13 @@ export function DuplicateBot({
                   </span>
                 </span>
               </label>
+              {each.item === "tools" &&
+                ticked.has("tools") &&
+                limitsLeftOutLines(source).map((line) => (
+                  <p key={line} className="b-hint b-copy-leftout">
+                    {line}
+                  </p>
+                ))}
               {each.more && (
                 <>
                   <InfoTip id={`b-copy-more-${each.item}`} about={each.label} />

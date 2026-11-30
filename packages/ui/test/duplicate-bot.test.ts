@@ -4,6 +4,7 @@
 import type { BotCopySource, CopyPlan, CopyRow, GatewayAccount } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
+  limitsLeftOutLines,
   checklist,
   copyEnding,
   copyOffer,
@@ -20,7 +21,7 @@ import {
 } from "../src/bots/copy-words.ts";
 
 const source = (over: Partial<BotCopySource> = {}): BotCopySource => ({
-  stamp: { gatewayId: "gateway-a", target: 1 },
+  stamp: { gatewayId: "gateway-a", target: 1, connectedAt: 5 },
   botId: "pip",
   name: "Pip",
   listed: true,
@@ -33,6 +34,7 @@ const source = (over: Partial<BotCopySource> = {}): BotCopySource => ({
   tools: true,
   skills: true,
   toolsTooLarge: false,
+  limitsLeftOut: [],
   files: { "AGENTS.md": { state: "present", lines: 2 }, "SOUL.md": { state: "present", lines: 1 } },
   routines: ["Weekly plan", "Sunday reminder"],
   routinesOmitted: 0,
@@ -72,7 +74,7 @@ const row = (over: Partial<CopyRow> & Pick<CopyRow, "key">): CopyRow => ({
   ...over,
 });
 const plan = (rows: CopyRow[]): CopyPlan => ({
-  stamp: { gatewayId: "gateway-a", target: 1 },
+  stamp: { gatewayId: "gateway-a", target: 1, connectedAt: 5 },
   sourceId: "pip",
   botId: "pip-copy",
   name: "Pip copy",
@@ -144,10 +146,6 @@ describe("F-048 the checklist", () => {
       skills: false,
     });
     expect(checklist(bare, ACCOUNTS, ALL).map((each) => each.item)).toEqual(["instructions"]);
-    // Tool settings too large to carry aren't offered.
-    expect(
-      checklist(source({ toolsTooLarge: true }), ACCOUNTS, ALL).map((each) => each.item),
-    ).not.toContain("tools");
   });
 });
 
@@ -251,5 +249,43 @@ describe("F-048 how it ends", () => {
     expect(unconfirmedLine("Pip copy", false)).toBe(
       "Couldn't confirm creation. The gateway doesn't list a bot called Pip copy.",
     );
+  });
+});
+
+describe("F-048 what the copy may do, said plainly", () => {
+  it("F-048 unticked, the box says the copy gets the gateway's defaults, which may allow more", () => {
+    const items = checklist(source(), ACCOUNTS, new Set(["picture"]));
+    expect(items.find((each) => each.item === "tools")!.line).toBe(
+      "Without it the copy gets the gateway's defaults for a new bot, which may allow more than Pip is allowed.",
+    );
+  });
+
+  it("F-048 limits that are the source's own are named as not copied", () => {
+    expect(limitsLeftOutLines(source({ limitsLeftOut: ["github", "sandbox-folder"] }))).toEqual([
+      "Not copied: its GitHub sign-in, which is Pip's own.",
+      "Not copied: its sandbox folder, which is Pip's own.",
+    ]);
+    // Too large to carry is still offered: the result says when it wasn't written.
+    expect(
+      checklist(source({ toolsTooLarge: true }), ACCOUNTS, ALL).map((each) => each.item),
+    ).toContain("tools");
+  });
+
+  it("F-048 limits not written are said first, with Open still offered", () => {
+    const ending = copyEnding(
+      plan([
+        row({ key: "made" }),
+        row({ key: "tools", status: "unchecked" }),
+        row({ key: "model" }),
+      ]),
+      "Pip",
+    );
+    expect(ending.warning).toBe(
+      "Pip copy has the gateway's default permissions, not Pip's, until that row is written.",
+    );
+    expect(ending.open).toBe(true);
+    expect(
+      copyEnding(plan([row({ key: "made" }), row({ key: "tools" })]), "Pip").warning,
+    ).toBeNull();
   });
 });
