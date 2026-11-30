@@ -27,6 +27,7 @@ export * from "./files.ts";
 export * from "./pictures.ts";
 export * from "./chat-files.ts";
 export * from "./bot-names.ts";
+export * from "./bot-label.ts";
 export * from "./gateway-bot.ts";
 export * from "./computer.ts";
 export * from "./machine.ts";

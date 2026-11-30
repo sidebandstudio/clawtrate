@@ -633,6 +633,30 @@ type Applied = {
 };
 
 const NOTHING_SENT = "The connection changed, so nothing was sent.";
+const OTHER_GATEWAY = "This bot was read on another gateway, so nothing was sent.";
+const BOT_GONE = "This bot is no longer on the gateway, so nothing was sent.";
+const BUSY = "Another change to this bot's name is under way, so nothing was sent.";
+const NOT_LISTED = "Clawtrate couldn't read the bot list again, so nothing was sent.";
+
+/** What a name field says when the bot was renamed elsewhere while the person typed. */
+export const renamedElsewhere = (from: string, now: string) =>
+  `${from} was renamed to ${now} elsewhere. Press Enter to use yours.`;
+
+/** What stops a rename typed by hand, said to its field: nothing was renamed. */
+export function handRefusal(reason: NonNullable<NameLine["reason"]>, name: string): string {
+  switch (reason) {
+    case "taken":
+      return `Another bot is called ${name}.`;
+    case "claimed":
+      return `Another bot is taking the name ${name}.`;
+    case "no-admin":
+      return "Renaming a bot needs admin access.";
+    case "full":
+      return "Too many bots were renamed on this gateway today for Clawtrate to keep count, so nothing was sent.";
+    default:
+      return "Clawtrate couldn't keep the way back to this name on the gateway, so nothing was sent.";
+  }
+}
 const NO_LONGER = "That change can no longer be undone.";
 const UNCONFIRMED = "Clawtrate couldn't read the bot list again, so Undo isn't confirmed.";
 const STILL = "Undo was sent, but the gateway still lists this name.";
@@ -876,6 +900,11 @@ export class BotNames {
    * record once the bot has the name. Holding the claim, it reads the bot's IDENTITY.md once more
    * and sends only while its Name line still names `name`; with no file read free for that,
    * nothing is sent.
+   *
+   * A rename the person typed (`byHand`, from `rename`) takes the same path, with three
+   * differences: what stops it is thrown, for the field to say, where a bot's rename sets a line
+   * or gives way; it isn't held to IDENTITY.md, which the person didn't write; and the day's limit,
+   * which is for a bot renaming itself, doesn't stop it (it is counted like any rename).
    */
   async apply(
     botId: string,
@@ -884,11 +913,24 @@ export class BotNames {
     stamp: GatewayStamp,
     epoch = this.epoch,
     seen?: string,
+    byHand = false,
   ): Promise<void> {
     const bot = this.ctx.bots().find((each) => each.id === botId);
-    if (!bot) return;
+    if (!bot) {
+      if (byHand) throw new Error(BOT_GONE);
+      return;
+    }
     // Renamed by someone else since the file was read (during the wait, say): not this rename's.
-    if (seen !== undefined && bot.name !== seen) return this.giveUp(botId);
+    if (seen !== undefined && bot.name !== seen) {
+      if (byHand) throw new Error(renamedElsewhere(seen, bot.name));
+      return this.giveUp(botId);
+    }
+    // A bot's rename gives way or says why on its line; one typed by hand says why to its field.
+    const stop = (reason: NonNullable<NameLine["reason"]>) => {
+      if (byHand) throw new Error(handRefusal(reason, name));
+      line({ status: "not-done", reason });
+    };
+    const before = this.lines.get(botId)?.line ?? null;
     const line = (patch: Partial<NameLine>) => {
       if (epoch !== this.epoch) return;
       this.setLine({
@@ -909,7 +951,10 @@ export class BotNames {
     let op: RecordOp = { stamp, generation: this.ctx.generation() };
     await this.flushDeclines(op);
     const read = await this.readRecord(op);
-    if (epoch !== this.epoch) return;
+    if (epoch !== this.epoch) {
+      if (byHand) throw new Error(NOTHING_SENT);
+      return;
+    }
     const record = read.record && settled(read.record, this.ctx.bots(), this.ctx.now());
     const existing = record?.changes.find((each) => each.run === origin.run && each.bot === botId);
     // Another device's, landed or undone: its line is the record's.
@@ -920,15 +965,17 @@ export class BotNames {
     )
       return this.reconcile();
     // Another writer's claim on this bot still stands: its line comes with the record.
-    if (record && otherClaim(record, botId, "", this.ctx.now())) return;
-    if (!this.ctx.canRename()) return line({ status: "not-done", reason: "no-admin" });
-    if (nameTaken(this.ctx.bots(), botId, name))
-      return line({ status: "not-done", reason: "taken" });
+    if (record && otherClaim(record, botId, "", this.ctx.now())) {
+      if (byHand) throw new Error(BUSY);
+      return;
+    }
+    if (!this.ctx.canRename()) return stop("no-admin");
+    if (nameTaken(this.ctx.bots(), botId, name)) return stop("taken");
     // A name before that a rename couldn't set again would leave no real Undo.
-    if (!record || !isPlainName(bot.name)) return line({ status: "not-done", reason: "no-record" });
-    // Nor would a name before that another bot has too: Undo can't put a shared name back.
-    if (nameTaken(this.ctx.bots(), botId, bot.name))
-      return line({ status: "not-done", reason: "shared" });
+    if (!record || !isPlainName(bot.name)) return stop("no-record");
+    // Nor would a name before that another bot has too: Undo can't put a shared name back. The
+    // person's own rename goes ahead, with no Undo offered (`canUndoName`).
+    if (!byHand && nameTaken(this.ctx.bots(), botId, bot.name)) return stop("shared");
     const opId = runTag(`${origin.run}\n${this.ctx.now()}\n${Math.random()}`);
     const change: NameRecordChange = {
       bot: botId,
@@ -965,7 +1012,7 @@ export class BotNames {
           const confirmed = record.changes.filter(
             (each) => each.bot === botId && each.done !== undefined && dayOf(each.at) === day,
           ).length;
-          if (Math.max(confirmed, renamesOn(record, botId, day)) >= MAX_RENAMES_PER_DAY)
+          if (!byHand && Math.max(confirmed, renamesOn(record, botId, day)) >= MAX_RENAMES_PER_DAY)
             return "limit";
           const next = {
             ...record,
@@ -991,13 +1038,18 @@ export class BotNames {
           if (!keepsWhatItAdds(record, counted, day)) return "full";
           return next;
         });
-        if (epoch !== this.epoch) return;
-        if (claimed === "busy") return this.giveUp(botId);
-        if (claimed === "taken") return this.giveUp(botId);
-        if (claimed === "claimed-name") return line({ status: "not-done", reason: "claimed" });
-        if (claimed === "limit") return line({ status: "not-done", reason: "limit" });
-        if (claimed === "full") return line({ status: "not-done", reason: "full" });
-        if (claimed === "unavailable") return line({ status: "not-done", reason: "no-record" });
+        if (epoch !== this.epoch) {
+          if (byHand) throw new Error(NOTHING_SENT);
+          return;
+        }
+        if (claimed === "busy" || claimed === "taken") {
+          if (byHand) throw new Error(BUSY);
+          return this.giveUp(botId);
+        }
+        if (claimed === "claimed-name") return stop("claimed");
+        if (claimed === "limit") return stop("limit");
+        if (claimed === "full") return stop("full");
+        if (claimed === "unavailable") return stop("no-record");
         claimAt = claimedAt;
         heldAt = claimedAt;
         // Holding the claim: the bot as the gateway lists it now, on the gateway the read was for.
@@ -1014,8 +1066,10 @@ export class BotNames {
         if (epoch !== this.epoch) throw new Error(NOTHING_SENT);
         const still = this.ctx.bots().find((each) => each.id === botId);
         // Renamed by someone else since the run ended, or already this name: not this rename's.
+        // Typed by hand, the person is told: their name stays in the field to send again.
         if (!still || still.name !== bot.name) {
           await this.release(op, opId, botId, origin.run, claimedAt);
+          if (byHand) throw new Error(still ? renamedElsewhere(bot.name, still.name) : BOT_GONE);
           return this.giveUp(botId);
         }
         // Another bot took the name meanwhile, or the one before: nothing is sent into a clash,
@@ -1023,58 +1077,30 @@ export class BotNames {
         // aside shows nothing to check against: nothing is sent either.
         if (!listed) {
           await this.release(op, opId, botId, origin.run, claimedAt);
+          if (byHand) throw new Error(NOT_LISTED);
           return this.giveUp(botId);
         }
         const clash = nameTaken(listed, botId, name)
           ? ("taken" as const)
-          : nameTaken(listed, botId, still.name)
+          : !byHand && nameTaken(listed, botId, still.name)
             ? ("shared" as const)
             : null;
         if (clash) {
           await this.release(op, opId, botId, origin.run, claimedAt);
-          return line({ status: "not-done", reason: clash });
+          return stop(clash);
         }
-        // The file read again just before the send: a writer since the run's end, an older
-        // rename's own write of the file included, may have put another name there. Then this
-        // name isn't the file's any more, and nothing is sent. With no file read free, nothing is
-        // sent either.
-        const reading = this.ctx.takeRead();
-        if (!reading) {
-          await this.release(op, opId, botId, origin.run, claimedAt);
-          // A gateway switched to meanwhile keeps its own line.
-          if (epoch === this.epoch) this.giveUp(botId);
+        // A bot's rename is held to its file once more (`fileStillNames`). A name typed by hand
+        // isn't the file's: it is held to the bot list just read, as far as the gateway allows
+        // (`agents.update` takes no precondition, R24).
+        if (
+          !byHand &&
+          !(await this.fileStillNames(botId, name, bot.name, op, opId, origin, claimedAt, epoch))
+        )
           return;
-        }
-        let named: string | null;
-        try {
-          const file = asRecord(
-            asRecord(
-              await this.ctx.request("agents.files.get", { agentId: botId, name: "IDENTITY.md" }),
-            )?.file,
-          );
-          const content =
-            typeof file?.content === "string" ? file.content.replace(PICTURE_LINE, "") : null;
-          const raw =
-            content === null || content.length > MAX_IDENTITY_CHARS ? null : identityName(content);
-          named = raw === null ? null : plainName(raw);
-        } catch (error) {
-          await this.release(op, opId, botId, origin.run, claimedAt);
-          throw error;
-        } finally {
-          reading();
-        }
-        if (epoch !== this.epoch) throw new Error(NOTHING_SENT);
-        // The bot as listed once that read came back: gone, or renamed meanwhile (by a person,
-        // say), it isn't this rename's to change.
-        const listedNow = this.ctx.bots().find((each) => each.id === botId);
-        if (named !== name || !listedNow || listedNow.name !== bot.name) {
-          await this.release(op, opId, botId, origin.run, claimedAt);
-          return this.giveUp(botId);
-        }
         // Nor is a name sent that another bot has taken since.
         if (nameTaken(this.ctx.bots(), botId, name)) {
           await this.release(op, opId, botId, origin.run, claimedAt);
-          return line({ status: "not-done", reason: "taken" });
+          return stop("taken");
         }
         // Sent only on the connection that holds the claim, while the claim is young enough to
         // outlast the request; otherwise the claim is taken again.
@@ -1138,13 +1164,88 @@ export class BotNames {
       // Renamed, but not saved to the record: said, since its Undo and count may then be missing.
       line({ status: "renamed", error: recorded === "written" ? null : UNRECORDED });
     } catch (error) {
-      line({
-        status: "failed",
-        error: this.ctx.missingScope(error)
-          ? "The gateway refused: renaming a bot needs admin access."
-          : errorText(error).slice(0, MAX_NAME_ERROR_CHARS),
-      });
+      const said = this.ctx.missingScope(error)
+        ? "The gateway refused: renaming a bot needs admin access."
+        : errorText(error).slice(0, MAX_NAME_ERROR_CHARS);
+      // Typed by hand: the field says it, and the conversation keeps the line it had.
+      if (byHand) {
+        if (epoch === this.epoch) {
+          if (before) this.setLine(before);
+          else this.drop(botId);
+        }
+        throw new Error(said);
+      }
+      line({ status: "failed", error: said });
     }
+  }
+
+  /**
+   * A name the person typed for a bot, from where its name is shown (F-026, F-038): the one rename
+   * path, `apply`, with its claim, its record and its Undo. `seen` is the name the field started
+   * from; nothing is sent once the bot is called otherwise. Settles once the bot list shows the
+   * name, and throws what stopped it, nothing renamed, or what isn't confirmed.
+   */
+  async rename(botId: string, typed: string, seen: string, stamp: GatewayStamp): Promise<void> {
+    if (!sameStamp(this.ctx.stamp(), stamp)) throw new Error(OTHER_GATEWAY);
+    const name = plainName(typed);
+    if (name === null) throw new Error("A bot needs a name.");
+    if (name === seen) return;
+    const run = runTag(`hand\n${botId}\n${this.ctx.now()}\n${Math.random()}`);
+    const origin: RenameOrigin = { whose: "person", source: null, run, file: runTag(seen) };
+    await this.apply(botId, name, origin, stamp, this.epoch, seen, true);
+  }
+
+  /**
+   * Holding a bot's rename's claim: its IDENTITY.md read again just before the send. A writer since
+   * the run's end, an older rename's own write of the file included, may have put another name
+   * there; then this name isn't the file's any more, the claim goes and nothing is sent. With no
+   * file read free, nothing is sent either. Whether to send.
+   */
+  private async fileStillNames(
+    botId: string,
+    name: string,
+    was: string,
+    op: RecordOp,
+    opId: string,
+    origin: RenameOrigin,
+    claimedAt: number,
+    epoch: number,
+  ): Promise<boolean> {
+    const reading = this.ctx.takeRead();
+    if (!reading) {
+      await this.release(op, opId, botId, origin.run, claimedAt);
+      // A gateway switched to meanwhile keeps its own line.
+      if (epoch === this.epoch) this.giveUp(botId);
+      return false;
+    }
+    let named: string | null;
+    try {
+      const file = asRecord(
+        asRecord(
+          await this.ctx.request("agents.files.get", { agentId: botId, name: "IDENTITY.md" }),
+        )?.file,
+      );
+      const content =
+        typeof file?.content === "string" ? file.content.replace(PICTURE_LINE, "") : null;
+      const raw =
+        content === null || content.length > MAX_IDENTITY_CHARS ? null : identityName(content);
+      named = raw === null ? null : plainName(raw);
+    } catch (error) {
+      await this.release(op, opId, botId, origin.run, claimedAt);
+      throw error;
+    } finally {
+      reading();
+    }
+    if (epoch !== this.epoch) throw new Error(NOTHING_SENT);
+    // The bot as listed once that read came back: gone, or renamed meanwhile (by a person,
+    // say), it isn't this rename's to change.
+    const listedNow = this.ctx.bots().find((each) => each.id === botId);
+    if (named !== name || !listedNow || listedNow.name !== was) {
+      await this.release(op, opId, botId, origin.run, claimedAt);
+      this.giveUp(botId);
+      return false;
+    }
+    return true;
   }
 
   /**
