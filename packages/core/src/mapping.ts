@@ -188,24 +188,43 @@ export function plainPreview(text: string | null): string | null {
  * The gateway failed a task's first message because the task was still being set up: a write of
  * its own to the new task landed while that message was dispatched, and the check it makes then
  * fails (OpenClaw 2026.11.11 and 2026.11.12, `sessions.create`'s first turn of a task a bot
- * started under another bot; #1314). Known by the error's class name or its stable phrase, from the
- * run's error or the row's `lastRunError`.
+ * started under another bot; #1314). Known only by the creation's own phrase at the start of the
+ * reason, after the error's class name the gateway puts in front of it, from the run's error or the
+ * row's `lastRunError`. The class alone is not enough: the gateway also throws it for a change
+ * during an ordinary `chat.send` ("session changed before chat.send"), which is not this.
  */
 export function stillSettingUp(error: unknown): boolean {
   return (
     typeof error === "string" &&
-    /\bSessionMutationAuthorizationChangedError\b|\bsession changed before sessions\.create\b/i.test(
-      error,
+    /^(?:SessionMutationAuthorizationChangedError:\s*)?session changed before sessions\.create(?:[;:,.]|\s|$)/.test(
+      error.trim(),
     )
   );
 }
 
-/** The run the row says failed because its task was still being set up (`stillSettingUp`). */
-function settingUpOf(row: RawRecord, status: TaskStatus): { stillSettingUp?: string } {
-  const run = str(row.lastRunId);
-  return status === "failed" && run && stillSettingUp(row.lastRunError)
-    ? { stillSettingUp: run }
-    : {};
+/**
+ * The run a session row (a task's row, or `chat.history`'s `sessionInfo`) says failed because its
+ * task was still being set up (`stillSettingUp`); null when the row says it is active, or anything
+ * else.
+ */
+export function settingUpRun(row: unknown): string | null {
+  const record = asRecord(row);
+  const run = record ? str(record.lastRunId) : null;
+  return record && run && taskStatus(record) === "failed" && stillSettingUp(record.lastRunError)
+    ? run
+    : null;
+}
+
+/** The run the row says failed because its task was still being set up (`settingUpRun`). */
+function settingUpOf(row: RawRecord): { stillSettingUp?: string } {
+  const run = settingUpRun(row);
+  return run ? { stillSettingUp: run } : {};
+}
+
+/** The row says its latest run failed (`status`, or a `lastRunError` with nothing active). */
+export function rowSaysFailed(row: unknown): boolean {
+  const record = asRecord(row);
+  return record !== null && taskStatus(record) === "failed";
 }
 
 function taskStatus(row: RawRecord): TaskStatus {
@@ -351,7 +370,7 @@ export function mapSessionRow(row: RawRecord, names: TaskTitleNames = {}): Task 
     preview: plainPreview(str(row.lastMessagePreview)),
     updatedAt: num(row.updatedAt) ?? num(row.lastActivityAt) ?? num(row.createdAt),
     status: taskStatus(row),
-    ...settingUpOf(row, taskStatus(row)),
+    ...settingUpOf(row),
     unread: row.unread === true,
     ...((typeof row.isMain === "boolean" ? row.isMain : /^agent:[^:]+:main$/.test(key))
       ? { isMain: true }

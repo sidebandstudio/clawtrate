@@ -7,7 +7,7 @@
 
 import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import { cleanLine } from "./gateway-names.ts";
-import { asRecord, stillSettingUp } from "./mapping.ts";
+import { asRecord, rowSaysFailed, settingUpRun, stillSettingUp } from "./mapping.ts";
 import type { OutgoingAttachment } from "./client.ts";
 import type { OutgoingMessage, Run } from "./runs.ts";
 import { attachmentsCut, MAX_ID_CHARS, wordsCut } from "./state-bounds.ts";
@@ -79,7 +79,6 @@ export function notRunCause(said: string | null | undefined): NotRunCause | null
 }
 
 function kindOf(text: string): NotRunKind {
-  if (stillSettingUp(text)) return "still-setting-up";
   // The Codex harness's named preflight and the exact RPC deadline on both versions.
   // The cancellation code alone also covers other methods and deliberate aborts.
   if (
@@ -120,29 +119,39 @@ function kindOf(text: string): NotRunKind {
   if (/^Unknown model: \S/i.test(text) || /\bThis model was not found\b/i.test(text))
     return "model-unknown";
   if (/\bNo API key found for provider "/i.test(text)) return "no-account";
+  // Asked after the kinds above: their reasons can hold any words, a model's name among them.
+  if (stillSettingUp(text)) return "still-setting-up";
   return "other";
 }
 
 /**
- * A run history rebuilt that the gateway failed before it started, and whose task's row (or the
- * history's `sessionInfo`) names as its latest run, failed because the task was still being set up
- * (#1314): history keeps only "Your request couldn't be completed." for it, the row the gateway's
- * own words. The run takes the row's words, so it is said as that kind after a reload too. Only the
- * run the row names, and only while nothing says it started.
+ * What a run failed while its task was still being set up keeps of why, in place of the gateway's
+ * words: the phrase it is known by (`stillSettingUp`), and nothing else of the row's text.
+ */
+const SETTING_UP_SAID = "session changed before sessions.create";
+
+/**
+ * A run history rebuilt that the gateway failed before it started, and whose task's row names as
+ * its latest run, failed because the task was still being set up (#1314): history keeps only "Your
+ * request couldn't be completed." for it, the row the gateway's own words. The row is the history's
+ * `sessionInfo` when it names a failure, else the task's row, and counts only when it says that run
+ * failed. The run then says it was that kind after a reload too, but only over those general words
+ * (a reason history kept is the gateway's own, and stays), and only while nothing says it started.
+ * It keeps `SETTING_UP_SAID`, none of the row's words.
  */
 export function settingUpByRow(
   runs: Run[],
+  info: Record<string, unknown> | null | undefined,
   row: Record<string, unknown> | null | undefined,
 ): Run[] {
-  const runId = typeof row?.lastRunId === "string" ? row.lastRunId : null;
-  const error = typeof row?.lastRunError === "string" ? row.lastRunError.trim() : "";
-  if (!runId || !stillSettingUp(error)) return runs;
+  const runId = settingUpRun(rowSaysFailed(info) ? info : row);
+  if (!runId) return runs;
   let changed = false;
   const settled = runs.map((run) => {
     if (run.id !== runId || run.state !== "failed" || !run.error || run.error.quiet) return run;
-    if (stillSettingUp(run.error.message) || startSeen(run)) return run;
+    if (reasonOf(run.error.message) !== "" || startSeen(run)) return run;
     changed = true;
-    return { ...run, error: { ...run.error, message: cleanLine(error, MAX_NOT_RUN_WORDS) } };
+    return { ...run, error: { ...run.error, message: SETTING_UP_SAID } };
   });
   return changed ? settled : runs;
 }

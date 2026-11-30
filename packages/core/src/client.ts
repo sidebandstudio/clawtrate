@@ -12848,7 +12848,8 @@ export class ClawtrateClient {
           this.rows.get(key),
           this.state.transcripts[key]?.queueAliases ?? {},
         ),
-        asRecord(history?.sessionInfo) ?? this.rows.get(key),
+        asRecord(history?.sessionInfo),
+        this.rows.get(key),
       );
       const current = this.state.transcripts[key] ?? this.emptyTranscript(key);
       const merge = mergeHistoryRuns(current.runs, fromHistory, ctx, busy);

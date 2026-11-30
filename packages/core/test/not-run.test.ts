@@ -3231,18 +3231,44 @@ describe("F-480: #1314: a task's first message the gateway failed while the task
     lastRunError,
   });
 
-  it("is known by the error's class or its phrase, and its words are not shown", () => {
+  it("is known by the creation's phrase at the start of its reason, and its words are not shown", () => {
     expect(notRunCause(SAID)).toEqual({ kind: "still-setting-up", words: null });
     expect(notRunCause("session changed before sessions.create; retry the request")).toEqual({
       kind: "still-setting-up",
       words: null,
     });
-    expect(notRunCause("SessionMutationAuthorizationChangedError: anything")?.kind).toBe(
+    // After the wrapper the gateway's history row puts in front of a reason.
+    expect(notRunCause(`Your request couldn't be completed: ${SAID}`)?.kind).toBe(
       "still-setting-up",
     );
     // Any other reason is what it was.
     expect(notRunCause("model unavailable")).toEqual({ kind: "other", words: "model unavailable" });
     expect(notRunCause("session changed before deletion")?.kind).toBe("other");
+  });
+
+  it("the class alone, or the same class for an ordinary send, keeps today's card", () => {
+    // The gateway throws the same class for a change during an ordinary `chat.send`.
+    const send =
+      "SessionMutationAuthorizationChangedError: session changed before chat.send; retry the request";
+    expect(notRunCause(send)).toEqual({ kind: "other", words: send });
+    expect(notRunCause("SessionMutationAuthorizationChangedError: anything")).toEqual({
+      kind: "other",
+      words: "SessionMutationAuthorizationChangedError: anything",
+    });
+    // The phrase anywhere but at the start of the reason.
+    expect(notRunCause(`Backend said: ${SAID}`)?.kind).toBe("other");
+  });
+
+  it("an unknown model whose name holds the class or the phrase is an unknown model", () => {
+    for (const name of [
+      "acme/SessionMutationAuthorizationChangedError",
+      "acme/session changed before sessions.create",
+    ]) {
+      expect(notRunCause(`Unknown model: ${name}`)).toEqual({
+        kind: "model-unknown",
+        words: `Unknown model: ${name}`,
+      });
+    }
   });
 
   it("live: the brief's run fails as one that never ran, of that kind, and Try again sends the brief", async () => {
@@ -3306,16 +3332,27 @@ describe("F-480: #1314: a task's first message the gateway failed while the task
     });
   }
 
+  /** The brief's run after a reload: history's rows, its `sessionInfo`, and the task's row. */
+  async function reloaded(
+    row: Record<string, unknown>,
+    info: Record<string, unknown> | undefined,
+    stored: Record<string, unknown> = storedRow,
+    storage?: ReturnType<typeof memoryStorage>,
+  ) {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0, ...row }]);
+    gateway.handlers["chat.history"] = () => ({
+      messages: [briefRow, stored],
+      hasMore: false,
+      ...(info ? { sessionInfo: { key: KEY, ...info } } : {}),
+    });
+    const opened = await openTask({ gateway, ...(storage ? { storage } : {}) });
+    await until(() => opened.transcript().runs.length === 1);
+    return opened;
+  }
+
   it("after a reload, another reason in the row, or a row naming another run, changes nothing", async () => {
     for (const row of [failedRow("model unavailable"), failedRow(SAID, "a-later-run")]) {
-      const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0, ...row }]);
-      gateway.handlers["chat.history"] = () => ({
-        messages: [briefRow, storedRow],
-        hasMore: false,
-        sessionInfo: { key: KEY, ...row },
-      });
-      const { client, transcript } = await openTask({ gateway });
-      await until(() => transcript().runs.length === 1);
+      const { client, transcript } = await reloaded(row, row);
       expect(notRunCause(transcript().runs[0]!.error?.message)).toEqual({
         kind: "unsaid",
         words: null,
@@ -3323,4 +3360,65 @@ describe("F-480: #1314: a task's first message the gateway failed while the task
       client.stop();
     }
   });
+
+  it("after a reload, a row that says the task is active changes nothing", async () => {
+    const active = { ...failedRow(SAID), status: "running", hasActiveRun: true };
+    for (const info of [active, undefined]) {
+      const { client, transcript } = await reloaded(active, info);
+      expect(notRunCause(transcript().runs[0]!.error?.message)?.kind).toBe("unsaid");
+      client.stop();
+    }
+  });
+
+  it("after a reload, a reason history kept for the run is kept", async () => {
+    const said = "Unknown model: acme/gone";
+    const { client, transcript } = await reloaded(failedRow(SAID), failedRow(SAID), {
+      ...storedRow,
+      content: `Your request couldn't be completed: ${said}`,
+      openclawRunError: { runId: RUN_1, summary: said },
+    });
+    expect(notRunCause(transcript().runs[0]!.error?.message)).toEqual({
+      kind: "model-unknown",
+      words: said,
+    });
+    client.stop();
+  });
+
+  it("after a reload, a sessionInfo that names no failure leaves it to the task's row", async () => {
+    const { client, transcript } = await reloaded(failedRow(SAID), {
+      status: "done",
+      hasActiveRun: false,
+      lastRunId: RUN_1,
+    });
+    expect(notRunCause(transcript().runs[0]!.error?.message)?.kind).toBe("still-setting-up");
+    client.stop();
+    // One that names another failure is the history's own answer: the row is not asked.
+    const other = await reloaded(failedRow(SAID), failedRow("model unavailable"));
+    expect(notRunCause(other.transcript().runs[0]!.error?.message)?.kind).toBe("unsaid");
+    other.client.stop();
+  });
+
+  it("after a reload, none of the row's words reach the transcript state, a credential among them", async () => {
+    const secret = 'make-believe-"device"-credential';
+    const storage = memoryStorage({
+      connection: JSON.stringify({ url: URL_A, token: null }),
+      [tokenKey(URL_A)]: JSON.stringify({
+        token: secret,
+        grantedScopes: ADMIN_SCOPES,
+        heldScopes: ADMIN_SCOPES,
+      }),
+    });
+    const said = `${SAID} (sent with ${secret} by setup-helper)`;
+    for (const info of [failedRow(said), undefined]) {
+      const { client, transcript } = await reloaded(failedRow(said), info, storedRow, storage);
+      const run = transcript().runs[0]!;
+      expect(notRunCause(run.error?.message)).toEqual({ kind: "still-setting-up", words: null });
+      const state = JSON.stringify(client.state);
+      expect(state).not.toContain("make-believe");
+      expect(state).not.toContain("setup-helper");
+      expect(state).not.toContain("retry the request");
+      client.stop();
+    }
+  });
+
 });

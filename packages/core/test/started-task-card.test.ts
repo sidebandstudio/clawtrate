@@ -968,21 +968,32 @@ describe("F-587: #1314: a partner's task whose first message failed while it was
   const failedRow = (lastRunError: string, lastRunId = CHILD_RUN) =>
     listed("failed", { lastRunId, lastRunError });
 
-  it("the row names that run, by the error's class or its phrase, only while it failed", () => {
+  it("the row names that run, by the creation's phrase at the start of its error, only while it failed", () => {
     expect(failedRow(SETTING_UP).pip![0]!.stillSettingUp).toBe(CHILD_RUN);
     expect(
       failedRow("session changed before sessions.create; retry the request").pip![0]!
         .stillSettingUp,
     ).toBe(CHILD_RUN);
-    expect(failedRow("SessionMutationAuthorizationChangedError: x").pip![0]!.stillSettingUp).toBe(
-      CHILD_RUN,
-    );
+    // The class alone, or the class for a change during an ordinary send: none.
+    expect(
+      failedRow("SessionMutationAuthorizationChangedError: x").pip![0]!.stillSettingUp,
+    ).toBeUndefined();
+    expect(
+      failedRow(
+        "SessionMutationAuthorizationChangedError: session changed before chat.send; retry the request",
+      ).pip![0]!.stillSettingUp,
+    ).toBeUndefined();
     // Another reason, a run that later succeeded, or no run named: none.
     expect(failedRow("model unavailable").pip![0]!.stillSettingUp).toBeUndefined();
     expect(
       listed("done", { lastRunId: CHILD_RUN, lastRunError: null }).pip![0]!.stillSettingUp,
     ).toBeUndefined();
     expect(listed("failed", { lastRunError: SETTING_UP }).pip![0]!.stillSettingUp).toBeUndefined();
+    // A row that says the task is active again, its old error still on it: none.
+    expect(
+      listed("running", { lastRunId: CHILD_RUN, lastRunError: SETTING_UP, hasActiveRun: true })
+        .pip![0]!.stillSettingUp,
+    ).toBeUndefined();
   });
 
   it("the asking bot's card says the first message didn't run, with no words of the gateway's", () => {
