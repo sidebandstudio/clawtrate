@@ -91,7 +91,8 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
 }
 
 test.describe("task model keyboard", () => {
-  test.use(contextFor(SIZES[0]!));
+  // 1100 px: the pane is a drawer, which keeps Tab inside itself.
+  test.use(contextFor(SIZES[1]!));
 
   test("F-045: the pane's Tab order is its head, its tabs, then the Model group in reading order, and nothing of it takes focus by itself", async ({
     page,
