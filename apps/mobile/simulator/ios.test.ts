@@ -5,6 +5,7 @@
 // the largest text size, and Settings with the app switcher and a reinstall.
 // Each title starts with the parity rows it proves on iOS.
 
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -49,6 +50,7 @@ import {
   pairingLede,
   PRODUCT_NAME,
   scopeWords,
+  SETUP_CODE_WORDS,
   SLOGAN,
 } from "../src/presentation/connect-words.ts";
 import { ENSEMBLE } from "../src/presentation/ensemble.ts";
@@ -607,7 +609,7 @@ afterEach(({ task }) => {
 });
 
 describe("the iOS app", () => {
-  it("F-001 F-009 F-263: on iPhone, the first screen is the welcome with the mark, the tagline and Connect a gateway; an empty address, a gateway nobody answers and one on another protocol each get the desktop's words and a way on, and Retry repeats only the handshake", async ({
+  it("F-001 F-009 F-263: on iPhone, the first screen is the welcome with the mark, the tagline and setup choices; an empty address, a gateway nobody answers and one on another protocol each get the desktop's words and a way on, and Retry repeats only the handshake", async ({
     annotate,
   }) => {
     launch({
@@ -620,9 +622,9 @@ describe("the iOS app", () => {
       see({ id: "mark" }),
       see(lit(PRODUCT_NAME)),
       see(lit(SLOGAN)),
-      see(lit(CONNECT_WORDS.hint)),
-      see({ id: "connect-a-gateway", text: lit(CONNECT_WORDS.connect) }),
-      // One action: nothing saved to reconnect to, nothing else to press.
+      see(lit(SETUP_CODE_WORDS.hint)),
+      see({ id: "connect-a-gateway", text: lit(SETUP_CODE_WORDS.advanced) }),
+      // Nothing saved to reconnect to, and no manual form yet.
       notSee({ id: "reconnect-saved" }),
       notSee({ id: "connect-button" }),
     ]);
@@ -839,6 +841,47 @@ describe("the iOS app", () => {
   // Registered only when `pnpm mobile:check` runs on an iPhone Duo (CLAWTRATE_IOS_DEVICE_TYPE),
   // never on the run's usual iPhone; see docs/development/ios.md.
   if (process.env.CLAWTRATE_IOS_FORM === "duo") {
+    it("F-622: on iPhone Duo folded, Settings, Back and Tasks work from the vertical bar", async () => {
+      await steps("duo-bar-home", [waitFor({ id: "home" }, 30_000)]);
+      const seen = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1);
+      expect(seen?.bar === "left" || seen?.bar === "right").toBe(true);
+      const inBar = async (...ids: string[]) => {
+        const boxes = await layout();
+        for (const id of ids) {
+          expect(boxes.get(id), id).toHaveLength(1);
+          const box = boxes.get(id)![0]!;
+          const center = (box.x1 + box.x2) / 2;
+          if (seen!.bar === "left") expect(center, id).toBeLessThan(seen!.safe.left);
+          else expect(center, id).toBeGreaterThan(seen!.width - seen!.safe.right);
+        }
+      };
+      await inBar("settings-button", "search-button");
+      await shoot("duo-bar-home");
+      await steps("duo-bar-settings", [
+        tap({ id: "settings-button" }),
+        waitFor({ id: "settings" }, 20_000),
+      ]);
+      await inBar("settings-close");
+      await steps("duo-bar-conversation", [
+        tap({ id: "settings-close" }),
+        waitFor({ id: "home" }, 20_000),
+        tap({ id: "bot-otto" }),
+        waitFor({ id: "conversation-tasks" }, 20_000),
+        see({ id: "title-pill", text: "Otto" }),
+        see({ id: "conversation-tasks", text: "Otto's tasks, [1-9]\\d*" }),
+      ]);
+      await inBar("back", "conversation-tasks", "title-pill");
+      await shoot("duo-bar-conversation");
+      await steps("duo-bar-back-and-tasks", [
+        tap({ id: "conversation-tasks" }),
+        waitFor({ id: "bot-tasks-otto" }, 20_000),
+        tap({ id: "back" }),
+        waitFor({ id: "conversation-tasks" }, 20_000),
+        tap({ id: "back" }),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+    });
+
     it("on iPhone Duo folded, the outer display keeps the phone's layout: Home, a bot's tasks and a task's chat each fill the screen inside its safe area, one at a time, clear of the clock and camera at its side, and Back goes from the task through the list and bot conversation to Home", async () => {
       // Folded: the outer display is the one in use, and the inner one is off.
       const [outer, inner] = displays().sort((a, b) => a.width * a.height - b.width * b.height);
@@ -1719,6 +1762,133 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-507: on iPhone, a device without a camera offers the paste field and clears it on Back", async () => {
+    launch({ fresh: true, devGateway: gateway });
+    await steps("code-entry", [
+      waitFor({ id: "welcome" }),
+      see({ id: "paste-setup-code", text: lit(SETUP_CODE_WORDS.paste) }),
+      tap({ id: "scan-setup-code" }),
+      waitFor({ id: "setup-code-camera-note", text: lit(SETUP_CODE_WORDS.noCamera) }),
+      tap({ id: "setup-code-field" }),
+      { inputText: "test" },
+      waitFor({ id: "review-setup-code", enabled: true }),
+      tap({ id: "setup-code-back" }),
+      tap({ id: "paste-setup-code" }),
+      waitFor({ id: "setup-code-field" }),
+      see({ id: "review-setup-code", enabled: false }),
+    ]);
+  });
+
+  it("F-507: setup sends no credential on an untrusted socket or through a redirect", async () => {
+    const port = Number(new URL(env.gateway).port);
+    const target = await protectedFront(port);
+    onTestFinished(() => target.close());
+    const untrusted = await protectedFront(port, undefined, undefined, { trust: false });
+    onTestFinished(() => untrusted.close());
+    const redirect = await protectedFront(port, undefined, undefined, {
+      redirectUpgrade: target.url.replace(/^wss:/, "https:"),
+    });
+    onTestFinished(() => redirect.close());
+    launch({ fresh: true, devGateway: target.url });
+    for (const [label, front] of [
+      ["untrusted", untrusted],
+      ["redirect", redirect],
+    ] as const) {
+      const raw = Buffer.from(
+        JSON.stringify({
+          url: front.url,
+          bootstrapToken: randomBytes(32).toString("base64url"),
+          // Maestro's start and its waits can take minutes before the paste: a life well inside
+          // core's ten-minute limit, so the code is still good when the app reads it.
+          expiresAtMs: Date.now() + 540_000,
+        }),
+      ).toString("base64url");
+      setPasteboard(raw);
+      try {
+        await steps(`code-${label}`, [
+          waitFor({ id: "paste-setup-code" }),
+          tap({ id: "paste-setup-code" }),
+          { longPressOn: { id: "setup-code-field" } },
+          waitFor("Paste"),
+          tap("Paste"),
+          waitFor({ id: "review-setup-code", enabled: true }),
+          tap({ id: "review-setup-code" }),
+          waitFor({ id: "connect-setup-code" }),
+          tap({ id: "connect-setup-code" }),
+          waitFor(
+            { id: "connect-error-message", text: lit(SETUP_CODE_WORDS.problems.unreachable) },
+            90_000,
+          ),
+          tap({ id: "setup-back" }),
+        ]);
+      } finally {
+        setPasteboard("");
+      }
+      expect(front.setupTraffic()).toEqual({
+        upgrades: label === "redirect" ? 1 : 0,
+        bootstrapFrames: 0,
+      });
+      expect(target.setupTraffic()).toEqual({ upgrades: 0, bootstrapFrames: 0 });
+      expect(target.requests).toHaveLength(0);
+    }
+  });
+
+  it("F-507 F-509: a pasted limited setup code waits for approval and keeps the scopes the phone asked for", async () => {
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(() => front.close());
+    const admin = await operator("Clawtrate setup code check", ["operator.admin"]);
+    onTestFinished(() => admin.close());
+    const issued = await admin.request<{ setupCode: string; access: string }>(
+      "device.pair.setupCode",
+      {
+        bootstrapProfile: "limited",
+        publicUrl: front.url,
+        includeQr: false,
+      },
+    );
+    expect(issued.access).toBe("limited");
+    if (typeof issued.setupCode !== "string" || !issued.setupCode)
+      throw new Error("The development gateway returned no setup code");
+    const before = new Set((await devices()).pending.map((entry) => entry.requestId));
+    launch({ fresh: true, devGateway: front.url });
+    setPasteboard(issued.setupCode);
+    try {
+      await steps("paste-code", [
+        waitFor({ id: "paste-setup-code" }),
+        tap({ id: "paste-setup-code" }),
+        { longPressOn: { id: "setup-code-field" } },
+        waitFor("Paste"),
+        tap("Paste"),
+        waitFor({ id: "review-setup-code", enabled: true }),
+        tap({ id: "review-setup-code" }),
+        waitFor({
+          id: "setup-code-address",
+          text: lit(SETUP_CODE_WORDS.address(new URL(front.url).host)),
+        }),
+        see({ id: "setup-code-expiry" }),
+      ]);
+    } finally {
+      setPasteboard("");
+    }
+    expect(
+      (await devices()).pending.map((entry) => entry.requestId).filter((id) => !before.has(id)),
+    ).toEqual([]);
+    await steps("confirm-code", [
+      tap({ id: "connect-setup-code" }),
+      waitFor({ id: "pairing-device-code" }, 90_000),
+      see(lit(CONNECT_WORDS.waitingStep)),
+    ]);
+    const request = await until("the phone's setup-code pairing request", async () =>
+      (await devices()).pending.find((entry) => entry.requestId && !before.has(entry.requestId)),
+    );
+    expect(request.scopes).toEqual(INTERACTIVE);
+    await openclaw(["devices", "approve", request.requestId!, "--json"]);
+    await steps("code-home", [waitFor({ id: "home" }, 120_000)]);
+    expect(
+      (await devices()).paired.find((entry) => entry.deviceId === request.deviceId)?.scopes,
+    ).toEqual(INTERACTIVE);
+  });
+
   it("F-519: on iPhone, on a read-only connection, chats from Discord and Slack stay out of Home and the bot's task list until Settings, Conversation shows them, at once and without reconnecting; the main conversation stays, and the choice is kept when the app opens again", async () => {
     // A bot of the check's own, given chats as Discord and Slack would, as the desktop's
     // check does: an admin `chat.send` may name the channel a turn came from, and with
@@ -1987,6 +2157,44 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-230 F-507: Add gateway offers setup codes and returns to Gateways", async () => {
+    const raw = Buffer.from(
+      JSON.stringify({
+        url: "wss://setup.example.test",
+        bootstrapToken: randomBytes(32).toString("base64url"),
+        // Maestro's start and its waits can take minutes before the paste (see the check above).
+        expiresAtMs: Date.now() + 540_000,
+      }),
+    ).toString("base64url");
+    setPasteboard(raw);
+    try {
+      await steps("add-gateway-code", [
+        tap({ id: "settings-button" }),
+        waitFor({ id: "settings" }, 20_000),
+        scrollTo({ id: "gateways-open" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "gateways-open" }),
+        tap({ id: "add-gateway" }),
+        waitFor({ id: "add-gateway-choices" }),
+        see({ id: "scan-setup-code" }),
+        tap({ id: "paste-setup-code" }),
+        { longPressOn: { id: "setup-code-field" } },
+        waitFor("Paste"),
+        tap("Paste"),
+        waitFor({ id: "review-setup-code", enabled: true }),
+        tap({ id: "review-setup-code" }),
+        tap({ id: "cancel-setup-code" }),
+        waitFor({ id: "add-gateway-choices" }),
+        { swipe: { start: "1%,50%", end: "80%,50%", duration: 400 } },
+        waitFor({ id: "gateways" }),
+        notSee({ id: "saved-gateway-1" }),
+        tap({ id: "gateways-back" }),
+        waitFor({ id: "home" }),
+      ]);
+    } finally {
+      setPasteboard("");
+    }
+  });
+
   it("F-230 F-389 F-390: on iPhone, add a gateway, switch back, and remove the other address", async () => {
     const second = new Proxy(Number(new URL(env.gateway).port));
     const address = await second.start();
@@ -2001,6 +2209,10 @@ describe("the iOS app", () => {
       await steps("add-gateway", [
         ...openGateways,
         tap({ id: "add-gateway" }),
+        waitFor({ id: "add-gateway-choices" }),
+        see({ id: "scan-setup-code" }),
+        see({ id: "paste-setup-code" }),
+        tap({ id: "connect-a-gateway", text: lit(SETUP_CODE_WORDS.advanced) }),
         still,
         ...typeAddress(address, env.token),
         waitFor({ id: "home" }, 120_000),
@@ -2797,6 +3009,16 @@ describe("the iOS app", () => {
       ]);
       expect(title).toBeGreaterThan(1.8 * (await heightOf(`task-title-${BACKUP}`, "Log")));
       await shoot("long-tasks-largest");
+      await steps("long-read-only-largest", [
+        tap({ id: "back" }),
+        waitFor({ id: "conversation-tasks" }),
+        see({ id: "title-pill", text: lit(LONG_BOT) }),
+        { swipe: { from: { id: "read-only-scroll" }, direction: "UP", duration: 400 } },
+        still,
+        see({ id: "read-only-ask", text: "Request access" }),
+        tap({ id: "conversation-tasks" }),
+        waitFor({ id: "bot-tasks-otto" }),
+      ]);
       await steps("long-home-largest", [
         ...backToBots(),
         waitFor({ id: "home" }, 20_000),
@@ -3201,7 +3423,7 @@ describe("the iOS app", () => {
 
   it("F-040 F-042 F-242: on iPhone, the bot header opens its profile and its instructions", async () => {
     await steps("bot-profile", [
-      tap({ id: "bot-pip" }),
+      ...openBotTasks("pip"),
       tap({ id: "bot-name", text: "Pip" }),
       waitFor({ id: "bot-profile" }),
       see("Model"),
@@ -3213,7 +3435,7 @@ describe("the iOS app", () => {
       tap({ id: "back", text: "Back to profile" }),
       tap({ id: "back", text: lit("Back to Pip's tasks") }),
       waitFor({ id: "bot-tasks-pip" }),
-      tap({ id: "back", text: "Back to bots" }),
+      ...backToBots(),
       waitFor({ id: "home" }),
     ]);
   });
@@ -3489,7 +3711,7 @@ describe("the iOS app", () => {
       devGateway("approve");
       await steps("preview-pdf", [
         waitFor({ id: "bot-pip" }, 120_000),
-        tap({ id: "bot-pip" }),
+        ...openBotTasks("pip"),
         waitFor({ id: `task-${lit(own.key)}` }, 60_000),
         tap({ id: `task-${lit(own.key)}` }),
         waitFor({ id: "composer-field" }, 60_000),
@@ -4376,7 +4598,7 @@ describe("the iOS app", () => {
       const choice = { id: "task-model-choice", text: model };
       await steps("choose-chat-model", [
         waitFor({ id: "bot-otto" }, 120_000),
-        tap({ id: "bot-otto" }),
+        ...openBotTasks("otto"),
         waitFor({ id: `task-${lit(key)}` }),
         tap({ id: `task-${lit(key)}` }),
         waitFor({ id: "title-pill" }),

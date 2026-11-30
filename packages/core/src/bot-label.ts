@@ -1,4 +1,4 @@
-// A bot's label, the line under its name (F-039; bots.md section 24): the bot's `identity.theme`
+// A bot's label, the line under its name (F-039; bots.md section 25): the bot's `identity.theme`
 // in the gateway's config, which `agents.list` returns and `agents.update` doesn't take. Written
 // with one `config.patch` of that one path, held to the config's hash (`baseHash`), and only while
 // the label that config holds is the one the person's field started from: a label changed

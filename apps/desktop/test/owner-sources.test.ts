@@ -20,6 +20,11 @@ const SCANNED = ["packages/core/src", "apps/desktop/src/web-host", "apps/desktop
 const ALLOWED: Record<string, string> = {
   // Static: built once from constants, never grown.
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
+  "packages/core/src/memory-items.ts:USER_TEMPLATES":
+    "static, the two forms of the template OpenClaw writes as USER.md",
+  "packages/core/src/memory-items.ts:TEMPLATE": "static, the blocks of those two templates",
+  "packages/core/src/memory-items.ts:blocks>found":
+    "one call's blocks of one memory file, at most 256 KiB (`MAX_MEMORY_BYTES`), returned",
   "packages/core/src/bot-profile.ts:INSTRUCTION_FILES": "static, two workspace filenames",
   "packages/core/src/bot-names.ts:PLACEHOLDERS": "static, the template's two name placeholders",
   "packages/core/src/bot-names.ts:QUIET_TOOLS":
@@ -112,6 +117,19 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/machines.ts:PLACEMENT_PARTS": "static, the five parts of a bot's placement",
   "packages/core/src/machines.ts:readMachines>places":
     "one read's command place per listed bot, at most `MAX_BOTS`, gone when it returns",
+  "packages/core/src/bot-copy.ts:COPY_ITEMS": "static, the four items Duplicate can copy",
+  "packages/core/src/bot-copy.ts:COPY_ROWS": "static, the eleven rows of a copy",
+  "packages/core/src/bot-copy.ts:sourceValues>wanted":
+    "one copy's settings to write, at most six, gone when it returns",
+  "packages/core/src/bridge.ts:COPY_STATUSES": "static, the five words a copy's row can have",
+  "packages/core/src/bot-copy.ts:COPIED_LIMITS.tools.byProvider":
+    "static, the fixed list's shape for a tool policy by provider",
+  "packages/core/src/bot-copy.ts:COPIED_LIMITS.tools.codeMode":
+    "static, the fixed list's three shapes of code mode",
+  "packages/core/src/bot-copy.ts:COPIED_LIMITS.tools.swarm":
+    "static, the fixed list's two shapes of swarm",
+  "packages/core/src/bot-copy.ts:retryBotCopy>values.files":
+    "an import's retry, which writes no file: always empty, gone when it returns",
   "packages/core/src/accounts-engine.ts:complete>missing":
     "one creation's steps that did not land, at most four, gone when it returns",
   "packages/core/src/accounts-engine.ts:complete>errors":
@@ -180,6 +198,18 @@ const ALLOWED: Record<string, string> = {
     "static, an empty list copied on write",
   "packages/core/src/accounts.ts:initialAccountsState.modelsRefused":
     "static, an empty list copied on write",
+  "packages/core/src/gateway-settings.ts:SETTINGS_OWNED_ELSEWHERE":
+    "static, the design's twelve settings other parts of Clawtrate write",
+  "packages/core/src/gateway-settings.ts:SENSITIVE_KEY_PATTERNS":
+    "static, OpenClaw's seven key-name patterns for a secret",
+  "packages/core/src/gateway-settings.ts:NOT_SENSITIVE_SUFFIXES":
+    "static, OpenClaw's ten names that look like a secret and aren't",
+  "packages/core/src/gateway-settings.ts:initialGatewaySettings.staged":
+    "static, an empty list copied on write",
+  "packages/core/src/gateway-settings.ts:patchFor>replacePaths":
+    "one patch's arrays, at most the setting's value of MAX_SETTING_VALUE_CHARS",
+  "packages/core/src/gateway-settings.ts:write>save.current":
+    "an empty list in a save's record, bounded in the state by MAX_STAGED_SETTINGS",
   "packages/core/src/usage.ts:initialUsage.budgets": "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.counts": "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.limits.providers":

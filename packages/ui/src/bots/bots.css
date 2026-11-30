@@ -1439,6 +1439,141 @@ button.b-open > .icon {
   margin: 0 2px;
 }
 
+/* new: Duplicate <Bot> (section 24): the checklist with a line under each box, what is never
+   copied, then one row per write with the word its read-back gave. Rows wrap; nothing is cut. */
+.b-dialog[data-kind="copy"] .b-head h2 {
+  padding: 8px 0;
+  line-height: 1.35;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.b-copy-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.b-copy-checks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.b-copy-checks > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0 4px;
+}
+
+.b-copy-checks > li > .b-copy-check {
+  flex: 1;
+  min-width: 0;
+}
+
+.b-copy-checks > li + li .b-copy-check {
+  margin-top: 12px;
+}
+
+.b-copy-checks > li > .info-card {
+  flex-basis: 100%;
+}
+
+.b-copy-check input {
+  accent-color: var(--text);
+}
+
+.b-copy-line {
+  display: block;
+  margin: 2px 0 0;
+}
+
+.b-copy-leftout {
+  flex-basis: 100%;
+  margin: 2px 0 0 28px;
+}
+
+.b-copy-accounts {
+  flex-basis: 100%;
+  margin: 4px 0 0 28px;
+}
+
+.b-copy-accounts .b-copy-check {
+  margin-top: 8px;
+}
+
+.b-dialog[data-kind="copy"] .b-list,
+.b-copy-rows,
+.b-copy-check {
+  overflow-wrap: anywhere;
+}
+
+.b-copy-lead {
+  margin: 8px 0 0;
+}
+
+.b-copy-rows {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-md);
+  line-height: 1.45;
+}
+
+.b-copy-rows li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+/* The label keeps its width: what follows it wraps to the next line rather than splitting it. */
+.b-copy-row-label {
+  flex: 1 0 auto;
+  max-width: 100%;
+}
+
+.b-copy-row-word {
+  color: var(--text-muted);
+}
+
+.b-copy-rows li[data-status="written"] .b-copy-row-word,
+.b-copy-rows li[data-status="no-source"] .b-copy-row-word {
+  color: var(--text-faint);
+}
+
+.b-copy-rows li[data-status="changed"] .b-copy-row-word,
+.b-copy-rows li[data-status="unchecked"] .b-copy-row-word {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.b-copy-review {
+  margin-left: auto;
+}
+
+.b-copy-review-lines {
+  display: grid;
+  flex-basis: 100%;
+  gap: 2px;
+  color: var(--text-muted);
+}
+
+.b-copy-after {
+  margin: 12px 0 0;
+}
+
+.b-manage-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 2px 8px;
+}
+
 /* A bot's settings, in the Work pane ------------------------------------------- */
 
 /* The tab's groups: the Work pane's group word. */
@@ -2006,6 +2141,49 @@ button.b-open > .icon {
   overflow-wrap: anywhere;
 }
 
+/* Settings › OpenClaw's foot: changes waiting for one Save and restart (gateway-settings.md
+   sections 5 and 7). */
+.b-settings-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm);
+}
+
+.b-settings-foot-line,
+.b-settings-since {
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  overflow-wrap: anywhere;
+}
+
+.b-settings-foot-line:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+.b-settings-foot-row,
+.b-settings-since {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.b-settings-foot-row > span,
+.b-settings-since > span {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.b-settings-issue {
+  margin: 0;
+  color: var(--danger);
+}
+
 /* Settings › OpenClaw's parts, once there are two (gateway-settings.md section 3). */
 .b-parts {
   display: flex;
@@ -2053,6 +2231,30 @@ button.b-open > .icon {
   color: var(--warn);
 }
 
+/* Quiet hours' start and end (docs/design/notifications.md, section 7): two times side by side,
+   each with its name before it, under the switch. */
+.quiet-hours-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin-top: 8px;
+  padding: 0 4px;
+}
+
+.quiet-hours-time {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* Wide enough for a 12-hour clock's "10:00 PM" and the field's own clock mark. */
+.quiet-hours-time .input {
+  width: 168px;
+  height: 44px;
+}
+
 /* A bot's instructions (bots.md section 24): each file in a mono field of its own, its text drawn
    as text. A file shown, not edited (too long, or below admin), keeps its line breaks and scrolls
    inside its block. */
@@ -2093,28 +2295,4 @@ pre.instructions-text {
 .b-note pre.instructions-text {
   margin: 8px 0;
   max-height: 200px;
-}
-
-/* Quiet hours' start and end (docs/design/notifications.md, section 7): two times side by side,
-   each with its name before it, under the switch. */
-.quiet-hours-times {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-  margin-top: 8px;
-  padding: 0 4px;
-}
-
-.quiet-hours-time {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-}
-
-/* Wide enough for a 12-hour clock's "10:00 PM" and the field's own clock mark. */
-.quiet-hours-time .input {
-  width: 168px;
-  height: 44px;
 }

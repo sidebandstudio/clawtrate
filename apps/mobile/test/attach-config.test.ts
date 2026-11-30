@@ -23,7 +23,7 @@ describe("the app's configuration for files", () => {
       photosPermission: false,
       microphonePermission: false,
       cameraPermission:
-        "Clawtrate uses the camera when you choose Camera, to take a photo to send in a task.",
+        "Clawtrate uses the camera to scan a setup code or take a photo to send in a task.",
     });
     expect(
       Object.keys(app.expo.ios.infoPlist).filter((key) => key.endsWith("UsageDescription")),

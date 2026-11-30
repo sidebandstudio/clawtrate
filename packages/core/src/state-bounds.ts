@@ -17,6 +17,7 @@ import {
   MAX_DEVICE_REQUESTS,
   MAX_REPORTED_JSON_CHARS,
   PAIR_CODE_CHOICES,
+  type DeviceHolding,
   type DeviceRequest,
   type DeviceRequestsState,
 } from "./device-approval.ts";
@@ -64,6 +65,18 @@ import {
   type SignInStep,
   type StoredOrder,
 } from "./accounts.ts";
+import {
+  MAX_SETTING_ISSUE_CHARS,
+  MAX_SETTING_LABEL_CHARS,
+  MAX_SETTING_PATH_CHARS,
+  MAX_SETTING_REVISION_CHARS,
+  MAX_SETTING_VALUE_CHARS,
+  MAX_STAGED_SETTINGS,
+  type GatewaySettingsState,
+  type ReadValue,
+  type SettingsSave,
+  type StagedSetting,
+} from "./gateway-settings.ts";
 import {
   MAX_ROUTINE_TEXT_CHARS,
   MAX_ROUTINES,
@@ -1015,9 +1028,16 @@ export const DEVICE_REQUESTS: Bound = object<DeviceRequestsState>()({
       app: reported,
       remoteIp: reported,
       origin: reported,
+      originDigest: ID,
       roles: list(8, reported),
       scopes: list(16, reported),
       at: NUMBER,
+      repair: FLAG,
+      paired: object<DeviceHolding>()({
+        name: reported,
+        nameReported: FLAG,
+        scopes: list(16, reported),
+      }),
       blocked: ENUM,
       choices: list(PAIR_CODE_CHOICES, ENUM),
       spent: FLAG,
@@ -1114,6 +1134,53 @@ const providerLimit = object<ProviderLimit>()({
   windows: list(MAX_LIMIT_WINDOWS, limitWindow),
   error: limitText,
 });
+/** OpenClaw's settings (`gateway-settings.ts`): the waiting edits and the last write. */
+const settingText = text(MAX_SETTING_PATH_CHARS + 2);
+const settingLabel = text(MAX_SETTING_LABEL_CHARS + 2);
+const settingValue = json(MAX_SETTING_VALUE_CHARS);
+const readValue = object<ReadValue>()({ value: settingValue, set: FLAG });
+export const GATEWAY_SETTINGS: Bound = object<GatewaySettingsState>()({
+  gatewayId: ID,
+  staged: list(
+    MAX_STAGED_SETTINGS,
+    object<StagedSetting>()({
+      path: settingText,
+      label: settingLabel,
+      value: settingValue,
+      baseline: readValue,
+      since: readValue,
+      issue: text(MAX_SETTING_ISSUE_CHARS + 2),
+    }),
+  ),
+  save: object<SettingsSave>()({
+    id: ID,
+    status: ENUM,
+    written: list(
+      MAX_STAGED_SETTINGS,
+      object<SettingsSave["written"][number]>()({
+        path: settingText,
+        label: settingLabel,
+        value: settingValue,
+      }),
+    ),
+    restart: FLAG,
+    current: list(
+      MAX_STAGED_SETTINGS,
+      object<SettingsSave["current"][number]>()({
+        path: settingText,
+        label: settingLabel,
+        value: settingValue,
+        set: FLAG,
+      }),
+    ),
+    acknowledged: FLAG,
+    revision: text(MAX_SETTING_REVISION_CHARS + 2),
+    error: text(MAX_SETTING_ISSUE_CHARS + 2),
+    at: NUMBER,
+    gatewayId: ID,
+  }),
+});
+
 export const USAGE: Bound = object<UsageState>()({
   budgetsStatus: ENUM,
   budgets: list(MAX_BUDGETS, budget),
@@ -1742,6 +1809,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   showOtherToolSessions: FLAG,
   showGatewayBot: FLAG,
   usage: USAGE,
+  gatewaySettings: GATEWAY_SETTINGS,
   botNames: list(MAX_BOTS, nameLine),
   botNameRecord: object<NonNullable<ClawtrateState["botNameRecord"]>>()({
     stamp: object<NameLine["stamp"]>()({ gatewayId: ID, target: NUMBER }),

@@ -27,7 +27,7 @@ export const shownStamp = (
 
 /**
  * Where the bots shown now were read, for a write that changes one of them (its name or label,
- * bots.md section 24): the bot list's own read (`discovery.botsRead`), and only while that read is
+ * bots.md section 25): the bot list's own read (`discovery.botsRead`), and only while that read is
  * of the connection live now (its target, its socket and its gateway) and the gateway has named
  * itself. Null otherwise: then nothing that edits a bot is offered, and a field already open sends
  * nothing.

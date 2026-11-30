@@ -38,8 +38,10 @@ import { Connect } from "./Connect.tsx";
 import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { UpdateOpenClawNote } from "./UpdateOpenClaw.tsx";
+import { copyOffer, copyUnavailable } from "./copy-words.ts";
 import { ManageGroup } from "./DeleteBot.tsx";
 import { connectionKey, RunsOnPage, RunsOnRow, usePlacement } from "../machines/RunsOn.tsx";
+import { DesktopState, type DesktopKept } from "../machines/DesktopState.tsx";
 import { BotMemory, MemoryRow } from "../memory/BotMemory.tsx";
 import { BotInstructions, InstructionsRow } from "./Instructions.tsx";
 import { StartTasksRow } from "./StartTasks.tsx";
@@ -129,6 +131,7 @@ export function BotSettings({
   usagePage = null,
   extraGroups = null,
   onDeleteBot = null,
+  onDuplicateBot = null,
 }: {
   bot: Bot;
   accounts: AccountsState;
@@ -145,6 +148,8 @@ export function BotSettings({
   extraGroups?: ReactNode;
   /** Opens Delete bot… for this bot; absent where the host offers no delete. */
   onDeleteBot?: (() => void) | null;
+  /** Opens Duplicate <Bot> for this bot; absent where the host offers no copy. */
+  onDuplicateBot?: (() => void) | null;
 }) {
   const bridge = useBridge();
   const [view, setView] = useState<View>("main");
@@ -206,6 +211,16 @@ export function BotSettings({
     visible && (view === "main" || view === "runs"),
   );
   const nameOf = (id: string) => bots.find((each) => each.id === id)?.name ?? id;
+  // The gateway desktop's failed prepare, kept while these settings live for this bot on this
+  // connection, and each opening of the page where it shows.
+  const desktopFor = `${bot.id}\n${connectionKey(connection)}`;
+  const [desktopKept, setDesktopKept] = useState<{ key: string; kept: DesktopKept }>({
+    key: desktopFor,
+    kept: null,
+  });
+  const keptNow = desktopKept.key === desktopFor ? desktopKept.kept : null;
+  const runsOpen = visible && view === "runs";
+  const [runsShowing, setRunsShowing] = useState(0);
 
   // The tab reads the accounts when it is first shown, and again, once, for a bot the
   // last read did not have (one another client made since).
@@ -396,6 +411,21 @@ export function BotSettings({
           granted={granted}
           announce={announce}
           onBack={() => go("main", "[data-bs='runs-on']")}
+          desktop={
+            <DesktopState
+              bridge={bridge}
+              botId={bot.id}
+              online={runsOpen && connection.status === "connected"}
+              showing={runsShowing}
+              kept={keptNow}
+              onKeep={(next) =>
+                setDesktopKept((before) => ({
+                  key: desktopFor,
+                  kept: next(before.key === desktopFor ? before.kept : null),
+                }))
+              }
+            />
+          }
         />
       </div>
     );
@@ -453,6 +483,7 @@ export function BotSettings({
       onOpen={() => {
         // The page reads the gateway each time it opens.
         placement.reload();
+        setRunsShowing((n) => n + 1);
         go("runs");
       }}
     />
@@ -494,7 +525,12 @@ export function BotSettings({
         {extraGroups}
         {runsOnRow}
         <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
-        <ManageGroup bot={bot} onDelete={onDeleteBot} />
+        <ManageGroup
+          bot={bot}
+          onDelete={onDeleteBot}
+          onDuplicate={onDuplicateBot}
+          duplicateReason={copyUnavailable(name, copyOffer(connection, info))}
+        />
       </div>
     );
   }
@@ -668,7 +704,12 @@ export function BotSettings({
         {extraGroups}
         {runsOnRow}
         <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
-        <ManageGroup bot={bot} onDelete={onDeleteBot} />
+        <ManageGroup
+          bot={bot}
+          onDelete={onDeleteBot}
+          onDuplicate={onDuplicateBot}
+          duplicateReason={copyUnavailable(name, copyOffer(connection, info))}
+        />
         {foot}
       </div>
     );

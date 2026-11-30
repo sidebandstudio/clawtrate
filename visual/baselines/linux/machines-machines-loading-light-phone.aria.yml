@@ -99,6 +99,7 @@
     - heading "Runs on" [level=3]
     - 'button "Where Otto runs: Reading…. Open."': Where Otto runs Reading…
     - heading "Manage" [level=3]
+    - button "Duplicate…"
     - button "Delete bot…"
   - status
 - status

@@ -21,13 +21,26 @@ const native = vi.hoisted(() => ({
   state: null as ClawtrateState | null,
   reduce: true,
   read: vi.fn(),
-  gateways: [],
+  gateways: [] as { url: string }[],
+  appChanged: null as ((status: string) => void) | null,
+  cancelSetup: vi.fn(async () => {}),
 }));
 
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
   StatusBar: "StatusBar",
+  AppState: {
+    currentState: "active",
+    addEventListener: (_: string, callback: (status: string) => void) => {
+      native.appChanged = callback;
+      return {
+        remove: () => {
+          native.appChanged = null;
+        },
+      };
+    },
+  },
   useColorScheme: () => "light",
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
@@ -40,9 +53,13 @@ vi.mock("../src/reads.ts", () => ({ usePhoneReads: () => ({ seen: {}, onRead: na
 vi.mock("../src/runtime.ts", async () => ({
   RuntimeContext: (await import("react")).createContext(null),
   startRuntime: () => ({}),
-  useRuntime: () => ({
-    gateways: { store: { entries: () => native.gateways, subscribe: () => () => {} } },
-  }),
+  useRuntime: (() => {
+    const setupCodes = { cancel: native.cancelSetup };
+    return () => ({
+      setupCodes,
+      gateways: { store: { entries: () => native.gateways, subscribe: () => () => {} } },
+    });
+  })(),
   useClawtrateState: () => native.state,
 }));
 vi.mock("../src/window-shape.tsx", () => ({
@@ -55,6 +72,7 @@ vi.mock("../src/screens/Connect.tsx", () => ({
   Pairing: "Pairing",
   Protocol: "Protocol",
   Setup: "Setup",
+  SetupCodeEntry: "SetupCodeEntry",
   Welcome: "Welcome",
 }));
 vi.mock("../src/screens/Settings.tsx", () => ({ Settings: "Settings" }));
@@ -233,6 +251,8 @@ afterEach(async () => {
   native.shape = null;
   native.state = null;
   native.reduce = true;
+  native.gateways = [];
+  native.cancelSetup.mockClear();
 });
 
 describe("F-618: the left-edge back gesture", () => {
@@ -385,6 +405,89 @@ describe("F-618: the left-edge back gesture", () => {
     expect(host(root, "NewTask")).toHaveLength(1);
     await goBack(swipeHandlers(root)[0]!);
     expect(host(root, "BotTasks")).toHaveLength(1);
+  });
+
+  it("F-230 F-507: Back and the edge swipe return from Add gateway to Gateways", async () => {
+    const { root } = await shell();
+    await press(host(root, "Settings")[0]!, "onAddGateway");
+    const add = () => host(root, "Welcome")[0]!;
+    expect(add().props.onBack).toBeTypeOf("function");
+    await act(async () => add().props.onCode("paste"));
+    const code = host(root, "SetupCodeEntry")[0]!;
+    expect(code.props.source).toBe("paste");
+    await press(code, "onBack");
+    await goBack(swipeHandlers(root)[0]!);
+    expect(host(root, "GatewaysPage")).toHaveLength(1);
+
+    await press(host(root, "GatewaysPage")[0]!, "onAdd");
+    await press(add(), "onConnect");
+    const address = host(root, "Address")[0]!;
+    expect(address.props.adding).toBe(true);
+    await press(address, "onBack");
+    expect(host(root, "GatewaysPage")).toHaveLength(1);
+
+    await press(host(root, "GatewaysPage")[0]!, "onAdd");
+    await press(add(), "onBack");
+    await goBack(swipeHandlers(root)[0]!);
+    expect(host(root, "Home")).toHaveLength(1);
+  });
+
+  it("F-507: background cancels an active code attempt and returns to Welcome", async () => {
+    native.state = initialState;
+    const { root } = await draw();
+    await act(async () => host(root, "Welcome")[0]!.props.onCode("paste"));
+    await press(host(root, "SetupCodeEntry")[0]!, "onConnect");
+    await act(async () => native.appChanged?.("inactive"));
+    expect(native.cancelSetup).not.toHaveBeenCalled();
+    await act(async () => native.appChanged?.("background"));
+    expect(native.cancelSetup).toHaveBeenCalledOnce();
+    expect(host(root, "Welcome")).toHaveLength(1);
+  });
+
+  it("F-507: the pairing edge swipe cancels the active code attempt", async () => {
+    native.state = initialState;
+    const renderer = await draw();
+    const { root } = renderer;
+    await act(async () => host(root, "Welcome")[0]!.props.onCode("paste"));
+    await press(host(root, "SetupCodeEntry")[0]!, "onConnect");
+    native.state = {
+      ...initialState,
+      connection: { ...initialState.connection, target: 1, status: "connecting" },
+    };
+    await act(async () => renderer.update(createElement(App, {})));
+    expect(host(root, "Setup")).toHaveLength(1);
+    await goBack(swipeHandlers(root)[0]!);
+    expect(native.cancelSetup).toHaveBeenCalledOnce();
+    expect(host(root, "Setup")[0]!.props.onCodeBack).toBeUndefined();
+  });
+
+  it("F-507: the saved-pairing outcome goes to the gateway list", async () => {
+    native.state = initialState;
+    native.gateways = [{ url: "wss://gateway.example.test" }];
+    const { root } = await draw();
+    await act(async () => host(root, "Welcome")[0]!.props.onCode("paste"));
+    const entry = host(root, "SetupCodeEntry")[0]!;
+    await press(entry, "onConnect");
+    await act(async () => entry.props.onFailure("pairing-appeared"));
+    await press(host(root, "Setup")[0]!, "onSavedGateway");
+    expect(host(root, "GatewaysPage")).toHaveLength(1);
+  });
+
+  it("F-230 F-507: Connect keeps its Gateways link alongside the setup choices", async () => {
+    native.state = {
+      ...initialState,
+      connection: { ...initialState.connection, status: "disconnected" },
+    };
+    native.gateways = [{ url: "wss://gateway.example.test" }];
+    const { root } = await draw();
+    const welcome = host(root, "Welcome")[0]!;
+    expect(welcome.props.onCode).toBeTypeOf("function");
+    const link = welcome.props.gatewayLink.props.children[1];
+    expect(link.props.testID).toBe("connect-gateways");
+    await act(async () => link.props.onPress({ nativeEvent: {} }));
+    expect(host(root, "GatewaysPage")).toHaveLength(1);
+    await goBack(swipeHandlers(root)[0]!);
+    expect(host(root, "Welcome")).toHaveLength(1);
   });
 
   it("reveals the same covered chat and Search results, then returns to Home", async () => {

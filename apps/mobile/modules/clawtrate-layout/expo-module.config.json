@@ -1,7 +1,7 @@
 {
   "platforms": ["apple"],
   "apple": {
-    "modules": ["ClawtrateLayoutModule"],
+    "modules": ["ClawtrateLayoutModule", "ClawtrateBarModule"],
     "appDelegateSubscribers": ["ClawtrateOrientation"]
   }
 }

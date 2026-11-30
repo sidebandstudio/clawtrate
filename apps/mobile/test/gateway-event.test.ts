@@ -46,6 +46,7 @@ vi.mock("react", async (load) => ({
   useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
   useLayoutEffect: () => {},
 }));
+vi.mock("../src/components/VerticalBar.tsx", () => ({ useVerticalBar: () => false }));
 vi.mock("react-native", () => ({
   Pressable: "Pressable",
   Text: "Text",

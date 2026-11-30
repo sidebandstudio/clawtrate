@@ -1,4 +1,4 @@
-// A bot's name and label edited where they are shown (bots.md section 24; F-026, F-038, F-039):
+// A bot's name and label edited where they are shown (bots.md section 25; F-026, F-038, F-039):
 // a double-click on a bot's name in the sidebar makes it a field in the row; the Work pane's name
 // and label are buttons on admin that turn into a field in place, the label's empty state "Add a
 // label" in grey. Enter saves, Escape leaves it, a click away saves; what can't be saved stays in
@@ -336,5 +336,86 @@ test.describe("bot edit behaviour", () => {
     await page.keyboard.press("Escape");
     await expect(name).toBeFocused();
     expect(await sent(page, "renameBot")).toEqual([]);
+  });
+});
+
+/** The Work drawer (a 1100 px window) opened by keyboard, focus on its Close. */
+async function openDrawer(page: Page) {
+  await page.getByRole("button", { name: "Show work panel" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Close work panel" }).last()).toBeFocused();
+}
+/** What holds focus: its name, else its role. */
+const focusName = (page: Page) =>
+  page.evaluate(() => {
+    const active = document.activeElement as HTMLElement;
+    return active.getAttribute("aria-label") ?? active.getAttribute("role") ?? active.tagName;
+  });
+
+test.describe("the Work drawer and Escape", () => {
+  test.use({ viewport: { width: 1100, height: 700 } });
+
+  for (const [access, controls] of [
+    [
+      "admin",
+      [
+        "Change Otto's picture",
+        "Otto. Rename",
+        "Change Otto's label, home server operations",
+        "tab",
+        "About this task's model",
+        "Model: dev-1",
+        "Effort: Medium",
+      ],
+    ],
+    ["read", ["About changing Otto's name", "tab", "About this task's model"]],
+  ] as const) {
+    test(`Escape closes the nearest thing open: from each control of the drawer's top and Details, the drawer, after the card of an i that focus opened (${access})`, async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=${access}&taskmodel=set`, "dark");
+      const shell = page.locator(".shell");
+      if ((await shell.getAttribute("data-panel")) === "open") await page.keyboard.press("Escape");
+      const reached: string[] = [];
+      // Every stop Tab reaches, until it comes round to Close again.
+      for (let stops = 1; stops < 20; stops += 1) {
+        await openDrawer(page);
+        for (let i = 0; i < stops; i += 1) await page.keyboard.press("Tab");
+        const name = await focusName(page);
+        if (name === "Close work panel") break;
+        reached.push(name);
+        // An "i" opens its card on focus (F-613): the first Escape puts the card away only.
+        const active = page.locator(":focus");
+        if ((await active.getAttribute("aria-expanded")) === "true" && name.startsWith("About ")) {
+          await page.keyboard.press("Escape");
+          await expect(active, `the card of ${name}`).toHaveAttribute("aria-expanded", "false");
+          await expect(shell, `the drawer, after the card of ${name}`).toHaveAttribute(
+            "data-panel",
+            "open",
+          );
+        }
+        await page.keyboard.press("Escape");
+        await expect(shell, `Escape from ${name}`).toHaveAttribute("data-panel", "closed");
+        await expect(page.getByRole("button", { name: "Show work panel" })).toBeFocused();
+      }
+      expect(reached).toEqual(expect.arrayContaining([...controls]));
+    });
+  }
+
+  test("a card opened by pressing its i is closed by the first Escape, the drawer by the next", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&access=read&taskmodel=set`, "dark");
+    const shell = page.locator(".shell");
+    if ((await shell.getAttribute("data-panel")) === "open") await page.keyboard.press("Escape");
+    await openDrawer(page);
+    await page.getByRole("button", { name: "About this task's model" }).press("Enter");
+    const card = page.locator("#task-model-info");
+    await expect(card).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(card).toBeHidden();
+    await expect(shell).toHaveAttribute("data-panel", "open");
+    await page.keyboard.press("Escape");
+    await expect(shell).toHaveAttribute("data-panel", "closed");
   });
 });

@@ -46,7 +46,12 @@ import { allowRefProblem, withoutProfile } from "./model-allow.ts";
 import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
 import type { MachineFacts } from "./machine.ts";
 import { FULL_SCOPES } from "./scopes.ts";
-import { plainDecision, type DeviceDecision, type DeviceListRead } from "./device-approval.ts";
+import {
+  plainDecision,
+  type DeviceDecision,
+  type DeviceListRead,
+  type ShownRequest,
+} from "./device-approval.ts";
 import type { PhoneCodeAnswer, PhoneCodeRead, PhoneCodeRemoval } from "./phone-code.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
@@ -59,7 +64,13 @@ import {
 import { MAX_TASK_LABEL_CHARS, type ArchivedList, type ArchiveResult } from "./task-actions.ts";
 import { MAX_MESSAGE_LINE_CHARS, MAX_NAME_CHARS, MAX_PHONE_CODE_ID_CHARS } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
-import type { ClawtrateState, GatewayStamp, PhoneStamp, TranscriptItem } from "./types.ts";
+import type {
+  ClawtrateState,
+  GatewayStamp,
+  PhoneStamp,
+  ReadStamp,
+  TranscriptItem,
+} from "./types.ts";
 import type { MissingStep } from "./accounts.ts";
 import type { InstallAction, SetupHost, SetupOffer } from "./setup.ts";
 import {
@@ -97,6 +108,14 @@ import {
 import type { MenuRow } from "./composer-menus.ts";
 import type { UsageBusy, UsageReport } from "./usage-engine.ts";
 import {
+  holdsSecret,
+  MAX_SETTING_LABEL_CHARS,
+  settingPathProblem,
+  type ReadValue,
+  type SettingsStamp,
+  type SettingValue,
+} from "./gateway-settings.ts";
+import {
   MAX_ROUTINE_NAME_CHARS,
   validTimeZone,
   type BudgetChange,
@@ -123,6 +142,18 @@ import {
   type BotDeleteRead,
   type BotDeleteReview,
 } from "./bot-delete.ts";
+import {
+  COPY_ITEMS,
+  COPY_ROWS,
+  MAX_COPY_SETTING_CHARS,
+  MAX_COPY_SHOWN_CHARS,
+  type BotCopyOutcome,
+  type BotCopySource,
+  type CopyItem,
+  type CopyPlan,
+  type CopyRow,
+  type CopyRowStatus,
+} from "./bot-copy.ts";
 
 export type BridgeCommand =
   | { type: "connect"; url: string; token?: string | null }
@@ -475,6 +506,30 @@ export type BridgeCommand =
     }
   | { type: "putBackModelDefaults"; stamp: GatewayStamp; changeId: string; restart?: boolean }
   /**
+   * Settings › OpenClaw (gateway-settings.md sections 5 and 7): one edit of one setting, with the
+   * value its control was drawn from, on the connection the screen was drawn on.
+   */
+  | {
+      type: "changeGatewaySetting";
+      path: string;
+      value: SettingValue;
+      shown: ReadValue;
+      label?: string;
+      stamp: SettingsStamp;
+    }
+  /** Save and restart: every waiting edit, in one write, on the connection the screen showed. */
+  | { type: "saveGatewaySettings"; stamp: SettingsStamp }
+  | { type: "discardGatewaySettings" }
+  /** Keep one value of the conflict the screen showed: the other device's and the edit's own. */
+  | {
+      type: "settleGatewaySetting";
+      path: string;
+      keep: "mine" | "theirs";
+      since: ReadValue;
+      value: SettingValue;
+      stamp: SettingsStamp;
+    }
+  /**
    * Put back the model a setup sign-in gave a bot (#932): `before` again, only while the bot still
    * has `after`.
    */
@@ -530,7 +585,7 @@ export type BridgeCommand =
   | { type: "undoBotName"; botId: string; run: string; from: string; stamp: GatewayStamp }
   | { type: "dismissBotName"; botId: string; run: string; stamp: GatewayStamp }
   /**
-   * The person's own edits where a bot is shown (bots.md section 24): a name, through the one
+   * The person's own edits where a bot is shown (bots.md section 25): a name, through the one
    * rename path with its record and Undo, and a label (empty takes it away). `seen` is what the
    * field started from: nothing is sent once the gateway holds another.
    */
@@ -722,6 +777,19 @@ export type BridgeCommand =
       /** Answer without the gateway's words (Connect a phone's sheet, F-506). */
       plain?: true;
     }
+  /**
+   * Approve a device already paired that asks for more, whose sheet showed it holding `holds` and
+   * asking to add `adds`. No code: the gateway ties the request to that device.
+   */
+  | {
+      type: "approveMoreAccess";
+      requestId: string;
+      /** The request exactly as the sheet showed it: the press is bound to it. */
+      shown: ShownRequest;
+      listedOn: number;
+      stamp: GatewayStamp;
+      plain?: true;
+    }
   | {
       type: "refuseDevice";
       requestId: string;
@@ -744,7 +812,29 @@ export type BridgeCommand =
       deleteFiles: boolean;
       reviewed: BotDeleteReview;
       typed: string;
-    };
+    }
+  // Duplicating a bot (`bot-copy.ts`). The read is `operator.read`; the writes need admin.
+  /** What Duplicate lists of a bot, read now. */
+  | { type: "readBotCopy"; botId: string }
+  /**
+   * Make the copy: `stamp` is where the dialog read, `copy` what the person ticked, and `account`
+   * the account chosen for a model whose own account the source keeps alone (null: none).
+   */
+  | {
+      type: "duplicateBot";
+      botId: string;
+      /** With the connection it was read on: a press after a reconnect sends nothing. */
+      stamp: ReadStamp;
+      name: string;
+      copy: CopyItem[];
+      account?: string | null;
+    }
+  /** Check again: the copy's rows read again, nothing written. */
+  | { type: "checkBotCopy"; plan: CopyPlan }
+  /** Try again: the rows still at their starting values written once more. */
+  | { type: "retryBotCopy"; plan: CopyPlan }
+  /** Check again after a create whose answer didn't come: the bot list, read. */
+  | { type: "findBotCopy"; name: string; stamp: ReadStamp };
 
 /** What each command answers with. */
 export type BridgeResultFor<C extends BridgeCommand> = C extends { type: "listTaskModels" }
@@ -754,7 +844,7 @@ export type BridgeResultFor<C extends BridgeCommand> = C extends { type: "listTa
     : BridgeResultDevices<C>;
 
 type BridgeResultDevices<C extends BridgeCommand> = C extends {
-  type: "approveDevice" | "refuseDevice";
+  type: "approveDevice" | "approveMoreAccess" | "refuseDevice";
 }
   ? DeviceDecision
   : C extends { type: "takeDevicePrompt" }
@@ -771,17 +861,23 @@ type BridgeResultDevices<C extends BridgeCommand> = C extends {
 
 type BridgeResultStart<C extends BridgeCommand> = C extends { type: "changeNotRunComputerUse" }
   ? ComputerUseChange
-  : C extends { type: "readBotDelete" }
-    ? BotDeleteRead
-    : C extends { type: "deleteBot" }
-      ? BotDeleteOutcome
-      : C extends { type: "undoSkillChange" }
-        ? { undone: boolean }
-        : C extends { type: "attachLibrarySkill" }
-          ? { command: string | null }
-          : C extends { type: "detachLibrarySkill" }
-            ? { detached: boolean }
-            : BridgeResultRest<C>;
+  : C extends { type: "readBotCopy" }
+    ? BotCopySource
+    : C extends { type: "duplicateBot" | "findBotCopy" }
+      ? BotCopyOutcome
+      : C extends { type: "checkBotCopy" | "retryBotCopy" }
+        ? CopyPlan
+        : C extends { type: "readBotDelete" }
+          ? BotDeleteRead
+          : C extends { type: "deleteBot" }
+            ? BotDeleteOutcome
+            : C extends { type: "undoSkillChange" }
+              ? { undone: boolean }
+              : C extends { type: "attachLibrarySkill" }
+                ? { command: string | null }
+                : C extends { type: "detachLibrarySkill" }
+                  ? { detached: boolean }
+                  : BridgeResultRest<C>;
 
 type BridgeResultRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
   ? { messageId: string }
@@ -1158,6 +1254,39 @@ function configuredModel(provider: string, value: unknown): string {
   return value;
 }
 
+/** A config key a command names (`settingPathProblem`). */
+function settingPath(value: unknown): string {
+  if (typeof value !== "string" || settingPathProblem(value) !== null)
+    throw new Error("invalid setting");
+  return value;
+}
+
+/** A setting's name as the screen shows it: one line, bounded. */
+function settingLabel(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.length > MAX_SETTING_LABEL_CHARS ||
+    [...value].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f)
+  )
+    throw new Error("invalid setting name");
+  return value;
+}
+
+/** A setting's value: JSON of at most `MAX_SETTING_VALUE_CHARS`, never the redaction marker. */
+/**
+ * A setting's value as these commands take it: a switch's `true` or `false`, or one plain value of
+ * a choice (a short text or a number). No object, list or free text crosses for a setting.
+ */
+function settingValueOf(value: unknown): SettingValue {
+  if (
+    typeof value === "boolean" ||
+    (typeof value === "number" && Number.isFinite(value)) ||
+    (typeof value === "string" && value.length <= MAX_SETTING_LABEL_CHARS && !holdsSecret(value))
+  )
+    return value;
+  throw new Error("invalid setting value");
+}
+
 function id(value: unknown, what: string): string {
   if (
     typeof value !== "string" ||
@@ -1229,6 +1358,48 @@ function deleteReview(value: unknown): BotDeleteReview {
     folder,
     sharedWith: review.sharedWith.map((v) => shortText(v, MAX_SHOWN_NAME_CHARS, "name")),
     sharedOmitted: count(review.sharedOmitted, Number.MAX_SAFE_INTEGER, "count"),
+  };
+}
+
+const COPY_STATUSES: readonly CopyRowStatus[] = [
+  "written",
+  "starting",
+  "changed",
+  "unchecked",
+  "no-source",
+  "too-large",
+];
+
+/** A copy's plan as the dialog sends it back, field by field. */
+function copyPlan(value: unknown): CopyPlan {
+  const plan = record(value, "copy");
+  if (!Array.isArray(plan.rows) || plan.rows.length > COPY_ROWS.length)
+    throw new Error("invalid rows");
+  // A value compared is a setting's JSON or a SHA-256; one shown is cut for display.
+  const compared = (v: unknown) => shortText(v, MAX_COPY_SETTING_CHARS, "value");
+  const shownText = (v: unknown) => shortText(v, MAX_COPY_SHOWN_CHARS + 1, "value");
+  const keys = new Set<string>();
+  const rows = plan.rows.map((each): CopyRow => {
+    const row = record(each, "row");
+    const key = oneOf(row.key, COPY_ROWS, "row");
+    if (keys.has(key)) throw new Error("invalid rows");
+    keys.add(key);
+    return {
+      key,
+      status: oneOf(row.status, COPY_STATUSES, "status"),
+      requested: shortText(row.requested, MAX_COPY_SHOWN_CHARS + MAX_SHOWN_NAME_CHARS, "value"),
+      start: nullable(row.start, shownText),
+      observed: nullable(row.observed, shownText),
+      want: compared(row.want),
+      from: nullable(row.from, compared),
+    };
+  });
+  return {
+    stamp: readStampOf(plan.stamp),
+    sourceId: botId(plan.sourceId),
+    botId: botId(plan.botId),
+    name: shortText(plan.name, MAX_SHOWN_NAME_CHARS, "name"),
+    rows,
   };
 }
 
@@ -1429,6 +1600,17 @@ function oneOf<T extends string>(value: unknown, options: readonly T[], what: st
   return value as T;
 }
 
+/** A read stamp (`ReadStamp`): the gateway stamp and the connection's start it was read on. */
+function readStampOf(value: unknown): ReadStamp {
+  const stamp = record(value, "read stamp");
+  return {
+    ...gatewayStampOf(stamp),
+    connectedAt: nullable(stamp.connectedAt, (v) =>
+      count(v, Number.MAX_SAFE_INTEGER, "connection"),
+    ),
+  };
+}
+
 /** Where a screen was read (`GatewayStamp`): the gateway's identity, or null, and the host's target. */
 function gatewayStampOf(value: unknown): GatewayStamp {
   const stamp = record(value, "gateway stamp");
@@ -1474,6 +1656,14 @@ function setupIdOf(value: unknown): string {
 /** Whether a device decision is to come back without the gateway's words. */
 const plainOf = (command: Record<string, unknown>): { plain?: true } =>
   command.plain === true ? { plain: true } : {};
+
+/** A setting's value as a screen showed it, and whether the config held it. */
+function readValueOf(value: unknown): ReadValue {
+  const shown = record(value, "shown value");
+  if (typeof shown.set !== "boolean") throw new Error("invalid shown value");
+  // A setting the config doesn't hold reads as null.
+  return { value: shown.set ? settingValueOf(shown.value) : null, set: shown.set };
+}
 
 function routineFields(value: Record<string, unknown>): RoutineFields {
   return {
@@ -1705,6 +1895,31 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     }
+    case "changeGatewaySetting": {
+      const value = settingValueOf(command.value);
+      return {
+        type: "changeGatewaySetting",
+        path: settingPath(command.path),
+        value,
+        shown: readValueOf(command.shown),
+        ...(command.label === undefined ? {} : { label: settingLabel(command.label) }),
+        stamp: phoneStampOf(command.stamp),
+      };
+    }
+    case "saveGatewaySettings":
+      return { type: "saveGatewaySettings", stamp: phoneStampOf(command.stamp) };
+    case "discardGatewaySettings":
+      return { type: "discardGatewaySettings" };
+    case "settleGatewaySetting":
+      if (command.keep !== "mine" && command.keep !== "theirs") throw new Error("invalid choice");
+      return {
+        type: "settleGatewaySetting",
+        path: settingPath(command.path),
+        keep: command.keep,
+        since: readValueOf(command.since),
+        value: settingValueOf(command.value),
+        stamp: phoneStampOf(command.stamp),
+      };
     case "putBackModelDefaults":
       return {
         type: "putBackModelDefaults",
@@ -2502,6 +2717,33 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
             : id(command.baseHash, "hash"),
       };
     }
+    case "readBotCopy":
+      return { type: "readBotCopy", botId: botId(command.botId) };
+    case "duplicateBot": {
+      if (!Array.isArray(command.copy) || command.copy.length > COPY_ITEMS.length)
+        throw new Error("invalid copy");
+      const copy = command.copy.map((each) => oneOf(each, COPY_ITEMS, "copy"));
+      return {
+        type: "duplicateBot",
+        botId: botId(command.botId),
+        stamp: readStampOf(command.stamp),
+        name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),
+        copy: [...new Set(copy)],
+        ...(command.account === undefined
+          ? {}
+          : { account: nullable(command.account, (v) => id(v, "account")) }),
+      };
+    }
+    case "checkBotCopy":
+      return { type: "checkBotCopy", plan: copyPlan(command.plan) };
+    case "retryBotCopy":
+      return { type: "retryBotCopy", plan: copyPlan(command.plan) };
+    case "findBotCopy":
+      return {
+        type: "findBotCopy",
+        name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),
+        stamp: readStampOf(command.stamp),
+      };
     case "readBotDelete":
       return { type: "readBotDelete", botId: botId(command.botId) };
     case "deleteBot":
@@ -2583,6 +2825,32 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         requestId: id(command.requestId, "request"),
         code: shortText(command.code, 16, "code"),
         scopes: command.scopes.map((scope) => oneOf(scope, FULL_SCOPES, "scope")),
+        listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "listedOn"),
+        stamp: gatewayStampOf(command.stamp),
+        ...plainOf(command),
+      };
+    }
+    case "approveMoreAccess": {
+      const listOf = <T extends string>(value: unknown, options: readonly T[], what: string) => {
+        if (!Array.isArray(value) || value.length > options.length)
+          throw new Error(`invalid ${what}`);
+        return value.map((each) => oneOf(each, options, what));
+      };
+      const shown = record(command.shown, "request");
+      const digest = shown.originDigest;
+      if (digest !== null && (typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest)))
+        throw new Error("invalid origin");
+      return {
+        type: "approveMoreAccess",
+        requestId: id(command.requestId, "request"),
+        shown: {
+          deviceId: id(shown.deviceId, "device"),
+          publicKey: id(shown.publicKey, "key"),
+          roles: listOf(shown.roles, ["operator"] as const, "role"),
+          scopes: listOf(shown.scopes, FULL_SCOPES, "scope"),
+          originDigest: digest,
+          holds: listOf(shown.holds, FULL_SCOPES, "scope"),
+        },
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "listedOn"),
         stamp: gatewayStampOf(command.stamp),
         ...plainOf(command),
@@ -2923,6 +3191,26 @@ class ViewerSession implements BridgeSession {
         );
       case "putBackModelDefaults":
         return client.putBackModelDefaults(command.stamp, command.changeId, command.restart);
+      case "changeGatewaySetting":
+        return client.changeGatewaySetting(
+          command.path,
+          command.value,
+          command.shown,
+          command.stamp,
+          command.label,
+        );
+      case "saveGatewaySettings":
+        return client.saveGatewaySettings(command.stamp);
+      case "discardGatewaySettings":
+        return client.discardGatewaySettings();
+      case "settleGatewaySetting":
+        return client.settleGatewaySetting(
+          command.path,
+          command.keep,
+          command.since,
+          command.value,
+          command.stamp,
+        );
       case "putBackModel":
         return client.putBackModel(command.botId, command.before, command.after, command.stamp);
       case "setBotEffort":
@@ -3318,6 +3606,25 @@ class ViewerSession implements BridgeSession {
         );
       case "setBotWorkspace":
         return client.setBotWorkspace(command.botId, command.path);
+      case "readBotCopy":
+        return client.readBotCopy(command.botId);
+      case "duplicateBot":
+        return client.duplicateBot(
+          {
+            botId: command.botId,
+            stamp: command.stamp,
+            name: command.name,
+            copy: command.copy,
+            ...(command.account === undefined ? {} : { account: command.account }),
+          },
+          { owner },
+        );
+      case "checkBotCopy":
+        return client.checkBotCopy(command.plan);
+      case "retryBotCopy":
+        return client.retryBotCopy(command.plan, { owner });
+      case "findBotCopy":
+        return client.findBotCopy(command.name, command.stamp);
       case "readBotDelete":
         return client.readBotDelete(command.botId);
       case "deleteBot":
@@ -3372,6 +3679,16 @@ class ViewerSession implements BridgeSession {
             command.stamp,
           ),
         );
+      case "approveMoreAccess":
+        return plainly(
+          command.plain,
+          client.approveMoreAccess(
+            command.requestId,
+            command.shown,
+            command.listedOn,
+            command.stamp,
+          ),
+        );
       case "refuseDevice":
         return plainly(
           command.plain,
@@ -3385,7 +3702,7 @@ class ViewerSession implements BridgeSession {
       const busy = "Too many requests are waiting; try again when they finish.";
       // A delete refused here never reached the host's client: its outcome says nothing was
       // sent, as the host's other refusals do, so the viewer doesn't take it for a lost answer.
-      if (command.type === "deleteBot")
+      if (command.type === "deleteBot" || command.type === "duplicateBot")
         return Promise.resolve({
           kind: "not-sent",
           message: `${busy} Nothing was sent.`,

@@ -1566,7 +1566,7 @@ textarea {
 }
 
 /* new: on admin the name and the label are buttons that turn into a field in place (bots.md
-   section 24). They look like the text they are until hovered or focused. */
+   section 25). They look like the text they are until hovered or focused. */
 /* Below admin: the name, and the "i" that says why it isn't a button, side by side. */
 .work-name-row {
   display: flex;
@@ -1682,6 +1682,27 @@ textarea {
   font-weight: var(--weight-medium);
   line-height: 1.35;
   text-wrap: balance;
+}
+
+/* The Details tab (#1443): its groups one under the other, apart, none touching the next. */
+.work-details {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.work-details > .work-task {
+  margin: 4px 2px 0;
+}
+
+.work-details-group > .work-group:first-child {
+  margin-top: 0;
+}
+
+/* Model and effort keep apart, and go one under the other when the pane is too narrow for both. */
+.work-details .b-pair {
+  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  gap: 10px;
 }
 
 /* new: label and value rows in one soft block. */
@@ -2905,7 +2926,7 @@ textarea {
   color: var(--text-faint);
 }
 
-/* A bot's name or label as a field where it is shown (bots.md section 24). */
+/* A bot's name or label as a field where it is shown (bots.md section 25). */
 .in-place-input {
   width: 100%;
   height: 32px;
@@ -3313,6 +3334,13 @@ textarea {
   margin: 0 0 var(--space-5);
   padding-left: 1.2em;
   font-size: var(--text-sm);
+}
+
+/* A device already paired: what it holds beside what it asks to add, stacked when narrow. */
+.device-more {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11em, 1fr));
+  gap: 0 var(--space-4);
 }
 
 .device-pick {
