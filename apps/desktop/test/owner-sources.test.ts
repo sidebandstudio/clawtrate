@@ -44,6 +44,8 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/mac-install.ts:RESULTS": "static, the helper's eight result lines",
   "apps/desktop/src/main/mac-install.ts:HELPER_STEPS": "static, the helper's eleven step names",
   "packages/core/src/approvals.ts:APPROVAL_KINDS": "static, three kinds",
+  "packages/core/src/setup.ts:INSTALL_OPENCLAW_VERSIONS":
+    "static, the OpenClaw versions setup installs or has installed",
   "packages/core/src/origins.ts:OTHER_TOOL_VIA":
     "static, the gateway's five createdVia values for other tools",
   "packages/core/src/origins.ts:OTHER_TOOL_CLASS":

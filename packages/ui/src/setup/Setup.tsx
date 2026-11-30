@@ -837,9 +837,12 @@ const offeredHere = (offer: NonNullable<HostInfo["setup"]>, setup: SetupState) =
     : null;
 };
 
-/** Setting OpenClaw up (§10): the steps, in the host's order. */
-const INSTALL_STEPS = [
-  `Download and check OpenClaw ${INSTALL_OPENCLAW_VERSION}`,
+/**
+ * Setting OpenClaw up (§10): the steps, in the host's order, for the version the attempt
+ * installs: the pin, or an earlier attempt's own.
+ */
+const installSteps = (version: string) => [
+  `Download and check OpenClaw ${version}`,
   "Install Node.js and OpenClaw",
   "Set up the gateway",
   "Start and check",
@@ -980,6 +983,7 @@ function Installing({
 }) {
   const send = useCommand();
   const install = setup.install ?? { step: 0, nodeChecked: false, failure: null };
+  const steps = installSteps(install.version ?? INSTALL_OPENCLAW_VERSION);
   const failure = setup.phase === "install-failed" ? install.failure : null;
   // A refusal before any step leaves a saved attempt's steps as that attempt left them.
   const stepped = !!failure && (failure.step >= 0 || !install.recovery);
@@ -988,7 +992,7 @@ function Installing({
   let lead = "";
   if (failure && failure.step < 0) lead = BEFORE[failure.kind] ?? "Setup couldn't start.";
   else if (failure?.kind === "changed") lead = BEFORE.changed!;
-  else if (failure) lead = `${INSTALL_STEPS[failure.step] ?? INSTALL_STEPS[0]} failed.`;
+  else if (failure) lead = `${steps[failure.step] ?? steps[0]} failed.`;
   const again = failure?.kind === "changed" || failure?.kind === "unchecked";
   const recovery = install.recovery;
   const location = install.recoveryLocation ? RECOVERY_LOCATION[install.recoveryLocation] : null;
@@ -1016,7 +1020,7 @@ function Installing({
       {install.foldersTrashed && <Hint>The unfinished setup folders are in the Trash.</Hint>}
       {recovery !== "inspect" && (
         <Steps
-          steps={INSTALL_STEPS}
+          steps={steps}
           current={current}
           failed={stepped}
           paused={!!install.recovery}
@@ -1036,7 +1040,7 @@ function Installing({
                 <dl className="facts">
                   <div>
                     <dt>Step</dt>
-                    <dd>{INSTALL_STEPS[failure.step] ?? "Before the first step"}</dd>
+                    <dd>{steps[failure.step] ?? "Before the first step"}</dd>
                   </div>
                   <div>
                     <dt>Error</dt>
