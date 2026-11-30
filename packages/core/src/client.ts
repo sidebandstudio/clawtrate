@@ -1,6 +1,7 @@
 // The gateway connection and the state it projects. Built on the official
 // browser-safe protocol client, with transport, storage and signing injected.
 
+import { readJob, writeJob } from "./bot-job.ts";
 import { readOpenClawUpdate, type OpenClawUpdate } from "./gateway-update.ts";
 import { OpenClawUpdates } from "./openclaw-update.ts";
 import {
@@ -9050,6 +9051,63 @@ export class ClawtrateClient {
         this.logFailure("warn", "guides for a new bot", error),
       );
     return created;
+  }
+
+  /**
+   * New bot's first message, into the new bot's open main conversation (#1444). Sent once, only
+   * while the host still has the gateway and target `stamp` names, on a connection that may write:
+   * otherwise nothing is sent, and the refusal says why. Sending is the ordinary send's, so the
+   * conversation shows the message exactly as it went.
+   */
+  async sendSetupMessage(
+    key: string,
+    text: string,
+    stamp: GatewayStamp,
+  ): Promise<{ messageId: string }> {
+    await this.requireSameGateway(stamp);
+    if (!this.state.connection.canWrite)
+      throw new Error("Sending to a bot needs write access, so it wasn't asked.");
+    return { messageId: this.sendMessage(key, text, { mode: "auto" }) };
+  }
+
+  /** A bot's job (`bot-job.ts`), read now, stamped with where it was read. */
+  async readBotJob(botId: string): Promise<{ job: string | null; stamp: GatewayStamp }> {
+    const protocol = this.protocol;
+    const epoch = this.epoch;
+    const target = this.target;
+    const alive = () =>
+      protocol !== null &&
+      this.protocol === protocol &&
+      this.epoch === epoch &&
+      this.target === target &&
+      this.state.connection.status === "connected";
+    if (!alive()) throw new Error("Not connected to the gateway.");
+    const gatewayId = await this.readGatewayIdentity();
+    this.confirmGatewayIdentity(gatewayId, alive);
+    const request = (method: string, params: unknown) =>
+      alive() ? this.request(method, params) : Promise.reject(new Error(CONNECTION_CHANGED));
+    const job = await readJob(request, botId);
+    if (!alive()) throw new Error(CONNECTION_CHANGED);
+    return { job, stamp: { gatewayId, target } };
+  }
+
+  /**
+   * Change a bot's job, on the gateway `stamp` names, with admin access: written as New bot writes
+   * it, held to the file's hash and read back, one change of a bot's instructions at a time.
+   */
+  async setBotJob(botId: string, job: string, stamp: GatewayStamp): Promise<{ job: string }> {
+    const bound = await this.requireSameGateway(stamp);
+    if (!this.state.connection.canAdmin)
+      throw new Error("Changing a bot's job needs admin access.");
+    const protocol = this.protocol;
+    const epoch = this.epoch;
+    const request = (method: string, params: unknown) =>
+      this.protocol === protocol && this.epoch === epoch && this.target === bound.target
+        ? this.request(method, params)
+        : Promise.reject(new Error(CONNECTION_CHANGED));
+    return {
+      job: await this.oneGuidesChangeAtATime(() => writeJob(request, botId, job)),
+    };
   }
 
   /**
