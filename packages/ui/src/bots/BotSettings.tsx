@@ -316,7 +316,7 @@ export function BotSettings({
   }
   if (request && request.seq !== requestShown && request.botId === bot.id) {
     setRequestShown(request.seq);
-    setView(request.part === "model" ? "main" : request.part);
+    setView(request.part === "model" || request.part === "job" ? "main" : request.part);
     setError(null);
     setPick(null);
   }

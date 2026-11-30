@@ -81,6 +81,9 @@
     - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
+    - term: What it's for
+    - definition:
+      - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.
     - heading "Model" [level=3]
     - 'button "Account: OpenAI · Work, Locked. Open."': Account OpenAI · Work Locked
     - 'button "Model: gpt-5.5" [expanded]': Model gpt-5.5

@@ -55,6 +55,9 @@
     - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
+    - term: What it's for
+    - definition:
+      - 'button "What it''s for: Plans my week and reminds me of what''s coming up.. Change"': Plans my week and reminds me of what's coming up.
     - heading "Model" [level=3]
     - 'button "Account: OpenAI · Home, Bound. Open."': Account OpenAI · Home Bound
     - 'button "Model: gpt-5.5-mini"': Model gpt-5.5-mini

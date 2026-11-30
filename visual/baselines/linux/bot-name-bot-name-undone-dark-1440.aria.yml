@@ -53,6 +53,10 @@
   - region "New bot's name":
     - status: Back to New bot.
     - button "Close"
+  - region "What New bot is for":
+    - paragraph: New bot has no job yet.
+    - button "Set what it's for"
+    - button "Close"
   - button "Attach files"
   - textbox "Message New bot"
   - button "Send" [disabled]

@@ -112,5 +112,56 @@ for (const size of [WIDE, PHONE]) {
       await field.press("Enter");
       await expect(row).toContainText("Plans my week.");
     });
+
+    test("F-627: a bot with no job: its conversation says so, and its Settings row sets one and asks it", async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        "scene=main&access=admin&nojob=1&bot=marlow&task=agent:marlow:main&panel=closed",
+        "dark",
+      );
+      const line = page.getByTestId("job-line");
+      await expect(line).toContainText("Marlow has no job yet.");
+      // Quiet: the composer is there to send from.
+      await expect(page.getByTestId("composer-input")).toBeEditable();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-job-no-job-line-dark-${size.name}.png`);
+
+      await line.getByRole("button", { name: "Set what it's for" }).click();
+      const row = page.getByTestId("bot-job");
+      await expect(row).toContainText("Not set yet");
+      const empty = row.getByRole("button", { name: "What it's for: Not set yet. Change" });
+      await expect(empty).toBeFocused();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-job-not-set-dark-${size.name}.png`);
+
+      await empty.click();
+      const field = page.getByRole("textbox", { name: "What Marlow is for" });
+      await field.fill(JOB);
+      await field.press("Enter");
+      await expect(row).toContainText(JOB);
+      // Saving sent nothing; the row offers to ask, and the line is gone.
+      const ask = row.getByRole("button", { name: "Ask Marlow to set up" });
+      await expect(ask).toBeVisible();
+      await expect(line).toHaveCount(0);
+      const asks = () =>
+        page.evaluate(
+          () =>
+            (
+              window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
+            ).clawtrateFixture.sent.filter((command) => command.type === "sendSetupMessage").length,
+        );
+      expect(await asks()).toBe(0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-job-ask-dark-${size.name}.png`);
+
+      await ask.click();
+      await expect(page.locator('.msg[data-role="user"]').last()).toContainText(
+        `What you're for: ${JOB}`,
+      );
+      await expect.poll(asks).toBe(1);
+      await expect(ask).toHaveCount(0);
+    });
   });
 }

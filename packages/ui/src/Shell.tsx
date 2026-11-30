@@ -76,7 +76,7 @@ import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
-import { sendSetup, type SetupAsk } from "./bots/setup-ask.ts";
+import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
 import { firstBotModel } from "./bots/words.ts";
 import { FullControlOffer } from "./FullControl.tsx";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
@@ -372,6 +372,17 @@ export function Shell({
   const [setupAsk, setSetupAsk] = useState<SetupAsk | null>(null);
   const setupTaken = useRef<SetupAsk | null>(null);
   const setupBridge = useBridge();
+  // An ask made in a bot's Settings: its main conversation opens, and sends it once loaded.
+  useEffect(
+    () =>
+      setSetupAskHandler((ask) => {
+        setSetupAsk(ask);
+        selection.selectBot(ask.botId);
+      }),
+    // The selection's own functions change with it; the latest is the one registered.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selection.selectBot],
+  );
   const askSetup = (key: string, ask: SetupAsk) => {
     // Once per ask: a second call for the same one, or one already going, sends nothing.
     if (setupTaken.current === ask || ask.state === "sending") return;

@@ -991,6 +991,15 @@ export function createFixtureBridge(
   const accountParams = options.accounts ?? NO_ACCOUNT_PARAMS;
   const routineParams = options.routines ?? { state: "none" };
   const firstBotScene = name === "first-bot" || name === "first-bot-zero";
+  // The seeded bots' jobs, made up; `nojob=1` gives every bot none, as one made before #1444.
+  const SEEDED_JOBS: Record<string, string> = {
+    main: "Answers on the gateway's own channels.",
+    "clawtrate-main-bot": "Helps me find things out and keeps the other bots on track.",
+    marlow: "Edits what I write and keeps my drafts in one place.",
+    otto: "Looks after the home server and tells me when something needs me.",
+    pip: "Plans my week and reminds me of what's coming up.",
+    quartermaster: "Keeps the family calendar and the errands list.",
+  };
   // Each bot's job as New bot or Settings wrote it, by bot id (a plain record: replaced whole).
   let jobs: Record<string, string> = {};
   let state =
@@ -1221,7 +1230,9 @@ export function createFixtureBridge(
     if (command.type === "readBotJob") {
       sent.push(command);
       return {
-        job: jobs[command.botId] ?? accountParams.job,
+        job:
+          jobs[command.botId] ??
+          (accountParams.nojob ? null : (accountParams.job ?? SEEDED_JOBS[command.botId] ?? null)),
         stamp: gatewayStamp(state.connection),
       };
     }
