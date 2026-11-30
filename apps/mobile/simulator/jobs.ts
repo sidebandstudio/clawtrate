@@ -3,7 +3,7 @@
 // An entry is the start of a check's title, its parity ids where it has them. Each job builds,
 // boots and seeds on its own, then runs its checks in the file's order. The lists balance the
 // checks by how long each took on GitHub's runner. Checks registered only on one device form
-// (the iPhone Duo's) stay out of the lists: CI's jobs run on an iPhone, where they don't exist.
+// stay out of those lists. The Duo job selects its own checks.
 // VERSION_SENSITIVE marks the checks whose behaviour depends on the OpenClaw version.
 //
 //   node apps/mobile/simulator/jobs.ts <job>            prints that job's Vitest --testNamePattern
@@ -80,6 +80,12 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-090 F-102:", // new, not timed yet, with the status line check's pairing
   ],
 ];
+
+export const DUO_CHECKS = ["F-622:"] as const;
+
+export function duoPattern(): string {
+  return `^${escape(SUITE)} > (?:${DUO_CHECKS.map(escape).join("|")})`;
+}
 
 /** The pairing check: it sets the app up itself and ends in the paired session. */
 export const PAIRING = "F-002 F-003 F-009:";
@@ -302,7 +308,8 @@ function titles(): string[] {
 
 if (import.meta.main) {
   const [first, start] = process.argv.slice(2);
-  if (first !== "check") console.log(jobPattern(Number(first)));
+  if (first === "duo") console.log(duoPattern());
+  else if (first !== "check") console.log(jobPattern(Number(first)));
   else
     try {
       console.log(checkPattern(start ?? "", titles()));
