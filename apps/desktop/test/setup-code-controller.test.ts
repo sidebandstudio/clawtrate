@@ -506,21 +506,19 @@ describe("F-508: only the app's own page, and only while it is still that page",
 });
 
 describe("F-508: the code goes only to the one address the screen named", () => {
-  it("a code naming more than one gateway is refused at the read, and nothing is dialled", async () => {
+  it("a code naming a.example then b.example shows a.example and dials only it", async () => {
     const { setup, sockets, gateway } = harness();
-    // Two hosts: the screen would name the first, and the code could go to the second.
-    expect(
-      await setup.readCode(
-        madeUp({ url: "wss://a.example", urls: ["wss://a.example", "wss://b.example"] }).value,
-      ),
-    ).toEqual({ kind: "several-gateways" });
-    // One host on two ports.
-    expect(await setup.readCode(madeUp({ urls: ["wss://gateway.example:8443"] }).value)).toEqual({
-      kind: "several-gateways",
-    });
-    expect(await setup.connectCode(last(setup))).toEqual({ kind: "no-code" });
-    expect(sockets).toEqual([]);
-    expect(gateway.connects).toHaveLength(0);
+    // The first doesn't answer: the code still goes nowhere else.
+    gateway.refuseConnections = true;
+    const read = await setup.readCode(
+      madeUp({ url: "wss://a.example", urls: ["wss://a.example", "wss://b.example"] }).value,
+    );
+    expect(read.kind === "ready" && read.host).toBe("a.example");
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "ended" });
+    expect(setup.current.code?.host).toBe("a.example");
+    expect(setup.current.code?.failure).toBe("unreachable");
+    expect(sockets.length).toBeGreaterThan(0);
+    expect(sockets.every((url) => url === "wss://a.example")).toBe(true);
   });
 
   it("the line names the port when it isn't 443, and that address is the one dialled", async () => {

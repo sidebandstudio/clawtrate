@@ -788,9 +788,10 @@ export class SetupController implements SetupHost {
 
   /**
    * A pasted setup code (§13): read and checked here, held in memory for one Connect until it is
-   * used, cancelled, replaced by another read, or expires. The answer names the one address it
-   * leads to (its host, with its port when that isn't 443) and when it expires, as the code itself
-   * says them, with this read's own random id, never its token. Never throws.
+   * used, cancelled, replaced by another read, or expires. The answer names the address it leads
+   * to, the code's first and the only one dialled (its host, with its port when that isn't 443),
+   * and when it expires, as the code itself says them, with this read's own random id, never its
+   * token. Never throws.
    */
   async readCode(text: string, caller: () => boolean = () => true): Promise<SetupCodeRead> {
     try {
@@ -801,7 +802,7 @@ export class SetupController implements SetupHost {
       if (!caller()) return { kind: "gone" };
       const parsed = parsePastedCode(text, this.now());
       if (parsed.kind !== "ready") return { kind: parsed.kind };
-      // Exactly what is dialled: the code's one address, its port too when it isn't 443.
+      // Exactly what is dialled: the code's first address, its port too when it isn't 443.
       const host = new URL(parsed.code.url).host;
       const code = parsed.code;
       const readId = randomId();
@@ -852,6 +853,8 @@ export class SetupController implements SetupHost {
       const shown = host;
       attempt = openSetupCode(this.options.client, held.code, {
         createSocket: codeSocket,
+        // The address the read named, its first, and no other in the code.
+        url: held.code.url,
         // The attempt's guard: a no ends it as cancelled, with nothing more sent and nothing stored.
         allowed: () => {
           if (caller()) return true;

@@ -23,7 +23,6 @@ import {
   NOT_CONNECTED_LINE,
   PasteCode,
   readLine,
-  SEVERAL_GATEWAYS_LINE,
   shownReading,
   UNREAD_LINE,
 } from "../src/setup/CodeScreens.tsx";
@@ -128,10 +127,6 @@ describe("F-508: the field", () => {
       "This code gives full access, which Clawtrate doesn't take. Ask for a limited code.",
     );
     expect(readLine({ kind: "full-access" })).toBe(FULL_ACCESS_LINE);
-    expect(SEVERAL_GATEWAYS_LINE).toBe(
-      "This code names more than one gateway, so Clawtrate won't use it.",
-    );
-    expect(readLine({ kind: "several-gateways" })).toBe(SEVERAL_GATEWAYS_LINE);
     // A port other than 443 is named, as it is dialled.
     expect(
       readLine({

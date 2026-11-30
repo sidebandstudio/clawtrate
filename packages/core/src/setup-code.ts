@@ -10,12 +10,7 @@ export type SetupCodeProblem =
   | "cleartext"
   | "unsafe-address"
   /** The code says it gives full access (`access: "full"`): Clawtrate takes only a limited one. */
-  | "full-access"
-  /**
-   * The code names more than one gateway (another host, or another port of the same host): it
-   * would be shown as one and could be sent to another, so it isn't used.
-   */
-  | "several-gateways";
+  | "full-access";
 
 export type SetupCodeOutcome =
   | { kind: "waiting"; url: string; deviceCode: string | null }
@@ -44,7 +39,10 @@ export type SetupCodeOpenOptions = {
    * nothing stored. Past that point it is no longer asked: the pairing is saved as any pairing is.
    */
   allowed?: () => boolean;
-  /** An address the person confirmed, drawn from this code: only its one address is accepted. */
+  /**
+   * An address the person confirmed, drawn from this code: the only one dialled. Omit to try its
+   * addresses in order.
+   */
   url?: string;
   /** Optionally reserve the credential's digest across screens before any socket. */
   claim?: SetupCodeClaim;
@@ -64,8 +62,8 @@ export type SetupCodeAttempt = {
 export type SetupCodeParseResult = { kind: "ready"; code: SetupCode } | { kind: SetupCodeProblem };
 
 /**
- * The token lives in a private slot. It cannot enter a view, a snapshot or a JSON value. A code
- * names one gateway: `url` is the one address it is ever sent to (`urls`, the same, as a list).
+ * The token lives in a private slot. It cannot enter a view, a snapshot or a JSON value. An
+ * attempt given a confirmed address dials that one only; `url` is the first of `urls`.
  */
 class ParsedSetupCode {
   #token: string | null;
@@ -82,7 +80,7 @@ class ParsedSetupCode {
   ) {
     this.#token = token;
     this.url = urls[0]!;
-    this.urls = Object.freeze([this.url]);
+    this.urls = Object.freeze([...urls]);
     this.expiresAtMs = expiresAtMs;
     this.access = access;
     Object.freeze(this);
@@ -183,9 +181,6 @@ export function parseSetupCode(value: string, now = Date.now()): SetupCodeParseR
       if (!routes.includes(normalized)) routes.push(normalized);
     }
     if (routes.length > MAX_CODE_URLS) return { kind: "invalid" };
-    // One gateway per code: every address the same host and port (`routes` are normalized, so
-    // the same host and port spelled two ways is one), or the code isn't used.
-    if (routes.length !== 1) return { kind: "several-gateways" };
     return {
       kind: "ready",
       code: new ParsedSetupCode(routes, expiresAtMs, access, bootstrapToken),
@@ -237,9 +232,12 @@ function openParsedCode(
 ): SetupCodeAttempt {
   const controller = new AbortController();
   const { signal } = controller;
+  let sent = false;
   const external = {
     signal,
-    onCredential: () => {},
+    onCredential: () => {
+      sent = true;
+    },
     committed: false,
     // Set by the client at the attempt's point of no return, just before its first write.
     committing: false,
@@ -326,25 +324,30 @@ function openParsedCode(
         },
         Math.max(0, code.expiresAtMs - now()),
       );
-      // The one address the code names, and no other: its retries go there too.
-      const url = code.url;
-      if (signal.aborted) return terminal();
-      if (now() >= code.expiresAtMs) return { kind: "expired" };
-      if (allowed && !allowed()) {
-        controller.abort();
-        return terminal();
+      // The address confirmed is the only one dialled, its retries included.
+      for (const url of confirmed === undefined ? code.urls : [confirmed]) {
+        if (signal.aborted) return terminal();
+        if (now() >= code.expiresAtMs) return { kind: "expired" };
+        if (allowed && !allowed()) {
+          controller.abort();
+          return terminal();
+        }
+        await client.connectWithSetupCode(
+          { url, bootstrapToken: token, expiresAtMs: code.expiresAtMs },
+          { createSocket },
+          external,
+        );
+        const outcome = await wait(url);
+        if (outcome.kind === "cancelled" || (expired && outcome.kind === "expired")) {
+          // The socket can go away while a storage write is out. Wait for its queue to settle.
+          await client.cancelExternalSetupCode(signal);
+          return outcome;
+        }
+        // A second address may belong to a different gateway. Once a frame could have
+        // carried the credential, keep this address alone, even if it stopped answering.
+        if (outcome.kind !== "unreachable" || sent) return outcome;
       }
-      await client.connectWithSetupCode(
-        { url, bootstrapToken: token, expiresAtMs: code.expiresAtMs },
-        { createSocket },
-        external,
-      );
-      const outcome = await wait(url);
-      if (outcome.kind === "cancelled" || (expired && outcome.kind === "expired")) {
-        // The socket can go away while a storage write is out. Wait for its queue to settle.
-        await client.cancelExternalSetupCode(signal);
-      }
-      return outcome;
+      return { kind: "unreachable" };
     } catch {
       await client.cancelExternalSetupCode(signal).catch(() => {});
       return signal.aborted ? terminal() : { kind: "failed" };

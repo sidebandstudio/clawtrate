@@ -44,9 +44,6 @@ export const FULL_ACCESS_LINE =
 export const UNREAD_LINE = "Clawtrate couldn't read this code.";
 /** Connect wasn't done: no code held, one already connecting, or the host failed. */
 export const NOT_CONNECTED_LINE = "Clawtrate couldn't connect with this code.";
-/** A code that names more than one gateway: shown as one, it could be sent to another. */
-export const SEVERAL_GATEWAYS_LINE =
-  "This code names more than one gateway, so Clawtrate won't use it.";
 
 /** A read's answer, with the text it was made from. */
 export type CodeReading = { text: string; answer: SetupCodeRead };
@@ -76,8 +73,6 @@ export function readLine(read: SetupCodeRead): string {
       return "That isn't a setup code Clawtrate can use.";
     case "full-access":
       return FULL_ACCESS_LINE;
-    case "several-gateways":
-      return SEVERAL_GATEWAYS_LINE;
     case "elsewhere":
     case "gone":
     case "failed":

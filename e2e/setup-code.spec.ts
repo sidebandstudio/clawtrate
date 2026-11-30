@@ -82,16 +82,6 @@ function expiringIn(value: string, ms: number): string {
   return JSON.stringify({ setupCode: again, access });
 }
 
-/** The same code naming a second gateway too: read in memory only, never kept. */
-function withSecondGateway(value: string): string {
-  const { setupCode, access } = JSON.parse(value) as { setupCode: string; access: string };
-  const inside = JSON.parse(Buffer.from(setupCode, "base64url").toString("utf8")) as Json;
-  const again = Buffer.from(
-    JSON.stringify({ ...inside, urls: [inside.url, "wss://elsewhere.clawtrate.test"] }),
-  ).toString("base64url");
-  return JSON.stringify({ setupCode: again, access });
-}
-
 /** Whether `value` holds the pasted code's own text. */
 const holdsCode = (value: unknown, pasted: string) =>
   JSON.stringify(value).includes((JSON.parse(pasted) as { setupCode: string }).setupCode);
@@ -213,13 +203,6 @@ test("F-508: codes are taken only where this device's token is kept securely", a
   });
   expect(await connect(plain.setup)).toEqual({ kind: "failed" });
   expect(plain.client.state.connection.status === "connecting").toBe(false);
-});
-
-test("F-508: a code naming a second gateway is refused at the read, and nothing is dialled", async () => {
-  const value = withSecondGateway(await limitedCode());
-  expect(await ask({ type: "setupReadCode", text: value })).toEqual({ kind: "several-gateways" });
-  expect(await connect()).toEqual({ kind: "no-code" });
-  expect(desktop.state.connection.gatewayUrl).toBeNull();
 });
 
 test("F-508: a Connect naming an earlier read, after a newer one, sends nothing", async () => {
