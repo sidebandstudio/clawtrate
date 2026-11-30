@@ -351,10 +351,13 @@ export function searchView(input: SearchInput): SearchView {
   }
 
   if (shows.includes("links")) {
+    const ordinals = new Map<string, number>();
     const rows = indexLinks(state.transcripts, drawnHere).flatMap((link): SearchRow[] => {
+      const messageKey = `link:${link.sessionKey}:${link.messageId}`;
+      const ordinal = ordinals.get(messageKey) ?? 0;
+      ordinals.set(messageKey, ordinal + 1);
       // Scrubbed as an action's text is (`scrubText`), so an address that carries a credential
-      // percent-encoded goes whole before it is matched, drawn or said. The key keeps the address
-      // as written, so two such links stay two rows.
+      // percent-encoded goes whole before it is matched, drawn or said.
       const address = scrubText(link.address, redact);
       if (!address.toLowerCase().includes(query.toLowerCase())) return [];
       const task = taskByKey.get(link.sessionKey);
@@ -362,7 +365,7 @@ export function searchView(input: SearchInput): SearchView {
       const title = redactExcerpt(task?.title ?? link.sessionKey);
       return [
         {
-          key: `link:${link.sessionKey}:${link.messageId}:${redact(link.address)}`,
+          key: `${messageKey}:${ordinal}`,
           kind: "link",
           botId: null,
           first: link.host === null ? address : redact(link.host),

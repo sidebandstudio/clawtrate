@@ -1516,6 +1516,53 @@ describe("a task's files on iPhone", () => {
     expect(native.gatewayRead.mock.lastCall?.[2]).toBe(true);
   });
 
+  it("F-322: removes direction controls from file names and displayed paths without changing the gateway path", async () => {
+    const { drawn, gateway } = await setup();
+    const path = "reports/notes\u202etxt.exe";
+    const fileFacts = { ...note, path, workspacePath: path, name: "notes\u202etxt.exe" };
+    gateway.handlers["sessions.files.list"] = () => ({ files: [fileFacts] });
+    gateway.handlers["sessions.files.get"] = () => ({
+      file: { ...answer().file, ...fileFacts },
+    });
+    await open(drawn);
+    await rendered(() => all(drawn, "task-file-row").length === 1);
+    const file = one(drawn, "task-file-row");
+    expect(file.props.accessibilityLabel).toContain("notestxt.exe");
+    expect(textOf(file)).not.toContain("\u202e");
+    await press(file);
+    await rendered(() => gateway.calls("sessions.files.get").length === 1);
+    expect(gateway.calls("sessions.files.get")[0]).toMatchObject({ path });
+    await rendered(() => all(drawn, "task-file-text").length === 1);
+    const preview = textOf(one(drawn, "task-file-preview"));
+    expect(preview).toContain("reports/notestxt.exe");
+    expect(preview).not.toContain("\u202e");
+  });
+
+  it.each([true, false])(
+    "F-450: task info freezes the chat at the reader's place if following was %s",
+    async (following) => {
+      const { drawn } = await setup();
+      const transcript = () => one(drawn, "transcript");
+      await act(async () => {
+        transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+        transcript().props.onContentSizeChange(390, 1000);
+        transcript().props.onScroll({
+          nativeEvent: {
+            contentOffset: { y: following ? 300 : 50 },
+            contentSize: { height: 1000 },
+            layoutMeasurement: { height: 700 },
+          },
+        });
+      });
+      await open(drawn);
+      scroll.scrollToEnd.mockClear();
+      await act(async () => transcript().props.onContentSizeChange(390, 1200));
+      expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+      await back(drawn, "chat");
+      expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+    },
+  );
+
   it("F-322 F-446: opens task info on a read-only connection, lists both groups, and browses and sorts workspace folders", async () => {
     native.window = { width: 350, height: 640, fontScale: 2, scale: 3 };
     const { drawn, gateway } = await setup();
