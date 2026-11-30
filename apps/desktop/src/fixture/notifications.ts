@@ -1,9 +1,20 @@
 // A stand-in for the desktop host's notifications in the fixture mode (docs/design/notifications.md):
 // no system notification is ever shown. `notify=` in the address chooses it: `on` (the system shows
-// them), `system-off` (the system has them off for Clawtrate) or `bot-off` (Otto's switch is off).
-// Without it the fixture has none, as the web preview, and a bot's settings show no row.
+// them), `system-off` (the system has them off for Clawtrate), `bot-off` (Otto's switch is off),
+// `quiet` (quiet hours on, 22:00 to 08:00), `task-on` or `task-off` (the open task, Heat pump, has
+// its own setting on the fixture's gateway) or `failing` (every change fails, as a write the host
+// couldn't make). Without it the fixture has none, as the web preview, and a bot's settings show
+// no row.
 
-import type { DesktopNotifications, NoticeTarget, NotificationsSnapshot } from "@clawtrate/core";
+import {
+  QUIET_HOURS_DEFAULT,
+  type DesktopNotifications,
+  type NoticeTarget,
+  type NotificationsSnapshot,
+  type TaskNotifyChoice,
+} from "@clawtrate/core";
+
+const PARAMS = ["on", "system-off", "bot-off", "quiet", "task-on", "task-off", "failing"];
 
 export type FixtureNotifications = DesktopNotifications & {
   /** As if the person chose a notification for `target`. */
@@ -12,12 +23,26 @@ export type FixtureNotifications = DesktopNotifications & {
   shownBot: string | null;
 };
 
-export function fixtureNotifications(param: string | null): FixtureNotifications | undefined {
-  if (param !== "on" && param !== "system-off" && param !== "bot-off") return undefined;
+export function fixtureNotifications(
+  param: string | null,
+  /** The open task, on the fixture's gateway, for `task-on` and `task-off`. */
+  openTask: () => Omit<TaskNotifyChoice, "on"> | null = () => null,
+): FixtureNotifications | undefined {
+  if (param === null || !PARAMS.includes(param)) return undefined;
+  const own = param === "task-on" || param === "task-off" ? openTask() : null;
   let snapshot: NotificationsSnapshot = {
     off: param === "bot-off" ? ["otto"] : [],
     system: param === "system-off" ? "off" : "on",
     platform: "darwin",
+    quiet: { ...QUIET_HOURS_DEFAULT, on: param === "quiet" },
+    tasks: own ? [{ ...own, on: param === "task-on" }] : [],
+  };
+  const failing = param === "failing";
+  const take = (next: NotificationsSnapshot) => {
+    if (failing) throw new Error("not kept");
+    snapshot = next;
+    for (const listener of listeners) listener(snapshot);
+    return snapshot;
   };
   const listeners = new Set<(snapshot: NotificationsSnapshot) => void>();
   const openers = new Set<(target: NoticeTarget) => void>();
@@ -26,9 +51,22 @@ export function fixtureNotifications(param: string | null): FixtureNotifications
     get: async () => snapshot,
     async setBot(botId, on) {
       const off = snapshot.off.filter((each) => each !== botId);
-      snapshot = { ...snapshot, off: on ? off : [...off, botId] };
-      for (const listener of listeners) listener(snapshot);
-      return snapshot;
+      return take({ ...snapshot, off: on ? off : [...off, botId] });
+    },
+    async setQuiet(quiet) {
+      return take({ ...snapshot, quiet });
+    },
+    async setTask(task, choice) {
+      const others = snapshot.tasks.filter(
+        (each) =>
+          each.gatewayId !== task.gatewayId ||
+          each.taskKey !== task.taskKey ||
+          each.sessionId !== task.sessionId,
+      );
+      return take({
+        ...snapshot,
+        tasks: choice === "bot" ? others : [...others, { ...task, on: choice === "on" }],
+      });
     },
     subscribe(listener) {
       listeners.add(listener);
