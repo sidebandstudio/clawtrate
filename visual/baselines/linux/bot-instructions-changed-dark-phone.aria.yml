@@ -84,15 +84,15 @@
     - button "Back to settings"
     - heading "Instructions" [level=3]
     - button "About Otto's instructions"
-    - text: Instructions · AGENTS.md
-    - textbox "Instructions · AGENTS.md": "# How you work Keep answers short. Say what you changed and what you left. Ask before you delete anything."
-    - text: Personality · SOUL.md
-    - textbox "Personality · SOUL.md": Brisk and exact.
-    - paragraph: "SOUL.md: Changed on the gateway"
-    - text: "SOUL.md changed on the gateway while you were editing. Your text is kept here. The gateway now has: Calm, plain and kind. Answer in the language you were asked in."
+    - text: How it works
+    - textbox "How it works": "# How you work Keep answers short. Say what you changed and what you left. Ask before you delete anything."
+    - text: Personality
+    - textbox "Personality": Brisk and exact.
+    - paragraph: "Personality: changed on the gateway"
+    - text: "Personality changed on the gateway while you were editing. Your text is kept here. The gateway now has: Calm, plain and kind. Answer in the language you were asked in."
     - button "Save mine over it"
     - button "Use the gateway's"
     - button "Discard changes"
     - button "Save"
-  - status: "SOUL.md: changed on the gateway"
+  - status: "Personality: changed on the gateway"
 - status

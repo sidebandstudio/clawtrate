@@ -122,14 +122,14 @@
     - button "Back to settings"
     - heading "Instructions" [level=3]
     - button "About Otto's instructions"
-    - text: Instructions · AGENTS.md
-    - textbox "Instructions · AGENTS.md": "# How you work Keep answers short. Say what you changed and what you left. Ask before you delete anything."
-    - text: Personality · SOUL.md
-    - textbox "Personality · SOUL.md": Brisk and exact.
-    - paragraph: "SOUL.md: Couldn't check"
-    - text: "Clawtrate couldn't read SOUL.md back: The gateway didn't answer. Your text is kept here. Check again only reads it."
+    - text: How it works
+    - textbox "How it works": "# How you work Keep answers short. Say what you changed and what you left. Ask before you delete anything."
+    - text: Personality
+    - textbox "Personality": Brisk and exact.
+    - paragraph: "Personality: couldn't check"
+    - text: "Clawtrate couldn't read Personality back: The gateway didn't answer. Your text is kept here. Check again only reads it."
     - button "Check again"
     - button "Discard changes"
     - button "Save"
-  - status: "SOUL.md: couldn't check"
+  - status: "Personality: couldn't check"
 - status

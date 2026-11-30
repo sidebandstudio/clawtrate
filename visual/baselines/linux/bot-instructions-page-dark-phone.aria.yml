@@ -84,10 +84,10 @@
     - button "Back to settings"
     - heading "Instructions" [level=3]
     - button "About Otto's instructions"
-    - text: Instructions · AGENTS.md
-    - textbox "Instructions · AGENTS.md": "# How you work Keep answers short. Say what you changed and what you left. Ask before you delete anything."
-    - text: Personality · SOUL.md
-    - textbox "Personality · SOUL.md": Calm, plain and kind.
+    - text: How it works
+    - textbox "How it works": "# How you work Keep answers short. Say what you changed and what you left. Ask before you delete anything."
+    - text: Personality
+    - textbox "Personality": Calm, plain and kind.
     - button "Save" [disabled]
   - status
 - status

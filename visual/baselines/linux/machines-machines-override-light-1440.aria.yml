@@ -209,7 +209,7 @@
     - tab "Settings" [selected]
   - tabpanel "Settings":
     - heading "About" [level=3]
-    - button "Instructions AGENTS.md, 4 lines · SOUL.md, 1 line"
+    - button "Instructions How it works, 4 lines · Personality, 1 line"
     - heading "Model" [level=3]
     - 'button "Account: OpenAI · Work, Locked. Open."': Account OpenAI · Work Locked
     - 'button "Model: gpt-5.5"': Model gpt-5.5

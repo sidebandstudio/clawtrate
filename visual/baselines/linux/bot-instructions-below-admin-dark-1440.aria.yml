@@ -119,6 +119,6 @@
     - region "Access":
       - text: Read-only. Changing Otto's instructions needs admin access.
       - button "Request admin access"
-    - text: "Instructions · AGENTS.md # How you work Keep answers short. Say what you changed and what you left. Ask before you delete anything. Personality · SOUL.md Calm, plain and kind."
+    - text: "How it works # How you work Keep answers short. Say what you changed and what you left. Ask before you delete anything. Personality Calm, plain and kind."
   - status
 - status
