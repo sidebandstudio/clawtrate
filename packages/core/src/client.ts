@@ -112,6 +112,18 @@ import {
   type PlacementParts,
 } from "./machines.ts";
 import {
+  checkBotCopy,
+  duplicateBot,
+  findCopy,
+  readCopySource,
+  retryBotCopy,
+  type BotCopyContext,
+  type BotCopyOutcome,
+  type BotCopySource,
+  type CopyPlan,
+  type DuplicateRequest,
+} from "./bot-copy.ts";
+import {
   deleteBot,
   rosterIds,
   wholeRoster,
@@ -774,6 +786,8 @@ export const MAX_OPENED_READS = 16;
 export const MAX_BOT_DELETES = 8;
 /** One bot on one gateway, as the delete's bookkeeping keys it. */
 const deleteKey = (gatewayId: string, botId: string) => `${gatewayId}\u0000${botId}`;
+/** Bot copies under way at once, whichever viewer asks: one per gateway and name. */
+export const MAX_BOT_COPIES = 4;
 /**
  * Approval outcomes the gateway reported, kept by id apart from the visible
  * cards so a request or list entry that arrives after its resolution can never
@@ -1903,6 +1917,8 @@ export class ClawtrateClient {
   private botsRefresh: { generation: number; again: boolean } | null = null;
   /** Deletes under way, by gateway and bot: a second one waits for no answer, it is refused. */
   private readonly botDeletes = new Set<string>();
+  /** Copies under way, by gateway and the copy's name as its id would be: at most `MAX_BOT_COPIES`. */
+  private readonly botCopies = new Set<string>();
   /** Open transcripts, counted, so several viewers can share one. */
   private readonly openSessions = new Map<string, number>();
   /** The streaming reply text of each task's newest `MAX_STREAMS_PER_TASK` runs, only while they stream. */
@@ -9423,6 +9439,106 @@ export class ClawtrateClient {
     } finally {
       this.botDeletes.delete(key);
     }
+  }
+
+  // Duplicating a bot (`bot-copy.ts`) -----------------------------------------------------
+
+  /** The connection open now and the gateway it names, for a copy; throws when there is none. */
+  private async copyLink(): Promise<{
+    link: ReturnType<ClawtrateClient["deleteLink"]>;
+    stamp: { gatewayId: string; target: number };
+  }> {
+    const link = this.deleteLink();
+    const target = this.target;
+    if (!link.alive()) throw new Error("Not connected to the gateway.");
+    const gatewayId = await this.readGatewayIdentity();
+    this.confirmGatewayIdentity(gatewayId, link.alive);
+    if (!link.alive()) throw new Error("The connection changed while reading. Read again.");
+    if (gatewayId === null)
+      throw new Error(
+        "The gateway hasn't said which gateway it is, so Clawtrate can't copy on it.",
+      );
+    return { link, stamp: { gatewayId, target } };
+  }
+
+  /** What Duplicate lists of a bot, read now from the gateway it was read on. */
+  async readBotCopy(botId: string): Promise<BotCopySource> {
+    const { link, stamp } = await this.copyLink();
+    return readCopySource(this.botCopyContext(link, stamp), botId);
+  }
+
+  /**
+   * Duplicate a bot (admin): sent only to the gateway the dialog read, on the target it was read
+   * on, every read and write over one connection. One copy of a name per gateway at a time,
+   * whichever viewer asks. Every refusal before the create is an outcome, never a rejection.
+   */
+  async duplicateBot(
+    request: DuplicateRequest,
+    options: { owner?: object } = {},
+  ): Promise<BotCopyOutcome> {
+    const notSent = (message: string): BotCopyOutcome => ({ kind: "not-sent", message });
+    if (
+      jsonTextLength(request.botId) > MAX_ID_CHARS ||
+      jsonTextLength(String(request.stamp.gatewayId)) > MAX_ID_CHARS ||
+      jsonTextLength(request.name) > MAX_ID_CHARS
+    )
+      return notSent("This copy names a bot or gateway Clawtrate can't take. Nothing was made.");
+    const key = deleteKey(String(request.stamp.gatewayId), request.name.trim().toLowerCase());
+    if (this.botCopies.has(key))
+      return notSent("This copy is already being made from another window. Nothing more was sent.");
+    if (this.botCopies.size >= MAX_BOT_COPIES)
+      return notSent("Too many copies are under way. Nothing was made; try again in a moment.");
+    this.botCopies.add(key);
+    try {
+      const link = this.deleteLink();
+      let bound: { gatewayId: string; target: number };
+      try {
+        bound = await this.requireSameGateway(request.stamp);
+      } catch (error) {
+        return notSent(errorMessage(error));
+      }
+      if (!link.alive()) return notSent("The connection changed before anything was sent.");
+      return await duplicateBot(this.botCopyContext(link, bound, options.owner), request);
+    } finally {
+      this.botCopies.delete(key);
+    }
+  }
+
+  /** Check again after a copy: its rows read again on the gateway it was made on. */
+  async checkBotCopy(plan: CopyPlan): Promise<CopyPlan> {
+    const link = this.deleteLink();
+    const bound = await this.requireSameGateway(plan.stamp);
+    return checkBotCopy(this.botCopyContext(link, bound), plan);
+  }
+
+  /** Try again after a copy: the rows still at their starting values, written once more. */
+  async retryBotCopy(plan: CopyPlan, options: { owner?: object } = {}): Promise<CopyPlan> {
+    const link = this.deleteLink();
+    const bound = await this.requireSameGateway(plan.stamp);
+    return retryBotCopy(this.botCopyContext(link, bound, options.owner), plan);
+  }
+
+  /** Check again after a create whose answer didn't come: the bot list, read. */
+  async findBotCopy(name: string, stamp: GatewayStamp): Promise<BotCopyOutcome> {
+    const link = this.deleteLink();
+    const bound = await this.requireSameGateway(stamp);
+    return findCopy(this.botCopyContext(link, bound), name);
+  }
+
+  /** One connection's reads and writes for a copy: the delete's, with nothing to drop after. */
+  private botCopyContext(
+    link: ReturnType<ClawtrateClient["deleteLink"]>,
+    stamp: { gatewayId: string; target: number },
+    owner?: object,
+  ): BotCopyContext {
+    const shared = this.botDeleteContext(link, stamp, owner);
+    return {
+      stamp,
+      request: link.request,
+      readBots: shared.readBots,
+      admin: shared.admin,
+      wanted: shared.wanted,
+    };
   }
 
   /**

@@ -36,6 +36,7 @@ import {
   MAX_ACCESS_WAITERS,
   MAX_FOREIGN_READ_SESSIONS,
   MAX_OPENED_READS,
+  MAX_BOT_COPIES,
   MAX_BOT_DELETES,
   MAX_APPROVAL_ATTEMPTS,
   MAX_APPROVAL_OUTCOMES,
@@ -242,6 +243,8 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   // Bot deletes under way, by gateway and bot: two ids, each within `ID` as JSON, and the
   // separator between them, which JSON escapes to six characters (`\u0000`).
   botDeletes: { max: MAX_BOT_DELETES, each: 2 * ID + 4, row: "bookkeeping" },
+  // Bot copies under way, by gateway and the copy's name, measured as the delete's key is.
+  botCopies: { max: MAX_BOT_COPIES, each: 2 * ID + 4, row: "bookkeeping" },
   "waiting.held": { max: MAX_WAITING_SESSIONS, each: WAITING_HELD_CHARS, row: "bookkeeping" },
   // What history said of a marked failure of a task not followed (#680): its key, run and verdict.
   "quietChecks.checks": { max: MAX_QUIET_CHECKS, each: quietCheckChars(ID), row: "bookkeeping" },

@@ -114,6 +114,18 @@ import {
   type BotDeleteRead,
   type BotDeleteReview,
 } from "./bot-delete.ts";
+import {
+  COPY_ITEMS,
+  COPY_ROWS,
+  MAX_COPY_SETTING_CHARS,
+  MAX_COPY_SHOWN_CHARS,
+  type BotCopyOutcome,
+  type BotCopySource,
+  type CopyItem,
+  type CopyPlan,
+  type CopyRow,
+  type CopyRowStatus,
+} from "./bot-copy.ts";
 
 export type BridgeCommand =
   | { type: "connect"; url: string; token?: string | null }
@@ -691,7 +703,28 @@ export type BridgeCommand =
       deleteFiles: boolean;
       reviewed: BotDeleteReview;
       typed: string;
-    };
+    }
+  // Duplicating a bot (`bot-copy.ts`). The read is `operator.read`; the writes need admin.
+  /** What Duplicate lists of a bot, read now. */
+  | { type: "readBotCopy"; botId: string }
+  /**
+   * Make the copy: `stamp` is where the dialog read, `copy` what the person ticked, and `account`
+   * the account chosen for a model whose own account the source keeps alone (null: none).
+   */
+  | {
+      type: "duplicateBot";
+      botId: string;
+      stamp: GatewayStamp;
+      name: string;
+      copy: CopyItem[];
+      account?: string | null;
+    }
+  /** Check again: the copy's rows read again, nothing written. */
+  | { type: "checkBotCopy"; plan: CopyPlan }
+  /** Try again: the rows still at their starting values written once more. */
+  | { type: "retryBotCopy"; plan: CopyPlan }
+  /** Check again after a create whose answer didn't come: the bot list, read. */
+  | { type: "findBotCopy"; name: string; stamp: GatewayStamp };
 
 /** What each command answers with. */
 export type BridgeResultFor<C extends BridgeCommand> = C extends { type: "listTaskModels" }
@@ -712,17 +745,23 @@ type BridgeResultDevices<C extends BridgeCommand> = C extends {
 
 type BridgeResultStart<C extends BridgeCommand> = C extends { type: "changeNotRunComputerUse" }
   ? ComputerUseChange
-  : C extends { type: "readBotDelete" }
-    ? BotDeleteRead
-    : C extends { type: "deleteBot" }
-      ? BotDeleteOutcome
-      : C extends { type: "undoSkillChange" }
-        ? { undone: boolean }
-        : C extends { type: "attachLibrarySkill" }
-          ? { command: string | null }
-          : C extends { type: "detachLibrarySkill" }
-            ? { detached: boolean }
-            : BridgeResultRest<C>;
+  : C extends { type: "readBotCopy" }
+    ? BotCopySource
+    : C extends { type: "duplicateBot" | "findBotCopy" }
+      ? BotCopyOutcome
+      : C extends { type: "checkBotCopy" | "retryBotCopy" }
+        ? CopyPlan
+        : C extends { type: "readBotDelete" }
+          ? BotDeleteRead
+          : C extends { type: "deleteBot" }
+            ? BotDeleteOutcome
+            : C extends { type: "undoSkillChange" }
+              ? { undone: boolean }
+              : C extends { type: "attachLibrarySkill" }
+                ? { command: string | null }
+                : C extends { type: "detachLibrarySkill" }
+                  ? { detached: boolean }
+                  : BridgeResultRest<C>;
 
 type BridgeResultRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
   ? { messageId: string }
@@ -1141,6 +1180,47 @@ function deleteReview(value: unknown): BotDeleteReview {
     folder,
     sharedWith: review.sharedWith.map((v) => shortText(v, MAX_SHOWN_NAME_CHARS, "name")),
     sharedOmitted: count(review.sharedOmitted, Number.MAX_SAFE_INTEGER, "count"),
+  };
+}
+
+const COPY_STATUSES: readonly CopyRowStatus[] = [
+  "written",
+  "starting",
+  "changed",
+  "unchecked",
+  "no-source",
+];
+
+/** A copy's plan as the dialog sends it back, field by field. */
+function copyPlan(value: unknown): CopyPlan {
+  const plan = record(value, "copy");
+  if (!Array.isArray(plan.rows) || plan.rows.length > COPY_ROWS.length)
+    throw new Error("invalid rows");
+  // A value compared is a setting's JSON or a SHA-256; one shown is cut for display.
+  const compared = (v: unknown) => shortText(v, MAX_COPY_SETTING_CHARS, "value");
+  const shownText = (v: unknown) => shortText(v, MAX_COPY_SHOWN_CHARS + 1, "value");
+  const keys = new Set<string>();
+  const rows = plan.rows.map((each): CopyRow => {
+    const row = record(each, "row");
+    const key = oneOf(row.key, COPY_ROWS, "row");
+    if (keys.has(key)) throw new Error("invalid rows");
+    keys.add(key);
+    return {
+      key,
+      status: oneOf(row.status, COPY_STATUSES, "status"),
+      requested: shortText(row.requested, MAX_COPY_SHOWN_CHARS + MAX_SHOWN_NAME_CHARS, "value"),
+      start: nullable(row.start, shownText),
+      observed: nullable(row.observed, shownText),
+      want: compared(row.want),
+      from: nullable(row.from, compared),
+    };
+  });
+  return {
+    stamp: gatewayStampOf(plan.stamp),
+    sourceId: botId(plan.sourceId),
+    botId: botId(plan.botId),
+    name: shortText(plan.name, MAX_SHOWN_NAME_CHARS, "name"),
+    rows,
   };
 }
 
@@ -2329,6 +2409,33 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
             : id(command.baseHash, "hash"),
       };
     }
+    case "readBotCopy":
+      return { type: "readBotCopy", botId: botId(command.botId) };
+    case "duplicateBot": {
+      if (!Array.isArray(command.copy) || command.copy.length > COPY_ITEMS.length)
+        throw new Error("invalid copy");
+      const copy = command.copy.map((each) => oneOf(each, COPY_ITEMS, "copy"));
+      return {
+        type: "duplicateBot",
+        botId: botId(command.botId),
+        stamp: gatewayStampOf(command.stamp),
+        name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),
+        copy: [...new Set(copy)],
+        ...(command.account === undefined
+          ? {}
+          : { account: nullable(command.account, (v) => id(v, "account")) }),
+      };
+    }
+    case "checkBotCopy":
+      return { type: "checkBotCopy", plan: copyPlan(command.plan) };
+    case "retryBotCopy":
+      return { type: "retryBotCopy", plan: copyPlan(command.plan) };
+    case "findBotCopy":
+      return {
+        type: "findBotCopy",
+        name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "readBotDelete":
       return { type: "readBotDelete", botId: botId(command.botId) };
     case "deleteBot":
@@ -3108,6 +3215,25 @@ class ViewerSession implements BridgeSession {
         );
       case "setBotWorkspace":
         return client.setBotWorkspace(command.botId, command.path);
+      case "readBotCopy":
+        return client.readBotCopy(command.botId);
+      case "duplicateBot":
+        return client.duplicateBot(
+          {
+            botId: command.botId,
+            stamp: command.stamp,
+            name: command.name,
+            copy: command.copy,
+            ...(command.account === undefined ? {} : { account: command.account }),
+          },
+          { owner },
+        );
+      case "checkBotCopy":
+        return client.checkBotCopy(command.plan);
+      case "retryBotCopy":
+        return client.retryBotCopy(command.plan, { owner });
+      case "findBotCopy":
+        return client.findBotCopy(command.name, command.stamp);
       case "readBotDelete":
         return client.readBotDelete(command.botId);
       case "deleteBot":
@@ -3155,7 +3281,7 @@ class ViewerSession implements BridgeSession {
       const busy = "Too many requests are waiting; try again when they finish.";
       // A delete refused here never reached the host's client: its outcome says nothing was
       // sent, as the host's other refusals do, so the viewer doesn't take it for a lost answer.
-      if (command.type === "deleteBot")
+      if (command.type === "deleteBot" || command.type === "duplicateBot")
         return Promise.resolve({
           kind: "not-sent",
           message: `${busy} Nothing was sent.`,
