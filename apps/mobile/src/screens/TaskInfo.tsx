@@ -30,7 +30,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { stampTime } from "../../../../packages/ui/src/format.ts";
 import { folderOf, formatSize } from "../../../../packages/ui/src/work/files-format.ts";
-import { FileIcon, FolderIcon } from "../components/icons.tsx";
+import { ChevronIcon, FileIcon, FolderIcon } from "../components/icons.tsx";
 import { useReduceMotion } from "../components/motion.ts";
 import { Markdown } from "../components/Markdown.tsx";
 import { SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
@@ -53,7 +53,9 @@ import {
   type Preview,
   type Sort,
 } from "../task-files.ts";
+import { taskModelHere, taskModelSummary } from "../presentation/task-model.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { TaskModel } from "./TaskModel.tsx";
 
 // Wait for a burst of file-tool results to settle, as the desktop Files tab does.
 const REFETCH_AFTER_MS = 600;
@@ -644,7 +646,7 @@ export function TaskInfo({
   onPreviewChat: ((reveal: BackReveal | null) => void) | undefined;
 }) {
   const { c } = useTheme();
-  const { send, client, redact } = useRuntime();
+  const { send, client, redact, redactExcerpt = redact } = useRuntime();
   const current = useCallback(() => fileConnection(client.store.get(), opened), [client, opened]);
   const scope = { connectedAt: fileConnection(state, opened), current };
   const [sort, setSort] = useState<Sort>("modified");
@@ -653,6 +655,10 @@ export function TaskInfo({
   );
   const [pages] = useState(() => new Map<string, { connectedAt: number; page: WorkspacePage }>());
   const [file, setFile] = useState<FileSelection | null>(null);
+  const [pickingModel, setPickingModel] = useState(false);
+  const canChooseModel =
+    task !== undefined && taskModelHere(state, task, opened, state.connection.connectedAt);
+  const summary = task ? taskModelSummary(task, redactExcerpt) : "";
   const version = transcript ? finishedChanges(transcript) : 0;
   const taskKey = task?.key ?? null;
   const load = useCallback(
@@ -687,7 +693,8 @@ export function TaskInfo({
   const back = start ? returnTo : `Back to ${parent?.name ?? rootTitle}`;
   const parentBack = (file ? folders.at(-2) : folders.at(-3))?.name ?? rootTitle;
   const goBack = () => {
-    if (file) setFile(null);
+    if (pickingModel) setPickingModel(false);
+    else if (file) setFile(null);
     else if (folder && !start) {
       pages.delete(folder.path);
       setFolders((previous) => previous.slice(0, -1));
@@ -751,7 +758,28 @@ export function TaskInfo({
         ) : task ? (
           <>
             <Txt>{redact(bot.name)}</Txt>
-            {bot.model && <Txt color="text-muted">Model · {redact(bot.model)}</Txt>}
+            {canChooseModel ? (
+              <Pressable
+                testID="task-model-row"
+                accessibilityRole="button"
+                accessibilityLabel={`Model, ${summary}`}
+                onPress={() => setPickingModel(true)}
+                style={{
+                  minHeight: TOUCH.taskRow,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: S["space-3"],
+                }}
+              >
+                <View style={{ flex: 1 }}>
+                  <Txt weight="medium">Model</Txt>
+                  <Txt color="text-muted">{summary}</Txt>
+                </View>
+                <ChevronIcon color={c["text-muted"]} size={14} />
+              </Pressable>
+            ) : (
+              <Txt color="text-muted">Model · {summary}</Txt>
+            )}
             <Txt color="text-muted">
               Last activity · {task.updatedAt === null ? "Unknown" : stampTime(task.updatedAt)}
             </Txt>
@@ -824,23 +852,60 @@ export function TaskInfo({
   return (
     <View testID={task ? "task-info" : "bot-files"} accessibilityViewIsModal style={styles.overlay}>
       <SwipeBack
-        page={JSON.stringify([folder?.path, file?.source, file?.path])}
+        page={pickingModel ? "model" : JSON.stringify([folder?.path, file?.source, file?.path])}
         left={left}
         onBack={goBack}
-        onPreview={start ? onPreviewChat : undefined}
+        onPreview={start && !pickingModel ? onPreviewChat : undefined}
         preview={
-          !start
-            ? () =>
-                page(
-                  parent,
-                  null,
-                  parent && (task || parent.path !== "") ? `Back to ${parentBack}` : returnTo,
-                  true,
-                )
-            : null
+          pickingModel
+            ? () => page(undefined, null, "Back to chat", true)
+            : !start
+              ? () =>
+                  page(
+                    parent,
+                    null,
+                    parent && (task || parent.path !== "") ? `Back to ${parentBack}` : returnTo,
+                    true,
+                  )
+              : null
         }
       >
-        {page(folder, file, back)}
+        {pickingModel && task ? (
+          <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
+            <View style={styles.header}>
+              <BackButton label="Back to task info" onPress={goBack} />
+            </View>
+            <ScrollView
+              testID="task-model-page"
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.content}
+            >
+              <LevelTitle text="Model" active />
+              {canChooseModel ? (
+                <TaskModel
+                  key={JSON.stringify([
+                    opened.target,
+                    opened.gatewayId,
+                    state.connection.connectedAt,
+                    task.botId,
+                    task.key,
+                    task.sessionId,
+                  ])}
+                  task={task}
+                  bot={bot}
+                  opened={opened}
+                  connection={state.connection}
+                  waiting={task.status === "running" || task.status === "waiting"}
+                  onSaved={() => setPickingModel(false)}
+                />
+              ) : (
+                <Txt color="text-muted">Waiting for the chat to reconnect.</Txt>
+              )}
+            </ScrollView>
+          </SafeAreaView>
+        ) : (
+          page(folder, file, back)
+        )}
       </SwipeBack>
     </View>
   );

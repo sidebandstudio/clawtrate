@@ -4333,6 +4333,85 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-044 F-045: on iPhone, a chat's model change appears once and the next run records the chosen model", async () => {
+    const { key } = await gatewayTask("otto", "Chat model");
+    const model = "dev-2";
+    type Config = {
+      hash: string;
+      config: { models: { providers: { scripted: { models: Record<string, unknown>[] } } } };
+    };
+    const initial = await gatewayCall<Config>("config.get", {});
+    const original = initial.config.models.providers.scripted.models;
+    const setModels = (baseHash: string, models: Record<string, unknown>[]) =>
+      gatewayCall("config.patch", {
+        baseHash,
+        raw: JSON.stringify({ models: { providers: { scripted: { models } } } }),
+        replacePaths: ["models.providers.scripted.models"],
+      });
+    let installed = false;
+    let front: Awaited<ReturnType<typeof protectedFront>> | undefined;
+    try {
+      // This job's gateway normally has one model. The second uses the same scripted server.
+      await setModels(initial.hash, [...original, { ...original[0], id: model, name: model }]);
+      installed = true;
+      await until("the second scripted model", async () => {
+        const result = await gatewayCall<{ models: { id: string; provider: string }[] }>(
+          "models.list",
+          { agentId: "otto" },
+        );
+        return result.models.some((row) => row.provider === "scripted" && row.id === model);
+      });
+      front = await protectedFront(Number(new URL(env.gateway).port));
+      launch({ fresh: true, devGateway: front.url });
+      await steps("model-pair", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the app's pairing request", async () =>
+        (await devices()).pending.find((request) => request.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      const choice = { id: "task-model-choice", text: model };
+      await steps("choose-chat-model", [
+        waitFor({ id: "bot-otto" }, 120_000),
+        tap({ id: "bot-otto" }),
+        waitFor({ id: `task-${lit(key)}` }),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "title-pill" }),
+        tap({ id: "title-pill" }),
+        waitFor({ id: "task-model-row" }),
+        tap({ id: "task-model-row" }),
+        scrollTo(choice, "DOWN"),
+        still,
+        tap(choice),
+        waitFor({ id: "task-model-row", text: ".*scripted/dev-2.*" }),
+        tap({ id: "back", text: "Back to chat" }),
+        waitFor({ id: "task-model-change", text: "Model changed to scripted/dev-2" }),
+      ]);
+      expect((await layout()).get("task-model-change")).toHaveLength(1);
+      const ask = "#read Check your instructions file.";
+      await answered("run-on-chosen-model", key, [
+        typeInto("composer-field", ask),
+        waitFor({ id: "send" }),
+        tap({ id: "send" }),
+        scrollTo({ id: "run-line" }, "DOWN", 180_000),
+        tap({ id: "run-line" }),
+        scrollTo({ id: "run-record" }, "DOWN"),
+        see(".*dev-2.*(?:requested effort|effort not reported).*"),
+      ]);
+      await shoot("chat-model-record");
+    } finally {
+      await front?.close();
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+      if (installed) {
+        const current = await gatewayCall<Config>("config.get", {});
+        await setModels(current.hash, original);
+      }
+    }
+  });
+
   it("F-322 F-450: on iPhone, task info lists changed and read files, opens a workspace file with share actions, and Back restores the chat", async () => {
     const key = "agent:otto:disk-space";
     const file = { id: "task-file-row", text: "2026-transcode-cache\\.md, .*" };
