@@ -73,6 +73,7 @@ import {
 import { BotNames, CLAIM_DELAY_MS, NAME_RECORD_KEY, type RunStepFacts } from "./bot-names.ts";
 import {
   judgeNewBot,
+  mainBotOf,
   MAX_NEW_BOT_LINES,
   newBotWrites,
   undoRequest,
@@ -9952,8 +9953,7 @@ export class ClawtrateClient {
       facts,
       main:
         bot !== undefined &&
-        bot.isDefault &&
-        bot.ownerless !== true &&
+        mainBotOf(this.state.bots)?.id === bot.id &&
         sessionKey === `agent:${botId}:main`,
       control: this.state.connection.canAdmin && !this.options.readOnly,
     });

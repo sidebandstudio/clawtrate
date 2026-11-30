@@ -7,6 +7,7 @@ import type { BotDeleteRead } from "../src/bot-delete.ts";
 import type { RunFacts, RunStepFacts } from "../src/bot-names.ts";
 import {
   judgeNewBot,
+  mainBotOf,
   MAX_NEW_BOT_REQUEST_CHARS,
   newBotLineWords,
   newBotWrites,
@@ -222,5 +223,20 @@ describe("F-628: Made, with Open and Undo", () => {
     });
     expect(undoOffered(line({ createdAt: null }), empty)).toBe(false);
     expect(undoOffered(line({ status: "undone" }), empty)).toBe(false);
+  });
+});
+
+describe("F-628: which bot is the Main Bot", () => {
+  const bot = (id: string, isDefault = false, ownerless = false) => ({
+    id,
+    isDefault,
+    ...(ownerless ? { ownerless } : {}),
+  });
+  it("F-628: clawtrate-main-bot when listed, else the gateway's default bot when it names an owner", () => {
+    expect(mainBotOf([bot("main", true), bot("clawtrate-main-bot")])?.id).toBe(
+      "clawtrate-main-bot",
+    );
+    expect(mainBotOf([bot("main", true), bot("pip")])?.id).toBe("main");
+    expect(mainBotOf([bot("main", true, true), bot("pip")])).toBeNull();
   });
 });

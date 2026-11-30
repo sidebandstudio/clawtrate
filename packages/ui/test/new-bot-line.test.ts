@@ -35,12 +35,16 @@ const line = (over: Partial<NewBotLine> = {}): NewBotLine => ({
   ...over,
 });
 
-function render(lines: NewBotLine[], over: Partial<ClawtrateState> = {}) {
+const render = (lines: NewBotLine[], over: Partial<ClawtrateState> = {}) =>
+  renderFor(juniper, lines, over);
+
+function renderFor(bot: typeof juniper, lines: NewBotLine[], over: Partial<ClawtrateState> = {}) {
   const base = initialState;
   const state: ClawtrateState = {
     ...base,
     connection: { ...base.connection, gatewayId: "gateway-a" },
     botRequests: lines,
+    bots: [juniper, { ...juniper, id: "pip", name: "Pip", isDefault: false }],
     ...over,
   };
   const bridge = {
@@ -51,7 +55,7 @@ function render(lines: NewBotLine[], over: Partial<ClawtrateState> = {}) {
   return renderToStaticMarkup(
     createElement(BridgeProvider, {
       bridge,
-      children: createElement(NewBotLines, { bot: juniper }),
+      children: createElement(NewBotLines, { bot }),
     }),
   );
 }

@@ -31,6 +31,24 @@ export const MAX_NEW_BOT_LINES = 4;
 
 export type NewBotRequest = { name: string; job: string };
 
+/** The id the Main Bot's first run gives it (`docs/design/main-bot-onboarding.md` section 4). */
+export const MAIN_BOT_ID = "clawtrate-main-bot";
+
+/**
+ * The Main Bot, by the design's read order without Clawtrate's bot tools: `clawtrate-main-bot`
+ * when the gateway lists it; otherwise the gateway's default bot, when the gateway names an owner
+ * (the bot the app already calls "your Main Bot"). Null when there is none.
+ */
+export function mainBotOf<T extends { id: string; isDefault: boolean; ownerless?: boolean }>(
+  bots: readonly T[],
+): T | null {
+  return (
+    bots.find((bot) => bot.id === MAIN_BOT_ID) ??
+    bots.find((bot) => bot.isDefault && bot.ownerless !== true) ??
+    null
+  );
+}
+
 /**
  * A request's text read strictly: exactly a `Name:` line and then a `Job:` line, each with a
  * value, and nothing else but one line break at the end. The name is held to New bot's own bound

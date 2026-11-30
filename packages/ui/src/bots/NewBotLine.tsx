@@ -3,6 +3,7 @@
 // hasn't been asked to set itself up yet; Undo removes that bot while nobody has written to it.
 
 import {
+  mainBotOf,
   newBotLineWords,
   setupMessage,
   undoOffered,
@@ -42,7 +43,7 @@ export function NewBotLines({ bot }: { bot: Bot }) {
           data-testid="new-bot-line"
         >
           <p className="name-line-words" role="status">
-            {newBotLineWords(line, bot.name)}
+            {newBotLineWords(line, mainBotOf(state.bots)?.name ?? null)}
             {line.error && <span>. {line.error}</span>}
           </p>
           <div className="name-line-actions">
