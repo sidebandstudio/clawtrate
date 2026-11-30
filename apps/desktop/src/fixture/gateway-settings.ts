@@ -1,0 +1,130 @@
+// OpenClaw's settings in the fixture (docs/design/gateway-settings.md sections 5 and 7): the
+// changes waiting in Settings › OpenClaw's foot, answered as the engine would. The fixture's
+// gateway is the only writer, so a save reads back as written. Every value is made up.
+//
+//   &settings=pending      two changes that restart OpenClaw wait for one save
+//   &settings=since        one of them was changed on another device since
+//   &settings=restarting   OpenClaw is restarting to apply them
+//   &settings=refused      OpenClaw refused one value; it keeps waiting
+
+import {
+  SINCE_CHANGED,
+  type BridgeCommand,
+  type ClawtrateState,
+  type GatewaySettingsState,
+  type StagedSetting,
+} from "@clawtrate/core";
+
+export type SettingsParam = "pending" | "since" | "restarting" | "refused" | null;
+
+const SCENES = ["pending", "since", "restarting", "refused"] as const;
+
+export function settingsParam(params: URLSearchParams): SettingsParam {
+  const value = params.get("settings");
+  return SCENES.includes(value as (typeof SCENES)[number])
+    ? (value as (typeof SCENES)[number])
+    : null;
+}
+
+const BIND: StagedSetting = {
+  path: "gateway.bind",
+  label: "Who can reach OpenClaw",
+  value: "tailnet",
+  baseline: { value: "loopback", set: true },
+};
+const PORT: StagedSetting = {
+  path: "gateway.port",
+  label: "Port",
+  value: 18800,
+  baseline: { value: 18790, set: true },
+};
+
+export function fixtureGatewaySettings(
+  param: SettingsParam,
+  now: number,
+  gatewayId: string | null,
+): GatewaySettingsState | undefined {
+  switch (param) {
+    case null:
+      return undefined;
+    case "pending":
+      return { gatewayId, staged: [BIND, PORT], save: null };
+    case "since":
+      return {
+        gatewayId,
+        staged: [BIND, { ...PORT, since: { value: 18810, set: true } }],
+        save: null,
+      };
+    case "restarting":
+      return { gatewayId, staged: [], save: { ...saved(now, gatewayId), status: "restarting" } };
+    case "refused":
+      return {
+        gatewayId,
+        staged: [{ ...BIND, value: "everywhere", issue: "Choose one of the offered values." }],
+        save: {
+          ...saved(now, gatewayId),
+          status: "failed",
+          error: "OpenClaw refused this change. Nothing was changed.",
+        },
+      };
+  }
+}
+
+function saved(now: number, gatewayId: string | null): NonNullable<GatewaySettingsState["save"]> {
+  return {
+    id: `fixture-settings-${now}`,
+    status: "saved",
+    written: [BIND, PORT].map(({ path, label, value }) => ({ path, label, value })),
+    restart: true,
+    current: [],
+    error: null,
+    at: now,
+    gatewayId,
+  };
+}
+
+/** The foot's commands, answered as the engine would on a gateway nobody else writes. */
+export function gatewaySettingsCommand(
+  command: BridgeCommand,
+  get: () => ClawtrateState,
+  set: (state: ClawtrateState) => void,
+): Promise<unknown> | undefined {
+  const current = get().gatewaySettings ?? { gatewayId: null, staged: [], save: null };
+  const put = (next: GatewaySettingsState) => set({ ...get(), gatewaySettings: next });
+  switch (command.type) {
+    case "discardGatewaySettings":
+      put({ ...current, staged: [] });
+      return Promise.resolve();
+    case "settleGatewaySetting":
+      put({
+        ...current,
+        staged:
+          command.keep === "theirs"
+            ? current.staged.filter((each) => each.path !== command.path)
+            : current.staged.map((each) => {
+                if (each.path !== command.path || !each.since) return each;
+                const { since, ...rest } = each;
+                return { ...rest, baseline: since };
+              }),
+      });
+      return Promise.resolve();
+    case "saveGatewaySettings": {
+      if (current.staged.some((each) => each.since))
+        return Promise.reject(new Error(SINCE_CHANGED));
+      const at = Date.now();
+      put({
+        ...current,
+        staged: [],
+        save: {
+          ...saved(at, current.gatewayId),
+          written: current.staged.map(({ path, label, value }) => ({ path, label, value })),
+        },
+      });
+      return Promise.resolve();
+    }
+    case "changeGatewaySetting":
+      return Promise.reject(new Error("The fixture has no setting to change here."));
+    default:
+      return undefined;
+  }
+}

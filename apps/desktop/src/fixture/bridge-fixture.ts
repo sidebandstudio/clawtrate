@@ -121,6 +121,11 @@ import { voiceCommands, type VoiceParams } from "./voice.ts";
 import { guidesCommands } from "./guides.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
 import {
+  fixtureGatewaySettings,
+  gatewaySettingsCommand,
+  type SettingsParam,
+} from "./gateway-settings.ts";
+import {
   NO_SEARCH_PARAMS,
   searchCommands,
   searchHistories,
@@ -752,6 +757,8 @@ export function createFixtureBridge(
     setup?: string | null;
     routines?: RoutineParams;
     usage?: UsageParams;
+    /** OpenClaw's settings waiting in Settings › OpenClaw's foot (`gateway-settings.ts`). */
+    settings?: SettingsParam;
     machines?: MachineParams;
     botDelete?: BotDeleteParams;
     computer?: ComputerParams;
@@ -919,6 +926,12 @@ export function createFixtureBridge(
   // And the usage the gateway reports, with this person's budgets.
   const usageParams = options.usage ?? NO_USAGE_PARAMS;
   if (state.bots.length > 0) state = { ...state, usage: fixtureUsage(now, usageParams) };
+  const gatewaySettings = fixtureGatewaySettings(
+    options.settings ?? null,
+    now,
+    state.connection.gatewayId,
+  );
+  if (gatewaySettings) state = { ...state, gatewaySettings };
   if (options.gatewayName && state.connection.gatewayUrl)
     state = withConnection(state, { gatewayName: cleanGatewayName(options.gatewayName) || null });
   // The Computer scenes: a connection that may send and answer (unless read-only is asked for),
@@ -1105,6 +1118,11 @@ export function createFixtureBridge(
     if (usage) {
       sent.push(command);
       return usage;
+    }
+    const settings = gatewaySettingsCommand(command, () => state, set);
+    if (settings) {
+      sent.push(command);
+      return settings;
     }
     // Every access tier shares one upgrade. A delayed answer belongs to the request that started it.
     let setAnswer = set;

@@ -38,6 +38,7 @@ import { accountParams } from "./accounts.ts";
 import { checkInParams } from "./check-ins.ts";
 import { releaseRoutineReads, routineParams } from "./routines.ts";
 import { usageParams } from "./usage.ts";
+import { settingsParam } from "./gateway-settings.ts";
 import { fixtureUpdates } from "./updates.ts";
 import { machineParams } from "./machines.ts";
 import { botDeleteParams } from "./bot-delete.ts";
@@ -115,6 +116,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   checkIns: checkInParams(params),
   routines: routineParams(params),
   usage: usageParams(params),
+  settings: settingsParam(params),
   machines: machineParams(params),
   botDelete: botDeleteParams(params),
   search: searchParams(params),
