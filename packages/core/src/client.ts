@@ -9,6 +9,15 @@ import {
   type DeviceDecision,
   type DeviceListRead,
 } from "./device-approval.ts";
+import {
+  INSTRUCTION_FILES,
+  profileInstruction,
+  profileSettings,
+  profileSkills,
+  profileSkillCard,
+  profileSkillFile,
+  type InstructionFile,
+} from "./bot-profile.ts";
 import { listMemory, readMemory, writeMemory } from "./memory.ts";
 import { startTasksFrom } from "./start-tasks.ts";
 import {
@@ -364,6 +373,7 @@ import {
   INTERACTIVE_SCOPES,
   normalizeHeldScopes,
   QUESTIONS_SCOPE,
+  READ_SCOPE,
   READ_SCOPES,
   scopeSatisfied,
   WRITE_SCOPE,
@@ -9568,6 +9578,67 @@ export class ClawtrateClient {
     } finally {
       this.fileReads -= 1;
     }
+  }
+
+  /** Read-only profile answers, held to the socket and bot the screen opened on. */
+  private async profileRead<T>(
+    botId: string,
+    stamp: GatewayStamp,
+    read: () => Promise<T>,
+  ): Promise<T> {
+    const generation = this.generation;
+    const current = () =>
+      this.generation === generation &&
+      sameStamp(stamp, gatewayStamp(this.state.connection)) &&
+      this.holds(READ_SCOPE) &&
+      this.state.bots.some((bot) => bot.id === botId);
+    if (!current()) throw new Error("The bot profile is unavailable on this connection.");
+    const answer = await read();
+    if (!current()) throw new Error("The bot profile's connection changed.");
+    return answer;
+  }
+
+  async refreshProfileBot(botId: string, stamp: GatewayStamp): Promise<void> {
+    await this.profileRead(botId, stamp, () => this.refreshBots());
+  }
+
+  readProfileSettings(botId: string, stamp: GatewayStamp) {
+    return this.profileRead(botId, stamp, async () =>
+      profileSettings(await this.request("config.get", {}), botId),
+    );
+  }
+
+  readProfileInstruction(botId: string, stamp: GatewayStamp, name: InstructionFile) {
+    if (!INSTRUCTION_FILES.includes(name))
+      return Promise.reject(new Error("Unknown instruction file."));
+    return this.profileRead(botId, stamp, async () =>
+      profileInstruction(
+        await this.request("agents.files.get", { agentId: botId, name }),
+        botId,
+        name,
+      ),
+    );
+  }
+
+  readProfileSkills(botId: string, stamp: GatewayStamp) {
+    return this.profileRead(botId, stamp, async () =>
+      profileSkills(await this.request("skills.status", { agentId: botId }), botId),
+    );
+  }
+
+  readProfileSkillFile(botId: string, stamp: GatewayStamp, path: string) {
+    return this.profileRead(botId, stamp, async () =>
+      profileSkillFile(await this.request("skills.files.get", { agentId: botId, path }), path),
+    );
+  }
+
+  readProfileSkillCard(botId: string, stamp: GatewayStamp, key: string) {
+    return this.profileRead(botId, stamp, async () =>
+      profileSkillCard(
+        await this.request("skills.skillCard", { agentId: botId, skillKey: key }),
+        key,
+      ),
+    );
   }
 
   listMemory(botId: string) {

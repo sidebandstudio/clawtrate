@@ -178,6 +178,7 @@ it("F-252: a read-only bot task list offers Routines at touch size", async () =>
         seen: {},
         now: NOW,
         onBack: vi.fn(),
+        onProfile: () => {},
         onOpenTask: vi.fn(),
         onRoutines,
       }),
@@ -188,6 +189,31 @@ it("F-252: a read-only bot task list offers Routines at touch size", async () =>
   expect(entry.props.style({ pressed: false }).at(-1)).toMatchObject({ minHeight: TOUCH.taskRow });
   await press(row("bot-routines"));
   expect(onRoutines).toHaveBeenCalledOnce();
+});
+
+it("F-242: tapping the bot header opens its profile at the largest text size", async () => {
+  const onProfile = vi.fn();
+  await act(async () => {
+    view = create(
+      createElement(BotTasks, {
+        state: { ...fixture(), tasksByBot: {} },
+        bot,
+        seen: {},
+        now: NOW,
+        onBack: vi.fn(),
+        onOpenTask: vi.fn(),
+        onProfile,
+      }),
+    );
+  });
+  const header = row("bot-name");
+  expect(header.props.accessibilityRole).toBe("button");
+  expect(header.props.accessibilityLabel).toBe("Notes");
+  expect(header.props.accessibilityHint).toBe("Opens profile");
+  expect(header.props.style({ pressed: false }).minHeight).toBe(TOUCH.taskRow);
+  expect(header.findByType(nativeType("Text")).props.numberOfLines).toBeUndefined();
+  await press(header);
+  expect(onProfile).toHaveBeenCalledOnce();
 });
 
 it("F-252: lists only this bot's routines in schedule order and reads each wrapping row once", async () => {

@@ -9,6 +9,7 @@ import type { WindowShape } from "../src/presentation/panes.ts";
 import { backOffset, endsBack, isBackSwipe } from "../src/presentation/swipe.ts";
 import type { Chat } from "../src/screens/Chat.tsx";
 import type { Home } from "../src/screens/Home.tsx";
+import type { BotProfile } from "../src/screens/BotProfile.tsx";
 import type { BotTasks } from "../src/screens/BotTasks.tsx";
 import type { Search } from "../src/screens/Search.tsx";
 import type { NewTask } from "../src/screens/NewTask.tsx";
@@ -55,19 +56,59 @@ vi.mock("../src/screens/Connect.tsx", () => ({
 }));
 vi.mock("../src/screens/Settings.tsx", () => ({ Settings: "Settings" }));
 vi.mock("../src/screens/Home.tsx", () => ({
-  Home: ({ onOpenBot, onSearch, onNewTask }: ComponentProps<typeof Home>) =>
+  Home: ({ onOpenBot, onSearch, onNewTask, onProfile }: ComponentProps<typeof Home>) =>
     createElement("Home", {
       onPress: () => onOpenBot("spruce"),
       onSearch,
       onNew: () => onNewTask("spruce"),
+      onProfile: () => onProfile("spruce"),
     }),
 }));
 vi.mock("../src/screens/BotTasks.tsx", () => ({
-  BotTasks: ({ onOpenTask, onBack, onRoutines }: ComponentProps<typeof BotTasks>) =>
-    createElement("BotTasks", { onPress: () => onOpenTask(first.key), onBack, onRoutines }),
+  BotTasks: ({
+    onOpenTask,
+    onOpenMain,
+    onBack,
+    onRoutines,
+    onProfile,
+    openKey,
+  }: ComponentProps<typeof BotTasks>) =>
+    createElement("BotTasks", {
+      onPress: () => onOpenTask(first.key),
+      onOpenMain,
+      onBack,
+      onRoutines,
+      onProfile,
+      openKey,
+    }),
 }));
+vi.mock("../src/screens/BotProfile.tsx", () => ({
+  BotProfile: ({
+    left,
+    visible,
+    preview,
+    onBack,
+    onFiles,
+    onRoutines,
+    onUsage,
+  }: ComponentProps<typeof BotProfile>) =>
+    createElement(
+      SwipeBack,
+      { page: "profile", left, preview, onBack: visible ? onBack : undefined, children: null },
+      createElement("BotProfile", { onBack, onFiles, onRoutines, onUsage }),
+    ),
+  ProfileUsage: "ProfileUsage",
+}));
+vi.mock("../src/screens/TaskInfo.tsx", () => ({ TaskInfo: "TaskInfo" }));
 vi.mock("../src/screens/Chat.tsx", () => ({
-  Chat: ({ task, covered = false, onBack, backSwipe, onOpenTask }: ComponentProps<typeof Chat>) => {
+  Chat: ({
+    task,
+    covered = false,
+    onBack,
+    backSwipe,
+    onOpenTask,
+    onTasks,
+  }: ComponentProps<typeof Chat>) => {
     const [place] = useState(() => ({}));
     return createElement(
       SwipeBack,
@@ -76,6 +117,7 @@ vi.mock("../src/screens/Chat.tsx", () => ({
         name: task.key,
         place,
         covered,
+        onTasks,
         onPress: () => onOpenTask?.({ key: second.key, botId: second.botId, runId: null }),
       }),
     );
@@ -92,6 +134,7 @@ vi.mock("../src/screens/Search.tsx", () => ({
       results,
       covered,
       onPress: () => onOpen({ kind: "task", key: first.key, botId: first.botId }),
+      onBot: () => onOpen({ kind: "bot", botId: first.botId }),
     });
   },
 }));
@@ -137,6 +180,7 @@ const first: Task = {
   unread: true,
 };
 const second = { ...first, key: "agent:spruce:second" };
+const mainKey = "agent:spruce:main";
 const trees: ReactTestRenderer[] = [];
 
 function host(node: ReactTestInstance, type: string) {
@@ -283,21 +327,43 @@ describe("F-618: the left-edge back gesture", () => {
     },
   );
 
-  it("goes from chat to the task list and from the list to Home", async () => {
+  it("goes from a task to its list, back to the same main chat, and then Home", async () => {
     const { root } = await shell();
     expect(swipeHandlers(root)).toHaveLength(0);
     await press(host(root, "Home")[0]!);
+    const main = host(root, "Chat")[0]!;
+    expect(main?.props.name).toBe(mainKey);
+    const place = main.props.place;
+    await press(main, "onTasks");
+    expect(host(root, "Chat")[0]!.props.covered).toBe(true);
     await press(host(root, "BotTasks")[0]!);
     const swipe = await startSwipe(swipeHandlers(root)[0]!);
     expect(host(root, "BotTasks")).toHaveLength(1);
     await swipe.release(40);
-    expect(host(root, "Chat")).toHaveLength(1);
+    expect(host(root, "Chat").map((chat) => chat.props.name)).toEqual([mainKey, first.key]);
     expect(host(root, "BotTasks")).toHaveLength(0);
     await goBack(swipeHandlers(root)[0]!);
-    expect(host(root, "Chat")).toHaveLength(0);
+    expect(host(root, "BotTasks")).toHaveLength(1);
+    expect(host(root, "Chat")[0]!.props.covered).toBe(true);
+    await goBack(swipeHandlers(root)[0]!);
+    expect(host(root, "Chat")[0]!.props.covered).toBe(false);
+    expect(host(root, "Chat")[0]!.props.place).toBe(place);
     await goBack(swipeHandlers(root)[0]!);
     expect(host(root, "Home")).toHaveLength(1);
     expect(swipeHandlers(root)).toHaveLength(0);
+  });
+
+  it("opens a bot result in its main chat and returns to the same Search", async () => {
+    const { root } = await shell();
+    await press(host(root, "Home")[0]!, "onSearch");
+    const search = host(root, "Search")[0]!;
+    const results = search.props.results;
+    await press(search, "onBot");
+    expect(host(root, "Chat")[0]?.props.name).toBe(mainKey);
+    expect(host(root, "Search")[0]!.props.covered).toBe(true);
+    await goBack(swipeHandlers(root)[0]!);
+    expect(host(root, "Search")[0]!.props.covered).toBe(false);
+    expect(host(root, "Search")[0]!.props.results).toBe(results);
   });
 
   it("goes Back from a new task and has no gesture on the connection screens", async () => {
@@ -341,6 +407,7 @@ describe("F-618: the left-edge back gesture", () => {
   it("returns from a routine's task to the kept routine, then to its list and tasks", async () => {
     const { root } = await shell();
     await press(host(root, "Home")[0]!);
+    await press(host(root, "Chat")[0]!, "onTasks");
     await press(host(root, "BotTasks")[0]!, "onRoutines");
     await press(host(root, "Routines")[0]!);
     await press(host(root, "Routines")[0]!, "onTask");
@@ -364,7 +431,13 @@ describe("F-618: the left-edge back gesture", () => {
     });
     expect(swipeHandlers(root)).toHaveLength(0);
     await press(host(root, "Home")[0]!);
-    expect(swipeHandlers(root)).toHaveLength(1);
+    expect(swipeHandlers(root)).toHaveLength(2);
+    expect(host(root, "Chat")[0]!.props.name).toBe(mainKey);
+    expect(host(root, "BotTasks")[0]!.props.openKey).toBe(mainKey);
+    await press(host(root, "BotTasks")[0]!);
+    expect(host(root, "BotTasks")[0]!.props.openKey).toBe(first.key);
+    await press(host(root, "BotTasks")[0]!, "onOpenMain");
+    expect(host(root, "Chat")[0]!.props.name).toBe(mainKey);
     await press(host(root, "BotTasks")[0]!);
     const [list, chat] = swipeHandlers(root);
     expect((await startSwipe(chat!, { x: 8 })).captured).toBe(false);
@@ -373,6 +446,24 @@ describe("F-618: the left-edge back gesture", () => {
     expect(host(root, "BotTasks")).toHaveLength(1);
     expect(host(root, "NoChat")).toHaveLength(1);
     await goBack(swipeHandlers(root)[0]!);
+    expect(host(root, "Chat")[0]!.props.name).toBe(mainKey);
+    await goBack(swipeHandlers(root)[1]!, 328);
     expect(host(root, "Home")).toHaveLength(1);
   });
+});
+
+it("F-242: profile swipe returns to the header or the held bot's Home row", async () => {
+  const renderer = await shell();
+  const home = () => host(renderer.root, "Home")[0]!;
+  const list = () => host(renderer.root, "BotTasks")[0]!;
+  await press(home(), "onProfile");
+  expect(host(renderer.root, "BotProfile")).toHaveLength(1);
+  await goBack(swipeHandlers(renderer.root)[0]!);
+  expect(host(renderer.root, "Home")).toHaveLength(1);
+  await press(home());
+  await press(host(renderer.root, "Chat")[0]!, "onTasks");
+  await press(list(), "onProfile");
+  expect(host(renderer.root, "BotProfile")).toHaveLength(1);
+  await goBack(swipeHandlers(renderer.root)[0]!);
+  expect(host(renderer.root, "BotTasks")).toHaveLength(1);
 });

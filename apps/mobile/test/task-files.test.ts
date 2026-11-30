@@ -108,3 +108,15 @@ it("reads an HTML document as its plain source", () => {
     markdown: false,
   });
 });
+
+it("F-242: a workspace file from the bot profile needs no task", async () => {
+  const commands: BridgeCommand[] = [];
+  const send: Parameters<typeof readPreview>[0] = async <C extends BridgeCommand>(command: C) => {
+    commands.push(command);
+    return { status: "missing", facts: null } satisfies FileRead as BridgeResultFor<C>;
+  };
+  await readPreview(send, file, null, "otto", () => true);
+  expect(commands).toEqual([
+    { type: "readWorkspaceFile", botId: "otto", key: null, path: file.path, size: file.size },
+  ]);
+});
