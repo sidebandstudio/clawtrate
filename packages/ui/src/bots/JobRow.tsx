@@ -99,9 +99,11 @@ export function JobRow({
               {value ?? NOT_SET_YET}
             </button>
           ) : (
+            // Where a request from the conversation's line lands only once the row is read: before
+            // that, the button that replaces it would take the focus away again.
             <span
               className="b-job-text"
-              data-bs-job=""
+              data-bs-job={shown ? "" : undefined}
               tabIndex={-1}
               data-empty={(shown !== null && value === null) || undefined}
             >
