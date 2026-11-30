@@ -247,6 +247,9 @@ export function Shell({
   const [fileRequest, setFileRequest] = useState<FileRequest | null>(null);
   // A file a bot handed over, opened in the pane.
   const [artifactRequest, setArtifactRequest] = useState<ArtifactRequest | null>(null);
+  // Its nonce only grows, across a file open that clears the request: a mounted Files tab skips
+  // a nonce it has handled, so a reused one would never open.
+  const artifactNonce = useRef(0);
   const [openFilePath, setOpenFilePath] = useState<string | null>(null);
   const [backTo, setBackTo] = useState<{ path: string; stepId: string } | null>(null);
   const [chatNote, setChatNote] = useState("");
@@ -912,13 +915,17 @@ export function Shell({
           view: from.change ? "changes" : "source",
           nonce: (previous?.nonce ?? 0) + 1,
         }));
+        // The file is the newest ask: a handed-over file asked for earlier is not opened over it
+        // when the pane mounts again.
+        setArtifactRequest(null);
         setWorkTab("files");
         setPanel(true);
       },
       back: backShown,
       goBack: goBackToFile,
       openArtifact: (request) => {
-        setArtifactRequest((previous) => ({ ...request, nonce: (previous?.nonce ?? 0) + 1 }));
+        artifactNonce.current += 1;
+        setArtifactRequest({ ...request, nonce: artifactNonce.current });
         setWorkTab("files");
         setPanel(true);
       },
