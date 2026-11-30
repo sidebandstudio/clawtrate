@@ -847,6 +847,18 @@ const jsonText =
   (value) =>
     same(value, toolJson(details()), `${where} text is its details as JSON`);
 
+/**
+ * A tool result's text as the gateway's events carry it: past 8,000 characters, the start (never
+ * half a surrogate pair) and a mark. The details stay whole. OpenClaw 2026.10.6
+ * `embedded-agent-tool-results-*.mjs`, `truncateToolText`; the same in 2026.11.12. A bot's
+ * `AGENTS.md` is that long once Clawtrate's guides are in it.
+ */
+function sentText(text: string): string {
+  if (text.length <= 8_000) return text;
+  const end = /[\uD800-\uDBFF]/.test(text[7_999]!) ? 7_999 : 8_000;
+  return `${text.slice(0, end)}\n…(truncated)…`;
+}
+
 async function fileCall(
   h: Harness,
   agentId: string,
@@ -864,7 +876,7 @@ async function fileCall(
     name: "read",
     args: offset ? { path, offset } : { path },
     isError: false,
-    content: [text],
+    content: [sentText(text)],
     details: { kind: "text", content: text },
     title: offset ? `Read from line ${offset} in ${path}` : `Read from ${path}`,
   };
@@ -2929,7 +2941,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       const result = view.result("read");
       same(
         [result.text, result.details.kind, result.details.content],
-        [file, "text", file],
+        [sentText(file), "text", file],
         "the file read",
       );
       same(
@@ -3020,7 +3032,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
         const text = (results[i]!.content as JsonRecord[]).map((p) => String(p.text)).join("");
         same(
           text,
-          expected,
+          sentText(expected),
           `read ${i + 1} (${args.path}${args.offset ? ` from line ${args.offset}` : ""})`,
         );
       }
