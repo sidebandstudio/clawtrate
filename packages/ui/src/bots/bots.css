@@ -2066,7 +2066,8 @@ button.b-open > .icon {
   font-size: var(--text-sm);
 }
 
+/* Wide enough for a 12-hour clock's "10:00 PM" and the field's own clock mark. */
 .quiet-hours-time .input {
-  width: 128px;
+  width: 168px;
   height: 44px;
 }
