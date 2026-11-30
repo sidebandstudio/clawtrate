@@ -38,8 +38,8 @@ export type PairingHarness = {
   token: string;
 };
 
-type Key = DeviceIdentity & { publicKey: string };
-function newKey(): Key {
+export type Key = DeviceIdentity & { publicKey: string };
+export function newKey(): Key {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const raw = publicKey.export({ type: "spki", format: "der" }).subarray(-32);
   return {
@@ -73,7 +73,7 @@ type Asked =
   | { kind: "refused"; code: string };
 
 /** One connect as `key`, ended at the gateway's first answer. */
-function ask(h: PairingHarness, key: Key, options: Ask = {}): Promise<Asked> {
+export function ask(h: PairingHarness, key: Key, options: Ask = {}): Promise<Asked> {
   const tokens = options.tokens ?? new Map<string, { token: string; scopes: string[] }>();
   const events: JsonRecord[] = [];
   const copilot = options.origin !== undefined;
