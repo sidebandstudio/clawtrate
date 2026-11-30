@@ -513,6 +513,8 @@ The Runs on group has one row, **Where Otto runs**, with "Commands on media-box"
 | **Workspace** | Otto's configured folder on the gateway's machine (`workspaces/otto`), in mono. "Configured as the folder for Otto's file tools. On media-box, commands run in media-box's own folder unless a task names one." "Change…" takes a path on the gateway's machine; the gateway creates it if it doesn't exist. | The gateway (`agents.update`, admin)                         |
 | **Browser**   | "The gateway's shared browser, on the gateway's machine. Every bot that uses the browser shares it." or "Otto's own browser, on the gateway's machine" with Clawtrate's computer plugin. "Commands running on media-box don't change where the browser is."                                                  | The gateway; the computer plugin for a browser of Otto's own |
 
+**The gateway's desktop** (F-150, moved here from the Computer tab, #1440): under Commands, only when the gateway's own desktop isn't available or a prepare of it failed, one line with the gateway's reason behind an "i" and "Prepare it again" (`work-pane.md` section 16). Nothing is said of a desktop that is only idle.
+
 **Shared with** (F-272): when another bot is set to the same command machine, uses the same workspace folder, or shares the browser, the page leads with a note: "Otto shares its workspace folder with Pip. Files one bot writes, the other can change."
 
 **What Otto's settings name** (F-047), a block headed "What Otto's settings name", whose first line is "Inventory. Whether Otto can use each isn't reported."

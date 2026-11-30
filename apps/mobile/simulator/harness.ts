@@ -3123,6 +3123,7 @@ export async function protectedFront(
   gatewayPort: number,
   answer: FrontAnswer = () => null,
   readGatewayLog: () => string | null = gatewayLog,
+  { trust = true, redirectUpgrade }: { trust?: boolean; redirectUpgrade?: string } = {},
 ): Promise<Omit<Front, "port"> & { url: string }> {
   const address = ownAddress();
   const dir = mkdtempSync(join(tmpdir(), "clawtrate-front-"));
@@ -3167,13 +3168,14 @@ export async function protectedFront(
     ...["-set_serial", String(Date.now()), "-days", "1", "-sha256", "-extfile", file("leaf.cnf")],
     ...["-out", file("cert.pem")],
   ]);
-  simctl("keychain", env.device, "add-root-cert", file("ca.pem"));
+  if (trust) simctl("keychain", env.device, "add-root-cert", file("ca.pem"));
   const front = await serveFront(
     createHttpsServer({ key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) }),
     address,
     gatewayPort,
     answer,
     readGatewayLog,
+    redirectUpgrade,
   );
   return {
     ...front,
@@ -3192,6 +3194,8 @@ export type FrontAnswer = (url: URL) => { status: number; headers: Record<string
 export type Front = {
   port: number;
   requests: FrontRequest[];
+  /** Counts for the setup check. The payload of a credential is never recorded here. */
+  setupTraffic(): { upgrades: number; bootstrapFrames: number };
   /** The device token the gateway last issued over this address, or null. */
   issued: () => string | null;
   /**
@@ -3223,6 +3227,7 @@ export async function serveFront(
   gatewayPort: number,
   answer: FrontAnswer = () => null,
   readGatewayLog: () => string | null = () => "",
+  redirectUpgrade?: string,
 ): Promise<Front> {
   const requests: FrontRequest[] = [];
   const sockets = new Set<Socket>();
@@ -3247,10 +3252,17 @@ export async function serveFront(
   });
   // The gateway socket is relayed frame by frame, as `relay` does, to keep the device token the
   // gateway issues in its `hello-ok`: the token a ticket request must carry.
+  let upgrades = 0;
+  let bootstrapFrames = 0;
   const issued: string[] = [];
   const relays = new Set<WebSocket>();
   const phones = new WebSocketServer({ noServer: true });
   server.on("upgrade", (req, socket: Socket, head: Buffer) => {
+    upgrades += 1;
+    if (redirectUpgrade) {
+      socket.end(`HTTP/1.1 302 Found\r\nLocation: ${redirectUpgrade}\r\nConnection: close\r\n\r\n`);
+      return;
+    }
     phones.handleUpgrade(req, socket, head, (phone) => {
       const gateway = new WebSocket(`ws://127.0.0.1:${gatewayPort}${req.url ?? "/"}`);
       const waiting: string[] = [];
@@ -3262,6 +3274,14 @@ export async function serveFront(
         for (const data of waiting.splice(0)) gateway.send(data);
       });
       phone.on("message", (data) => {
+        try {
+          const frame = JSON.parse(String(data)) as {
+            params?: { auth?: { bootstrapToken?: unknown } };
+          };
+          if (typeof frame.params?.auth?.bootstrapToken === "string") bootstrapFrames += 1;
+        } catch {
+          // The relay passes through non-JSON messages as before.
+        }
         if (gateway.readyState === WebSocket.OPEN) gateway.send(String(data));
         else waiting.push(String(data));
       });
@@ -3300,6 +3320,7 @@ export async function serveFront(
   return {
     port,
     requests,
+    setupTraffic: () => ({ upgrades, bootstrapFrames }),
     issued: () => issued.at(-1) ?? null,
     snapshot,
     describe: (asOf = snapshot()) =>

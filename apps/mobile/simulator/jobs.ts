@@ -45,8 +45,12 @@ export const JOBS: readonly (readonly string[])[] = [
   ],
   [
     "on iPhone at the largest text size", // 12 (7 to 15), with the job's pairing
+    "F-507: on iPhone, a device without a camera", // no-camera and paste field
+    "F-507: setup sends no credential", // exercises the Simulator TLS and redirect policy
+    "F-507 F-509:", // pastes a code and waits for approval
     "F-519:", // 13 (8 to 21)
     "F-014 F-027 F-244 F-399:", // new, not timed yet
+    "F-230 F-507:",
     "F-230 F-389 F-390:",
     "on iPhone, Use another gateway lets go", // new, not timed yet, before Settings forgets it
     "F-131 F-232 F-233 F-235 F-237:", // new, with the job's read-only pairing
@@ -103,6 +107,9 @@ export const OWN_START: readonly string[] = [
   "on iPhone, a long bot name",
   "F-017:",
   "F-557:", // pairs at a loopback address and at a protected one of its own
+  "F-507: on iPhone, a device without a camera", // launches fresh to check camera fallback
+  "F-507: setup sends no credential", // launches fresh to check TLS and redirects
+  "F-507 F-509:", // pairs from a code at a protected address
   "F-115: on iPhone, a file a bot attaches", // pairs at a protected address of its own
   "F-115: on iPhone, tapping a PDF", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own

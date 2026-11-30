@@ -24,13 +24,14 @@ import { createDrafts, type Drafts } from "./drafts.ts";
 import { manageGateways, type Gateways } from "./gateways.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
-import { createIosHost } from "./host/index.ts";
+import { createIosHost, type IosHost } from "./host/index.ts";
 import type { DevGatewayHint } from "./host/dev-gateway.ts";
 import type { Pickers } from "./host/pickers.ts";
 import type { DocumentPreviews } from "./host/preview.ts";
 import type { ShareFile } from "./host/share.ts";
 import { READS_STORE } from "./reads-store.ts";
 import { createReadsForget, hasRead, type ReadsForget } from "./reads.ts";
+import { createSetupCodes, type SetupCodes } from "./setup-code.ts";
 import { createSwitchSaves, type SwitchSaves } from "./switch-saves.ts";
 
 export type Runtime = {
@@ -59,6 +60,9 @@ export type Runtime = {
   drafts: Drafts;
   /** The system's pickers for "+" (`host/pickers.ts`). */
   pickers: Pickers;
+  prepareScan: IosHost["prepareScan"];
+  /** The phone's entry to core's external setup-code flow. */
+  setupCodes?: SetupCodes;
   /** Files chosen for each draft and not sent yet, kept while the app runs (`attached.ts`). */
   attached: Attached;
   /** Question cards' answers so far, kept while the app runs (`question-drafts.ts`). */
@@ -96,6 +100,7 @@ export function startRuntime(): Runtime {
   if (runtime) return runtime;
   const {
     host,
+    createSetupSocket,
     gateways: gatewayStore,
     devGateway,
     secrets,
@@ -104,6 +109,7 @@ export function startRuntime(): Runtime {
     shareFile,
     previews,
     pickers,
+    prepareScan,
   } = createIosHost();
   // A gateway saved by an earlier install of the app is kept, not reopened: the
   // welcome screen offers it as a choice.
@@ -167,6 +173,8 @@ export function startRuntime(): Runtime {
     saves: createSwitchSaves(send, secrets.redact),
     drafts,
     pickers,
+    prepareScan,
+    setupCodes: createSetupCodes(client, createSetupSocket, markInstalled, gateways.prepareSetup),
     attached,
     questions,
     arrangements,

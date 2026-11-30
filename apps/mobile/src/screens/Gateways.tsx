@@ -13,7 +13,7 @@ import { BackIcon } from "../components/icons.tsx";
 import { SwipeRow } from "../components/SwipeRow.tsx";
 import { HOLD_MS } from "../components/TaskActions.tsx";
 import { Button, Dot, RoundButton, Txt } from "../components/ui.tsx";
-import { MAX_GATEWAYS } from "../host/gateways.ts";
+import { GATEWAY_LIMIT, MAX_GATEWAYS } from "../host/gateways.ts";
 import { addressWords, GATEWAY_APPEARANCE, gatewayState } from "../presentation/gateway-state.ts";
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
@@ -204,9 +204,7 @@ export function GatewaysPage({
           );
         })}
         {entries.length >= MAX_GATEWAYS ? (
-          <Txt color="text-muted">
-            This iPhone can keep up to 8 gateways. Remove one to add another.
-          </Txt>
+          <Txt color="text-muted">{GATEWAY_LIMIT}</Txt>
         ) : (
           <Button
             label="Add gateway"
