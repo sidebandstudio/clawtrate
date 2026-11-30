@@ -14,6 +14,7 @@ import {
   fromBase64,
   PICTURE_EXTENSIONS,
   pictureTypeOf,
+  toBase64,
   type ClawtrateBridge,
 } from "@clawtrate/core";
 import {
@@ -198,11 +199,11 @@ function PictureViewer({
   url: string;
   alt: string;
   onClose: () => void;
-  /** Open the picture's menu at a point, from `trigger`. */
-  onMenu: (at: Point, trigger: HTMLElement | null) => void;
+  /** Open the picture's menu at a point, from `trigger`; absent where the picture has none. */
+  onMenu?: (at: Point, trigger: HTMLElement | null) => void;
   /** The menu while it is open, and the line that says what an item did. */
-  menu: ReactNode;
-  announcer: ReactNode;
+  menu?: ReactNode;
+  announcer?: ReactNode;
 }) {
   const close = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -217,7 +218,7 @@ function PictureViewer({
       // Close is the one control in the order: focus stays on it.
       event.preventDefault();
       close.current?.focus();
-    } else if (asksForMenu(event)) {
+    } else if (onMenu && asksForMenu(event)) {
       event.preventDefault();
       onMenu(under(more.current), more.current);
     }
@@ -238,25 +239,30 @@ function PictureViewer({
       <img
         src={url}
         alt={alt}
-        onContextMenu={(event: MouseEvent) => {
-          event.preventDefault();
-          onMenu({ x: event.clientX, y: event.clientY }, null);
-        }}
+        onContextMenu={
+          onMenu &&
+          ((event: MouseEvent) => {
+            event.preventDefault();
+            onMenu({ x: event.clientX, y: event.clientY }, null);
+          })
+        }
       />
       <div className="picture-viewer-controls">
         {/* For a pointer and touch; a keyboard has Shift+F10 or the Menu key. */}
-        <button
-          type="button"
-          className="picture-viewer-more"
-          ref={more}
-          aria-label="More"
-          title="More"
-          aria-haspopup="menu"
-          tabIndex={-1}
-          onClick={(event) => onMenu(under(event.currentTarget), event.currentTarget)}
-        >
-          <MoreIcon />
-        </button>
+        {onMenu && (
+          <button
+            type="button"
+            className="picture-viewer-more"
+            ref={more}
+            aria-label="More"
+            title="More"
+            aria-haspopup="menu"
+            tabIndex={-1}
+            onClick={(event) => onMenu(under(event.currentTarget), event.currentTarget)}
+          >
+            <MoreIcon />
+          </button>
+        )}
         <button type="button" className="picture-viewer-close" ref={close} onClick={onClose}>
           <CloseIcon />
           <span>Close</span>
@@ -378,6 +384,57 @@ export function OpenablePicture({
           onClose={() => {
             setMenu(null);
             setOpen(false);
+            button.current?.focus();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * A picture attached in the composer and not yet sent (#1369): its thumbnail is a button that
+ * opens the picture itself in the same view, read on this device from the file it was attached
+ * from. Nothing is sent or read from the gateway, and the larger picture is let go when it closes.
+ */
+export function OpenableAttachment({
+  name,
+  mimeType,
+  picture,
+  children,
+}: {
+  name: string;
+  mimeType: string;
+  picture: File | null;
+  /** The thumbnail. */
+  children: ReactNode;
+}) {
+  const [url, setUrl] = useState<string | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <button
+        type="button"
+        className="picture-open"
+        ref={button}
+        aria-label={`Open ${name} larger`}
+        aria-haspopup="dialog"
+        onClick={() =>
+          void picture?.arrayBuffer().then(
+            (data) => setUrl(`data:${mimeType};base64,${toBase64(new Uint8Array(data))}`),
+            // A file gone from the disk since it was attached opens nothing.
+            () => {},
+          )
+        }
+      >
+        {children}
+      </button>
+      {url && (
+        <PictureViewer
+          url={url}
+          alt={`Your picture: ${name}`}
+          onClose={() => {
+            setUrl(null);
             button.current?.focus();
           }}
         />

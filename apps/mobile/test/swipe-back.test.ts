@@ -21,6 +21,7 @@ const native = vi.hoisted(() => ({
   state: null as ClawtrateState | null,
   reduce: true,
   read: vi.fn(),
+  gateways: [],
 }));
 
 vi.mock("react-native", async () => ({
@@ -39,7 +40,9 @@ vi.mock("../src/reads.ts", () => ({ usePhoneReads: () => ({ seen: {}, onRead: na
 vi.mock("../src/runtime.ts", async () => ({
   RuntimeContext: (await import("react")).createContext(null),
   startRuntime: () => ({}),
-  useRuntime: () => ({}),
+  useRuntime: () => ({
+    gateways: { store: { entries: () => native.gateways, subscribe: () => () => {} } },
+  }),
   useClawtrateState: () => native.state,
 }));
 vi.mock("../src/window-shape.tsx", () => ({
@@ -55,6 +58,12 @@ vi.mock("../src/screens/Connect.tsx", () => ({
   Welcome: "Welcome",
 }));
 vi.mock("../src/screens/Settings.tsx", () => ({ Settings: "Settings" }));
+vi.mock("../src/screens/Gateways.tsx", () => ({
+  GatewayFeedback: "GatewayFeedback",
+  GatewaysPage: "GatewaysPage",
+  useGatewayStatus: () => ({ loading: false, problem: null }),
+}));
+vi.mock("../src/components/ui.tsx", () => ({ Button: "Button" }));
 vi.mock("../src/screens/Home.tsx", () => ({
   Home: ({ onOpenBot, onSearch, onNewTask, onProfile }: ComponentProps<typeof Home>) =>
     createElement("Home", {

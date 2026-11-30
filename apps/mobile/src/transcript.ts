@@ -59,6 +59,12 @@ import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
 import { replyCutOff, statusLineFor, type AvatarState } from "../../../packages/ui/src/live.ts";
 import { STATE_WORDS } from "./presentation/summary.ts";
 
+import {
+  modelChangeWords,
+  requestedTaskEffort,
+  type ModelChange,
+} from "./presentation/task-model.ts";
+
 export type ChatRow =
   | { kind: "stamp"; id: string; text: string }
   | {
@@ -427,7 +433,11 @@ const itemRows = createKept<TranscriptItem, ChatRow[]>();
  * What the chat's endings read: whether Try again is offered (the connection writes to the
  * gateway the chat was opened on), and the bots, to name the other bots' runs a stop stopped.
  */
-export type Ends = { writes?: boolean; bots?: readonly Pick<Bot, "id" | "name">[] };
+export type Ends = {
+  writes?: boolean;
+  bots?: readonly Pick<Bot, "id" | "name">[];
+  modelChanges?: readonly ModelChange[];
+};
 
 export function chatRows(
   task: Task,
@@ -439,10 +449,26 @@ export function chatRows(
   ends: Ends = {},
 ): ChatRow[] {
   const rows: ChatRow[] = [];
+  const changes = ends.modelChanges ?? [];
+  let changeIndex = 0;
+  const changesBefore = (at: number) => {
+    while (changeIndex < changes.length && changes[changeIndex]!.at <= at) {
+      const change = changes[changeIndex++]!;
+      rows.push({
+        kind: "note",
+        id: `model-change:${change.id}`,
+        text: modelChangeWords(change.patch, scrub),
+      });
+    }
+  };
   const places = endPlaces(transcript);
   const ended = (runs: readonly Run[] | undefined) =>
     (runs ?? []).flatMap((run) =>
-      endingRows(run, transcript, botName, ends.writes ?? false, ends.bots),
+      endingRows(run, transcript, botName, ends.writes ?? false, ends.bots).map((row) =>
+        row.kind === "run-line" && changes.length > 0
+          ? { ...row, effort: requestedTaskEffort(changes, run.startedAt, task.effort) }
+          : row,
+      ),
     );
   if (transcript.hasMore)
     rows.push({ kind: "note", id: "earlier", text: CONVERSATION_WORDS.earlier });
@@ -469,6 +495,7 @@ export function chatRows(
     // A failed run's row that only repeats its error: its card says it, once.
     if (places.echoes.has(item.id)) continue;
     const at = item.timestamp;
+    if (at !== null) changesBefore(at);
     if (stampBefore(previous, at))
       rows.push({ kind: "stamp", id: `stamp:${item.id}`, text: stampTime(at!, now) });
     if (at !== null) previous = at;
@@ -522,6 +549,7 @@ export function chatRows(
     if (replyCutOff(run))
       rows.push({ kind: "note", id: `incomplete:live:${run.id}`, text: ENDING_WORDS.incomplete });
   }
+  changesBefore(Infinity);
   const running = runningWords(task, transcript, botName, link, scrub);
   if (running) rows.push({ kind: "running", id: "running", ...running });
   return rows;

@@ -9,8 +9,15 @@
 
 import type { ConnectionError } from "@clawtrate/core";
 import { canWrite } from "../../../packages/ui/src/access.ts";
-import { useEffect, useState } from "react";
-import { StatusBar, StyleSheet, useColorScheme, View, type ViewStyle } from "react-native";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import {
+  ActivityIndicator,
+  StatusBar,
+  StyleSheet,
+  useColorScheme,
+  View,
+  type ViewStyle,
+} from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { BotProfile, ProfileUsage } from "./screens/BotProfile.tsx";
 import { TaskInfo } from "./screens/TaskInfo.tsx";
@@ -23,6 +30,8 @@ import { Address, Pairing, Protocol, Setup, Welcome } from "./screens/Connect.ts
 import { Home } from "./screens/Home.tsx";
 import { NewTask } from "./screens/NewTask.tsx";
 import { Search, type SearchTarget } from "./screens/Search.tsx";
+import { GatewayFeedback, GatewaysPage, useGatewayStatus } from "./screens/Gateways.tsx";
+import { Button } from "./components/ui.tsx";
 import { Settings } from "./screens/Settings.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "./components/SwipeBack.tsx";
 import type { OpenTarget } from "./components/MessagedCard.tsx";
@@ -57,7 +66,7 @@ import { READS_STORE } from "./reads-store.ts";
 import { usePhoneReads } from "./reads.ts";
 import { RuntimeContext, startRuntime, useClawtrateState, useRuntime } from "./runtime.ts";
 import { useSwitcherProbe } from "./switcher-probe.ts";
-import { ThemeContext, themeFor, useTheme } from "./theme/index.ts";
+import { S, ThemeContext, themeFor, useTheme } from "./theme/index.ts";
 import { useWindowShape, WindowShapeProvider } from "./window-shape.tsx";
 
 /** A clock for the rows' relative times: once a minute is enough. */
@@ -72,6 +81,11 @@ function useMinuteClock(): number {
 
 function Screens() {
   const state = useClawtrateState();
+  const { gateways, reads } = useRuntime();
+  const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
+  const gatewayStatus = useGatewayStatus();
+  const [adding, setAdding] = useState(false);
+  const [connectGateways, setConnectGateways] = useState(false);
   const now = useMinuteClock();
   const theme = useTheme();
   const shape = useWindowShape();
@@ -81,7 +95,7 @@ function Screens() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
   // What this phone has read, by gateway: the gateway's unread marks need write to change.
-  const { seen, onRead } = usePhoneReads(state, READS_STORE, useRuntime().reads);
+  const { seen, onRead } = usePhoneReads(state, READS_STORE, reads);
   // The bot kept on Home: the gateway's own bot, opened while the rule left it out, stays until
   // the person opens another bot, as on the desktop (F-562, `keptAfterOpening`).
   const [keptBot, setKeptBot] = useState<string | null>(null);
@@ -115,19 +129,114 @@ function Screens() {
     setListMain(null);
   };
 
+  const addGateway = () => {
+    another();
+    setAdding(true);
+  };
+  const { connection } = state;
+  if (gatewayStatus.loading || gatewayStatus.problem === "load")
+    return (
+      <View
+        style={{
+          flex: 1,
+          justifyContent: "center",
+          backgroundColor: theme.c.bg,
+          padding: S["space-4"],
+        }}
+      >
+        {gatewayStatus.busy ? (
+          <ActivityIndicator color={theme.c.text} accessibilityLabel="Loading saved gateways" />
+        ) : (
+          <GatewayFeedback />
+        )}
+      </View>
+    );
+  if (adding)
+    return (
+      <Address
+        key="add-gateway"
+        connection={connection}
+        adding
+        onBack={() => {
+          setAdding(false);
+          setAddressOpen(false);
+          setConnectGateways(true);
+        }}
+        onSubmitted={() => {
+          setAddressOpen(false);
+          setAdding(false);
+          setConnectGateways(false);
+        }}
+      />
+    );
+  if (connectGateways)
+    return (
+      <SwipeBack page="connect-gateways" onBack={() => setConnectGateways(false)}>
+        <GatewaysPage
+          connection={connection}
+          onBack={() => setConnectGateways(false)}
+          onSwitch={() => {
+            setConnectGateways(false);
+            setMismatch(null);
+            setAddressOpen(false);
+          }}
+          onAdd={addGateway}
+        />
+      </SwipeBack>
+    );
+
   if (!inShell(state, kept)) {
-    const { connection } = state;
+    const gatewayLink = (
+      <>
+        <GatewayFeedback removal />
+        {entries.length > 0 && (
+          <Button
+            label="Gateways"
+            large
+            onPress={() => setConnectGateways(true)}
+            testID="connect-gateways"
+          />
+        )}
+      </>
+    );
     switch (connectView(state, kept, addressOpen)) {
       case "protocol":
-        return <Protocol connection={connection} error={kept!} onAnother={another} />;
+        return (
+          <Protocol
+            connection={connection}
+            error={kept!}
+            onAnother={another}
+            gatewayLink={gatewayLink}
+          />
+        );
       case "pairing":
-        return <Pairing connection={connection} onAnother={another} />;
+        return <Pairing connection={connection} onAnother={another} gatewayLink={gatewayLink} />;
       case "setup":
-        return <Setup connection={connection} discovery={state.discovery} onAnother={another} />;
+        return (
+          <Setup
+            connection={connection}
+            discovery={state.discovery}
+            onAnother={another}
+            gatewayLink={gatewayLink}
+          />
+        );
       case "address":
-        return <Address connection={connection} onBack={() => setAddressOpen(false)} />;
+        return (
+          <Address
+            connection={connection}
+            onBack={() => setAddressOpen(false)}
+            onSubmitted={() => setAddressOpen(false)}
+            gatewayLink={gatewayLink}
+          />
+        );
       case "welcome":
-        return <Welcome connection={connection} onConnect={() => setAddressOpen(true)} />;
+        return (
+          <Welcome
+            connection={connection}
+            onConnect={() => setAddressOpen(true)}
+            gatewayLink={gatewayLink}
+          />
+        );
     }
   }
 
@@ -600,6 +709,7 @@ function Screens() {
           fullScreen={shape?.hasHinge === true}
           onClose={() => setSettingsOpen(false)}
           onForget={another}
+          onAddGateway={addGateway}
         />
       )}
     </View>
