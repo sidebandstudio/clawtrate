@@ -69,7 +69,7 @@ export function instructionOf(
   const read = asRecord(answer);
   const file = asRecord(read?.file);
   if (read?.agentId !== botId || file?.name !== name)
-    throw new Error(`The gateway did not return ${name}.`);
+    throw new Error("The gateway answered for another bot or file.");
   const updatedAt = typeof file.updatedAtMs === "number" ? file.updatedAtMs : null;
   if (file.missing === true)
     return {
@@ -83,7 +83,7 @@ export function instructionOf(
       updatedAt,
     };
   if (typeof file.content !== "string" || !isHash(file.hash))
-    throw new Error(`The gateway did not return ${name} whole.`);
+    throw new Error("The gateway did not return the whole file.");
   const tooLong = utf8Length(file.content) > MAX_INSTRUCTION_EDIT_BYTES;
   const { guide, text } = tooLong
     ? { guide: "", text: file.content }
@@ -144,7 +144,7 @@ export async function writeInstruction(
 ): Promise<InstructionWrite> {
   if (!INSTRUCTION_FILES.includes(name)) throw new Error("Unknown instruction file.");
   if (utf8Length(content) > MAX_INSTRUCTION_EDIT_BYTES)
-    throw new Error(`${name} is too long to save from here.`);
+    throw new Error("This is too long to save from here.");
   const sent = sha256Hex(utf8Bytes(content));
   const readNow = async () => {
     options.sameConnection(true);

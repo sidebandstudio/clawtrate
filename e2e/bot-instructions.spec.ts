@@ -157,7 +157,7 @@ test("F-040: a connection without the admin tier reads the files as text, with t
   });
   await openInstructions();
   await expect(page$().getByTestId("instructions-SOUL.md")).toContainText("Calm and plain.");
-  await expect(field("Personality · SOUL.md")).toHaveCount(0);
+  await expect(field("Personality")).toHaveCount(0);
   await page$()
     .getByRole("button", { name: `About ${fernName}'s instructions` })
     .click();
@@ -168,7 +168,7 @@ test("F-040: a connection without the admin tier reads the files as text, with t
   await expect
     .poll(() => devGateway(INSTANCE, "approve"), { timeout: 30_000, intervals: [1000] })
     .toMatch(/^Approved /m);
-  await expect(field("Personality · SOUL.md")).toBeVisible({ timeout: 60_000 });
+  await expect(field("Personality")).toBeVisible({ timeout: 60_000 });
 });
 
 test("F-040: AGENTS.md is read without Clawtrate's section, changed, and read back with the section in front", async () => {
@@ -184,14 +184,14 @@ test("F-040: AGENTS.md is read without Clawtrate's section, changed, and read ba
     )
     .toBe(true);
   await openInstructions();
-  const agents = field("Instructions · AGENTS.md");
+  const agents = field("How it works");
   await expect(agents).toBeVisible();
   await expect(agents).not.toHaveValue(/clawtrate:guides/);
   const text = `# How Wren works\n\nAnswer in two sentences at most. ${STAMP}\n`;
   await agents.fill(text);
   await page$().getByRole("button", { name: "Save", exact: true }).click();
   await expect(page$().getByTestId("instructions-AGENTS.md").getByRole("status")).toContainText(
-    "AGENTS.md: Written, read back at",
+    "How it works: saved, read back at",
     { timeout: 30_000 },
   );
   const content = (await file(fern, "AGENTS.md")).content ?? "";
@@ -202,7 +202,7 @@ test("F-040: AGENTS.md is read without Clawtrate's section, changed, and read ba
 
 test("F-040: SOUL.md changed elsewhere while its field is open is shown, not overwritten, until the person saves theirs over it", async () => {
   await openInstructions();
-  const soul = field("Personality · SOUL.md");
+  const soul = field("Personality");
   await soul.fill(`Brisk and exact. ${STAMP}\n`);
   const before = await file(fern, "SOUL.md");
   await admin.request("agents.files.set", {
@@ -213,7 +213,7 @@ test("F-040: SOUL.md changed elsewhere while its field is open is shown, not ove
   });
   await page$().getByRole("button", { name: "Save", exact: true }).click();
   const note = page$().getByTestId("instructions-changed-SOUL.md");
-  await expect(note).toContainText("SOUL.md changed on the gateway while you were editing.", {
+  await expect(note).toContainText("Personality changed on the gateway while you were editing.", {
     timeout: 30_000,
   });
   await expect(note).toContainText("Changed elsewhere.");
@@ -221,7 +221,7 @@ test("F-040: SOUL.md changed elsewhere while its field is open is shown, not ove
   await expect(soul).toHaveValue(`Brisk and exact. ${STAMP}\n`);
   await note.getByRole("button", { name: "Save mine over it" }).click();
   await expect(page$().getByTestId("instructions-SOUL.md").getByRole("status")).toContainText(
-    "SOUL.md: Written",
+    "Personality: saved",
     { timeout: 30_000 },
   );
   expect((await file(fern, "SOUL.md")).content).toBe(`Brisk and exact. ${STAMP}\n`);

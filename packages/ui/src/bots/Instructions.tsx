@@ -22,9 +22,9 @@ import { botListStamp, editStamp, sameShown, type ShownStamp } from "../stamp.ts
 import { AdminBar, GrantedBar, Note, useGranted } from "./parts.tsx";
 import { clock } from "./words.ts";
 
-/** What each file is called on the page. */
+/** What each file is called on screen: what it is, never its file name (that is in the "i" alone). */
 export const FILE_TITLE: Record<InstructionFile, string> = {
-  "AGENTS.md": "Instructions",
+  "AGENTS.md": "How it works",
   "SOUL.md": "Personality",
 };
 
@@ -32,9 +32,9 @@ export const FILE_TITLE: Record<InstructionFile, string> = {
 export const linesWord = (read: Pick<InstructionRead, "missing" | "lines">) =>
   read.missing ? "none" : `${read.lines} ${read.lines === 1 ? "line" : "lines"}`;
 
-/** The row's value: "AGENTS.md, 5 lines · SOUL.md, 1 line". */
+/** The row's value: "How it works, 5 lines · Personality, 1 line". */
 export const instructionsSummary = (reads: readonly InstructionRead[]) =>
-  reads.map((read) => `${read.name}, ${linesWord(read)}`).join(" · ");
+  reads.map((read) => `${FILE_TITLE[read.name]}, ${linesWord(read)}`).join(" · ");
 
 /** What the page's "i" says. */
 export const instructionsAbout = (bot: string) =>
@@ -263,11 +263,11 @@ export function BotInstructions({
         ...current,
         [file]: { kind: "changed", now: result.file, again },
       }));
-      announce(`${file}: changed on the gateway`);
+      announce(`${FILE_TITLE[file]}: changed on the gateway`);
       return false;
     }
     setOutcomes((current) => ({ ...current, [file]: { kind: "unknown", error: result.error } }));
-    announce(`${file}: couldn't check`);
+    announce(`${FILE_TITLE[file]}: couldn't check`);
     return false;
   };
 
@@ -322,11 +322,11 @@ export function BotInstructions({
         data-testid={`instructions-${read.name}`}
       >
         <label htmlFor={id} className="b-group">
-          {FILE_TITLE[read.name]} · {read.name}
+          {FILE_TITLE[read.name]}
         </label>
         {read.tooLong ? (
           <>
-            <p className="b-hint">{read.name} is too long to edit here.</p>
+            <p className="b-hint">{FILE_TITLE[read.name]} is too long to edit here.</p>
             <pre className="instructions-text" id={id}>
               {read.text}
             </pre>
@@ -352,7 +352,7 @@ export function BotInstructions({
         )}
         {outcome?.kind === "written" && (
           <p className="b-hint" role="status">
-            {read.name}: Written, read back at {clock(outcome.at)}
+            {FILE_TITLE[read.name]}: saved, read back at {clock(outcome.at)}
           </p>
         )}
         {outcome?.kind === "failed" && (
@@ -362,10 +362,10 @@ export function BotInstructions({
         )}
         {outcome?.kind === "unknown" && (
           <>
-            <p className="b-hint">{read.name}: Couldn't check</p>
+            <p className="b-hint">{FILE_TITLE[read.name]}: couldn't check</p>
             <Note tone="warn">
-              Clawtrate couldn't read {read.name} back: {outcome.error} Your text is kept here.
-              Check again only reads it.{" "}
+              Clawtrate couldn't read {FILE_TITLE[read.name]} back: {outcome.error} Your text is
+              kept here. Check again only reads it.{" "}
               <button
                 type="button"
                 className="button"
@@ -379,10 +379,10 @@ export function BotInstructions({
         )}
         {outcome?.kind === "changed" && (
           <>
-            <p className="b-hint">{read.name}: Changed on the gateway</p>
+            <p className="b-hint">{FILE_TITLE[read.name]}: changed on the gateway</p>
             <Note tone="warn" testId={`instructions-changed-${read.name}`}>
               <b>
-                {read.name} changed on the gateway{" "}
+                {FILE_TITLE[read.name]} changed on the gateway{" "}
                 {outcome.again ? "again." : "while you were editing."}
               </b>{" "}
               Your text is kept here. The gateway now has:

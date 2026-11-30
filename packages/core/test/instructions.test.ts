@@ -207,7 +207,7 @@ describe("F-040: a bot's instructions", () => {
     expect(agents!.lines).toBe(MAX_INSTRUCTION_EDIT_BYTES / 4);
     await expect(
       writeInstruction(gw.request, "pip", "AGENTS.md", big, agents!.hash, gw.options),
-    ).rejects.toThrow("AGENTS.md is too long to save from here.");
+    ).rejects.toThrow("This is too long to save from here.");
     expect(gw.state.sets).toEqual([]);
   });
 
@@ -221,7 +221,7 @@ describe("F-040: a bot's instructions", () => {
   it("F-040: an answer for another bot or another file is refused", () => {
     const answer = { agentId: "otto", file: { name: "AGENTS.md", missing: true } };
     expect(() => instructionOf(answer, "pip", "AGENTS.md")).toThrow(
-      "The gateway did not return AGENTS.md.",
+      "The gateway answered for another bot or file.",
     );
     expect(() =>
       instructionOf(
@@ -229,6 +229,6 @@ describe("F-040: a bot's instructions", () => {
         "pip",
         "AGENTS.md",
       ),
-    ).toThrow("The gateway did not return AGENTS.md.");
+    ).toThrow("The gateway answered for another bot or file.");
   });
 });

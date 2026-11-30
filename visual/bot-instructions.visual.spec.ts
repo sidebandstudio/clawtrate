@@ -57,13 +57,13 @@ const newRead = (page: Page) =>
 const row = (page: Page) => page.locator("[data-bs='instructions']");
 const open = async (page: Page, query: string) => {
   await openFixture(page, query, "dark");
-  await expect(row(page)).toContainText("AGENTS.md, 4 lines · SOUL.md, 1 line");
+  await expect(row(page)).toContainText("How it works, 4 lines · Personality, 1 line");
   await row(page).click();
   await expect(page.getByTestId("instructions-page")).toBeVisible();
   await expect(page.getByTestId("instructions-AGENTS.md")).toBeVisible();
 };
-const agents = (page: Page) => page.getByRole("textbox", { name: "Instructions · AGENTS.md" });
-const soul = (page: Page) => page.getByRole("textbox", { name: "Personality · SOUL.md" });
+const agents = (page: Page) => page.getByRole("textbox", { name: "How it works" });
+const soul = (page: Page) => page.getByRole("textbox", { name: "Personality" });
 
 for (const size of [WIDE, PHONE]) {
   test.describe(`bot instructions ${size.name} dark`, () => {
@@ -73,7 +73,7 @@ for (const size of [WIDE, PHONE]) {
       page,
     }) => {
       await openFixture(page, ADMIN, "dark");
-      await expect(row(page)).toContainText("AGENTS.md, 4 lines · SOUL.md, 1 line");
+      await expect(row(page)).toContainText("How it works, 4 lines · Personality, 1 line");
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-instructions-row-dark-${size.name}.png`);
     });
@@ -102,7 +102,7 @@ for (const size of [WIDE, PHONE]) {
       await soul(page).fill("Brisk and exact.\n");
       await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(
-        page.getByTestId("instructions-SOUL.md").getByText("SOUL.md: Couldn't check"),
+        page.getByTestId("instructions-SOUL.md").getByText("Personality: couldn't check"),
       ).toBeVisible();
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-instructions-unknown-dark-${size.name}.png`);
@@ -127,7 +127,7 @@ test.describe("bot instructions 1440 dark: too long", () => {
     await openFixture(page, `${ADMIN}&instructions=long`, "dark");
     await row(page).click();
     const file = page.getByTestId("instructions-AGENTS.md");
-    await expect(file).toContainText("AGENTS.md is too long to edit here.");
+    await expect(file).toContainText("How it works is too long to edit here.");
     await expect(agents(page)).toHaveCount(0);
     await expect(soul(page)).toBeVisible();
     await settle(page);
@@ -149,7 +149,7 @@ test.describe("bot instructions behaviour", () => {
     await agents(page).fill("# How you work\n\nKeep answers short.\n");
     await save.click();
     await expect(page.getByTestId("instructions-AGENTS.md").getByRole("status")).toHaveText(
-      /^AGENTS\.md: Written, read back at \d{1,2}:\d{2} (AM|PM)$/,
+      /^How it works: saved, read back at \d{1,2}:\d{2} (AM|PM)$/,
     );
     const [sent] = await writes(page);
     expect(sent).toMatchObject({ botId: "otto", name: "AGENTS.md" });
@@ -187,13 +187,13 @@ test.describe("bot instructions behaviour", () => {
     await page.getByRole("button", { name: "Save", exact: true }).click();
     const note = page.getByTestId("instructions-changed-SOUL.md");
     await expect(note).toContainText(
-      "SOUL.md changed on the gateway while you were editing. Your text is kept here. The gateway now has:",
+      "Personality changed on the gateway while you were editing. Your text is kept here. The gateway now has:",
     );
     await expect(note).toContainText("Answer in the language you were asked in.");
     await expect(soul(page)).toHaveValue("Brisk and exact.\n");
     await note.getByRole("button", { name: "Save mine over it" }).click();
     await expect(page.getByTestId("instructions-SOUL.md").getByRole("status")).toContainText(
-      "SOUL.md: Written",
+      "Personality: saved",
     );
     const sent = await writes(page);
     expect(sent).toHaveLength(2);
@@ -260,7 +260,7 @@ test.describe("bot instructions behaviour", () => {
     await soul(page).fill("Brisk and exact.\n");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByTestId("instructions-SOUL.md").getByRole("status")).toContainText(
-      "SOUL.md: Written",
+      "Personality: saved",
     );
     expect(await writes(page)).toHaveLength(1);
   });
