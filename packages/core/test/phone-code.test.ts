@@ -2,12 +2,11 @@
 // host's dialog, what it leads to, what became of it, and that it is never kept.
 
 import { describe, expect, it } from "vitest";
-import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
+import { createBridgeSession, parseBridgeCommand, type BridgePolicy } from "../src/bridge.ts";
 import { ClawtrateClient } from "../src/client.ts";
 import { randomId, toBase64, utf8Bytes } from "../src/index.ts";
 import {
   isLoopbackOnlyRefusal,
-  PHONE_CODE_CONNECTION_ENDED,
   PHONE_CODE_HOLDING,
   phoneCodeAddress,
   phoneCodeConfirmation,
@@ -17,12 +16,13 @@ import {
 } from "../src/phone-code.ts";
 import { ADMIN_SCOPES, INTERACTIVE_SCOPES } from "../src/scopes.ts";
 import { MAX_PHONE_CODE_CHARS, MAX_PHONE_CODE_NAME_CHARS } from "../src/state-bounds.ts";
-import type { ReadStamp } from "../src/types.ts";
+import type { PhoneStamp } from "../src/types.ts";
 import { FAST, identifiedGateway, URL_A } from "./client-harness.ts";
 import {
   deferred,
   GatewayError,
   memoryStorage,
+  sleep,
   testHost,
   tokenKey,
   until,
@@ -202,18 +202,64 @@ describe("F-506: what became of a code", () => {
 });
 
 describe("F-506: the words before a code is made", () => {
-  it("the host's dialog names the gateway and says everything a holder of the code gets", () => {
+  it("the host's dialog names the gateway and says the whole of what a holder of the code gets", () => {
     expect(phoneCodeConfirmation("gateway.example")).toEqual({
       message: "Make a code to connect a phone to gateway.example?",
       detail:
-        "Anyone who has this code in the next 10 minutes can connect without your approval, send to your bots, approve their commands, act as one of your devices and read your voice settings with their keys. Show it only to your own phone.",
+        "Anyone who has this code in the next 10 minutes can connect as one of your devices without your approval, read your bots, tasks and conversations, send messages and stop runs, approve what a bot asks to run, answer its questions and read your voice settings with their keys. Show it only to your own phone.",
       confirm: "Make Code",
     });
     expect(PHONE_CODE_HOLDING).toBe(phoneCodeConfirmation("x").detail);
   });
 });
 
-async function adminClient(scopes: readonly string[] = ADMIN_SCOPES) {
+describe("F-506: the screen says what the code itself says", () => {
+  it("the address and expiry shown are the ones inside the code", () => {
+    const made = phoneCodeOf(answer({ urlSource: "gateway.tailscale.mode=serve" }), NOW);
+    expect(made.kind === "made" && made.code.address).toEqual({
+      kind: "tailscale",
+      host: "gateway.example",
+    });
+    expect(made.kind === "made" && made.code.expiresAtMs).toBe(NOW + 600_000);
+  });
+
+  it("a code that names another host than its answer is not shown", () => {
+    const given = answer({ setupCode: madeUpCode("wss://other.example", NOW + 600_000) });
+    expect(phoneCodeOf(given, NOW)).toEqual({ kind: "mismatch" });
+  });
+
+  it("a code that expires earlier, or later, than its answer says is not shown", () => {
+    // Earlier inside the code than beside it.
+    expect(phoneCodeOf(answer({ setupCode: madeUpCode(undefined, NOW + 60_000) }), NOW)).toEqual({
+      kind: "mismatch",
+    });
+    // Later inside the code than beside it.
+    expect(
+      phoneCodeOf(
+        answer({ setupCode: madeUpCode(undefined, NOW + 600_000), expiresAtMs: NOW + 300_000 }),
+        NOW,
+      ),
+    ).toEqual({ kind: "mismatch" });
+  });
+
+  it("the answer's other addresses must be the code's", () => {
+    expect(phoneCodeOf(answer({ gatewayUrls: ["wss://gateway.example"] }), NOW).kind).toBe("made");
+    expect(phoneCodeOf(answer({ gatewayUrls: ["wss://second.example"] }), NOW)).toEqual({
+      kind: "mismatch",
+    });
+  });
+});
+
+/** A marker made-up refusals carry: it must reach no answer, error or log line. */
+const MARKER = "marker-of-the-gateway-words";
+const refusing = () => {
+  throw new GatewayError({ code: "INVALID_REQUEST", message: `echoed: ${MARKER}` });
+};
+
+async function adminClient(
+  scopes: readonly string[] = ADMIN_SCOPES,
+  clock: (() => number) | null = null,
+) {
   const gateway = identifiedGateway();
   const logs: string[] = [];
   const storage = memoryStorage({
@@ -228,6 +274,7 @@ async function adminClient(scopes: readonly string[] = ADMIN_SCOPES) {
   const host = {
     ...testHost(gateway, storage),
     log: (_l: string, line: string) => void logs.push(line),
+    ...(clock ? { now: clock } : {}),
   };
   const client = new ClawtrateClient(host, FAST);
   const snapshots: string[] = [];
@@ -239,11 +286,22 @@ async function adminClient(scopes: readonly string[] = ADMIN_SCOPES) {
   return { client, gateway, everything };
 }
 
-/** The connection a screen reads its stamp on: gateway, target and hello. */
-const stampOf = (client: ClawtrateClient): ReadStamp => ({
+/** The connection a screen reads its stamp on: gateway, target and hello count. */
+const stampOf = (client: ClawtrateClient): PhoneStamp => ({
   gatewayId: client.state.connection.gatewayId,
   target: client.state.connection.target,
-  connectedAt: client.state.connection.connectedAt,
+  hello: client.state.connection.hello,
+});
+
+/** A page that is there for its first `checks` checks, then gone. */
+const leavesAfter = (checks: number) => {
+  let asked = 0;
+  return () => ++asked <= checks;
+};
+
+/** A device the code `setup-1` let in by itself, as the gateway reports it. */
+const usedBy = (deviceId: string) => () => ({
+  completion: { setupId: "setup-1", deviceId, deviceName: "Spare", access: "limited" },
 });
 
 describe("F-506: the client asks the gateway, and keeps nothing", () => {
@@ -287,39 +345,129 @@ describe("F-506: the client asks the gateway, and keeps nothing", () => {
     client.stop();
   });
 
-  it("a refusal carries none of the gateway's words, whatever they echo", async () => {
-    const { client, gateway } = await adminClient();
-    await until(() => client.state.connection.canAdmin);
-    gateway.handlers["device.pair.setupCode"] = () => {
-      throw new GatewayError({ code: "INVALID_REQUEST", message: "echoed: secret-looking-words" });
-    };
-    const refused: PhoneCodeAnswer = await client.makePhoneCode(stampOf(client));
-    expect(refused).toEqual({ kind: "refused" });
-    expect(JSON.stringify(refused).includes("secret-looking-words")).toBe(false);
+  it("without admin, nothing is asked of the gateway, and the answer is a kind", async () => {
+    const { client, gateway } = await adminClient(INTERACTIVE_SCOPES);
+    expect(await client.makePhoneCode(stampOf(client))).toEqual({ kind: "failed" });
+    expect(gateway.calls("device.pair.setupCode")).toEqual([]);
     client.stop();
   });
 
-  it("a code belongs to one connection: a stamp of an earlier hello asks nothing", async () => {
+  it("asks what became of a code by its id", async () => {
     const { client, gateway } = await adminClient();
     await until(() => client.state.connection.canAdmin);
-    gateway.handlers["device.pair.setupCode"] = () => answer({}, Date.now());
+    gateway.handlers["device.pair.setupStatus"] = usedBy("dev-1");
+    expect(await client.readPhoneCodeUse("setup-1", stampOf(client))).toEqual({
+      kind: "read",
+      use: { used: true, deviceId: "dev-1", name: "Spare", uncertain: false },
+    });
+    expect(gateway.calls("device.pair.setupStatus")).toEqual([{ setupId: "setup-1" }]);
+    client.stop();
+  });
+
+  it("removes only the device the gateway names for exactly this code, and reads the list back", async () => {
+    const { client, gateway } = await adminClient();
+    await until(() => client.state.connection.canAdmin);
+    gateway.handlers["device.pair.setupStatus"] = usedBy("dev-1");
+    let paired = [{ deviceId: "dev-1" }];
+    gateway.handlers["device.pair.remove"] = () => ((paired = []), {});
+    gateway.handlers["device.pair.list"] = () => ({ pending: [], paired });
+    // Another device than the one this code let in: nothing is removed.
+    expect(await client.removePhoneCodeDevice("setup-1", "dev-2", stampOf(client))).toEqual({
+      kind: "failed",
+    });
+    expect(gateway.calls("device.pair.remove")).toEqual([]);
+    expect(await client.removePhoneCodeDevice("setup-1", "dev-1", stampOf(client))).toEqual({
+      kind: "removed",
+    });
+    expect(gateway.calls("device.pair.remove")).toEqual([{ deviceId: "dev-1" }]);
+    client.stop();
+  });
+});
+
+describe("F-506: nothing of the gateway's words leaves the client", () => {
+  it("refusals of all three come back as kinds, thrown nowhere and logged nowhere", async () => {
+    const { client, gateway, everything } = await adminClient();
+    await until(() => client.state.connection.canAdmin);
+    for (const method of ["device.pair.setupCode", "device.pair.setupStatus", "device.pair.remove"])
+      gateway.handlers[method] = refusing;
+    gateway.handlers["device.pair.list"] = refusing;
+    const answers = [
+      await client.makePhoneCode(stampOf(client)),
+      await client.readPhoneCodeUse("setup-1", stampOf(client)),
+      await client.removePhoneCodeDevice("setup-1", "dev-1", stampOf(client)),
+    ];
+    expect(answers.map((each) => each.kind)).toEqual(["refused", "failed", "failed"]);
+    expect(JSON.stringify(answers).includes(MARKER)).toBe(false);
+    expect(everything().includes(MARKER)).toBe(false);
+    client.stop();
+  });
+
+  it("through the bridge session too, and a host without its own dialog refuses all three", async () => {
+    const { client, gateway, everything } = await adminClient();
+    await until(() => client.state.connection.canAdmin);
+    gateway.handlers["device.pair.setupStatus"] = refusing;
+    gateway.handlers["device.pair.setupCode"] = refusing;
+    const stamp = stampOf(client);
+    const plain = createBridgeSession(client, {});
+    for (const command of [
+      { type: "makePhoneCode", stamp },
+      { type: "readPhoneCodeUse", setupId: "setup-1", stamp },
+      { type: "removePhoneCodeDevice", setupId: "setup-1", deviceId: "dev-1", stamp },
+    ] as const)
+      await expect(plain.apply(command)).rejects.toThrow("doesn't make codes for phones");
+    expect(gateway.calls("device.pair.setupStatus")).toEqual([]);
+    const policy: BridgePolicy = {
+      setup: {
+        look: async () => {},
+        cancel: () => {},
+        connect: async () => {},
+        start: async () => {},
+        install: async () => {},
+        reset: () => {},
+        phoneCode: (given, caller) => client.makePhoneCode(given, caller),
+      },
+    };
+    const hosted = createBridgeSession(client, policy);
+    const answers = [
+      await hosted.apply({ type: "makePhoneCode", stamp }),
+      await hosted.apply({ type: "readPhoneCodeUse", setupId: "setup-1", stamp }),
+      await hosted.apply({
+        type: "removePhoneCodeDevice",
+        setupId: "setup-1",
+        deviceId: "dev-1",
+        stamp,
+      }),
+    ];
+    expect(answers.map((each) => each.kind)).toEqual(["refused", "failed", "failed"]);
+    expect(JSON.stringify(answers).includes(MARKER)).toBe(false);
+    expect(everything().includes(MARKER)).toBe(false);
+    plain.dispose();
+    hosted.dispose();
+    client.stop();
+  });
+});
+
+describe("F-506: a code belongs to one connection, counted", () => {
+  it("two connections given the same clock value are told apart", async () => {
+    const { client, gateway } = await adminClient(ADMIN_SCOPES, () => 1_000);
+    await until(() => client.state.connection.canAdmin);
+    gateway.handlers["device.pair.setupCode"] = () => answer({}, 1_000);
+    gateway.handlers["device.pair.setupStatus"] = usedBy("dev-1");
     const before = stampOf(client);
     gateway.dropAll();
     await until(
-      () =>
-        client.state.connection.canAdmin &&
-        client.state.connection.connectedAt !== null &&
-        client.state.connection.connectedAt !== before.connectedAt,
+      () => client.state.connection.canAdmin && client.state.connection.hello > before.hello,
     );
-    await expect(client.makePhoneCode(before)).rejects.toThrow(PHONE_CODE_CONNECTION_ENDED);
-    await expect(client.readPhoneCodeUse("setup-1", before)).rejects.toThrow(
-      PHONE_CODE_CONNECTION_ENDED,
-    );
-    await expect(client.removePhoneCodeDevice("dev-1", before)).rejects.toThrow(
-      PHONE_CODE_CONNECTION_ENDED,
-    );
+    // The same clock value at both hellos: only the count tells them apart.
+    expect(client.state.connection.connectedAt).toBe(1_000);
+    expect(await client.makePhoneCode(before)).toEqual({ kind: "ended" });
+    expect(await client.readPhoneCodeUse("setup-1", before)).toEqual({ kind: "ended" });
+    expect(await client.removePhoneCodeDevice("setup-1", "dev-1", before)).toEqual({
+      kind: "ended",
+    });
     expect(gateway.calls("device.pair.setupCode")).toEqual([]);
     expect(gateway.calls("device.pair.setupStatus")).toEqual([]);
+    expect(gateway.calls("device.pair.remove")).toEqual([]);
     client.stop();
   });
 
@@ -337,72 +485,117 @@ describe("F-506: the client asks the gateway, and keeps nothing", () => {
     expect(everything().includes(given.setupCode)).toBe(false);
     client.stop();
   });
+});
 
-  it("without admin, nothing is asked of the gateway", async () => {
-    const { client, gateway } = await adminClient(INTERACTIVE_SCOPES);
-    await expect(client.makePhoneCode(stampOf(client))).rejects.toThrow("needs admin access");
+describe("F-506: the caller and the connection, checked as each request leaves", () => {
+  it("a page that leaves during the wait before the code is asked for gets nothing, and nothing is asked", async () => {
+    const { client, gateway } = await adminClient();
+    await until(() => client.state.connection.canAdmin);
+    gateway.handlers["device.pair.setupCode"] = () => answer({}, Date.now());
+    // There for the check before the wait for the gateway's identity, gone after it.
+    expect(await client.makePhoneCode(stampOf(client), leavesAfter(1))).toEqual({ kind: "gone" });
     expect(gateway.calls("device.pair.setupCode")).toEqual([]);
+    // There when it is sent, gone when the answer comes: the code is dropped.
+    expect(await client.makePhoneCode(stampOf(client), leavesAfter(3))).toEqual({ kind: "gone" });
+    expect(gateway.calls("device.pair.setupCode")).toHaveLength(1);
     client.stop();
   });
 
-  it("asks what became of a code by its id", async () => {
+  it("a page that leaves during any wait of a removal sends nothing after it", async () => {
     const { client, gateway } = await adminClient();
     await until(() => client.state.connection.canAdmin);
-    gateway.handlers["device.pair.setupStatus"] = () => ({
-      completion: { setupId: "setup-1", deviceId: "dev-1", deviceName: "Spare", access: "limited" },
+    gateway.handlers["device.pair.setupStatus"] = usedBy("dev-1");
+    gateway.handlers["device.pair.remove"] = () => ({});
+    gateway.handlers["device.pair.list"] = () => ({ pending: [], paired: [] });
+    // The checks, in order: before and after the identity wait; before the status read is sent
+    // and when it answers; before the removal is sent; before the read back is sent and when
+    // it answers.
+    for (const [checks, status, removed] of [
+      [1, 0, 0],
+      [2, 0, 0],
+      [3, 1, 0],
+      [4, 1, 0],
+      [5, 1, 1],
+      [6, 1, 1],
+    ] as const) {
+      const statusBefore = gateway.calls("device.pair.setupStatus").length;
+      const removedBefore = gateway.calls("device.pair.remove").length;
+      expect(
+        await client.removePhoneCodeDevice(
+          "setup-1",
+          "dev-1",
+          stampOf(client),
+          leavesAfter(checks),
+        ),
+      ).toEqual({ kind: "gone" });
+      expect(gateway.calls("device.pair.setupStatus").length - statusBefore).toBe(status);
+      expect(gateway.calls("device.pair.remove").length - removedBefore).toBe(removed);
+    }
+    client.stop();
+  });
+
+  it("a connection replaced during a wait ends the command, and nothing more is sent", async () => {
+    const { client, gateway } = await adminClient();
+    await until(() => client.state.connection.canAdmin);
+    gateway.handlers["device.pair.setupStatus"] = () => {
+      gateway.dropAll();
+      return usedBy("dev-1")();
+    };
+    gateway.handlers["device.pair.remove"] = () => ({});
+    expect(await client.readPhoneCodeUse("setup-1", stampOf(client))).toEqual({ kind: "ended" });
+    await until(() => client.state.connection.canAdmin);
+    expect(await client.removePhoneCodeDevice("setup-1", "dev-1", stampOf(client))).toEqual({
+      kind: "ended",
     });
-    expect(await client.readPhoneCodeUse("setup-1", stampOf(client))).toEqual({
-      used: true,
-      deviceId: "dev-1",
-      name: "Spare",
-      uncertain: false,
-    });
-    expect(gateway.calls("device.pair.setupStatus")).toEqual([{ setupId: "setup-1" }]);
+    expect(gateway.calls("device.pair.remove")).toEqual([]);
+    client.stop();
+  });
+});
+
+describe("F-506: the client learns of every approval", () => {
+  it("by the gateway's event, wherever the approval was made", async () => {
+    const { client, gateway } = await adminClient();
+    await until(() => client.state.connection.canAdmin);
+    const before = client.state.deviceRequests?.approvals ?? 0;
+    gateway.emit("device.pair.resolved", { requestId: "r1", deviceId: "d1", decision: "approved" });
+    await until(() => (client.state.deviceRequests?.approvals ?? 0) === before + 1);
+    gateway.emit("device.pair.resolved", { requestId: "r2", deviceId: "d2", decision: "rejected" });
+    gateway.emit("device.pair.requested", { requestId: "r3" });
+    await sleep(50);
+    expect(client.state.deviceRequests?.approvals).toBe(before + 1);
+    client.stop();
+  });
+
+  it("by a list read that finds a device newly paired", async () => {
+    const { client, gateway } = await adminClient();
+    let paired: { deviceId: string }[] = [{ deviceId: "d1" }];
+    gateway.handlers["device.pair.list"] = () => ({ pending: [], paired });
+    await until(() => client.state.connection.canAdmin);
+    await client.readDeviceRequests();
+    const before = client.state.deviceRequests?.approvals ?? 0;
+    paired = [{ deviceId: "d1" }, { deviceId: "d2" }];
+    await client.readDeviceRequests();
+    expect(client.state.deviceRequests?.approvals).toBe(before + 1);
+    // The same list again changes nothing.
+    await client.readDeviceRequests();
+    expect(client.state.deviceRequests?.approvals).toBe(before + 1);
     client.stop();
   });
 });
 
 describe("F-506: the bridge", () => {
-  it("only a host with its own dialog makes a code; a viewer can't ask the client directly", async () => {
-    const { client, gateway } = await adminClient();
-    await until(() => client.state.connection.canAdmin);
-    const stamp = stampOf(client);
-    const session = createBridgeSession(client, {});
-    await expect(session.apply({ type: "makePhoneCode", stamp })).rejects.toThrow(
-      "doesn't make codes for phones",
-    );
-    expect(gateway.calls("device.pair.setupCode")).toEqual([]);
-    const asked: ReadStamp[] = [];
-    const hosted = createBridgeSession(client, {
-      setup: {
-        look: async () => {},
-        cancel: () => {},
-        connect: async () => {},
-        start: async () => {},
-        install: async () => {},
-        reset: () => {},
-        phoneCode: async (given) => (asked.push(given), { kind: "cancelled" }),
-      },
-    });
-    expect(await hosted.apply({ type: "makePhoneCode", stamp })).toEqual({ kind: "cancelled" });
-    expect(asked).toEqual([stamp]);
-    session.dispose();
-    hosted.dispose();
-    client.stop();
-  });
-
   it("asks the host's own object, so a method that reads its receiver works", async () => {
     const { client } = await adminClient();
     await until(() => client.state.connection.canAdmin);
     class Host {
-      readonly asked: ReadStamp[] = [];
+      readonly asked: PhoneStamp[] = [];
       look = async () => {};
       cancel = () => {};
       connect = async () => {};
       start = async () => {};
       install = async () => {};
       reset = () => {};
-      async phoneCode(stamp: ReadStamp): Promise<PhoneCodeAnswer> {
+      async phoneCode(stamp: PhoneStamp): Promise<PhoneCodeAnswer> {
         this.asked.push(stamp);
         return { kind: "cancelled" };
       }
@@ -416,17 +609,23 @@ describe("F-506: the bridge", () => {
     client.stop();
   });
 
-  it("a setup id and a device id must be bounded strings, and a stamp carries its hello", () => {
-    const stamp = { gatewayId: "g", target: 1, connectedAt: 5 };
+  it("a setup id and a device id must be bounded strings, and a stamp carries its hello count", () => {
+    const stamp = { gatewayId: "g", target: 1, hello: 5 };
     expect(() =>
       parseBridgeCommand({ type: "makePhoneCode", stamp: { gatewayId: "g", target: 1 } }),
     ).toThrow();
     expect(() =>
-      parseBridgeCommand({ type: "removePhoneCodeDevice", deviceId: "", stamp }),
+      parseBridgeCommand({ type: "makePhoneCode", stamp: { ...stamp, hello: 1.5 } }),
     ).toThrow();
-    expect(parseBridgeCommand({ type: "removePhoneCodeDevice", deviceId: "dev-1", stamp })).toEqual(
-      { type: "removePhoneCodeDevice", deviceId: "dev-1", stamp },
-    );
+    expect(() =>
+      parseBridgeCommand({ type: "removePhoneCodeDevice", setupId: "s", deviceId: "", stamp }),
+    ).toThrow();
+    expect(() =>
+      parseBridgeCommand({ type: "removePhoneCodeDevice", deviceId: "dev-1", stamp }),
+    ).toThrow();
+    expect(
+      parseBridgeCommand({ type: "removePhoneCodeDevice", setupId: "s", deviceId: "dev-1", stamp }),
+    ).toEqual({ type: "removePhoneCodeDevice", setupId: "s", deviceId: "dev-1", stamp });
     expect(() => parseBridgeCommand({ type: "readPhoneCodeUse", setupId: "", stamp })).toThrow();
     expect(() =>
       parseBridgeCommand({ type: "readPhoneCodeUse", setupId: "x".repeat(129), stamp }),
