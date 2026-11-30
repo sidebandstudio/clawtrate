@@ -10,10 +10,10 @@ import { useBridge } from "./bridge.tsx";
 import { size } from "./Composer.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { collectBytes } from "./work/content.ts";
-import { languageOf, typeWords } from "./work/artifact.ts";
+import { ARTIFACT_WORDS, languageOf, typeWords } from "./work/artifact.ts";
 import { CodeBlock } from "./work/CodeBlock.tsx";
 import { WorkLinksContext } from "./work/links.tsx";
-import { PageFrame, useLiveFrame, useOnScreen } from "./work/PageFrame.tsx";
+import { PageFrame, useLiveFrame, useOnScreen, usePreparedPage } from "./work/PageFrame.tsx";
 
 const LIMIT = `${MAX_DRAWN_PAGE_BYTES / 1_048_576} MB`;
 
@@ -182,24 +182,43 @@ export function HandedPage({
   const [read, retry, shown] = useHandedText(taskKey, file, onScreen);
   const blockId = useBlockId("handed-page");
   const live = useLiveFrame(onScreen && read.status === "shown");
-  const drawn = read.status === "shown" || read.status === "loading" || read.status === "waiting";
+  // Made ready only while it is alive; whatever goes wrong in that ends here, as a line.
+  const prepared = usePreparedPage(read.status === "shown" && live ? read.text : null);
+  const notDrawn = prepared !== null && prepared.status !== "ready";
+  const drawn =
+    !notDrawn &&
+    (read.status === "shown" || read.status === "loading" || read.status === "waiting");
   return (
     <div
       ref={watch}
       id={blockId}
       className="handed handed-page"
       data-testid="handed-page"
-      data-state={read.status === "shown" ? (live ? "drawn" : "resting") : read.status}
+      data-state={
+        read.status === "shown"
+          ? notDrawn
+            ? "not-drawn"
+            : live
+              ? "drawn"
+              : "resting"
+          : read.status
+      }
       aria-busy={read.status === "loading" || read.status === "waiting" ? true : undefined}
     >
       {drawn ? (
         <div className="handed-stage">
-          {read.status === "shown" && live ? (
-            <PageFrame html={read.text} title={`Page: ${file.name}`} />
+          {prepared?.status === "ready" ? (
+            <PageFrame srcdoc={prepared.srcdoc} title={`Page: ${file.name}`} />
           ) : read.status !== "shown" ? (
             <span className="visually-hidden">{`Loading ${file.name}…`}</span>
           ) : null}
         </div>
+      ) : notDrawn ? (
+        <p className="handed-note" data-testid="handed-note" data-state="not-drawn">
+          {prepared.status === "too-much-work"
+            ? ARTIFACT_WORDS.pageTooMuchWork
+            : ARTIFACT_WORDS.noPreview}
+        </p>
       ) : (
         <HandedNote name={file.name} read={read} kind="page" onRetry={retry} />
       )}

@@ -9,8 +9,14 @@
 // names for it stops it by itself. The desktop session's lock is not web content; it is
 // apps/desktop/test/framed.test.ts.
 import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import { test, type Browser, type Page } from "@playwright/test";
-import { LOADS_PAGE, MOVES_PAGE, READS_PAGE } from "../apps/desktop/src/fixture/bot-pages.ts";
+import {
+  LOADS_PAGE,
+  MANY_CHILDREN_PAGE,
+  MOVES_PAGE,
+  READS_PAGE,
+} from "../apps/desktop/src/fixture/bot-pages.ts";
 import { PAGE_POLICY } from "../packages/ui/src/work/page.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
 
@@ -389,4 +395,90 @@ test("a page's script, were it run, would stop the app while it runs", async ({ 
   }, spin);
   expect(gap).toBeGreaterThan(1_000);
   await close();
+});
+
+/**
+ * The app's own cleaning (work/page.ts, which imports nothing), put in a blank page of the
+ * test browser as `window.pageDocument`, so it can be given what no fixture holds.
+ */
+async function withCleaning(page: Page) {
+  const source = stripTypeScriptTypes(
+    readFileSync(new URL("../packages/ui/src/work/page.ts", import.meta.url), "utf8"),
+  ).replaceAll(/^export /gm, "");
+  await page.setContent("<!doctype html><body></body>");
+  await page.addScriptTag({ content: `${source}\nwindow.pageDocument = pageDocument;` });
+}
+type Prepared = { status: string; srcdoc?: string };
+const prepare = (page: Page, html: string, work?: number) =>
+  page.evaluate(
+    ([html, work]) =>
+      (window as unknown as { pageDocument(html: string, work?: number): Prepared }).pageDocument(
+        html as string,
+        (work as number | undefined) ?? undefined,
+      ),
+    [html, work] as const,
+  );
+
+test.describe("preparing a page", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("a page of the size limit with as many children as fit, or styles that never close, is drawn or says it isn't, and the conversation stays", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=page-heavy&${OTTO_DISK}&panel=closed`);
+    const blocks = page.getByTestId("handed-page");
+    await expect(blocks).toHaveCount(2);
+    for (const index of [0, 1]) {
+      await blocks.nth(index).scrollIntoViewIfNeeded();
+      await expect(blocks.nth(index)).toHaveAttribute("data-state", /^(drawn|not-drawn)$/, {
+        timeout: 30_000,
+      });
+    }
+    await expect(
+      page.getByTestId("transcript-turn").filter({ hasText: "Two heavy pages." }).last(),
+    ).toBeVisible();
+    await expect(page.getByText("Couldn't show this part")).toHaveCount(0);
+  });
+
+  test("the cleaning moves a form's children one at a time: a page with as many as fit is ready", async ({
+    page,
+  }) => {
+    await withCleaning(page);
+    const prepared = await prepare(page, MANY_CHILDREN_PAGE);
+    expect(prepared.status).toBe("ready");
+    expect(prepared.srcdoc).not.toContain("<form");
+  });
+
+  test("a page whose styles spend the cleaning's work is not drawn, and says why", async ({
+    page,
+  }) => {
+    await withCleaning(page);
+    const html = `<style>${"p { color: red } ".repeat(20)}</style><p>x</p>`;
+    expect((await prepare(page, html, 100)).status).toBe("too-much-work");
+    expect((await prepare(page, html)).status).toBe("ready");
+  });
+
+  test("a template's content and a declarative shadow root are taken out", async ({
+    page,
+    browser,
+  }) => {
+    const html = `<p>Templates</p><template><img src="https://outside.example/template.png"></template><div><template shadowrootmode="open"><img src="https://outside.example/shadow.png"></template></div>`;
+    // With no lock, the shadow root's picture loads.
+    const control = await frameIn(browser, { srcdoc: html, sandbox: PERMISSIVE, policy: null });
+    expect(control.seen.requests).toContain("outside:shadow.png");
+    await control.close();
+    await withCleaning(page);
+    const prepared = await prepare(page, html);
+    expect(prepared.status).toBe("ready");
+    expect(prepared.srcdoc).not.toContain("template");
+    expect(prepared.srcdoc).not.toContain("outside.example");
+    const policy = `<meta http-equiv="Content-Security-Policy" content="${PAGE_POLICY}">`;
+    const { seen, close } = await frameIn(browser, {
+      srcdoc: prepared.srcdoc!.replace(policy, ""),
+      sandbox: PERMISSIVE,
+      policy: null,
+    });
+    expect(seen.requests).toEqual([]);
+    await close();
+  });
 });

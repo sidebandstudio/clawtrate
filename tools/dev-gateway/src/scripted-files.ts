@@ -71,7 +71,7 @@ export const ATTACH_PAGE = `<!doctype html>
   </head>
   <body>
     <h1>Ridge loop</h1>
-    <p class="meta">12.4 km · 640 m up · <span class="tag">Moderate</span></p>
+    <p class="meta">12.4 km, 640 m up, <span class="tag">Moderate</span></p>
     <table>
       <tr><th>Stop</th><th>km</th><th>Note</th></tr>
       <tr><td>Lake car park</td><td>0</td><td>Water and toilets</td></tr>

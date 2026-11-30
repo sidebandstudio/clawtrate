@@ -6,7 +6,7 @@
 
 import { MAX_LIVE_PAGE_FRAMES } from "@clawtrate/core";
 import { useEffect, useMemo, useReducer, useState } from "react";
-import { pageDocument } from "./page.ts";
+import { pageDocument, type PreparedPage } from "./page.ts";
 
 /** The frames alive now, one token each: never more than `MAX_LIVE_PAGE_FRAMES`. */
 const alive = new Set<symbol>();
@@ -56,19 +56,30 @@ export function useOnScreen<T extends Element>(): [boolean, (element: T | null) 
   return [onScreen, setElement];
 }
 
-/** The page in its frame. `title` names the frame for a screen reader. */
-export function PageFrame({ html, title }: { html: string; title: string }) {
-  // Where there is no `DOMParser` (a page drawn on a server, in a test) the frame stays empty.
-  const srcdoc = useMemo(
-    () => (typeof DOMParser === "undefined" ? undefined : pageDocument(html)),
+/**
+ * A page made ready for its frame, only while `html` is given. Where there is no `DOMParser`
+ * (a page drawn on a server, in a test) the frame is ready and stays empty.
+ */
+export function usePreparedPage(html: string | null): PreparedPage | null {
+  return useMemo(
+    () =>
+      html === null
+        ? null
+        : typeof DOMParser === "undefined"
+          ? { status: "ready", srcdoc: "" }
+          : pageDocument(html),
     [html],
   );
+}
+
+/** The page in its frame, as `usePreparedPage` made it. `title` names it for a screen reader. */
+export function PageFrame({ srcdoc, title }: { srcdoc: string; title: string }) {
   return (
     <iframe
       className="page-frame"
       data-testid="page-frame"
       sandbox=""
-      srcDoc={srcdoc}
+      srcDoc={srcdoc || undefined}
       title={title}
       referrerPolicy="no-referrer"
     />

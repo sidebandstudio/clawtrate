@@ -222,6 +222,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_FULL_READS` 4: whole reads from history in flight
   - `MAX_LIVE_PAGE_FRAMES` 3: frames drawing a bot's pages alive at once in one conversation (one far from the view is not alive)
   - `MAX_OUTCOME_LOOKUPS` 16: outcome lookups in flight
+  - `MAX_PAGE_CLEAN_WORK` 2,097,152: characters the cleaning of one handed-over page's styles may look at, each once (a page that spends it is not drawn, and says so)
   - `MAX_STREAMS_PER_TASK` 2: streaming runs whose text is kept per task
   - `MAX_VIEWER_OPEN_TASKS` 4: open tasks per viewer, also the most a host may set (`BridgePolicy.maxOpenTasks`)
   - `MAX_VIEWER_PENDING_COMMANDS` 16: commands in flight per viewer

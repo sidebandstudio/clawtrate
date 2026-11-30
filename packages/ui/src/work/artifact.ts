@@ -224,6 +224,9 @@ export const ARTIFACT_WORDS = {
     `${name} is ${size === null ? `larger than ${LIMIT}` : formatSize(size)}. Clawtrate opens and saves files a bot hands over up to ${LIMIT}, Clawtrate's limit, so it can't be shown or downloaded here.`,
   /** Behind a page's "i" in the pane: what is not done with it, and where its links are. */
   html: "Clawtrate draws this page without running its scripts, and its links don't open from here. Source shows their addresses.",
+  /** A page whose styles spent the cleaning's work (`MAX_PAGE_CLEAN_WORK`): not drawn. */
+  pageTooMuchWork:
+    "This page's styles are past what Clawtrate cleans before drawing a page, so it isn't drawn here.",
   /** A page over what a frame draws: Source still shows it. */
   pageTooLarge: (name: string, size: number) =>
     `${name} is ${formatSize(size)}. Clawtrate draws pages up to ${formatSize(MAX_DRAWN_PAGE_BYTES)}; Source shows it as code.`,

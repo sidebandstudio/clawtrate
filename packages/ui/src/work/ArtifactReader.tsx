@@ -27,7 +27,7 @@ import { collectBytes } from "./content.ts";
 import { downloadBytes } from "./download.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
-import { PageFrame } from "./PageFrame.tsx";
+import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
 import { PdfPages } from "./PdfPages.tsx";
 import { CodeView } from "./Reader.tsx";
 
@@ -614,8 +614,19 @@ function ArtifactBodyView({
  * `MAX_DRAWN_PAGE_BYTES` is not drawn: Source still shows it.
  */
 export function ArtifactPage({ text, name, bytes }: { text: string; name: string; bytes: number }) {
-  if (bytes > MAX_DRAWN_PAGE_BYTES)
-    return <p className="reader-why">{ARTIFACT_WORDS.pageTooLarge(name, bytes)}</p>;
+  const tooLarge = bytes > MAX_DRAWN_PAGE_BYTES;
+  // Whatever goes wrong in making it ready ends here, as a line: Source still shows it.
+  const prepared = usePreparedPage(tooLarge ? null : text);
+  if (tooLarge) return <p className="reader-why">{ARTIFACT_WORDS.pageTooLarge(name, bytes)}</p>;
+  if (prepared?.status !== "ready")
+    return (
+      <p className="reader-why" data-testid="artifact-page-not-drawn">
+        {prepared?.status === "too-much-work"
+          ? ARTIFACT_WORDS.pageTooMuchWork
+          : ARTIFACT_WORDS.noPreview}{" "}
+        Source shows it as code.
+      </p>
+    );
   return (
     <div className="artifact-page" data-testid="artifact-page">
       <p className="artifact-page-about">
@@ -623,7 +634,7 @@ export function ArtifactPage({ text, name, bytes }: { text: string; name: string
       </p>
       <InfoCard id="artifact-page-scripts">{ARTIFACT_WORDS.html}</InfoCard>
       <div className="artifact-page-stage">
-        <PageFrame html={text} title={`Page: ${name}`} />
+        <PageFrame srcdoc={prepared.srcdoc} title={`Page: ${name}`} />
       </div>
     </div>
   );
