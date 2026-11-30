@@ -24,6 +24,8 @@ import {
   type CopyPlan,
   type DuplicateRequest,
 } from "../src/bot-copy.ts";
+import { checkImportModel, importBot, readBotExport } from "../src/bot-copy.ts";
+import { writeBotFile, type BotFile } from "../src/bot-file.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
 import { sha256Hex, utf8Bytes } from "../src/bytes.ts";
 
@@ -171,6 +173,13 @@ function gateway() {
         bot.identity = { ...bot.identity, avatarUrl: params.avatar };
         return { ok: true };
       }
+      if (method === "models.list")
+        return {
+          models: [
+            { provider: "acme", id: "dev-1", thinkingLevels: [{ id: "low" }, { id: "high" }] },
+            { provider: "scripted", id: "dev-1" },
+          ],
+        };
       if (method === "cron.list")
         return {
           jobs: params.agentId === "pip" ? [{ id: "j1", name: "Weekly plan", agentId: "pip" }] : [],
@@ -793,6 +802,139 @@ describe("F-048 the dialog belongs to one connection", () => {
   });
 });
 
+describe("F-049 what Export reads", () => {
+  it("F-049 the values the file will hold: the model without its account, the picture inline, both files' text", async () => {
+    const g = gateway();
+    const read = await readBotExport(g.ctx, "pip");
+    expect(read).toMatchObject({
+      name: "Pip",
+      label: "Garden",
+      picture: { kind: "inline", url: PNG },
+      model: "acme/dev-1",
+      account: "acme:work",
+      effort: "high",
+      files: {
+        "AGENTS.md": { state: "present", text: "# Pip\nBe kind.\n", lines: 2 },
+        "SOUL.md": { state: "present", text: "Patient and practical.\n", lines: 1 },
+      },
+    });
+    expect(g.writes()).toEqual([]);
+  });
+});
+
+const FILE: BotFile = {
+  writtenBy: "Clawtrate 0.4.0",
+  name: "Wren",
+  label: "Garden",
+  picture: PNG,
+  model: "acme/dev-1",
+  effort: "high",
+  instructions: { "AGENTS.md": "# Wren\n" },
+};
+
+describe("F-265 Add Bot from a file", () => {
+  it("F-265 the review's check: a listed model and an effort it offers, read and nothing written", async () => {
+    const g = gateway();
+    expect(await checkImportModel(g.ctx, "acme/dev-1", "high")).toEqual({
+      model: "listed",
+      effort: "offered",
+      defaultModel: "scripted/dev-1",
+    });
+    expect((await checkImportModel(g.ctx, "acme/dev-1", "ultra")).effort).toBe("refused");
+    expect((await checkImportModel(g.ctx, "scripted/dev-1", "low")).effort).toBe("unknown");
+    expect((await checkImportModel(g.ctx, "globex/dev-9", "low")).model).toBe("unlisted");
+    expect(g.writes()).toEqual([]);
+  });
+
+  it("F-265 writes what the file has, with no account, each row read back; files it lacks aren't written", async () => {
+    const g = gateway();
+    const outcome = await importBot(g.ctx, writeBotFile(FILE), { stamp: STAMP, name: "Wren" });
+    if (outcome.kind !== "made") throw new Error(JSON.stringify(outcome));
+    expect(g.calls.find((c) => c.method === "agents.create")!.params).toEqual({
+      name: "Wren",
+      model: "acme/dev-1",
+      avatar: PNG,
+    });
+    const patch = JSON.parse(g.calls.find((c) => c.method === "config.patch")!.params.raw);
+    expect(patch.agents.entries.wren).toEqual({
+      identity: { theme: "Garden" },
+      model: { primary: "acme/dev-1", fallbacks: [] },
+      thinkingDefault: "high",
+    });
+    expect(outcome.plan.rows.map((row) => [row.key, row.status])).toEqual([
+      ["made", "written"],
+      ["identity", "written"],
+      ["picture", "written"],
+      ["label", "written"],
+      ["model", "written"],
+      ["fallbacks", "written"],
+      ["effort", "written"],
+      ["AGENTS.md", "written"],
+    ]);
+    // No SOUL.md in the file: nothing written, the new bot keeps its starting file.
+    expect(g.files.get("wren/SOUL.md")).toBe("# SOUL.md - starting file\n");
+    expect(outcome.plan.origin).toBe("file");
+  });
+
+  it("F-265 a model this gateway doesn't list is left out, with its effort; an effort it doesn't offer is left out", async () => {
+    const g = gateway();
+    const outcome = await importBot(g.ctx, writeBotFile({ ...FILE, model: "globex/dev-9" }), {
+      stamp: STAMP,
+      name: "Wren",
+    });
+    if (outcome.kind !== "made") throw new Error(JSON.stringify(outcome));
+    expect(g.calls.find((c) => c.method === "agents.create")!.params.model).toBeUndefined();
+    const keys = outcome.plan.rows.map((row) => row.key);
+    expect(keys).not.toContain("model");
+    expect(keys).not.toContain("effort");
+    const h = gateway();
+    const other = await importBot(h.ctx, writeBotFile({ ...FILE, effort: "ultra" }), {
+      stamp: STAMP,
+      name: "Wren",
+    });
+    if (other.kind !== "made") throw new Error(JSON.stringify(other));
+    expect(other.plan.rows.map((row) => row.key)).not.toContain("effort");
+  });
+
+  it("F-265 the host reads the file again: a file that fails a check makes nothing", async () => {
+    const g = gateway();
+    const bad = utf8Bytes(
+      JSON.stringify({
+        format: "clawtrate.bot",
+        formatVersion: 1,
+        bot: { name: "Wren", tools: {} },
+      }),
+    );
+    expect(await importBot(g.ctx, bad, { stamp: STAMP, name: "Wren" })).toEqual({
+      kind: "not-sent",
+      message:
+        "Clawtrate can't read this file. It has a field Clawtrate doesn't read: “tools”. Nothing in it was used.",
+    });
+    expect(g.writes()).toEqual([]);
+  });
+
+  it("F-265 nothing is made without admin, and Try again never writes what only the file had", async () => {
+    const g = gateway();
+    g.gates.admin = false;
+    expect((await importBot(g.ctx, writeBotFile(FILE), { stamp: STAMP, name: "Wren" })).kind).toBe(
+      "not-sent",
+    );
+    expect(g.writes()).toEqual([]);
+    g.gates.admin = true;
+    // AGENTS.md's write is lost: its row is still the starting file.
+    const original = g.ctx.request;
+    g.ctx.request = async (method, params) => {
+      if (method === "agents.files.set" && (params as Json).name === "AGENTS.md")
+        throw new Error("gateway closed (1006): ");
+      return original(method, params);
+    };
+    const outcome = await importBot(g.ctx, writeBotFile(FILE), { stamp: STAMP, name: "Wren" });
+    if (outcome.kind !== "made") throw new Error(JSON.stringify(outcome));
+    expect(outcome.plan.rows.find((row) => row.key === "AGENTS.md")!.status).toBe("starting");
+    expect(retryable(outcome.plan).map((row) => row.key)).not.toContain("AGENTS.md");
+  });
+});
+
 describe("F-048 nothing that can hold a secret or a place of the source's own is copied, shown or kept", () => {
   // Made up: three secrets where a sandbox can hold them.
   const SECRETS = ["made-up-env-secret-1", "made-up-setup-secret-2", "/made/up/identity-file-3"];
@@ -896,6 +1038,58 @@ describe("F-048 a config read the gateway marks invalid is a failed read", () =>
       ["label", "model", "fallbacks", "effort", "tools", "skills"].includes(row.key),
     );
     expect(settings.length).toBeGreaterThan(0);
+    for (const row of settings) expect(row.status, row.key).toBe("unchecked");
+  });
+});
+
+describe("F-049 F-265 export and import take an invalid config read as a failed read", () => {
+  const invalidFrom = (g: ReturnType<typeof gateway>, from: () => boolean) => {
+    const original = g.ctx.request;
+    g.ctx.request = async (method, params) => {
+      if (method === "config.get" && from()) {
+        g.calls.push({ method, params: (params ?? {}) as Json });
+        return { valid: false, config: {}, hash: "invalid-hash" };
+      }
+      return original(method, params);
+    };
+  };
+
+  it("F-049 Export reads nothing into a file from a settings file the gateway can't read", async () => {
+    const g = gateway();
+    invalidFrom(g, () => true);
+    await expect(readBotExport(g.ctx, "pip")).rejects.toThrow(/settings file isn't valid/);
+    expect(g.writes()).toEqual([]);
+  });
+
+  it("F-265 before the create: Add Bot sends nothing and makes nothing, and says why", async () => {
+    const g = gateway();
+    invalidFrom(g, () => true);
+    expect(await importBot(g.ctx, writeBotFile(FILE), { stamp: STAMP, name: "Wren" })).toEqual({
+      kind: "not-sent",
+      message:
+        "The gateway reports that its settings file isn't valid, so it can't be read. Nothing was made.",
+    });
+    expect(g.calls.some((c) => c.method === "agents.create")).toBe(false);
+    expect(g.writes()).toEqual([]);
+  });
+
+  it("F-265 after the create: the bot's id is kept, nothing is patched, and no setting reads as Written", async () => {
+    const g = gateway();
+    let created = false;
+    const original = g.ctx.request;
+    g.ctx.request = async (method, params) => {
+      if (method === "agents.create") created = true;
+      return original(method, params);
+    };
+    invalidFrom(g, () => created);
+    const outcome = await importBot(g.ctx, writeBotFile(FILE), { stamp: STAMP, name: "Wren" });
+    if (outcome.kind !== "made") throw new Error(JSON.stringify(outcome));
+    expect(outcome.plan.botId).toBe("wren");
+    expect(g.calls.some((c) => c.method === "config.patch")).toBe(false);
+    const settings = outcome.plan.rows.filter((row) =>
+      ["label", "model", "fallbacks", "effort"].includes(row.key),
+    );
+    expect(settings.map((row) => row.key)).toEqual(["label", "model", "fallbacks", "effort"]);
     for (const row of settings) expect(row.status, row.key).toBe("unchecked");
   });
 });

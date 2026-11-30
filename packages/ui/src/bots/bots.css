@@ -1574,6 +1574,116 @@ button.b-open > .icon {
   margin: 0 2px 8px;
 }
 
+/* new: Export <Bot> and Import a bot (section 26): the facts the file holds, a chosen file's text
+   in full, the drop area, and the review's rows that open to what each will create. */
+.b-export-intro {
+  margin: 0 0 8px;
+}
+
+.b-export-facts {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
+}
+
+.b-export-facts > div {
+  display: grid;
+  grid-template-columns: 88px 1fr;
+  gap: 12px;
+}
+
+.b-export-facts dt {
+  color: var(--text-muted);
+}
+
+.b-export-facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.b-export-picture {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.b-export-text {
+  max-height: 240px;
+  margin: 8px 0 0 28px;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.b-import-row .b-export-text {
+  margin-left: 0;
+}
+
+/* new: the drop area, the one outline here, because it marks where a file can go. */
+.b-drop {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 24px 16px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  text-align: center;
+}
+
+.b-drop[data-over] {
+  background: var(--bg-selected);
+}
+
+.b-drop p {
+  margin: 0;
+}
+
+.b-import-picture {
+  display: block;
+  width: var(--avatar-create, 104px);
+  height: var(--avatar-create, 104px);
+  margin: 0 auto;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.b-import-line {
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+
+.b-import-rows {
+  display: grid;
+  margin: 12px 0 0;
+}
+
+.b-import-row {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
+}
+
+.b-import-row summary {
+  cursor: pointer;
+}
+
+.b-import-row .b-list {
+  margin-top: 8px;
+}
+
 /* A bot's settings, in the Work pane ------------------------------------------- */
 
 /* The tab's groups: the Work pane's group word. */
