@@ -211,6 +211,8 @@ const connected: ConnectionState = {
   scopes: ["operator.read"],
   deviceId: DEVICE_ID,
   paired: true,
+  // The connection's hello count, as the client raises it at each hello.
+  hello: 1,
   // What OpenClaw 2026.10.6 advertises by default: images 6 MiB, files the 25 MiB frame's
   // budget once base64-encoded (18.6 MiB), frames 25 MiB.
   sendLimits: {
@@ -342,6 +344,7 @@ const catchingUp = (state: ClawtrateState): ClawtrateState => ({
     retryAt: null,
     error: null,
     connectedAt: stamp(),
+    hello: state.connection.hello + 1,
   }),
   discovery: { ...state.discovery, status: "loading" },
 });
