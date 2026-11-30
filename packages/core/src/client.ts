@@ -484,6 +484,13 @@ import {
 } from "./computer.ts";
 import { readMachine, type MachineFacts } from "./machine.ts";
 import {
+  isLoopbackOnlyRefusal,
+  phoneCodeOf,
+  phoneCodeUseOf,
+  type PhoneCodeAnswer,
+  type PhoneCodeUse,
+} from "./phone-code.ts";
+import {
   CONNECTION_CHANGED_AFTER_SEND,
   gatewayStamp,
   initialConnectionState,
@@ -9233,6 +9240,44 @@ export class ClawtrateClient {
     if (stamp === undefined) return this.machines.removeDevice(deviceId);
     await this.requireSameGateway(stamp);
     return this.machines.removeDevice(deviceId);
+  }
+
+  // Connect a phone (`phone-code.ts`, F-506) ---------------------------------------------
+
+  /**
+   * A limited setup code for a phone, made by the gateway (`device.pair.setupCode`), for the
+   * gateway `stamp` names. The host asks only after its own dialog. The code is the answer alone:
+   * it is not put in state, storage or a log line here.
+   */
+  async makePhoneCode(stamp: GatewayStamp): Promise<PhoneCodeAnswer> {
+    this.requirePhoneCodeAccess();
+    await this.requireSameGateway(stamp);
+    let result: unknown;
+    try {
+      result = await this.request("device.pair.setupCode", {
+        bootstrapProfile: "limited",
+        includeQr: false,
+      });
+    } catch (error) {
+      if (isLoopbackOnlyRefusal(error)) return { kind: "loopback" };
+      const message = error instanceof Error ? error.message : String(error);
+      return { kind: "refused", message: message.slice(0, 200) };
+    }
+    return phoneCodeOf(result, this.now());
+  }
+
+  /** What became of a code `makePhoneCode` made (`device.pair.setupStatus`). */
+  async readPhoneCodeUse(setupId: string, stamp: GatewayStamp): Promise<PhoneCodeUse> {
+    this.requirePhoneCodeAccess();
+    await this.requireSameGateway(stamp);
+    return phoneCodeUseOf(await this.request("device.pair.setupStatus", { setupId }));
+  }
+
+  /** Making and following a code needs admin on a host that writes (the gateway's own rule). */
+  private requirePhoneCodeAccess(): void {
+    if (this.options.readOnly) throw new Error("This host only reads; it makes no codes.");
+    if (!this.holds(ADMIN_SCOPE) || !this.state.connection.scopes.includes(ADMIN_SCOPE))
+      throw new Error("Making a code for a phone needs admin access.");
   }
 
   // Deleting a bot (`bot-delete.ts`) ------------------------------------------------------

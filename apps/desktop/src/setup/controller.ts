@@ -26,11 +26,14 @@ import {
   SETUP_PAIRING_APPEARED,
   SETUP_PAIRING_GONE,
   PROOF_REFUSAL_LINES,
+  phoneCodeConfirmation,
   type ClawtrateClient,
   type ClawtrateState,
+  type GatewayStamp,
   type InstallAction,
   type InstallFailure,
   type InstallRecovery,
+  type PhoneCodeAnswer,
   type SetupFailure,
   type SetupHost,
   type SetupInstall,
@@ -696,6 +699,26 @@ export class SetupController implements SetupHost {
         );
       });
     }
+  }
+
+  /**
+   * Connect a phone (F-506): the host's own dialog, naming the gateway this device is connected
+   * to and what holding a code means; only on yes is the gateway asked for a limited code, and
+   * only the gateway `stamp` names.
+   */
+  async phoneCode(stamp: GatewayStamp): Promise<PhoneCodeAnswer> {
+    const url = this.options.client.state.connection.gatewayUrl;
+    if (url === null) throw new Error("Not connected to a gateway.");
+    let gateway = url;
+    try {
+      gateway = new URL(url).host;
+    } catch {
+      // The address as saved.
+    }
+    const confirm = this.options.confirm;
+    if (confirm === null) throw new Error("This host has no dialog of its own to ask with.");
+    if (!(await confirm(phoneCodeConfirmation(gateway)))) return { kind: "cancelled" };
+    return this.options.client.makePhoneCode(stamp);
   }
 
   reset(): void {

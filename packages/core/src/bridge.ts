@@ -32,6 +32,7 @@ import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.t
 import type { MachineFacts } from "./machine.ts";
 import { FULL_SCOPES } from "./scopes.ts";
 import { type DeviceDecision, type DeviceListRead } from "./device-approval.ts";
+import { MAX_PHONE_CODE_ID_CHARS, type PhoneCodeAnswer, type PhoneCodeUse } from "./phone-code.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
   MAX_SIDEBAR_BOTS,
@@ -650,6 +651,13 @@ export type BridgeCommand =
   | { type: "removeMachine"; nodeId: string; stamp: GatewayStamp }
   | { type: "renameDevice"; deviceId: string; name: string }
   | { type: "removeDevice"; deviceId: string; stamp: GatewayStamp }
+  /**
+   * Connect a phone (F-506): the host shows its own dialog, then asks the gateway `stamp` names
+   * for a limited code; the code comes back as this command's answer only.
+   */
+  | { type: "makePhoneCode"; stamp: GatewayStamp }
+  /** What became of that code: used, and by which device. */
+  | { type: "readPhoneCodeUse"; setupId: string; stamp: GatewayStamp }
   /** Waiting devices (setup-effortless.md §5): the list read again, the one opened by itself, a pick. */
   | { type: "readDeviceRequests" }
   | { type: "takeDevicePrompt"; requestId: string }
@@ -693,7 +701,11 @@ export type BridgeResultFor<C extends BridgeCommand> = C extends {
     ? { taken: boolean }
     : C extends { type: "readDeviceRequests" }
       ? DeviceListRead
-      : BridgeResultStart<C>;
+      : C extends { type: "makePhoneCode" }
+        ? PhoneCodeAnswer
+        : C extends { type: "readPhoneCodeUse" }
+          ? PhoneCodeUse
+          : BridgeResultStart<C>;
 
 type BridgeResultStart<C extends BridgeCommand> = C extends { type: "changeNotRunComputerUse" }
   ? ComputerUseChange
@@ -2334,6 +2346,20 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "readDeviceRequests":
       return { type: "readDeviceRequests" };
+    case "makePhoneCode":
+      return { type: "makePhoneCode", stamp: gatewayStampOf(command.stamp) };
+    case "readPhoneCodeUse":
+      if (
+        typeof command.setupId !== "string" ||
+        command.setupId.length === 0 ||
+        command.setupId.length > MAX_PHONE_CODE_ID_CHARS
+      )
+        throw new Error("invalid setup id");
+      return {
+        type: "readPhoneCodeUse",
+        setupId: command.setupId,
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "takeDevicePrompt":
       return { type: "takeDevicePrompt", requestId: id(command.requestId, "request") };
     case "approveDevice": {
@@ -3080,6 +3106,14 @@ class ViewerSession implements BridgeSession {
         return client.removeDevice(command.deviceId, command.stamp);
       case "readDeviceRequests":
         return client.readDeviceRequests();
+      case "makePhoneCode": {
+        // Only a host with its own native dialog makes a code, and only after that dialog.
+        const phoneCode = policy.setup?.phoneCode;
+        if (!phoneCode) throw new Error("This host doesn't make codes for phones.");
+        return phoneCode(command.stamp);
+      }
+      case "readPhoneCodeUse":
+        return client.readPhoneCodeUse(command.setupId, command.stamp);
       case "takeDevicePrompt":
         return { taken: client.takeDevicePrompt(command.requestId) };
       case "approveDevice":

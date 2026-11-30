@@ -671,6 +671,7 @@ async function main(): Promise<void> {
     platform: process.platform,
     local: !!LOCAL_CONNECT,
     install: installer !== null,
+    phone: true,
   };
   // With local connect, the look only reads files and proves a socket, so it runs before the
   // person is asked anything: a gateway found here is offered on the first screen.

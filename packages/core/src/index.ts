@@ -55,6 +55,7 @@ export { READ_AGAIN_TRIES } from "./read-again.ts";
 export * from "./task-actions.ts";
 export * from "./waiting.ts";
 export * from "./machines.ts";
+export * from "./phone-code.ts";
 export * from "./device-approval.ts";
 export * from "./bot-delete.ts";
 export * from "./file-paths.ts";
