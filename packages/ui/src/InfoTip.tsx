@@ -82,7 +82,9 @@ export function InfoTip({
     if (!wanted && openId === id) setOpenId(null);
   }, [wanted, id]);
   // While its card is open: Escape, wherever focus is, puts away only the card (not the dialog
-  // or form around it); a press anywhere but the "i" puts it away too.
+  // or form around it); a press anywhere but the "i" puts it away too, once the press has ended: a
+  // card in the flow that closed as the press began would move the control under it away from
+  // the press, and the press would land on nothing.
   useEffect(() => {
     if (!open) return;
     const key = (event: KeyboardEvent) => {
@@ -91,14 +93,14 @@ export function InfoTip({
       event.stopPropagation();
       putAway();
     };
-    const away = (event: PointerEvent) => {
+    const away = (event: MouseEvent) => {
       if (!root.current?.contains(event.target as Node)) putAway();
     };
     document.addEventListener("keydown", key, true);
-    document.addEventListener("pointerdown", away);
+    document.addEventListener("click", away);
     return () => {
       document.removeEventListener("keydown", key, true);
-      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("click", away);
     };
   }, [open]);
   useEffect(
