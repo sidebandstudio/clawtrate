@@ -9995,7 +9995,8 @@ export class ClawtrateClient {
     // The owner's own message sent from another device, or one not read through: that device's.
     if (this.runFactsOf(sessionKey, runId).owner && !facts?.sentHere) return;
     const verdict = judgeNewBot({
-      steps: run.steps,
+      // The steps the facts were read with; a run that couldn't be judged, by the steps held here.
+      steps: facts?.steps ?? run.steps,
       facts,
       // The run's own bot wrote in its own folder: only in its main conversation does it count.
       own:
@@ -10016,9 +10017,17 @@ export class ClawtrateClient {
       error: null,
     };
     if (verdict.kind === "refused") return this.putNewBotLine({ ...line, reason: verdict.reason });
-    const ref = parseModelRef(this.state.accounts.defaultModel);
-    if (!ref) return this.putNewBotLine({ ...line, reason: "no-model" });
     this.putNewBotLine({ ...line, status: "making" });
+    // The gateway's default model, from a read of its accounts: they are read only once a screen
+    // needs them, so an app just started reads them now. Only a read that worked says none.
+    if (this.state.accounts.status !== "ready" || this.state.accounts.modelsStatus !== "ready")
+      await this.accounts.load().catch(() => {});
+    if (!sameStamp(gatewayStamp(this.state.connection), stamp)) return this.dismissNewBot(runId);
+    const accounts = this.state.accounts;
+    if (accounts.status !== "ready" || accounts.modelsStatus !== "ready")
+      return this.putNewBotLine({ ...line, reason: "unread" });
+    const ref = parseModelRef(accounts.defaultModel);
+    if (!ref) return this.putNewBotLine({ ...line, reason: "no-model" });
     try {
       // New bot's own create path, on the connection the run is on: the gateway chooses the
       // account, as "Let the gateway choose" does, with its default model.

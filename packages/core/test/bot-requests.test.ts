@@ -3,6 +3,7 @@
 // run; Undo removes only the bot it made, and only while nobody has written to it.
 
 import { describe, expect, it } from "vitest";
+import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
 import type { BotDeleteRead } from "../src/bot-delete.ts";
 import type { RunFacts, RunStepFacts } from "../src/bot-names.ts";
 import {
@@ -226,5 +227,61 @@ describe("F-628: Made, with Open and Undo", () => {
     });
     expect(undoOffered(line({ createdAt: null }), empty)).toBe(false);
     expect(undoOffered(line({ status: "undone" }), empty)).toBe(false);
+  });
+});
+
+describe("F-628: judged on the steps the facts were read with", () => {
+  it("F-628: facts whose steps don't hold the write make nothing, and unknown steps can't be judged", () => {
+    // Outside reads and the write are among the steps this device holds, but the facts were read
+    // with no steps: the write isn't found where the outside reads are checked.
+    const steps = [step("web_fetch", { url: "https://example.test" }), ...STEPS];
+    expect(judge({ steps, facts: mine([]) })).toBeNull();
+    expect(judge({ steps, facts: { ...mine(), steps: null } })).toMatchObject({
+      kind: "refused",
+      reason: "not-asked",
+    });
+  });
+});
+
+describe("F-628: the gateway's default model, read when the app hasn't read it yet", () => {
+  /** A run of Otto's main conversation that wrote the block, sent from this device. */
+  async function judged(options: { failRead: boolean }) {
+    const fake = new AccountsGateway();
+    fake.unavailable = options.failRead;
+    const { client } = await accountsClient({ gateway: fake, read: false });
+    expect(client.state.accounts.status).toBe("idle");
+    const inside = client as unknown as {
+      runFactsOf: () => { steps: RunStepFacts[]; steered: boolean; owner: boolean };
+      botNames: { factsOf: () => Promise<RunFacts> };
+      judgeNewBotRun: (botId: string, key: string, run: string) => Promise<void>;
+    };
+    inside.runFactsOf = () => ({ steps: STEPS, steered: false, owner: true });
+    inside.botNames.factsOf = async () => mine();
+    await inside.judgeNewBotRun("otto", "agent:otto:main", "run-1");
+    return { client, fake };
+  }
+
+  it("F-628: a fresh client whose accounts are idle reads them, and makes the bot on the default model", async () => {
+    const { client, fake } = await judged({ failRead: false });
+    expect(client.state.botRequests?.[0]).toMatchObject({
+      status: "made",
+      name: "Wren",
+      made: "wren",
+    });
+    expect(fake.gateway.calls("agents.create")).toEqual([
+      expect.objectContaining({ name: "Wren", model: "acme/dev-1" }),
+    ]);
+    client.stop();
+  });
+
+  it("F-628: a read that fails says so and makes nothing", async () => {
+    const { client, fake } = await judged({ failRead: true });
+    const made = client.state.botRequests?.[0];
+    expect(made).toMatchObject({ status: "refused", reason: "unread" });
+    expect(newBotLineWords(made!)).toBe(
+      "No bot was made: Clawtrate couldn't read the gateway's models. Ask again in a moment.",
+    );
+    expect(fake.gateway.calls("agents.create")).toEqual([]);
+    client.stop();
   });
 });

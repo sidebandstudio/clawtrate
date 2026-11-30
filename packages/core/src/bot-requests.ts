@@ -92,6 +92,8 @@ export type NewBotRefusal =
   | "no-control"
   /** The gateway has no default model to give the new bot. */
   | "no-model"
+  /** The gateway's accounts couldn't be read, so its default model isn't known. */
+  | "unread"
   /** The gateway refused to make it. */
   | "refused";
 
@@ -132,11 +134,13 @@ export function judgeNewBot(input: {
   | { kind: "make"; request: NewBotRequest }
   | { kind: "refused"; reason: NewBotRefusal; request: NewBotRequest }
   | null {
-  const first = newBotWrites(input.steps)[0];
+  // With facts, the steps they were read with: the write is found where the outside reads are.
+  const first = newBotWrites(input.facts?.steps ?? input.steps)[0];
   if (!first?.request) return null;
   const { request } = first;
   if (!input.own) return { kind: "refused", reason: "not-asked", request };
-  if (!input.facts) return { kind: "refused", reason: "not-asked", request };
+  if (!input.facts || input.facts.steps === null)
+    return { kind: "refused", reason: "not-asked", request };
   const { asked, source } = judgeAsk(input.facts, first.index);
   if (!asked) return { kind: "refused", reason: source ? "outside" : "not-asked", request };
   if (!input.control) return { kind: "refused", reason: "no-control", request };
@@ -162,6 +166,8 @@ export function newBotLineWords(line: NewBotLine): string {
           return "No bot was made: this device doesn't have full control of the gateway.";
         case "no-model":
           return "No bot was made: the gateway has no default model to give it.";
+        case "unread":
+          return "No bot was made: Clawtrate couldn't read the gateway's models. Ask again in a moment.";
         case "refused":
           return `Couldn't make ${line.name}.`;
         default:

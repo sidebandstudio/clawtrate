@@ -2436,14 +2436,47 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       const job = "Keeps my reading list and tells me what to read next.";
       await answer(h, second, { job: [job] });
       await h.wait(view);
+      // The two cards, as `askCall` expects one, each with its own answer; then the block's write.
+      const [nameArgs, jobArgs] = scriptedCalls("#make-bot", "pip")
+        .filter((call) => call.name === "ask_user")
+        .map((call) => call.arguments as { questions: { header: string; question: string }[] });
+      const card = (
+        args: { questions: { header: string; question: string }[] },
+        answers: Record<string, string[]>,
+      ): CallExpectation => {
+        const details = { status: "answered", answers: { answers } };
+        const value = Object.values(answers)[0]!.join(", ");
+        return {
+          name: "ask_user",
+          args,
+          isError: false,
+          content: [`${args.questions[0]!.header}: ${value}\n\n${toolJson(details)}`],
+          details,
+          title: `Ask User ${args.questions[0]!.question}`,
+        };
+      };
+      const block = `Name: Wren\nJob: ${job}\n`;
+      view.expectCalls([
+        card(nameArgs!, { name: ["Wren"] }),
+        card(jobArgs!, { job: [job] }),
+        {
+          name: "write",
+          args: { path: "NEW-BOT.md", content: block },
+          isError: false,
+          content: (texts: string[], where: string) =>
+            expect(
+              texts.length === 1 &&
+                texts[0]!.startsWith(`Successfully wrote ${block.length} bytes`),
+              `${where} text: ${texts.join(" ")}`,
+            ),
+          details: (details: JsonRecord | undefined, where: string) =>
+            same(typeof details?.changed, "boolean", `${where} changed`),
+          title: `Write to NEW-BOT.md (${block.length} chars)`,
+        },
+      ]);
       view.expectEnd("final", "I've asked Clawtrate to make it.");
-      const write = view.result("write");
-      same(write.isError, false, "the request's write");
-      const file = rec(
-        rec(await h.op("plain").request("agents.files.get", { agentId: "pip", name: "NEW-BOT.md" }))
-          .file,
-      );
-      same(file.content, `Name: Wren\nJob: ${job}\n`, "the request block");
+      // Read back from the bot's workspace: `agents.files.get` takes only the starting files' names.
+      same(await workspaceFile(h, "pip", "NEW-BOT.md"), block, "the request block");
     },
   },
   {

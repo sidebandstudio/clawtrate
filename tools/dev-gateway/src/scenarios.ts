@@ -1376,7 +1376,8 @@ export const SCENARIOS: Scenario[] = [
       {
         kind: "tool-from",
         build: (ctx) => {
-          const [name, job] = answersInOrder(ctx);
+          // This directive's own two cards: the last two of the turn, whatever came before them.
+          const [name, job] = answersInOrder(ctx).slice(-2);
           if (!name || !job) return say("No answer came back, so I asked for no bot.");
           return tool("write", { path: "NEW-BOT.md", content: `Name: ${name}\nJob: ${job}\n` });
         },
