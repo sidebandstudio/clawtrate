@@ -53,6 +53,14 @@ export const MAX_LIVE_PAGE_FRAMES = 3;
  */
 export const MAX_PAGE_CLEAN_WORK = 524_288;
 
+/**
+ * Levels of the highlighter's spans that carry their classes in a piece of code a bot handed
+ * over, or a fenced block. A text can nest spans as deep as it likes (a template inside a
+ * template); a span deeper keeps the classes of the level at this bound, so its text is still
+ * whole and in order, and colouring takes work in a straight line with the text.
+ */
+export const MAX_HIGHLIGHT_NESTING = 32;
+
 /** What a Save says when the gateway lists a file without its content. */
 export const NO_CONTENT = "The gateway lists this file, but not its content.";
 

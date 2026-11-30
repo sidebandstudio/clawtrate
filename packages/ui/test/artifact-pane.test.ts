@@ -5,6 +5,7 @@
 import {
   MAX_CANVAS_PIXELS,
   MAX_CANVAS_SIDE,
+  MAX_HIGHLIGHT_NESTING,
   MAX_MARKDOWN_NESTING,
   MAX_PDF_IMAGE_PIXELS,
   MAX_PDF_PAGES,
@@ -31,7 +32,13 @@ import {
   type ArtifactRequest,
 } from "../src/work/ArtifactReader.tsx";
 import { ARTIFACT_WORDS, bodyOf, languageOf, metaLine, typeWords } from "../src/work/artifact.ts";
-import { highlightLines, linesOf, MAX_HIGHLIGHT_CHARS } from "../src/work/highlight.ts";
+import {
+  colourLines,
+  highlightLines,
+  linesOf,
+  MAX_HIGHLIGHT_CHARS,
+  type Node,
+} from "../src/work/highlight.ts";
 import { WorkLinksContext, type WorkLinks } from "../src/work/links.tsx";
 import { shownLevels, type Level } from "../src/work/FilesTab.tsx";
 import { PdfPageList } from "../src/work/PdfPages.tsx";
@@ -262,6 +269,69 @@ describe("F-307: highlighting never changes the text", () => {
         .flat()
         .every((piece) => !piece.classes.length),
     ).toBe(true);
+  });
+
+  /** A made-up tree: `depth` spans, each inside the last, each with a class and one piece of text. */
+  function nested(depth: number): { tree: { children: Node[] }; text: string } {
+    const root: { children: Node[] } = { children: [] };
+    let into = root.children;
+    let text = "";
+    for (let level = 0; level < depth; level += 1) {
+      const span = {
+        type: "element",
+        properties: { className: [`c${level}`] },
+        children: [] as Node[],
+      };
+      const piece = level % 50 === 49 ? `${level}\n` : `${level} `;
+      text += piece;
+      span.children.push({ type: "text", value: piece });
+      into.push(span as Node);
+      into = span.children;
+    }
+    return { tree: root, text };
+  }
+  /** The class entries the walk built: each list once, however many pieces share it. */
+  const copied = (lines: ReturnType<typeof colourLines>) =>
+    [...new Set(lines.flat().map((piece) => piece.classes))].reduce(
+      (sum, classes) => sum + classes.length,
+      0,
+    );
+
+  it("#1370: a tree nested far past the bound comes back whole, in order, its classes carried only to the bound", () => {
+    const { tree, text } = nested(200_000);
+    const lines = colourLines(text, () => tree);
+    expect(lines.map((line) => line.map((piece) => piece.text).join(""))).toEqual(linesOf(text));
+    const deepest = lines.at(-1)!.at(-1)!;
+    expect(deepest.classes).toHaveLength(MAX_HIGHLIGHT_NESTING);
+    expect(deepest.classes.at(-1)).toBe(`c${MAX_HIGHLIGHT_NESTING - 1}`);
+  });
+
+  it("#1370: the walk's work grows in a straight line with the nesting, not with its square", () => {
+    const small = nested(10_000);
+    const large = nested(20_000);
+    const atSmall = copied(colourLines(small.text, () => small.tree));
+    const atLarge = copied(colourLines(large.text, () => large.tree));
+    // Only the levels within the bound build a list: the same work at either size.
+    expect(atSmall).toBe((MAX_HIGHLIGHT_NESTING * (MAX_HIGHLIGHT_NESTING + 1)) / 2);
+    expect(atLarge).toBe(atSmall);
+  });
+
+  it("#1370: anything thrown in colouring, by the highlighter or the walk, gives the plain lines", () => {
+    const text = "a = 1\nb = 2";
+    const plain = [[{ text: "a = 1", classes: [] }], [{ text: "b = 2", classes: [] }]];
+    expect(
+      colourLines(text, () => {
+        throw new RangeError("Maximum call stack size exceeded");
+      }),
+    ).toEqual(plain);
+    const broken = {
+      type: "element",
+      properties: { className: ["hljs-keyword"] },
+      get children(): Node[] {
+        throw new RangeError("Maximum call stack size exceeded");
+      },
+    };
+    expect(colourLines(text, () => ({ children: [broken as Node] }))).toEqual(plain);
   });
 
   it("F-307: Copy and Download take the text and bytes as they came, whatever the colours", () => {
