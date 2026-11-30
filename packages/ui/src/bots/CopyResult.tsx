@@ -60,6 +60,11 @@ export function copyResultView({
     title: ending.title,
     body: (
       <>
+        {ending.warning && (
+          <Note tone="warn" testId="copy-limits">
+            <p>{ending.warning}</p>
+          </Note>
+        )}
         <p className="b-delete-lead">{ending.line}</p>
         <p className="b-hint b-copy-lead">{ROWS_LEAD}</p>
         <CopyRows plan={plan} />
@@ -124,7 +129,7 @@ export function CopyResultFoot({
           Try again
         </button>
       )}
-      {ending.open && !ending.check && !ending.retry && (
+      {ending.open && (
         <button type="button" className="button" disabled={busy} onClick={onOpen}>
           Open {plan.name}
         </button>

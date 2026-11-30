@@ -18,7 +18,7 @@ import {
   type BotFile,
   type ConnectionState,
   type CopyPlan,
-  type GatewayStamp,
+  type ReadStamp,
   type HostInfo,
   type ImportModelCheck,
 } from "@clawtrate/core";
@@ -110,18 +110,23 @@ export function ImportBot({
   const input = useRef<HTMLInputElement>(null);
   // The review's model check, kept for a review shown again after Add Bot was refused.
   const checked = useRef<ImportModelCheck | null>(null);
-  // Where the dialog opened: the gateway and target then. Another one ends the dialog.
-  const [origin] = useState<GatewayStamp>(() => gatewayStamp(connection));
+  // Where the dialog opened: the gateway, the target and the connection's start then. Another of
+  // any of them, a reconnect to the same gateway included, ends the dialog.
+  const [origin] = useState<ReadStamp>(() => ({
+    ...gatewayStamp(connection),
+    connectedAt: connection.connectedAt,
+  }));
   const elsewhere =
     (origin.gatewayId !== null &&
       connection.gatewayId !== null &&
       connection.gatewayId !== origin.gatewayId) ||
-    connection.target !== origin.target;
+    connection.target !== origin.target ||
+    connection.connectedAt !== origin.connectedAt;
   // The stamp a write carries: the one opened on, or, when that gateway hadn't named itself, the
   // name it gave since on the same target.
-  const stamp: GatewayStamp =
+  const stamp: ReadStamp =
     origin.gatewayId === null && connection.target === origin.target
-      ? gatewayStamp(connection)
+      ? { ...gatewayStamp(connection), connectedAt: origin.connectedAt }
       : origin;
   const live = useRef(true);
   useEffect(() => {
@@ -186,7 +191,7 @@ export function ImportBot({
 
   const ended = (chosen: Chosen, outcome: BotCopyOutcome) => {
     if (!live.current) return;
-    if (outcome.kind === "not-sent")
+    if (outcome.kind === "not-sent" || outcome.kind === "account-changed")
       setPhase({ at: "review", chosen, check: checked.current, note: { text: outcome.message } });
     else if (outcome.kind === "refused") {
       const line = refusedLine(outcome.message);

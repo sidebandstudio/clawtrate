@@ -43,6 +43,9 @@
     - button "disk_sizes.py, Code, 475 B. Open in the Work pane.": disk_sizes.py 1 KB · text/x-python
     - button "Save disk_sizes.py": Save
     - status
+    - text: "# Free space by folder, largest first. import shutil from pathlib import Path def sizes(root: Path) -> list[tuple[str, int]]: \"\"\"Each folder under root and its size in bytes.\"\"\" out = [] for folder in root.iterdir(): if folder.is_dir(): out.append((folder.name, sum(f.stat().st_size for f in folder.rglob(\"*\")))) return sorted(out, key=lambda pair: pair[1], reverse=True) print(shutil.disk_usage(\"/\").free // 1_000_000_000, \"GB free\")"
+    - button "Copy the text of disk_sizes.py": Copy
+    - button "Open disk_sizes.py in the Work pane": Open in the pane
     - button "lending-faq.pdf, PDF, 47 KB. Open in the Work pane.": lending-faq.pdf 47 KB · application/pdf
     - button "Save lending-faq.pdf": Save
     - status

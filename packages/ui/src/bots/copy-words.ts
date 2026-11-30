@@ -117,14 +117,25 @@ export function checklist(
     line: "AGENTS.md and SOUL.md, as they are now. A file the source doesn't have leaves the copy's starting file.",
     more: null,
   });
-  if ((source.tools || source.skills) && !source.toolsTooLarge)
+  if (source.tools || source.skills)
     items.push({
       item: "tools",
       label: "Tool permissions and skills",
-      line: "What it may do with its tools, and which skills it has.",
+      line: ticked.has("tools")
+        ? "What it may do with its tools, and which skills it has."
+        : `Without it the copy gets the gateway's defaults for a new bot, which may allow more than ${source.name} is allowed.`,
       more: null,
     });
   return items;
+}
+
+/** The source's limits that are its own, named under the box as not copied. */
+export function limitsLeftOutLines(source: BotCopySource): string[] {
+  return source.limitsLeftOut.map((each) =>
+    each === "github"
+      ? `Not copied: its GitHub sign-in, which is ${source.name}'s own.`
+      : `Not copied: its sandbox folder, which is ${source.name}'s own.`,
+  );
 }
 
 export const GATEWAY_CHOOSES = "Let the gateway choose";
@@ -219,6 +230,8 @@ export const unsettled = (plan: CopyPlan): CopyRow[] =>
 
 export type CopyEnding = {
   title: string;
+  /** Said first, plainly, when the copy's limits weren't written: it has the defaults. */
+  warning: string | null;
   line: string;
   /** Said after the rows; null for none. */
   after: string | null;
@@ -233,9 +246,15 @@ export function copyEnding(plan: CopyPlan, sourceName: string): CopyEnding {
   const made = plan.rows.find((row) => row.key === "made");
   const listed = made?.status === "written";
   const left = unsettled(plan);
+  const limits = plan.rows.find((row) => row.key === "tools");
+  const warning =
+    limits && limits.status !== "written"
+      ? `${plan.name} has the gateway's default permissions, not ${sourceName}'s, until that row is written.`
+      : null;
   if (listed && left.length === 0)
     return {
       title: "New bot with the selected settings",
+      warning,
       line: `${plan.name} is listed, with each setting below read back.`,
       after: `What its tools, skills and models do can still differ from ${sourceName}: the gateway decides, with its own defaults.`,
       open: true,
@@ -246,6 +265,7 @@ export function copyEnding(plan: CopyPlan, sourceName: string): CopyEnding {
   const count = left.length === 1 ? "1 setting doesn't" : `${left.length} settings don't`;
   return {
     title: "Some settings still need attention",
+    warning,
     line: listed
       ? `${plan.name} is listed. ${count} read back as chosen.`
       : `${plan.name} was made. ${count} read back as chosen.`,

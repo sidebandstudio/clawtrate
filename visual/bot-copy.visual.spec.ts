@@ -50,6 +50,20 @@ for (const size of SHOWN) {
       await expect(page).toHaveScreenshot(`copy-bot-form-${size.name}.png`);
     });
 
+    test("F-048: unticked, Tool permissions and skills says the copy gets the gateway's defaults", async ({
+      page,
+    }) => {
+      const dialog = await openCopy(page, "");
+      await dialog.getByRole("checkbox", { name: "Tool permissions and skills" }).uncheck();
+      await expect(
+        dialog.getByText(
+          "Without it the copy gets the gateway's defaults for a new bot, which may allow more than Pip is allowed.",
+        ),
+      ).toBeVisible();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`copy-bot-unticked-${size.name}.png`);
+    });
+
     test("F-048: every setting read back as chosen ends on the new bot, with Open", async ({
       page,
     }) => {
@@ -83,6 +97,10 @@ for (const size of SHOWN) {
       const rows = dialog.getByTestId("copy-rows");
       await expect(rows).toContainText("Still has the gateway's default, medium");
       await expect(rows).toContainText("Couldn't check");
+      await expect(dialog.getByTestId("copy-limits")).toHaveText(
+        "Pip copy has the gateway's default permissions, not Pip's, until that row is written.",
+      );
+      await expect(dialog.getByRole("button", { name: "Open Pip copy" })).toBeVisible();
       await rows.getByRole("button", { name: "Review change" }).click();
       await expect(rows).toContainText("On the gateway: another text");
       await expect(dialog.getByRole("button", { name: "Check again" })).toBeVisible();

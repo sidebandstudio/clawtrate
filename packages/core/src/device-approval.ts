@@ -173,6 +173,12 @@ export type DeviceRequestsState = {
    * earlier connection published sends nothing.
    */
   listedOn: number;
+  /**
+   * Approvals this client has learned of on its gateways, by the gateway's event or by a device
+   * newly paired in a list read: raised, never lowered (Connect a phone takes its code off when it
+   * changes).
+   */
+  approvals: number;
 };
 
 export const initialDeviceRequests: DeviceRequestsState = {
@@ -183,6 +189,7 @@ export const initialDeviceRequests: DeviceRequestsState = {
   prompt: null,
   error: null,
   listedOn: 0,
+  approvals: 0,
 };
 
 /**
@@ -191,6 +198,14 @@ export const initialDeviceRequests: DeviceRequestsState = {
  * admin.
  */
 export type DeviceListRead = { fresh: boolean; error: string | null };
+
+/**
+ * A decision without the gateway's words: every `message` emptied, for a sheet that says only
+ * fixed sentences (Connect a phone, F-506).
+ */
+export function plainDecision(decision: DeviceDecision): DeviceDecision {
+  return "message" in decision ? { ...decision, message: "" } : decision;
+}
 
 /** What a decision did, for the sheet to say. */
 export type DeviceDecision =
@@ -399,6 +414,10 @@ export class DeviceApprovals {
   private failures = 0;
   /** The list read under way, until it ends: `readNow` waits it out before reading. */
   private current: Promise<void> | null = null;
+  /** Approvals learned of (`DeviceRequestsState.approvals`): raised, never lowered. */
+  private approvals = 0;
+  /** The devices the last list read on this connection had paired; null before its first. */
+  private pairedSeen: Set<string> | null = null;
 
   constructor(ctx: DeviceApprovalsContext) {
     this.ctx = ctx;
@@ -420,8 +439,13 @@ export class DeviceApprovals {
     this.failures = 0;
     this.clearTimer();
     this.clearNotices();
+    this.pairedSeen = null;
     const admin = this.ctx.admin();
-    this.ctx.set({ ...initialDeviceRequests, access: admin ? "admin" : "none" });
+    this.ctx.set({
+      ...initialDeviceRequests,
+      access: admin ? "admin" : "none",
+      approvals: this.approvals,
+    });
     if (admin) void this.read();
   }
 
@@ -434,7 +458,8 @@ export class DeviceApprovals {
     this.reading = false;
     this.again = false;
     this.clearNotices();
-    if (this.ctx.get()) this.ctx.set(initialDeviceRequests);
+    this.pairedSeen = null;
+    if (this.ctx.get()) this.ctx.set({ ...initialDeviceRequests, approvals: this.approvals });
   }
 
   /** Another gateway, or none: nothing of this one is kept. */
@@ -448,8 +473,17 @@ export class DeviceApprovals {
     this.quietUntil = -Infinity;
   }
 
+  /** A device was approved on this gateway, here or anywhere else. */
+  private approved(): void {
+    this.approvals += 1;
+    this.patch({ approvals: this.approvals });
+  }
+
   /** `device.pair.requested`, `device.pair.resolved` and `device.pair.changed`. */
   onEvent(event: string, payload: unknown): void {
+    // An approval made anywhere: the gateway says so to every connection that hears pairing.
+    if (event === "device.pair.resolved" && asRecord(payload)?.decision === "approved")
+      this.approved();
     if (this.ctx.admin()) {
       this.schedule();
       return;
@@ -580,6 +614,7 @@ export class DeviceApprovals {
     const reply = await this.ctx.request("device.pair.list", {});
     const answer = asRecord(reply) ?? {};
     const pending = Array.isArray(answer.pending) ? answer.pending : null;
+    if (epoch === this.epoch && Array.isArray(answer.paired)) this.notePaired(answer.paired);
     const applied =
       epoch === this.epoch &&
       pending !== null &&
@@ -591,6 +626,18 @@ export class DeviceApprovals {
       paired: Array.isArray(answer.paired) ? answer.paired : null,
       reply,
     };
+  }
+
+  /** A device paired since the last list read on this connection was approved. */
+  private notePaired(rows: unknown[]): void {
+    const ids = new Set<string>();
+    for (const row of rows) {
+      const id = str(asRecord(row)?.deviceId);
+      if (id && id.length <= 128) ids.add(id);
+    }
+    const before = this.pairedSeen;
+    this.pairedSeen = ids;
+    if (before !== null && [...ids].some((id) => !before.has(id))) this.approved();
   }
 
   /**
@@ -735,6 +782,7 @@ export class DeviceApprovals {
           : null,
       error: null,
       listedOn: this.epoch,
+      approvals: this.approvals,
     });
   }
 

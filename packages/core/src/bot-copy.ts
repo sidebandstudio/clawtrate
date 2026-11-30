@@ -33,10 +33,34 @@ import {
   pictureProblem,
   readBotFile,
 } from "./bot-file.ts";
-import { sameStamp, type GatewayStamp } from "./types.ts";
+import { sameStamp, type ReadStamp } from "./types.ts";
 
-/** A bot's tool permissions or skills, as JSON, that a copy carries; past it, not offered. */
-export const MAX_COPY_SETTING_CHARS = 16_384;
+/** A bot's limits or skills, as JSON, that a copy carries; past it, not written, and said so. */
+export const MAX_COPY_SETTING_CHARS = 65_536;
+/** Copies this host made and still answers Check again and Try again for; oldest go first. */
+export const MAX_COPIES_MADE = 8;
+/**
+ * The keys of a bot's entry that limit what it may do, as OpenClaw 2026.10.6 and 2026.11.12
+ * define an entry (`AgentEntrySchema`): its tool policy (profile, allow and deny lists, per
+ * provider and per sender, exec, elevated, file system, messaging, other bots it may message,
+ * the sandbox's tools), its sandbox (mode, backend, workspace access, scope, docker, ssh,
+ * browser), the bots it may start as helpers, the models it may switch to, and, on 2026.11.12,
+ * the permission mode of its new tasks and its workspace's file mode. "Tool permissions and
+ * skills" copies them together, with `skills` on its own row.
+ */
+export const LIMIT_KEYS = [
+  "tools",
+  "sandbox",
+  "subagents",
+  "modelPolicy",
+  "newSessionPermissionMode",
+  "workspaceFileMode",
+] as const;
+/**
+ * A limit that is the source's own and can't be the copy's, so it isn't copied: its GitHub
+ * sign-in (`tools.github`, a managed identity) and a sandbox folder inside its own folders.
+ */
+export type LimitLeftOut = "github" | "sandbox-folder";
 /** Routines named in the dialog's "Not copied" list; past it, counted. */
 export const MAX_COPY_ROUTINE_NAMES = 8;
 /** A value shown in a row, cut for display: what is compared is the whole value. */
@@ -92,7 +116,8 @@ export type CopyRow = {
 
 /** What Check again and Try again work from: the copy, where it was made, and its rows. */
 export type CopyPlan = {
-  stamp: GatewayStamp;
+  /** Where the dialog read, with the connection it read on. */
+  stamp: ReadStamp;
   sourceId: string;
   botId: string;
   name: string;
@@ -107,7 +132,8 @@ export type CopySourceFile =
 
 /** What Duplicate shows of the bot it copies, read when the dialog opens. */
 export type BotCopySource = {
-  stamp: GatewayStamp;
+  /** Where it was read, with the connection it was read on: a copy is asked only on that one. */
+  stamp: ReadStamp;
   botId: string;
   /** The name for display, cut at `MAX_NAME_CHARS`. */
   name: string;
@@ -121,10 +147,13 @@ export type BotCopySource = {
   /** What a bot without its own model or effort runs on. */
   defaultModel: string | null;
   defaultEffort: string | null;
+  /** It has a limit of its own (`LIMIT_KEYS`). */
   tools: boolean;
   skills: boolean;
-  /** Its tool permissions or skills are past `MAX_COPY_SETTING_CHARS`, so they aren't offered. */
+  /** Its limits or skills are past `MAX_COPY_SETTING_CHARS`: a copy would have the defaults. */
   toolsTooLarge: boolean;
+  /** Its limits that are its own and aren't copied. */
+  limitsLeftOut: LimitLeftOut[];
   files: Record<InstructionFile, CopySourceFile>;
   /** Its routines by name; null when they couldn't be read. */
   routines: string[] | null;
@@ -135,7 +164,7 @@ export type BotCopySource = {
 
 export type DuplicateRequest = {
   botId: string;
-  stamp: GatewayStamp;
+  stamp: ReadStamp;
   name: string;
   copy: CopyItem[];
   /**
@@ -156,11 +185,38 @@ export type BotCopyOutcome =
    * more was written.
    */
   | { kind: "unconfirmed"; name: string; listed: boolean | null; botId: string | null }
+  /**
+   * Nothing was sent: the accounts read at the press aren't what the dialog showed (the source's
+   * account is its own now, or gone, or the one chosen can't be the copy's). The dialog asks again.
+   */
+  | { kind: "account-changed"; message: string }
   | { kind: "made"; plan: CopyPlan };
+
+/** An account as the host reads it at the press: whose store keeps it (null: shared). */
+export type CopyAccount = { id: string; provider: string; keptBy: string | null };
+
+/** What the host keeps of a copy it made, so a later Check again or Try again reaches only it. */
+export type MadeCopy = {
+  gatewayId: string;
+  botId: string;
+  sourceId: string;
+  name: string;
+  copy: CopyItem[];
+  /** The account chosen at the press, as `DuplicateRequest.account`. */
+  account?: string | null;
+  origin?: "file";
+  /** An import's settings, which only the file had: its picture and files aren't kept. */
+  settings?: Array<{ key: CopyRowKey; value: unknown }>;
+  rows: CopyRow[];
+};
+
+export const ACCOUNT_CHANGED =
+  "The accounts on the gateway changed since this was read. Choose the copy's account again.";
+export const NOT_MADE_HERE = "Clawtrate didn't make this copy, so it doesn't read or write it.";
 
 /** One connection to one gateway, checked by the host to be the one the dialog read. */
 export type BotCopyContext = {
-  stamp: { gatewayId: string; target: number };
+  stamp: { gatewayId: string; target: number; connectedAt: number | null };
   request(method: string, params: unknown): Promise<unknown>;
   /** `agents.list`, also shown as the bot list when it is whole and the newest. */
   readBots(): Promise<{ result: unknown; current(): boolean }>;
@@ -169,7 +225,50 @@ export type BotCopyContext = {
   wanted(): boolean;
   /** A pause between config reads while a patch is applied. */
   pause?(ms: number): Promise<void>;
+  /** The gateway's accounts, read now, with whose store keeps each. Throws when unread. */
+  accounts(): Promise<CopyAccount[]>;
+  /** Keep what this host made: only a copy kept here is read or written again. */
+  remember(made: MadeCopy): void;
+  recall(botId: string): MadeCopy | null;
 };
+
+class AccountChanged extends Error {}
+
+/** A limit or skills list past `MAX_COPY_SETTING_CHARS`: its row stays at the defaults, unwritten. */
+const TOO_LARGE: RawRecord = Object.freeze({});
+
+/** The source's limits a copy carries, with what is its own and left out; null for none. */
+export function limitsOf(
+  entry: RawRecord,
+  folders: string[],
+): { value: RawRecord | null; leftOut: LimitLeftOut[] } {
+  const value: RawRecord = {};
+  const leftOut: LimitLeftOut[] = [];
+  const own = (path: unknown) =>
+    typeof path === "string" &&
+    folders.some((folder) => folder !== "" && (path === folder || path.startsWith(`${folder}/`)));
+  for (const key of LIMIT_KEYS) {
+    if (entry[key] === undefined) continue;
+    if (key === "tools") {
+      const { github, ...rest } = rec(entry.tools);
+      if (github !== undefined) leftOut.push("github");
+      if (Object.keys(rest).length > 0) value.tools = rest;
+    } else if (key === "sandbox") {
+      const { workspaceRoot, ...rest } = rec(entry.sandbox);
+      const kept = workspaceRoot !== undefined && !own(workspaceRoot);
+      if (workspaceRoot !== undefined && !kept) leftOut.push("sandbox-folder");
+      const sandbox = kept ? { ...rest, workspaceRoot } : rest;
+      if (Object.keys(sandbox).length > 0) value.sandbox = sandbox;
+    } else value[key] = entry[key];
+  }
+  return { value: Object.keys(value).length > 0 ? value : null, leftOut };
+}
+
+/** The folders that are a bot's own: its workspace and its agent folder, as config and list say. */
+const foldersOf = (entry: RawRecord, agent: RawRecord | undefined): string[] =>
+  [entry.workspace, entry.agentDir, agent?.workspace].filter(
+    (each): each is string => typeof each === "string" && each !== "",
+  );
 
 const rec = (value: unknown): RawRecord => asRecord(value) ?? {};
 const str = (value: unknown): string | null =>
@@ -298,7 +397,8 @@ export async function readCopySource(ctx: BotCopyContext, botId: string): Promis
   }
   const bindings = Array.isArray(config.bindings) ? config.bindings.map(rec) : [];
   const own = readModelConfig(entry.model).primary;
-  const tools = entry.tools !== undefined ? settingJson(entry.tools) : "";
+  const limits = limitsOf(entry, foldersOf(entry, agent));
+  const tools = limits.value !== null ? settingJson(limits.value) : "";
   const skills = entry.skills !== undefined ? settingJson(entry.skills) : "";
   return {
     stamp: ctx.stamp,
@@ -314,9 +414,10 @@ export async function readCopySource(ctx: BotCopyContext, botId: string): Promis
     effort: str(entry.thinkingDefault),
     defaultModel: readModelConfig(defaults.model).primary,
     defaultEffort: str(defaults.thinkingDefault),
-    tools: entry.tools !== undefined && tools !== null,
-    skills: entry.skills !== undefined && skills !== null,
+    tools: limits.value !== null,
+    skills: entry.skills !== undefined,
     toolsTooLarge: tools === null || skills === null,
+    limitsLeftOut: limits.leftOut,
     files,
     routines: routines?.slice(0, MAX_COPY_ROUTINE_NAMES) ?? null,
     routinesOmitted: routines ? Math.max(0, routines.length - MAX_COPY_ROUTINE_NAMES) : 0,
@@ -342,6 +443,7 @@ type Values = {
 };
 
 const describe = (key: CopyRowKey, value: unknown, defaults: Defaults): string => {
+  if (value === TOO_LARGE) return "too large to copy";
   switch (key) {
     case "label":
       return typeof value === "string" ? value : "no label";
@@ -363,7 +465,7 @@ const describe = (key: CopyRowKey, value: unknown, defaults: Defaults): string =
       return Array.isArray(value) ? value.join(", ") || "none" : "the gateway's skills";
     case "tools":
       return value === undefined || value === null
-        ? "the gateway's defaults"
+        ? "the gateway's defaults for a new bot"
         : shown(canonicalJson(value));
     default:
       return shown(String(value));
@@ -392,7 +494,7 @@ function configValue(entry: RawRecord, key: CopyRowKey): unknown {
     case "effort":
       return str(entry.thinkingDefault);
     case "tools":
-      return entry.tools ?? null;
+      return limitsOf(entry, []).value;
     case "skills":
       return entry.skills ?? null;
     default:
@@ -416,10 +518,11 @@ function patchFor(botId: string, rows: Wanted[]): { patch: RawRecord; replacePat
       entry.model = model;
     }
     if (row.key === "effort") entry.thinkingDefault = row.value;
-    if (row.key === "tools") {
-      entry.tools = row.value;
-      replacePaths.push(`agents.entries.${botId}.tools`);
-    }
+    if (row.key === "tools")
+      for (const [key, value] of Object.entries(rec(row.value))) {
+        entry[key] = value;
+        replacePaths.push(`agents.entries.${botId}.${key}`);
+      }
     if (row.key === "skills") {
       entry.skills = row.value;
       replacePaths.push(`agents.entries.${botId}.skills`);
@@ -490,7 +593,10 @@ async function readCopy(
       const defaults = defaultsOf(root);
       for (const key of settings) {
         const value = configValue(entry, key);
-        found.set(key, { key: canonicalJson(value), shown: describe(key, value, defaults) });
+        found.set(key, {
+          key: hashOf(canonicalJson(value)),
+          shown: describe(key, value, defaults),
+        });
       }
     } catch {
       for (const key of settings) found.set(key, null);
@@ -521,16 +627,21 @@ function settle(row: CopyRow, now: { key: string; shown: string } | null | undef
 }
 
 /** Bind and check: admin, the gateway the dialog read. Throws the reason nothing was sent. */
-function mustSend(ctx: BotCopyContext, stamp: GatewayStamp, what: string): void {
+function mustSend(ctx: BotCopyContext, stamp: ReadStamp, what: string): void {
   if (!ctx.admin()) throw new AdminNeededError(what);
   if (!sameStamp(stamp, ctx.stamp))
     throw new Error("This was asked for another gateway, so nothing was sent.");
+  if (stamp.connectedAt !== ctx.stamp.connectedAt) throw new Error(CONNECTION_CHANGED_COPY);
 }
+
+/** The dialog's own sentence for a connection that changed since it opened. */
+export const CONNECTION_CHANGED_COPY =
+  "The connection to the gateway changed since this dialog opened, so it no longer applies. Nothing more was sent.";
 
 /** Read the source's ticked values now, for the create and the writes after it. */
 async function sourceValues(
   ctx: BotCopyContext,
-  request: DuplicateRequest,
+  request: Pick<DuplicateRequest, "botId" | "copy" | "account">,
   config: RawRecord,
   agent: RawRecord,
 ): Promise<Values> {
@@ -548,7 +659,15 @@ async function sourceValues(
   if (ticked.has("model")) {
     const own = parseModelRef(readModelConfig(entry.model).primary);
     if (own) {
-      model = request.account === undefined ? own : { ...own, account: request.account };
+      // The account is decided here, from the accounts read now, whatever the page sent: one only
+      // the source (or another bot) may use is never the copy's; "Let the gateway choose" is none.
+      const account = request.account === undefined ? own.account : request.account;
+      if (account !== null) {
+        const found = (await ctx.accounts()).find((each) => each.id === account);
+        if (!found || found.provider !== own.provider || found.keptBy !== null)
+          throw new AccountChanged(ACCOUNT_CHANGED);
+      }
+      model = { ...own, account };
       add("model", formatModelRef(model));
       add("fallbacks", []);
     }
@@ -556,12 +675,12 @@ async function sourceValues(
     if (effort !== null) add("effort", effort);
   }
   if (ticked.has("tools")) {
-    for (const key of ["tools", "skills"] as const) {
-      if (entry[key] === undefined) continue;
-      if (settingJson(entry[key]) === null)
-        throw new Error("Its tool permissions or skills are too large to copy.");
-      add(key, entry[key]);
-    }
+    // Every limit of the source's entry, its own folders and sign-in left out. A limit too large
+    // to carry is still a row: it stays at the gateway's defaults, and the result says so first.
+    const limits = limitsOf(entry, foldersOf(entry, agent)).value;
+    if (limits !== null) add("tools", settingJson(limits) === null ? TOO_LARGE : limits);
+    if (entry.skills !== undefined)
+      add("skills", settingJson(entry.skills) === null ? TOO_LARGE : entry.skills);
   }
   const files: Values["files"] = [];
   if (ticked.has("instructions"))
@@ -613,6 +732,7 @@ export async function duplicateBot(
     before = new Set(agents.map((each) => String(each.id)));
     values = await sourceValues(ctx, request, configOf(await ctx.request("config.get", {})), agent);
   } catch (error) {
+    if (error instanceof AccountChanged) return { kind: "account-changed", message: error.message };
     return notSent(`${errorText(error).replace(/\.$/, "")}. Nothing was made.`);
   }
   if (!ctx.wanted())
@@ -623,6 +743,10 @@ export async function duplicateBot(
     values,
     sourceName,
     before,
+    {
+      copy: [...request.copy],
+      ...(request.account === undefined ? {} : { account: request.account }),
+    },
   );
 }
 
@@ -633,10 +757,11 @@ export async function duplicateBot(
  */
 async function createCopy(
   ctx: BotCopyContext,
-  made: { stamp: GatewayStamp; sourceId: string; name: string; origin?: "file" },
+  made: { stamp: ReadStamp; sourceId: string; name: string; origin?: "file" },
   values: Values,
   sourceName: string,
   before: Set<string>,
+  chosen: Pick<MadeCopy, "copy" | "account" | "settings">,
 ): Promise<BotCopyOutcome> {
   const { name } = made;
   let botId: string;
@@ -661,7 +786,7 @@ async function createCopy(
     if (isCertainRefusal(error)) return { kind: "refused", message: errorText(error) };
     return lostCreate(ctx, name, before);
   }
-  return writeCopy(ctx, { ...made, botId }, values, sourceName);
+  return writeCopy(ctx, { ...made, botId }, values, sourceName, chosen);
 }
 
 /** After a create whose answer didn't come: read the bot list once, and write nothing more. */
@@ -697,10 +822,12 @@ export async function findCopy(ctx: BotCopyContext, name: string): Promise<BotCo
 
 async function writeCopy(
   ctx: BotCopyContext,
-  made: { stamp: GatewayStamp; sourceId: string; botId: string; name: string; origin?: "file" },
+  made: { stamp: ReadStamp; sourceId: string; botId: string; name: string; origin?: "file" },
   values: Values,
   /** The source's name, for what each row says was chosen. */
   sourceName: string,
+  /** What the press chose, kept with the copy for a later Try again. */
+  chosen: Pick<MadeCopy, "copy" | "account" | "settings">,
 ): Promise<BotCopyOutcome> {
   const { botId } = made;
   // The new bot's starting values, before anything is written to it.
@@ -765,14 +892,16 @@ async function writeCopy(
       requested: wanted.requested,
       start: startEntry ? describe(wanted.key, start, defaults) : null,
       observed: null,
-      want: canonicalJson(wanted.value),
-      from: startEntry ? canonicalJson(start) : null,
+      // A value too large to carry is never written: it can't read back as chosen.
+      want: wanted.value === TOO_LARGE ? "too-large" : hashOf(canonicalJson(wanted.value)),
+      from: startEntry ? hashOf(canonicalJson(start)) : null,
     };
   });
   rows.push(...settingRows);
   let patched = false;
-  if (values.config.length > 0 && startConfig && typeof startConfig.hash === "string") {
-    const { patch, replacePaths } = patchFor(botId, values.config);
+  const writable = values.config.filter((wanted) => wanted.value !== TOO_LARGE);
+  if (writable.length > 0 && startConfig && typeof startConfig.hash === "string") {
+    const { patch, replacePaths } = patchFor(botId, writable);
     try {
       await ctx.request("config.patch", {
         raw: JSON.stringify(patch),
@@ -840,6 +969,15 @@ async function writeCopy(
       ? { ...next, status: "changed" as const }
       : next;
   });
+  ctx.remember({
+    gatewayId: made.stamp.gatewayId ?? ctx.stamp.gatewayId,
+    botId,
+    sourceId: made.sourceId,
+    name: made.name,
+    ...chosen,
+    ...(made.origin ? { origin: made.origin } : {}),
+    rows: settled,
+  });
   return { kind: "made", plan: { ...made, rows: settled } };
 }
 
@@ -863,29 +1001,63 @@ async function setFile(
   });
 }
 
-/** Check again: every unsettled row read again. Nothing is written. */
-export async function checkBotCopy(ctx: BotCopyContext, plan: CopyPlan): Promise<CopyPlan> {
+/** What this host made under the plan's id, on this gateway; refused with one sentence otherwise. */
+function madeHere(ctx: BotCopyContext, plan: CopyPlan): MadeCopy {
   if (!sameStamp(plan.stamp, ctx.stamp))
     throw new Error("This copy was made on another gateway, so nothing was read.");
-  const open = plan.rows.filter((row) => row.status !== "written" && row.status !== "no-source");
+  if (plan.stamp.connectedAt !== ctx.stamp.connectedAt) throw new Error(CONNECTION_CHANGED_COPY);
+  const made = ctx.recall(plan.botId);
+  if (!made || made.gatewayId !== ctx.stamp.gatewayId) throw new Error(NOT_MADE_HERE);
+  return made;
+}
+
+/** The plan the dialog shows, from the host's own record: never from the page's rows. */
+const planOf = (stamp: ReadStamp, made: MadeCopy): CopyPlan => ({
+  stamp,
+  sourceId: made.sourceId,
+  botId: made.botId,
+  name: made.name,
+  ...(made.origin ? { origin: made.origin } : {}),
+  rows: made.rows,
+});
+
+/** Settle every unsettled row of a copy from a read of it; the record keeps what it found. */
+async function reread(
+  ctx: BotCopyContext,
+  stamp: ReadStamp,
+  made: MadeCopy,
+  config: RawRecord | null,
+  refused: Set<CopyRowKey> = new Set(),
+): Promise<CopyPlan> {
+  const open = made.rows.filter((row) => row.status !== "written" && row.status !== "no-source");
   const found = await readCopy(
     ctx,
-    plan,
+    made,
     open.map((row) => row.key),
-    null,
+    config,
   );
-  return {
-    ...plan,
-    rows: plan.rows.map((row) => {
-      if (row.key !== "made") return settle(row, found.get(row.key));
-      const listed = found.get("made");
-      if (listed === undefined) return row;
-      if (listed === null) return { ...row, status: "unchecked" as const };
-      return listed.key === "listed"
-        ? { ...row, status: "written" as const, observed: null }
-        : { ...row, status: "changed" as const, observed: listed.shown };
-    }),
-  };
+  const rows = made.rows.map((row) => {
+    if (row.key !== "made") {
+      const next = settle(row, found.get(row.key));
+      return refused.has(row.key) && next.status !== "written"
+        ? { ...next, status: "changed" as const }
+        : next;
+    }
+    const listed = found.get("made");
+    if (listed === undefined) return row;
+    if (listed === null) return { ...row, status: "unchecked" as const };
+    return listed.key === "listed"
+      ? { ...row, status: "written" as const, observed: null }
+      : { ...row, status: "changed" as const, observed: listed.shown };
+  });
+  const next = { ...made, rows };
+  ctx.remember(next);
+  return planOf(stamp, next);
+}
+
+/** Check again: every unsettled row of a copy this host made, read again. Nothing is written. */
+export async function checkBotCopy(ctx: BotCopyContext, plan: CopyPlan): Promise<CopyPlan> {
+  return reread(ctx, plan.stamp, madeHere(ctx, plan), null);
 }
 
 /** Rows Try again may write: identified, chosen, and still at the value the new bot started with. */
@@ -903,113 +1075,118 @@ export const retryable = (plan: CopyPlan): CopyRow[] =>
   );
 
 /**
- * Try again: each row still at its starting value, by a read made now, written again with that
- * read's hash or `baseHash`; an instruction file, a picture or IDENTITY.md only while the source
- * still has what was chosen. Then every unsettled row is read back.
+ * Try again, for a copy this host made: the rows of the fixed list that are still at the value
+ * the new bot started with, by a read made now, each written again with that read's hash or
+ * `baseHash`. What is written is read again from the source with the press's ticks and account
+ * (checked again), or for an import the file's own settings; never the page's text. Nothing is
+ * written when the copy is no longer listed or has no entry: a patch never makes one.
  */
 export async function retryBotCopy(ctx: BotCopyContext, plan: CopyPlan): Promise<CopyPlan> {
   mustSend(ctx, plan.stamp, "Duplicating a bot");
-  const candidates = retryable(plan);
-  if (candidates.length === 0) return checkBotCopy(ctx, plan);
+  const made = madeHere(ctx, plan);
+  const candidates = retryable(planOf(plan.stamp, made));
+  if (candidates.length === 0) return reread(ctx, plan.stamp, made, null);
+  const bots = agentsOf((await ctx.readBots()).result);
+  let config = rec(await ctx.request("config.get", {}));
+  const entries = rec(rec(configOf(config).agents).entries);
+  if (!bots.some((each) => each.id === made.botId) || asRecord(entries[made.botId]) === null)
+    throw new Error(`${made.name} is no longer on the gateway, so nothing was written.`);
+  // What each row would write now: from the source read again, or the import's own settings.
+  let values: Values;
+  if (made.origin === "file")
+    values = {
+      picture: null,
+      config: (made.settings ?? []).map((each) => ({ ...each, requested: "" })),
+      files: [],
+      model: null,
+    };
+  else {
+    const source = bots.find((each) => each.id === made.sourceId);
+    if (!source)
+      throw new Error("The bot it was copied from is no longer listed, so nothing was written.");
+    try {
+      values = await sourceValues(
+        ctx,
+        {
+          botId: made.sourceId,
+          copy: made.copy,
+          ...(made.account === undefined ? {} : { account: made.account }),
+        },
+        configOf(config),
+        source,
+      );
+    } catch (error) {
+      if (error instanceof AccountChanged)
+        throw new Error(
+          "The accounts on the gateway changed since the copy was made. Nothing was written.",
+          { cause: error },
+        );
+      throw error;
+    }
+  }
   const now = await readCopy(
     ctx,
-    plan,
+    made,
     candidates.map((row) => row.key),
-    null,
+    config,
   );
-  const still = candidates.filter((row) => now.get(row.key)?.key === row.from);
-  const keys = new Set(still.map((row) => row.key));
-  // The settings: one patch held to the config read now.
-  const settings = still.filter((row) =>
-    (["label", "model", "fallbacks", "effort", "tools", "skills"] as CopyRowKey[]).includes(
-      row.key,
-    ),
-  );
-  let config: RawRecord | null = null;
-  let patched = false;
-  if (settings.length > 0) {
-    config = rec(await ctx.request("config.get", {}));
-    const entry = entryOf(configOf(config), plan.botId);
-    const fresh = settings.filter((row) => canonicalJson(configValue(entry, row.key)) === row.from);
-    if (fresh.length > 0 && typeof config.hash === "string") {
-      const { patch, replacePaths } = patchFor(
-        plan.botId,
-        fresh.map((row) => ({
-          key: row.key,
-          value: JSON.parse(row.want) as unknown,
-          requested: row.requested,
-        })),
+  // Still at its starting value, and what the source has now is still what was chosen.
+  const wantNow = (key: CopyRowKey): string | null => {
+    const setting = values.config.find((each) => each.key === key);
+    if (setting) return setting.value === TOO_LARGE ? null : hashOf(canonicalJson(setting.value));
+    const file = values.files.find((each) => each.name === key);
+    if (file) return file.content === null ? null : hashOf(file.content);
+    if (key === "identity")
+      return hashOf(
+        identityFile(
+          made.name,
+          made.rows.some((r) => r.key === "picture"),
+        ),
       );
-      try {
-        await ctx.request("config.patch", {
-          raw: JSON.stringify(patch),
-          baseHash: config.hash,
-          ...(replacePaths.length > 0 ? { replacePaths } : {}),
-        });
-        patched = true;
-      } catch (error) {
-        patched = !isCertainRefusal(error);
-      }
+    return null;
+  };
+  const still = candidates.filter(
+    (row) => now.get(row.key)?.key === row.from && wantNow(row.key) === row.want,
+  );
+  const settings = values.config.filter(
+    (each) => each.value !== TOO_LARGE && still.some((row) => row.key === each.key),
+  );
+  let patched = false;
+  if (settings.length > 0 && typeof config.hash === "string") {
+    const { patch, replacePaths } = patchFor(made.botId, settings);
+    try {
+      await ctx.request("config.patch", {
+        raw: JSON.stringify(patch),
+        baseHash: config.hash,
+        ...(replacePaths.length > 0 ? { replacePaths } : {}),
+      });
+      patched = true;
+    } catch (error) {
+      patched = !isCertainRefusal(error);
     }
   }
   const refused = new Set<CopyRowKey>();
-  // Files and the picture: only while the source still has what was chosen.
   for (const row of still) {
-    if (row.key === "AGENTS.md" || row.key === "SOUL.md") {
-      try {
-        const source = await readFile(ctx, plan.sourceId, row.key, true);
-        if (source.missing || hashOf(source.content ?? "") !== row.want) continue;
-        const target = await readFile(ctx, plan.botId, row.key, false);
-        if (fileKey(target) !== row.from) continue;
-        await setFile(ctx, plan.botId, row.key, source.content ?? "", target);
-      } catch (error) {
-        if (conflict(error)) refused.add(row.key);
-      }
-    }
-    if (row.key === "identity") {
-      try {
-        const text = identityFile(
-          plan.name,
-          plan.rows.some((each) => each.key === "picture"),
-        );
-        if (hashOf(text) !== row.want) continue;
-        const target = await readFile(ctx, plan.botId, "IDENTITY.md", false);
-        if (fileKey(target) !== row.from) continue;
-        await setFile(ctx, plan.botId, "IDENTITY.md", text, target);
-      } catch (error) {
-        if (conflict(error)) refused.add(row.key);
-      }
-    }
-    if (row.key === "picture") {
-      try {
-        const read = await ctx.readBots();
-        const source = agentsOf(read.result).find((each) => each.id === plan.sourceId);
-        const picture = copyablePicture(source);
-        if (picture === null || hashOf(picture) !== row.want) continue;
-        await ctx.request("agents.update", { agentId: plan.botId, avatar: picture });
-      } catch {
-        // The read below says what the gateway has.
-      }
+    const name = row.key === "identity" ? "IDENTITY.md" : row.key;
+    if (name !== "IDENTITY.md" && name !== "AGENTS.md" && name !== "SOUL.md") continue;
+    const text =
+      row.key === "identity"
+        ? identityFile(
+            made.name,
+            made.rows.some((r) => r.key === "picture"),
+          )
+        : values.files.find((each) => each.name === row.key)?.content;
+    if (typeof text !== "string") continue;
+    try {
+      const target = await readFile(ctx, made.botId, name, false);
+      if (fileKey(target) !== row.from) continue;
+      await setFile(ctx, made.botId, name, text, target);
+    } catch (error) {
+      if (conflict(error)) refused.add(row.key);
     }
   }
-  const after = patched ? await readApplied(ctx, config, true).catch(() => null) : null;
-  const open = plan.rows.filter((row) => row.status !== "written" && row.status !== "no-source");
-  const found = await readCopy(
-    ctx,
-    plan,
-    open.map((row) => row.key),
-    after,
-  );
-  return {
-    ...plan,
-    rows: plan.rows.map((row) => {
-      if (row.key === "made") return row;
-      const next = settle(row, found.get(row.key));
-      return keys.has(row.key) && refused.has(row.key) && next.status !== "written"
-        ? { ...next, status: "changed" as const }
-        : next;
-    }),
-  };
+  if (patched) config = await readApplied(ctx, config, true).catch(() => config);
+  return reread(ctx, plan.stamp, made, patched ? config : null, refused);
 }
 
 // Export and import (F-049, F-265; docs/design/bots.md section 25) ---------------------------
@@ -1023,7 +1200,7 @@ export type ExportFile =
 
 /** What Export reads of a bot, read now: the values the file will hold, as they will be written. */
 export type BotExportRead = {
-  stamp: GatewayStamp;
+  stamp: ReadStamp;
   botId: string;
   name: string;
   label: string | null;
@@ -1131,7 +1308,7 @@ export async function checkImportModel(
   };
 }
 
-export type ImportRequest = { stamp: GatewayStamp; name: string };
+export type ImportRequest = { stamp: ReadStamp; name: string };
 
 /**
  * Add Bot: the file is read again here, in its order, untrusted, whatever the page made of it.
@@ -1192,5 +1369,8 @@ export async function importBot(
     values,
     "the file",
     before,
+    // The settings only the file had, kept with the copy for Try again; never a permission or an
+    // account (the file carries none).
+    { copy: [], settings: wanted.map(({ key, value }) => ({ key, value })) },
   );
 }

@@ -119,6 +119,9 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-file.ts:TOP_FIELDS": "static, a Clawtrate file's four fields",
   "packages/core/src/bot-file.ts:BOT_FIELDS": "static, the six fields of a file's bot",
   "packages/core/src/bot-file.ts:FILE_FIELDS": "static, the two instruction files a file can hold",
+  "packages/core/src/bot-copy.ts:LIMIT_KEYS": "static, the six keys of an entry that limit a bot",
+  "packages/core/src/bot-copy.ts:retryBotCopy>values.files":
+    "an import's retry, which writes no file: always empty, gone when it returns",
   "packages/core/src/accounts-engine.ts:complete>missing":
     "one creation's steps that did not land, at most four, gone when it returns",
   "packages/core/src/accounts-engine.ts:complete>errors":

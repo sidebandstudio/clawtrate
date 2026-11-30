@@ -1484,6 +1484,11 @@ button.b-open > .icon {
   margin: 2px 0 0;
 }
 
+.b-copy-leftout {
+  flex-basis: 100%;
+  margin: 2px 0 0 28px;
+}
+
 .b-copy-accounts {
   flex-basis: 100%;
   margin: 4px 0 0 28px;

@@ -55,6 +55,7 @@ import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
+import { fromFramedPage } from "./framed.ts";
 import {
   followEngine,
   notificationFileAt,
@@ -63,6 +64,7 @@ import {
   systemNotifierFor,
 } from "./notifications.ts";
 import { OpenedPictures } from "./open-picture.ts";
+import { answerPhoneCommand, isPhoneCommand } from "./phone-commands.ts";
 import { safeFileName, writeExactly, type SaveResult } from "./save.ts";
 import {
   keychainCheckName,
@@ -183,10 +185,13 @@ const APP_DOCUMENT = documentUrl(APP_PAGE);
  * so a page that changes its own address does not become the app's page.
  */
 let committedPage: { contents: WebContents; frame: WebFrameMain } | null = null;
+/** Documents the top frame has committed: a page that reloaded or was replaced is a new one. */
+let pageCommits = 0;
 
 /** Follow what a web contents' top frame commits, for `fromAppPage`. */
 function trackPage(contents: WebContents): void {
   contents.on("did-navigate", (_event, url) => {
+    pageCommits += 1;
     if (documentUrl(url) === APP_DOCUMENT && APP_DOCUMENT !== null)
       committedPage = { contents, frame: contents.mainFrame };
     else if (committedPage?.contents === contents) committedPage = null;
@@ -209,6 +214,16 @@ function fromAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">):
     committedPage.frame === frame &&
     documentUrl(frame.url) === APP_DOCUMENT
   );
+}
+
+/**
+ * Whether the app's page that made this call is still that page: `fromAppPage`, and no document
+ * committed since. Asked when a credential command arrives, at the moment each of its requests
+ * leaves, and before its answer goes back.
+ */
+function stillAppPage(event: IpcMainInvokeEvent): () => boolean {
+  const commits = pageCommits;
+  return () => pageCommits === commits && fromAppPage(event);
 }
 
 /**
@@ -489,7 +504,8 @@ app.on("web-contents-created", (_event, contents) => {
 /**
  * Nothing but the app's own files is loaded. The one exception is a bot's
  * picture, an https image the gateway names (the page's policy allows it as
- * `img-src https:`). The renderer is granted no permissions except writing
+ * `img-src https:`). Nothing at all is loaded for a frame or from inside one:
+ * the only frames are a bot's pages. The renderer is granted no permissions except writing
  * text to the clipboard for the copy buttons.
  */
 function lockDownSession(): void {
@@ -507,7 +523,9 @@ function lockDownSession(): void {
       details.url.startsWith("devtools:") ||
       details.url.startsWith("data:") ||
       (details.resourceType === "image" && details.url.startsWith("https://"));
-    callback({ cancel: !allowed });
+    // A bot's page in its frame reaches nothing, whatever the address (`framed.ts`).
+    const framed = !details.url.startsWith("devtools:") && fromFramedPage(details);
+    callback({ cancel: !allowed || framed });
   });
   const allowedPermission = (permission: string) => permission === "clipboard-sanitized-write";
   ses.setPermissionRequestHandler((_contents, permission, grant) =>
@@ -700,6 +718,7 @@ async function main(): Promise<void> {
     platform: process.platform,
     local: !!LOCAL_CONNECT,
     install: installer !== null,
+    phone: true,
   };
   // With local connect, the look only reads files and proves a socket, so it runs before the
   // person is asked anything: a gateway found here is offered on the first screen.
@@ -723,8 +742,14 @@ async function main(): Promise<void> {
       });
       session = created;
     }
+    const command = parseBridgeCommand(raw);
+    // A phone code is a credential: only the app's own page asks for one, follows it or removes
+    // the device it let in, only while that page is still there, and every outcome is a value
+    // with a kind, never a rejection (F-506).
+    if (isPhoneCommand(command))
+      return answerPhoneCommand(command, { client, setup }, stillAppPage(event));
     // Only the command's plain-data answer crosses back to the renderer.
-    return session.apply(parseBridgeCommand(raw));
+    return session.apply(command);
   });
   // Files arrive as bytes, never as paths: a renderer cannot make this process read a file of its choosing.
   ipcMain.handle("clawtrate:attach", (_event, raw: unknown) => {
