@@ -14,6 +14,7 @@ import { enforceState } from "../src/state-bounds.ts";
 import {
   patchFor,
   restartSentence,
+  restartingSentence,
   restartWaitMs,
   SINCE_CHANGED,
   REDACTED_SECRET,
@@ -387,6 +388,13 @@ describe("#794: the words for running work while OpenClaw restarts, by version",
       expect(restartSentence(version)).toBe(
         "Saving restarts OpenClaw. Work running now may be interrupted.",
       );
+    expect(restartingSentence("2026.10.6")).toBe(
+      "It restarts once its bots finish what they're doing, which can take up to 5 minutes.",
+    );
+    expect(restartingSentence("2026.11.12")).toBe(
+      "Conversations pick up where they left off; tasks a bot started stop and may need starting again.",
+    );
+    expect(restartingSentence(null)).toBe("Work running now may be interrupted.");
     expect(restartWaitMs("2026.10.6")).toBe(360_000);
     expect(restartWaitMs("2026.11.12")).toBe(60_000);
   });

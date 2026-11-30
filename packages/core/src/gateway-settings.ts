@@ -119,6 +119,15 @@ export function restartSentence(version: string | null | undefined): string {
   return "Saving restarts OpenClaw. Work running now may be interrupted.";
 }
 
+/** The same, said while OpenClaw restarts, after "OpenClaw is restarting to apply …" (section 7). */
+export function restartingSentence(version: string | null | undefined): string {
+  if (openClawAtLeast(version, 2026, 11, 10))
+    return "Conversations pick up where they left off; tasks a bot started stop and may need starting again.";
+  if (openClawAtLeast(version, 2026, 10, 6))
+    return "It restarts once its bots finish what they're doing, which can take up to 5 minutes.";
+  return "Work running now may be interrupted.";
+}
+
 /** How long Clawtrate waits for OpenClaw to come back and apply a restart change (section 7). */
 export function restartWaitMs(version: string | null | undefined): number {
   // 2026.10.6 drains running work for up to 5 minutes, then starts: a minute more for that.
