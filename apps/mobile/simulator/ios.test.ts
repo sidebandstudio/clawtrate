@@ -277,7 +277,10 @@ async function readSteps(name: string, commands: Step[]): Promise<void> {
   } catch (error) {
     const now = Date.now();
     const wire = proxy.rpcReport(since);
-    const gateway = gatewayLines(gatewayLog() ?? "", since, now, since);
+    // A log that couldn't be read is said so, not shown as one with no lines.
+    const log = gatewayLog();
+    const gateway =
+      log === null ? ["The gateway's log was unavailable."] : gatewayLines(log, since, now, since);
     const app = await Promise.resolve()
       .then(() => appLogRecords(Math.ceil((now - since) / 1_000), 15_000))
       .then((log) => connectionLines(log, since).slice(-20))
