@@ -22,7 +22,17 @@ export type ChatFileRead =
       transfer: FileTransferStart;
     }
   | { status: "too-large"; limit: number }
+  /** The gateway lists the file but has no content to send: nothing to open or save. */
+  | { status: "unsupported"; message: string }
+  /**
+   * The gateway named an address that isn't on it: never fetched. `url` is as the gateway passed
+   * it, for the person to open themselves; `host` is its host name.
+   */
+  | { status: "elsewhere"; url: string; host: string; message: string }
   | { status: "failed"; message: string };
+
+/** What a Save says when the gateway lists a file without its content. */
+export const NO_CONTENT = "The gateway lists this file, but not its content.";
 
 /** Whether a file of this size, as the gateway gave it, is over what Clawtrate saves. */
 export const isTooLargeToSave = (sizeBytes: number | null): boolean =>
@@ -41,10 +51,18 @@ export async function readChatFile(
     accepts: () => true,
     refused: "",
   });
-  if (!read.ok)
-    return read.tooLarge
-      ? { status: "too-large", limit: MAX_CHAT_FILE_BYTES }
-      : { status: "failed", message: read.message };
+  if (!read.ok) {
+    if (read.tooLarge) return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
+    if (read.not?.kind === "unsupported") return { status: "unsupported", message: NO_CONTENT };
+    if (read.not?.kind === "elsewhere")
+      return {
+        status: "elsewhere",
+        url: read.not.url,
+        host: read.not.host,
+        message: `This file is at ${read.not.host}, outside the gateway.`,
+      };
+    return { status: "failed", message: read.message };
+  }
   let transfer: FileTransferStart;
   try {
     transfer = ctx.transfers.start(ctx.owner, read.bytes, ctx.maxChars);
