@@ -209,7 +209,7 @@ describe("external setup codes", () => {
     const attempt = openSetupCode(client, ready(encoded().value), {
       createSocket: gateway.createWebSocket,
     });
-    expect(await attempt.result).toEqual({ kind: "failed" });
+    expect(await attempt.result).toEqual({ kind: "pairing-appeared" });
     expect(client.state.connection.error?.code).toBe("SETUP_PAIRING_APPEARED");
     expect([...storage.data.entries()]).toEqual([[key, other]]);
   });

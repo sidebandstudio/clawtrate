@@ -598,6 +598,7 @@ export function RunsOnPage({
   granted,
   announce,
   onBack,
+  desktop = null,
 }: {
   botId: string;
   botName: string;
@@ -619,6 +620,8 @@ export function RunsOnPage({
   granted: boolean;
   announce: (text: string) => void;
   onBack: () => void;
+  /** The gateway's own desktop, when it isn't available (`DesktopState`). */
+  desktop?: ReactNode;
 }) {
   const bridge = useBridge();
   const admin = connection.canAdmin && !info.readOnly;
@@ -814,6 +817,8 @@ export function RunsOnPage({
           )}
         </>
       )}
+
+      {desktop}
 
       <h4 className="b-group">Workspace</h4>
       <dl className="facts m-facts">

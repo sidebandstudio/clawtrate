@@ -62,6 +62,7 @@ export * from "./machines.ts";
 export * from "./phone-code.ts";
 export * from "./device-approval.ts";
 export * from "./bot-copy.ts";
+export * from "./bot-file.ts";
 export * from "./bot-delete.ts";
 export * from "./file-paths.ts";
 export * from "./check-ins.ts";
@@ -96,6 +97,8 @@ export {
   GatewayChangedError,
   LIVE_UPDATES_NOT_STARTED,
   WHOLE_READ_TASK_CHANGED,
+  ADMIN_NEEDS_PROTECTED,
+  ADMIN_NEEDS_WRITE,
   CONNECTION_CHANGED,
   LOCAL_ROUTE_ONLY,
   SendTooLargeError,
@@ -125,6 +128,14 @@ export {
   type MemoryFile,
   type MemoryList,
 } from "./memory.ts";
+export {
+  addMemoryItem,
+  changeMemoryItem,
+  memoryItems,
+  memoryItemSource,
+  USER_TEMPLATES,
+  type MemoryItem,
+} from "./memory-items.ts";
 export { type BotVoice, type BotVoiceAnswer, type VoiceHook } from "./voice.ts";
 export * from "./start-tasks.ts";
 export * from "./guides.ts";

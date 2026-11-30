@@ -1,5 +1,6 @@
 import { GATEWAY_SWITCH_WAITING, type ClawtrateClient } from "@clawtrate/core";
-import { savedConnectAddress, type GatewayStore } from "./host/gateways.ts";
+import type { SetupCodeProblem } from "./setup-code.ts";
+import { MAX_GATEWAYS, savedConnectAddress, type GatewayStore } from "./host/gateways.ts";
 
 type Client = Pick<
   ClawtrateClient,
@@ -103,6 +104,15 @@ export function manageGateways(
       return () => void listeners.delete(listener);
     },
     retry: () => retry?.(),
+    prepareSetup(): SetupCodeProblem | void {
+      if (status.busy || !store.writable()) return "failed";
+      try {
+        client.requireNoPendingGatewayMessages();
+      } catch {
+        return "switch-waiting";
+      }
+      if (store.entries().length >= MAX_GATEWAYS) return "gateway-limit";
+    },
     choose: (url: string) => perform("switch", () => open(url)),
     remove: (url: string, erasePairing = true) =>
       perform("remove", async () => {

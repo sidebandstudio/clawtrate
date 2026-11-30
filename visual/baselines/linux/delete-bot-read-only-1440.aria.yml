@@ -62,6 +62,7 @@
     - heading "Manage" [level=3]
     - button "Duplicate…" [disabled]
     - button "About Duplicate"
+    - button "Export…"
     - button "Delete bot…"
     - region "Access":
       - text: Read-only. Changing Pip's settings needs admin access.

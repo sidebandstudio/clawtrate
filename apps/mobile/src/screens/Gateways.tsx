@@ -13,7 +13,7 @@ import { BackIcon } from "../components/icons.tsx";
 import { SwipeRow } from "../components/SwipeRow.tsx";
 import { HOLD_MS } from "../components/TaskActions.tsx";
 import { Button, Dot, RoundButton, Txt } from "../components/ui.tsx";
-import { MAX_GATEWAYS } from "../host/gateways.ts";
+import { GATEWAY_LIMIT, MAX_GATEWAYS } from "../host/gateways.ts";
 import { addressWords, GATEWAY_APPEARANCE, gatewayState } from "../presentation/gateway-state.ts";
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
@@ -56,6 +56,7 @@ export function GatewaysPage({
   onAdd,
   inSettings,
   fullScreen,
+  vertical = false,
 }: {
   connection: ConnectionState;
   onBack: () => void;
@@ -63,6 +64,7 @@ export function GatewaysPage({
   onAdd: () => void;
   inSettings?: boolean;
   fullScreen?: boolean;
+  vertical?: boolean;
 }) {
   const { gateways, redact } = useRuntime();
   const { c, scheme } = useTheme();
@@ -117,13 +119,15 @@ export function GatewaysPage({
           padding: S["space-4"],
         }}
       >
-        <RoundButton
-          label={inSettings ? "Back to Settings" : "Back"}
-          onPress={onBack}
-          testID="gateways-back"
-        >
-          <BackIcon color={c.text} />
-        </RoundButton>
+        {!vertical && (
+          <RoundButton
+            label={inSettings ? "Back to Settings" : "Back"}
+            onPress={onBack}
+            testID="gateways-back"
+          >
+            <BackIcon color={c.text} />
+          </RoundButton>
+        )}
         <Txt accessibilityRole="header" size={22} weight="strong" style={{ flex: 1 }}>
           Gateways
         </Txt>
@@ -200,9 +204,7 @@ export function GatewaysPage({
           );
         })}
         {entries.length >= MAX_GATEWAYS ? (
-          <Txt color="text-muted">
-            This iPhone can keep up to 8 gateways. Remove one to add another.
-          </Txt>
+          <Txt color="text-muted">{GATEWAY_LIMIT}</Txt>
         ) : (
           <Button
             label="Add gateway"

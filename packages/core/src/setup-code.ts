@@ -1,5 +1,5 @@
 import { fromBase64, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
-import type { ClawtrateClient } from "./client.ts";
+import { SETUP_PAIRING_APPEARED, type ClawtrateClient } from "./client.ts";
 import { loopbackHost } from "./gateway-url.ts";
 import type { WebSocketFactory } from "./host.ts";
 import type { ConnectionState } from "./types.ts";
@@ -25,6 +25,7 @@ export type SetupCodeOutcome =
         | SetupCodeProblem
         | "cancelled"
         | "pairing-ended"
+        | "pairing-appeared"
         | "code-refused"
         | "unreachable"
         | "too-old"
@@ -43,7 +44,9 @@ export type SetupCodeOpenOptions = {
    * nothing stored. Past that point it is no longer asked: the pairing is saved as any pairing is.
    */
   allowed?: () => boolean;
-  /** Optionally reserve the credential's digest across screens and launches before any socket. */
+  /** An address the person confirmed, drawn from this code: only its one address is accepted. */
+  url?: string;
+  /** Optionally reserve the credential's digest across screens before any socket. */
   claim?: SetupCodeClaim;
   onWaiting?: (outcome: Extract<SetupCodeOutcome, { kind: "waiting" }>) => void;
   now?: () => number;
@@ -204,6 +207,8 @@ type Finished = Awaited<SetupCodeAttempt["result"]>;
 
 function failure(error: ConnectionState["error"]): Finished {
   switch (error?.code) {
+    case SETUP_PAIRING_APPEARED:
+      return { kind: "pairing-appeared" };
     case "UNREACHABLE":
     case "SETUP_ENDPOINT_CHANGED":
       return { kind: "unreachable" };
@@ -228,7 +233,7 @@ function openParsedCode(
   client: ClawtrateClient,
   code: SetupCode,
   token: string | null,
-  { createSocket, allowed, claim, onWaiting, now = Date.now }: SetupCodeOpenOptions,
+  { createSocket, allowed, url: confirmed, claim, onWaiting, now = Date.now }: SetupCodeOpenOptions,
 ): SetupCodeAttempt {
   const controller = new AbortController();
   const { signal } = controller;
@@ -308,7 +313,8 @@ function openParsedCode(
   async function run(): Promise<Finished> {
     let timer: ReturnType<typeof setTimeout> | null = null;
     try {
-      if (!token) return { kind: "invalid" };
+      if (!token || (confirmed !== undefined && !code.urls.includes(confirmed)))
+        return { kind: "invalid" };
       if (code.expiresAtMs <= now()) return { kind: "expired" };
       if (claim && !(await claim(sha256Hex(utf8Bytes(token)), code.expiresAtMs)))
         return { kind: "code-refused" };

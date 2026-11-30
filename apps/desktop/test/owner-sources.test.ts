@@ -20,6 +20,11 @@ const SCANNED = ["packages/core/src", "apps/desktop/src/web-host", "apps/desktop
 const ALLOWED: Record<string, string> = {
   // Static: built once from constants, never grown.
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
+  "packages/core/src/memory-items.ts:USER_TEMPLATES":
+    "static, the two forms of the template OpenClaw writes as USER.md",
+  "packages/core/src/memory-items.ts:TEMPLATE": "static, the blocks of those two templates",
+  "packages/core/src/memory-items.ts:blocks>found":
+    "one call's blocks of one memory file, at most 256 KiB (`MAX_MEMORY_BYTES`), returned",
   "packages/core/src/bot-profile.ts:INSTRUCTION_FILES": "static, two workspace filenames",
   "packages/core/src/bot-names.ts:PLACEHOLDERS": "static, the template's two name placeholders",
   "packages/core/src/bot-names.ts:QUIET_TOOLS":
@@ -117,6 +122,12 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-copy.ts:sourceValues>wanted":
     "one copy's settings to write, at most six, gone when it returns",
   "packages/core/src/bridge.ts:COPY_STATUSES": "static, the five words a copy's row can have",
+  "packages/core/src/bot-copy.ts:importBot>wanted":
+    "one import's settings to write, at most four, gone when it returns",
+  "packages/core/src/bot-file.ts:PICTURE_TYPES": "static, the four picture types a file can carry",
+  "packages/core/src/bot-file.ts:TOP_FIELDS": "static, a Clawtrate file's four fields",
+  "packages/core/src/bot-file.ts:BOT_FIELDS": "static, the six fields of a file's bot",
+  "packages/core/src/bot-file.ts:FILE_FIELDS": "static, the two instruction files a file can hold",
   "packages/core/src/bot-copy.ts:COPIED_LIMITS.tools.byProvider":
     "static, the fixed list's shape for a tool policy by provider",
   "packages/core/src/bot-copy.ts:COPIED_LIMITS.tools.codeMode":

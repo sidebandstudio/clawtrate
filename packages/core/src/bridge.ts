@@ -40,7 +40,12 @@ import { allowRefProblem, withoutProfile } from "./model-allow.ts";
 import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
 import type { MachineFacts } from "./machine.ts";
 import { FULL_SCOPES } from "./scopes.ts";
-import { plainDecision, type DeviceDecision, type DeviceListRead } from "./device-approval.ts";
+import {
+  plainDecision,
+  type DeviceDecision,
+  type DeviceListRead,
+  type ShownRequest,
+} from "./device-approval.ts";
 import type { PhoneCodeAnswer, PhoneCodeRead, PhoneCodeRemoval } from "./phone-code.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
@@ -143,6 +148,7 @@ import {
   type BotDeleteRead,
   type BotDeleteReview,
 } from "./bot-delete.ts";
+import { fromBase64 } from "./bytes.ts";
 import {
   COPY_ITEMS,
   COPY_ROWS,
@@ -150,6 +156,8 @@ import {
   MAX_COPY_SHOWN_CHARS,
   type BotCopyOutcome,
   type BotCopySource,
+  type BotExportRead,
+  type ImportModelCheck,
   type CopyItem,
   type CopyPlan,
   type CopyRow,
@@ -770,6 +778,19 @@ export type BridgeCommand =
       /** Answer without the gateway's words (Connect a phone's sheet, F-506). */
       plain?: true;
     }
+  /**
+   * Approve a device already paired that asks for more, whose sheet showed it holding `holds` and
+   * asking to add `adds`. No code: the gateway ties the request to that device.
+   */
+  | {
+      type: "approveMoreAccess";
+      requestId: string;
+      /** The request exactly as the sheet showed it: the press is bound to it. */
+      shown: ShownRequest;
+      listedOn: number;
+      stamp: GatewayStamp;
+      plain?: true;
+    }
   | {
       type: "refuseDevice";
       requestId: string;
@@ -814,7 +835,17 @@ export type BridgeCommand =
   /** Try again: the rows still at their starting values written once more. */
   | { type: "retryBotCopy"; plan: CopyPlan }
   /** Check again after a create whose answer didn't come: the bot list, read. */
-  | { type: "findBotCopy"; name: string; stamp: ReadStamp };
+  | { type: "findBotCopy"; name: string; stamp: ReadStamp }
+  // Export and import (`bot-copy.ts`, `bot-file.ts`). Reading needs `operator.read`; Add Bot, admin.
+  /** What a Clawtrate file of this bot would hold, read now. */
+  | { type: "readBotExport"; botId: string }
+  /** Whether this gateway lists a file's model and offers its effort. Writes nothing. */
+  | { type: "checkBotImport"; model: string | null; effort: string | null }
+  /**
+   * Add Bot: the file the viewer attached (`attach`), read again by the host, made into a bot
+   * called `name` on the gateway the review was read on.
+   */
+  | { type: "importBot"; attachmentId: string; stamp: ReadStamp; name: string };
 
 /** What each command answers with. */
 export type BridgeResultFor<C extends BridgeCommand> = C extends { type: "listTaskModels" }
@@ -824,7 +855,7 @@ export type BridgeResultFor<C extends BridgeCommand> = C extends { type: "listTa
     : BridgeResultDevices<C>;
 
 type BridgeResultDevices<C extends BridgeCommand> = C extends {
-  type: "approveDevice" | "refuseDevice";
+  type: "approveDevice" | "approveMoreAccess" | "refuseDevice";
 }
   ? DeviceDecision
   : C extends { type: "takeDevicePrompt" }
@@ -845,23 +876,29 @@ type BridgeResultDevices<C extends BridgeCommand> = C extends {
 
 type BridgeResultStart<C extends BridgeCommand> = C extends { type: "changeNotRunComputerUse" }
   ? ComputerUseChange
-  : C extends { type: "readBotCopy" }
-    ? BotCopySource
-    : C extends { type: "duplicateBot" | "findBotCopy" }
-      ? BotCopyOutcome
-      : C extends { type: "checkBotCopy" | "retryBotCopy" }
-        ? CopyPlan
-        : C extends { type: "readBotDelete" }
-          ? BotDeleteRead
-          : C extends { type: "deleteBot" }
-            ? BotDeleteOutcome
-            : C extends { type: "undoSkillChange" }
-              ? { undone: boolean }
-              : C extends { type: "attachLibrarySkill" }
-                ? { command: string | null }
-                : C extends { type: "detachLibrarySkill" }
-                  ? { detached: boolean }
-                  : BridgeResultRest<C>;
+  : C extends { type: "readBotExport" }
+    ? BotExportRead
+    : C extends { type: "checkBotImport" }
+      ? ImportModelCheck
+      : C extends { type: "importBot" }
+        ? BotCopyOutcome
+        : C extends { type: "readBotCopy" }
+          ? BotCopySource
+          : C extends { type: "duplicateBot" | "findBotCopy" }
+            ? BotCopyOutcome
+            : C extends { type: "checkBotCopy" | "retryBotCopy" }
+              ? CopyPlan
+              : C extends { type: "readBotDelete" }
+                ? BotDeleteRead
+                : C extends { type: "deleteBot" }
+                  ? BotDeleteOutcome
+                  : C extends { type: "undoSkillChange" }
+                    ? { undone: boolean }
+                    : C extends { type: "attachLibrarySkill" }
+                      ? { command: string | null }
+                      : C extends { type: "detachLibrarySkill" }
+                        ? { detached: boolean }
+                        : BridgeResultRest<C>;
 
 type BridgeResultRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
   ? { messageId: string }
@@ -2678,6 +2715,21 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     }
     case "readBotCopy":
       return { type: "readBotCopy", botId: botId(command.botId) };
+    case "readBotExport":
+      return { type: "readBotExport", botId: botId(command.botId) };
+    case "checkBotImport":
+      return {
+        type: "checkBotImport",
+        model: nullable(command.model, (v) => shortText(v, MAX_SHOWN_NAME_CHARS, "model")),
+        effort: nullable(command.effort, (v) => shortText(v, MAX_SHOWN_NAME_CHARS, "effort")),
+      };
+    case "importBot":
+      return {
+        type: "importBot",
+        attachmentId: id(command.attachmentId, "attachment id"),
+        stamp: readStampOf(command.stamp),
+        name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),
+      };
     case "duplicateBot": {
       if (!Array.isArray(command.copy) || command.copy.length > COPY_ITEMS.length)
         throw new Error("invalid copy");
@@ -2784,6 +2836,32 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         requestId: id(command.requestId, "request"),
         code: shortText(command.code, 16, "code"),
         scopes: command.scopes.map((scope) => oneOf(scope, FULL_SCOPES, "scope")),
+        listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "listedOn"),
+        stamp: gatewayStampOf(command.stamp),
+        ...plainOf(command),
+      };
+    }
+    case "approveMoreAccess": {
+      const listOf = <T extends string>(value: unknown, options: readonly T[], what: string) => {
+        if (!Array.isArray(value) || value.length > options.length)
+          throw new Error(`invalid ${what}`);
+        return value.map((each) => oneOf(each, options, what));
+      };
+      const shown = record(command.shown, "request");
+      const digest = shown.originDigest;
+      if (digest !== null && (typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest)))
+        throw new Error("invalid origin");
+      return {
+        type: "approveMoreAccess",
+        requestId: id(command.requestId, "request"),
+        shown: {
+          deviceId: id(shown.deviceId, "device"),
+          publicKey: id(shown.publicKey, "key"),
+          roles: listOf(shown.roles, ["operator"] as const, "role"),
+          scopes: listOf(shown.scopes, FULL_SCOPES, "scope"),
+          originDigest: digest,
+          holds: listOf(shown.holds, FULL_SCOPES, "scope"),
+        },
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "listedOn"),
         stamp: gatewayStampOf(command.stamp),
         ...plainOf(command),
@@ -2935,6 +3013,19 @@ class ViewerSession implements BridgeSession {
     while (models.length > 0 && JSON.stringify({ ...list, models }).length > max)
       models = models.slice(0, Math.floor(models.length * 0.9));
     return { ...list, models };
+  }
+
+  /** Export's read as this view can receive it: a file past the bound is offered unshown. */
+  private exportResult(read: BotExportRead): BotExportRead {
+    const max = this.policy.maxResultChars;
+    if (max === undefined || JSON.stringify(read).length <= max) return read;
+    const files = { ...read.files };
+    for (const name of Object.keys(files) as Array<keyof typeof files>) {
+      const file = files[name];
+      if (file.state === "present") files[name] = { state: "unshown", lines: file.lines };
+      if (JSON.stringify({ ...read, files }).length <= max) break;
+    }
+    return { ...read, files };
   }
 
   private routineResult(result: BotRoutines | RoutineRuns | CalendarRuns | RunConversation) {
@@ -3541,6 +3632,27 @@ class ViewerSession implements BridgeSession {
         return client.setBotWorkspace(command.botId, command.path);
       case "readBotCopy":
         return client.readBotCopy(command.botId);
+      case "readBotExport":
+        return this.exportResult(await client.readBotExport(command.botId));
+      case "checkBotImport":
+        return client.checkBotImport(command.model, command.effort);
+      case "importBot": {
+        // The file the viewer attached leaves the store: the host reads it again, in its order.
+        const bytes = (() => {
+          try {
+            const taken = policy.attachments?.take([command.attachmentId]).attachments[0];
+            return taken ? fromBase64(taken.content) : null;
+          } catch {
+            return null;
+          }
+        })();
+        if (!bytes)
+          return {
+            kind: "not-sent",
+            message: "The file is no longer here; choose it again. Nothing was made.",
+          };
+        return client.importBot(bytes, { stamp: command.stamp, name: command.name }, { owner });
+      }
       case "duplicateBot":
         return client.duplicateBot(
           {
@@ -3612,6 +3724,16 @@ class ViewerSession implements BridgeSession {
             command.stamp,
           ),
         );
+      case "approveMoreAccess":
+        return plainly(
+          command.plain,
+          client.approveMoreAccess(
+            command.requestId,
+            command.shown,
+            command.listedOn,
+            command.stamp,
+          ),
+        );
       case "refuseDevice":
         return plainly(
           command.plain,
@@ -3625,7 +3747,11 @@ class ViewerSession implements BridgeSession {
       const busy = "Too many requests are waiting; try again when they finish.";
       // A delete refused here never reached the host's client: its outcome says nothing was
       // sent, as the host's other refusals do, so the viewer doesn't take it for a lost answer.
-      if (command.type === "deleteBot" || command.type === "duplicateBot")
+      if (
+        command.type === "deleteBot" ||
+        command.type === "duplicateBot" ||
+        command.type === "importBot"
+      )
         return Promise.resolve({
           kind: "not-sent",
           message: `${busy} Nothing was sent.`,

@@ -890,6 +890,55 @@
   width: 100%;
 }
 
+/* A table file: its own scroll both ways, the header row held at the top (#1370). */
+.artifact-table {
+  max-height: min(70vh, 760px);
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--bg-bubble);
+}
+
+.shell[data-wide="true"] .artifact-table {
+  max-height: calc(100vh - 220px);
+}
+
+.artifact-table table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.artifact-table th,
+.artifact-table td {
+  max-width: 320px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.artifact-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-bubble);
+  font-weight: var(--weight-strong);
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+
+.artifact-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+/* An SVG on the picture's ground, never wider than the pane. */
+.reader-svg img {
+  max-width: 100%;
+}
+
 /* A PDF's pages, one under another at the pane's width. */
 .pdf-pages {
   display: flex;

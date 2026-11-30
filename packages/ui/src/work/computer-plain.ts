@@ -32,29 +32,6 @@ export function browserReason(step: Step, run: Run): string {
   return line.uncut ?? line.detail;
 }
 
-/** Which of the machine's fixed rows are shown. */
-export function machineRows(facts: {
-  withoutPlugin: boolean;
-  /** The latest exec approval's target, or null when the task has none. */
-  target: { host: string | null; nodeId: string | null } | null;
-  /** The bot's command place as read; null until read. */
-  setting: { host: string | null } | null;
-  /** The browser row's words, or null when nothing is known. */
-  browser: string | null;
-}): { target: boolean; setting: boolean; browser: boolean } {
-  if (!facts.withoutPlugin) return { target: true, setting: facts.setting !== null, browser: true };
-  const named =
-    facts.target !== null &&
-    (facts.target.nodeId !== null ||
-      ["node", "sandbox", "gateway"].includes(facts.target.host ?? ""));
-  return {
-    target: named,
-    // Unset is nothing to report; a place that is set, `auto` included, is.
-    setting: facts.setting !== null && facts.setting.host !== null,
-    browser: facts.browser !== null,
-  };
-}
-
 /**
  * What "Prepare it again" found: a failure, with its reason, kept while the tab lives (the gateway
  * gives the reason only to the prepare, and retires the desktop after it).

@@ -1,11 +1,14 @@
 // Write access on iPhone (#54): a first pairing at a protected address asks once for the
 // interactive tier, any other address pairs to read, and a phone that reads asks for more only on
 // a person's tap, through core's `requestAccess`, with each state of the request said in the
-// desktop's words. Nothing at the admin tier is ever asked for or done, no run is stopped but by
+// desktop's words. Admin needs a separate request from New bot. No run is stopped but by
 // the person's Stop, a task is read on the gateway only once the connection writes, and no
 // credential shows.
 
 import {
+  ADMIN_NEEDS_PROTECTED,
+  ADMIN_NEEDS_WRITE,
+  ADMIN_SCOPES,
   ClawtrateClient,
   createBridgeSession,
   FULL_SCOPES,
@@ -416,6 +419,24 @@ describe("the access line's states", () => {
     });
   });
 
+  it("F-034: an admin approval whose reconnect comes back without admin says what was granted and asks again", () => {
+    const asked = { status: "approved" as const, scopes: [...ADMIN_SCOPES] };
+    const waiting = at("approved", {
+      scopes: INTERACTIVE,
+      requestedScopes: INTERACTIVE,
+      canWrite: true,
+      upgrade: { ...at("approved").upgrade, ...asked },
+    });
+    expect(phoneAccess(waiting, "admin")).toBe("approved");
+    const less = { ...waiting, requestedScopes: [...ADMIN_SCOPES] };
+    expect(phoneAccess(less, "admin")).toBe("granted-less");
+    expect(accessWords(less, undefined, "admin")).toEqual({
+      lead: "OpenClaw granted reading, sending and stopping, deciding approvals and answering questions.",
+      rest: " Creating a bot needs admin access.",
+      action: "Request again",
+    });
+  });
+
   it("writes once the connection holds write, offline too while it means to hold it", () => {
     const writes = { scopes: INTERACTIVE, requestedScopes: INTERACTIVE, canWrite: true };
     expect(phoneAccess(at("idle", writes))).toBe("writes");
@@ -440,8 +461,8 @@ describe("the access line's states", () => {
   });
 });
 
-describe("nothing at the admin tier", () => {
-  it("is ever asked for: admin, device access and full control are refused before anything is sent", async () => {
+describe("admin on request", () => {
+  it("F-034: admin requires a writing connection, and the phone never asks for device access or full control", async () => {
     const { gateway } = pairingGateway({ approved: true });
     const storage = await pairedToRead(gateway);
     gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "up-1" });
@@ -454,10 +475,11 @@ describe("nothing at the admin tier", () => {
         client.state.connection.status === "connected" &&
         client.state.connection.gatewayId !== null,
     );
-    const NO_MORE = "This host asks for no admin or device access.";
-    await expect(session.apply({ type: "requestAccess", tier: "admin" })).rejects.toThrow(NO_MORE);
+    await expect(session.apply({ type: "requestAccess", tier: "admin" })).rejects.toThrow(
+      "Connect with write access",
+    );
     await expect(session.apply({ type: "requestAccess", tier: "pairing" })).rejects.toThrow(
-      NO_MORE,
+      "This host asks for no device access.",
     );
     // Bound to this very connection, so only the phone's own rule can refuse it.
     await expect(
@@ -466,9 +488,105 @@ describe("nothing at the admin tier", () => {
         deviceId: client.state.connection.deviceId!,
         stamp: gatewayStamp(client.state.connection),
       }),
-    ).rejects.toThrow(NO_MORE);
+    ).rejects.toThrow("This host does not ask for full control.");
     expect(gateway.calls("device.scopes.requestUpgrade")).toEqual([]);
     client.stop();
+  });
+
+  it("F-034: an admin request waiting when the connection drops asks for nothing once it comes back without write", async () => {
+    const options: { approved: boolean; grant?: string[] } = { approved: true };
+    const { gateway } = pairingGateway(options);
+    const storage = await pairedToRead(gateway);
+    const { client, session } = phone(gateway, storage);
+    onTestFinished(() => client.stop());
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-1" });
+    let asks = 0;
+    gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: `up-${++asks}` });
+    // The first request, for write, is approved; the second, for admin, is never answered.
+    gateway.handlers["device.scopes.waitUpgrade"] = () =>
+      asks === 1
+        ? { status: "approved", requestId: "up-1", deviceToken: ROTATED, scopes: INTERACTIVE }
+        : new Promise(() => {});
+    await client.start({ resume: true });
+    await connected(client);
+    await session.apply({ type: "requestAccess" });
+    await until(
+      () => client.state.connection.canWrite && client.state.connection.status === "connected",
+    );
+    await session.apply({ type: "requestAccess", tier: "admin" });
+    await until(() => gateway.calls("device.scopes.requestUpgrade").length === 2);
+
+    // The socket drops while admin waits, and the gateway now grants this device only reading.
+    options.grant = [...READ_SCOPES];
+    gateway.dropAll();
+    await until(
+      () => client.state.connection.status === "connected" && !client.state.connection.canWrite,
+    );
+    await sleep(150);
+    expect(gateway.calls("device.scopes.requestUpgrade")).toHaveLength(2);
+    expect(client.state.connection.canAdmin).toBe(false);
+    // The request ends as a failure that says why, not as one still waiting.
+    expect(client.state.connection.upgrade).toMatchObject({
+      status: "error",
+      error: ADMIN_NEEDS_WRITE,
+    });
+    expect(phoneAccess(client.state.connection, "admin")).toBe("failed");
+  });
+
+  it("F-034: at an unencrypted address a phone that writes asks for no admin, and the bar says why", async () => {
+    const { gateway } = pairingGateway({ approved: true });
+    const { client, session } = phone(gateway);
+    onTestFinished(() => client.stop());
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-1" });
+    gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "up-1" });
+    gateway.handlers["device.scopes.waitUpgrade"] = () => ({
+      status: "approved",
+      requestId: "up-1",
+      deviceToken: ROTATED,
+      scopes: INTERACTIVE,
+    });
+    await client.start();
+    await client.connect({ url: PLAIN, token: SHARED });
+    await connected(client);
+    await session.apply({ type: "requestAccess" });
+    await until(
+      () => client.state.connection.canWrite && client.state.connection.status === "connected",
+    );
+    expect(accessWords(client.state.connection, undefined, "admin")).toEqual({
+      lead: "Admin access needed.",
+      rest: ` Creating a bot changes the gateway's settings, which needs admin access. ${ADMIN_NEEDS_PROTECTED}`,
+      action: null,
+    });
+    await expect(session.apply({ type: "requestAccess", tier: "admin" })).rejects.toThrow(
+      ADMIN_NEEDS_PROTECTED,
+    );
+    expect(gateway.calls("device.scopes.requestUpgrade")).toHaveLength(1);
+  });
+
+  it("F-034: a protected pairing can explicitly step up to admin and reconnect with the confirmed grant", async () => {
+    const { gateway } = pairingGateway({ approved: true });
+    const { client, session, storage } = phone(gateway);
+    onTestFinished(() => client.stop());
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-1" });
+    gateway.handlers["device.scopes.requestUpgrade"] = () => ({ requestId: "up-1" });
+    gateway.handlers["device.scopes.waitUpgrade"] = () => ({
+      status: "approved",
+      requestId: "up-1",
+      deviceToken: ROTATED,
+      scopes: FULL_SCOPES,
+    });
+    await client.start();
+    await client.connect({ url: PROTECTED, token: SHARED });
+    await until(() => client.state.connection.fullPairing);
+    expect(client.state.connection.scopes).toEqual(INTERACTIVE);
+    expect(gateway.calls("device.scopes.requestUpgrade")).toHaveLength(0);
+    await session.apply({ type: "requestAccess", tier: "admin" });
+    await until(() => client.state.connection.canAdmin);
+    expect(gateway.calls("device.scopes.requestUpgrade")).toEqual([
+      expect.objectContaining({ scopes: ADMIN_SCOPES }),
+    ]);
+    expect(held(storage, PROTECTED)).toEqual(ADMIN_SCOPES);
+    expect(client.state.connection.scopes).toEqual(ADMIN_SCOPES);
   });
 
   it("is done, by a phone whose gateway grants it everything: it sends only what reading, sending, stopping and reading a task use, and stops a run only on the person's Stop", async () => {
