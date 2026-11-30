@@ -94,7 +94,7 @@ private final class PreviewCopy {
     url = folder.appendingPathComponent(name, isDirectory: false)
     do {
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-      try data.write(to: url, options: .atomic)
+      try data.write(to: url, options: [.atomic, .completeFileProtection])
     } catch {
       remove()
       throw error
@@ -140,22 +140,8 @@ private final class DocumentController: QLPreviewController, QLPreviewController
   func previewController(
     _ controller: QLPreviewController, editingModeFor previewItem: any QLPreviewItem
   ) -> QLPreviewItemEditingMode {
-    // Markup edits the temporary copy. Save in the chat still reads the original bytes.
-    .updateContents
-  }
-
-  func previewController(
-    _ controller: QLPreviewController, didUpdateContentsOf item: any QLPreviewItem
-  ) {
-    controller.refreshCurrentPreviewItem()
-  }
-
-  func previewController(
-    _ controller: QLPreviewController, didSaveEditedCopyOf item: any QLPreviewItem,
-    at editedURL: URL
-  ) {
-    // If Quick Look couldn't write in place, keep using the preview's own copy.
-    controller.refreshCurrentPreviewItem()
+    // Closing erases the copy, so nothing drawn on it would be kept.
+    .disabled
   }
 
   func previewController(
@@ -181,7 +167,7 @@ private final class PreviewNavigationController: UINavigationController {
 
   override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
-    // Quick Look may cover the preview with Share or Markup.
+    // Quick Look may cover the preview with Share.
     if isBeingDismissed || presentingViewController == nil {
       let end = onEnd
       onEnd = nil
