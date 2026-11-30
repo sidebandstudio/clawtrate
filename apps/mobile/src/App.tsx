@@ -49,7 +49,7 @@ import { keptAfterOpening } from "./lists.ts";
 import { READS_STORE } from "./reads-store.ts";
 import { usePhoneReads } from "./reads.ts";
 import { RuntimeContext, startRuntime, useClawtrateState, useRuntime } from "./runtime.ts";
-import { setupWindowInsets, type SetupCodeSource } from "./setup-code.ts";
+import { setupWindowInsets, type SetupCodeProblem, type SetupCodeSource } from "./setup-code.ts";
 import { useSwitcherProbe } from "./switcher-probe.ts";
 import { ThemeContext, themeFor, useTheme } from "./theme/index.ts";
 import { useWindowShape, WindowShapeProvider } from "./window-shape.tsx";
@@ -73,6 +73,7 @@ function Screens() {
   const [addressOpen, setAddressOpen] = useState(false);
   const [codeSource, setCodeSource] = useState<SetupCodeSource | null>(null);
   const [codeAttempt, setCodeAttempt] = useState(false);
+  const [codeProblem, setCodeProblem] = useState<SetupCodeProblem | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
   // What this phone has read, by gateway: the gateway's unread marks need write to change.
@@ -97,9 +98,13 @@ function Screens() {
   const kept = keptMismatch(state, mismatch);
   if (kept !== mismatch) setMismatch(kept);
 
-  const another = () => {
+  const leaveCode = () => {
     setCodeSource(null);
     setCodeAttempt(false);
+    setCodeProblem(null);
+  };
+  const another = () => {
+    leaveCode();
     setMismatch(null);
     setAddressOpen(true);
     setSettingsOpen(false);
@@ -116,15 +121,23 @@ function Screens() {
       ? () => {
           setMismatch(null);
           setCodeAttempt(false);
+          setCodeProblem(null);
         }
       : undefined;
-    const cancelCode = codeAttempt
-      ? () => {
-          setCodeAttempt(false);
-          setCodeSource(null);
-        }
-      : undefined;
+    const cancelCode = codeAttempt ? leaveCode : undefined;
     const connectScreen = () => {
+      if (codeAttempt && codeProblem) {
+        return (
+          <Setup
+            connection={connection}
+            discovery={state.discovery}
+            onAnother={another}
+            onNewCode={retryCode}
+            onCodeBack={cancelCode}
+            codeProblem={codeProblem}
+          />
+        );
+      }
       switch (view) {
         case "protocol":
           return (
@@ -171,10 +184,10 @@ function Screens() {
         return (
           <SetupCodeEntry
             source={codeSource}
-            onBack={() => setCodeSource(null)}
+            onBack={leaveCode}
             onAdvanced={another}
             onConnect={() => setCodeAttempt(true)}
-            onFailure={() => setCodeAttempt(false)}
+            onFailure={setCodeProblem}
           />
         );
       }
@@ -196,6 +209,7 @@ function Screens() {
   }
   if (codeSource) setCodeSource(null);
   if (codeAttempt) setCodeAttempt(false);
+  if (codeProblem) setCodeProblem(null);
 
   const keep = settled(route, state);
   if (keep !== route) setRoute(keep);

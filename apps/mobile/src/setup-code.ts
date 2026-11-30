@@ -1,14 +1,24 @@
+import {
+  openSetupCode,
+  parseSetupCode,
+  type ClawtrateClient,
+  type SetupCodeAttempt,
+  type SetupCodeOutcome,
+  type WebSocketFactory,
+} from "@clawtrate/core";
 import { uprightFold, type WindowShape } from "./presentation/panes.ts";
 
 // The phone's UI contract for shared setup-code validation and redemption.
 export type SetupCodeSource = "scan" | "paste";
 
 export type SetupCodeProblem =
-  "invalid" | "unsafe" | "expired" | "used" | "unreachable" | "too-old" | "unavailable" | "failed";
+  Exclude<SetupCodeOutcome["kind"], "waiting" | "paired" | "cancelled"> | "unavailable";
 
 export type SetupCodeReview = {
   url: string;
   expiresAtMs: number;
+  alternates?: readonly string[];
+  discard?: () => void;
   redeem(): Promise<SetupCodeProblem | void>;
 };
 
@@ -33,7 +43,7 @@ export function inspectSetupCode(
       // A parser error can include its input. Show only the fixed copy for invalid codes.
     }
   }
-  return source === "scan" && "problem" in result ? null : result;
+  return source === "scan" && "problem" in result && result.problem === "invalid" ? null : result;
 }
 
 /** Review holds one credential at a time, and Connect consumes it before starting any work. */
@@ -49,13 +59,17 @@ export function setupCodeSelection() {
       return true;
     },
     clear() {
+      held?.discard?.();
       held = null;
     },
     take(now: number): Inspection | null {
       const review = held;
       held = null;
       if (!review) return null;
-      if (review.expiresAtMs <= now) return { problem: "expired" };
+      if (review.expiresAtMs <= now) {
+        review.discard?.();
+        return { problem: "expired" };
+      }
       return { review };
     },
   };
@@ -65,12 +79,56 @@ export function setupCodeConnectionProblem(code: string): SetupCodeProblem {
   switch (code) {
     case "AUTH_BOOTSTRAP_TOKEN_INVALID":
       // This gateway response does not say whether the code expired or was used.
-      return "invalid";
+      return "code-refused";
+    case "PAIRING_ENDED":
+      return "pairing-ended";
     case "UNREACHABLE":
       return "unreachable";
     default:
       return "failed";
   }
+}
+
+/** The app's one in-progress pairing. The code is owned and consumed by core. */
+export function createSetupCodes(
+  client: ClawtrateClient,
+  createSocket: WebSocketFactory,
+  markInstalled: () => void,
+): SetupCodes {
+  let active: SetupCodeAttempt | null = null;
+  return {
+    inspect(value) {
+      const parsed = parseSetupCode(value);
+      if (parsed.kind !== "ready") return { problem: parsed.kind };
+      const { code } = parsed;
+      const [url, ...alternates] = code.urls;
+      return {
+        review: {
+          url: url!,
+          alternates,
+          expiresAtMs: code.expiresAtMs,
+          discard: () => code.discard(),
+          redeem: async () => {
+            const attempt = openSetupCode(client, code, { createSocket });
+            active = attempt;
+            const outcome = await attempt.result;
+            if (active !== attempt || outcome.kind === "cancelled") return;
+            if (outcome.kind === "paired") {
+              active = null;
+              markInstalled();
+              return;
+            }
+            return outcome.kind;
+          },
+        },
+      };
+    },
+    async cancel() {
+      const attempt = active;
+      await attempt?.cancel();
+      if (active === attempt) active = null;
+    },
+  };
 }
 
 /** Leave the setup form on one display when the Duo reports a fold through its window. */

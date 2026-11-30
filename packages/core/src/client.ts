@@ -1302,6 +1302,12 @@ function setupSettings(url: string, setup: SetupEndpointCheck): ConnectionSettin
   return { url, token: null, ...(setup.route !== undefined ? { route: setup.route } : {}) };
 }
 
+type ExternalSetupCode = {
+  signal: AbortSignal;
+  onCredential: () => void;
+  committing?: boolean;
+};
+
 /** A setup connection's first device token, held in memory until its grant is checked. */
 type StagedDeviceToken = { deviceId: string; role: string; token: string; scopes: string[] };
 
@@ -1664,6 +1670,7 @@ export class ClawtrateClient {
   private setupIntent: {
     url: string;
     reuse: boolean;
+    external?: ExternalSetupCode;
     /** A rejected code can recheck for a saved pairing. A changed pairing needs fresh consent. */
     refusal?: "invalid-code" | "pairing-changed";
   } | null = null;
@@ -2917,6 +2924,7 @@ export class ClawtrateClient {
   async connectWithSetupCode(
     options: { url: string; bootstrapToken: string; expiresAtMs: number },
     setup: SetupEndpointCheck = {},
+    external?: ExternalSetupCode,
   ): Promise<void> {
     const stops = this.stops;
     const selection = ++this.selectionAsked;
@@ -2928,6 +2936,7 @@ export class ClawtrateClient {
     };
     this.waitingConnects = waiting;
     return this.settleConnect(waiting, async () => {
+      if (external?.signal.aborted || (external && stops !== this.stops)) return;
       const url = validateGatewayUrl(options.url);
       if (!this.isAllowed(url)) throw new GatewayNotAllowedError(url);
       if (!options.bootstrapToken) throw new Error("A setup code needs its token.");
@@ -2938,11 +2947,18 @@ export class ClawtrateClient {
       this.planHadToken = false;
       this.typedAttempt = null;
       if (this.settings?.url !== url) this.abandonAccessRequest("Switched to another gateway.");
+      if (external) {
+        if (!setup.createSocket) throw new Error("A setup code needs a verified socket.");
+        this.replacing = {
+          url,
+          previous: this.replacing ? this.replacing.previous : this.settings,
+        };
+      }
       this.settings = setupSettings(url, setup);
       this.setupChosen = { url, choice: ++this.writes.choices };
       this.pairingSeen = null;
       this.setupCheck = setupCheckFor(url, setup);
-      this.setupIntent = { url, reuse: false };
+      this.setupIntent = { url, reuse: false, ...(external ? { external } : {}) };
       this.setupCode = {
         url,
         bootstrapToken: options.bootstrapToken,
@@ -2950,6 +2966,22 @@ export class ClawtrateClient {
       };
       if (stops === this.stops) await this.open({ newTarget: true });
     });
+  }
+
+  /** Scope cancellation to the code attempt, even if a later Connect chose the same URL. */
+  async cancelExternalSetupCode(signal: AbortSignal): Promise<void> {
+    await this.connectionCommand(async () => {
+      const external = this.setupIntent?.external;
+      if (external?.signal !== signal || external.committing) return;
+      this.dropSetupCredentials();
+      const previous = this.replacing?.previous ?? null;
+      this.replacing = null;
+      this.selectAgain(++this.selectionAsked, previous);
+    });
+  }
+
+  ownsExternalSetupCode(signal: AbortSignal): boolean {
+    return this.setupIntent?.external?.signal === signal;
   }
 
   /**
@@ -3105,6 +3137,8 @@ export class ClawtrateClient {
     await this.connectionCommand(async (stops) => {
       if (!this.settings) return;
       if (this.setupIntent?.refusal === "pairing-changed") return;
+      if (this.setupIntent?.external && !this.setupCode && !this.setupIntent.external.committing)
+        return;
       if (this.protocol?.connected && this.state.connection.status === "connected") {
         reload = this.generation;
         return;
@@ -3319,6 +3353,10 @@ export class ClawtrateClient {
     this.startReads.clear();
     this.restoring = null;
     for (const stop of this.stopWaiters) stop();
+    if (this.setupIntent?.external) {
+      this.dropSetupCredentials();
+      this.setupIntent = null;
+    }
     this.close();
     this.target += 1;
     this.setConnection({ target: this.target });
@@ -10762,6 +10800,21 @@ export class ClawtrateClient {
     const secure = routed ? await this.secureCredentials() : false;
     if (generation !== this.generation) return;
     this.fullAccess = routed && secure;
+    const external = this.setupIntent?.external;
+    if (external && (!this.fullAccess || external.signal.aborted)) {
+      this.dropSetupCredentials();
+      this.setConnection({
+        status: "error",
+        gatewayUrl: settings.url,
+        error: {
+          code: SETUP_CONNECT_REFUSED,
+          message: "This host cannot open the setup code.",
+          hint: null,
+        },
+      });
+      return;
+    }
+
     // The same device at another spelling of this address is the same pairing (§6): a protected
     // address with no record of its own uses the one saved at another wss:// spelling of its
     // endpoint.
@@ -10938,6 +10991,18 @@ export class ClawtrateClient {
         } catch (error) {
           // A setup socket that couldn't start is a terminal path: its code goes.
           if (this.isSetup(settings.url)) this.dropSetupCredentials();
+          if (external) {
+            this.setConnection({
+              status: "error",
+              retryAt: null,
+              pairing: null,
+              error: {
+                code: "UNREACHABLE",
+                message: "Could not open this setup address.",
+                hint: null,
+              },
+            });
+          }
           throw error;
         }
         let end = () => {};
@@ -11200,6 +11265,12 @@ export class ClawtrateClient {
         // may name this token, so none goes, and the next attempt plans again.
         if (plan.selectedAuth.usingStoredDeviceToken && this.writes.refusals !== refusalsAtRead)
           throw new Error("a device token was refused since the plan's last read");
+        if (external?.signal.aborted) {
+          this.dropSetupCredentials();
+          this.close();
+          throw new Error("The setup code was cancelled.");
+        }
+        if (plan.auth?.bootstrapToken) external?.onCredential();
         return {
           minProtocol: PROTOCOL_VERSION,
           maxProtocol: PROTOCOL_VERSION,
@@ -11336,6 +11407,7 @@ export class ClawtrateClient {
           // with every other token change, so a late rejection cannot remove it.
           const written = await this.changeConnection(async () => {
             const existing = await this.loadToken(settings.url, staged.deviceId, staged.role);
+            if (external?.signal.aborted) return false;
             if (!live() || generation !== this.generation || this.settings?.url !== settings.url)
               return false;
             if (
@@ -11359,6 +11431,8 @@ export class ClawtrateClient {
               });
               return false;
             }
+            // A valid hello wins over Cancel once the storage commit starts.
+            if (external) external.committing = true;
             // A first full pairing holds exactly what the gateway granted of what it asked for.
             await this.writeToken(
               settings.url,
@@ -11395,6 +11469,7 @@ export class ClawtrateClient {
             const choice = this.setupMaySave(settings.url);
             if (choice === null) return;
             await this.saveChoice(current, choice);
+            if (external) this.replacing = null;
           });
           return;
         }
@@ -14859,6 +14934,8 @@ export class ClawtrateClient {
    */
   private scopesToAsk(url: string, token: StoredDeviceToken | null): string[] {
     if (this.options.readOnly) return [...READ_SCOPES];
+    if (this.setupIntent?.url === url && this.setupIntent.external)
+      return token ? this.withinCap(token.heldScopes) : [...INTERACTIVE_SCOPES];
     if (!token)
       return this.fullAccess && this.fullEligible && this.firstPairingMayAskFull(url)
         ? [...(this.options.interactiveOnly ? INTERACTIVE_SCOPES : FULL_SCOPES)]

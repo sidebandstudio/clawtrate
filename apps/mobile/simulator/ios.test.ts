@@ -1708,6 +1708,62 @@ describe("the iOS app", () => {
     ]);
   });
 
+  it("F-507 F-509: a pasted limited setup code waits for approval and keeps the scopes the phone asked for", async () => {
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(() => front.close());
+    const admin = await operator("Clawtrate setup code check", ["operator.admin"]);
+    onTestFinished(() => admin.close());
+    const issued = await admin.request<{ setupCode: string; access: string }>(
+      "device.pair.setupCode",
+      {
+        bootstrapProfile: "limited",
+        publicUrl: front.url,
+        includeQr: false,
+      },
+    );
+    expect(issued.access).toBe("limited");
+    if (typeof issued.setupCode !== "string" || !issued.setupCode)
+      throw new Error("The development gateway returned no setup code");
+    const before = new Set((await devices()).pending.map((entry) => entry.requestId));
+    launch({ fresh: true, devGateway: front.url });
+    setPasteboard(issued.setupCode);
+    try {
+      await steps("paste-code", [
+        waitFor({ id: "paste-setup-code" }),
+        tap({ id: "paste-setup-code" }),
+        { longPressOn: { id: "setup-code-field" } },
+        waitFor("Paste"),
+        tap("Paste"),
+        waitFor({ id: "review-setup-code", enabled: true }),
+        tap({ id: "review-setup-code" }),
+        waitFor({
+          id: "setup-code-address",
+          text: lit(SETUP_CODE_WORDS.address(new URL(front.url).host)),
+        }),
+        see({ id: "setup-code-expiry" }),
+      ]);
+    } finally {
+      setPasteboard("");
+    }
+    expect(
+      (await devices()).pending.map((entry) => entry.requestId).filter((id) => !before.has(id)),
+    ).toEqual([]);
+    await steps("confirm-code", [
+      tap({ id: "connect-setup-code" }),
+      waitFor({ id: "pairing-device-code" }, 90_000),
+      see(lit(CONNECT_WORDS.waitingStep)),
+    ]);
+    const request = await until("the phone's setup-code pairing request", async () =>
+      (await devices()).pending.find((entry) => entry.requestId && !before.has(entry.requestId)),
+    );
+    expect(request.scopes).toEqual(INTERACTIVE);
+    await openclaw(["devices", "approve", request.requestId!, "--json"]);
+    await steps("code-home", [waitFor({ id: "home" }, 120_000)]);
+    expect(
+      (await devices()).paired.find((entry) => entry.deviceId === request.deviceId)?.scopes,
+    ).toEqual(INTERACTIVE);
+  });
+
   it("F-519: on iPhone, on a read-only connection, chats from Discord and Slack stay out of Home and the bot's task list until Settings, Conversation shows them, at once and without reconnecting; the main conversation stays, and the choice is kept when the app opens again", async () => {
     // A bot of the check's own, given chats as Discord and Slack would, as the desktop's
     // check does: an admin `chat.send` may name the channel a turn came from, and with

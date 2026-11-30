@@ -44,6 +44,7 @@ export const JOBS: readonly (readonly string[])[] = [
   [
     "on iPhone at the largest text size", // 12 (7 to 15), with the job's pairing
     "F-507:", // no-camera and paste field
+    "F-507 F-509:", // pastes a code and waits for approval
     "F-519:", // 13 (8 to 21)
     "F-014 F-027 F-244 F-399:", // new, not timed yet
     "on iPhone, Use another gateway lets go", // new, not timed yet, before Settings forgets it
@@ -94,6 +95,7 @@ export const OWN_START: readonly string[] = [
   "F-017:",
   "F-557:", // pairs at a loopback address and at a protected one of its own
   "F-507:", // launches the app fresh to check camera fallback
+  "F-507 F-509:", // pairs from a code at a protected address
   "F-115:", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own
   "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own

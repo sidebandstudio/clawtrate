@@ -29,7 +29,7 @@ import type { Pickers } from "./host/pickers.ts";
 import type { ShareFile } from "./host/share.ts";
 import { READS_STORE } from "./reads-store.ts";
 import { createReadsForget, hasRead, type ReadsForget } from "./reads.ts";
-import type { SetupCodes } from "./setup-code.ts";
+import { createSetupCodes, type SetupCodes } from "./setup-code.ts";
 import { createSwitchSaves, type SwitchSaves } from "./switch-saves.ts";
 
 export type Runtime = {
@@ -57,7 +57,7 @@ export type Runtime = {
   /** The system's pickers for "+" (`host/pickers.ts`). */
   pickers: Pickers;
   prepareScan: IosHost["prepareScan"];
-  /** Supplied by core once it supports external setup codes on this host. */
+  /** The phone's entry to core's external setup-code flow. */
   setupCodes?: SetupCodes;
   /** Files chosen for each draft and not sent yet, kept while the app runs (`attached.ts`). */
   attached: Attached;
@@ -124,6 +124,8 @@ export function startRuntime(): Runtime {
     drafts: createDrafts(host.storage, client.store),
     pickers,
     prepareScan,
+    // iOS React Native's SocketRocket verifies the TLS chain and never follows a redirect.
+    setupCodes: createSetupCodes(client, host.createWebSocket, markInstalled),
     attached: createAttached(attachments, pickers),
     questions: createQuestionDrafts(client.store),
     arrangements: createArrangements(READS_STORE),

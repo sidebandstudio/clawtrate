@@ -61,15 +61,19 @@ export const SETUP_CODE_WORDS = {
   cameraFailed: "Could not open the camera. Paste a setup code instead.",
   connect: "Connect",
   address: (address: string) => `This code leads to ${address}, over an encrypted connection.`,
+  alternates: (addresses: string) => `Other addresses in this code: ${addresses}.`,
   connectTo: (host: string) => `Connect to ${host}?`,
   expires: (time: string) => `Expires at ${time}.`,
   approval: "Ask the gateway's owner to approve this iPhone. Its device code is:",
   problems: {
     invalid: "That isn't a setup code Clawtrate can use.",
-    unsafe:
+    "unsafe-address":
       "That address can't be used safely. Clawtrate needs an encrypted address that isn't this phone's own.",
+    cleartext:
+      "That code leads to an unencrypted address. Ask for a code with an encrypted address.",
     expired: "This code has expired. Make a new one on the gateway's computer.",
-    used: "This code has already been used. Make a new one on the gateway's computer.",
+    "code-refused": "The gateway couldn't use this code. Make a new one on the gateway's computer.",
+    "pairing-ended": "The pairing request is no longer pending.",
     unreachable: "Could not reach this gateway from your iPhone.",
     "too-old": "Update the gateway to use a setup code.",
     unavailable: "Setup codes aren't available in this version. Use Advanced to connect.",

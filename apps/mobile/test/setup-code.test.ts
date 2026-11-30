@@ -1,19 +1,51 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import {
+  ClawtrateClient,
+  INTERACTIVE_SCOPES,
+  randomId,
+  toBase64,
+  utf8Bytes,
+} from "@clawtrate/core";
+import {
+  FakeGateway,
+  helloOk,
+  memoryStorage,
+  testHost,
+  until,
+} from "../../../packages/core/test/fake-gateway.ts";
 import { prepareScanner } from "../src/host/scanner.ts";
 import {
+  createSetupCodes,
   inspectSetupCode,
   setupCodeConnectionProblem,
   setupCodeSelection,
   setupWindowInsets,
   type SetupCodes,
-  type SetupCodeReview,
 } from "../src/setup-code.ts";
 
 const sample = () => ({
   url: "wss://gateway.example/",
   expiresAtMs: 100,
   redeem: vi.fn(async () => {}),
+  discard: vi.fn(),
 });
+
+function setupInput(form: string) {
+  const raw = toBase64(
+    utf8Bytes(
+      JSON.stringify({
+        url: "wss://gateway.example",
+        bootstrapToken: randomId(),
+        expiresAtMs: Date.now() + 60_000,
+      }),
+    ),
+  )
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+  const value = form === "bare" ? raw : JSON.stringify({ setupCode: raw, access: "limited" });
+  return value;
+}
 
 describe("F-507 setup code entry", () => {
   it("checks for a camera before asking, and uses paste when access is off", async () => {
@@ -32,11 +64,13 @@ describe("F-507 setup code entry", () => {
     expect(await prepareScanner(camera, true, () => true)).toBe("ready");
   });
 
-  it("ignores anything the shared parser refuses in view and explains a refused paste", () => {
-    const inspect = vi.fn<SetupCodes["inspect"]>(() => ({ problem: "unsafe" }));
+  it("ignores unrelated QR codes and explains a setup code that uses cleartext", () => {
+    const inspect = vi.fn<SetupCodes["inspect"]>(() => ({ problem: "invalid" }));
     const codes = { inspect, cancel: vi.fn() };
     expect(inspectSetupCode(codes, "scan", "an unrelated QR")).toBeNull();
-    expect(inspectSetupCode(codes, "paste", " the input ")).toEqual({ problem: "unsafe" });
+    inspect.mockReturnValue({ problem: "cleartext" });
+    expect(inspectSetupCode(codes, "scan", "a recognized code")).toEqual({ problem: "cleartext" });
+    expect(inspectSetupCode(codes, "paste", " the input ")).toEqual({ problem: "cleartext" });
     expect(inspect).toHaveBeenLastCalledWith("the input");
     inspect.mockImplementation(() => {
       throw new Error("candidate from the field");
@@ -66,20 +100,81 @@ describe("F-507 setup code entry", () => {
     selection.clear();
     expect(selection.take(99)).toBeNull();
     expect(next.redeem).not.toHaveBeenCalled();
+    expect(next.discard).toHaveBeenCalledOnce();
   });
 
   it("rechecks expiry when Connect is tapped", () => {
-    const review: SetupCodeReview = sample();
+    const review = sample();
     const selection = setupCodeSelection();
     selection.choose(review);
     expect(selection.take(100)).toEqual({ problem: "expired" });
     expect(selection.take(100)).toBeNull();
+    expect(review.discard).toHaveBeenCalledOnce();
   });
 
   it("only says what the gateway confirmed when a connection fails", () => {
-    expect(setupCodeConnectionProblem("AUTH_BOOTSTRAP_TOKEN_INVALID")).toBe("invalid");
+    expect(setupCodeConnectionProblem("AUTH_BOOTSTRAP_TOKEN_INVALID")).toBe("code-refused");
     expect(setupCodeConnectionProblem("UNREACHABLE")).toBe("unreachable");
     expect(setupCodeConnectionProblem("unexpected gateway reply")).toBe("failed");
+  });
+
+  it.each(["bare", "limited"])(
+    "connects %s codes from review through the shared client",
+    async (form) => {
+      const gateway = new FakeGateway();
+      gateway.connectReply = () => ({
+        ok: true,
+        payload: helloOk([...INTERACTIVE_SCOPES], "device-token"),
+      });
+      const storage = memoryStorage();
+      const client = new ClawtrateClient({
+        ...testHost(gateway, storage),
+        secureCredentials: async () => true,
+      });
+      onTestFinished(() => client.stop());
+      const markInstalled = vi.fn();
+      const codes = createSetupCodes(client, gateway.createWebSocket, markInstalled);
+      const value = setupInput(form);
+      const inspected = inspectSetupCode(codes, "scan", value);
+      expect(inspected).toMatchObject({ review: { url: "wss://gateway.example" } });
+      expect(gateway.connects).toHaveLength(0);
+      if (!inspected || "problem" in inspected) throw new Error("Expected a code review");
+      await inspected.review.redeem();
+      await until(() => client.state.connection.status === "connected");
+      expect(gateway.connects).toEqual([
+        expect.objectContaining({ scopes: [...INTERACTIVE_SCOPES] }),
+      ]);
+      expect(markInstalled).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("cancels the core attempt while the phone waits for approval", async () => {
+    const gateway = new FakeGateway();
+    gateway.connectReply = () => ({
+      ok: false,
+      error: {
+        code: "INVALID_REQUEST",
+        message: "Pairing required",
+        details: { code: "PAIRING_REQUIRED", requestId: "request-example" },
+      },
+    });
+    const storage = memoryStorage();
+    const client = new ClawtrateClient({
+      ...testHost(gateway, storage),
+      secureCredentials: async () => true,
+    });
+    onTestFinished(() => client.stop());
+    const markInstalled = vi.fn();
+    const codes = createSetupCodes(client, gateway.createWebSocket, markInstalled);
+    const inspected = codes.inspect(setupInput("bare"));
+    if ("problem" in inspected) throw new Error("Expected a code review");
+    const attempt = inspected.review.redeem();
+    await until(() => client.state.connection.status === "pairing");
+    await codes.cancel();
+    expect(client.state.connection.status).toBe("idle");
+    expect(await attempt).toBeUndefined();
+    expect(storage.data.size).toBe(0);
+    expect(markInstalled).not.toHaveBeenCalled();
   });
 
   it("keeps the setup form to one side of either fold on the Duo", () => {

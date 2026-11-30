@@ -507,7 +507,7 @@ function CameraScan({
 type CodePage =
   | { name: "scan" }
   | { name: "paste"; note?: string; problem?: SetupCodeProblem }
-  | { name: "review"; url: string; expiresAtMs: number }
+  | { name: "review"; url: string; alternates: readonly string[]; expiresAtMs: number }
   | { name: "connecting" };
 
 export function SetupCodeEntry({
@@ -521,7 +521,7 @@ export function SetupCodeEntry({
   onBack: () => void;
   onAdvanced: () => void;
   onConnect: () => void;
-  onFailure: () => void;
+  onFailure: (problem: SetupCodeProblem) => void;
 }) {
   const { setupCodes } = useRuntime();
   const [page, setPage] = useState<CodePage>(
@@ -552,7 +552,12 @@ export function SetupCodeEntry({
     if ("problem" in found) {
       setPage({ name: "paste", problem: found.problem });
     } else if (selection.choose(found.review)) {
-      setPage({ name: "review", url: found.review.url, expiresAtMs: found.review.expiresAtMs });
+      setPage({
+        name: "review",
+        url: found.review.url,
+        alternates: found.review.alternates ?? [],
+        expiresAtMs: found.review.expiresAtMs,
+      });
     }
   };
   const restart = () => {
@@ -580,16 +585,14 @@ export function SetupCodeEntry({
     } catch {
       problem = "failed";
     }
-    if (problem && mounted.current) {
-      onFailure();
-      setPage({ name: "paste", problem });
-    }
+    if (problem) onFailure(problem);
   };
 
   if (page.name === "connecting") {
     return (
       <Column testID="setup-code-connecting">
         <Txt accessibilityRole="header">{W.connecting}</Txt>
+        <EndCodeAttempt label="Back" testID="setup-code-connecting-back" onEnded={onBack} />
       </Column>
     );
   }
@@ -646,6 +649,11 @@ export function SetupCodeEntry({
       {page.name === "review" && address && (
         <>
           <Txt testID="setup-code-address">{C.address(address)}</Txt>
+          {page.alternates.length > 0 && (
+            <Txt color="text-muted">
+              {C.alternates(page.alternates.map((url) => new URL(url).host).join(", "))}
+            </Txt>
+          )}
           <Txt testID="setup-code-expiry" color="text-muted">
             {C.expires(
               new Date(page.expiresAtMs).toLocaleTimeString([], {
@@ -847,32 +855,35 @@ export function Setup({
   onAnother,
   onNewCode,
   onCodeBack,
+  codeProblem,
 }: {
   connection: ConnectionState;
   discovery: DiscoveryState;
   onAnother: () => void;
   onNewCode?: (() => void) | undefined;
   onCodeBack?: (() => void) | undefined;
+  codeProblem?: SetupCodeProblem;
 }) {
   const { send, redact } = useRuntime();
   const loadingBots = connection.status === "connected" && discovery.status === "loading";
   const error = connection.error;
+  const showFailure = !loadingBots && (error !== null || codeProblem !== undefined);
   return (
     <Column testID="setup">
       <Brand />
       <Steps connection={connection} loadingBots={loadingBots} />
-      {error && !loadingBots && (
+      {showFailure && (
         <Failure
-          {...(onNewCode
+          {...(codeProblem || onNewCode
             ? {
-                title: failureTitle(error.code),
-                message: C.problems[setupCodeConnectionProblem(error.code)],
+                title: failureTitle(error?.code),
+                message: C.problems[codeProblem ?? setupCodeConnectionProblem(error?.code ?? "")],
               }
-            : errorFor(error, connection.gatewayUrl, redact))}
+            : errorFor(error!, connection.gatewayUrl, redact))}
           {...(!onNewCode && { onTryAgain: () => void send({ type: "retry" }) })}
         />
       )}
-      {error && !loadingBots && onNewCode && (
+      {showFailure && onNewCode && (
         <EndCodeAttempt onEnded={onNewCode} label={W.tryAgain} testID="try-again" />
       )}
       {onCodeBack ? (
