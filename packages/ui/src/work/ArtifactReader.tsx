@@ -47,7 +47,6 @@ import { downloadBytes } from "./download.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
 import { formatJson } from "./json.ts";
-import { MediaPlayer } from "./MediaPlayer.tsx";
 import { PageFrame, usePreparedPage } from "./PageFrame.tsx";
 import { PdfPages } from "./PdfPages.tsx";
 import { CodeView } from "./Reader.tsx";
@@ -766,8 +765,25 @@ function ArtifactBodyView({
         </div>
       );
     case "audio":
+      return (
+        <audio
+          className="reader-audio"
+          controls
+          src={url!}
+          aria-label={name}
+          onError={onCannotDraw}
+        />
+      );
     case "video":
-      return <MediaPlayer kind={body} url={url!} name={name} onError={onCannotDraw} />;
+      return (
+        <video
+          className="reader-video"
+          controls
+          src={url!}
+          aria-label={name}
+          onError={onCannotDraw}
+        />
+      );
     case "none":
       return null;
   }

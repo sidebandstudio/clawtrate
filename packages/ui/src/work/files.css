@@ -939,25 +939,6 @@
   max-width: 100%;
 }
 
-/* A recording or a video, with its speed under it at the right. */
-.media-player {
-  display: grid;
-  gap: 8px;
-}
-
-.media-speed {
-  position: relative;
-  justify-self: end;
-}
-
-.media-speed-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 20;
-  min-width: 120px;
-}
-
 /* A PDF's pages, one under another at the pane's width. */
 .pdf-pages {
   display: flex;
