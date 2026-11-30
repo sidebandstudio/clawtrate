@@ -25,11 +25,11 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "main, waiting for you, 1 task, unread, primary bot": main
+      - button "main, waiting for you, unread, primary bot": main
     - listitem:
       - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
   - status

@@ -7,7 +7,7 @@
   - button "New"
   - list:
     - listitem:
-      - button "main, 0 tasks, primary bot": main
+      - button "main, primary bot": main
   - status
   - button "New gateway, connected. Open the gateway menu."
   - button "Settings"
