@@ -181,7 +181,7 @@ test.describe("a picture's menu", () => {
     await expect(menu(page, MINE)).toHaveCount(0);
   });
 
-  test("#1385: Copy image puts the picture itself on the clipboard as an image and says so", async ({
+  test("F-305: Copy image puts the picture itself on the clipboard as an image and says so", async ({
     page,
   }) => {
     await open(page, "pictures-sent");
@@ -207,7 +207,7 @@ test.describe("a picture's menu", () => {
     expect(await pixelsOf(page, "clipboard")).toEqual(await pixelsOf(page, bots));
   });
 
-  test("#1385: Save image… hands the host the picture's own bytes under its own name; a bot's picture is named picture, with the extension of its type", async ({
+  test("F-306: Save image… hands the host the picture's own bytes under its own name; a bot's picture is named picture, with the extension of its type", async ({
     page,
   }) => {
     await open(page, "pictures-sent");
