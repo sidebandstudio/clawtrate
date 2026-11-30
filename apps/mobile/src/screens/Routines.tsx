@@ -51,7 +51,7 @@ export function Routines({
   onTask: (target: { botId: string; key: string }) => void;
 }) {
   const { c } = useTheme();
-  const { send, redact } = useRuntime();
+  const { send, redact, redactExcerpt } = useRuntime();
   const { connection, routines } = state;
   const scoped = routines.omitted > 0;
   const [botRead, retryBot] = useKeyedRead(
@@ -76,7 +76,7 @@ export function Routines({
     !routine &&
     (routines.removed?.id === id ||
       (routines.status === "loaded" && !list.loading && !list.error && !list.omitted));
-  const title = detail ? redact(detail.name) : "Routines";
+  const title = detail ? redactExcerpt(detail.name) : "Routines";
   const refresh = () => void send({ type: "refreshRoutines" }).catch(() => {});
   return (
     <SafeAreaView
@@ -146,7 +146,7 @@ export function Routines({
             )}
             {id === null &&
               list.rows.map((row) => {
-                const words = routineRow(row, now, redact);
+                const words = routineRow(row, now, redact, redactExcerpt);
                 return (
                   <Row
                     key={row.id}
@@ -190,7 +190,7 @@ function RoutineDetail({
   const { client, send, redact, redactExcerpt } = useRuntime();
   const { id } = routine;
   const { connection } = state;
-  const words = routineRow(routine, now, redact);
+  const words = routineRow(routine, now, redact, redactExcerpt);
   const target = listed ? routineToggle(state, routine) : null;
   const drawn = shownStamp(connection);
   const [change, setChange] = useState<{
@@ -218,9 +218,25 @@ function RoutineDetail({
       saving.current = false;
     });
   };
+  const historyConnection = JSON.stringify(drawn);
+  const { removed } = state.routines;
+  const [finished, setFinished] = useState<{
+    connection: string;
+    removal: NonNullable<typeof removed>;
+  } | null>(null);
+  const ranOnce = listed
+    ? null
+    : deleted && removed?.id === id && removed.ranOnce
+      ? removed
+      : finished?.connection === historyConnection
+        ? finished.removal
+        : null;
+  if (ranOnce !== (finished?.removal ?? null))
+    setFinished(ranOnce ? { connection: historyConnection, removal: ranOnce } : null);
+  const gone = deleted || ranOnce !== null;
   const readKey = runReadKey(connection, routine);
   const [first, retry] = useKeyedRead(
-    connection.status === "connected" && !deleted ? readKey : null,
+    connection.status === "connected" && !gone ? readKey : null,
     () => send({ type: "readRoutineRuns", id, offset: 0 }),
   );
   const [older, setOlder] = useState<{
@@ -230,7 +246,14 @@ function RoutineDetail({
     error: string | null;
   } | null>(null);
   const page = first.status === "ready" && older?.base === first.value ? older : null;
-  const history = page?.value ?? (first.status === "ready" ? first.value : null);
+  const readHistory = page?.value ?? (first.status === "ready" ? first.value : null);
+  const [kept, setKept] = useState<{ connection: string; history: RoutineRuns } | null>(null);
+  if (readHistory && (kept?.history !== readHistory || kept.connection !== historyConnection))
+    setKept({ connection: historyConnection, history: readHistory });
+  const history =
+    readHistory ?? (ranOnce && kept?.connection === historyConnection ? kept.history : null);
+  const running =
+    !gone && routine.runningAt !== null ? when(routine.runningAt, now, viewerZone()) : null;
   const loadOlder = () => {
     if (
       first.status !== "ready" ||
@@ -257,7 +280,15 @@ function RoutineDetail({
   };
   return (
     <>
-      {deleted && <Txt>This routine was deleted. It won't run again.</Txt>}
+      {ranOnce ? (
+        <Txt>
+          This routine ran once, and the gateway removed it.
+          {ranOnce.runAt !== null &&
+            ` Its run succeeded ${when(ranOnce.runAt, now, viewerZone())}.`}
+        </Txt>
+      ) : (
+        gone && <Txt>This routine was deleted. It won't run again.</Txt>
+      )}
       {target && (
         <Pressable
           accessible={false}
@@ -300,7 +331,13 @@ function RoutineDetail({
       <Txt accessibilityRole="header" weight="medium">
         Run history
       </Txt>
-      {first.status === "loading" && !deleted && (
+      {running && (
+        <Row spoken={`${running}, Running`}>
+          <Txt>{running}</Txt>
+          <Txt color="text-muted">Running…</Txt>
+        </Row>
+      )}
+      {first.status === "loading" && !gone && (
         <Txt color="text-muted">
           {connection.status === "connected" ? "Loading runs…" : "Couldn't load runs."}
         </Txt>
@@ -310,13 +347,7 @@ function RoutineDetail({
       )}
       {history && (
         <>
-          {routine.runningAt !== null && (
-            <Row spoken={`${when(routine.runningAt, now, viewerZone())}, Running`}>
-              <Txt>{when(routine.runningAt, now, viewerZone())}</Txt>
-              <Txt color="text-muted">Running…</Txt>
-            </Row>
-          )}
-          {history.runs.length === 0 && routine.runningAt === null && (
+          {history.runs.length === 0 && !running && !gone && (
             <Txt color="text-muted">No runs yet.</Txt>
           )}
           {history.runs.map((run) => {
@@ -342,6 +373,7 @@ function RoutineDetail({
           {page?.error ? (
             <Retry text="Couldn't load older runs." reason={page.error} onPress={loadOlder} />
           ) : (
+            !gone &&
             history.nextOffset !== null && (
               <Button
                 label={page?.reading ? "Loading older runs…" : "Load older runs"}

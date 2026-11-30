@@ -1,5 +1,7 @@
 import {
   applyCronEvent,
+  enforceState,
+  MAX_NAME_CHARS,
   initialRoutinesState,
   initialState,
   MAX_SHOWN_RUNS,
@@ -204,6 +206,23 @@ it("F-252: lists only this bot's routines in schedule order and reads each wrapp
   expect(onRoutine).toHaveBeenCalledExactlyOnceWith(active.id);
 });
 
+it("F-252: scrubs a cut credential in the routine row, spoken label and detail title", async () => {
+  const cut = secret.slice(0, -3);
+  const prefix = "a".repeat(MAX_NAME_CHARS - 2 - cut.length);
+  const state = fixture();
+  state.routines.routines = [{ ...active, name: prefix + secret }];
+  const bounded = enforceState(state);
+  expect(bounded.routines.routines[0]?.name).toBe(prefix + cut);
+  send.mockResolvedValue(EMPTY);
+  await render(bounded, null);
+  expect(row(`routine-${active.id}`).props.accessibilityLabel).toContain(prefix + REDACTED);
+  expect(tree()).toContain(prefix + REDACTED);
+  expect(tree()).not.toContain(cut);
+  await render(bounded);
+  expect(tree()).toContain(prefix + REDACTED);
+  expect(tree()).not.toContain(cut);
+});
+
 it("F-252: shows loading, retries the list's scrubbed error, and names an empty answer", async () => {
   const state = fixture();
   const routines = { ...state.routines, routines: [] };
@@ -365,6 +384,59 @@ it("F-252: a cron update reaches the open detail and a run finish replaces stale
   expect(tree()).toContain("Succeeded");
 });
 
+it("F-252: the live running row stays visible while history loads and after a read failure", async () => {
+  const pending = deferred<unknown>();
+  send.mockReturnValueOnce(pending.promise);
+  const state = fixture();
+  state.routines.routines = [{ ...active, runningAt: NOW }];
+  await render(state);
+  expect(tree()).toContain("Loading runs…");
+  expect(tree()).toContain("Running…");
+  await act(async () => pending.reject(new Error("Read failed.")));
+  expect(tree()).toContain("Couldn't load runs. Read failed.");
+  expect(tree()).toContain("Running…");
+});
+
+it("F-252: a one-shot's confirmed removal keeps its outcome and last confirmed history", async () => {
+  const pending = deferred<unknown>();
+  send
+    .mockResolvedValueOnce({ runs: [run(NOW - 60_000, { status: "skipped" })], nextOffset: 20 })
+    .mockReturnValueOnce(pending.promise);
+  const state = fixture(true);
+  const once = parseRoutine({
+    ...job(active.id),
+    schedule: { kind: "at", at: new Date(NOW).toISOString() },
+    deleteAfterRun: true,
+  })!;
+  state.routines.routines = [once];
+  await render(state);
+  expect(tree()).toContain("Skipped");
+  await render({
+    ...state,
+    routines: { ...state.routines, routines: [{ ...once, runningAt: NOW }] },
+  });
+  expect(tree()).toContain("Loading runs…");
+  const removed = {
+    ...state.routines,
+    routines: [],
+    removed: { id: once.id, ranOnce: true, runAt: NOW },
+  };
+  await render({ ...state, routines: removed });
+  expect(tree()).toContain("This routine ran once, and the gateway removed it.");
+  expect(tree()).toContain("Its run succeeded");
+  expect(tree()).toContain("Skipped");
+  expect(labels("Load older runs")).toHaveLength(0);
+  expect(view!.root.findAllByType(nativeType("Switch"))).toHaveLength(0);
+  await act(async () => pending.resolve(EMPTY));
+  await render({
+    ...state,
+    routines: { ...removed, removed: { id: "another", ranOnce: false, runAt: null } },
+  });
+  expect(tree()).toContain("Its run succeeded");
+  expect(tree()).toContain("Skipped");
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
 it("F-252: Active sends a stamped pause, flips immediately, and a refusal puts it back with the gateway's words", async () => {
   const pending = deferred<unknown>();
   send.mockResolvedValueOnce(EMPTY).mockReturnValueOnce(pending.promise);
@@ -439,4 +511,34 @@ it("F-252: a stale switch sends nothing after the grant, gateway, target or list
   });
   await render({ ...state, connection: { ...state.connection, gatewayId: null } });
   expect(view!.root.findAllByType(nativeType("Switch"))).toHaveLength(0);
+});
+
+it("F-252: Active rejects a moved routine and an outdated capped bot read", async () => {
+  const state = fixture(true);
+  send.mockResolvedValueOnce(EMPTY).mockResolvedValueOnce({ routines: [active], omitted: 0 });
+  await render(state);
+  latest = {
+    ...state,
+    routines: { ...state.routines, routines: [{ ...active, botId: "elsewhere" }] },
+  };
+  await act(async () => switchNode().props.onValueChange(false));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(switchNode().props.value).toBe(true);
+
+  const capped = { ...state.routines, routines: [], omitted: 1, revision: 4 };
+  await render({ ...state, routines: capped });
+  expect(send).toHaveBeenLastCalledWith({ type: "readBotRoutines", botId: bot.id });
+  latest = { ...state, routines: { ...capped, revision: 5 } };
+  await act(async () => switchNode().props.onValueChange(false));
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(switchNode().props.value).toBe(true);
+
+  send
+    .mockResolvedValueOnce({ routines: [active], omitted: 0 })
+    .mockResolvedValueOnce({ status: "refused", error: "No." });
+  await render(latest);
+  await act(async () => switchNode().props.onValueChange(false));
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "setRoutineEnabled", id: active.id }),
+  );
 });

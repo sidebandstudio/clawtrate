@@ -53,8 +53,13 @@ export function routineList(
   };
 }
 
-export function routineRow(routine: Routine, now: number, redact: (text: string) => string) {
-  const title = redact(routine.name);
+export function routineRow(
+  routine: Routine,
+  now: number,
+  redact: (text: string) => string,
+  redactExcerpt: (text: string) => string,
+) {
+  const title = redactExcerpt(routine.name);
   const schedule = redact(scheduleLine(routine).text);
   const next = redact(nextRunWords(routine, now));
   const status = !routine.enabled ? "Paused" : null;
@@ -111,6 +116,8 @@ export function routineToggle(state: ClawtrateState, routine: Routine) {
     return null;
   return {
     id: routine.id,
+    botId: routine.botId,
+    scopedRevision: state.routines.omitted > 0 ? state.routines.revision : null,
     listedOn: state.routines.listedOn,
     stamp,
     drawn: shownStamp(state.connection),
@@ -127,10 +134,19 @@ export async function toggleRoutine(
   redact: (text: string) => string,
 ) {
   const here = () => sameRoutineConnection(target.drawn, getState());
+  const state = getState();
+  const { routines } = state;
+  const latest = routines.routines.find((routine) => routine.id === target.id);
+  // Outside the retained list, only the bot's read at the current revision proves ownership.
+  const owned =
+    routines.omitted > 0
+      ? target.scopedRevision === routines.revision && (!latest || latest.botId === target.botId)
+      : latest?.botId === target.botId;
   if (
-    !here() ||
-    !getState().connection.canAdmin ||
-    getState().routines.listedOn !== target.listedOn
+    !sameRoutineConnection(target.drawn, state) ||
+    !state.connection.canAdmin ||
+    routines.listedOn !== target.listedOn ||
+    !owned
   )
     return;
   redraw(enabled, null);
