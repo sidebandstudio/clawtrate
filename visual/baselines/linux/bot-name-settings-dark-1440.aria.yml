@@ -85,6 +85,7 @@
         - 'button "Undo: back to New bot"'
     - heading "Manage" [level=3]
     - button "Duplicate…"
+    - button "Export…"
     - button "Delete bot…"
   - status
 - status

@@ -62,7 +62,10 @@ import { firstBotModel } from "./bots/words.ts";
 import { FullControlOffer } from "./FullControl.tsx";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
 import { copyOffer, copyUnavailable } from "./bots/copy-words.ts";
+import { importUnavailable } from "./bots/file-words.ts";
 import { DuplicateBot } from "./bots/DuplicateBot.tsx";
+import { ExportBot } from "./bots/ExportBot.tsx";
+import { ImportBot } from "./bots/ImportBot.tsx";
 import "./bots/bots.css";
 import { RoutinesView, ROUTINES_HOME, type RoutinesNav } from "./routines/RoutinesView.tsx";
 import { shownStamp } from "./stamp.ts";
@@ -343,6 +346,9 @@ export function Shell({
   const deletingOpen = deleting !== null;
   // Duplicate <Bot>: the bot as it was when chosen.
   const [duplicating, setDuplicating] = useState<{ id: string; name: string } | null>(null);
+  // Export <Bot> and Import a bot.
+  const [exporting, setExporting] = useState<{ id: string; name: string } | null>(null);
+  const [importing, setImporting] = useState(false);
   // Every dialog the shell opens itself, a waiting device's sheet included: none opens over
   // another, by a shortcut or by itself.
   const shellDialogOpen =
@@ -352,6 +358,8 @@ export function Shell({
     newBot !== null ||
     deletingOpen ||
     duplicating !== null ||
+    exporting !== null ||
+    importing ||
     deviceSheetOpen;
   useEffect(() => {
     if (firstBotSetup && firstGateway !== null)
@@ -1150,6 +1158,9 @@ export function Shell({
           settingsKeys={mac ? "⌘," : "Ctrl+,"}
           onNewBot={interactive ? openNewBot : null}
           onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
+          onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
+          onImportBot={() => setImporting(true)}
+          importReason={importUnavailable(copyOffer(state.connection, info))}
           duplicateReason={(name) => copyUnavailable(name, copyOffer(state.connection, info))}
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}
@@ -1295,6 +1306,7 @@ export function Shell({
                   setDeleting({ id: each.id, name: each.name, isDefault: each.isDefault })
                 }
                 onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
+                onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
                 drawer={drawerOpen}
                 onClose={() => setPanel(false)}
                 closeRef={closeRef}
@@ -1346,6 +1358,24 @@ export function Shell({
               if (key) selection.selectTask(id, key);
               else selection.selectBot(id);
               openDetail({ composer: true });
+            }}
+          />
+        )}
+        {exporting && (
+          <ExportBot
+            bot={exporting}
+            accounts={state.accounts.accounts}
+            version={info.version}
+            onClose={() => setExporting(null)}
+          />
+        )}
+        {importing && (
+          <ImportBot
+            connection={state.connection}
+            info={info}
+            onClose={(open) => {
+              setImporting(false);
+              if (open) selection.selectBot(open);
             }}
           />
         )}

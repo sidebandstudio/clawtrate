@@ -19,6 +19,8 @@ import { useEffect, useRef, useState, type KeyboardEvent, type Ref } from "react
 import { Creature, PictureOr } from "../Avatar.tsx";
 
 /** What the picker holds: a creature, and the person's own picture when there is one. */
+import { COLOR_WORDS, FAMILY_WORDS, PART_WORDS, VALUE_WORDS } from "./avatar-words.ts";
+
 export type PictureDraft = { choice: AvatarChoice; upload: string | null };
 
 /** A bot's current picture, as the picker starts from it. */
@@ -28,57 +30,6 @@ export function draftOf(bot: Bot): PictureDraft {
     ? { choice: defaultAvatar(bot.id), upload: avatar.url }
     : { choice: avatar.choice, upload: null };
 }
-
-export const FAMILY_WORDS: Record<AvatarFamily, string> = {
-  clawling: "Clawlings",
-  shellfolk: "Shellfolk",
-  lantern: "Lanterns",
-};
-
-const PART_WORDS: Record<string, string> = {
-  body: "Body",
-  eyes: "Eyes",
-  claws: "Claws",
-  shell: "Shell",
-  lure: "Lure",
-};
-
-const VALUE_WORDS: Record<string, string> = {
-  dome: "Dome",
-  tall: "Tall",
-  wide: "Wide",
-  round: "Round",
-  pair: "Two eyes",
-  splayed: "Splayed eyes",
-  short: "Short stalks",
-  single: "One eye",
-  even: "Even claws",
-  fiddler: "Fiddler claw",
-  big: "Big claws",
-  spiral: "Spiral",
-  turret: "Turret",
-  spotted: "Spotted",
-  bell: "Bell",
-  oval: "Oval",
-  box: "Box",
-  hook: "Hook",
-  flick: "Flick",
-  wave: "Wave",
-  reach: "Reach",
-  two: "Two eyes",
-  one: "One eye",
-};
-
-const COLOR_WORDS: Record<string, string> = {
-  green: "Green",
-  blue: "Blue",
-  orchid: "Orchid",
-  violet: "Violet",
-  yellow: "Yellow",
-  pink: "Pink",
-  sky: "Sky",
-  lime: "Lime",
-};
 
 /** A radio group of one tab stop: arrows move and choose, Home and End go to the ends. */
 export function onRadioKeys<T>(values: readonly T[], current: T, choose: (value: T) => void) {

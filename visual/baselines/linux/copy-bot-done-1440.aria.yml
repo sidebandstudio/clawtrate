@@ -71,6 +71,7 @@
     - 'button "Where Pip runs: Command setting: not set. Open."': "Where Pip runs Command setting: not set"
     - heading "Manage" [level=3]
     - button "Duplicate…"
+    - button "Export…"
     - button "Delete bot…"
   - status
 - dialog "New bot with the selected settings":

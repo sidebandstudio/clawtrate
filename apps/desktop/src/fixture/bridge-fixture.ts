@@ -79,7 +79,7 @@ import {
 } from "./accounts.ts";
 import { machineCommands, NO_MACHINE_PARAMS, type MachineParams } from "./machines.ts";
 import { botDeleteCommands, NO_BOT_DELETE_PARAMS, type BotDeleteParams } from "./bot-delete.ts";
-import { botCopyCommands, NO_BOT_COPY_PARAMS, type BotCopyParams } from "./bot-copy.ts";
+import { botCopyCommands, exportSave, NO_BOT_COPY_PARAMS, type BotCopyParams } from "./bot-copy.ts";
 import {
   FAILED_EVENT,
   LIVE_SCENES,
@@ -2020,7 +2020,12 @@ export function createFixtureBridge(
     invoke: answer,
     ...(isBotFileScene(name) || isBotPageScene(name) || options.desktopPictures
       ? { save: botFileSave(savedFiles, (run) => timers.deferred(run, 0)) }
-      : {}),
+      : options.botCopy?.save !== undefined && options.botCopy.save !== null
+        ? (() => {
+            const save = exportSave(options.botCopy, savedFiles, (run) => timers.deferred(run, 0));
+            return save ? { save } : {};
+          })()
+        : {}),
     ...(options.desktopPictures
       ? {
           openPicture: async (file: { name: string; data: ArrayBuffer }) => {

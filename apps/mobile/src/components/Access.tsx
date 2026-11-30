@@ -19,6 +19,11 @@ import { FONTS, S, useTheme } from "../theme/index.ts";
 import { EyeIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
 
+async function copyAccess(value: string): Promise<void> {
+  const { copyAndSay } = await import("../screens/SelectText.tsx");
+  await copyAndSay(value, "Copied code");
+}
+
 export function Access({
   connection,
   botName,
@@ -48,6 +53,7 @@ export function Access({
       <View
         testID={testID}
         accessible
+        accessibilityLiveRegion="polite"
         accessibilityLabel={redact(`${words.lead}${words.rest}`)}
         style={{
           flexDirection: "row",
@@ -77,6 +83,9 @@ export function Access({
           {command}
         </Txt>
       )}
+      {need === "admin" && command && (
+        <Button label="Copy approve command" onPress={() => void copyAccess(command)} />
+      )}
       {waiting && (
         <Txt testID={`${testID}-wait`} size={S["text-sm"]} color="text-faint">
           {W.wait}
@@ -84,6 +93,12 @@ export function Access({
           {upgrade.approveNote ? ` ${redact(upgrade.approveNote)}` : ""}
         </Txt>
       )}
+      {need === "admin" &&
+        waiting &&
+        upgrade.requestId &&
+        redact(upgrade.requestId) === upgrade.requestId && (
+          <Button label="Copy request id" onPress={() => void copyAccess(upgrade.requestId!)} />
+        )}
       {words.action && !cleartextShown && isCleartext(connection.gatewayUrl) && (
         <View
           testID={`${testID}-cleartext`}
@@ -104,8 +119,18 @@ export function Access({
       {words.action && (
         <Button
           label={words.action}
-          variant={words.action === W.request ? "primary" : "default"}
-          onPress={() => void send({ type: "requestAccess" }).catch(() => {})}
+          variant={
+            words.action === W.request || words.action === "Request admin access"
+              ? "primary"
+              : "default"
+          }
+          onPress={() =>
+            void send(
+              need === "admin"
+                ? { type: "requestAccess", tier: "admin" }
+                : { type: "requestAccess" },
+            ).catch(() => {})
+          }
           testID={`${testID}-ask`}
         />
       )}

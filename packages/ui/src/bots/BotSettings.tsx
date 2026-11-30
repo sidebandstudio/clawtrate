@@ -31,7 +31,8 @@ import {
   ShieldIcon,
   WarnIcon,
 } from "../icons.tsx";
-import { AccountChoices, GATEWAY_CHOICE, gatewayLine } from "./AccountChoices.tsx";
+import { AccountChoices, GATEWAY_CHOICE } from "./AccountChoices.tsx";
+import { gatewayLine } from "./words.ts";
 import { ClearOrderConfirm, ClearOutcome, type ClearAsk } from "./ClearOrder.tsx";
 import { settleBotSettingsRequest, settlement, useBotSettingsRequest } from "./settings-request.ts";
 import { Connect } from "./Connect.tsx";
@@ -132,6 +133,7 @@ export function BotSettings({
   extraGroups = null,
   onDeleteBot = null,
   onDuplicateBot = null,
+  onExportBot = null,
 }: {
   bot: Bot;
   accounts: AccountsState;
@@ -150,6 +152,8 @@ export function BotSettings({
   onDeleteBot?: (() => void) | null;
   /** Opens Duplicate <Bot> for this bot; absent where the host offers no copy. */
   onDuplicateBot?: (() => void) | null;
+  /** Opens Export <Bot> for this bot. */
+  onExportBot?: (() => void) | null;
 }) {
   const bridge = useBridge();
   const [view, setView] = useState<View>("main");
@@ -529,6 +533,7 @@ export function BotSettings({
           bot={bot}
           onDelete={onDeleteBot}
           onDuplicate={onDuplicateBot}
+          onExport={onExportBot}
           duplicateReason={copyUnavailable(name, copyOffer(connection, info))}
         />
       </div>
@@ -708,6 +713,7 @@ export function BotSettings({
           bot={bot}
           onDelete={onDeleteBot}
           onDuplicate={onDuplicateBot}
+          onExport={onExportBot}
           duplicateReason={copyUnavailable(name, copyOffer(connection, info))}
         />
         {foot}

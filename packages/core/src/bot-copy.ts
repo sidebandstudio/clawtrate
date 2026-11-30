@@ -27,6 +27,12 @@ import { MAX_REASON_CHARS } from "./machines.ts";
 import { asRecord, safeAvatarUrl, type RawRecord } from "./mapping.ts";
 import { MAX_PICTURE_CHARS as MAX_AVATAR_CHARS } from "./avatar.ts";
 import { MAX_SHOWN_NAME_CHARS as MAX_NAME_CHARS } from "./bot-delete.ts";
+import {
+  MAX_BOT_FILE_INSTRUCTION_BYTES,
+  MAX_BOT_FILE_TEXT_CHARS,
+  pictureProblem,
+  readBotFile,
+} from "./bot-file.ts";
 import { sameStamp, type ReadStamp } from "./types.ts";
 
 /** A bot's limits or skills, as JSON, that a copy carries; past it, not written, and said so. */
@@ -274,6 +280,8 @@ export type CopyPlan = {
   sourceId: string;
   botId: string;
   name: string;
+  /** `file`: an import, whose source isn't kept, so its picture and files aren't written again. */
+  origin?: "file";
   rows: CopyRow[];
 };
 
@@ -887,6 +895,33 @@ export async function duplicateBot(
   }
   if (!ctx.wanted())
     return notSent("The window that asked for this copy closed. Nothing was made.");
+  return createCopy(
+    ctx,
+    { stamp: request.stamp, sourceId: request.botId, name },
+    values,
+    sourceName,
+    before,
+    {
+      copy: [...request.copy],
+      ...(request.account === undefined ? {} : { account: request.account }),
+    },
+  );
+}
+
+/**
+ * The one `agents.create` of a copy or an import, sent once, then its writes and read-backs. A
+ * refusal is the gateway's words and nothing made; an answer that didn't come is followed by
+ * reading the bot list once.
+ */
+async function createCopy(
+  ctx: BotCopyContext,
+  made: { stamp: ReadStamp; sourceId: string; name: string; origin?: "file" },
+  values: Values,
+  sourceName: string,
+  before: Set<string>,
+  chosen: Pick<MadeCopy, "copy" | "account" | "settings">,
+): Promise<BotCopyOutcome> {
+  const { name } = made;
   let botId: string;
   try {
     const answer = rec(
@@ -901,21 +936,15 @@ export async function duplicateBot(
     botId = answer.agentId;
   } catch (error) {
     if (neverSent(error))
-      return notSent("The connection changed before anything was sent. Nothing was made.");
+      return {
+        kind: "not-sent",
+        message: "The connection changed before anything was sent. Nothing was made.",
+      };
     // A refusal that establishes nothing was made, such as a taken name, in the gateway's words.
     if (isCertainRefusal(error)) return { kind: "refused", message: errorText(error) };
     return lostCreate(ctx, name, before);
   }
-  return writeCopy(
-    ctx,
-    { stamp: request.stamp, sourceId: request.botId, botId, name },
-    values,
-    sourceName,
-    {
-      copy: [...request.copy],
-      ...(request.account === undefined ? {} : { account: request.account }),
-    },
-  );
+  return writeCopy(ctx, { ...made, botId }, values, sourceName, chosen);
 }
 
 /** After a create whose answer didn't come: read the bot list once, and write nothing more. */
@@ -1195,7 +1224,17 @@ export async function checkBotCopy(ctx: BotCopyContext, plan: CopyPlan): Promise
 
 /** Rows Try again may write: identified, chosen, and still at the value the new bot started with. */
 export const retryable = (plan: CopyPlan): CopyRow[] =>
-  plan.rows.filter((row) => row.key !== "made" && row.status === "starting" && row.from !== null);
+  plan.rows.filter(
+    (row) =>
+      row.key !== "made" &&
+      row.status === "starting" &&
+      row.from !== null &&
+      // An import's file isn't kept: what only it had isn't written again.
+      !(
+        plan.origin === "file" &&
+        (row.key === "picture" || row.key === "AGENTS.md" || row.key === "SOUL.md")
+      ),
+  );
 
 /**
  * Try again, for a copy this host made: the rows of the fixed list that are still at the value
@@ -1310,4 +1349,190 @@ export async function retryBotCopy(ctx: BotCopyContext, plan: CopyPlan): Promise
   }
   if (patched) config = await readApplied(ctx, config, true).catch(() => config);
   return reread(ctx, plan.stamp, made, patched ? config : null, refused);
+}
+
+// Export and import (F-049, F-265; docs/design/bots.md section 26) ---------------------------
+
+/** An instruction file as Export offers it. `unshown`: its text is past what this view receives. */
+export type ExportFile =
+  | { state: "present"; text: string; lines: number }
+  | { state: "missing" }
+  | { state: "too-large" }
+  | { state: "unshown"; lines: number };
+
+/** What Export reads of a bot, read now: the values the file will hold, as they will be written. */
+export type BotExportRead = {
+  stamp: ReadStamp;
+  botId: string;
+  name: string;
+  label: string | null;
+  /** `inline`: a picture a file can carry; `outside`: an address, left out; `unfit`: left out. */
+  picture: { kind: "inline"; url: string } | { kind: "outside" } | { kind: "unfit" } | null;
+  /** `<provider>/<model>`, without its account. */
+  model: string | null;
+  /** The account the bot's model names, left out of the file. */
+  account: string | null;
+  effort: string | null;
+  files: Record<InstructionFile, ExportFile>;
+};
+
+/**
+ * Export's read (`operator.read`): the bot list, the config and both instruction files. Nothing is
+ * kept; the page builds the file's bytes from what it shows and hands them to the host's save.
+ */
+export async function readBotExport(ctx: BotCopyContext, botId: string): Promise<BotExportRead> {
+  const read = await ctx.readBots();
+  const agent = agentsOf(read.result).find((each) => each.id === botId);
+  if (!agent) throw new Error("The gateway no longer lists that bot.");
+  const config = configOf(await ctx.request("config.get", {}));
+  const entry = entryOf(config, botId);
+  const raw = rec(agent.identity).avatarUrl;
+  const picture: BotExportRead["picture"] =
+    typeof raw !== "string" || raw === ""
+      ? null
+      : !/^data:/i.test(raw)
+        ? { kind: "outside" }
+        : pictureProblem(raw) === null
+          ? { kind: "inline", url: raw }
+          : { kind: "unfit" };
+  const ref = parseModelRef(readModelConfig(entry.model).primary);
+  const files = {} as Record<InstructionFile, ExportFile>;
+  for (const name of INSTRUCTION_FILES) {
+    const file = await readFile(ctx, botId, name, true);
+    const text = file.missing ? null : (file.content ?? "");
+    files[name] =
+      text === null
+        ? { state: "missing" }
+        : utf8Bytes(text).length > MAX_BOT_FILE_INSTRUCTION_BYTES
+          ? { state: "too-large" }
+          : { state: "present", text, lines: lineCount(text) };
+  }
+  const label = str(rec(entry.identity).theme) ?? str(rec(agent.identity).theme);
+  const effort = str(entry.thinkingDefault);
+  return {
+    stamp: ctx.stamp,
+    botId,
+    name: cap(givenName(agent) ?? botId, MAX_BOT_FILE_TEXT_CHARS),
+    label: label === null ? null : cap(label, MAX_BOT_FILE_TEXT_CHARS),
+    picture,
+    model: ref ? cap(`${ref.provider}/${ref.model}`, MAX_BOT_FILE_TEXT_CHARS) : null,
+    account: ref?.account ?? null,
+    effort: effort === null ? null : cap(effort, MAX_BOT_FILE_TEXT_CHARS),
+    files,
+  };
+}
+
+/** Whether this gateway offers a file's model, and the effort with it, by `models.list`. */
+export type ImportModelCheck = {
+  /** `listed`: the gateway lists it; `unlisted`: it doesn't; `unknown`: the list didn't answer. */
+  model: "listed" | "unlisted" | "unknown" | "none";
+  /** `offered`: the model offers the level; `refused`: it doesn't; `unknown`: no choices read. */
+  effort: "offered" | "refused" | "unknown" | "none";
+  /** What a bot without its own model runs on here. */
+  defaultModel: string | null;
+};
+
+/** The review's read: `models.list` and the default model (`operator.read`); nothing written. */
+export async function checkImportModel(
+  ctx: BotCopyContext,
+  model: string | null,
+  effort: string | null,
+): Promise<ImportModelCheck> {
+  const defaultModel = await ctx
+    .request("config.get", {})
+    .then((answer) => defaultsOf(configOf(answer)).model)
+    .catch(() => null);
+  if (model === null)
+    return { model: "none", effort: effort === null ? "none" : "refused", defaultModel };
+  const ref = parseModelRef(model);
+  let listed: RawRecord | undefined;
+  try {
+    const answer = rec(await ctx.request("models.list", {}));
+    if (!Array.isArray(answer.models)) throw new Error("no models");
+    listed = answer.models
+      .map(rec)
+      .find((each) => each.provider === ref?.provider && each.id === ref?.model);
+  } catch {
+    return { model: "unknown", effort: effort === null ? "none" : "unknown", defaultModel };
+  }
+  if (!listed)
+    return { model: "unlisted", effort: effort === null ? "none" : "refused", defaultModel };
+  if (effort === null) return { model: "listed", effort: "none", defaultModel };
+  const levels = Array.isArray(listed.thinkingLevels)
+    ? listed.thinkingLevels
+        .map((level) => str(rec(level).id) ?? str(level))
+        .filter((id) => id !== null)
+    : null;
+  return {
+    model: "listed",
+    effort: levels === null ? "unknown" : levels.includes(effort) ? "offered" : "refused",
+    defaultModel,
+  };
+}
+
+export type ImportRequest = { stamp: ReadStamp; name: string };
+
+/**
+ * Add Bot: the file is read again here, in its order, untrusted, whatever the page made of it.
+ * Then the model is written only when this gateway lists it, and the effort only when the model
+ * offers it; no account and no fallback model is written but the empty list. Then Duplicate's
+ * create, writes and read-backs, with the instruction files the file has.
+ */
+export async function importBot(
+  ctx: BotCopyContext,
+  bytes: Uint8Array,
+  request: ImportRequest,
+): Promise<BotCopyOutcome> {
+  const notSent = (message: string): BotCopyOutcome => ({ kind: "not-sent", message });
+  try {
+    mustSend(ctx, request.stamp, "Adding a bot");
+  } catch (error) {
+    return notSent(errorText(error));
+  }
+  const parsed = readBotFile(bytes);
+  if (!parsed.ok)
+    return notSent(`Clawtrate can't read this file. ${parsed.reason} Nothing in it was used.`);
+  const file = parsed.file;
+  const name = copyName(request.name);
+  if (name === null) return notSent("The bot needs a name. Nothing was made.");
+  let before: Set<string>;
+  let check: ImportModelCheck;
+  let defaults: Defaults;
+  try {
+    const read = await ctx.readBots();
+    before = new Set(agentsOf(read.result).map((each) => String(each.id)));
+    defaults = defaultsOf(configOf(await ctx.request("config.get", {})));
+    check = await checkImportModel(ctx, file.model, file.effort);
+  } catch (error) {
+    return notSent(`${errorText(error).replace(/\.$/, "")}. Nothing was made.`);
+  }
+  const wanted: Wanted[] = [];
+  const add = (key: CopyRowKey, value: unknown) =>
+    wanted.push({ key, value, requested: describe(key, value, defaults) });
+  if (file.label !== null) add("label", file.label);
+  const model = check.model === "listed" ? parseModelRef(file.model) : null;
+  if (model) {
+    add("model", formatModelRef(model));
+    add("fallbacks", []);
+    if (check.effort === "offered") add("effort", file.effort);
+  }
+  const values: Values = {
+    picture: file.picture,
+    config: wanted,
+    files: INSTRUCTION_FILES.filter((each) => file.instructions[each] !== undefined).map(
+      (each) => ({ name: each, content: file.instructions[each]! }),
+    ),
+    model,
+  };
+  if (!ctx.wanted()) return notSent("The window that asked for this closed. Nothing was made.");
+  return createCopy(
+    ctx,
+    { stamp: request.stamp, sourceId: "file", name, origin: "file" },
+    values,
+    "the file",
+    before,
+    // The settings only the file had, kept with the copy for Try again; never a permission or an
+    // account (the file carries none).
+    { copy: [], settings: wanted.map(({ key, value }) => ({ key, value })) },
+  );
 }
