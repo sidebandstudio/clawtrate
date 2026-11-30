@@ -172,6 +172,10 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_MESSAGE_LINE_CHARS` 2,048: status lines
   - `MAX_NAME_CHARS` 256: names
   - `MAX_OPTION_CHARS` 512: options
+  - `MAX_PHONE_CODE_CHARS` 2,048: a setup code Connect a phone takes from the gateway, no more than its QR can draw with its envelope (`phone-code.ts`; the code is never in state)
+  - `MAX_PHONE_CODE_HOST_CHARS` 253: the host name Connect a phone shows for a code's address
+  - `MAX_PHONE_CODE_ID_CHARS` 128: a phone code's setup id and the id of the device it let in
+  - `MAX_PHONE_CODE_NAME_CHARS` 64: the name a device that used a phone code reported, as shown
   - `MAX_QUESTION_CHARS` 2,048: questions
   - `MAX_RECORD_CHARS` 2,048: records as received
   - `MAX_RUN_TEXT_CHARS` 16,384: a run's text
@@ -200,6 +204,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_PENDING_APPROVAL_COUNT` 16: pending approvals per task (128 in total, more wait unrouted)
   - `MAX_PENDING_CARDS` 4: pending cards per run
   - `MAX_PENDING_QUESTIONS_PER_TASK` 4: pending questions per task (32 in total)
+  - `MAX_PHONE_CODE_READ_FAILURES` 3: failed reads of a phone code's use in a row that take the code off the screen, or end the reading of its use after an approval took it off
   - `MAX_PREAMBLES_PER_RUN` 8: texts beside a tool call per run, each at most `MAX_BLOCK_CHARS`
   - `MAX_QUESTION_ITEMS` 3: questions of each pending or settled question card
   - `MAX_QUESTION_OPTIONS` 8: options of each of those questions
@@ -239,6 +244,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_PAGE_CLEAN_WORK` 524,288: characters the cleaning of one handed-over page's styles may look at, each once (a page that spends it is not drawn, and says so)
   - `MAX_PDF_IMAGE_PIXELS` 4,194,304: pixels of one picture inside a handed-over PDF that pdf.js decodes; a larger one is left out of the page
   - `MAX_PDF_PAGES` 100: pages of a PDF a bot handed over that the Work pane lists and draws
+  - `MAX_PHONE_CODE_LIFE_MS` 660,000: how far ahead a phone code's expiry may be when it is taken, in milliseconds (OpenClaw's codes live 10 minutes)
   - `MAX_PREVIEW_CHARS` 262,144: characters of a handed-over text file the Work pane draws, cut before Markdown or lines are built
   - `MAX_PREVIEW_LINES` 5,000: lines of a handed-over text file the Work pane draws
   - `MAX_STREAMS_PER_TASK` 2: streaming runs whose text is kept per task

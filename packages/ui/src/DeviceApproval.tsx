@@ -76,9 +76,18 @@ export type DecisionAct = "approve" | "deny" | "none-match";
  */
 export type SheetOutcome = DeviceDecision | { kind: "not-sent"; message: string };
 
-/** What a decision did, in a sentence that is true of it and of what was asked. */
-export function decisionWords(decision: SheetOutcome, act: DecisionAct = "approve"): string {
+/**
+ * What a decision did, in a sentence that is true of it and of what was asked. `plain`: in fixed
+ * words only, none of the gateway's or the host's (Connect a phone, F-506).
+ */
+export function decisionWords(
+  decision: SheetOutcome,
+  act: DecisionAct = "approve",
+  plain = false,
+): string {
   const none = act === "deny" ? "Nothing was denied." : "Nothing was approved.";
+  // The words given with a failure, or none.
+  const why = (message: string) => (plain ? "." : `: ${message}`);
   switch (decision.kind) {
     case "approved":
       return "Approved. The device connects in a moment.";
@@ -97,17 +106,17 @@ export function decisionWords(decision: SheetOutcome, act: DecisionAct = "approv
     case "undone":
       return `The gateway paired the device with another ${listWords(decision.what)} than shown, so Clawtrate removed that pairing at once. Nothing stays approved.`;
     case "undo-failed":
-      return `The gateway paired the device with another ${listWords(decision.what)} than shown, and Clawtrate couldn't remove it: ${decision.message} Remove it in Settings, Machines.`;
+      return `The gateway paired the device with another ${listWords(decision.what)} than shown, and Clawtrate couldn't remove it${why(decision.message)} Remove it in Settings, Machines.`;
     case "undo-unknown":
       return `The gateway paired the device with another ${listWords(decision.what)} than shown. Clawtrate asked to remove that pairing but couldn't confirm it is gone. Look in Settings, Machines.`;
     case "refused":
-      return `The gateway refused: ${decision.message} ${none}`;
+      return `The gateway refused${why(decision.message)} ${none}`;
     case "interrupted":
       return "The connection changed before Clawtrate could approve it. Nothing was approved.";
     case "unread":
-      return `Clawtrate couldn't read the request again before approving it: ${decision.message} Nothing was approved.`;
+      return `Clawtrate couldn't read the request again before approving it${why(decision.message)} Nothing was approved.`;
     case "not-sent":
-      return `Clawtrate couldn't send this: ${decision.message} ${none}`;
+      return `Clawtrate couldn't send this${why(decision.message)} ${none}`;
     case "unknown":
       return act === "deny"
         ? "Clawtrate didn't get the gateway's answer, so it can't say whether the request was denied."
@@ -130,6 +139,10 @@ export function DeviceRequestSheet(props: {
   onClose: () => void;
   /** Where focus goes when the control that opened it is gone (its row decided and removed). */
   fallbackFocus?: RefObject<HTMLElement | null>;
+  /** A decision's outcome, as the host answered it (Connect a phone takes its code off on approved). */
+  onDecided?: (decision: DeviceDecision) => void;
+  /** In fixed words only: none of the gateway's or the host's (Connect a phone, F-506). */
+  plain?: boolean;
 }) {
   const { fallbackFocus, ...view } = props;
   return (
@@ -173,9 +186,13 @@ type Check = {
 export function DeviceRequestView({
   requestId,
   onClose,
+  onDecided,
+  plain = false,
 }: {
   requestId: string;
   onClose: () => void;
+  onDecided?: ((decision: DeviceDecision) => void) | undefined;
+  plain?: boolean | undefined;
 }) {
   const { connection, deviceRequests } = useClawtrateState();
   const bridge = useBridge();
@@ -217,7 +234,7 @@ export function DeviceRequestView({
     setCheck({ after, read: "reading" });
     const ended = (read: "read" | "failed", error: string | null = null) => {
       if (after === "not-allowed") setSeen(null);
-      setCheck({ after, read, error });
+      setCheck({ after, read, error: plain ? null : error });
     };
     bridge.invoke({ type: "readDeviceRequests" }).then(
       (answer) => (answer?.fresh ? ended("read") : ended("failed", answer?.error ?? null)),
@@ -241,8 +258,15 @@ export function DeviceRequestView({
             scopes: current.request.scopes,
             listedOn: current.listedOn,
             stamp,
+            ...(plain ? { plain: true as const } : {}),
           })
-        : bridge.invoke({ ...pick, requestId, listedOn: current.listedOn, stamp });
+        : bridge.invoke({
+            ...pick,
+            requestId,
+            listedOn: current.listedOn,
+            stamp,
+            ...(plain ? { plain: true as const } : {}),
+          });
     sent
       .then(
         (decision) => {
@@ -254,6 +278,7 @@ export function DeviceRequestView({
             return;
           }
           setOutcome({ shown: decision, act });
+          onDecided?.(decision);
           if (decision.kind === "unknown") readAgain("unknown");
         },
         (error: unknown) => {
@@ -266,7 +291,7 @@ export function DeviceRequestView({
             setOutcome({
               shown: {
                 kind: "not-sent",
-                message: error instanceof Error ? error.message : String(error),
+                message: plain ? "" : error instanceof Error ? error.message : String(error),
               },
               act,
             });
@@ -317,6 +342,7 @@ export function DeviceRequestView({
       onClose={onClose}
       titleRef={titleRef}
       closeRef={closeRef}
+      plain={plain}
     />
   );
 }
@@ -334,6 +360,7 @@ export function DeviceRequestBody({
   onClose,
   titleRef,
   closeRef,
+  plain = false,
 }: {
   gateway: string;
   request: DeviceRequest | null;
@@ -350,6 +377,8 @@ export function DeviceRequestBody({
   onClose: () => void;
   titleRef?: RefObject<HTMLHeadingElement | null>;
   closeRef?: RefObject<HTMLButtonElement | null>;
+  /** In fixed words only (`decisionWords`). */
+  plain?: boolean;
 }) {
   // A decision under way here, or one this host holds from a sheet closed before it ended.
   const deciding = pending !== null || (!result && request?.deciding === true);
@@ -421,7 +450,7 @@ export function DeviceRequestBody({
       {result ? (
         <>
           <p className="device-outcome" role="status" data-testid="device-outcome">
-            {decisionWords(result, act)}
+            {decisionWords(result, act, plain)}
           </p>
           {note && (
             <p className="device-outcome" role="status" data-testid="device-check">
