@@ -837,15 +837,19 @@ export type BridgeCommand =
   | { type: "importBot"; attachmentId: string; stamp: ReadStamp; name: string };
 
 /** What each command answers with. */
-export type BridgeResultFor<C extends BridgeCommand> = C extends { type: "searchGatewaySettings" }
-  ? SettingsSearch
-  : C extends { type: "changeGatewaySetting" }
-    ? SettingChange
-    : C extends { type: "listTaskModels" }
-      ? TaskModels
-      : C extends { type: "setTaskModel" }
-        ? TaskModelReceipt
-        : BridgeResultDevices<C>;
+/** Results looked up by the command's type: one step of the chain below, however many. */
+type BridgeResultByType = {
+  searchGatewaySettings: SettingsSearch;
+  changeGatewaySetting: SettingChange;
+  listTaskModels: TaskModels;
+  setTaskModel: TaskModelReceipt;
+};
+
+export type BridgeResultFor<C extends BridgeCommand> = C extends {
+  type: keyof BridgeResultByType;
+}
+  ? BridgeResultByType[C["type"]]
+  : BridgeResultDevices<C>;
 
 type BridgeResultDevices<C extends BridgeCommand> = C extends {
   type: "approveDevice" | "approveMoreAccess" | "refuseDevice";
