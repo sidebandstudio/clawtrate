@@ -3161,6 +3161,25 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-040 F-042 F-242: on iPhone, the bot header opens its profile and its instructions", async () => {
+    await steps("bot-profile", [
+      tap({ id: "bot-pip" }),
+      tap({ id: "bot-name", text: "Pip" }),
+      waitFor({ id: "bot-profile" }),
+      see("Model"),
+      scrollTo({ id: "profile-AGENTS.md" }, "DOWN"),
+      tap({ id: "profile-AGENTS.md" }),
+      still,
+      see({ id: "profile-document" }),
+      notSee("This file is empty."),
+      tap({ id: "back", text: "Back to profile" }),
+      tap({ id: "back", text: lit("Back to Pip's tasks") }),
+      waitFor({ id: "bot-tasks-pip" }),
+      tap({ id: "back", text: "Back to bots" }),
+      waitFor({ id: "home" }),
+    ]);
+  });
+
   it("F-252: on iPhone, a bot's routines show the schedule, next run and live run history, with no Active switch on a read connection", async () => {
     const name = "Phone routine check";
     const instruction = "Check the morning notes.";

@@ -348,6 +348,7 @@ async function draw(
         now: Date.now(),
         openKey: screen.openKey ?? null,
         onBack: () => {},
+        onProfile: () => {},
         onOpenTask: () => {},
         onOpenMain: screen.split ? () => {} : undefined,
         onTaskGone: (key: string) => void gone.push(key),
