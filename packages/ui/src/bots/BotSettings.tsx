@@ -38,6 +38,7 @@ import { Connect } from "./Connect.tsx";
 import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { UpdateOpenClawNote } from "./UpdateOpenClaw.tsx";
+import { copyOffer, copyUnavailable } from "./copy-words.ts";
 import { ManageGroup } from "./DeleteBot.tsx";
 import { connectionKey, RunsOnPage, RunsOnRow, usePlacement } from "../machines/RunsOn.tsx";
 import { BotMemory, MemoryRow } from "../memory/BotMemory.tsx";
@@ -128,6 +129,7 @@ export function BotSettings({
   usagePage = null,
   extraGroups = null,
   onDeleteBot = null,
+  onDuplicateBot = null,
 }: {
   bot: Bot;
   accounts: AccountsState;
@@ -144,6 +146,8 @@ export function BotSettings({
   extraGroups?: ReactNode;
   /** Opens Delete bot… for this bot; absent where the host offers no delete. */
   onDeleteBot?: (() => void) | null;
+  /** Opens Duplicate <Bot> for this bot; absent where the host offers no copy. */
+  onDuplicateBot?: (() => void) | null;
 }) {
   const bridge = useBridge();
   const [view, setView] = useState<View>("main");
@@ -465,7 +469,12 @@ export function BotSettings({
         {extraGroups}
         {runsOnRow}
         <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
-        <ManageGroup bot={bot} onDelete={onDeleteBot} />
+        <ManageGroup
+          bot={bot}
+          onDelete={onDeleteBot}
+          onDuplicate={onDuplicateBot}
+          duplicateReason={copyUnavailable(name, copyOffer(connection, info))}
+        />
       </div>
     );
   }
@@ -638,7 +647,12 @@ export function BotSettings({
         {extraGroups}
         {runsOnRow}
         <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
-        <ManageGroup bot={bot} onDelete={onDeleteBot} />
+        <ManageGroup
+          bot={bot}
+          onDelete={onDeleteBot}
+          onDuplicate={onDuplicateBot}
+          duplicateReason={copyUnavailable(name, copyOffer(connection, info))}
+        />
         {foot}
       </div>
     );

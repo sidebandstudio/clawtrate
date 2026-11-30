@@ -61,6 +61,8 @@ import { NewBot } from "./bots/NewBot.tsx";
 import { firstBotModel } from "./bots/words.ts";
 import { FullControlOffer } from "./FullControl.tsx";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
+import { copyOffer, copyUnavailable } from "./bots/copy-words.ts";
+import { DuplicateBot } from "./bots/DuplicateBot.tsx";
 import "./bots/bots.css";
 import { RoutinesView, ROUTINES_HOME, type RoutinesNav } from "./routines/RoutinesView.tsx";
 import { shownStamp } from "./stamp.ts";
@@ -339,10 +341,18 @@ export function Shell({
     null,
   );
   const deletingOpen = deleting !== null;
+  // Duplicate <Bot>: the bot as it was when chosen.
+  const [duplicating, setDuplicating] = useState<{ id: string; name: string } | null>(null);
   // Every dialog the shell opens itself, a waiting device's sheet included: none opens over
   // another, by a shortcut or by itself.
   const shellDialogOpen =
-    offerOpen || shortcuts || searchOpen || newBot !== null || deletingOpen || deviceSheetOpen;
+    offerOpen ||
+    shortcuts ||
+    searchOpen ||
+    newBot !== null ||
+    deletingOpen ||
+    duplicating !== null ||
+    deviceSheetOpen;
   useEffect(() => {
     if (firstBotSetup && firstGateway !== null)
       void send({ type: "refreshAccounts" }).catch(() => {});
@@ -1139,6 +1149,8 @@ export function Shell({
           updating={updating}
           settingsKeys={mac ? "⌘," : "Ctrl+,"}
           onNewBot={interactive ? openNewBot : null}
+          onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
+          duplicateReason={(name) => copyUnavailable(name, copyOffer(state.connection, info))}
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}
           routinesOpen={routinesOpen}
@@ -1282,6 +1294,7 @@ export function Shell({
                 onDeleteBot={(each) =>
                   setDeleting({ id: each.id, name: each.name, isDefault: each.isDefault })
                 }
+                onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
                 drawer={drawerOpen}
                 onClose={() => setPanel(false)}
                 closeRef={closeRef}
@@ -1333,6 +1346,18 @@ export function Shell({
               if (key) selection.selectTask(id, key);
               else selection.selectBot(id);
               openDetail({ composer: true });
+            }}
+          />
+        )}
+        {duplicating && (
+          <DuplicateBot
+            bot={duplicating}
+            connection={state.connection}
+            info={info}
+            accounts={state.accounts.accounts}
+            onClose={(open) => {
+              setDuplicating(null);
+              if (open) selection.selectBot(open);
             }}
           />
         )}
