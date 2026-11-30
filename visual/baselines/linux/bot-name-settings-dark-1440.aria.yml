@@ -80,6 +80,7 @@
         - text: Renamed from New bot to Johnny · Mon 5:35 PM
         - 'button "Undo: back to New bot"'
     - heading "Manage" [level=3]
+    - button "Duplicate…"
     - button "Delete bot…"
   - status
 - status
