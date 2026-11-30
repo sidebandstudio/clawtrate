@@ -50,7 +50,7 @@ export const usedLine = (name: string | null) =>
   `This code let in ${name ? `${name} (reported)` : "a device that gave no name"} without your approval.`;
 
 const clock = (ms: number) =>
-  new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 /** The QR code as one SVG path, with a quiet zone of four modules, drawn here on the device. */
 export function PhoneQr({ text }: { text: string }) {
@@ -272,14 +272,15 @@ export function ConnectPhoneBody({
       {screen.kind === "made" && (
         <>
           <PhoneQr text={screen.code.qr} />
-          <CommandLine command={screen.code.text} label="Copy code" />
+          <div className="phone-code-text">
+            <CommandLine command={screen.code.text} label="Copy code" />
+          </div>
           <p className="phone-facts">
             Expires at {clock(screen.code.expiresAtMs)}. {addressLine(screen.code.address)}
           </p>
           <p className="phone-holding" data-testid="phone-holding">
-            {PHONE_CODE_HOLDING}
+            {PHONE_CODE_HOLDING} {STAYS_VALID}
           </p>
-          <p className="settings-note">{STAYS_VALID}</p>
           <PhoneRequests />
         </>
       )}

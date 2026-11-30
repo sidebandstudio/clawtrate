@@ -3252,7 +3252,7 @@ textarea {
 
 .phone-qr {
   display: block;
-  width: min(240px, 100%);
+  width: min(200px, 100%);
   margin: 0 auto var(--space-4);
   border-radius: var(--radius-md);
   background: var(--bg-inverse);
@@ -3273,7 +3273,7 @@ textarea {
   }
 }
 
-.phone-code .command code {
+.phone-code-text .command code {
   word-break: break-all;
 }
 
