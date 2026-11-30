@@ -2004,6 +2004,7 @@ type CloseFrame = { code: number | null; reason: string };
 const WEBSOCKET_UPGRADE = /\r\nupgrade:[ \t]*websocket[ \t]*\r\n/i;
 /** The most of an HTTP head the close watcher reads before it stops looking for frames. */
 const HEAD_LIMIT = 16_384;
+const RPC_PREFIX_BYTES = 192;
 
 /** What the gateway's answer to a WebSocket request settles for both sides' frames. */
 export type Upgrade = { accepted: boolean; deflate: boolean };
@@ -2045,21 +2046,21 @@ function closePayload(payload: Buffer): CloseFrame | null {
  * app's request, once the gateway has accepted it. Any other head has none. The answer's
  * `Sec-WebSocket-Accept` isn't checked: the checks' gateway is OpenClaw's own, which computes it. The watcher stops for
  * good at the first frame the other side would reject by its framing (`frameAllowed`, or a close
- * payload it can't read): after that, no bytes are known to be a frame. It doesn't read
- * the payload of any other frame, so it can't tell one whose content would be rejected. It only
- * looks: it copies no more than a frame's header, or a close frame, whose payload is at most 125
- * bytes (RFC 6455 §5.5). Null until a close frame is seen.
+ * payload it can't read): after that, no bytes are known to be a frame. It copies a frame's
+ * header, a close frame's payload (at most 125 bytes), and, when tracing RPCs, a short prefix
+ * of unfragmented, uncompressed text frames. Null until a close frame is seen.
  */
 export function closeWatcher(
   side: "app" | "gateway",
   upgrade: Upgrade,
+  textFrame?: (prefix: string) => void,
 ): (chunk: Buffer) => CloseFrame | null {
   let head: string | null = "";
   let reading = true;
   let inMessage = false;
   let skip = 0;
   // The frame being read: its header, then a close frame's payload. `want` bytes are read next.
-  const kept = Buffer.alloc(14 + 125);
+  const kept = Buffer.alloc(14 + (textFrame ? RPC_PREFIX_BYTES : 125));
   let have = 0;
   let want = 2;
   let found: CloseFrame | null = null;
@@ -2102,7 +2103,18 @@ export function closeWatcher(
       return false;
     }
     if (opcode <= 0x2) inMessage = (first & 0x80) === 0;
-    skip = length;
+    const wholeText = textFrame && opcode === 0x1 && (first & 0xc0) === 0x80;
+    const prefix = wholeText ? Math.min(length, RPC_PREFIX_BYTES) : 0;
+    if (have < header + prefix) {
+      want = header + prefix;
+      return true;
+    }
+    if (wholeText) {
+      for (let i = 0; header > size && i < prefix; i += 1)
+        kept[header + i] = kept[header + i]! ^ kept[size + (i % 4)]!;
+      textFrame(kept.toString("latin1", header, header + prefix));
+    }
+    skip = length - prefix;
     have = 0;
     want = 2;
     return true;
@@ -2138,6 +2150,74 @@ export function closeWatcher(
       if (have === want) reading = step();
     }
     return found;
+  };
+}
+
+// Only RPC names used by these checks. Correlation ids and payloads never leave the observer.
+const TRACED_RPC = new Set([
+  "connect",
+  "agents.files.list",
+  "agents.list",
+  "agents.files.get",
+  "chat.history",
+  "chat.send",
+  "config.get",
+  "cron.status",
+  "gateway.identity.get",
+  "models.list",
+  "question.list",
+  "session.reactions.list",
+  "sessions.list",
+  "sessions.patch",
+  "sessions.subscribe",
+  "sessions.messages.subscribe",
+  "skills.status",
+  "tools.effective",
+  "users.prefs.get",
+  "users.self",
+  "clawtrate-memory.list",
+]);
+const RPC_REQUEST = /^\{"type":"req","id":"([\w:-]{1,100})","method":"([^"]{1,40})"/;
+const RPC_REPLY = /^\{"type":"res","id":"([\w:-]{1,100})","ok":(true|false)/;
+const RPC_TRACE_LIMIT = 48;
+
+/** A bounded record of which requests and reply headers crossed one Simulator proxy socket. */
+export function gatewayRpcTrace(now = Date.now) {
+  const pending = new Map<string, { method: string; at: number }>();
+  const settled: { method: string; at: number; ms: number; ok: boolean }[] = [];
+  let lastTick: number | null = null;
+  return {
+    request(prefix: string) {
+      const match = RPC_REQUEST.exec(prefix);
+      if (!match || !TRACED_RPC.has(match[2]!)) return;
+      pending.set(match[1]!, { method: match[2]!, at: now() });
+      if (pending.size > RPC_TRACE_LIMIT) pending.delete(pending.keys().next().value!);
+    },
+    reply(prefix: string) {
+      if (prefix.startsWith('{"type":"event","event":"tick"')) lastTick = now();
+      const match = RPC_REPLY.exec(prefix);
+      const request = match && pending.get(match[1]!);
+      if (!match || !request) return;
+      pending.delete(match[1]!);
+      settled.push({ ...request, ms: now() - request.at, ok: match[2] === "true" });
+      if (settled.length > RPC_TRACE_LIMIT) settled.shift();
+    },
+    describe(from: number) {
+      return [
+        lastTick === null
+          ? "No gateway tick seen on this socket."
+          : `Last gateway tick at +${lastTick - from} ms.`,
+        ...settled
+          .slice(-20)
+          .map(
+            ({ method, at, ms, ok }) =>
+              `+${at - from} ms ${method}: ${ok ? "ok" : "error"} reply header after ${ms} ms`,
+          ),
+        ...[...pending.values()].map(
+          ({ at, method }) => `+${at - from} ms ${method}: no reply header after ${now() - at} ms`,
+        ),
+      ];
+    },
   };
 }
 
@@ -2295,6 +2375,7 @@ export async function reconnecting(
 export class Proxy {
   private server: Server | null = null;
   private readonly sockets = new Set<Socket>();
+  private readonly rpc = new WeakMap<ProxiedConnection, ReturnType<typeof gatewayRpcTrace>>();
   port = 0;
   /** Every connection the app opened through the proxy, since it started. */
   connections = 0;
@@ -2322,6 +2403,8 @@ export class Proxy {
         openedAt: Date.now(),
         closedAt: null,
       };
+      const trace = gatewayRpcTrace();
+      this.rpc.set(record, trace);
       // Classified once its whole header is in, which may take more than one chunk.
       let head = "";
       const classify = (chunk: Buffer) => {
@@ -2361,7 +2444,7 @@ export class Proxy {
         [client, "app"],
         [upstream, "gateway"],
       ] as const) {
-        const frames = closeWatcher(by, upgrade);
+        const frames = closeWatcher(by, upgrade, by === "app" ? trace.request : trace.reply);
         const onFrame = (chunk: Buffer) => {
           const frame = frames(chunk);
           if (!frame) return;
@@ -2388,6 +2471,18 @@ export class Proxy {
         resolve();
       });
     });
+  }
+
+  /** A failure report from the most recent sockets with HTTP upgrades, including replaced ones. */
+  rpcReport(from: number): string {
+    const connections = this.requests.filter((record) => record.upgrade).slice(-3);
+    return [
+      describeConnections(connections, from),
+      ...connections.flatMap((record, index) => [
+        `Socket ${index + 1} RPC traffic`,
+        ...(this.rpc.get(record)?.describe(from) ?? []),
+      ]),
+    ].join("\n");
   }
 
   /** The connection drops, and the gateway cannot be reached until `restore`. */

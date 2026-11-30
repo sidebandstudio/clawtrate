@@ -81,6 +81,7 @@ import {
   backInFront,
   backWhereItWas,
   closeWithin,
+  connectionLines,
   containerHits,
   countAttempts,
   deadPort,
@@ -263,6 +264,32 @@ async function answered(name: string, key: string, commands: Step[]): Promise<vo
   } catch (error) {
     throw new Error(
       `${error instanceof Error ? error.message : String(error)}\n${await runFacts(key, since)}`,
+      { cause: error },
+    );
+  }
+}
+
+/** Show which replies and ticks reached the proxy when gateway reads did not show on the phone. */
+async function readSteps(name: string, commands: Step[]): Promise<void> {
+  const since = Date.now();
+  try {
+    await steps(name, commands);
+  } catch (error) {
+    const now = Date.now();
+    const wire = proxy.rpcReport(since);
+    const gateway = gatewayLines(gatewayLog() ?? "", since, now, since);
+    const app = await Promise.resolve()
+      .then(() => appLogRecords(Math.ceil((now - since) / 1_000), 15_000))
+      .then((log) => connectionLines(log, since).slice(-20))
+      .catch(() => ["The app log was unavailable."]);
+    throw new Error(
+      [
+        error instanceof Error ? error.message : String(error),
+        wire,
+        ...gateway,
+        "App connection log",
+        ...(app.length ? app : ["No matching entries."]),
+      ].join("\n"),
       { cause: error },
     );
   }
@@ -1075,7 +1102,7 @@ describe("the iOS app", () => {
     const tasks = await sessions();
     const existing = tasks.find((row) => row.key === mainKey);
     const count = tasks.filter((row) => row.agentId === "otto" && !isMainRow(row)).length;
-    await steps("bot-main", [
+    await readSteps("bot-main", [
       tap({ id: "bot-otto" }),
       waitFor({ id: "conversation-tasks", text: `Otto's tasks, ${count}` }),
       see({ id: "title-pill", text: "Otto" }),
@@ -3200,7 +3227,7 @@ describe("the iOS app", () => {
   });
 
   it("F-040 F-042 F-242: on iPhone, the bot header opens its profile and its instructions", async () => {
-    await steps("bot-profile", [
+    await readSteps("bot-profile", [
       tap({ id: "bot-pip" }),
       tap({ id: "bot-name", text: "Pip" }),
       waitFor({ id: "bot-profile" }),
