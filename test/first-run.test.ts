@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   assertPublic,
   FIRST_MESSAGE,
@@ -25,6 +25,26 @@ import {
   screenOf,
 } from "../e2e-packaged/first-run/screens.ts";
 import { tempDir } from "./temp-dir.ts";
+import {
+  emptySaveRecord,
+  saveDuringRestart,
+  saveFailure,
+  watchGatewayProcess,
+} from "../e2e-packaged/first-run/account-save.ts";
+import {
+  CommandFailure,
+  connectionFrameReader,
+  failedCommandOf,
+  howItFailed,
+  tagged,
+  taggedSync,
+} from "../e2e-packaged/first-run/command-failure.ts";
+import {
+  failedAs,
+  SampleFailure,
+  sampleTwice,
+  windowListOf,
+} from "../e2e-packaged/first-run/system-observation.ts";
 import { releaseDigest } from "../e2e-packaged/first-run/release-digest.ts";
 import {
   settingsReadCounts,
@@ -206,6 +226,22 @@ function rawResult(): RawResult {
       secondsAvailable: 3,
     },
     accountProbe: { checkingScreenObserved: true, scriptedResponses: 1 },
+    accountSave: {
+      saved: true,
+      attempts: [
+        {
+          startedAt: 0,
+          endedAt: 4100,
+          exit: "code",
+          status: 1,
+          signal: null,
+          failure: "gateway-owns-state",
+        },
+        { startedAt: 7500, endedAt: 12_100, exit: "code", status: 0, signal: null, failure: null },
+      ],
+      gatewayProcess: { oldLastSeenAt: 7458, newFirstSeenAt: 7717, samples: 60 },
+    },
+    observation: { retries: 0, recovered: 0 },
     accountTiming: {
       configAt: 120,
       savedAt: 121,
@@ -444,6 +480,521 @@ const picker = [
   { role: "AXButton", text: "Close" },
   { role: "AXStaticText", text: "127.0.0.1:49271" },
 ];
+
+describe("Packaged first run account save", () => {
+  // What OpenClaw 2026.11.11 printed for each kind of refusal (paths are neutral here).
+  const SAID = {
+    owns: "--profile-id is not supported by models.authSetApiKey. Omit --profile-id to use the Gateway's API-key profile, or stop the Gateway through its service owner and rerun this command.",
+    admit:
+      "Config health-state write failed: OpenClaw state at /state/openclaw.sqlite is undergoing offline maintenance by sqlite-maintenance process 50820\nCannot admit models.authSetApiKey for system/agent credentials in state root /state: failed to acquire gateway state ownership; OpenClaw state database is busy",
+    maintenance:
+      "[openclaw] The CLI command failed.\n[openclaw] Reason: OpenClaw state at /state/openclaw.sqlite is undergoing offline maintenance by sqlite-maintenance process 50989; retry when it finishes.",
+    lock: "file_lock_timeout: file lock timeout for /state/openclaw.json\n waiting phase=acquire. Wait for the holder to finish, then retry.",
+  };
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /**
+   * A stand-in gateway, in ms since the config write: its old process exits at `gone` and the new
+   * one, seen 260 ms later, takes the state back at `takenBack`. A save looks at the owner `lead`
+   * ms after it starts. It is refused unless that look lands in the gap; a save that gets in
+   * holds the state for `hold` ms more. The app sees Connected at `connected`.
+   */
+  function restart(o: {
+    lead: number;
+    gone: number;
+    takenBack: number;
+    connected: number;
+    hold?: number;
+    goneAtOnce?: boolean;
+  }) {
+    const t0 = Date.now();
+    const now = () => Date.now() - t0;
+    const record = emptySaveRecord();
+    const exits: number[] = [];
+    let running = 0;
+    let mostRunning = 0;
+    const watch = watchGatewayProcess(async () => {
+      const at = now();
+      return at < o.gone ? 100 : at < o.gone + 260 ? null : 200;
+    }, now);
+    const done = saveDuringRestart({
+      attempt: async () => {
+        running += 1;
+        mostRunning = Math.max(mostRunning, running);
+        await wait(o.lead);
+        const look = now();
+        const free = look >= o.gone && look < o.takenBack;
+        if (free) await wait(o.hold ?? 3000);
+        running -= 1;
+        return free
+          ? { exit: "code", status: 0, signal: null, failure: null }
+          : { exit: "code", status: 1, signal: null, failure: "gateway-owns-state" };
+      },
+      applyConfig: () => undefined,
+      waitForReturn: async () => {
+        await wait(o.connected);
+        return now();
+      },
+      oldProcessGone: o.goneAtOnce ? Promise.resolve() : watch.gone,
+      now,
+      record,
+      onExit: (_, at) => exits.push(at),
+    });
+    return {
+      record,
+      exits,
+      mostRunning: () => mostRunning,
+      settle: async () => {
+        void done.catch(() => undefined);
+        await vi.advanceTimersByTimeAsync(200_000);
+        const stopped = watch.stop();
+        await vi.advanceTimersByTimeAsync(1000);
+        await stopped;
+        return done;
+      },
+    };
+  }
+
+  // The three walks with #1207's fixture: lead, and the old process last seen (ms after the write).
+  const WALKS = [
+    // Started at once after the refusal, the second attempt would look at 8.85 s: too early.
+    { name: "run 46207911382", lead: 4425, gone: 9066, atOnceMisses: true },
+    { name: "run 46211695315", lead: 5076, gone: 9842, atOnceMisses: false },
+    { name: "run 46211807492", lead: 4092, gone: 7458, atOnceMisses: false },
+  ];
+
+  it.each(WALKS)(
+    "saves in the gap of $name with a second attempt timed to the old process going",
+    async ({ lead, gone, atOnceMisses }) => {
+      const walk = { lead, gone, takenBack: gone + 6000, connected: gone + 14_000 };
+      const save = restart(walk);
+      const result = await save.settle();
+      expect(result.stop).toBeNull();
+      expect(save.record.saved).toBe(true);
+      expect(save.record.attempts).toHaveLength(2);
+      const [first, second] = save.record.attempts;
+      // The first looked while the old gateway still owned the state; the refusal is not the end.
+      expect(first).toMatchObject({ startedAt: 0, endedAt: lead, failure: "gateway-owns-state" });
+      // The second started on the first sample that saw the old process gone, at 2 Hz.
+      expect(second!.startedAt).toBeGreaterThanOrEqual(gone);
+      expect(second!.startedAt).toBeLessThan(gone + 500);
+      expect(second).toMatchObject({ exit: "code", status: 0, failure: null });
+      expect(save.mostRunning()).toBe(1);
+      expect(result.savedAt!).toBeLessThan(result.connectedAt);
+      const atOnce = restart({ ...walk, goneAtOnce: true });
+      expect((await atOnce.settle()).stop).toBe(atOnceMisses ? "account-save-failed" : null);
+    },
+  );
+
+  it("needs no second attempt when the first look lands in the gap", async () => {
+    const save = restart({ lead: 8000, gone: 7458, takenBack: 13_000, connected: 25_000 });
+    expect((await save.settle()).stop).toBeNull();
+    expect(save.record.attempts).toHaveLength(1);
+    expect(save.record.attempts[0]).toMatchObject({ startedAt: 0, endedAt: 11_000, failure: null });
+  });
+
+  it("starts no attempt after Connected", async () => {
+    // Connected before the old process is seen gone: the refused first attempt stays the only one.
+    const save = restart({ lead: 2000, gone: 30_000, takenBack: 36_000, connected: 9000 });
+    const result = await save.settle();
+    expect(result).toMatchObject({ stop: "account-save-failed", savedAt: null });
+    expect(save.record.attempts).toHaveLength(1);
+  });
+
+  it("stops as the fixture's failure when the save ends only after Connected", async () => {
+    const save = restart({
+      lead: 4000,
+      gone: 8000,
+      takenBack: 20_000,
+      connected: 14_000,
+      hold: 5000,
+    });
+    const result = await save.settle();
+    expect(result.stop).toBe("account-saved-after-reconnect");
+    expect(result.savedAt!).toBeGreaterThan(result.connectedAt);
+    for (const { startedAt } of save.record.attempts) expect(startedAt).toBeLessThan(14_000);
+  });
+
+  it("makes two attempts at most and records each one when there is no gap", async () => {
+    const save = restart({ lead: 3000, gone: 6000, takenBack: 6000, connected: 30_000 });
+    const result = await save.settle();
+    expect(result).toMatchObject({ stop: "account-save-failed", savedAt: null });
+    expect(save.record.attempts).toEqual([
+      {
+        startedAt: 0,
+        endedAt: 3000,
+        exit: "code",
+        status: 1,
+        signal: null,
+        failure: "gateway-owns-state",
+      },
+      {
+        startedAt: 6000,
+        endedAt: 9000,
+        exit: "code",
+        status: 1,
+        signal: null,
+        failure: "gateway-owns-state",
+      },
+    ]);
+    expect(save.exits).toEqual([3000, 9000]);
+  });
+
+  it("counts an attempt that could not run as other", async () => {
+    const record = emptySaveRecord();
+    const done = saveDuringRestart({
+      attempt: async () => {
+        throw new Error("spawn failed");
+      },
+      applyConfig: () => undefined,
+      waitForReturn: async () => {
+        await wait(1000);
+        return Date.now();
+      },
+      oldProcessGone: Promise.resolve(),
+      now: () => Date.now(),
+      record,
+    });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect((await done).stop).toBe("account-save-failed");
+    expect(record.attempts.map(({ failure }) => failure)).toEqual(["other", "other"]);
+    // On a clock that did not start at the write, times are still counted from the write.
+    expect(record.attempts.map(({ startedAt, endedAt }) => [startedAt, endedAt])).toEqual([
+      [0, 0],
+      [0, 0],
+    ]);
+  });
+
+  it("samples the gateway's process twice a second and says when it changed", async () => {
+    const t0 = Date.now();
+    const now = () => Date.now() - t0;
+    let goneAt: number | null = null;
+    const watch = watchGatewayProcess(async () => {
+      const at = now();
+      return at < 3000 ? 100 : at < 7000 ? null : 200;
+    }, now);
+    void watch.gone.then(() => (goneAt = now()));
+    await vi.advanceTimersByTimeAsync(10_000);
+    const stopped = watch.stop();
+    await vi.advanceTimersByTimeAsync(500);
+    await stopped;
+    expect(goneAt).toBe(3000);
+    expect(watch.change(1000)).toEqual({ oldLastSeenAt: 1500, newFirstSeenAt: 6000, samples: 21 });
+    expect(watch.change(null)).toBeNull();
+    // A sampler that cannot read the service waits on nobody and reports nothing.
+    const blind = watchGatewayProcess(async () => {
+      throw new Error("launchctl is not there");
+    }, now);
+    let blindGone = false;
+    void blind.gone.then(() => (blindGone = true));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(blindGone).toBe(true);
+    const blindStopped = blind.stop();
+    await vi.advanceTimersByTimeAsync(500);
+    await blindStopped;
+    expect(blind.change(0)).toBeNull();
+  });
+
+  it("names why an attempt failed from how it ended and what it said", () => {
+    const code = { exit: "code" as const, status: 1, output: "" };
+    expect(saveFailure({ ...code, status: 0, output: SAID.owns })).toBeNull();
+    expect(saveFailure({ ...code, output: `[proxy] routing\n${SAID.owns}\n` })).toBe(
+      "gateway-owns-state",
+    );
+    expect(saveFailure({ ...code, output: SAID.admit })).toBe("owner-unavailable");
+    expect(saveFailure({ ...code, output: SAID.maintenance })).toBe("state-in-maintenance");
+    expect(saveFailure({ ...code, output: SAID.lock })).toBe("lock-timed-out");
+    expect(
+      saveFailure({
+        ...code,
+        output: "Failed to update auth profile store; the auth store lock may be busy.",
+      }),
+    ).toBe("store-busy");
+    expect(saveFailure({ exit: "limit", status: null, output: SAID.owns })).toBe("timed-out");
+    expect(saveFailure({ exit: "not-started", status: null, output: "" })).toBe("not-started");
+    expect(saveFailure({ exit: "signal", status: null, output: "" })).toBe("other");
+    expect(saveFailure({ ...code, output: seeded("Something else") })).toBe("other");
+  });
+
+  it("publishes each attempt and its exit note as numbers and fixed ids, and nothing else", () => {
+    const raw = rawResult();
+    const attempts = [
+      {
+        startedAt: 0,
+        endedAt: 4425,
+        exit: "code",
+        status: 1,
+        signal: null,
+        failure: "gateway-owns-state",
+      },
+      { startedAt: 9066, endedAt: 21_707, exit: "code", status: 0, signal: null, failure: null },
+    ];
+    raw.accountSave = {
+      saved: true,
+      attempts,
+      gatewayProcess: { oldLastSeenAt: 9066, newFirstSeenAt: 9330, samples: 99 },
+    };
+    raw.trace.push({
+      kind: "fixture",
+      text: "account-save-exited",
+      saveExit: { exit: "limit", status: null, signal: "SIGKILL", failure: "timed-out" },
+      seconds: 130,
+      step: "configure-scripted-provider",
+    });
+    const result = assertPublic(publicResult(raw));
+    expect(result.accountSave).toEqual(raw.accountSave);
+    expect(result.trace.at(-1)).toEqual({
+      seconds: 130,
+      step: "configure-scripted-provider",
+      kind: "fixture",
+      id: "account-save-exited",
+      exit: "limit",
+      status: null,
+      signal: "SIGKILL",
+      failure: "timed-out",
+    });
+    // Free text falls back to fixed ids or null, and the list keeps two attempts at most.
+    raw.accountSave = {
+      saved: false,
+      attempts: [
+        ...attempts,
+        {
+          startedAt: TOKEN as never,
+          endedAt: 1,
+          exit: seeded("exit"),
+          status: EMAIL as never,
+          signal: seeded("SIG"),
+          failure: SAID.owns,
+        },
+      ].reverse(),
+      gatewayProcess: { oldLastSeenAt: EMAIL as never, newFirstSeenAt: 1, samples: TOKEN as never },
+    };
+    raw.trace.at(-1)!.saveExit = {
+      exit: TOKEN,
+      status: 1,
+      signal: seeded("SIG"),
+      failure: SAID.lock,
+    };
+    const text = JSON.stringify(assertPublic(publicResult(raw)));
+    expect(text).not.toContain("profile-id");
+    for (const value of SEEDED) expect(text).not.toContain(value);
+    expect(publicResult(raw).accountSave).toEqual({
+      saved: false,
+      attempts: [
+        {
+          startedAt: null,
+          endedAt: 1,
+          exit: "unlisted",
+          status: null,
+          signal: "other",
+          failure: "other",
+        },
+        attempts[1],
+      ],
+      gatewayProcess: { oldLastSeenAt: null, newFirstSeenAt: 1, samples: 0 },
+    });
+    expect(publicResult(raw).trace.at(-1)).toMatchObject({
+      exit: "unlisted",
+      signal: "other",
+      failure: "other",
+    });
+    // The check's own last guard refuses free text and a longer list if they got there anyway.
+    const checked = publicResult(rawResult());
+    const save = { ...checked.accountSave!, attempts: [checked.accountSave!.attempts[0]!] };
+    for (const failure of [SAID.owns, seeded("refused")]) {
+      expect(() =>
+        assertPublic({
+          ...checked,
+          accountSave: { ...save, attempts: [{ ...save.attempts[0]!, failure }] },
+        }),
+      ).toThrow(/unlisted value at result\.accountSave\.attempts\[0\]\.failure/);
+    }
+    expect(() =>
+      assertPublic({
+        ...checked,
+        accountSave: {
+          ...save,
+          attempts: [save.attempts[0]!, save.attempts[0]!, save.attempts[0]!],
+        },
+      }),
+    ).toThrow(/too long a list at result\.accountSave\.attempts/);
+  });
+});
+
+describe("Packaged first run own commands", () => {
+  it("says how a command failed, from what execFile and execFileSync report", () => {
+    expect(howItFailed({ killed: true, signal: "SIGTERM", code: null })).toEqual({
+      how: "timed-out",
+      status: null,
+    });
+    expect(howItFailed({ code: "ETIMEDOUT", status: null })).toEqual({
+      how: "timed-out",
+      status: null,
+    });
+    expect(howItFailed({ killed: false, code: 3 })).toEqual({ how: "exit-status", status: 3 });
+    expect(howItFailed({ status: 2, signal: null })).toEqual({ how: "exit-status", status: 2 });
+    expect(howItFailed({ killed: false, code: null, signal: "SIGSEGV" })).toEqual({
+      how: "signal",
+      status: null,
+    });
+    expect(howItFailed({ code: "ENOENT" })).toEqual({ how: "not-started", status: null });
+    expect(howItFailed(new Error(seeded("odd")))).toEqual({ how: "other", status: null });
+  });
+
+  it("carries the failed command through the errors around it, and other when untagged", async () => {
+    const failure = await tagged("screencapture", async () => {
+      throw Object.assign(new Error(seeded("capture")), { killed: true });
+    }).catch((error: unknown) => error);
+    expect(failedCommandOf(new Error("wrapped", { cause: failure }))).toEqual({
+      command: "screencapture",
+      how: "timed-out",
+      status: null,
+    });
+    expect(() =>
+      taggedSync("launchctl", () => {
+        throw Object.assign(new Error("exit"), { status: 5 });
+      }),
+    ).toThrow(CommandFailure);
+    expect(failedCommandOf(new Error(seeded("plain")))).toEqual({
+      command: "other",
+      how: "other",
+      status: null,
+    });
+  });
+
+  it("publishes an unexpected error's command as fixed ids and a number", () => {
+    const raw = rawResult();
+    raw.steps[5] = {
+      ...raw.steps[5]!,
+      outcome: "unexpected-error",
+      failedCommand: { command: "screencapture", how: "exit-status", status: 1 },
+    };
+    expect(assertPublic(publicResult(raw)).steps[5]!.failedCommand).toEqual({
+      command: "screencapture",
+      how: "exit-status",
+      status: 1,
+    });
+    raw.steps[5]!.failedCommand = { command: seeded("cmd"), how: TOKEN, status: EMAIL as never };
+    expect(assertPublic(publicResult(raw)).steps[5]!.failedCommand).toEqual({
+      command: "other",
+      how: "other",
+      status: null,
+    });
+    const checked = publicResult(rawResult());
+    expect(() =>
+      assertPublic({
+        ...checked,
+        steps: [
+          {
+            ...checked.steps[0]!,
+            failedCommand: { command: "/usr/sbin/screencapture", how: "other", status: null },
+          },
+        ],
+      }),
+    ).toThrow(/unlisted value at result\.steps\[0\]\.failedCommand\.command/);
+  });
+
+  it("reads no label from a frame it could not take, notes it once, and goes on", async () => {
+    const notes: string[] = [];
+    let captures = 0;
+    const label = connectionFrameReader({
+      capture: async () => {
+        captures += 1;
+        if (captures <= 2) throw Object.assign(new Error("screencapture"), { code: 1 });
+      },
+      read: async () => {
+        if (captures === 3) throw new Error("reader");
+        return "Connected";
+      },
+      note: (id) => notes.push(id),
+      privately: () => undefined,
+    });
+    expect(await label("0,0,10,10")).toBe("");
+    expect(await label("0,0,10,10")).toBe("");
+    expect(await label("0,0,10,10")).toBe("");
+    expect(await label("0,0,10,10")).toBe("Connected");
+    expect(notes).toEqual(["frame-capture-failed-once", "label-reader-failed-once"]);
+  });
+});
+
+describe("Packaged first run system sample", () => {
+  it("names the part of a sample that failed", () => {
+    const timedOut = Object.assign(new Error("osascript"), { killed: true });
+    const exited = Object.assign(new Error("ps"), { code: 1, killed: false });
+    const id = (fail: (error: unknown) => never, error: unknown) => {
+      try {
+        fail(error);
+      } catch (thrown) {
+        return thrown instanceof SampleFailure ? thrown.id : null;
+      }
+    };
+    expect(id(failedAs("windows-timed-out", "windows-failed"), timedOut)).toBe("windows-timed-out");
+    expect(id(failedAs("windows-timed-out", "windows-failed"), exited)).toBe("windows-failed");
+    expect(id(failedAs("processes-timed-out", "processes-failed"), timedOut)).toBe(
+      "processes-timed-out",
+    );
+    expect(id(failedAs("processes-timed-out", "processes-failed"), exited)).toBe(
+      "processes-failed",
+    );
+    expect(() => windowListOf("not json")).toThrow(SampleFailure);
+    expect(() => windowListOf("{}")).toThrow(SampleFailure);
+    expect(windowListOf("[]")).toEqual([]);
+  });
+
+  it("takes a failed sample once more before it gives up", async () => {
+    const counts = { retries: 0, recovered: 0 };
+    let calls = 0;
+    const pause = async () => undefined;
+    expect(
+      await sampleTwice(
+        async () => {
+          calls += 1;
+          if (calls === 1) throw new SampleFailure("windows-timed-out", null);
+          return ["sample"];
+        },
+        counts,
+        pause,
+      ),
+    ).toEqual(["sample"]);
+    expect(counts).toEqual({ retries: 1, recovered: 1 });
+    await expect(
+      sampleTwice(
+        async () => {
+          throw new SampleFailure("processes-failed", null);
+        },
+        counts,
+        pause,
+      ),
+    ).rejects.toMatchObject({ id: "processes-failed" });
+    expect(counts).toEqual({ retries: 2, recovered: 1 });
+  });
+
+  it("publishes which part failed and how often a sample was taken again", () => {
+    const raw = rawResult();
+    raw.steps[2] = {
+      ...raw.steps[2]!,
+      status: "failed",
+      outcome: "system-observation-failed",
+      observationFailure: "windows-timed-out",
+    };
+    raw.observation = { retries: 3, recovered: 2 };
+    const result = assertPublic(publicResult(raw));
+    expect(result.steps[2]).toMatchObject({
+      outcome: "system-observation-failed",
+      observationFailure: "windows-timed-out",
+    });
+    expect(result.observation).toEqual({ retries: 3, recovered: 2 });
+    raw.steps[2]!.observationFailure = seeded("osascript");
+    expect(publicResult(raw).steps[2]!.observationFailure).toBe("unlisted");
+  });
+});
 
 describe("Packaged first run pictures", () => {
   it("recognises the screens the walk captures, a sheet before what is under it", () => {
