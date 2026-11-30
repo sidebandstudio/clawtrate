@@ -817,6 +817,22 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     expect(run.armed()).toEqual([]);
   });
 
+  it("F-368 their end is found though no state came since their start, and a change made then ends them too", async () => {
+    for (const ending of ["timer", "change"] as const) {
+      const run = await host({ file: night, at: at(21) });
+      run.notifications.update(state(tasks()), true);
+      // Asked before they began, and still waiting; nothing comes all night.
+      run.notifications.update(state(asked()), true);
+      expect(run.shown).toHaveLength(2);
+      if (ending === "timer") run.fire(at(8, 0, 31));
+      else {
+        run.clock.at = at(2);
+        await run.notifications.setQuiet({ ...NIGHT, on: false });
+      }
+      expect(run.shown).toHaveLength(4);
+    }
+  });
+
   it("F-368 they begin at the start's exact minute, with no timer of their own", async () => {
     const run = await host({ file: night, at: at(21, 59) });
     run.notifications.update(state(tasks()), true);

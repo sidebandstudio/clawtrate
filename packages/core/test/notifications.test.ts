@@ -955,7 +955,7 @@ describe("quiet hours (section 7)", () => {
       marlow: [
         task(A, { status: "waiting", waitingFor: "approval", updatedAt: 5 }),
         // Answered meanwhile, finished meanwhile, failed meanwhile: nothing to say.
-        task("agent:marlow:answered", { status: "running" }),
+        task("agent:marlow:answered", { status: "running", waitingFor: "question" }),
         task("agent:marlow:finished", { status: "done" }),
         task("agent:marlow:failed", { status: "failed" }),
       ],
