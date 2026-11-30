@@ -30,6 +30,11 @@ export function settingValueWords(value: SettingValue, set = true): string {
   return JSON.stringify(value);
 }
 
+/** A value the foot kept: "something else" when it is neither a switch's nor a listed choice's. */
+export function readValueWords(read: ReadValue): string {
+  return read.other ? "something else" : settingValueWords(read.value, read.set);
+}
+
 /** Names joined as a person says them: "A", "A and B", "A, B and C". */
 export function joinNames(names: readonly string[]): string {
   if (names.length < 2) return names[0] ?? "";
@@ -54,7 +59,7 @@ export function saveLine(save: SettingsSave, version: string | null | undefined)
       return save.current
         .map(
           (each) =>
-            `Saved, but ${each.label} is now ${settingValueWords(each.value, each.set)}: it was changed on another device since.`,
+            `Saved, but ${each.label} is now ${readValueWords(each)}: it was changed on another device since.`,
         )
         .join(" ");
     case "notApplied":
@@ -82,7 +87,7 @@ function SinceRow({
   disabled: boolean;
   onKeep: (keep: "mine" | "theirs") => void;
 }) {
-  const theirs = settingValueWords(since.value, since.set);
+  const theirs = readValueWords(since);
   return (
     <div className="b-settings-since" data-testid="settings-since">
       <span>

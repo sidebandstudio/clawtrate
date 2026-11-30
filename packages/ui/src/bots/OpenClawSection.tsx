@@ -7,6 +7,7 @@
 import { type AccountsState, type Bot, type ConnectionState, type HostInfo } from "@clawtrate/core";
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { SectionView } from "./AccountsSection.tsx";
+import { ALL_SETTINGS_NAME, useAllSettingsPart } from "./AllSettings.tsx";
 import { useModelsSection } from "./ModelsSection.tsx";
 import { useSettingsFoot } from "./SettingsFoot.tsx";
 
@@ -107,12 +108,17 @@ export function useOpenClawSection(options: {
   toNav: ReactNode;
   showGatewayBot?: boolean;
 }): SectionView {
-  // Every part's hook runs on every render, so a part can be added without moving the others.
+  const [current, setCurrent] = useState("models");
+  // Every part's hook runs on every render, so a part can be added without moving the others. All
+  // OpenClaw settings reads the gateway's schema only while its tab is the one shown.
   const models = useModelsSection(options);
+  const all = useAllSettingsPart({ ...options, active: current === "all" });
   // Changes that restart OpenClaw wait together under every part, for one Save and restart.
   const gathered = useSettingsFoot(options);
-  const parts: OpenClawPart[] = [{ id: "models", label: "Models", view: models }];
-  const [current, setCurrent] = useState(parts[0]!.id);
+  const parts: OpenClawPart[] = [
+    { id: "models", label: "Models", view: models },
+    { id: "all", label: ALL_SETTINGS_NAME, view: all },
+  ];
   const shown = parts.find((part) => part.id === current) ?? parts[0]!;
   const tabs = <PartTabs parts={parts} current={shown.id} onChoose={setCurrent} />;
   return {
