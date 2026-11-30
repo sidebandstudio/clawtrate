@@ -25,17 +25,17 @@ export const NOT_A_PICTURE = "This isn't a picture this app opens.";
 export const TOO_LARGE = "This picture is larger than this app opens.";
 export const NOT_NOW = "Try again in a moment.";
 
-const PNG_START = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-/** The `IEND` chunk: a length of 0, its type and its CRC, the last twelve bytes of a whole PNG. */
-const PNG_END = [0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82];
+/** How a PNG begins, and its `IEND` chunk (a length of 0, its type and its CRC), how one ends. */
+const PNG_START = "89504e470d0a1a0a";
+const PNG_END = "0000000049454e44ae426082";
 
-/** Whether the bytes begin as a PNG and end with its `IEND` chunk. */
+/** Whether the bytes begin as a PNG and end with its `IEND` chunk, as their last twelve bytes. */
 export function isWholePng(bytes: Uint8Array): boolean {
-  if (bytes.length < PNG_START.length + PNG_END.length) return false;
-  const end = bytes.length - PNG_END.length;
+  const hex = (from: number, to: number) => Buffer.from(bytes.subarray(from, to)).toString("hex");
   return (
-    PNG_START.every((byte, at) => bytes[at] === byte) &&
-    PNG_END.every((byte, at) => bytes[end + at] === byte)
+    bytes.length >= 20 &&
+    hex(0, 8) === PNG_START &&
+    hex(bytes.length - 12, bytes.length) === PNG_END
   );
 }
 

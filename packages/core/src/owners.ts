@@ -740,6 +740,7 @@ export function ownerRows(viewers: number): Record<string, number> {
   add(VIEWER_OWNERS, viewers);
   add(ATTACHMENT_OWNERS, 1);
   add(SAVE_OWNERS, 1);
+  add(OPENED_PICTURE_OWNERS, 1);
   add(UPDATE_PREFERENCE_OWNERS, 1);
   return rows;
 }

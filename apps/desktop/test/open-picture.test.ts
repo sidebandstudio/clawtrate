@@ -168,6 +168,7 @@ describe("a picture opened in the default app", () => {
     const more = pictures.open({ name: "one more.png", data: buffer(PNG) });
     expect(await settled(more)).toBe(true);
     expect(await more).toEqual({ status: "failed", message: NOT_NOW });
+    expect(NOT_NOW).toBe("Try again in a moment.");
     const large = pictures.open({ name: "large.png", data: new ArrayBuffer(5_242_881) });
     expect(await settled(large)).toBe(true);
     expect(await large).toEqual({ status: "failed", message: TOO_LARGE });
