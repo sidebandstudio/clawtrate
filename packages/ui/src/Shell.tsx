@@ -62,6 +62,7 @@ import { firstBotModel } from "./bots/words.ts";
 import { FullControlOffer } from "./FullControl.tsx";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
 import { copyOffer, copyUnavailable } from "./bots/copy-words.ts";
+import { importUnavailable } from "./bots/file-words.ts";
 import { DuplicateBot } from "./bots/DuplicateBot.tsx";
 import { ExportBot } from "./bots/ExportBot.tsx";
 import { ImportBot } from "./bots/ImportBot.tsx";
@@ -1159,6 +1160,7 @@ export function Shell({
           onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
           onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
           onImportBot={() => setImporting(true)}
+          importReason={importUnavailable(copyOffer(state.connection, info))}
           duplicateReason={(name) => copyUnavailable(name, copyOffer(state.connection, info))}
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}

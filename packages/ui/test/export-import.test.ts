@@ -14,6 +14,7 @@ import {
   settingsRow,
   shownBytesKey,
   sizeRefusal,
+  importUnavailable,
 } from "../src/bots/file-words.ts";
 
 const read = (over: Partial<BotExportRead> = {}): BotExportRead => ({
@@ -215,5 +216,15 @@ describe("F-265 the review of what Add Bot will create", () => {
     expect(refusedRest(sizeRefusal(6_200_000))).toBe(
       "It is 6.2 MB, and a Clawtrate bot file holds at most 5 MB. Nothing in it was used.",
     );
+  });
+});
+
+describe("F-265 Import a bot… below admin", () => {
+  it("F-265 it is shown and not offered, with its reason; offered only with admin", () => {
+    expect(importUnavailable("needs-admin")).toBe("Importing a bot needs admin access.");
+    expect(importUnavailable("offline")).toBe(
+      "Not connected to the gateway. Importing a bot needs the connection.",
+    );
+    expect(importUnavailable("ready")).toBeNull();
   });
 });

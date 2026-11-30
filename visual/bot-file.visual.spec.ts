@@ -165,16 +165,19 @@ test.describe("behaviour", () => {
     await expect(dialog.getByRole("button", { name: "Try again" })).toBeVisible();
   });
 
-  test("F-265: without admin the whole file can be read, and Add Bot waits for admin", async ({
+  test("F-265: below admin, Import a bot… is shown and not offered, with its reason", async ({
     page,
   }) => {
-    const dialog = await openImport(page, "access=read");
-    await dialog.getByTestId("import-input").setInputFiles(asFile(FILE));
-    await expect(dialog.getByRole("heading", { name: "Add Wren?" })).toBeVisible();
-    await expect(dialog.getByTestId("admin-bar")).toContainText(
-      "Adding a bot needs admin access. You can read the whole file here first.",
-    );
-    await expect(dialog.getByTestId("import-add")).toBeDisabled();
+    await openFixture(page, "scene=main&access=read", "dark");
+    await showList(page);
+    await page
+      .getByRole("button", { name: /Open the gateway menu\.$/ })
+      .last()
+      .click();
+    const item = page.getByRole("menuitem", { name: "Import a bot…" });
+    await expect(item).toBeDisabled();
+    await expect(item).toHaveAccessibleDescription("Importing a bot needs admin access.");
+    await expect(page.getByTestId("import-bot")).toHaveCount(0);
   });
 
   test("F-265: a picture at an outside address is refused without being opened", async ({

@@ -570,6 +570,7 @@ export function Rail({
   onNewBot,
   onDuplicateBot = null,
   duplicateReason = () => null,
+  importReason = null,
   onExportBot = null,
   onImportBot = null,
   inert,
@@ -628,8 +629,10 @@ export function Rail({
   duplicateReason?: (name: string) => string | null;
   /** "Export…" in a bot's menu (section 25): it only reads, so every tier has it. */
   onExportBot?: ((bot: Bot) => void) | null;
-  /** "Import a bot…" in the gateway menu and the "+" menu: reading a file changes nothing. */
+  /** "Import a bot…" in the gateway menu and the "+" menu (section 25). */
   onImportBot?: (() => void) | null;
+  /** Why Import a bot… isn't offered on this connection; null when it is. */
+  importReason?: string | null;
   inert: boolean;
   /** The connection writes: the rail offers New task and every task and arrangement action. */
   interactive?: boolean;
@@ -1460,6 +1463,7 @@ export function Rail({
             kind: "item",
             label: "Import a bot…",
             icon: <FileIcon />,
+            ...(importReason ? { disabled: true, note: importReason } : {}),
             onSelect: () => {
               closeMenu(true);
               onImportBot();
@@ -2493,6 +2497,7 @@ export function Rail({
                     kind: "item" as const,
                     label: "Import a bot…",
                     icon: <FileIcon />,
+                    ...(importReason ? { disabled: true, note: importReason } : {}),
                     onSelect: () => {
                       closeMenu(true);
                       onImportBot();

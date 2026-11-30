@@ -249,6 +249,13 @@ export function settingsRow(
 export const NOT_CREATED_TITLE = "Not created · a Clawtrate file never carries these";
 export const NO_ACCOUNT_LINE =
   "Nor any account binding or sign-in store: the gateway chooses one of the provider's accounts for each run.";
-export const ADD_NEEDS_ADMIN =
-  "Adding a bot needs admin access. You can read the whole file here first.";
+export const ADD_NEEDS_ADMIN = "Adding a bot needs admin access.";
+
+/** Why Import a bot… isn't offered, in the menu's note: it adds a bot, so it needs admin. */
+export function importUnavailable(offer: CopyOffer): string | null {
+  if (offer === "offline")
+    return "Not connected to the gateway. Importing a bot needs the connection.";
+  if (offer === "needs-admin") return "Importing a bot needs admin access.";
+  return null;
+}
 export const IMPORT_FROM = "the bot the file came from";

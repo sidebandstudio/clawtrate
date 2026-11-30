@@ -1,8 +1,8 @@
 // Export and import against two development gateways (docs/parity.md F-049, F-265): a bot of this
 // spec's own on this run's instance, exported from its settings by a read-only page as the
 // browser's download, the file read back; then that file imported on the accounts instance by a
-// second page, which reads the whole review read-only, gets admin from Add Bot's access bar and
-// adds the bot. Each setting is read back from the second gateway's side. Only bots this spec
+// second page, which finds Import a bot… not offered read-only, gets admin from a bot's settings'
+// access bar, reviews the file and adds the bot. Each setting is read back from the second gateway's side. Only bots this spec
 // made are written, on either instance.
 import { expect, type Browser, type Page } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
@@ -215,11 +215,30 @@ test("F-265: the file is imported on a second gateway after the review, each set
   expect(exported, "the exported file").toBeTruthy();
   const side = sides.target;
   const page = side.page!;
-  await page
-    .getByRole("button", { name: /Open the gateway menu\.$/ })
-    .last()
-    .click();
-  await page.getByRole("menuitem", { name: "Import a bot…" }).click();
+  const gatewayMenu = () =>
+    page
+      .getByRole("button", { name: /Open the gateway menu\.$/ })
+      .last()
+      .click();
+  // Read-only: Import a bot… is shown and not offered; a bot's settings' access bar gets admin.
+  await gatewayMenu();
+  const item = page.getByRole("menuitem", { name: "Import a bot…" });
+  await expect(item).toBeDisabled();
+  await expect(item).toHaveAccessibleDescription("Importing a bot needs admin access.");
+  await page.keyboard.press("Escape");
+  await page.getByTestId("bot").first().click();
+  if (!(await page.getByTestId("work-panel").isVisible()))
+    await page.keyboard.press("ControlOrMeta+\\");
+  await page.getByRole("tab", { name: "Settings" }).click();
+  const ask = page.getByRole("button", { name: "Request admin access" });
+  await ask.first().click();
+  await expect
+    .poll(() => devGateway(side.instance, "approve"), { timeout: 30_000, intervals: [1000] })
+    .toMatch(/^Approved /m);
+  await expect(ask).toHaveCount(0, { timeout: 30_000 });
+  await gatewayMenu();
+  await expect(item).toBeEnabled();
+  await item.click();
   const dialog = page.getByTestId("import-bot");
   await dialog.getByTestId("import-input").setInputFiles({
     name: `wren-${STAMP}.clawtrate-bot.json`,
@@ -232,12 +251,6 @@ test("F-265: the file is imported on a second gateway after the review, each set
   });
   // Nothing was made by reading it.
   expect((await bots(side)).some((agent) => agent.name === NAME)).toBe(false);
-  // Read-only: Add Bot waits for admin, asked for by its bar.
-  await expect(dialog.getByTestId("import-add")).toBeDisabled();
-  await dialog.getByRole("button", { name: "Request admin access" }).click();
-  await expect
-    .poll(() => devGateway(side.instance, "approve"), { timeout: 30_000, intervals: [1000] })
-    .toMatch(/^Approved /m);
   await expect(dialog.getByTestId("import-add")).toBeEnabled({ timeout: 30_000 });
   await dialog.getByTestId("import-add").click();
   await expect(
