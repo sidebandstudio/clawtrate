@@ -34,13 +34,16 @@ still notifies, and choosing a notification opens the window.
 
 ## 2. Shared rules
 
-- **Title:** the bot's name. **Text:** the task's name on the first line when the task has one (a
-  bot's main conversation has none), then one of four fixed sentences (section 3).
+- **Title:** the bot's name, taken only from a bot list read on the connection the task's rows were
+  read on; otherwise "Clawtrate", and nothing of another gateway's. **Text:** the task's name on the
+  first line when the task has one (a bot's main conversation has none), then one of four fixed
+  sentences (section 3).
 - **No words of a bot or of a gateway.** A notification is drawn by the system outside the app, on a
   locked screen too, and a line of a conversation can hold anything: it carries no reply, no
-  question and no failure's words. The bot's name and the task's name are made one line (control
-  characters and line breaks become spaces) and cut to 120 characters; the text as a whole is at
-  most 144.
+  question and no failure's words. The bot's name and the task's name lose every format character
+  (direction overrides and isolates, zero-width marks), are made one line (control characters and
+  line breaks become spaces) and cut to 120 characters; a name with nothing left is as none. The
+  text as a whole is at most 144.
 - **One notification per event.** A task notifies when its status moves, not while it stays. A run
   that ends and asks at once gives one notification, the one that needs the person: a "Finished."
   waits 1.5 s, and is let go the moment its task's status changes at all (waiting, failed, running
@@ -56,6 +59,9 @@ still notifies, and choosing a notification opens the window.
   notifies. What a read brings, the list read on connecting or connecting again, or a read to catch
   up (the questions and approvals waiting), never does: no burst of old questions after the computer
   wakes.
+- **What came before the switches were read is the starting point.** A state that arrives while
+  the saved switches load is what the first state after them is compared with: nothing from before
+  notifies, and nothing after it is lost.
 - Words follow `visual-language.md`: plain, short, a full stop at the end of a sentence.
 
 ## 3. What notifies
@@ -85,9 +91,11 @@ Never notifies:
 
 Choosing it brings the app forward, or opens its window, and opens that task, on the gateway it came
 from: the same as choosing the task in the sidebar. The notification names the task by its key and
-its session's id; if the key now belongs to another conversation, or the task is gone, nothing
-opens. When the event has a card (a question, an
-approval), the conversation scrolls to the oldest card that waits and focuses it, as "Review" and ⌘J
+its session's id. The host hands it to the window only while the engine's state still has that
+task: the same gateway, its rows read on the connection open now, and the key still holding that
+session. The window opens it as that session, so a list a moment behind never shows the key's newer
+conversation in its place. If the key now belongs to another conversation, or the task is gone,
+nothing opens. When the event has a card (a question, an approval), the conversation scrolls to the oldest card that waits and focuses it, as "Review" and ⌘J
 do. If the app is on another gateway by then, it comes forward and opens nothing. A notification is
 let go once chosen or closed; the host keeps at most 16 shown at once for their choice, the oldest
 closed first.
@@ -99,7 +107,9 @@ Memory. It is on for every bot. Turning it off stops that bot's notifications on
 else changes (the sidebar's marks and the dock's count stay).
 
 The choice is kept on this device, in the desktop app's own settings, until the gateway can keep it
-(a plugin, section 7). The "i" beside the name says so: "Kept on this device." There is no
+(a plugin, section 7). The file is read only when it is an ordinary file (a link, a folder or a
+pipe is as none), and within 3 s of start (`MAX_NOTIFICATION_READ_MS`): past that, every bot is on
+for this launch, and nothing waits on the read. The "i" beside the name says so: "Kept on this device." There is no
 paragraph under the switch.
 
 The row is shown only where the host notifies: the desktop app. The web preview and the iPhone app
@@ -130,6 +140,10 @@ the mark goes.
 - **Keeping the switch on the gateway**, with the person's preferences, so every device of theirs
   shares it: needs a plugin (F-202's gateway half). Until then the choice is this device's.
 - **The phone**: push is #77 and #108.
+- **A completion learned while reconnecting to the same gateway** stays silent, as any read does;
+  the task's next move notifies.
+- **A task the gateway names no session for** makes no notification, since choosing it couldn't
+  prove it opens that task.
 
 ## 8. For builders
 
@@ -138,9 +152,10 @@ the mark goes.
   notifier that holds the previous state and the 1.5 s wait (`createNotifier`). Tests:
   `packages/core/test/notifications.test.ts`.
 - `apps/desktop/src/main/notifications.ts`: the switch kept in `notifications.json` in the app's
-  settings folder (read and changed only after the saved file is read; staged in a file made new
-  each time, never through a link, and never larger than it may be read), the system's answer, the
-  pending choice, and the four channels the window uses, each answering only the app's own page
+  settings folder (read only from an ordinary file, within `MAX_NOTIFICATION_READ_MS`, and changed
+  only after that; staged in a file made new each time, never through a link, and never larger
+  than it may be read), the system's answer, the pending choice (handed over only while it still
+  names that very task, `noticeStillOpens`), and the four channels the window uses, each answering only the app's own page
   (`serveNotifications`); the system's notification behind `SystemNotifier`, so tests use a
   stand-in. The engine says whether a state comes from an event as it happens
   (`ClawtrateClient.handlingEvent`). `index.ts` wires Electron's `Notification` to it, and
@@ -149,6 +164,6 @@ the mark goes.
 - The bridge gains `notifications` (`DesktopNotifications`), present only on the desktop; the fixture
   has a stand-in whose state the pictures choose.
 - `packages/ui/src/bots/NotificationsRow.tsx`: the row. `Shell.tsx` reports the bot on screen and
-  opens a chosen task; `Conversation.tsx` brings its card into view.
+  opens a chosen task as its session (`shownConversation` in `selection.ts`); `Conversation.tsx` brings its card into view.
 - A system notification cannot be pictured in the fixture; the pictures show the row on and with the
   system off.

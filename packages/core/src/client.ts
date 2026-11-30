@@ -9591,7 +9591,20 @@ export class ClawtrateClient {
    */
   private applyBots(result: unknown): void {
     const shownBefore = this.state.bots;
-    this.store.update((state) => ({ ...state, bots: mapAgents(result) }));
+    // Where the list was read, as `tasksRead` says of the tasks: a notification names a bot only
+    // from a list read on the connection its task was read on.
+    this.store.update((state) => ({
+      ...state,
+      bots: mapAgents(result),
+      discovery: {
+        ...state.discovery,
+        botsRead: {
+          gatewayId: state.connection.gatewayId,
+          target: this.target,
+          connectedAt: state.connection.connectedAt,
+        },
+      },
+    }));
     this.botNames.onBots(this.state.bots);
     // Every id the gateway lists, system agents and bots past the display cap included.
     const listed = rosterIds(result);
@@ -12562,12 +12575,19 @@ export class ClawtrateClient {
       read.target === this.target &&
       read.connectedAt === this.state.connection.connectedAt;
     const { discovery, accounts } = this.state;
-    if (!here(discovery.tasksRead) && !here(accounts.readOn)) return;
+    const botsHere = here(discovery.botsRead ?? null);
+    if (!here(discovery.tasksRead) && !botsHere && !here(accounts.readOn)) return;
     this.store.update((state) => ({
       ...state,
-      discovery: here(state.discovery.tasksRead)
-        ? { ...state.discovery, tasksRead: { ...state.discovery.tasksRead!, gatewayId: id } }
-        : state.discovery,
+      discovery: {
+        ...state.discovery,
+        ...(here(state.discovery.tasksRead)
+          ? { tasksRead: { ...state.discovery.tasksRead!, gatewayId: id } }
+          : {}),
+        ...(here(state.discovery.botsRead ?? null)
+          ? { botsRead: { ...state.discovery.botsRead!, gatewayId: id } }
+          : {}),
+      },
       accounts: here(state.accounts.readOn)
         ? { ...state.accounts, readOn: { ...state.accounts.readOn!, gatewayId: id } }
         : state.accounts,

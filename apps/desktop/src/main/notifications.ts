@@ -4,13 +4,16 @@
 // the window takes it. The system's own notification is behind `SystemNotifier`, so a test uses a
 // stand-in and never shows a real one.
 
-import { rename, rm, stat, readFile, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, rename, rm, writeFile } from "node:fs/promises";
 import {
   createNotifier,
   MAX_NOTICES_SHOWN,
   MAX_NOTIFICATION_FILE_BYTES,
+  MAX_NOTIFICATION_READ_MS,
   MAX_NOTIFICATIONS_OFF,
   MAX_NOTIFY_BOT_ID_CHARS,
+  noticeStillOpens,
   type NoticeState,
   type NoticeTarget,
   type NotificationsSnapshot,
@@ -80,6 +83,8 @@ export function startNotifications(options: {
   platform: string;
   /** The app's window has the keyboard. */
   focused(): boolean;
+  /** The engine's state as it is now. */
+  current(): NoticeState;
   setTimer(run: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
   /** The switches or the system's answer changed. */
@@ -151,17 +156,22 @@ export function startNotifications(options: {
   });
 
   // Nothing is compared until the switches are read: a bot switched off stays off from the start.
-  const ready = options.file
-    .read()
-    .then(
-      (text) => {
-        off = readOff(text);
-      },
-      () => {},
-    )
-    .then(() => {
-      loaded = true;
-    });
+  // A state that comes meanwhile is the one the first after it is compared with, silently. A
+  // read that fails, or doesn't end within `MAX_NOTIFICATION_READ_MS`, leaves every bot on.
+  let early: NoticeState | null = null;
+  let loadedNow: () => void = () => {};
+  const ready = new Promise<void>((resolve) => (loadedNow = resolve));
+  const load = (text: string | null) => {
+    if (loaded) return;
+    loaded = true;
+    options.clearTimer(deadline);
+    off = readOff(text);
+    if (early) notifier.update(early, false);
+    early = null;
+    loadedNow();
+  };
+  const deadline = options.setTimer(() => load(null), MAX_NOTIFICATION_READ_MS);
+  options.file.read().then(load, () => load(null));
 
   // The switch change under way; the next one starts after it. The first waits for the read: a
   // press never writes from an empty list over the choices saved.
@@ -172,6 +182,7 @@ export function startNotifications(options: {
     /** Each new state of the engine; `live` when a gateway event made it (`createNotifier`). */
     update(state: NoticeState, live: boolean): void {
       if (loaded) notifier.update(state, live);
+      else early = state;
     },
     /** The switches and the system's answer, once the saved switches are read. */
     async get(): Promise<NotificationsSnapshot> {
@@ -206,13 +217,14 @@ export function startNotifications(options: {
     showing(raw: unknown): void {
       showing = raw === null ? null : parseBotId(raw);
     },
-    /** The notification the person chose, once. */
+    /** The notification the person chose, once, while it still names that very task. */
     take(): NoticeTarget | null {
       const target = pending;
       pending = null;
-      return target;
+      return target && noticeStillOpens(target, options.current()) ? target : null;
     },
     stop(): void {
+      early = null;
       notifier.stop();
       for (const handle of shown.splice(0)) handle.close();
     },
@@ -248,21 +260,30 @@ export function serveNotifications<Caller>(
 }
 
 /**
- * The switches' file in the app's settings folder: read whole when it is small enough, and never
- * written larger than it may be read, nor anywhere but its own place.
+ * The switches' file in the app's settings folder: read whole only when it is an ordinary file
+ * small enough, and never written larger than it may be read, nor anywhere but its own place.
  */
 export function notificationFileAt(path: string): NotificationFile {
   const staged = `${path}.partial`;
   return {
+    // Opened without following a link and without waiting on a pipe; anything but an ordinary
+    // file is as no file.
     async read() {
-      let size: number;
+      let file;
       try {
-        size = (await stat(path)).size;
+        file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOENT" || code === "ELOOP") return null;
         throw error;
       }
-      return size > MAX_NOTIFICATION_FILE_BYTES ? null : readFile(path, "utf8");
+      try {
+        const info = await file.stat();
+        if (!info.isFile() || info.size > MAX_NOTIFICATION_FILE_BYTES) return null;
+        return await file.readFile("utf8");
+      } finally {
+        await file.close();
+      }
     },
     // Written aside, then moved over the file: a write cut short never leaves half a file. The
     // staged file is made new each time: whatever is at its place, a link included, is removed

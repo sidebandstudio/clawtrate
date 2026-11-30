@@ -225,6 +225,7 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_NOTICE_LINE_CHARS` 120: a notification's title, and the task's name in its text
   - `MAX_NOTIFICATIONS_OFF` 64: bots whose notifications are off on this device
   - `MAX_NOTIFICATION_FILE_BYTES` 8400: the file that keeps them, read or written, counted after encoding
+  - `MAX_NOTIFICATION_READ_MS` 3000: the wait for that file at start, in milliseconds; past it every bot notifies for this launch
   - `MAX_NOTIFY_BOT_ID_CHARS` 128: the id of each of those bots, letters, digits, `_`, `.` and `-` only
   - `MAX_OUTCOME_LOOKUPS` 16: outcome lookups in flight
   - `MAX_STREAMS_PER_TASK` 2: streaming runs whose text is kept per task

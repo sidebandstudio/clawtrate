@@ -631,7 +631,7 @@ export function Shell({
         setPanel(false);
       }
       if (opening.card) arriveAtCard(opening.taskKey);
-      selection.selectTask(opening.botId, opening.taskKey);
+      selection.selectTask(opening.botId, opening.taskKey, null, opening.sessionId);
       openDetail();
       // Drawn again even when the task is already the one open, so its card is reached now.
       setNoticesChosen((count) => count + 1);

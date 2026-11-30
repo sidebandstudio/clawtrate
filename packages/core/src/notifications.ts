@@ -5,7 +5,7 @@
 // the system outside the app, on a locked screen too, so it carries no words of a bot or of a
 // gateway: the bot's name, the task's name and one of four fixed sentences.
 
-import type { ClawtrateState, Task } from "./types.ts";
+import type { ClawtrateState, ReadStamp, Task } from "./types.ts";
 
 /** The longest title or task name a notification carries, in characters; a longer one is cut with "…". */
 export const MAX_NOTICE_LINE_CHARS = 120;
@@ -26,6 +26,11 @@ export const MAX_NOTIFY_BOT_ID_CHARS = 128;
  */
 export const MAX_NOTIFICATION_FILE_BYTES =
   MAX_NOTIFICATIONS_OFF * (MAX_NOTIFY_BOT_ID_CHARS + 3) + 16;
+/**
+ * How long the desktop host waits for the saved switches at start, in milliseconds; past it the
+ * defaults stand for this launch (every bot on).
+ */
+export const MAX_NOTIFICATION_READ_MS = 3_000;
 /** How long a "Finished." waits to give way to a question, an approval or a failure of its task. */
 export const NOTICE_SETTLE_MS = 1_500;
 
@@ -90,11 +95,13 @@ export const NOTICE_WORDS = {
 export type NoticeState = Pick<ClawtrateState, "connection" | "discovery" | "bots" | "tasksByBot">;
 
 /**
- * A name as a notification carries it: control characters and line breaks made spaces, spaces
+ * A name as a notification carries it: every format character (direction overrides and
+ * isolates, zero-width marks) removed, control characters and line breaks made spaces, spaces
  * collapsed, cut to `max` characters with "…"; null when nothing is left.
  */
 export function noticeName(text: string, max = MAX_NOTICE_LINE_CHARS): string | null {
   const line = text
+    .replace(/\p{Cf}/gu, "")
     .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -117,21 +124,42 @@ export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
   return null;
 }
 
+/** Whether `read` was a read on the connection open now. */
+function readNow(state: NoticeState, read: ReadStamp | null | undefined): boolean {
+  const { connection } = state;
+  return (
+    read != null &&
+    read.gatewayId === connection.gatewayId &&
+    read.target === connection.target &&
+    read.connectedAt === connection.connectedAt
+  );
+}
+
 /**
  * The gateway whose task rows `state` shows, read on its connection as it is now; null when the
  * rows were kept from an earlier connection, or the app isn't connected to a gateway it knows.
  */
 function rowsReadOn(state: NoticeState): string | null {
   const { connection } = state;
-  const read = state.discovery.tasksRead;
   return connection.status === "connected" &&
     connection.gatewayId !== null &&
-    read !== null &&
-    read.gatewayId === connection.gatewayId &&
-    read.target === connection.target &&
-    read.connectedAt === connection.connectedAt
+    readNow(state, state.discovery.tasksRead)
     ? connection.gatewayId
     : null;
+}
+
+/**
+ * Whether a chosen notice still names that very task in `state`: on the gateway it came from,
+ * its rows read on the connection open now, and its key still holding that session.
+ */
+export function noticeStillOpens(target: NoticeTarget, state: NoticeState): boolean {
+  return (
+    rowsReadOn(state) === target.gatewayId &&
+    (state.tasksByBot[target.botId]?.some(
+      (each) => each.key === target.taskKey && each.sessionId === target.sessionId,
+    ) ??
+      false)
+  );
 }
 
 /**
@@ -155,6 +183,9 @@ export function noticesBetween(
     readBefore?.connectedAt !== read?.connectedAt
   )
     return [];
+  // A bot's name only from a bot list read on the connection its tasks were read on: else the
+  // app's own name, and nothing of another gateway's.
+  const named = readNow(after, after.discovery.botsRead);
   const notices: TaskNotice[] = [];
   for (const [botId, tasks] of Object.entries(after.tasksByBot)) {
     if (view.off.includes(botId)) continue;
@@ -168,7 +199,6 @@ export function noticesBetween(
       if (!was || was.sessionId !== task.sessionId) continue;
       const event = noticeEvent(was, task);
       if (!event) continue;
-      const bot = after.bots.find((each) => each.id === botId);
       const sentence = NOTICE_WORDS[event];
       const name = task.isMain
         ? null
@@ -183,7 +213,11 @@ export function noticesBetween(
         taskKey: task.key,
         sessionId: task.sessionId,
         card: event === "question" || event === "approval" ? event : null,
-        title: noticeName(bot?.name ?? "") ?? noticeName(botId) ?? "Clawtrate",
+        title: named
+          ? (noticeName(after.bots.find((each) => each.id === botId)?.name ?? "") ??
+            noticeName(botId) ??
+            "Clawtrate")
+          : "Clawtrate",
         body: name ? `${name}\n${sentence}` : sentence,
       });
     }

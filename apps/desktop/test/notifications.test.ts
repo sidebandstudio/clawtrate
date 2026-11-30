@@ -1,11 +1,12 @@
 // The desktop host's notifications with a stand-in for the system's: no real notification is
 // ever shown by a test.
 
-import { lstat, readFile, readlink, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readlink, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   MAX_NOTICES_SHOWN,
   MAX_NOTIFICATION_FILE_BYTES,
+  MAX_NOTIFICATION_READ_MS,
   MAX_NOTIFICATIONS_OFF,
   MAX_NOTIFY_BOT_ID_CHARS,
   type NoticeState,
@@ -40,12 +41,15 @@ function task(key: string, init: Partial<Task> = {}): Task {
   };
 }
 
-function state(tasks: Task[]): NoticeState {
+function state(tasks: Task[], gatewayId = GATEWAY): NoticeState {
   const tasksByBot: Record<string, Task[]> = {};
   for (const each of tasks) (tasksByBot[each.botId] ??= []).push(each);
   return {
-    connection: { status: "connected", gatewayId: GATEWAY, target: 1, connectedAt: 1 },
-    discovery: { tasksRead: { gatewayId: GATEWAY, target: 1, connectedAt: 1 } },
+    connection: { status: "connected", gatewayId, target: 1, connectedAt: 1 },
+    discovery: {
+      tasksRead: { gatewayId, target: 1, connectedAt: 1 },
+      botsRead: { gatewayId, target: 1, connectedAt: 1 },
+    },
     bots: [
       { id: "marlow", name: "Marlow" },
       { id: "pip", name: "Pip" },
@@ -75,6 +79,8 @@ async function host(
   const changes: NotificationsSnapshot[] = [];
   const written: string[] = [];
   let chosen = 0;
+  // The engine's state as it is now: the last one the host was given.
+  let now = state([]);
   const notifications = startNotifications({
     system: {
       show(text, events) {
@@ -95,13 +101,26 @@ async function host(
     },
     platform: "darwin",
     focused: () => options.focused ?? false,
+    current: () => now,
     setTimer: () => null,
     clearTimer: () => {},
     changed: (snapshot) => changes.push(snapshot),
     chosen: () => (chosen += 1),
   });
+  const update = notifications.update;
+  notifications.update = (next, live) => {
+    now = next;
+    update(next, live);
+  };
   await notifications.ready;
-  return { notifications, shown, changes, written, chosen: () => chosen };
+  return {
+    notifications,
+    shown,
+    changes,
+    written,
+    chosen: () => chosen,
+    engineNow: (next: NoticeState) => (now = next),
+  };
 }
 
 describe("the desktop host's notifications", () => {
@@ -144,6 +163,7 @@ describe("the desktop host's notifications", () => {
       },
       platform: "win32",
       focused: () => false,
+      current: () => state([]),
       setTimer: () => null,
       clearTimer: () => {},
       changed: () => {},
@@ -366,6 +386,7 @@ describe("the desktop host's notifications", () => {
       },
       platform: "darwin",
       focused: () => false,
+      current: () => state([]),
       setTimer: () => null,
       clearTimer: () => {},
       changed: () => {},
@@ -416,5 +437,103 @@ describe("the desktop host's notifications", () => {
     run.notifications.update(state([task("agent:marlow:b")]), true);
     run.notifications.update(state([asking("agent:marlow:b")]), true);
     expect(run.shown).toHaveLength(1);
+  });
+
+  it("F-207 a chosen notification is handed over only while it still names that very task", async () => {
+    for (const now of [
+      // The key holds another conversation now.
+      state([{ ...asking("agent:marlow:a"), sessionId: "s-new" }]),
+      // Gone from the list, or another gateway at the same address.
+      state([]),
+      state([asking("agent:marlow:a")], "d".repeat(64)),
+    ]) {
+      const run = await host();
+      run.notifications.update(state([task("agent:marlow:a")]), true);
+      run.notifications.update(state([asking("agent:marlow:a")]), true);
+      run.shown[0]!.events.chosen();
+      run.engineNow(now);
+      expect(run.notifications.take()).toBeNull();
+      // Taken once all the same: nothing is handed over later.
+      run.engineNow(state([asking("agent:marlow:a")]));
+      expect(run.notifications.take()).toBeNull();
+    }
+  });
+
+  it("F-202 the saved switches are read only from an ordinary file: a link or a folder is as none", async () => {
+    const dir = tempDir("clawtrate-notify-");
+    const path = join(dir, "notifications.json");
+    const elsewhere = join(dir, "elsewhere.json");
+    await writeFile(elsewhere, '{"off":["pip"]}');
+    await symlink(elsewhere, path);
+    expect(await notificationFileAt(path).read()).toBeNull();
+    const folder = join(dir, "folder.json");
+    await mkdir(folder);
+    expect(await notificationFileAt(folder).read()).toBeNull();
+    await writeFile(join(dir, "plain.json"), '{"off":["pip"]}');
+    expect(await notificationFileAt(join(dir, "plain.json")).read()).toBe('{"off":["pip"]}');
+  });
+
+  it("F-202 a read of the switches that doesn't end within MAX_NOTIFICATION_READ_MS leaves every bot on, and nothing waits on it", async () => {
+    const timers: { run: () => void; ms: number; cleared: boolean }[] = [];
+    const shown: string[] = [];
+    const writes: string[] = [];
+    let now = state([]);
+    const notifications = startNotifications({
+      system: { show: (text) => (shown.push(text.title), { close: () => {} }) },
+      // A read that never ends.
+      file: {
+        read: () => new Promise<string>(() => {}),
+        write: async (text) => void writes.push(text),
+      },
+      platform: "darwin",
+      focused: () => false,
+      current: () => now,
+      setTimer: (run, ms) => {
+        const timer = { run, ms, cleared: false };
+        timers.push(timer);
+        return timer;
+      },
+      clearTimer: (timer) => ((timer as (typeof timers)[number]).cleared = true),
+      changed: () => {},
+      chosen: () => {},
+    });
+    const read = notifications.get();
+    const pressed = notifications.setBot("pip", false);
+    expect(timers.map((each) => each.ms)).toEqual([MAX_NOTIFICATION_READ_MS]);
+    timers[0]!.run();
+    expect((await read).off).toEqual([]);
+    expect((await pressed).off).toEqual(["pip"]);
+    expect(writes).toEqual([JSON.stringify({ off: ["pip"] })]);
+    now = state([task("agent:marlow:a")]);
+    notifications.update(now, true);
+    now = state([asking("agent:marlow:a")]);
+    notifications.update(now, true);
+    expect(shown).toEqual(["Marlow"]);
+  });
+
+  it("F-204 a state that comes while the switches load is the one the first after them is compared with", async () => {
+    let answer: (text: string) => void = () => {};
+    const shown: string[] = [];
+    const notifications = startNotifications({
+      system: { show: (text) => (shown.push(text.body), { close: () => {} }) },
+      file: { read: () => new Promise<string>((done) => (answer = done)), write: async () => {} },
+      platform: "darwin",
+      focused: () => false,
+      current: () => state([]),
+      setTimer: () => null,
+      clearTimer: () => {},
+      changed: () => {},
+      chosen: () => {},
+    });
+    notifications.update(state([task("agent:marlow:a"), task("agent:pip:b")]), true);
+    notifications.update(state([task("agent:marlow:a"), asking("agent:pip:b")]), true);
+    answer("{}");
+    await notifications.ready;
+    // Nothing from before the load notifies.
+    expect(shown).toEqual([]);
+    // The first state after it is judged against the one that came meanwhile: Pip's approval
+    // was already there, Marlow's is new.
+    notifications.update(state([asking("agent:marlow:a"), asking("agent:pip:b")]), true);
+    expect(shown).toEqual(["Tidy the notes\nNeeds your approval."]);
   });
 });

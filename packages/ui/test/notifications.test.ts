@@ -19,6 +19,7 @@ import {
   notificationsNote,
   takeCardArrival,
 } from "../src/notify.ts";
+import { shownConversation } from "../src/selection.ts";
 
 const ON: NotificationsSnapshot = { off: [], system: "on", platform: "darwin" };
 
@@ -120,6 +121,17 @@ describe("what a chosen notification opens", () => {
         typeof noticeOpening
       >[1]),
     ).toBeNull();
+  });
+
+  it("F-207 opened as its session: a list a moment behind never selects the key's newer conversation", () => {
+    const main = { key: "agent:otto:main", botId: "otto", sessionId: "s-main" } as Task;
+    const opened = { key: "agent:otto:disk", botId: "otto", sessionId: "s-1" } as Task;
+    const newer = { ...opened, sessionId: "s-2" };
+    // The list the click was checked against still held s-1; the next holds the key's new one.
+    expect(shownConversation([main, opened], opened.key, null, main, "s-1")).toBe(opened);
+    expect(shownConversation([main, newer], opened.key, null, main, "s-1")).toBe(main);
+    // Opened any other way, a task is its key, as before.
+    expect(shownConversation([main, newer], opened.key, null, main)).toBe(newer);
   });
 
   it("F-207 its card is brought into view once, and only in its own task", () => {

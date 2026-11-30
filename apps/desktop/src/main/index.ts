@@ -766,6 +766,7 @@ async function main(): Promise<void> {
     file: notificationFileAt(join(userDir, "notifications.json")),
     platform: process.platform,
     focused: () => !!window && !window.isDestroyed() && window.isFocused(),
+    current: () => client.state,
     setTimer: (run, ms) => setTimeout(run, ms),
     clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
     changed(snapshot) {

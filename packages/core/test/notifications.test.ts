@@ -8,6 +8,7 @@ import {
   NOTICE_SETTLE_MS,
   NOTICE_WORDS,
   noticesBetween,
+  noticeStillOpens,
   type NoticeState,
   type NoticeView,
   type TaskNotice,
@@ -44,11 +45,14 @@ function state(
     read?: { gatewayId: string | null; connectedAt: number } | null;
     connectedAt?: number;
     botName?: string;
+    /** Where the bot list shown was read; by default where the rows were. */
+    botsRead?: { gatewayId: string | null; connectedAt: number } | null;
   } = {},
 ): NoticeState {
   const gatewayId = options.gatewayId === undefined ? GATEWAY : options.gatewayId;
   const connectedAt = options.connectedAt ?? 1;
   const read = options.read === undefined ? { gatewayId, connectedAt } : options.read;
+  const botsRead = options.botsRead === undefined ? read : options.botsRead;
   return {
     connection: {
       status: options.status ?? "connected",
@@ -57,7 +61,10 @@ function state(
       target: 1,
       connectedAt,
     },
-    discovery: { tasksRead: read && { ...read, target: 1 } },
+    discovery: {
+      tasksRead: read && { ...read, target: 1 },
+      botsRead: botsRead && { ...botsRead, target: 1 },
+    },
     bots: [
       { id: "marlow", name: options.botName ?? "Marlow" },
       { id: "pip", name: "Pip" },
@@ -157,6 +164,74 @@ describe("what notifies (docs/design/notifications.md, section 3)", () => {
       MAX_NOTICE_LINE_CHARS +
         1 +
         Math.max(...Object.values(NOTICE_WORDS).map((each) => each.length)),
+    );
+  });
+
+  it("F-204 names lose every format character; a name with nothing else is as none", () => {
+    const marks = "\u202e\u2066\u200b\u200d\u2069\u202c\ufeff\u00ad";
+    const [notice] = noticesBetween(
+      state(one(A, running(A, { title: `Pl${marks}an` })), { botName: `Mar${marks}low` }),
+      state(one(A, task(A, { status: "done", title: `Pl${marks}an` })), {
+        botName: `Mar${marks}low`,
+      }),
+      VIEW,
+    );
+    expect(notice?.title).toBe("Marlow");
+    expect(notice?.body).toBe("Plan\nFinished.");
+    // Nothing but marks: the bot is named by its id, and the task's name line is left out.
+    const [bare] = noticesBetween(
+      state(one(A, running(A, { title: marks })), { botName: marks }),
+      state(one(A, task(A, { status: "done", title: marks })), { botName: marks }),
+      VIEW,
+    );
+    expect(bare?.title).toBe("marlow");
+    expect(bare?.body).toBe("Finished.");
+  });
+
+  it("F-204 a bot's name only from a bot list read on the connection its task was read on; else Clawtrate", () => {
+    const before = state(one(A, running()));
+    // Another gateway answering at the same address listed its tasks and not its bots: the name
+    // shown is the earlier gateway's, so it isn't used.
+    for (const botsRead of [
+      { gatewayId: "b".repeat(64), connectedAt: 1 },
+      { gatewayId: GATEWAY, connectedAt: 0 },
+      { gatewayId: null, connectedAt: 1 },
+      null,
+    ]) {
+      const [notice] = noticesBetween(
+        before,
+        state(one(A, task(A, { status: "done" })), { botsRead }),
+        VIEW,
+      );
+      expect(notice?.title).toBe("Clawtrate");
+      expect(notice?.body).not.toContain("Marlow");
+    }
+    const [named] = noticesBetween(before, state(one(A, task(A, { status: "done" }))), VIEW);
+    expect(named?.title).toBe("Marlow");
+  });
+
+  it("F-207 a chosen notice still opens only while its gateway's rows are this connection's and its key holds that session", () => {
+    const target = {
+      gatewayId: GATEWAY,
+      botId: "marlow",
+      taskKey: A,
+      sessionId: `s-${A}`,
+      card: null,
+    };
+    expect(noticeStillOpens(target, state(one(A, running())))).toBe(true);
+    expect(noticeStillOpens(target, state(one(A, running(A, { sessionId: "s-new" }))))).toBe(false);
+    expect(noticeStillOpens(target, state({}))).toBe(false);
+    expect(noticeStillOpens(target, state(one(A, running()), { gatewayId: "b".repeat(64) }))).toBe(
+      false,
+    );
+    expect(
+      noticeStillOpens(
+        target,
+        state(one(A, running()), { read: { gatewayId: GATEWAY, connectedAt: 0 } }),
+      ),
+    ).toBe(false);
+    expect(noticeStillOpens(target, state(one(A, running()), { status: "disconnected" }))).toBe(
+      false,
     );
   });
 
@@ -433,7 +508,10 @@ describe("nothing across two gateways, and only what happens while connected (se
     gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-1" });
     gateway.handlers["agents.list"] = () => ({
       defaultId: "pip",
-      agents: [{ id: "pip" }, { id: "otto" }],
+      agents: [
+        { id: "pip", name: "Pip" },
+        { id: "otto", name: "Otto" },
+      ],
     });
     const rows = ["pip", "otto"].map((bot) => ({
       key: `agent:${bot}:main`,
@@ -486,6 +564,8 @@ describe("nothing across two gateways, and only what happens while connected (se
       expect(shown.map((each) => [each.botId, each.event, each.sessionId])).toEqual([
         ["otto", "approval", "s-otto"],
       ]);
+      // The bot list was read on this connection, as its tasks were: the bot's own name.
+      expect(shown[0]?.title).toBe("Otto");
     } finally {
       unsubscribe();
       client.stop();
