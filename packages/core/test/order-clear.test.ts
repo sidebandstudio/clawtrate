@@ -19,6 +19,7 @@ import {
   ORDER_CLEAR_WAIT_MS,
   providerNotListed,
   unconfirmedOrder,
+  UNLOCK_NEWER_READ_WAIT_MS,
   type AccountsState,
   type BotBinding,
   type OrderClear,
@@ -2443,5 +2444,156 @@ describe("F-592: the answer's wait", () => {
     });
     await engine3.clearOrder("press-0002", "otto", "acme", "acme:work", "unlock");
     expect(sent).not.toContain("models.authOrderSet");
+  });
+});
+
+describe("#1234: Unlock waits a moment for a newer read of the bot", () => {
+  /**
+   * Otto locked to Work and Unlock pressed, its own read held. Then a Check now whose read is held
+   * too (`newer`), sent after Unlock's own, and Unlock's read let go: Unlock now waits on the newer
+   * one. `answer` lets the newer read answer: as it is, with the order changed, or refused.
+   */
+  async function waiting(options: { older?: true } = {}) {
+    const ready = await locked();
+    const { client, fake, accounts, press } = ready;
+    const get = fake.gateway.handlers["config.get"]!;
+    const status = fake.gateway.handlers["models.authStatus"]!;
+    const own = deferred<void>();
+    const newer = deferred<void>();
+    let holdOwn = false;
+    let ownHeld = false;
+    let holdNewer = false;
+    let newerHeld = false;
+    let refuseNewer = false;
+    fake.gateway.handlers["config.get"] = async (params) => {
+      const answer = get(params);
+      if (holdOwn && !ownHeld) {
+        ownHeld = true;
+        await own.promise;
+      }
+      return answer;
+    };
+    fake.gateway.handlers["models.authStatus"] = async (params) => {
+      if (holdNewer && !newerHeld && (params as { agentId: string }).agentId === "otto") {
+        newerHeld = true;
+        await newer.promise;
+        if (refuseNewer) throw new GatewayError({ code: "INVALID_REQUEST", message: "refused" });
+      }
+      return status(params);
+    };
+    let check: Promise<void> | null = null;
+    let pressed: Promise<unknown>;
+    if (options.older) {
+      // A read sent before Unlock's own, still out when Unlock decides.
+      holdNewer = true;
+      check = client.checkLock("otto");
+      await until(() => newerHeld);
+      pressed = press();
+    } else {
+      holdOwn = true;
+      pressed = press();
+      await until(() => ownHeld);
+      holdNewer = true;
+      check = client.checkLock("otto");
+      await until(() => newerHeld);
+      own.resolve();
+    }
+    const sends = () => fake.gateway.calls("models.authOrderSet").length;
+    const answer = (how: "as-is" | "changed" | "refused") => {
+      if (how === "changed") fake.orders.otto = { acme: ["acme:home"] };
+      if (how === "refused") refuseNewer = true;
+      newer.resolve();
+    };
+    return { ...ready, client, accounts, pressed, check, sends, answer };
+  }
+
+  it("the newer read answers as Unlock read it: sent, once", async () => {
+    const { client, accounts, pressed, check, sends, answer } = await waiting();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(sends()).toBe(0);
+    expect(accounts().clear?.status).toBe("sending");
+    answer("as-is");
+    await check;
+    await pressed;
+    expect(sends()).toBe(1);
+    expect(accounts().clear?.status).not.toBe("unsent");
+    client.stop();
+  });
+
+  it("the newer read answers with the order changed: nothing is sent", async () => {
+    const { client, accounts, pressed, check, sends, answer } = await waiting();
+    answer("changed");
+    await check;
+    await pressed;
+    expect(sends()).toBe(0);
+    expect(accounts().clear?.status).toBe("moved");
+    client.stop();
+  });
+
+  it("the newer read is refused: nothing is sent, and today's words", async () => {
+    const { client, accounts, pressed, check, sends, answer } = await waiting();
+    answer("refused");
+    await check;
+    await pressed;
+    expect(sends()).toBe(0);
+    expect(accounts().clear).toMatchObject({ status: "unsent", error: unconfirmedOrder("unlock") });
+    client.stop();
+  });
+
+  it("the newer read still out when the wait runs out: nothing is sent, and today's words", async () => {
+    const { client, accounts, pressed, check, sends, answer } = await waiting();
+    const began = Date.now();
+    await pressed;
+    expect(Date.now() - began).toBeGreaterThanOrEqual(UNLOCK_NEWER_READ_WAIT_MS - 100);
+    expect(Date.now() - began).toBeLessThan(UNLOCK_NEWER_READ_WAIT_MS + 1_000);
+    expect(sends()).toBe(0);
+    expect(accounts().clear).toMatchObject({ status: "unsent", error: unconfirmedOrder("unlock") });
+    answer("as-is");
+    await check;
+    expect(sends()).toBe(0);
+    client.stop();
+  });
+
+  it("a second press during the wait doesn't stack: one send at most", async () => {
+    const { client, press, pressed, check, sends, answer } = await waiting();
+    await press();
+    answer("as-is");
+    await check;
+    await pressed;
+    expect(sends()).toBe(1);
+    client.stop();
+  });
+
+  it("a read sent before Unlock's own never delays it", async () => {
+    const { client, pressed, check, sends, answer } = await waiting({ older: true });
+    const began = Date.now();
+    await pressed;
+    expect(Date.now() - began).toBeLessThan(UNLOCK_NEWER_READ_WAIT_MS / 2);
+    expect(sends()).toBe(1);
+    answer("as-is");
+    await check;
+    client.stop();
+  });
+
+  it("another gateway during the wait: nothing is sent, and nothing is shown", async () => {
+    const { client, accounts, pressed, check, sends, answer } = await waiting();
+    (client as unknown as { accounts: AccountsEngine }).accounts.reset();
+    answer("as-is");
+    await check;
+    await pressed;
+    expect(sends()).toBe(0);
+    expect(accounts().clear).toBeNull();
+    client.stop();
+  });
+
+  it("the connection made again during the wait: nothing is sent", async () => {
+    const { client, pressed, check, sends, answer } = await waiting();
+    await client.connect({ url: URL_A });
+    await until(() => client.state.connection.status === "connected");
+    answer("as-is");
+    await check.catch(() => {});
+    await pressed;
+    expect(sends()).toBe(0);
+    client.stop();
   });
 });
