@@ -109,6 +109,8 @@ import {
 } from "../components/ActionCard.tsx";
 import { AskedLine, QuestionCard, type FieldRow } from "../components/QuestionCard.tsx";
 import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
+import { barAction, barBack, barTasks } from "../presentation/vertical-bar.ts";
+import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
 import { RunLine, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
@@ -1512,6 +1514,20 @@ export function Chat({
   };
 
   const taskCount = onTasks ? tasksUnderBot(state.tasksByBot[bot.id] ?? []).length : 0;
+  const vertical = useVerticalBar(!covered);
+  const back = redact(backLabel ?? `Back to ${bot.name}'s tasks`);
+  const openTasks =
+    onTasks &&
+    (() => {
+      Keyboard.dismiss();
+      onTasks();
+    });
+  const openInfo = canShowInfo
+    ? () => {
+        Keyboard.dismiss();
+        setInfo(true);
+      }
+    : undefined;
   const conversation = (
     <SafeAreaView
       pointerEvents={showingInfo ? "none" : "auto"}
@@ -1677,13 +1693,15 @@ export function Chat({
         )}
         <Top
           overlay
+          vertical={vertical}
           state={state}
           taskKey={task.key}
           retry={retry}
           bot={bot}
           taskInfoOpen={showingInfo}
           right={
-            onTasks && (
+            !vertical &&
+            openTasks && (
               <Button
                 label={`Tasks ${taskCount}`}
                 spoken={redact(`${bot.name}'s tasks, ${taskCount}`)}
@@ -1693,27 +1711,12 @@ export function Chat({
                   paddingHorizontal: S["space-3"],
                   minHeight: TOUCH.taskRow,
                 }}
-                onPress={() => {
-                  Keyboard.dismiss();
-                  onTasks();
-                }}
+                onPress={openTasks}
               />
             )
           }
-          onTaskInfo={
-            canShowInfo
-              ? () => {
-                  Keyboard.dismiss();
-                  setInfo(true);
-                }
-              : undefined
-          }
-          left={
-            <BackButton
-              label={redact(backLabel ?? `Back to ${bot.name}'s tasks`)}
-              onPress={onBack}
-            />
-          }
+          onTaskInfo={vertical ? undefined : openInfo}
+          left={!vertical && <BackButton label={back} onPress={onBack} />}
         />
       </View>
       <KeyboardAvoidingView behavior="padding">
@@ -1771,6 +1774,19 @@ export function Chat({
 
   return (
     <View style={{ flex: 1 }}>
+      {vertical && !showingInfo && (
+        <VerticalBar
+          actions={[
+            barBack(back, onBack),
+            ...(openTasks
+              ? [barTasks(taskCount, redact(`${bot.name}'s tasks, ${taskCount}`), openTasks)]
+              : []),
+            ...(openInfo
+              ? [barAction("title-pill", "info.circle", "Task info", "trailing", openInfo)]
+              : []),
+          ]}
+        />
+      )}
       {backSwipe ? (
         <BackLayer shown={!showingInfo} reveal={infoReveal}>
           <SwipeBack {...backSwipe} onBack={obscured ? undefined : onBack}>

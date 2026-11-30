@@ -31,6 +31,7 @@ import { Home } from "./screens/Home.tsx";
 import { NewTask } from "./screens/NewTask.tsx";
 import { Search, type SearchTarget } from "./screens/Search.tsx";
 import { GatewayFeedback, GatewaysPage, useGatewayStatus } from "./screens/Gateways.tsx";
+import { VerticalBarScope, useVerticalBar } from "./components/VerticalBar.tsx";
 import { Button } from "./components/ui.tsx";
 import { Settings } from "./screens/Settings.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "./components/SwipeBack.tsx";
@@ -93,6 +94,7 @@ function Screens() {
   const [readProfile] = useState(createProfileReader);
   const [addressOpen, setAddressOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsInBar = useVerticalBar(settingsOpen);
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
   // What this phone has read, by gateway: the gateway's unread marks need write to change.
   const { seen, onRead } = usePhoneReads(state, READS_STORE, reads);
@@ -593,8 +595,21 @@ function Screens() {
           </BackLayer>
         ),
         list && (
-          <View key="list" style={place("list")}>
-            {list}
+          <View
+            key="list"
+            style={place("list")}
+            pointerEvents={settingsInBar ? "none" : "auto"}
+            accessibilityElementsHidden={settingsInBar}
+          >
+            <VerticalBarScope
+              active={
+                !settingsOpen &&
+                show.chat !== "task" &&
+                !(shown.name === "profile" && shown.page === "files")
+              }
+            >
+              {list}
+            </VerticalBarScope>
           </View>
         ),
         profile && profileBot && profileKey && sameRoutineGateway(profile, state.connection) && (

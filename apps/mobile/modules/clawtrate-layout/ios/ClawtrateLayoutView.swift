@@ -100,6 +100,7 @@ final class ClawtrateLayoutView: ExpoView {
       "hasHinge": hasHinge,
       "sizeClass": regular ? "regular" : "compact",
       "verticalBarEdge": barEdge,
+      "nativeBar": ClawtrateVerticalBar.isInstalled(in: window),
       "safeArea": [
         "top": insets.top, "bottom": insets.bottom, "left": insets.left, "right": insets.right,
       ],

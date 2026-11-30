@@ -30,6 +30,7 @@
     },
     "plugins": [
       "./config/with-switcher-privacy.mjs",
+      "./config/with-vertical-bar.mjs",
       "expo-secure-store",
       [
         "expo-image-picker",

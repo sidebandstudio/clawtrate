@@ -5,6 +5,8 @@
 // Disconnect, which keeps the pairing, Reconnect, and Use another gateway, which
 // forgets this one. Conversation and Advanced hold device settings.
 
+import { barAction, barBack } from "../presentation/vertical-bar.ts";
+import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import type { ClawtrateState, UsagePeriod } from "@clawtrate/core";
 import { isCleartext, scopeWords } from "../presentation/connect-words.ts";
 import {
@@ -199,6 +201,7 @@ export function Settings({
   } | null>(null);
   const [settingsReveal, setSettingsReveal] = useState<BackReveal | null>(null);
   const reduceMotion = useReduceMotion(true);
+  const vertical = useVerticalBar();
   if (!visible && (usage || licenses || showGateways)) {
     setShowGateways(false);
     setUsage(null);
@@ -212,7 +215,8 @@ export function Settings({
     onClose();
   };
   const back = () => {
-    if (usage?.botId) setUsage({ ...usage, botId: null });
+    if (showGateways) setShowGateways(false);
+    else if (usage?.botId) setUsage({ ...usage, botId: null });
     else {
       setUsage(null);
       setLicenses(false);
@@ -232,7 +236,7 @@ export function Settings({
         gap: S["space-3"],
       }}
     >
-      {backLabel && (
+      {!vertical && backLabel && (
         <RoundButton
           label={backLabel}
           onPress={back}
@@ -244,7 +248,7 @@ export function Settings({
       <Txt size={22} weight="strong" accessibilityRole="header" style={{ flex: 1 }}>
         {title}
       </Txt>
-      {canClose && (
+      {!vertical && canClose && (
         <RoundButton label={W.close} onPress={close} testID="settings-close">
           <CloseIcon color={c.text} />
         </RoundButton>
@@ -429,6 +433,113 @@ export function Settings({
       />
     </SafeAreaView>
   );
+  const backAction = showGateways
+    ? barBack("Back to Settings", back, "gateways-back")
+    : licenses
+      ? barBack(W.title, back, "licenses-back")
+      : usage
+        ? barBack(usage.botId === null ? W.title : USAGE_TITLE, back, "usage-back")
+        : null;
+  const content = (
+    <View
+      style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]}
+      accessibilityViewIsModal={vertical}
+      onAccessibilityEscape={vertical ? close : undefined}
+    >
+      {vertical && (
+        <VerticalBar
+          actions={[
+            ...(backAction ? [backAction] : []),
+            ...(!showGateways
+              ? [
+                  barAction(
+                    "settings-close",
+                    "xmark",
+                    W.close,
+                    backAction ? "pinned" : "leading",
+                    close,
+                  ),
+                ]
+              : []),
+          ]}
+        />
+      )}
+
+      {(!licenses || settingsReveal) && (
+        <BackLayer
+          style={split ? { ...StyleSheet.absoluteFill, width: split.list.width } : undefined}
+          shown={settingsShown}
+          reveal={settingsReveal}
+        >
+          {settingsPage}
+        </BackLayer>
+      )}
+      {showGateways && (
+        <SwipeBack page="gateways" onBack={back} onPreview={setSettingsReveal}>
+          <GatewaysPage
+            connection={connection}
+            inSettings
+            fullScreen={fullScreen}
+            vertical={vertical}
+            onBack={back}
+            onSwitch={close}
+            onAdd={onAddGateway}
+          />
+        </SwipeBack>
+      )}
+      {licenses && (
+        <SwipeBack page="licenses" onBack={back} onPreview={setSettingsReveal}>
+          <SafeAreaView edges={outerEdges} style={{ flex: 1 }}>
+            {header(LICENSES_TITLE, W.title)}
+            <ScrollView
+              key="licenses"
+              testID="licenses"
+              contentContainerStyle={{ padding: S["space-4"], gap: S["space-4"] }}
+            >
+              {FONT_LICENSES.map((license) => (
+                <View key={license.name} style={{ gap: S["space-2"] }}>
+                  <Txt weight="medium" accessibilityRole="header">
+                    {license.name}
+                  </Txt>
+                  <Txt size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
+                    {license.text}
+                  </Txt>
+                </View>
+              ))}
+            </ScrollView>
+          </SafeAreaView>
+        </SwipeBack>
+      )}
+      {visible && usage && (
+        <View
+          style={[
+            StyleSheet.absoluteFill,
+            split && { left: split.chat.x, width: split.chat.width },
+            split &&
+              !split.atFold && {
+                borderLeftWidth: StyleSheet.hairlineWidth,
+                borderLeftColor: c.border,
+              },
+          ]}
+        >
+          <SwipeBack
+            page={usage.botId === null ? "usage" : `bot:${usage.botId}`}
+            left={split?.chat.x ?? 0}
+            onBack={back}
+            onPreview={!split && usage.botId === null ? setSettingsReveal : undefined}
+            preview={
+              usage.botId !== null
+                ? usagePage({ ...usage, botId: null }, usage.overview ?? { key: "", read: null })
+                : null
+            }
+          >
+            {usagePage(usage)}
+          </SwipeBack>
+        </View>
+      )}
+    </View>
+  );
+  if (vertical) return visible ? content : null;
   return (
     <Modal
       visible={visible}
@@ -437,83 +548,7 @@ export function Settings({
       allowSwipeDismissal={!fullScreen}
       onRequestClose={close}
     >
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]}>
-        {(!licenses || settingsReveal) && (
-          <BackLayer
-            style={split ? { ...StyleSheet.absoluteFill, width: split.list.width } : undefined}
-            shown={settingsShown}
-            reveal={settingsReveal}
-          >
-            {settingsPage}
-          </BackLayer>
-        )}
-        {showGateways && (
-          <SwipeBack
-            page="gateways"
-            onBack={() => setShowGateways(false)}
-            onPreview={setSettingsReveal}
-          >
-            <GatewaysPage
-              connection={connection}
-              inSettings
-              fullScreen={fullScreen}
-              onBack={() => setShowGateways(false)}
-              onSwitch={close}
-              onAdd={onAddGateway}
-            />
-          </SwipeBack>
-        )}
-        {licenses && (
-          <SwipeBack page="licenses" onBack={back} onPreview={setSettingsReveal}>
-            <SafeAreaView edges={outerEdges} style={{ flex: 1 }}>
-              {header(LICENSES_TITLE, W.title)}
-              <ScrollView
-                key="licenses"
-                testID="licenses"
-                contentContainerStyle={{ padding: S["space-4"], gap: S["space-4"] }}
-              >
-                {FONT_LICENSES.map((license) => (
-                  <View key={license.name} style={{ gap: S["space-2"] }}>
-                    <Txt weight="medium" accessibilityRole="header">
-                      {license.name}
-                    </Txt>
-                    <Txt size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
-                      {license.text}
-                    </Txt>
-                  </View>
-                ))}
-              </ScrollView>
-            </SafeAreaView>
-          </SwipeBack>
-        )}
-        {visible && usage && (
-          <View
-            style={[
-              StyleSheet.absoluteFill,
-              split && { left: split.chat.x, width: split.chat.width },
-              split &&
-                !split.atFold && {
-                  borderLeftWidth: StyleSheet.hairlineWidth,
-                  borderLeftColor: c.border,
-                },
-            ]}
-          >
-            <SwipeBack
-              page={usage.botId === null ? "usage" : `bot:${usage.botId}`}
-              left={split?.chat.x ?? 0}
-              onBack={back}
-              onPreview={!split && usage.botId === null ? setSettingsReveal : undefined}
-              preview={
-                usage.botId !== null
-                  ? usagePage({ ...usage, botId: null }, usage.overview ?? { key: "", read: null })
-                  : null
-              }
-            >
-              {usagePage(usage)}
-            </SwipeBack>
-          </View>
-        )}
-      </View>
+      {content}
     </Modal>
   );
 }

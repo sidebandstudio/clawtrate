@@ -12,6 +12,7 @@ import {
   PAIRING,
   SUITE,
   checkPattern,
+  duoPattern,
   jobPattern,
   jobProblems,
   startsOnItsOwn,
@@ -67,11 +68,30 @@ describe("the iOS job lists", () => {
     expect(startsOnItsOwn(title)).toBe(true);
   });
 
+  it(
+    "runs F-622 only in the iPhone Duo job",
+    async () => {
+      const { stdout } = await promisify(execFile)(
+        join(ROOT, "node_modules/.bin/vitest"),
+        ["list", "--json", "--staticParse=false", "--root", join(ROOT, "apps/mobile/simulator")],
+        { env: { ...process.env, CLAWTRATE_IOS_FORM: "duo" } },
+      );
+      const titles = (JSON.parse(stdout) as { name: string }[]).map(({ name }) =>
+        name.slice(`${SUITE} > `.length),
+      );
+      expect(selected(duoPattern(), titles)).toEqual([expect.stringMatching(/^F-622:/)]);
+      expect((await listChecks()).some((path) => /^F-622:/.test(path[1]!))).toBe(false);
+    },
+    LISTING,
+  );
+
   it("are the ones CI's iOS workflow runs, one job each", () => {
     const ios = readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8");
     const job = ios.slice(ios.indexOf("\n  simulator:\n"), ios.indexOf("\n  report:\n"));
-    // Every run that names no check has one job per list.
-    expect(job).toContain(`|| '[${JOBS.map((_, i) => i + 1).join(", ")}]'`);
+    // Every run that names no check has one job per numbered list and one for Duo.
+    expect(job).toContain(`|| '[${JOBS.map((_, i) => i + 1).join(", ")}, "duo"]'`);
+    expect(job).toContain("CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo");
+    expect(job).toContain("CLAWTRATE_IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-1");
     expect(job).toContain("fail-fast: false");
     expect(job).toContain("pattern=$(node apps/mobile/simulator/jobs.ts ${{ matrix.job }})");
     expect(job).toContain(

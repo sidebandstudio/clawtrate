@@ -14,6 +14,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "../components/Avatar.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { useTaskActions } from "../components/TaskActions.tsx";
+import { barAction, barBack } from "../presentation/vertical-bar.ts";
+import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { BackButton, Top } from "../components/Top.tsx";
 import { Button, Txt, UnreadDot } from "../components/ui.tsx";
 import { COMPOSER_WORDS } from "../presentation/composer.ts";
@@ -73,12 +75,36 @@ export function BotTasks({
   );
   const stack = stacked(useWindowDimensions().fontScale);
   const actions = useTaskActions({ state, bot, now, openKey, onTaskGone });
+  const vertical = useVerticalBar();
+  const back = redact(backLabel);
   return (
     <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
+      {vertical && (
+        <VerticalBar
+          actions={[
+            barBack(back, onBack),
+            ...(onNewTask
+              ? [
+                  barAction(
+                    "new-task-button",
+                    "square.and.pencil",
+                    COMPOSER_WORDS.newTask,
+                    "pinned",
+                    onNewTask,
+                  ),
+                ]
+              : []),
+            ...(onRoutines
+              ? [barAction("bot-routines", "clock", "Routines", "trailing", onRoutines)]
+              : []),
+          ]}
+        />
+      )}
       <Top
+        vertical={vertical}
         state={state}
         taskKey={null}
-        left={<BackButton label={redact(backLabel)} onPress={onBack} />}
+        left={!vertical && <BackButton label={back} onPress={onBack} />}
       />
       <ScrollView
         testID={`bot-tasks-${redact(bot.id)}`}
@@ -114,7 +140,7 @@ export function BotTasks({
               </Txt>
             )}
           </Pressable>
-          {onNewTask && (
+          {!vertical && onNewTask && (
             <Button
               testID="new-task-button"
               label={COMPOSER_WORDS.newTask}
@@ -123,7 +149,7 @@ export function BotTasks({
               onPress={onNewTask}
             />
           )}
-          {onRoutines && (
+          {!vertical && onRoutines && (
             <Button
               testID="bot-routines"
               label="Routines"
