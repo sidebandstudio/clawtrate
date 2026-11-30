@@ -262,6 +262,8 @@ export class SetupController implements SetupHost {
    */
   private readonly triedCodes = new Map<string, number>();
   private codeAttempt: SetupCodeAttempt | null = null;
+  /** The last code attempt ended paired: a Cancel after it is no longer the attempt's. */
+  private codePaired = false;
   /** Closing `owned`, while that is under way: one at a time, for that owner only. */
   private cleaning: { owned: Owned; done: Promise<boolean> } | null = null;
   private slowTimer: ReturnType<typeof setTimeout> | null = null;
@@ -793,6 +795,8 @@ export class SetupController implements SetupHost {
   async readCode(text: string, caller: () => boolean = () => true): Promise<SetupCodeRead> {
     try {
       this.dropHeldCode();
+      // Another code: an earlier pairing no longer answers this screen's Cancel.
+      this.codePaired = false;
       if (!this.options.codeSocket) return { kind: "failed" };
       if (!caller()) return { kind: "gone" };
       const parsed = parsePastedCode(text, this.now());
@@ -879,6 +883,7 @@ export class SetupController implements SetupHost {
         return { kind: "gone" };
       }
       if (result.kind === "paired" || result.kind === "cancelled") {
+        this.codePaired = result.kind === "paired";
         this.publishCode(null);
         return { kind: result.kind === "paired" ? "connected" : "cancelled" };
       }
@@ -903,7 +908,7 @@ export class SetupController implements SetupHost {
     try {
       this.dropHeldCode();
       const attempt = this.codeAttempt;
-      if (attempt && !(await attempt.cancel())) return { kind: "connected" };
+      if (attempt ? !(await attempt.cancel()) : this.codePaired) return { kind: "connected" };
       // A newer attempt's progress is left as it is.
       if (this.codeAttempt === attempt || this.codeAttempt === null) {
         this.codeAttempt = null;

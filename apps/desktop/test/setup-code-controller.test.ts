@@ -294,6 +294,20 @@ describe("F-508: connecting with a pasted code", () => {
     expect(gateway.connects).toHaveLength(1);
   });
 
+  it("a Cancel that arrives after the attempt has paired is answered as connected; after another read, as cancelled", async () => {
+    const { setup, gateway, storage } = harness();
+    gateway.connectReply = () => ({
+      ok: true,
+      payload: helloOk([...INTERACTIVE_SCOPES], "paired-device-token"),
+    });
+    await setup.readCode(madeUp().value);
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "connected" });
+    expect(await setup.cancelCode()).toEqual({ kind: "connected" });
+    expect(storage.data.has(tokenKey(ADDRESS))).toBe(true);
+    await setup.readCode(madeUp({ url: "wss://other.example" }).value);
+    expect(await setup.cancelCode()).toEqual({ kind: "cancelled" });
+  });
+
   it("a Cancel past the point of no return keeps both records and is answered as connected, never cancelled", async () => {
     const storage = memoryStorage();
     const writing = deferred<void>();

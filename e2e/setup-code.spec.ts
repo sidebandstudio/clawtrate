@@ -9,8 +9,8 @@
 // code again is not sent; on another desktop the gateway refuses it as used. A code marked for full
 // access, or naming a second gateway, is refused before anything is sent; a Connect naming an
 // earlier read sends nothing; a code whose own expiry passes while its request waits ends as
-// expired; Cancel while the request waits keeps nothing, whichever comes first, it or the
-// approval's retry; and once paired, a dropped connection reconnects though the page that asked
+// expired; Cancel before the grant is saved keeps nothing, and a Cancel after it is answered as
+// connected with the pairing kept; and once paired, a dropped connection reconnects though the page that asked
 // was replaced. Each desktop takes codes by the app's own wiring (`takesSetupCodes`): one
 // without secure storage takes none. Nothing here drives the interface, and no code is printed or
 // written anywhere: a code is compared only as a boolean computed here.
@@ -232,7 +232,7 @@ test("F-508: a Connect naming an earlier read, after a newer one, sends nothing"
 });
 
 for (const order of ["Cancel, then the approval's retry", "the approval's retry, then Cancel"])
-  test(`F-508: Cancel while the request waits keeps nothing (${order})`, async () => {
+  test(`F-508: Cancel before the grant is saved keeps nothing; after it, the pairing stays and the answer is connected (${order})`, async () => {
     test.setTimeout(120_000);
     const name = order.startsWith("Cancel") ? "Leaving desk one" : "Leaving desk two";
     const leaving = await aDesktop(name);
@@ -248,17 +248,22 @@ for (const order of ["Cancel, then the approval's retry", "the approval's retry,
       const cancelled = ask({ type: "setupCancelCode" }, leaving.setup);
       void leaving.client.retryNow();
       expect(await cancelled).toEqual({ kind: "cancelled" });
+      expect(await connecting).toEqual({ kind: "cancelled" });
+      await expect
+        .poll(() => leaving.client.state.connection.status === "connecting", { timeout: 30_000 })
+        .toBe(false);
+      expect(leaving.client.state.connection.status === "connected").toBe(false);
+      // Before the point of no return nothing was stored: no chosen gateway, no device token.
+      expect(await leaving.client.savedSettings()).toBeNull();
     } else {
       void leaving.client.retryNow();
-      expect(await ask({ type: "setupCancelCode" }, leaving.setup)).toEqual({ kind: "cancelled" });
+      expect(await connecting).toEqual({ kind: "connected" });
+      // A Cancel after the grant is saved isn't the attempt's: it says connected, and nothing
+      // of the pairing is taken back.
+      expect(await ask({ type: "setupCancelCode" }, leaving.setup)).toEqual({ kind: "connected" });
+      expect(leaving.client.state.connection.status).toBe("connected");
+      expect((await leaving.client.savedSettings())?.url === proxy.url).toBe(true);
     }
-    expect(await connecting).toEqual({ kind: "cancelled" });
-    await expect
-      .poll(() => leaving.client.state.connection.status === "connecting", { timeout: 30_000 })
-      .toBe(false);
-    expect(leaving.client.state.connection.status === "connected").toBe(false);
-    // Neither the chosen gateway nor a device token is kept.
-    expect(await leaving.client.savedSettings()).toBeNull();
     expect(leaving.setup.current.code).toBeNull();
   });
 
