@@ -74,7 +74,7 @@ vi.mock("react-native", async () => {
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
     ActionSheetIOS: { showActionSheetWithOptions: () => {}, dismissActionSheet: () => {} },
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
-    findNodeHandle: () => 7,
+    findNodeHandle: (node: { focusId?: number } | null) => node?.focusId ?? null,
     AccessibilityInfo: {
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       sendAccessibilityEvent: () => {},
@@ -593,7 +593,11 @@ const createNodeMock = (element: ReactElement) =>
     ? { scrollTo: () => {}, scrollToEnd: () => {}, measureInWindow: () => {} }
     : element.type === "TextInput"
       ? { focus: () => {} }
-      : null;
+      : (element.props as { testID?: string }).testID === "turn-error-line"
+        ? { focusId: 1 }
+        : (element.props as { testID?: string }).testID === "turn-error-dismiss"
+          ? { focusId: 2 }
+          : null;
 
 /** The real chat over the client, its state as `shape` gives it. */
 async function draw(
@@ -882,6 +886,25 @@ describe("#55: the failed turn's card, pressed", () => {
     }
   });
 
+  it("F-301: a failed Raw read says so and reopening it retries", async () => {
+    const { client } = await failedOwn();
+    const read = vi.spyOn(client, "readRunRaw").mockImplementationOnce(() => {
+      throw new Error("Couldn't read the run.");
+    });
+    try {
+      const drawn = await draw(client);
+      const toggle = () => press(one(drawn, "turn-error-raw-toggle"));
+      await toggle();
+      expect(textOf(one(drawn, "run-raw-error"))).toBe("Couldn't read Raw.");
+      await toggle();
+      await toggle();
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(all(drawn, "run-raw")).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+
   it("F-301: a failure of a run this device didn't send offers no Copy request ID", async () => {
     const { client, gateway, transcript } = await opened([person("u-1", 1, ASK)]);
     try {
@@ -912,7 +935,7 @@ describe("#55: the failed turn's card, pressed", () => {
       await press(one(drawn, "turn-error-line"));
       expect(all(drawn, "turn-error")).toHaveLength(1);
       expect(all(drawn, "turn-error-line")).toHaveLength(0);
-      expect(native.focused).toHaveLength(2);
+      expect(native.focused).toEqual([1, 2]);
     } finally {
       client.stop();
     }

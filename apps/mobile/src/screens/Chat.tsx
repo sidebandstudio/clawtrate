@@ -135,7 +135,7 @@ import { scrollToShow } from "../presentation/status-line.ts";
 import { failureInChat, refreshNoteShown, refreshNoteWords } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
-import { chatRows, runningWords } from "../transcript.ts";
+import { chatRows, runningActionRow, runningWords } from "../transcript.ts";
 import {
   OUTBOX_WORDS,
   withOutgoing,
@@ -551,6 +551,7 @@ function RowView({
           <MessagedCard
             view={messaged.view}
             viewKey={messagedKey(row)}
+            callId={row.kind === "messaged" ? row.callId : undefined}
             taskKey={taskKey}
             cards={cards ?? null}
             held={actions}
@@ -973,15 +974,10 @@ export function Chat({
   const running = rows.find((row) => row.kind === "running");
   // The card of the action the status line names, which a tap on the line brings into view.
   const runningCall = running?.kind === "running" ? running.callId : null;
-  const runningCard =
-    runningCall === null
-      ? undefined
-      : rows.find(
-          (row) => row.kind === "action" && row.calls.some((call) => call.id === runningCall),
-        );
+  const runningCard = runningActionRow(rows, runningCall);
   const lineTarget = runningCard ? rowKey(runningCard) : null;
   // A failed turn is heard in its card's words, whose reason core may have cut.
-  useRunAnnouncement(bot.name, transcript, redact, redactExcerpt);
+  useRunAnnouncement(bot.name, transcript, redact, redactExcerpt, obscured);
   const note = refreshNoteShown(state, phase, failed) ? refreshNoteWords(failed) : null;
   // The note is above every row: when it comes, goes or changes, the rows move at the same width,
   // and the reader goes back to the same place as after a change of width. Before the rows
@@ -1228,15 +1224,20 @@ export function Chat({
     shownTarget.current = lineTarget;
     shownLine.current = {
       cards,
-      first: runningCard?.kind === "action" ? runningCard.calls[0]!.id : null,
+      first:
+        runningCard?.kind === "action"
+          ? runningCard.calls[0]!.id
+          : runningCard?.kind === "messaged"
+            ? runningCard.callId
+            : null,
     };
   });
   // VoiceOver goes to the card's line once the reveal has brought it into view.
-  const focusOnReveal = useRef(false);
-  const focusLine = () => {
-    focusOnReveal.current = false;
+  const focusOnReveal = useRef<typeof shownLine.current | null>(null);
+  const focusLine = (target: typeof shownLine.current) => {
+    focusOnReveal.current = null;
     if (!visible.current) return;
-    const { cards, first } = shownLine.current;
+    const { cards, first } = target;
     const line = first === null ? undefined : cards?.lines.get(first);
     const node = line ? findNodeHandle(line) : null;
     if (typeof node === "number") AccessibilityInfo.setAccessibilityFocus(node);
@@ -1259,8 +1260,9 @@ export function Chat({
       content,
       PROTECTED_BAND + S["space-2"],
     );
-    if (y === null) return focusLine();
-    focusOnReveal.current = true;
+    const focus = shownLine.current;
+    if (y === null) return focusLine(focus);
+    focusOnReveal.current = focus;
     openedEvent.current = null;
     following.current = false;
     heading.current = false;
@@ -1508,7 +1510,7 @@ export function Chat({
             // The reveal settles where it was going, and VoiceOver goes to the card it brought.
             if (revealing.current !== null && Math.abs(contentOffset.y - revealing.current) < 1) {
               revealing.current = null;
-              if (focusOnReveal.current) focusLine();
+              if (focusOnReveal.current) focusLine(focusOnReveal.current);
             }
             // What comes in can reach a scroll event before its own size change (#1286): a reader
             // no higher than where the following last held hasn't left the end, and it is still
@@ -1527,14 +1529,14 @@ export function Chat({
           onMomentumScrollEnd={() => {
             heading.current = false;
             revealing.current = null;
-            if (focusOnReveal.current) focusLine();
+            if (focusOnReveal.current) focusLine(focusOnReveal.current);
           }}
           onScrollBeginDrag={() => {
             // A drag on the way to the end stops the following now, not at the next scroll event.
             if (heading.current) following.current = false;
             heading.current = false;
             revealing.current = null;
-            focusOnReveal.current = false;
+            focusOnReveal.current = null;
             openedEvent.current = null;
             bringCard.current = false;
             // A message opened from Search that hasn't been brought in yet stays where it is.

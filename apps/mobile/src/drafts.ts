@@ -260,6 +260,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
   const listeners = new Set<() => void>();
   // Written before the kept drafts were read: these win over what was kept, an empty one too.
   const early = new Map<string, string>();
+  const earlyOrder = new Set<string>();
+  const touchEarly = (key: string) => {
+    earlyOrder.delete(key);
+    earlyOrder.add(key);
+  };
   let read = false;
   let forgotten = false;
   // Drafts emptied, dropped or forgotten, counted: a refused send's line about lost files comes
@@ -366,7 +371,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
   };
   /** A chip chosen or taken away here, which wins over what an earlier launch kept. */
   const assignChip = (key: string, chip: MenuRow | null) => {
-    if (!read) earlyChips.set(key, chip);
+    if (!read) {
+      earlyChips.set(key, chip);
+      touchEarly(key);
+    }
     putChip(key, chip);
   };
   /** At most `MAX_DRAFTS` of them, the oldest giving way. */
@@ -377,7 +385,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
   };
   /** A change made here, which wins over what an earlier launch kept. */
   const assign = (key: string, text: string) => {
-    if (!read) early.set(key, text);
+    if (!read) {
+      early.set(key, text);
+      touchEarly(key);
+    }
     put(key, text);
   };
 
@@ -395,11 +406,15 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       for (const key of kept.lost) loseFiles(key);
       // What was changed here before this read is the newest, words and chips alike, also where
       // what was kept pushed it out. A draft emptied ends its line about lost files, as after.
-      for (const [key, text] of early) {
-        put(key, text);
-        if (text === "") lost.delete(key);
+      for (const key of earlyOrder) {
+        const text = early.get(key);
+        if (text !== undefined) {
+          put(key, text);
+          if (text === "") lost.delete(key);
+        }
+        if (earlyChips.has(key)) putChip(key, earlyChips.get(key) ?? null);
       }
-      for (const [key, chip] of earlyChips) putChip(key, chip);
+      earlyOrder.clear();
       earlyChips.clear();
       // Sent before iOS ended the app and not known to have gone: back ahead of the draft, in
       // the order they were sent, the first with its chip (`returnedDraft`), and their files
@@ -617,6 +632,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       returned.clear();
       lost.clear();
       early.clear();
+      earlyOrder.clear();
       chips.clear();
       earlyChips.clear();
       order.clear();

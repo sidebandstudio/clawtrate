@@ -112,7 +112,10 @@ export function dropped(route: Route, under: Route | null, state: ClawtrateState
     return found === route ? null : found;
   }
   if (route.from !== "message" || !under) return null;
-  return current(route, state) === route ? null : afterGone(route, under);
+  const gone =
+    state.discovery.status === "ready" &&
+    !state.tasksByBot[route.botId]?.some((task) => task.key === route.key);
+  return gone || current(route, state) !== route ? afterGone(route, under) : null;
 }
 
 /** A reconnect can name a replacement at the same address. */
@@ -158,6 +161,17 @@ export function settled(route: Route, state: ClawtrateState): Route {
   const found = current(route, state);
   if (route.name === "routines" && !sameRoutineGateway(route, state.connection)) return found;
   return route.name === "new" && found.name === "task" ? found : route;
+}
+
+/** Keep Back pointed at a task only until a confirmed list drops it. */
+export function settledUnder(under: Route, state: ClawtrateState): Route {
+  if (
+    under.name === "task" &&
+    state.discovery.status === "ready" &&
+    !state.tasksByBot[under.botId]?.some((task) => task.key === under.key)
+  )
+    return current(back(under), state);
+  return settled(under, state);
 }
 
 /**

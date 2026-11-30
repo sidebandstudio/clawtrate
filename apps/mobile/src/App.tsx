@@ -38,6 +38,7 @@ import {
   opened,
   panesFor,
   settled,
+  settledUnder,
   startedTask,
   sameRoutineGateway,
   type Route,
@@ -121,9 +122,11 @@ function Screens() {
 
   const keep = settled(route, state);
   if (keep !== route) setRoute(keep);
+  const keptUnder = under && settledUnder(under, state);
+  if (keptUnder !== under) setUnder(keptUnder);
   // A task a message opened over another chat that the list no longer holds: back to that chat,
   // letting go of its route and of the card it opened at.
-  const gone = dropped(route, under, state);
+  const gone = dropped(route, keptUnder, state);
   if (gone) {
     setRoute(gone);
     setUnder(null);

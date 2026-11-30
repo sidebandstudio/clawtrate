@@ -351,10 +351,10 @@ export function searchView(input: SearchInput): SearchView {
   }
 
   if (shows.includes("links")) {
-    const rows = indexLinks(state.transcripts, drawnHere).flatMap((link): SearchRow[] => {
+    const rows = indexLinks(state.transcripts, drawnHere).flatMap((link, index): SearchRow[] => {
       // Scrubbed as an action's text is (`scrubText`), so an address that carries a credential
-      // percent-encoded goes whole before it is matched, drawn or said. The key keeps the address
-      // as written, so two such links stay two rows.
+      // percent-encoded goes whole before it is matched, drawn or said. The key uses the
+      // link's position in the index, so two scrubbed addresses still have separate rows.
       const address = scrubText(link.address, redact);
       if (!address.toLowerCase().includes(query.toLowerCase())) return [];
       const task = taskByKey.get(link.sessionKey);
@@ -362,7 +362,7 @@ export function searchView(input: SearchInput): SearchView {
       const title = redactExcerpt(task?.title ?? link.sessionKey);
       return [
         {
-          key: `link:${link.sessionKey}:${link.messageId}:${redact(link.address)}`,
+          key: `link:${link.sessionKey}:${link.messageId}:${index}`,
           kind: "link",
           botId: null,
           first: link.host === null ? address : redact(link.host),

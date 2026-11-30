@@ -475,7 +475,7 @@ describe("credentials the phone holds", () => {
     expect(JSON.stringify(shown)).not.toContain(SECRET);
   });
 
-  it("are scrubbed from a link's address that carries one percent-encoded, the whole address as an action's, before it is matched, drawn or said; its key and what it opens stay", () => {
+  it("are scrubbed from a link's address that carries one percent-encoded, the whole address as an action's, before it is matched, drawn or said; its key carries no address and it opens the same message", () => {
     const encoded = [...SECRET].map((ch) => `%${ch.charCodeAt(0).toString(16)}`).join("");
     const address = `https://disk.example/?t=${encoded}`;
     const leaky = state({
@@ -487,13 +487,12 @@ describe("credentials the phone holds", () => {
     const shown = view({ query: REDACTED, state: leaky });
     const [row] = rows(shown.groups.find((g) => g.id === "links")!);
     expect(row).toMatchObject({
-      key: `link:${DISK.key}:m-link:${address}`,
+      key: `link:${DISK.key}:m-link:0`,
       first: "disk.example",
       address: REDACTED,
       open: { kind: "message", hit: { key: DISK.key, messageId: "m-link" } },
     });
-    const { key: _key, ...drawn } = row!;
-    expect(JSON.stringify(drawn)).not.toContain(encoded);
+    expect(JSON.stringify(row)).not.toContain(encoded);
     expect(row!.spoken).toContain(REDACTED);
   });
 
