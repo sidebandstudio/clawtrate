@@ -226,7 +226,13 @@ function useShown(
   const state = cut ? reads?.get(cut.itemId) : undefined;
   const read =
     state?.status === "read" && cut
-      ? wholeOf(state.item, { role, text, messageId: cut.messageId, clipped: cut.clipped })
+      ? wholeOf(state.item, {
+          role,
+          text,
+          messageId: cut.messageId,
+          clipped: cut.clipped,
+          part: cut.part,
+        })
       : null;
   return {
     text: read?.text ?? text,

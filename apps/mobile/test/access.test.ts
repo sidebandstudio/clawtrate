@@ -95,6 +95,7 @@ const PHONE_METHODS = [
   "sessions.messages.subscribe",
   "sessions.patch",
   "sessions.subscribe",
+  "skills.workshop.changes",
   "tools.effective",
   "usage.status",
   "users.prefs.get",

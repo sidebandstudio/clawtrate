@@ -5,6 +5,7 @@
 
 import {
   GATEWAY_CUT_NOTE,
+  OVERSIZED_PLACEHOLDER,
   textBlockCut,
   type MessageReaction,
   type ReplyReference,
@@ -40,8 +41,11 @@ export type CutRef = {
   messageId?: string | undefined;
   /** The gateway sent only the start of the shown text (`clipped`), its note at its end. */
   clipped?: boolean | undefined;
-  /** The bubble's position when one gateway row drew several blocks. */
-  blockIndex?: number | undefined;
+  /**
+   * The text block's place among its row's text blocks, from 0: a row can hold several that begin
+   * alike, and a whole read gives the one at this place.
+   */
+  part?: number | undefined;
 };
 
 /**
@@ -53,7 +57,15 @@ export function cutOf(item: TranscriptItem, index: number): CutRef | undefined {
   const block = item.blocks[index];
   const messageId = block?.kind === "text" ? block.messageId : undefined;
   const clipped = block?.kind === "text" && block.clipped === true;
-  return { itemId: item.id, ...(messageId ? { messageId } : {}), ...(clipped ? { clipped } : {}) };
+  const part = item.blocks
+    .slice(0, index)
+    .filter((each) => each.kind === "text" && each.messageId === messageId).length;
+  return {
+    itemId: item.id,
+    ...(messageId ? { messageId } : {}),
+    ...(clipped ? { clipped } : {}),
+    part,
+  };
 }
 
 /** A person's message drawn only in part: any of its text blocks cut. */
@@ -90,13 +102,7 @@ export function messageOf(
     for (const [index, block] of item.blocks.entries()) {
       if (block.kind !== "text" || block.messageId !== messageId) continue;
       if (bubbleKey !== undefined && bubbleKey !== messageBubbleKey(item.id, index)) continue;
-      const cut = cutOf(item, index);
-      return {
-        messageId,
-        role: "assistant",
-        text: block.text,
-        cut: cut && bubbleKey !== undefined ? { ...cut, blockIndex: index } : cut,
-      };
+      return { messageId, role: "assistant", text: block.text, cut: cutOf(item, index) };
     }
   }
   return null;
@@ -143,11 +149,22 @@ export const CUT_WORDS = {
 const withoutNote = (text: string, clipped: boolean | undefined) =>
   clipped && text.endsWith(GATEWAY_CUT_NOTE) ? text.slice(0, -GATEWAY_CUT_NOTE.length) : text;
 
+/** Text blocks joined as a message shows them: the non-blank ones, a blank line between. */
+const joined = (blocks: Array<{ text: string; clipped?: boolean | undefined }>) => ({
+  text: blocks
+    .map((block) => block.text)
+    .filter((each) => each.trim())
+    .join("\n\n"),
+  clipped: blocks.some((block) => block.clipped === true),
+});
+
 /**
  * A message's words in an item read whole: for a person's message all its text; for a bot's
- * bubble the block of its row that the shown text begins (the gateway's note left out of the
- * comparison when the gateway marked the text cut). `clipped` when the gateway cut what the
- * read gave too. Null when the item no longer holds it.
+ * bubble the block at its place in its row (`part`), still beginning with the shown text (the
+ * gateway's note left out of the comparison when the gateway marked the text cut). A row the
+ * gateway left out shows only its placeholder, which the words read are not expected to begin
+ * with: it is the row by its item and id, all of its text. `clipped` when the gateway cut what
+ * the read gave too. Null when the item no longer holds it.
  */
 export function wholeOf(
   whole: TranscriptItem,
@@ -156,27 +173,26 @@ export function wholeOf(
     text: string;
     messageId?: string | undefined;
     clipped?: boolean | undefined;
-    blockIndex?: number | undefined;
+    part?: number | undefined;
   },
 ): { text: string; clipped: boolean } | null {
   const texts = whole.blocks.flatMap((block) => (block.kind === "text" ? [block] : []));
   const start = withoutNote(shown.text, shown.clipped);
+  const leftOut = shown.clipped === true && shown.text === OVERSIZED_PLACEHOLDER;
   if (shown.role === "user") {
-    const text = texts
-      .map((block) => block.text)
-      .filter((each) => each.trim())
-      .join("\n\n");
-    return text.startsWith(start.trimEnd())
-      ? { text, clipped: texts.some((block) => block.clipped === true) }
-      : null;
+    const all = joined(texts);
+    return leftOut || all.text.startsWith(start.trimEnd()) ? all : null;
   }
-  const matches = (block: (typeof texts)[number]) =>
-    (shown.messageId === undefined || block.messageId === shown.messageId) &&
-    block.text.startsWith(start);
+  // The row's text blocks, as `cutOf` counts `part`: those with its id, or with none when it has none.
+  const row = texts.filter((block) => block.messageId === shown.messageId);
+  if (leftOut) return row.length > 0 ? joined(row) : null;
   const found =
-    shown.blockIndex === undefined ? texts.find(matches) : whole.blocks[shown.blockIndex];
-  if (found?.kind !== "text" || !matches(found)) return null;
-  return { text: found.text, clipped: found.clipped === true };
+    shown.part === undefined
+      ? row.find((block) => block.text.startsWith(start))
+      : row[shown.part]?.text.startsWith(start)
+        ? row[shown.part]
+        : undefined;
+  return found ? { text: found.text, clipped: found.clipped === true } : null;
 }
 
 /**
@@ -201,7 +217,7 @@ export async function wholeMessageText(
     ...message,
     messageId: cut.messageId,
     clipped: cut.clipped,
-    blockIndex: cut.blockIndex,
+    part: cut.part,
   });
   if (whole === null) throw new Error(CUT_WORDS.gone);
   if (whole.clipped) throw new Error(CUT_WORDS.gatewayCut);
