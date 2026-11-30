@@ -1,24 +1,34 @@
 // System notifications from the desktop host (docs/design/notifications.md). The events come from
-// core (`createNotifier`); this keeps each bot's switch in a small file of this device's, learns
-// the system's answer from each notification it shows, and holds the one the person chose until
-// the window takes it. The system's own notification is behind `SystemNotifier`, so a test uses a
-// stand-in and never shows a real one.
+// core (`createNotifier`); this keeps each bot's switch, quiet hours and the tasks' own settings in
+// a small file of this device's, learns the system's answer from each notification it shows, and
+// holds the one the person chose until the window takes it. The system's own notification is
+// behind `SystemNotifier`, so a test uses a stand-in and never shows a real one.
 
 import { constants } from "node:fs";
 import { open, rename, rm, writeFile } from "node:fs/promises";
 import {
   createNotifier,
+  inQuietHours,
   MAX_NOTICES_SHOWN,
   MAX_NOTIFICATION_FILE_BYTES,
   MAX_NOTIFICATION_READ_MS,
   MAX_NOTIFICATIONS_OFF,
   MAX_NOTIFY_BOT_ID_CHARS,
+  MAX_NOTIFY_GATEWAY_ID_CHARS,
+  MAX_NOTIFY_TASK_ID_CHARS,
+  MAX_TASK_NOTIFY_CHOICES,
   noticeStillOpens,
+  notifyTaskListed,
+  QUIET_HOURS_DEFAULT,
+  type ClockTime,
   type NoticeState,
   type NoticeTarget,
   type NotificationsSnapshot,
+  type NotifyTask,
+  type QuietHours,
   type SystemNotifications,
   type TaskNotice,
+  type TaskNotifyChoice,
 } from "@clawtrate/core";
 
 /** One system notification: shown at once; the events say what became of it. */
@@ -55,24 +65,129 @@ export function parseBotId(raw: unknown): string | null {
   return typeof raw === "string" && BOT_ID.test(raw) ? raw : null;
 }
 
-/** The bots switched off, as the file has them: none when it is missing, damaged or too long. */
-export function readOff(text: string | null): string[] {
-  if (text === null || text.length > MAX_NOTIFICATION_FILE_BYTES) return [];
+/**
+ * An untrusted gateway identity, task key or session id, up to `max` characters: printable
+ * characters only, none a quote, a backslash or a space, so nothing in it is escaped in the file.
+ */
+export function parseNotifyId(raw: unknown, max: number): string | null {
+  return typeof raw === "string" &&
+    raw.length >= 1 &&
+    raw.length <= max &&
+    /^[\x21\x23-\x5b\x5d-\x7e]+$/.test(raw)
+    ? raw
+    : null;
+}
+
+/** An untrusted time of day: two whole numbers, an hour from 0 to 23 and a minute from 0 to 59. */
+export function parseClockTime(raw: unknown): ClockTime | null {
+  const { hour, minute } = (raw ?? {}) as { hour?: unknown; minute?: unknown };
+  return Number.isInteger(hour) &&
+    Number.isInteger(minute) &&
+    (hour as number) >= 0 &&
+    (hour as number) <= 23 &&
+    (minute as number) >= 0 &&
+    (minute as number) <= 59
+    ? { hour: hour as number, minute: minute as number }
+    : null;
+}
+
+/** Untrusted quiet hours, from the renderer: null unless every part of them is valid. */
+export function parseQuietHours(raw: unknown): QuietHours | null {
+  const { on, from, to } = (raw ?? {}) as { on?: unknown; from?: unknown; to?: unknown };
+  const start = parseClockTime(from);
+  const end = parseClockTime(to);
+  return typeof on === "boolean" && start !== null && end !== null
+    ? { on, from: start, to: end }
+    : null;
+}
+
+/** An untrusted task, from the renderer or the file: three bounded ids, or null. */
+export function parseNotifyTask(raw: unknown): NotifyTask | null {
+  const { gatewayId, taskKey, sessionId } = (raw ?? {}) as Record<string, unknown>;
+  const gateway = parseNotifyId(gatewayId, MAX_NOTIFY_GATEWAY_ID_CHARS);
+  const key = parseNotifyId(taskKey, MAX_NOTIFY_TASK_ID_CHARS);
+  const session = parseNotifyId(sessionId, MAX_NOTIFY_TASK_ID_CHARS);
+  return gateway === null || key === null || session === null
+    ? null
+    : { gatewayId: gateway, taskKey: key, sessionId: session };
+}
+
+const sameTask = (a: NotifyTask, b: NotifyTask) =>
+  a.gatewayId === b.gatewayId && a.taskKey === b.taskKey && a.sessionId === b.sessionId;
+
+/** What the file keeps: the bots switched off, quiet hours and the tasks' own settings. */
+export type NotificationSettings = {
+  off: string[];
+  quiet: QuietHours;
+  tasks: TaskNotifyChoice[];
+};
+
+/**
+ * The settings as the file has them, each field on its own: a field that is missing, unknown, of
+ * the wrong kind or out of range is as its default (or left out, for a bot id or a task's
+ * entry), never the whole file. A missing, damaged or too long file is the defaults: every bot
+ * on, quiet hours off, no task's own setting. An older file with only `off` is that, and its bots.
+ */
+export function readNotificationFile(text: string | null): NotificationSettings {
+  const settings: NotificationSettings = { off: [], quiet: QUIET_HOURS_DEFAULT, tasks: [] };
+  if (text === null || text.length > MAX_NOTIFICATION_FILE_BYTES) return settings;
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch {
-    return [];
+    return settings;
   }
-  const list = (value as { off?: unknown } | null)?.off;
-  if (!Array.isArray(list)) return [];
-  const off: string[] = [];
-  for (const raw of list) {
-    const id = parseBotId(raw);
-    if (id !== null && !off.includes(id) && off.length < MAX_NOTIFICATIONS_OFF) off.push(id);
+  const { off, quiet, tasks } = (value ?? {}) as {
+    off?: unknown;
+    quiet?: unknown;
+    tasks?: unknown;
+  };
+  if (Array.isArray(off))
+    for (const raw of off) {
+      const id = parseBotId(raw);
+      if (id !== null && !settings.off.includes(id) && settings.off.length < MAX_NOTIFICATIONS_OFF)
+        settings.off.push(id);
+    }
+  if (typeof quiet === "object" && quiet !== null) {
+    const { on, from, to } = quiet as { on?: unknown; from?: unknown; to?: unknown };
+    settings.quiet = {
+      on: typeof on === "boolean" ? on : QUIET_HOURS_DEFAULT.on,
+      from: parseClockTime(from) ?? QUIET_HOURS_DEFAULT.from,
+      to: parseClockTime(to) ?? QUIET_HOURS_DEFAULT.to,
+    };
   }
-  return off;
+  if (Array.isArray(tasks))
+    for (const raw of tasks) {
+      const { gateway, key, session, on } = (raw ?? {}) as Record<string, unknown>;
+      const task = parseNotifyTask({ gatewayId: gateway, taskKey: key, sessionId: session });
+      if (task === null || typeof on !== "boolean") continue;
+      if (settings.tasks.some((each) => sameTask(each, task))) continue;
+      if (settings.tasks.length < MAX_TASK_NOTIFY_CHOICES) settings.tasks.push({ ...task, on });
+    }
+  return settings;
 }
+
+/** The bots switched off, as the file has them: none when it is missing, damaged or too long. */
+export function readOff(text: string | null): string[] {
+  return readNotificationFile(text).off;
+}
+
+/** The file's text for `settings`: switches, times and ids, nothing else. */
+export function notificationFileText(settings: NotificationSettings): string {
+  return JSON.stringify({
+    off: settings.off,
+    quiet: settings.quiet,
+    tasks: settings.tasks.map((each) => ({
+      gateway: each.gatewayId,
+      key: each.taskKey,
+      session: each.sessionId,
+      on: each.on,
+    })),
+  });
+}
+
+/** Refused at the bound: the earlier choices stay, and none is dropped to make room. */
+export const TASK_CHOICES_FULL = `Only ${MAX_TASK_NOTIFY_CHOICES} tasks can have their own notification setting on this device.`;
 
 const platformOf = (platform: string): NotificationsSnapshot["platform"] =>
   platform === "darwin" || platform === "win32" ? platform : "other";
@@ -85,6 +200,8 @@ export function startNotifications(options: {
   focused(): boolean;
   /** The engine's state as it is now. */
   current(): NoticeState;
+  /** This device's clock, in milliseconds: quiet hours go by it, in its own time zone. */
+  now(): number;
   /** Whether a task's end is still being checked (`ClawtrateClient.outcomePending`). */
   settling?(taskKey: string): boolean;
   setTimer(run: () => void, ms: number): unknown;
@@ -95,6 +212,9 @@ export function startNotifications(options: {
   chosen(): void;
 }) {
   let off: string[] = [];
+  let quiet: QuietHours = QUIET_HOURS_DEFAULT;
+  // At most `MAX_TASK_NOTIFY_CHOICES`; a choice beyond it is refused.
+  let tasks: TaskNotifyChoice[] = [];
   let system: SystemNotifications = "unknown";
   let showing: string | null = null;
   let pending: NoticeTarget | null = null;
@@ -103,7 +223,13 @@ export function startNotifications(options: {
   // the oldest closed first. Kept so each stays alive for its choice.
   const shown: { close(): void }[] = [];
   const platform = platformOf(options.platform);
-  const snapshot = (): NotificationsSnapshot => ({ off: [...off], system, platform });
+  const snapshot = (): NotificationsSnapshot => ({
+    off: [...off],
+    system,
+    platform,
+    quiet,
+    tasks: [...tasks],
+  });
   const setSystem = (next: SystemNotifications) => {
     if (system === next) return;
     system = next;
@@ -150,13 +276,27 @@ export function startNotifications(options: {
     while (shown.length > MAX_NOTICES_SHOWN) shown.shift()!.close();
   };
 
+  // Quiet hours are read from the clock at the moment a notification would be shown.
+  const clockSaysQuiet = () => inQuietHours(quiet, new Date(options.now()));
   const notifier = createNotifier({
-    view: () => ({ onScreenBot: showing, focused: options.focused(), off }),
+    view: () => ({
+      onScreenBot: showing,
+      focused: options.focused(),
+      off,
+      tasks,
+      quiet: clockSaysQuiet(),
+    }),
     settling: (key) => options.settling?.(key) ?? false,
     show,
     setTimer: options.setTimer,
     clearTimer: options.clearTimer,
   });
+
+  const takeSettings = (settings: NotificationSettings) => {
+    off = settings.off;
+    tasks = settings.tasks;
+    quiet = settings.quiet;
+  };
 
   // Nothing is compared until the switches are read: a bot switched off stays off from the start.
   // A state that comes meanwhile is the one the first after it is compared with, silently. A
@@ -168,7 +308,7 @@ export function startNotifications(options: {
     if (loaded) return;
     loaded = true;
     options.clearTimer(deadline);
-    off = readOff(text);
+    takeSettings(readNotificationFile(text));
     if (early) notifier.update(early, false);
     early = null;
     loadedNow();
@@ -183,7 +323,7 @@ export function startNotifications(options: {
         load(text);
         return;
       }
-      off = readOff(text);
+      takeSettings(readNotificationFile(text));
       options.changed(snapshot());
     },
     () => {
@@ -192,8 +332,30 @@ export function startNotifications(options: {
     },
   );
 
-  // The switch change under way; the next one starts after it. The first waits for the read.
+  // The change under way; the next one starts after it. The first waits for the read.
   let switching: Promise<unknown> = read;
+  /**
+   * One change of the settings, each from the one before it: two quick presses keep both, and
+   * their writes never share the file aside. Kept in the file first, then taken; a write that
+   * fails changes nothing, and doesn't stop the next. `next` gives null for no change.
+   */
+  const change = (
+    next: (now: NotificationSettings) => NotificationSettings | null,
+  ): Promise<NotificationsSnapshot> => {
+    const done = switching.then(async () => {
+      if (unread)
+        throw new Error("The notification settings saved on this device couldn't be read.");
+      const settings = next({ off, quiet, tasks });
+      if (settings !== null) {
+        await options.file.write(notificationFileText(settings));
+        takeSettings(settings);
+        options.changed(snapshot());
+      }
+      return snapshot();
+    });
+    switching = done.catch(() => {});
+    return done;
+  };
 
   return {
     ready,
@@ -211,27 +373,44 @@ export function startNotifications(options: {
     async setBot(rawId: unknown, rawOn: unknown): Promise<NotificationsSnapshot> {
       const id = parseBotId(rawId);
       if (id === null || typeof rawOn !== "boolean") throw new Error("invalid notification switch");
-      // One change at a time, each from the one before it: two quick presses keep both, and
-      // their writes never share the file aside. A failed one doesn't stop the next.
-      const change = switching.then(async () => {
-        if (unread)
-          throw new Error("The notification settings saved on this device couldn't be read.");
+      return change((now) => {
         const next = rawOn
-          ? off.filter((each) => each !== id)
-          : off.includes(id)
-            ? off
-            : [...off, id];
+          ? now.off.filter((each) => each !== id)
+          : now.off.includes(id)
+            ? now.off
+            : [...now.off, id];
         if (next.length > MAX_NOTIFICATIONS_OFF)
           throw new Error("Too many bots have notifications off on this device.");
-        if (next !== off) {
-          await options.file.write(JSON.stringify({ off: next }));
-          off = next;
-          options.changed(snapshot());
-        }
-        return snapshot();
+        return next.length === now.off.length ? null : { ...now, off: next };
       });
-      switching = change.catch(() => {});
-      return change;
+    },
+    /** Quiet hours, from the window: taken only whole and valid (F-203). */
+    async setQuiet(raw: unknown): Promise<NotificationsSnapshot> {
+      const next = parseQuietHours(raw);
+      if (next === null) throw new Error("invalid quiet hours");
+      return change((now) => ({ ...now, quiet: next }));
+    },
+    /**
+     * A task's own setting (F-367): taken only for a task the engine lists now, read on the
+     * connection open now of the gateway it names. At the bound a new one is refused, and no
+     * earlier one is dropped.
+     */
+    async setTask(rawTask: unknown, rawChoice: unknown): Promise<NotificationsSnapshot> {
+      const task = parseNotifyTask(rawTask);
+      if (task === null || (rawChoice !== "bot" && rawChoice !== "on" && rawChoice !== "off"))
+        throw new Error("invalid task notification setting");
+      return change((now) => {
+        if (!notifyTaskListed(task, options.current()))
+          throw new Error("That task isn't listed on the gateway connected now.");
+        const others = now.tasks.filter((each) => !sameTask(each, task));
+        const had = now.tasks.find((each) => sameTask(each, task));
+        if (rawChoice === "bot") return had === undefined ? null : { ...now, tasks: others };
+        const on = rawChoice === "on";
+        if (had?.on === on) return null;
+        if (had === undefined && others.length >= MAX_TASK_NOTIFY_CHOICES)
+          throw new Error(TASK_CHOICES_FULL);
+        return { ...now, tasks: [...others, { ...task, on }] };
+      });
     },
     /** The bot whose conversation is on screen, from the window; anything else is none. */
     showing(raw: unknown): void {
@@ -270,7 +449,7 @@ export function followEngine<State extends NoticeState>(
 }
 
 /**
- * The four channels the window uses. Each answers only the app's own page (`fromAppPage`):
+ * The six channels the window uses. Each answers only the app's own page (`fromAppPage`):
  * anything else gets nothing and changes nothing.
  */
 export function serveNotifications<Caller>(
@@ -286,6 +465,12 @@ export function serveNotifications<Caller>(
   );
   ipc.handle("clawtrate:notifications:set", (caller, botId, on) =>
     fromAppPage(caller) ? notifications.setBot(botId, on) : null,
+  );
+  ipc.handle("clawtrate:notifications:quiet", (caller, quiet) =>
+    fromAppPage(caller) ? notifications.setQuiet(quiet) : null,
+  );
+  ipc.handle("clawtrate:notifications:task", (caller, task, choice) =>
+    fromAppPage(caller) ? notifications.setTask(task, choice) : null,
   );
   ipc.on("clawtrate:notifications:showing", (caller, botId) => {
     if (fromAppPage(caller)) notifications.showing(botId);

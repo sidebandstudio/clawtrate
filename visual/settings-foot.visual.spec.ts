@@ -95,5 +95,26 @@ test.describe("Settings › OpenClaw's foot in the fixture", () => {
     await page.getByRole("button", { name: "Discard", exact: true }).click();
     await expect(page.getByTestId("settings-foot")).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "OpenClaw", level: 3 })).toBeFocused();
+    await expect(page.getByTestId("b-announcer")).toHaveText("Not changed");
+  });
+
+  test("Discard the host refuses while a Save runs says why, and announces nothing", async ({
+    page,
+  }) => {
+    await openFixture(page, `${ADMIN}&settings=latched`);
+    await openClaw(page);
+    await page.getByRole("button", { name: "Discard", exact: true }).click();
+    await expect(page.getByTestId("settings-foot").getByRole("status")).toHaveText(
+      "A save is under way. Try again when it has ended.",
+    );
+    await expect(page.getByTestId("settings-foot")).toContainText("2 changes");
+    // An announcement lands on the next frame: a few frames on, nothing has been said.
+    await page.evaluate(
+      () =>
+        new Promise<void>((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 100))),
+        ),
+    );
+    await expect(page.getByTestId("b-announcer")).toHaveText("");
   });
 });

@@ -137,13 +137,18 @@ export function useSettingsFoot({
   const underWay = save?.status === "saving" || save?.status === "restarting";
   const unsettled = staged.some((each) => each.since);
 
-  const run = async (command: () => Promise<Parameters<typeof bridge.invoke>[0]>) => {
+  /** Sends one command; whether the host took it. */
+  const run = async (
+    command: () => Promise<Parameters<typeof bridge.invoke>[0]>,
+  ): Promise<boolean> => {
     setBusy(true);
     setRefused(null);
     try {
       await bridge.invoke(await command());
+      return true;
     } catch (error) {
       setRefused(error instanceof Error ? error.message : String(error));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -166,8 +171,8 @@ export function useSettingsFoot({
     refocus();
   };
   const discard = async () => {
-    await run(async () => ({ type: "discardGatewaySettings" }));
-    announce("Not changed");
+    // Said only when the changes were set aside: a Discard refused while a Save runs says why.
+    if (await run(async () => ({ type: "discardGatewaySettings" }))) announce("Not changed");
     refocus();
   };
   // Each press names the conflict its row showed, and its connection: a late one for another

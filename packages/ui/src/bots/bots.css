@@ -648,6 +648,11 @@ button.b-choice:hover {
   color: var(--text-faint);
 }
 
+/* A select whose name a heading above gives shows its value alone, in the middle of its height. */
+.b-select[data-label="hidden"] {
+  align-content: center;
+}
+
 .b-select span {
   overflow: hidden;
   font-size: var(--text-md);
@@ -2089,4 +2094,28 @@ button.b-open > .icon {
 
 .b-notify-warn {
   color: var(--warn);
+}
+
+/* Quiet hours' start and end (docs/design/notifications.md, section 7): two times side by side,
+   each with its name before it, under the switch. */
+.quiet-hours-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin-top: 8px;
+  padding: 0 4px;
+}
+
+.quiet-hours-time {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* Wide enough for a 12-hour clock's "10:00 PM" and the field's own clock mark. */
+.quiet-hours-time .input {
+  width: 168px;
+  height: 44px;
 }

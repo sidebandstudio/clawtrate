@@ -8,8 +8,10 @@
 //   &settings=refused      OpenClaw refused one value; it keeps waiting
 //   &settings=unconfirmed  saved, but no read showed it running
 //   &settings=changedsince saved, then changed on another device
+//   &settings=latched      two changes wait, and the host refuses Discard: a Save holds its latch
 
 import {
+  SAVE_UNDER_WAY,
   SETTLE_OUT_OF_DATE,
   SINCE_CHANGED,
   type BridgeCommand,
@@ -25,6 +27,7 @@ const SCENES = [
   "refused",
   "unconfirmed",
   "changedsince",
+  "latched",
 ] as const;
 
 export type SettingsParam = (typeof SCENES)[number] | null;
@@ -58,6 +61,7 @@ export function fixtureGatewaySettings(
     case null:
       return undefined;
     case "pending":
+    case "latched":
       return { gatewayId, staged: [BIND, PORT], save: null };
     case "since":
       return {
@@ -116,11 +120,13 @@ export function gatewaySettingsCommand(
   command: BridgeCommand,
   get: () => ClawtrateState,
   set: (state: ClawtrateState) => void,
+  param: SettingsParam = null,
 ): Promise<unknown> | undefined {
   const current = get().gatewaySettings ?? { gatewayId: null, staged: [], save: null };
   const put = (next: GatewaySettingsState) => set({ ...get(), gatewaySettings: next });
   switch (command.type) {
     case "discardGatewaySettings":
+      if (param === "latched") return Promise.reject(new Error(SAVE_UNDER_WAY));
       put({ ...current, staged: [] });
       return Promise.resolve();
     case "settleGatewaySetting": {

@@ -27,6 +27,7 @@ import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts"
 import { createIosHost } from "./host/index.ts";
 import type { DevGatewayHint } from "./host/dev-gateway.ts";
 import type { Pickers } from "./host/pickers.ts";
+import type { DocumentPreviews } from "./host/preview.ts";
 import type { ShareFile } from "./host/share.ts";
 import { READS_STORE } from "./reads-store.ts";
 import { createReadsForget, hasRead, type ReadsForget } from "./reads.ts";
@@ -51,6 +52,7 @@ export type Runtime = {
   readOn: (items: readonly TranscriptItem[]) => ShownStamp;
   /** Offer a file in the system's share sheet (`host/share.ts`). */
   shareFile: ShareFile;
+  previews: DocumentPreviews;
   /** The device switches' saves, kept while the app runs (`switch-saves.ts`). */
   saves: SwitchSaves;
   /** Unsent drafts, per task on each gateway, kept across launches (`drafts.ts`). */
@@ -100,6 +102,7 @@ export function startRuntime(): Runtime {
     installedBefore,
     markInstalled,
     shareFile,
+    previews,
     pickers,
   } = createIosHost();
   // A gateway saved by an earlier install of the app is kept, not reopened: the
@@ -160,6 +163,7 @@ export function startRuntime(): Runtime {
     redactExcerpt: secrets.excerpt,
     readOn: reads.of,
     shareFile,
+    previews,
     saves: createSwitchSaves(send, secrets.redact),
     drafts,
     pickers,

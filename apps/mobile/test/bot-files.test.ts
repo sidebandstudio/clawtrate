@@ -203,6 +203,23 @@ describe("F-115: a bot's file among the iPhone chat's rows", () => {
     client.stop();
   });
 
+  it("F-115: a picture block produces a preview row with the gateway's artifact id", async () => {
+    const { client } = await iphone(fakeNative().native, [
+      { type: "image", artifactId: PDF, alt: "../../Lake", mimeType: "image/jpeg", sizeBytes: 3 },
+    ]);
+    try {
+      const rows = chatRows(TASK, client.state.transcripts[KEY]!, "Otto", Date.now(), LINK);
+      const at = rows.findIndex((row) => row.kind === "bot" && row.text === TEXT);
+      expect(at).toBeGreaterThan(-1);
+      expect(rows[at + 1]).toMatchObject({
+        kind: "files",
+        files: [{ artifactId: PDF, name: "Lake.jpg", mimeType: "image/jpeg", sizeBytes: 3 }],
+      });
+    } finally {
+      client.stop();
+    }
+  });
+
   it("F-115: in a turn of two messages, a file goes under the first, the one that carried it, not at the turn's end", async () => {
     const LATER = "And here is what I did next.";
     const { client } = await iphone(

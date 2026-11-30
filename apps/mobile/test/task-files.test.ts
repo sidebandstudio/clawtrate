@@ -1,7 +1,15 @@
 import { toBase64, type BridgeCommand, type BridgeResultFor, type FileRead } from "@clawtrate/core";
 import { expect, it } from "vitest";
 import { deferred } from "../../../packages/core/test/fake-gateway.ts";
-import { previewBody, readPreview, type FileSelection } from "../src/task-files.ts";
+import {
+  isHtmlSource,
+  previewBody,
+  readPreview,
+  taskDocumentBytes,
+  type FileSelection,
+  type Preview,
+  type PreviewBody,
+} from "../src/task-files.ts";
 
 const file: FileSelection = {
   source: "workspace",
@@ -71,6 +79,34 @@ it("releases a late file transfer and reads no further chunks once the reader le
     { type: "readWorkspaceFile", botId: "otto", key: "task", path: file.path, size: file.size },
     { type: "releaseFile", id: "file" },
   ]);
+});
+
+it("F-450: uses Quick Look only for bytes the existing reader cannot draw", () => {
+  const rejected: Preview = {
+    status: "cannot-show",
+    facts: image.facts,
+    limit: { code: "not-text-or-media", mimeType: "application/pdf" },
+  };
+  const note: PreviewBody = { kind: "note", text: "File could not be drawn." };
+  expect(taskDocumentBytes(rejected, note, "one.pdf")).toBeNull();
+  const content: Preview = { ...image, data: bytes };
+  expect(taskDocumentBytes(content, show(image), "map.png")).toBeNull();
+  expect(taskDocumentBytes(content, show(image), "map.png", true)).toBe(bytes);
+  expect(taskDocumentBytes(content, note, "map.png")).toBe(bytes);
+  expect(taskDocumentBytes({ ...content, mimeType: "image/gif" }, note, "map.gif")).toBeNull();
+  expect(taskDocumentBytes(content, note, "readme.HTML")).toBeNull();
+});
+
+it("reads an HTML document as its plain source", () => {
+  const html = "<h1>One</h1><script>doNotRun()</script>";
+  const data = Uint8Array.from(html, (char) => char.charCodeAt(0));
+  const content: Preview = { ...image, data, kind: "text", mimeType: "text/html" };
+  expect(isHtmlSource("readme.HTML")).toBe(true);
+  expect(previewBody(content, "readme.HTML", "Otto", false)).toEqual({
+    kind: "text",
+    text: html,
+    markdown: false,
+  });
 });
 
 it("F-242: a workspace file from the bot profile needs no task", async () => {

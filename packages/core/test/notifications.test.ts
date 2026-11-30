@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ClawtrateClient } from "../src/client.ts";
 import {
   createNotifier,
+  inQuietHours,
   MAX_NOTICE_BODY_CHARS,
   MAX_NOTICE_LINE_CHARS,
   MAX_NOTICES_HELD,
@@ -9,9 +10,14 @@ import {
   NOTICE_WORDS,
   noticesBetween,
   noticeStillOpens,
+  notifyTaskListed,
+  QUIET_HOURS_DEFAULT,
+  taskNotifies,
   type NoticeState,
   type NoticeView,
+  type QuietHours,
   type TaskNotice,
+  type TaskNotifyChoice,
 } from "../src/notifications.ts";
 import { INTERACTIVE_SCOPES } from "../src/scopes.ts";
 import type { Task } from "../src/types.ts";
@@ -819,4 +825,214 @@ describe("a run whose end the gateway marked not to show (#680): its end is said
       run.stop();
     }
   }, 30_000);
+});
+
+describe("quiet hours (section 7)", () => {
+  const NIGHT: QuietHours = { ...QUIET_HOURS_DEFAULT, on: true };
+  // A day on this device's own clock, in its own time zone.
+  const at = (hour: number, minute: number, second = 0, day = 30) =>
+    new Date(2026, 10, day, hour, minute, second);
+
+  it("F-203 are off by default, from 22:00 to 08:00 once turned on", () => {
+    expect(QUIET_HOURS_DEFAULT).toEqual({
+      on: false,
+      from: { hour: 22, minute: 0 },
+      to: { hour: 8, minute: 0 },
+    });
+    expect(inQuietHours(QUIET_HOURS_DEFAULT, at(23, 0))).toBe(false);
+  });
+
+  it("F-203 span midnight by the wall clock: in force from the start's minute, no longer at the end's", () => {
+    expect(inQuietHours(NIGHT, at(21, 59, 59))).toBe(false);
+    expect(inQuietHours(NIGHT, at(22, 0))).toBe(true);
+    expect(inQuietHours(NIGHT, at(23, 59, 59))).toBe(true);
+    expect(inQuietHours(NIGHT, at(0, 0))).toBe(true);
+    expect(inQuietHours(NIGHT, at(7, 59, 59))).toBe(true);
+    expect(inQuietHours(NIGHT, at(8, 0))).toBe(false);
+    expect(inQuietHours(NIGHT, at(12, 0))).toBe(false);
+    // Within one day too.
+    const lunch: QuietHours = {
+      on: true,
+      from: { hour: 12, minute: 30 },
+      to: { hour: 13, minute: 15 },
+    };
+    expect(inQuietHours(lunch, at(12, 29))).toBe(false);
+    expect(inQuietHours(lunch, at(12, 30))).toBe(true);
+    expect(inQuietHours(lunch, at(13, 14))).toBe(true);
+    expect(inQuietHours(lunch, at(13, 15))).toBe(false);
+    expect(inQuietHours(lunch, at(23, 0))).toBe(false);
+  });
+
+  it("F-203 a start equal to the end is no quiet hours at all", () => {
+    const none: QuietHours = { on: true, from: { hour: 9, minute: 0 }, to: { hour: 9, minute: 0 } };
+    for (const hour of [0, 8, 9, 10, 23]) expect(inQuietHours(none, at(hour, 0))).toBe(false);
+  });
+
+  function harness() {
+    let view: NoticeView = { ...VIEW, quiet: true };
+    const shown: TaskNotice[] = [];
+    const timers: (() => void)[] = [];
+    const notifier = createNotifier({
+      view: () => view,
+      show: (notice) => shown.push(notice),
+      setTimer: (run) => timers.push(run),
+      clearTimer: () => {},
+    });
+    return {
+      shown,
+      notifier,
+      fire: () => {
+        for (const run of timers.splice(0)) run();
+      },
+      set: (next: Partial<NoticeView>) => (view = { ...view, ...next }),
+    };
+  }
+
+  it("F-368 while they are in force no notification is shown, of any kind", () => {
+    const run = harness();
+    run.notifier.update(state({ marlow: [running(A)], pip: [running(B)] }), true);
+    run.notifier.update(
+      state({
+        marlow: [task(A, { status: "waiting", waitingFor: "question" })],
+        pip: [running(B)],
+      }),
+      true,
+    );
+    run.notifier.update(
+      state({
+        marlow: [task(A, { status: "waiting", waitingFor: "approval" })],
+        pip: [task(B, { status: "failed" })],
+      }),
+      true,
+    );
+    run.notifier.update(
+      state({ marlow: [task(A, { status: "done" })], pip: [task(B, { status: "failed" })] }),
+      true,
+    );
+    run.fire();
+    expect(run.shown).toEqual([]);
+    // After them, the next move notifies as ever: the states were taken in meanwhile.
+    run.set({ quiet: false });
+    run.notifier.update(
+      state({
+        marlow: [task(A, { status: "done" })],
+        pip: [task(B, { status: "waiting", waitingFor: "approval" })],
+      }),
+      true,
+    );
+    expect(run.shown.map((each) => [each.botId, each.event])).toEqual([["pip", "approval"]]);
+  });
+
+  it("F-368 a Finished. waiting its moment as they begin isn't shown", () => {
+    const run = harness();
+    run.set({ quiet: false });
+    run.notifier.update(state(one(A, running())), true);
+    run.notifier.update(state(one(A, task(A, { status: "done" }))), true);
+    run.set({ quiet: true });
+    run.fire();
+    expect(run.shown).toEqual([]);
+  });
+});
+
+describe("a task's own setting (section 8)", () => {
+  const before = state({ marlow: [running(A), running("agent:marlow:c")], pip: [running(B)] });
+  const after = state({
+    marlow: [
+      task(A, { status: "waiting", waitingFor: "approval" }),
+      task("agent:marlow:c", { status: "waiting", waitingFor: "approval" }),
+    ],
+    pip: [task(B, { status: "waiting", waitingFor: "approval" })],
+  });
+  const choice = (
+    key: string,
+    on: boolean,
+    init: Partial<TaskNotifyChoice> = {},
+  ): TaskNotifyChoice => ({
+    gatewayId: GATEWAY,
+    taskKey: key,
+    sessionId: `s-${key}`,
+    on,
+    ...init,
+  });
+
+  it("F-367 On and Off take precedence over the bot's switch, for that task alone", () => {
+    const shown = noticesBetween(before, after, {
+      ...VIEW,
+      off: ["marlow"],
+      tasks: [choice(A, true), choice(B, false)],
+    });
+    expect(shown.map((each) => each.taskKey)).toEqual([A]);
+  });
+
+  it("F-367 a choice holds only on its gateway and for its session: elsewhere the bot's switch", () => {
+    const view = { ...VIEW, off: ["marlow"] };
+    for (const other of [
+      choice(A, true, { gatewayId: "b".repeat(64) }),
+      choice(A, true, { sessionId: "s-earlier" }),
+    ]) {
+      expect(
+        taskNotifies({ ...view, tasks: [other] }, GATEWAY, "marlow", {
+          key: A,
+          sessionId: `s-${A}`,
+        }),
+      ).toBe(false);
+      expect(
+        noticesBetween(before, after, { ...view, tasks: [other] }).map((each) => each.taskKey),
+      ).toEqual([B]);
+    }
+    expect(taskNotifies({ off: [] }, GATEWAY, "marlow", { key: A, sessionId: `s-${A}` })).toBe(
+      true,
+    );
+  });
+
+  it("F-367 the focus rule and quiet hours still apply to a task set to On", () => {
+    const tasks = [choice(A, true)];
+    expect(
+      noticesBetween(before, after, { ...VIEW, tasks, onScreenBot: "marlow", focused: true }).map(
+        (each) => each.taskKey,
+      ),
+    ).toEqual([B]);
+    const shown: TaskNotice[] = [];
+    const notifier = createNotifier({
+      view: () => ({ ...VIEW, tasks, quiet: true }),
+      show: (notice) => shown.push(notice),
+      setTimer: () => null,
+      clearTimer: () => {},
+    });
+    notifier.update(before, true);
+    notifier.update(after, true);
+    expect(shown).toEqual([]);
+  });
+
+  it("F-367 a held Finished. isn't shown if its task is set to Off while it waits", () => {
+    let view: NoticeView = VIEW;
+    const shown: TaskNotice[] = [];
+    const timers: (() => void)[] = [];
+    const notifier = createNotifier({
+      view: () => view,
+      show: (notice) => shown.push(notice),
+      setTimer: (run) => timers.push(run),
+      clearTimer: () => {},
+    });
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, task(A, { status: "done" }))), true);
+    view = { ...VIEW, tasks: [choice(A, false)] };
+    for (const run of timers.splice(0)) run();
+    expect(shown).toEqual([]);
+  });
+
+  it("F-367 a choice is for a task listed now, read on this connection of its gateway", () => {
+    const now = state({ marlow: [running(A)] });
+    const target = { gatewayId: GATEWAY, taskKey: A, sessionId: `s-${A}` };
+    expect(notifyTaskListed(target, now)).toBe(true);
+    expect(notifyTaskListed({ ...target, sessionId: "s-other" }, now)).toBe(false);
+    expect(notifyTaskListed({ ...target, gatewayId: "b".repeat(64) }, now)).toBe(false);
+    expect(
+      notifyTaskListed(
+        target,
+        state(now.tasksByBot, { read: { gatewayId: GATEWAY, connectedAt: 0 } }),
+      ),
+    ).toBe(false);
+    expect(notifyTaskListed(target, state(now.tasksByBot, { gatewayId: null }))).toBe(false);
+  });
 });

@@ -1171,7 +1171,7 @@ export function createFixtureBridge(
       sent.push(command);
       return usage;
     }
-    const settings = gatewaySettingsCommand(command, () => state, set);
+    const settings = gatewaySettingsCommand(command, () => state, set, options.settings ?? null);
     if (settings) {
       sent.push(command);
       return settings;
