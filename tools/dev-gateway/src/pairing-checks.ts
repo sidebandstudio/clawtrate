@@ -38,8 +38,8 @@ export type PairingHarness = {
   token: string;
 };
 
-type Key = DeviceIdentity & { publicKey: string };
-function newKey(): Key {
+export type Key = DeviceIdentity & { publicKey: string };
+export function newKey(): Key {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const raw = publicKey.export({ type: "spki", format: "der" }).subarray(-32);
   return {
@@ -73,7 +73,7 @@ type Asked =
   | { kind: "refused"; code: string };
 
 /** One connect as `key`, ended at the gateway's first answer. */
-function ask(h: PairingHarness, key: Key, options: Ask = {}): Promise<Asked> {
+export function ask(h: PairingHarness, key: Key, options: Ask = {}): Promise<Asked> {
   const tokens = options.tokens ?? new Map<string, { token: string; scopes: string[] }>();
   const events: JsonRecord[] = [];
   const copilot = options.origin !== undefined;
@@ -192,6 +192,92 @@ const key = (world: World) => {
 export type PairingCheck = { name: string; run(h: PairingHarness, world: World): Promise<void> };
 
 export const PAIRING_CHECKS: PairingCheck[] = [
+  {
+    name: "a paired device asking for more files the whole set; approving adds exactly that, and a denial changes nothing it holds",
+    async run(h, world) {
+      // Paired to read, then asking for the four on the shared token, as a paired phone does.
+      const k = key(world);
+      const tokens = new Map<string, { token: string; scopes: string[] }>();
+      const read = ["operator.read"];
+      const four = ["operator.read", "operator.write", "operator.approvals", "operator.questions"];
+      await h.admin.request("device.pair.approve", {
+        requestId: await pendingId(h, k, { scopes: read, tokens }),
+      });
+      expect((await ask(h, k, { scopes: read, tokens })).kind === "hello", "not paired");
+      const more = await pendingId(h, k, { scopes: four, tokens });
+      let { pending, paired } = await listed(h);
+      const row = pending.find((each) => each.requestId === more);
+      expect(row?.isRepair === true, `not a repair: ${JSON.stringify(row?.isRepair)}`);
+      expect(same(row.scopes, four), `it lists ${JSON.stringify(row.scopes)}, not the whole set`);
+      const held = paired.find((each) => each.deviceId === k.deviceId);
+      expect(same(held?.scopes, read), `meanwhile it holds ${JSON.stringify(held?.scopes)}`);
+      await h.admin.request("device.pair.approve", { requestId: more });
+      ({ pending, paired } = await listed(h));
+      const device = paired.find((each) => each.deviceId === k.deviceId);
+      expect(device?.publicKey === k.publicKey, "paired with another key");
+      expect(same(device.roles, ["operator"]), `roles ${JSON.stringify(device.roles)}`);
+      expect(same(device.scopes, four), `scopes ${JSON.stringify(device.scopes)}`);
+      const live = list(device.tokens);
+      expect(
+        live.length === 1 &&
+          live[0]!.role === "operator" &&
+          same(live[0]!.scopes, four) &&
+          typeof live[0]!.rotatedAtMs === "number",
+        `tokens ${JSON.stringify(live)}`,
+      );
+      expect(!pending.some((each) => each.deviceId === k.deviceId), "still pending");
+      const next = await ask(h, k, { scopes: four, tokens });
+      expect(next.kind === "hello" && same(next.scopes, four), `next ${JSON.stringify(next)}`);
+      // Settings, denied: what it holds stays, and its next ask is a new id.
+      const settings = await pendingId(h, k, { scopes: [...four, "operator.admin"], tokens });
+      expect(
+        same((await listed(h)).pending.find((each) => each.requestId === settings)?.scopes, [
+          ...four,
+          "operator.admin",
+        ]),
+        "the request for settings doesn't list it",
+      );
+      await h.admin.request("device.pair.reject", { requestId: settings });
+      const after = (await listed(h)).paired.find((each) => each.deviceId === k.deviceId);
+      expect(
+        same(after?.scopes, four),
+        `after the denial it holds ${JSON.stringify(after?.scopes)}`,
+      );
+      const back = await ask(h, k, { scopes: four, tokens, deviceTokenOnly: true });
+      expect(back.kind === "hello" && same(back.scopes, four), `after ${JSON.stringify(back)}`);
+      expect(
+        (await pendingId(h, k, { scopes: [...four, "operator.admin"], tokens })) !== settings,
+        "the denied id came back",
+      );
+    },
+  },
+  {
+    name: "a paired device's request keeps the widest set it asked for while it waits",
+    async run(h, world) {
+      // Why the sheet reads what a request asks for every time, never what the device asked last.
+      const k = key(world);
+      const tokens = new Map<string, { token: string; scopes: string[] }>();
+      const four = ["operator.read", "operator.write", "operator.approvals", "operator.questions"];
+      await h.admin.request("device.pair.approve", {
+        requestId: await pendingId(h, k, { scopes: ["operator.read"], tokens }),
+      });
+      expect(
+        (await ask(h, k, { scopes: ["operator.read"], tokens })).kind === "hello",
+        "not paired",
+      );
+      await pendingId(h, k, { scopes: four, tokens });
+      const wide = await pendingId(h, k, { scopes: [...four, "operator.admin"], tokens });
+      expect(
+        (await pendingId(h, k, { scopes: four, tokens })) === wide,
+        "a narrower ask made a new id",
+      );
+      const row = (await listed(h)).pending.find((each) => each.requestId === wide);
+      expect(
+        same(row?.scopes, [...four, "operator.admin"]),
+        `it lists ${JSON.stringify(row?.scopes)}`,
+      );
+    },
+  },
   {
     name: "a refresh keeps the id, the key and the scopes; only the reported fields move",
     async run(h, world) {

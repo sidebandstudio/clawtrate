@@ -3315,6 +3315,13 @@ textarea {
   font-size: var(--text-sm);
 }
 
+/* A device already paired: what it holds beside what it asks to add, stacked when narrow. */
+.device-more {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11em, 1fr));
+  gap: 0 var(--space-4);
+}
+
 .device-pick {
   margin: 0 0 var(--space-5);
   padding: 0;

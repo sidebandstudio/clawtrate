@@ -20,6 +20,11 @@ const SCANNED = ["packages/core/src", "apps/desktop/src/web-host", "apps/desktop
 const ALLOWED: Record<string, string> = {
   // Static: built once from constants, never grown.
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
+  "packages/core/src/memory-items.ts:USER_TEMPLATES":
+    "static, the two forms of the template OpenClaw writes as USER.md",
+  "packages/core/src/memory-items.ts:TEMPLATE": "static, the blocks of those two templates",
+  "packages/core/src/memory-items.ts:blocks>found":
+    "one call's blocks of one memory file, at most 256 KiB (`MAX_MEMORY_BYTES`), returned",
   "packages/core/src/bot-profile.ts:INSTRUCTION_FILES": "static, two workspace filenames",
   "packages/core/src/bot-names.ts:PLACEHOLDERS": "static, the template's two name placeholders",
   "packages/core/src/bot-names.ts:QUIET_TOOLS":
