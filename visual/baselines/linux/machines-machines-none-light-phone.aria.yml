@@ -137,6 +137,7 @@
     - 'button "Where Otto runs: Command setting: not set. Open."': "Where Otto runs Command setting: not set"
     - heading "Manage" [level=3]
     - button "Duplicate…"
+    - button "Export…"
     - button "Delete bot…"
   - status
 - status

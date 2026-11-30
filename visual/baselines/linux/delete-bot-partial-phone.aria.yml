@@ -34,6 +34,7 @@
     - 'button "Where Juniper runs: Command setting: not set. Open."': "Where Juniper runs Command setting: not set"
     - heading "Manage" [level=3]
     - button "Duplicate…"
+    - button "Export…"
     - button "Delete bot…"
   - status
 - dialog "Pip was deleted, but some of it is left":
