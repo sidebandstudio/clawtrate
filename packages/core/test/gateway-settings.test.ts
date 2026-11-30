@@ -70,6 +70,7 @@ const NODES: Record<string, { kind: string | null; schema: Record<string, unknow
   "gateway.tls.enabled": { kind: "restart", schema: { type: "boolean" } },
   "messages.ackReaction": { kind: "hot", schema: { type: "string", enum: ["👀", "✅", "👍"] } },
   "browser.profile": { kind: "hot", schema: { type: "boolean" } },
+  "browser.mode": { kind: "hot", schema: { enum: ["a", "b"] } },
   // A path no reload rule matches comes back without a kind.
   "plugins.unknownThing": { kind: null, schema: { type: "boolean" } },
   // Shapes that are not a switch or a choice, each changed here never.
@@ -1177,16 +1178,27 @@ const WALK = {
       },
       store: { type: "object", additionalProperties: { type: "boolean" } },
       link: { type: "object", properties: { on: { type: "boolean" } } },
+      // A choice with an option shaped like a link carrying a credential.
+      feed: {
+        type: "object",
+        properties: { source: { enum: ["off", "https://relay/feed?token=made-up-0000"] } },
+      },
       gateway: {
         type: "object",
         properties: {
-          futureListener: { type: "object", properties: { enabled: { type: "boolean" } } },
+          futureListener: {
+            type: "object",
+            properties: { enabled: { type: "boolean" }, mode: { enum: ["a", "b"] } },
+          },
         },
       },
       hooks: {
         type: "object",
         properties: {
-          futureRelay: { type: "object", properties: { enabled: { type: "boolean" } } },
+          futureRelay: {
+            type: "object",
+            properties: { enabled: { type: "boolean" }, mode: { enum: ["a", "b"] } },
+          },
         },
       },
       plugins: {
@@ -1198,7 +1210,13 @@ const WALK = {
               acme: {
                 type: "object",
                 properties: {
-                  config: { type: "object", properties: { futureSwitch: { type: "boolean" } } },
+                  config: {
+                    type: "object",
+                    properties: {
+                      futureSwitch: { type: "boolean" },
+                      futureChoice: { enum: ["a"] },
+                    },
+                  },
                 },
               },
               codex: {
@@ -1242,11 +1260,16 @@ const WALK = {
   },
 };
 
-/** The made-up switches under each subtree All OpenClaw settings never changes. */
+/** The made-up switches and choices under each subtree All OpenClaw settings never changes. */
 const CLOSED_SWITCHES = [
   "gateway.futureListener.enabled",
   "hooks.futureRelay.enabled",
   "plugins.entries.acme.config.futureSwitch",
+];
+const CLOSED_CHOICES = [
+  "gateway.futureListener.mode",
+  "hooks.futureRelay.mode",
+  "plugins.entries.acme.config.futureChoice",
 ];
 
 /** A settings client whose gateway serves `WALK`, with each switch's value set. */
@@ -1281,21 +1304,26 @@ describe("F-623: All OpenClaw settings: the list and the command", () => {
     for (const [path, offered, refused] of decided) expect(refused === null, path).toBe(offered);
     expect(decided.filter(([, offered]) => offered).map(([path]) => path)).toEqual([
       "browser.profile",
+      "browser.mode",
       "diagnostics.enabled",
       "agents.defaults.flag",
     ]);
+    // Neither offers a choice under a closed subtree, nor one with an option shaped like a
+    // credential.
+    for (const path of [...CLOSED_CHOICES, "feed.source"])
+      expect(decided.find(([each]) => each === path)?.[1], path).toBe(false);
     // A setting the schema doesn't list is refused.
     expect(await client.gatewaySettingRefusal("browser.unlisted", stamp)).toBe(NOT_LISTED);
   });
 
-  it("C and B. a made-up switch under gateway, hooks or plugins, and a choice, are refused by the bridge's command before anything is changed", async () => {
-    const { fake, shownStamp, state, stamp, viewer } = await walking();
+  it("C. a made-up switch or choice under gateway, hooks or plugins is refused by the bridge's command before anything is changed", async () => {
+    const { fake, state, stamp, viewer } = await walking();
     const asked = () =>
       ["config.schema.lookup", "config.patch"].map((method) => fake.gateway.calls(method).length);
     const before = asked();
     for (const [path, value, shown] of [
       ...CLOSED_SWITCHES.map((path) => [path, true, false] as const),
-      ["browser.mode", "b", "a"] as const,
+      ...CLOSED_CHOICES.map((path) => [path, "a", "b"] as const),
     ])
       await expect(
         viewer.apply({
@@ -1309,38 +1337,93 @@ describe("F-623: All OpenClaw settings: the list and the command", () => {
       ).rejects.toThrow(CANT_CHANGE_HERE);
     expect(asked()).toEqual(before);
     expect(state()?.staged ?? []).toEqual([]);
-    // A switch outside them goes through the same command.
-    await expect(
-      viewer.apply({
-        type: "changeGatewaySetting",
-        path: "browser.profile",
-        value: true,
-        shown: { value: false, set: true },
-        stamp: shownStamp(),
-      }),
-    ).resolves.toBe("applied");
     viewer.dispose();
   });
 
-  it("B. the bridge's command takes a boolean and nothing else, before anything is read", async () => {
+  it("a choice outside the subtrees is offered, and the value chosen is the one written", async () => {
+    const { fake, stamp, viewer } = await walking();
+    const found = await viewer.apply({ type: "searchGatewaySettings", query: "mode", stamp });
+    const row = found.rows.find((each) => each.path === "browser.mode")!;
+    expect(row).toMatchObject({ kind: "choice", offered: true, value: "a" });
+    await expect(viewer.apply(pressOf(row, "b", found.stamp))).resolves.toBe("applied");
+    const patches = fake.gateway.calls("config.patch");
+    expect(JSON.parse((patches.at(-1) as { raw: string }).raw)).toEqual({
+      browser: { mode: "b" },
+    });
+    expect((fake.config.browser as Config).mode).toBe("b");
+    viewer.dispose();
+  });
+
+  it("the bridge's command takes a boolean for a switch and a listed value for a choice, and nothing else", async () => {
     const { fake, stamp, viewer } = await walking();
     const asked = () =>
       ["config.get", "config.schema", "config.schema.lookup", "config.patch"].map(
         (method) => fake.gateway.calls(method).length,
       );
+    // A value that is neither true, false, a text nor a number: refused before anything is read.
     const before = asked();
-    // Its fresh lookup would say this setting is a choice of these values.
-    expect(NODES["messages.ackReaction"]!.schema.enum).toContain("✅");
     await expect(
       viewer.apply({
         type: "changeGatewaySetting",
-        path: "messages.ackReaction",
-        value: "✅",
-        shown: { value: "👀", set: true },
+        path: "browser.mode",
+        value: ["a"],
+        shown: { value: "a", set: true },
         stamp,
       }),
     ).rejects.toThrow(CANT_CHANGE_HERE);
     expect(asked()).toEqual(before);
+    // A text for a switch, and a value the choice doesn't list: refused before a lookup or a write.
+    for (const [path, value, shown] of [
+      ["browser.profile", "on", false],
+      ["browser.mode", "c", "a"],
+    ] as const)
+      await expect(
+        viewer.apply({
+          type: "changeGatewaySetting",
+          path,
+          value,
+          shown: { value: shown, set: true },
+          stamp,
+        }),
+        path,
+      ).rejects.toThrow(CANT_CHANGE_HERE);
+    expect(fake.gateway.calls("config.schema.lookup")).toHaveLength(before[2]!);
+    expect(fake.gateway.calls("config.patch")).toHaveLength(before[3]!);
+    viewer.dispose();
+  });
+
+  it("a value the fresh lookup no longer lists is refused, and nothing is written", async () => {
+    const { fake, stamp, viewer } = await walking();
+    const node = NODES["browser.mode"]!;
+    const listed = node.schema;
+    // The schema read for the list still names "b"; the gateway's own lookup now doesn't.
+    node.schema = { enum: ["a", "c"] };
+    try {
+      await expect(
+        viewer.apply({
+          type: "changeGatewaySetting",
+          path: "browser.mode",
+          value: "b",
+          shown: { value: "a", set: true },
+          stamp,
+        }),
+      ).rejects.toThrow(CANT_CHANGE_HERE);
+      expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+    } finally {
+      node.schema = listed;
+    }
+    viewer.dispose();
+  });
+
+  it("a choice whose value is none of its options shows Set, and choosing one replaces it", async () => {
+    const { fake, stamp, viewer } = await walking();
+    (fake.config.browser as Config).mode = "made-up-other-0000";
+    const found = await viewer.apply({ type: "searchGatewaySettings", query: "mode", stamp });
+    const row = found.rows.find((each) => each.path === "browser.mode")!;
+    expect(row).toMatchObject({ set: true, offered: true });
+    expect("value" in row).toBe(false);
+    await expect(viewer.apply(pressOf(row, "a", found.stamp))).resolves.toBe("applied");
+    expect((fake.config.browser as Config).mode).toBe("a");
     viewer.dispose();
   });
 

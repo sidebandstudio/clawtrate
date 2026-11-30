@@ -196,6 +196,7 @@ export function Select({
   disabled,
   testId,
   labelShown = true,
+  none,
 }: {
   label: string;
   value: string;
@@ -209,6 +210,8 @@ export function Select({
   testId?: string;
   /** False where a heading above already says it: the label is then only the select's name. */
   labelShown?: boolean;
+  /** What the select shows when its value is none of its choices; else the value itself. */
+  none?: string;
 }) {
   // Where the menu opens: the select's own box, taken when it opens.
   const [anchor, setAnchor] = useState<{ rect: DOMRect; element: HTMLButtonElement } | null>(null);
@@ -314,6 +317,7 @@ export function Select({
     );
   const shown =
     [...choices, ...(section?.choices ?? [])].find((choice) => choice.value === value)?.label ??
+    none ??
     value;
   const rect = anchor?.rect ?? null;
   // The menu stays inside the dialog it opens in (or the window): under the select when it fits,

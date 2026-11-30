@@ -3361,10 +3361,21 @@ class ViewerSession implements BridgeSession {
         // anything is written. The engine doesn't apply it: whoever calls the engine's
         // `changeGatewaySetting` another way applies `changeRefusal` first.
         {
-          // Only a switch is changed here: a value that is not `true` or `false` is refused
-          // before anything is read.
-          if (typeof command.value !== "boolean") throw new Error(CANT_CHANGE_HERE);
-          const refused = await client.gatewaySettingRefusal(command.path, command.stamp);
+          // Only a switch or a choice is changed here: a value that is not `true`, `false` or a
+          // plain text or number is refused before anything is read; then one the setting's
+          // listed kind doesn't take, and the engine checks it against the fresh lookup's list.
+          const value: unknown = command.value;
+          if (
+            typeof value !== "boolean" &&
+            typeof value !== "string" &&
+            !(typeof value === "number" && Number.isFinite(value))
+          )
+            throw new Error(CANT_CHANGE_HERE);
+          const refused = await client.gatewaySettingRefusal(
+            command.path,
+            command.stamp,
+            command.value,
+          );
           if (refused) throw new Error(refused);
         }
         return client.changeGatewaySetting(

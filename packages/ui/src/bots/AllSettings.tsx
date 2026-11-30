@@ -1,12 +1,14 @@
 // Settings › OpenClaw › All OpenClaw settings (docs/design/gateway-settings.md section 5): every
 // setting the gateway's schema names, found by search and grouped by the schema's groups, each
 // with its label, OpenClaw's help and key behind an "i", "Restarts OpenClaw" where it does, and
-// what may be shown of its value. A control is offered only for a switch core offers one for
-// (`changeRefusal`); a change that restarts OpenClaw waits in the section's foot. Every other
+// what may be shown of its value. A control is offered only for a switch or a closed choice core
+// offers one for (`changeRefusal`): a choice opens the schema's own options, and only choosing one
+// changes the setting. A change that restarts OpenClaw waits in the section's foot. Every other
 // setting offers nothing: a boolean, a number or a choice shows its value, anything else only
 // "Set" or "Not set". A press goes only to the connection its rows were read on.
 
 import {
+  choiceWords,
   MAX_INDEXED_SETTINGS,
   pressOf,
   SEARCH_FAILED,
@@ -22,7 +24,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
-import { AdminBar } from "./parts.tsx";
+import { AdminBar, Select } from "./parts.tsx";
 import { settingValueWords } from "./SettingsFoot.tsx";
 
 /** The part's name, as its tab says it. */
@@ -68,6 +70,26 @@ export function SettingRowView({
         disabled={disabled}
         data-testid={`${id}-control`}
         onClick={() => onChange(row, !on)}
+      />
+    );
+  } else if (row.offered && row.kind === "choice") {
+    // A button that opens the schema's own options: arrow keys only move through them, and the
+    // setting changes only when one is chosen.
+    const choices = row.check.choices ?? [];
+    const current = choices.find((each) => each === value);
+    control = (
+      <Select
+        label={name}
+        labelShown={false}
+        value={current === undefined ? "" : String(current)}
+        none={row.set ? "Set" : "Not set"}
+        choices={choices.map((each) => ({ value: String(each), label: choiceWords(each) }))}
+        onChoose={(chosen) => {
+          const choice = choices.find((each) => String(each) === chosen);
+          if (choice !== undefined && choice !== current) onChange(row, choice);
+        }}
+        disabled={disabled}
+        testId={`${id}-control`}
       />
     );
   } else {

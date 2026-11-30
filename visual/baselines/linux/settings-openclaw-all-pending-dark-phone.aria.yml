@@ -32,7 +32,8 @@
           - listitem:
             - text: Show OpenClaw to nearby devices
             - button "About Show OpenClaw to nearby devices"
-            - text: Restarts OpenClaw off
+            - text: Restarts OpenClaw Waiting to be saved
+            - 'button "Show OpenClaw to nearby devices: minimal"': minimal
           - listitem:
             - text: gateway.projects.nativeGitHubSearch
             - button "About gateway.projects.nativeGitHubSearch"
@@ -51,8 +52,8 @@
           - listitem:
             - text: Keep memory search's cache
             - button "About Keep memory search's cache"
-            - text: Restarts OpenClaw Waiting to be saved
-            - switch "Keep memory search's cache" [checked]
+            - text: Restarts OpenClaw
+            - switch "Keep memory search's cache"
       - region "Messages":
         - heading "Messages · 2 of 31 settings" [level=4]
         - list:
@@ -74,7 +75,7 @@
     - text: 2 changes · Saving restarts OpenClaw. Conversations pick up where they left off; tasks a bot started stop and may need starting again.
     - button "Discard"
     - button "Save and restart"
-  - status: "Keep memory search's cache: On, waiting to be saved"
+  - status: "Close the browser's idle tabs: Off, waiting to be saved"
 - region "Conversation":
   - button "Back to bots"
   - button "Otto, Disk almost full on the media box. Show details.": Otto

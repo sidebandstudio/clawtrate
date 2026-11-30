@@ -1,6 +1,6 @@
 // Settings › OpenClaw › All OpenClaw settings (docs/design/gateway-settings.md section 5), in the
-// fixture: every setting grouped, a search, two switches whose change restarts OpenClaw waiting in
-// the foot, and the part read-only without admin. Dark, at the widest desktop size and at phone width: light
+// fixture: every setting grouped, a search, a choice's options open, a choice and a switch whose
+// change restarts OpenClaw waiting in the foot, and the part read-only without admin. Dark, at the widest desktop size and at phone width: light
 // differs only in colour. Every value is made up.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
@@ -16,13 +16,28 @@ async function allSettings(page: Page) {
   await expect(page.getByTestId("all-setting").first()).toBeVisible();
 }
 
-/** Two changes that restart OpenClaw, made with the part's own switches. */
-async function twoWaiting(page: Page) {
+/** A choice's options, open. */
+async function choiceOpen(page: Page) {
   await allSettings(page);
+  await page.getByTestId("all-discovery-mdns-mode-control").click();
+  await expect(page.getByRole("menuitemradio", { name: "minimal" })).toBeVisible();
+}
+
+/** Two changes that restart OpenClaw, made with the part's own choice and switch. */
+async function twoWaiting(page: Page) {
+  await choiceOpen(page);
+  await page.getByRole("menuitemradio", { name: "minimal" }).click();
   await page.getByTestId("all-browser-tabCleanup-enabled-control").click();
-  await page.getByTestId("all-memory-search-cache-enabled-control").click();
   await expect(page.getByTestId("settings-foot")).toContainText("2 changes");
 }
+
+/** What the part has sent to change a setting. */
+const sentChanges = (page: Page) =>
+  page.evaluate(() =>
+    (
+      window as unknown as { clawtrateFixture: { sent: Array<Record<string, unknown>> } }
+    ).clawtrateFixture.sent.filter((each) => each.type === "changeGatewaySetting"),
+  );
 
 const SCENES: Array<{ name: string; query: string; ready: (page: Page) => Promise<void> }> = [
   { name: "settings-openclaw-all", query: ADMIN, ready: allSettings },
@@ -35,6 +50,7 @@ const SCENES: Array<{ name: string; query: string; ready: (page: Page) => Promis
       await expect(page.getByTestId("all-setting")).toHaveCount(2);
     },
   },
+  { name: "settings-openclaw-all-choice", query: ADMIN, ready: choiceOpen },
   { name: "settings-openclaw-all-pending", query: ADMIN, ready: twoWaiting },
   {
     name: "settings-openclaw-all-read",
@@ -60,34 +76,62 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
 test.describe("All OpenClaw settings in the fixture", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
 
-  test("two switches send one change each, with what the row showed and its connection", async ({
+  test("F-623: a choice and a switch send one change each, the option chosen, with what the row showed and its connection", async ({
     page,
   }) => {
     await openFixture(page, ADMIN);
     await twoWaiting(page);
-    const sent = await page.evaluate(() =>
-      (
-        window as unknown as { clawtrateFixture: { sent: Array<Record<string, unknown>> } }
-      ).clawtrateFixture.sent.filter((each) => each.type === "changeGatewaySetting"),
-    );
-    expect(sent).toEqual([
+    expect(await sentChanges(page)).toEqual([
+      expect.objectContaining({
+        path: "discovery.mdns.mode",
+        value: "minimal",
+        shown: { value: "off", set: true },
+        stamp: expect.objectContaining({ hello: 1 }),
+      }),
       expect.objectContaining({
         path: "browser.tabCleanup.enabled",
         value: false,
         shown: { value: true, set: true },
-        stamp: expect.objectContaining({ hello: 1 }),
-      }),
-      expect.objectContaining({
-        path: "memory.search.cache.enabled",
-        value: true,
-        shown: { value: false, set: true },
       }),
     ]);
     // Each waiting row says so.
     await expect(page.getByText("Waiting to be saved", { exact: true })).toHaveCount(2);
   });
 
-  test("a secret or a text shows only that it is set; a number or a choice shows its value; neither offers anything", async ({
+  test("F-623: arrow keys through a choice's open options send nothing; Escape closes it; Enter chooses", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN);
+    await allSettings(page);
+    const button = page.getByTestId("all-discovery-mdns-mode-control");
+    await button.focus();
+    await page.keyboard.press("ArrowDown");
+    const menu = page.getByRole("menu", { name: "Show OpenClaw to nearby devices" });
+    await expect(menu).toBeVisible();
+    for (const key of ["ArrowDown", "ArrowDown", "ArrowUp", "End", "Home"])
+      await page.keyboard.press(key);
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(button).toBeFocused();
+    expect(await sentChanges(page)).toEqual([]);
+    // A click outside closes it with nothing changed too.
+    await button.click();
+    await expect(menu).toBeVisible();
+    await page.getByTestId("all-settings").click({ position: { x: 4, y: 4 } });
+    await expect(menu).toHaveCount(0);
+    expect(await sentChanges(page)).toEqual([]);
+    // Enter on an option chooses it: one change, that option.
+    await button.focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("menuitemradio", { name: "minimal" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    expect(await sentChanges(page)).toEqual([
+      expect.objectContaining({ path: "discovery.mdns.mode", value: "minimal" }),
+    ]);
+  });
+
+  test("a secret or a text shows only that it is set; a number shows its value; a choice under gateway offers nothing", async ({
     page,
   }) => {
     await openFixture(page, ADMIN);
@@ -96,9 +140,9 @@ test.describe("All OpenClaw settings in the fixture", () => {
     await expect(page.locator("body")).not.toContainText("__OPENCLAW_REDACTED__");
     await expect(page.getByTestId("all-gateway-port-value")).toHaveText("18790");
     await expect(page.getByTestId("all-gateway-port-control")).toHaveCount(0);
-    // A choice shows its value and offers nothing; so does every switch under `gateway`.
-    await expect(page.getByTestId("all-discovery-mdns-mode-value")).toHaveText("off");
-    await expect(page.getByTestId("all-discovery-mdns-mode-control")).toHaveCount(0);
+    // A choice outside the closed subtrees shows its option on its button; one under `gateway`
+    // shows its value and offers nothing, as every switch there does.
+    await expect(page.getByTestId("all-discovery-mdns-mode-control")).toHaveText("off");
     await expect(page.getByTestId("all-gateway-bind-value")).toHaveText("loopback");
     await expect(page.getByTestId("all-gateway-bind-control")).toHaveCount(0);
     await expect(page.getByTestId("all-gateway-tls-enabled-control")).toHaveCount(0);
