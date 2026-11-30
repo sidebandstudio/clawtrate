@@ -232,6 +232,7 @@ test.afterAll(async () => {
     }
   } finally {
     await gateway?.close().catch(() => {});
+    await page?.context().close();
     if (host) {
       await stopChild(host.child).catch(() => host!.child.kill("SIGKILL"));
       rmSync(host.data, { recursive: true, force: true });

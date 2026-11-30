@@ -106,6 +106,7 @@ test.beforeAll(async ({ browser }) => {
 
 test.afterAll(async () => {
   test.setTimeout(180_000);
+  await page?.context().close();
   if (host) {
     await stopChild(host.child).catch(() => host!.child.kill("SIGKILL"));
     rmSync(host.data, { recursive: true, force: true });
