@@ -7,8 +7,15 @@ import {
   type UsagePeriod,
   type UsageReport,
 } from "@clawtrate/core";
-import { useLayoutEffect, useState } from "react";
-import { AppState, Pressable, RefreshControl, ScrollView, View } from "react-native";
+import { useLayoutEffect, useRef, useState, type ComponentRef } from "react";
+import {
+  AccessibilityInfo,
+  AppState,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  View,
+} from "react-native";
 import {
   barRows,
   barText,
@@ -19,6 +26,7 @@ import {
   costHint,
   costValue,
   deviceTimeZone,
+  figureAge,
   figureLine,
   full,
   LIMITS_ERROR,
@@ -42,7 +50,12 @@ import { Button, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
-import { readUsage, safeUsageError, type UsageRead, type UsageResult } from "../usage-read.ts";
+import {
+  createUsageReader,
+  safeUsageError,
+  type UsageRead,
+  type UsageResult,
+} from "../usage-read.ts";
 
 export const USAGE_TITLE = "Usage";
 const TOO_OLD = "This gateway doesn't report usage.";
@@ -189,9 +202,16 @@ function BotFigures({ report }: { report: UsageReport }) {
       ))}
       <Fact id="total" label="Total" value={tokensText(figure)} />
       <Fact id="cost" label="Cost" value={costValue(figure.cost, figure.counting)} />
+      {figure.cost.status !== "unavailable" && (
+        <Note testID="usage-as-of">{figureAge(figure)}</Note>
+      )}
       {costNote !== null && <Note>{costNote}</Note>}
       <Note testID="usage-breakdown">{BREAKDOWN_UNAVAILABLE}</Note>
-      {messages && <Fact id="source-bots" label={messages.name} value={barText(messages)} />}
+      <Fact
+        id="source-bots"
+        label={messages?.name ?? "Messages from other bots"}
+        value={messages ? barText(messages) : "Unavailable"}
+      />
       {messages && sourceNote && <Note>{sourceNote}</Note>}
     </>
   );
@@ -261,30 +281,46 @@ function BotList({
   );
 }
 
+export type UsageSnapshot = { key: string; read: UsageRead | null };
+
 export function Usage({
   state,
   now,
   botId,
+  botName,
   period,
   onPeriod,
   onBot,
+  preview,
 }: {
   state: Pick<ClawtrateState, "connection" | "discovery" | "bots">;
   now: number;
   botId: string | null;
+  botName?: string | undefined;
   period: UsagePeriod;
   onPeriod: (period: UsagePeriod) => void;
-  onBot: (id: string) => void;
+  onBot: (id: string, name: string, overview: UsageSnapshot) => void;
+  preview?: UsageSnapshot;
 }) {
   const { c } = useTheme();
   const { client, send, redact, redactExcerpt } = useRuntime();
   const { connection } = state;
   const opened = useOpenedOn(connection);
-  const foreground = useInFront(true);
+  const foreground = useInFront(preview === undefined);
   const { target, gatewayId, connectedAt, gatewayUrl, status } = connection;
-  const [attempt, setAttempt] = useState({ id: 0, pull: false });
+  const [attempt, setAttempt] = useState({ id: 0, limits: 0, pull: false });
+  const [readUsage] = useState(createUsageReader);
+  const selectedPeriod = useRef<ComponentRef<typeof Pressable>>(null);
+  const fromBot = useRef(false);
+  useLayoutEffect(() => {
+    if (preview) return;
+    if (fromBot.current && botId === null && selectedPeriod.current)
+      AccessibilityInfo.sendAccessibilityEvent(selectedPeriod.current, "focus");
+    fromBot.current = botId !== null;
+  }, [botId, preview]);
+  const limitsKey = JSON.stringify([target, gatewayId, connectedAt, attempt.limits]);
   const timeZone = deviceTimeZone();
-  const key = JSON.stringify([
+  const reportKey = JSON.stringify([
     target,
     gatewayId,
     connectedAt,
@@ -294,8 +330,8 @@ export function Usage({
     dateIn(now, timeZone),
     timeZone,
     botId === null ? state.bots.map((bot) => bot.id).sort() : null,
-    attempt.id,
   ]);
+  const key = `${reportKey}:${attempt.id}`;
   const [answer, setAnswer] = useState<{ key: string; read: UsageRead | null }>({
     key,
     read: null,
@@ -319,8 +355,12 @@ export function Usage({
         sameStamp(opened, gatewayStamp(now))
       );
     };
-    void readUsage(send, { stamp: opened, botId, period, timeZone }, current, (error) =>
-      safeUsageError(error, gatewayUrl, redact),
+    void readUsage(
+      send,
+      { stamp: opened, botId, period, timeZone },
+      current,
+      (error) => safeUsageError(error, gatewayUrl, redact),
+      limitsKey,
     ).then((read) => {
       if (read && current()) setAnswer({ key, read });
     });
@@ -334,15 +374,23 @@ export function Usage({
     connectedAt,
     gatewayUrl,
     key,
+    limitsKey,
     mayRead,
     opened,
     period,
+    readUsage,
     redact,
     send,
     timeZone,
   ]);
 
-  const fresh = sameGateway && status === "connected" && answered ? answer.read : null;
+  const fresh = preview
+    ? preview.key === reportKey
+      ? preview.read
+      : null
+    : sameGateway && status === "connected" && answered
+      ? answer.read
+      : null;
   const report = fresh?.report.status === "ready" ? fresh.report.value : null;
   const differentGateway = opened.target !== target || (gatewayId !== null && !sameGateway);
   const discoveryFinished =
@@ -354,9 +402,14 @@ export function Usage({
       : status === "error" || status === "disconnected"
         ? "The connection to the gateway closed."
         : null;
-  const retry = (pull = false) => setAttempt((last) => ({ id: last.id + 1, pull }));
+  const retry = (pull = false, refreshLimits = pull && botId === null) =>
+    setAttempt((last) => ({
+      id: last.id + 1,
+      limits: last.limits + (refreshLimits ? 1 : 0),
+      pull,
+    }));
   const nameOf = (id: string) => redact(state.bots.find((bot) => bot.id === id)?.name ?? id);
-  const name = botId === null ? null : nameOf(botId);
+  const name = botId === null ? null : (botName ?? botId);
   return (
     <ScrollView
       key={botId === null ? "overview" : `bot:${botId}`}
@@ -388,7 +441,7 @@ export function Usage({
               <Button
                 variant="quiet"
                 label={TRY_AGAIN}
-                onPress={() => retry()}
+                onPress={() => retry(false, true)}
                 testID="usage-limits-retry"
               />
             </>
@@ -411,7 +464,8 @@ export function Usage({
               key={value}
               testID={`usage-period-${value}`}
               accessibilityRole="radio"
-              accessibilityState={{ selected }}
+              ref={selected ? selectedPeriod : undefined}
+              accessibilityState={{ checked: selected }}
               onPress={() => onPeriod(value)}
               style={{
                 minHeight: TOUCH.taskRow,
@@ -448,7 +502,11 @@ export function Usage({
               testID="usage-all-total"
               weight="medium"
             >{`Every bot: ${figureLine(report.figure)}.`}</Txt>
-            <BotList report={report} nameOf={nameOf} open={onBot} />
+            <BotList
+              report={report}
+              nameOf={nameOf}
+              open={(id) => onBot(id, nameOf(id), { key: reportKey, read: fresh })}
+            />
           </>
         ) : (
           <BotFigures report={report} />

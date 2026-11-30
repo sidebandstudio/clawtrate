@@ -44,6 +44,7 @@ import {
   dropped,
   opened as openedFrom,
   panesFor,
+  settledUnder,
   type Route,
 } from "../src/navigation.ts";
 import { rawShown } from "../src/presentation/action-details.ts";
@@ -567,6 +568,20 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
     expect(openedFrom(empty, null, { botId: "marlow", key: MARLOW_KEY }).route).toBe(empty);
   });
 
+  it("F-124: a new chat kept under another is settled once listed, then stays gone after removal", () => {
+    const newChat: Route = { name: "new", botId: "marlow", key: MARLOW_KEY };
+    const state = {
+      bots: BOTS,
+      discovery: { status: "ready" },
+      tasksByBot: { marlow: [MARLOW_TASK] },
+    } as unknown as ClawtrateState;
+    const underneath = settledUnder(newChat, state);
+    expect(underneath).toEqual({ name: "task", botId: "marlow", key: MARLOW_KEY });
+    const backTo = settledUnder(underneath, { ...state, tasksByBot: {} });
+    expect(backTo).toEqual({ name: "bot", botId: "marlow" });
+    expect(settledUnder(backTo, state)).toBe(backTo);
+  });
+
   it("F-124: a task opened over another chat that goes, from the list or archived here, goes back to that chat and lets its own route go", () => {
     const sender: Route = { name: "task", botId: "otto", key: "agent:otto:plans" };
     const there: Route = { name: "task", botId: "marlow", key: MARLOW_KEY, from: "message" };
@@ -578,6 +593,8 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
       }) as unknown as ClawtrateState;
     expect(dropped(there, sender, state([MARLOW_TASK]))).toBeNull();
     expect(dropped(there, sender, state([]))).toEqual(sender);
+    const { marlow: _marlow, ...otherBots } = state([]).tasksByBot;
+    expect(dropped(there, sender, { ...state([]), tasksByBot: otherBots })).toEqual(sender);
     // Opened any other way, a gone task's chat isn't this rule's: its bot's tasks show, as before.
     expect(dropped({ ...there, from: "search" }, sender, state([]))).toBeNull();
     expect(afterGone(there, sender)).toEqual(sender);

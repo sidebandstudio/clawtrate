@@ -9,7 +9,14 @@
 // there are and of which kinds.
 
 import { MAX_SEARCH_QUERY_CHARS, type ClawtrateState } from "@clawtrate/core";
-import { useEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentRef,
+} from "react";
 import {
   AccessibilityInfo,
   Pressable,
@@ -128,7 +135,10 @@ export function Search({
     letGo();
   };
 
-  useEffect(() => search.connection(state.connection), [search, state.connection]);
+  useLayoutEffect(() => {
+    search.cover(covered);
+    search.connection(state.connection);
+  }, [search, state.connection, covered]);
   // A new query or connection: the result being read for the one before goes, and its task.
   useEffect(() => {
     asked.current = null;
