@@ -728,6 +728,12 @@ export function Rail({
 
   // Bot search: null while closed, the query while open.
   const [query, setQuery] = useState<string | null>(null);
+  // Entering the rail of pictures closes the bot search: its field has no room there.
+  const [wasPictures, setWasPictures] = useState(pictures);
+  if (pictures !== wasPictures) {
+    setWasPictures(pictures);
+    if (pictures) setQuery(null);
+  }
   const searchRef = useRef<HTMLInputElement>(null);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   /** Where focus goes once the rail has rendered: a field or the open bot. */
@@ -1504,7 +1510,7 @@ export function Rail({
             { kind: "rule" as const },
           ]
         : []),
-      ...(tasks.length > 1 && !hidden
+      ...(tasks.length > 1 && !hidden && !pictures
         ? [
             {
               kind: "item" as const,
@@ -2062,7 +2068,7 @@ export function Rail({
       summarize(tasks, selection.seen, onScreenKey, selection.unreadSeen),
       runningRoutine(bot.id),
     );
-    const several = tasksUnderBot(tasks).length > 0 || pinHasRoutines(bot.id);
+    const several = !pictures && (tasksUnderBot(tasks).length > 0 || pinHasRoutines(bot.id));
     return (
       <li key={bot.id}>
         <button
