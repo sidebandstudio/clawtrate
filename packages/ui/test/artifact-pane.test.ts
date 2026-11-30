@@ -376,6 +376,7 @@ describe("F-307: a PDF's content is untrusted", () => {
     });
     // pdf.js's own parser on this thread, as a test under Node has no worker.
     (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker =
+      // @ts-expect-error pdf.js ships no types for its worker's module.
       await import("pdfjs-dist/build/pdf.worker.mjs");
     const pdfjs = await import("pdfjs-dist");
     const { doc, close } = await loadPdf(pdfjs, hostilePdf(), null);

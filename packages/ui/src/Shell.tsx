@@ -180,6 +180,8 @@ export function Shell({
   const selection = useSelection(state, interactive, conversationVisible);
   const { bot, task } = selection;
   const [panelOpen, setPanelOpen] = useState(() => readPreference("panel") === "open");
+  // Whether the pane has the whole window (a handed-over file's view asks for it).
+  const [workWide, setWorkWide] = useState(false);
   // In the one-pane layout the rail and the conversation take turns.
   const [view, setView] = useState<"list" | "detail">("detail");
   const shellRef = useRef<HTMLDivElement>(null);
@@ -208,6 +210,8 @@ export function Shell({
       openerRef.current = canFocus(active) ? active : null;
     }
     setPanelOpen(open);
+    // Closing the pane gives the window back: it opens beside the conversation next time.
+    if (!open) setWorkWide(false);
     writePreference("panel", open ? "open" : "closed");
   }, []);
   const togglePanel = useCallback(() => setPanel(!panelOpen), [panelOpen, setPanel]);
@@ -241,9 +245,8 @@ export function Shell({
   );
   // "Open file" on a step, the file the reader shows, and the way back after "Show in chat".
   const [fileRequest, setFileRequest] = useState<FileRequest | null>(null);
-  // A file a bot handed over, opened in the pane, and whether the pane has the whole window.
+  // A file a bot handed over, opened in the pane.
   const [artifactRequest, setArtifactRequest] = useState<ArtifactRequest | null>(null);
-  const [workWide, setWorkWide] = useState(false);
   const [openFilePath, setOpenFilePath] = useState<string | null>(null);
   const [backTo, setBackTo] = useState<{ path: string; stepId: string } | null>(null);
   const [chatNote, setChatNote] = useState("");
@@ -1004,10 +1007,6 @@ export function Shell({
 
   // The whole window is the pane's only while it shows a handed-over file in Files.
   const wideShown = workWide && panelOpen && !routines && workTab === "files";
-  // Closing the pane gives the window back: it opens beside the conversation next time.
-  useEffect(() => {
-    if (!panelOpen) setWorkWide(false);
-  }, [panelOpen]);
   // Escape anywhere gives the window back (the reader's own Escape comes first, and stops there).
   useEffect(() => {
     if (!wideShown) return;

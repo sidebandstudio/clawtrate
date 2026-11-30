@@ -99,6 +99,8 @@ function PdfPage({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const itemRef = useRef<HTMLLIElement>(null);
   const [near, setNear] = useState(false);
+  // The width the page was last drawn at: it is drawn while near the view at the pane's width.
+  const [drawnAt, setDrawnAt] = useState<number | null>(null);
   const [large, setLarge] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const label = `Page ${number} of ${total}`;
@@ -127,6 +129,9 @@ function PdfPage({
     void file
       .page(number)
       .then((page) => (live ? drawPage(page, canvas, width) : undefined))
+      .then(() => {
+        if (live) setDrawnAt(width);
+      })
       .catch(() => {});
     return () => {
       live = false;
@@ -149,7 +154,7 @@ function PdfPage({
   };
 
   return (
-    <li className="pdf-page" ref={itemRef}>
+    <li className="pdf-page" ref={itemRef} data-drawn={(near && drawnAt === width) || undefined}>
       <p className="pdf-page-label">{label}</p>
       <button
         type="button"

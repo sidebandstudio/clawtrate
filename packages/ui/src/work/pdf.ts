@@ -9,6 +9,7 @@
 // has no path that evaluates a string as code, and the app's content policy
 // (no 'unsafe-eval') would refuse one.
 
+import type * as PdfJsModule from "pdfjs-dist";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
@@ -36,7 +37,7 @@ export type PdfFile = {
   close: () => void;
 };
 
-type PdfJs = typeof import("pdfjs-dist");
+type PdfJs = typeof PdfJsModule;
 
 /**
  * Open a PDF from its bytes with `PDF_OPTIONS`, in `worker` when one is given (the app's), or in

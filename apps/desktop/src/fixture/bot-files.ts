@@ -19,7 +19,10 @@ import {
 import { reviewsDraftPdf } from "../../../../tools/dev-gateway/src/scripted-files.ts";
 import { OPEN_TASK } from "./data.ts";
 
-export const BOT_FILE_SCENES = ["bot-files"] as const;
+// `artifact-pane` adds a later answer with a Markdown report, a script, a file kept at an
+// address outside the gateway and one the gateway lists without its content, for the Work
+// pane's view of each (work-pane.md, section 13).
+export const BOT_FILE_SCENES = ["bot-files", "artifact-pane"] as const;
 export type BotFileScene = (typeof BOT_FILE_SCENES)[number];
 
 export const isBotFileScene = (value: string): value is BotFileScene =>
@@ -31,6 +34,16 @@ const NOTES = "artifact_managed_media_dcdee85c-5f62-4293-9cc5-68c53084eba3";
 const PHOTOS = "artifact_managed_media_5b1f0c2e-8d4a-4f6e-9a3b-2c7d1e0f4a59";
 const MEMO = "artifact_managed_media_918577ee-2ad0-4853-a314-7e97363a6b6d";
 const ROUTE = "artifact_managed_media_8a3f8f11-0ea3-4b24-8c4d-4635cfe72160";
+const REPORT = "artifact_managed_media_2f6c1d0a-7b3e-4c59-8e21-5a9d0b7c3e14";
+const SCRIPT = "artifact_managed_media_c41e8b27-93d6-4f0a-b5a8-1d2e3f4a5b6c";
+const FAQ = "artifact_managed_media_7d9e0f1a-2b3c-4d5e-8f60-718293a4b5c6";
+const LOG = "artifact_managed_media_0a1b2c3d-4e5f-4a6b-9c7d-8e9f0a1b2c3d";
+
+/** The made-up report and script the pane scene's bot hands over. */
+export const PANE_REPORT =
+  "# Disk report\n\nThe volume is **82% full**. The largest folders:\n\n- `cache/` 41 GB\n- `logs/` 12 GB\n\nClearing the cache frees most of it.\n";
+export const PANE_SCRIPT =
+  '# Free space by folder, largest first.\nimport shutil\nfrom pathlib import Path\n\n\ndef sizes(root: Path) -> list[tuple[str, int]]:\n    """Each folder under root and its size in bytes."""\n    out = []\n    for folder in root.iterdir():\n        if folder.is_dir():\n            out.append((folder.name, sum(f.stat().st_size for f in folder.rglob("*"))))\n    return sorted(out, key=lambda pair: pair[1], reverse=True)\n\n\nprint(shutil.disk_usage("/").free // 1_000_000_000, "GB free")\n';
 
 /** The address a block names: never loaded, only the download the gateway issues is. */
 const outgoing = (artifactId: string) =>
@@ -131,8 +144,38 @@ function rows(start: number) {
   ];
 }
 
-export function botFileScene(base: ClawtrateState, now: number): ClawtrateState {
-  const history = rows(now - 20 * 60 * SECOND);
+/** The pane scene's later answer: a report, a script, a file elsewhere and one with no content. */
+function paneRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "Write up the disk report, and the script you used.",
+      timestamp: start + 120 * SECOND,
+      __openclaw: { id: "row-7", seq: 7 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here are the report and the script." },
+        attachment(REPORT, "disk-report.md", "text/markdown", PANE_REPORT.length),
+        attachment(SCRIPT, "disk_sizes.py", "text/x-python", PANE_SCRIPT.length),
+        attachment(FAQ, "lending-faq.pdf", "application/pdf", 48_213),
+        attachment(LOG, "cleanup.log", "text/plain", 2_048),
+      ],
+      timestamp: start + 122 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+    },
+  ];
+}
+
+export function botFileScene(
+  base: ClawtrateState,
+  now: number,
+  scene: BotFileScene = "bot-files",
+): ClawtrateState {
+  const start = now - 20 * 60 * SECOND;
+  const history = [...rows(start), ...(scene === "artifact-pane" ? paneRows(start) : [])];
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   const transcript = base.transcripts[OPEN_TASK]!;
   return {
@@ -153,6 +196,36 @@ export function botFileScene(base: ClawtrateState, now: number): ClawtrateState 
 
 /** The host's read of a file: the PDF's bytes and the route's; the notes the gateway no longer has. */
 export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
+  if (command.artifactId === FAQ)
+    return {
+      status: "elsewhere",
+      url: "https://help.library.example/files/lending-faq.pdf",
+      host: "help.library.example",
+      message: "This file is at help.library.example, outside the gateway.",
+    };
+  // A recording whose bytes aren't one: this device can't play it.
+  if (command.artifactId === MEMO)
+    return {
+      status: "content",
+      mimeType: "audio/wav",
+      bytes: 16,
+      transfer: { id: null, chunks: 1, data: btoa("RIFF not a wave.") },
+    };
+  if (command.artifactId === LOG)
+    return { status: "unsupported", message: "The gateway lists this file, but not its content." };
+  const pane =
+    command.artifactId === REPORT
+      ? { text: PANE_REPORT, mimeType: "text/markdown" }
+      : command.artifactId === SCRIPT
+        ? { text: PANE_SCRIPT, mimeType: "text/x-python" }
+        : null;
+  if (pane)
+    return {
+      status: "content",
+      mimeType: pane.mimeType,
+      bytes: pane.text.length,
+      transfer: { id: null, chunks: 1, data: btoa(pane.text) },
+    };
   const text =
     command.artifactId === PDF
       ? reviewsDraftPdf()

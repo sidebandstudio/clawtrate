@@ -270,7 +270,11 @@ export function elsewhereAddress(
   } catch {
     return null;
   }
-  if (!parsed.hostname || parsed.origin === origin) return null;
+  if (
+    !parsed.hostname ||
+    `${parsed.protocol}//${parsed.host}`.toLowerCase() === origin.toLowerCase()
+  )
+    return null;
   return { url, host: parsed.hostname };
 }
 

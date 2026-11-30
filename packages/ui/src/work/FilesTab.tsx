@@ -164,10 +164,14 @@ export function FilesTab({
   // "Open in the Work pane" on a file the bot handed over in this task: Files with it open.
   const handledArtifact = useRef<number | null>(null);
   useEffect(() => {
-    if (!artifactRequest || handledArtifact.current === artifactRequest.nonce) return;
-    handledArtifact.current = artifactRequest.nonce;
     // The pane reads only from the task the conversation belongs to.
-    if (artifactRequest.taskKey !== taskKey) return;
+    if (
+      !artifactRequest ||
+      handledArtifact.current === artifactRequest.nonce ||
+      artifactRequest.taskKey !== taskKey
+    )
+      return;
+    handledArtifact.current = artifactRequest.nonce;
     focusNext.current = "heading";
     setStack([{ kind: "task" }, { kind: "artifact", request: artifactRequest, from: null }]);
   }, [artifactRequest, taskKey]);
