@@ -13,6 +13,7 @@
 - dialog "Work":
   - button "Close work panel"
   - heading "Pip" [level=2]
+  - button "About changing Pip's name"
   - paragraph: planning
   - tablist "Work":
     - tab "Details"
