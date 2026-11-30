@@ -170,6 +170,14 @@ export const LIVE_VIEWS: Array<{
       ),
   },
   {
+    scene: "not-run-setting-up",
+    rows: "F-480",
+    ready: (page) =>
+      expect(page.getByTestId("turn-error")).toContainText(
+        "The gateway was still setting up this task, so this message didn't run. Try again.",
+      ),
+  },
+  {
     scene: "not-run-files-gone",
     rows: "F-480",
     ready: (page) =>
