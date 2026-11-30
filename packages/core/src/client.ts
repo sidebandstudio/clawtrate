@@ -1986,6 +1986,8 @@ export class ClawtrateClient {
    * or has ended by the time its gateway sends an event.
    */
   private discoveryAgain = false;
+  /** True while a gateway event is being applied (`handlingEvent`). */
+  private applyingEvent = false;
   /**
    * Settles when the current connection ends (another hello, a drop, a close): a read waiting
    * to be asked again (`readAgain`) stops waiting then, and makes no try on the next connection.
@@ -2613,6 +2615,27 @@ export class ClawtrateClient {
 
   get state(): ClawtrateState {
     return this.store.get();
+  }
+
+  /**
+   * Whether a gateway event is being applied now: a state published meanwhile is that event's
+   * news as it happens, not what a read (on connecting, or to catch up) brought.
+   */
+  handlingEvent(): boolean {
+    return this.applyingEvent;
+  }
+
+  /**
+   * Whether the task's end is still being checked: its row reports a failure the gateway marked
+   * not to show, and its history is being read to tell a quiet answer from a failure
+   * (`quietAnswer`). Until it is known, the task shows done.
+   */
+  outcomePending(key: string): boolean {
+    const row = this.rows.get(key);
+    const runId = row?.suppressErrorNotice === true ? row.lastRunId : null;
+    return (
+      typeof runId === "string" && this.quietChecks.verdict(key, runId, this.epoch) === "pending"
+    );
   }
 
   /** The gateway saved from an earlier run, if any. */
@@ -9619,7 +9642,20 @@ export class ClawtrateClient {
    */
   private applyBots(result: unknown): void {
     const shownBefore = this.state.bots;
-    this.store.update((state) => ({ ...state, bots: mapAgents(result) }));
+    // Where the list was read, as `tasksRead` says of the tasks: a notification names a bot only
+    // from a list read on the connection its task was read on.
+    this.store.update((state) => ({
+      ...state,
+      bots: mapAgents(result),
+      discovery: {
+        ...state.discovery,
+        botsRead: {
+          gatewayId: state.connection.gatewayId,
+          target: this.target,
+          connectedAt: state.connection.connectedAt,
+        },
+      },
+    }));
     this.botNames.onBots(this.state.bots);
     // Every id the gateway lists, system agents and bots past the display cap included.
     const listed = rosterIds(result);
@@ -11896,7 +11932,14 @@ export class ClawtrateClient {
         this.pendingResync = "gap";
       },
       onEvent: (event) => {
-        if (generation === this.generation) this.handleEvent(event, generation);
+        if (generation !== this.generation) return;
+        const outer = this.applyingEvent;
+        this.applyingEvent = true;
+        try {
+          this.handleEvent(event, generation);
+        } finally {
+          this.applyingEvent = outer;
+        }
       },
       onCallbackError: (label, error) => this.log("error", `${label}: ${String(error)}`),
       handshake: { mode: "require-challenge", timeoutMs: DEFAULT_PREAUTH_HANDSHAKE_TIMEOUT_MS },
@@ -12583,12 +12626,19 @@ export class ClawtrateClient {
       read.target === this.target &&
       read.connectedAt === this.state.connection.connectedAt;
     const { discovery, accounts } = this.state;
-    if (!here(discovery.tasksRead) && !here(accounts.readOn)) return;
+    const botsHere = here(discovery.botsRead ?? null);
+    if (!here(discovery.tasksRead) && !botsHere && !here(accounts.readOn)) return;
     this.store.update((state) => ({
       ...state,
-      discovery: here(state.discovery.tasksRead)
-        ? { ...state.discovery, tasksRead: { ...state.discovery.tasksRead!, gatewayId: id } }
-        : state.discovery,
+      discovery: {
+        ...state.discovery,
+        ...(here(state.discovery.tasksRead)
+          ? { tasksRead: { ...state.discovery.tasksRead!, gatewayId: id } }
+          : {}),
+        ...(here(state.discovery.botsRead ?? null)
+          ? { botsRead: { ...state.discovery.botsRead!, gatewayId: id } }
+          : {}),
+      },
       accounts: here(state.accounts.readOn)
         ? { ...state.accounts, readOn: { ...state.accounts.readOn!, gatewayId: id } }
         : state.accounts,
@@ -12863,7 +12913,8 @@ export class ClawtrateClient {
     if (verdict !== undefined) return verdict === "pending" || verdict === "quiet";
     const check = this.quietChecks.begin(key, runId, this.epoch);
     if (check === null) return false;
-    void this.checkQuiet(key, runId, check);
+    // Begun by a gateway event as it happened: its outcome is that event's news too.
+    void this.checkQuiet(key, runId, check, this.applyingEvent);
     return true;
   }
 
@@ -12881,7 +12932,12 @@ export class ClawtrateClient {
   }
 
   /** Read the task's history for the run its row names, and say what it showed (`quietAnswer`). */
-  private async checkQuiet(key: string, runId: string, check: number): Promise<void> {
+  private async checkQuiet(
+    key: string,
+    runId: string,
+    check: number,
+    live: boolean,
+  ): Promise<void> {
     const epoch = this.epoch;
     // Unread: the failure stays, and a later connection reads again.
     // The row's start is its latest run's: the gateway writes the two together.
@@ -12889,7 +12945,19 @@ export class ClawtrateClient {
     const quiet = await this.readQuiet(key, new Set([runId]), {}, () => started);
     const verdict = quiet === null ? "unread" : quiet.has(runId) ? "quiet" : "failed";
     this.quietChecks.settle(key, check, verdict);
-    if (verdict !== "quiet" && epoch === this.epoch) this.publishTasks();
+    if (epoch !== this.epoch) return;
+    // A check a gateway event began publishes what it found as that event's news, on the same
+    // connection and only while it is still that run's check: a quiet answer too, so the task's
+    // end can be said once it is known.
+    const ours = live && this.quietChecks.verdict(key, runId, epoch) === verdict;
+    if (verdict === "quiet" && !ours) return;
+    const outer = this.applyingEvent;
+    this.applyingEvent = outer || ours;
+    try {
+      this.publishTasks();
+    } finally {
+      this.applyingEvent = outer;
+    }
   }
 
   /** The session a message entering `key`'s outbox belongs to: the row's, else its current read's. */

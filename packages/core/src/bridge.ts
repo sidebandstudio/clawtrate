@@ -16,6 +16,7 @@ import type { BotVoiceAnswer } from "./voice.ts";
 import type { BotGuidesAnswer } from "./guides.ts";
 import type { DesktopUpdates } from "./desktop-updates.ts";
 import type { ChatLinkDelivery } from "./chat-link.ts";
+import type { DesktopNotifications } from "./notifications.ts";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   type AttachmentInfo,
@@ -995,6 +996,12 @@ export type ClawtrateBridge = {
    * receives none: the web preview and the fixture mode.
    */
   onChatLink?(listener: (link: ChatLinkDelivery) => void): () => void;
+  /**
+   * The host's system notifications (docs/design/notifications.md): each bot's switch, the
+   * system's answer, and the task a chosen notification opens. Absent where the host shows none:
+   * the web preview and the iPhone app.
+   */
+  notifications?: DesktopNotifications;
 };
 
 /**
