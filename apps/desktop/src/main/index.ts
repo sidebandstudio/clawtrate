@@ -15,6 +15,7 @@ import {
   dialog,
   ipcMain,
   type IpcMainInvokeEvent,
+  Notification,
   type WebFrameMain,
   nativeImage,
   safeStorage,
@@ -34,6 +35,7 @@ import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
+import { notificationFileAt, startNotifications } from "./notifications.ts";
 import { safeFileName, writeExactly, type SaveResult } from "./save.ts";
 import {
   keychainCheckName,
@@ -741,6 +743,55 @@ async function main(): Promise<void> {
       count,
     );
   });
+  // System notifications (docs/design/notifications.md): made here from the engine's state, so
+  // they come with the window closed too. Choosing one brings the window, which takes its task.
+  const notifications = startNotifications({
+    system: {
+      show(text, events) {
+        const shown = new Notification({ title: text.title, body: text.body });
+        shown.on("click", events.chosen);
+        shown.on("show", events.shown);
+        shown.on("failed", events.failed);
+        shown.on("close", events.closed);
+        shown.show();
+        return { close: () => shown.close() };
+      },
+    },
+    file: notificationFileAt(join(userDir, "notifications.json"), {
+      size: async (path) => (await stat(path)).size,
+      read: (path) => readFile(path, "utf8"),
+      write: (path, text) => writeFile(path, text, { mode: 0o600 }),
+      rename,
+    }),
+    platform: process.platform,
+    focused: () => !!window && !window.isDestroyed() && window.isFocused(),
+    setTimer: (run, ms) => setTimeout(run, ms),
+    clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+    changed(snapshot) {
+      if (window && !window.isDestroyed())
+        window.webContents.send("clawtrate:notifications:changed", snapshot);
+    },
+    chosen() {
+      if (quitting) return;
+      if (!window) window = createWindow();
+      else bringForward();
+      if (!window.isDestroyed()) window.webContents.send("clawtrate:notifications:open");
+    },
+  });
+  batchSnapshots(client.store.subscribe, (state) => notifications.update(state));
+  app.on("quit", () => notifications.stop());
+  ipcMain.handle("clawtrate:notifications:get", () => notifications.get());
+  ipcMain.handle("clawtrate:notifications:set", (_event, botId: unknown, on: unknown) =>
+    notifications.setBot(botId, on),
+  );
+  // Only the window says which bot is on screen.
+  ipcMain.on("clawtrate:notifications:showing", (event, botId: unknown) => {
+    if (window && !window.isDestroyed() && event.sender === window.webContents)
+      notifications.showing(botId);
+  });
+  ipcMain.handle("clawtrate:notifications:take", (event) =>
+    fromAppPage(event) ? notifications.take() : null,
+  );
   batchSnapshots(client.store.subscribe, (state) => {
     // A snapshot can fire after the window closed, during quit for one.
     if (window && !window.isDestroyed()) window.webContents.send("clawtrate:state", state);

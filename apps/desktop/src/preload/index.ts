@@ -8,7 +8,10 @@ import type {
   BridgeCommand,
   ChatLinkDelivery,
   ClawtrateState,
+  DesktopNotifications,
   HostInfo,
+  NoticeTarget,
+  NotificationsSnapshot,
   SaveResult,
 } from "@clawtrate/core";
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
@@ -28,7 +31,27 @@ export type DesktopHostApi = {
   save(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
   /** Each Clawtrate link the app receives, validated by the main process, once. */
   onChatLink(listener: (link: ChatLinkDelivery) => void): () => void;
+  /** System notifications: each bot's switch, the system's answer, and the one chosen. */
+  notifications: DesktopNotifications;
 };
+
+/** Take the notification the person chose, once, and hand it to the listeners there are now. */
+const openListeners = new Set<(target: NoticeTarget) => void>();
+function takeChosen(): void {
+  void ipcRenderer.invoke("clawtrate:notifications:take").then(
+    (target: NoticeTarget | null) => {
+      if (!target) return;
+      for (const listener of [...openListeners]) {
+        try {
+          listener(target);
+        } catch {
+          // Deliver it to the remaining listeners.
+        }
+      }
+    },
+    () => {},
+  );
+}
 
 // Clawtrate links. One take at a time goes to the main process; a new subscription or an
 // announced link while it is on its way asks for one more take after it, however many come.
@@ -96,6 +119,28 @@ function invokeUpdateTrack(
 
 const api: DesktopHostApi = {
   platform: process.platform,
+  notifications: {
+    get: () => ipcRenderer.invoke("clawtrate:notifications:get"),
+    setBot: (botId, on) => ipcRenderer.invoke("clawtrate:notifications:set", botId, on),
+    subscribe(listener) {
+      const changed = (_event: IpcRendererEvent, snapshot: NotificationsSnapshot) =>
+        listener(snapshot);
+      ipcRenderer.on("clawtrate:notifications:changed", changed);
+      return () => ipcRenderer.removeListener("clawtrate:notifications:changed", changed);
+    },
+    showing: (botId) => ipcRenderer.send("clawtrate:notifications:showing", botId),
+    onOpen(listener) {
+      const subscribed = (target: NoticeTarget) => listener(target);
+      openListeners.add(subscribed);
+      if (openListeners.size === 1) ipcRenderer.on("clawtrate:notifications:open", takeChosen);
+      // The one that opened this window may be waiting.
+      takeChosen();
+      return () => {
+        if (openListeners.delete(subscribed) && openListeners.size === 0)
+          ipcRenderer.removeListener("clawtrate:notifications:open", takeChosen);
+      };
+    },
+  },
   desktopUpdates: {
     get: () => ipcRenderer.invoke("clawtrate:update:get"),
     check: (track, revision) =>

@@ -15,6 +15,8 @@ export const MAX_NOTICES_SHOWN = 16;
 export const MAX_NOTICES_HELD = 16;
 /** Bots switched off kept on this device. */
 export const MAX_NOTIFICATIONS_OFF = 64;
+/** The longest bot id a switch is kept for, in characters. */
+export const MAX_NOTIFY_BOT_ID_CHARS = 256;
 /** How long a "Finished." waits to give way to a question, an approval or a failure of its task. */
 export const NOTICE_SETTLE_MS = 1_500;
 

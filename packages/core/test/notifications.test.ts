@@ -96,7 +96,7 @@ function failedRun(message: string, init: Partial<Run> = {}): Run {
     "r1",
     {
       state: "failed",
-      origin: "live",
+      origin: "gateway",
       reportedStartAt: 5,
       text: "partial",
       error: { message, kind: null },
@@ -192,7 +192,7 @@ describe("what notifies (docs/design/notifications.md, section 3)", () => {
     const notRun = failedRun("No API key found for provider", {
       text: "",
       reportedStartAt: null,
-      origin: "client",
+      origin: "local",
     });
     const transcripts = { [A]: { questions: [], runs: [notRun] } };
     expect(between(task(A), task(A, { status: "failed" }), VIEW, transcripts)[0]?.body).toBe(
