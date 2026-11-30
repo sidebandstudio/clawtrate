@@ -63,6 +63,7 @@ import {
   cutRow,
   echoesError,
   heldByEngine,
+  earlierPlace,
   historyEnding,
   lifecycleWords,
   outgoingBubbles,
@@ -916,6 +917,9 @@ export function buildLive(
 
   const engineRuns: Run[] = [];
   for (const run of footRuns) {
+    // Where the run's block is drawn, whole, when it is not the foot's (`earlierPlace`, #1373).
+    const start = foot.length;
+    const bubbles = placed.size;
     if (run.messageId) bubble(run.messageId);
     const held = run === active || heldByEngine(run, transcript);
     if (held) {
@@ -963,6 +967,12 @@ export function buildLive(
           botName={bot.name}
         />,
       );
+    }
+    const to = held || !isTerminal(run.state) ? null : earlierPlace(run, transcript);
+    if (to !== null && placed.size === bubbles) {
+      // An earlier run the page starts inside: its block goes before the next run's message,
+      // under its own rows, in one piece.
+      endingsBefore.set(to, [...(endingsBefore.get(to) ?? []), ...foot.splice(start)]);
     }
   }
   for (const message of outgoingBubbles(transcript)) bubble(message.id);

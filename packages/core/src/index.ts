@@ -127,6 +127,14 @@ export {
   type MemoryFile,
   type MemoryList,
 } from "./memory.ts";
+export {
+  addMemoryItem,
+  changeMemoryItem,
+  memoryItems,
+  memoryItemSource,
+  USER_TEMPLATES,
+  type MemoryItem,
+} from "./memory-items.ts";
 export { type BotVoice, type BotVoiceAnswer, type VoiceHook } from "./voice.ts";
 export * from "./start-tasks.ts";
 export * from "./guides.ts";

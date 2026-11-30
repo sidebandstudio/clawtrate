@@ -537,6 +537,12 @@ export const MAX_CANVAS_PIXELS = 8_388_608;
 export const MAX_MARKDOWN_NESTING = 32;
 /** The most pixels of one picture inside a PDF that pdf.js decodes: a larger one is left out. */
 export const MAX_PDF_IMAGE_PIXELS = 4_194_304;
+/** The most rows of a table file (CSV, TSV) the pane draws, its first row among them. */
+export const MAX_TABLE_ROWS = 500;
+/** The most columns of a table file the pane draws: past them it says how many of how many. */
+export const MAX_TABLE_COLUMNS = 50;
+/** The deepest nesting of a handed-over JSON file the pane formats; deeper, it shows its source. */
+export const MAX_JSON_NESTING = 64;
 
 /** Bytes per chunk so one chunk's base64 fits an answer of `maxChars`: always a multiple of 3. */
 export function chunkBytesFor(maxChars: number | undefined): number {

@@ -29,7 +29,8 @@ import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { themeFor, ThemeContext } from "../src/theme/index.ts";
 import { DARK, TOUCH } from "../src/theme/tokens.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
-import type { Panes } from "../src/presentation/panes.ts";
+import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
+import type { Panes, WindowShape } from "../src/presentation/panes.ts";
 
 const native = vi.hoisted(() => ({
   focus: vi.fn(),
@@ -109,6 +110,8 @@ const OFF: Shown = { showChannelChats: false, showGatewayBot: false };
 function settings(
   send: (command: BridgeCommand) => Promise<unknown>,
   connection = initialState.connection,
+  shape: WindowShape | null = null,
+  onClose = () => {},
 ) {
   const redact = (text: string) => text;
   const runtime = { send, redact, saves: createSwitchSaves(send, redact) } as unknown as Runtime;
@@ -116,14 +119,18 @@ function settings(
     createElement(
       RuntimeContext.Provider,
       { value: runtime },
-      createElement(Settings, {
-        state: { ...initialState, connection, ...shown },
-        now: 0,
-        visible,
-        onClose: () => {},
-        onForget: () => {},
-        onAddGateway: () => {},
-      }),
+      createElement(
+        VerticalBarHost.Provider,
+        { value: { shape, BarView: NativeBar } },
+        createElement(Settings, {
+          state: { ...initialState, connection, ...shown },
+          now: 0,
+          visible,
+          onClose,
+          onForget: () => {},
+          onAddGateway: () => {},
+        }),
+      ),
     );
   let renderer!: ReactTestRenderer;
   act(() => {
@@ -135,6 +142,49 @@ function settings(
       act(() => renderer.update(sheet(visible, shown))),
   };
 }
+
+const NativeBar = (props: BarProps) => createElement("NativeBar", props);
+
+it("F-622: Settings draws its header controls only when the vertical bar can't hold them", () => {
+  const shape: WindowShape = {
+    width: 459,
+    height: 667,
+    hasHinge: true,
+    sizeClass: "compact",
+    verticalBarEdge: "right",
+    nativeBar: true,
+    safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
+    regions: [],
+  };
+  for (const [verticalBarEdge, nativeBar, vertical] of [
+    ["none", true, false],
+    ["left", true, true],
+    ["right", true, true],
+    ["right", false, false],
+  ] as const) {
+    const close = vi.fn();
+    const { renderer } = settings(
+      async () => {},
+      initialState.connection,
+      {
+        ...shape,
+        verticalBarEdge,
+        nativeBar,
+      },
+      close,
+    );
+    const native = renderer.root.findAllByType(NativeBar);
+    const content = byRole(renderer, "button", SETTINGS_WORDS.close);
+    expect(content).toHaveLength(vertical ? 0 : 1);
+    expect(native).toHaveLength(vertical ? 1 : 0);
+    if (vertical) {
+      expect(native[0]?.props.items).toMatchObject([{ id: "settings-close" }]);
+      act(() => native[0]?.props.onItemPress({ nativeEvent: { id: "settings-close" } }));
+      expect(close).toHaveBeenCalledOnce();
+    }
+    act(() => renderer.unmount());
+  }
+});
 
 function textOf(node: ReactTestInstance | string): string {
   return typeof node === "string" ? node : node.children.map(textOf).join("");
@@ -443,6 +493,7 @@ function readUsage(command: BridgeCommand): unknown {
 async function usageSettings(
   handle = async (command: BridgeCommand) => readUsage(command),
   token = "fixture-secret",
+  onClose = () => {},
 ) {
   const send = vi.fn(handle);
   let state: ClawtrateState = {
@@ -457,12 +508,20 @@ async function usageSettings(
       gatewayUrl: "wss://gateway.example.test:3333/ws",
     },
   };
+  let shape: WindowShape | null = null;
   let layout: Panes = { kind: "stack" };
   let visible = true;
   let now = Date.UTC(2026, 10, 29, 12);
   const secrets = createSecrets();
   secrets.learn("connection", JSON.stringify({ token }));
+  const entries: [] = [];
+  const gatewayStatus = { busy: false, problem: null, removed: false };
   const runtime = {
+    gateways: {
+      store: { entries: () => entries, subscribe: () => () => {} },
+      status: () => gatewayStatus,
+      subscribe: () => () => {},
+    },
     send,
     redact: secrets.redact,
     redactExcerpt: secrets.excerpt,
@@ -476,16 +535,20 @@ async function usageSettings(
       createElement(
         ThemeContext.Provider,
         { value: themeFor("dark") },
-        createElement(Settings, {
-          state,
-          now,
-          layout,
-          visible,
-          fullScreen: layout.kind === "split",
-          onClose: () => {},
-          onForget: () => {},
-          onAddGateway: () => {},
-        }),
+        createElement(
+          VerticalBarHost.Provider,
+          { value: { shape, BarView: NativeBar } },
+          createElement(Settings, {
+            state,
+            now,
+            layout,
+            visible,
+            fullScreen: layout.kind === "split",
+            onClose,
+            onForget: () => {},
+            onAddGateway: () => {},
+          }),
+        ),
       ),
     );
   let renderer!: ReactTestRenderer;
@@ -507,12 +570,14 @@ async function usageSettings(
     text: () => textOf(renderer.root),
     async render(next: {
       layout?: Panes;
+      shape?: WindowShape;
       visible?: boolean;
       now?: number;
       bots?: ClawtrateState["bots"];
       connection?: Partial<ClawtrateState["connection"]>;
     }) {
       if (next.layout) layout = next.layout;
+      if (next.shape) shape = next.shape;
       visible = next.visible ?? visible;
       now = next.now ?? now;
       state = {
@@ -525,6 +590,65 @@ async function usageSettings(
     dispose: () => act(() => renderer.unmount()),
   };
 }
+
+it.each(["horizontal", "vertical"] as const)(
+  "F-622: split Usage and Gateways each keep their Back control with the %s bar",
+  async (bar) => {
+    const close = vi.fn();
+    const screen = await usageSettings(undefined, undefined, close);
+    const { byId, button, renderer } = screen;
+    const vertical = bar === "vertical";
+    const pressBar = async (id: string) => {
+      const native = renderer.root.findByType(NativeBar);
+      expect(native.props.items.map((item: BarProps["items"][number]) => item.id)).toContain(id);
+      await act(async () => native.props.onItemPress({ nativeEvent: { id } }));
+    };
+    const pressUsageControl = vertical ? pressBar : button;
+
+    try {
+      await screen.render({
+        layout: {
+          kind: "split",
+          list: { x: 0, width: 330 },
+          chat: { x: 330, width: 520 },
+          atFold: false,
+        },
+        shape: {
+          width: 850,
+          height: 600,
+          hasHinge: true,
+          sizeClass: "regular",
+          verticalBarEdge: vertical ? "right" : "none",
+          nativeBar: true,
+          safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
+          regions: [],
+        },
+      });
+      await button("usage-open");
+      await button("gateways-open");
+      expect(hidden(byId("gateways-back"))).toBe(false);
+      expect(hidden(byId("usage-screen"))).toBe(false);
+      await pressUsageControl("usage-back");
+      expect(() => byId("usage-screen")).toThrow();
+      expect(byId("gateways")).toBeDefined();
+      await (vertical ? pressBar : button)("gateways-back");
+
+      await button("usage-open");
+      await button("gateways-open");
+      await button("gateways-back");
+      expect(() => byId("gateways")).toThrow();
+      expect(byId("usage-screen")).toBeDefined();
+
+      await button("gateways-open");
+      await pressUsageControl("settings-close");
+      expect(close).toHaveBeenCalledOnce();
+      expect(() => byId("usage-screen")).toThrow();
+      expect(() => byId("gateways")).toThrow();
+    } finally {
+      screen.dispose();
+    }
+  },
+);
 
 describe("Usage in iPhone Settings", () => {
   it("F-618: swipes back inside Settings and reuses Usage figures without reading the preview", async () => {

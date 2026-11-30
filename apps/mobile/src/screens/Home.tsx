@@ -20,9 +20,10 @@ import { SwipeRow } from "../components/SwipeRow.tsx";
 import type { HeldRow } from "../components/TaskActions.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { PlusIcon } from "../components/icons.tsx";
-import { RoundButton } from "../components/ui.tsx";
-import { SearchButton, SettingsButton, Top } from "../components/Top.tsx";
-import { Button, Txt, UnreadDot } from "../components/ui.tsx";
+import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
+import { barAction } from "../presentation/vertical-bar.ts";
+import { SearchButton, SettingsButton, settingsButtonLabel, Top } from "../components/Top.tsx";
+import { Button, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { homeModel, type BotRow } from "../lists.ts";
 import { BOT_ACTION_WORDS, hiddenToggleWords } from "../presentation/bot-actions.ts";
@@ -230,6 +231,7 @@ export function Home({
   const { c } = useTheme();
   const [refreshing, setRefreshing] = useState(false);
   const actions = useBotActions({ state, onNewTask, onProfile });
+  const vertical = useVerticalBar();
   const model = homeModel(state, seen, now, kept, actions.arrangement);
   // The row swiped open: one at a time, closed by a scroll or a tap on any row, and when its bot
   // leaves the rows, as one pinned or hidden on another device does.
@@ -286,21 +288,39 @@ export function Home({
   };
   // No bots: loading, a failed read (never "No bots" then), or a gateway that has none.
   const note = listNote(state.bots.length, state.discovery);
+  const newBot = !!onNewBot && canWrite(state.connection);
   return (
     <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
+      {vertical && (
+        <VerticalBar
+          actions={[
+            barAction("settings-button", "slider.horizontal.3", "Settings", "leading", onSettings, {
+              label: settingsButtonLabel(state),
+            }),
+            // New bot, where the in-app header has it: only on a connection that writes.
+            ...(newBot
+              ? [barAction("new-bot-open", "plus", "New bot", "pinned", () => onNewBot?.())]
+              : []),
+            barAction("search-button", "magnifyingglass", "Search", "pinned", onSearch),
+          ]}
+        />
+      )}
       <Top
+        vertical={vertical}
         state={state}
         taskKey={null}
-        left={<SettingsButton state={state} onPress={onSettings} />}
+        left={!vertical && <SettingsButton state={state} onPress={onSettings} />}
         right={
-          <View style={{ flexDirection: "row", gap: 12 }}>
-            {onNewBot && canWrite(state.connection) && (
-              <RoundButton label="New bot" testID="new-bot-open" onPress={onNewBot}>
-                <PlusIcon color={c.text} />
-              </RoundButton>
-            )}
-            <SearchButton onPress={onSearch} />
-          </View>
+          !vertical && (
+            <View style={{ flexDirection: "row", gap: 12 }}>
+              {newBot && (
+                <RoundButton label="New bot" testID="new-bot-open" onPress={onNewBot}>
+                  <PlusIcon color={c.text} />
+                </RoundButton>
+              )}
+              <SearchButton onPress={onSearch} />
+            </View>
+          )
         }
       />
       {/* A refused change, where it is seen however far Home is scrolled. */}

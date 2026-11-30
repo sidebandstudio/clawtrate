@@ -23,6 +23,8 @@ import { BOT_ACTION_WORDS as W } from "../src/presentation/bot-actions.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Home } from "../src/screens/Home.tsx";
+import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
+import type { WindowShape } from "../src/presentation/panes.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
 type Sheet = {
@@ -258,6 +260,7 @@ type Drawn = {
 async function draw(
   client: ClawtrateClient,
   arrangements: Arrangements = createArrangements(settings()),
+  shape: WindowShape | null = null,
 ): Promise<Drawn> {
   const session = createBridgeSession(client);
   const commands: BridgeCommand[] = [];
@@ -297,7 +300,15 @@ async function draw(
       createElement(
         RuntimeContext.Provider,
         { value: runtime },
-        createElement(ThemeContext.Provider, { value: themeFor("light") }, createElement(Live)),
+        createElement(
+          ThemeContext.Provider,
+          { value: themeFor("light") },
+          createElement(
+            VerticalBarHost.Provider,
+            { value: { shape, BarView: NativeBar } },
+            createElement(Live),
+          ),
+        ),
       ),
     );
   });
@@ -316,6 +327,19 @@ const one = (drawn: Drawn, id: string) => {
   return found[0]!;
 };
 const has = (drawn: Drawn, id: string) => all(drawn, id).length > 0;
+/** The bar the native host draws, as the test sees it: an element carrying the items. */
+const NativeBar = (props: BarProps) => createElement("NativeBar", props);
+/** iPhone Duo folded: the outer display, with the vertical bar on the right. */
+const DUO_FOLDED: WindowShape = {
+  width: 459,
+  height: 667,
+  hasHinge: true,
+  sizeClass: "compact",
+  verticalBarEdge: "right",
+  nativeBar: true,
+  safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
+  regions: [],
+};
 const settle = (check: () => boolean) => act(() => until(check));
 /** A press, with the event React Native hands it. */
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
@@ -380,6 +404,22 @@ describe("pinning and hiding a bot on Home, on a connection that writes", () => 
     const readOnly = await phone({ read: true });
     expect(has(await draw(writable.client), "new-bot-open")).toBe(true);
     expect(has(await draw(readOnly.client), "new-bot-open")).toBe(false);
+  });
+
+  it("F-034 F-622: on iPhone Duo's vertical bar, New bot is a bar item, only on a connection that writes", async () => {
+    const barIds = (drawn: Drawn) =>
+      drawn.renderer.root
+        .findAllByType(NativeBar)
+        .flatMap((bar) => (bar.props as BarProps).items.map((item) => item.id));
+    const writable = await phone();
+    const readOnly = await phone({ read: true });
+    const onBar = await draw(writable.client, undefined, DUO_FOLDED);
+    expect(barIds(onBar)).toEqual(["settings-button", "new-bot-open", "search-button"]);
+    expect(has(onBar, "new-bot-open")).toBe(false);
+    expect(barIds(await draw(readOnly.client, undefined, DUO_FOLDED))).toEqual([
+      "settings-button",
+      "search-button",
+    ]);
   });
 
   it("F-014: touching and holding a row opens the sheet with New task, Pin and Hide from sidebar; Pin puts it among the tiles at once and keeps it on the gateway", async () => {
