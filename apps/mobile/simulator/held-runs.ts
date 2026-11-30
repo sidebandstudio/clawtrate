@@ -13,6 +13,8 @@ import {
   scrollTo,
   see,
   tap,
+  backToBots,
+  openBotTasks,
   waitFor,
   waitGone,
   withStill,
@@ -206,7 +208,7 @@ export function f020Runs(key: string, title: string) {
           see({ id: "bot-time-marlow", text: "now" }),
         ],
         "open-run": [
-          tap({ id: "bot-marlow" }),
+          ...openBotTasks("marlow"),
           waitFor({ id: task, text: `${lit(title)}, working` }, 30_000),
           see({ id: "state-working", childOf: { id: task } }),
           tap({ id: task }),
@@ -224,7 +226,7 @@ export function f020Runs(key: string, title: string) {
         "disconnect-during-run": [
           tap({ id: "back" }),
           waitFor({ id: task }, 20_000),
-          tap({ id: "back" }),
+          ...backToBots(),
           waitFor({ id: "home" }, 20_000),
           tap({ id: "settings-button" }),
           waitFor({ id: "settings" }, 20_000),
@@ -234,7 +236,7 @@ export function f020Runs(key: string, title: string) {
           waitFor({ id: "home" }, 20_000),
           notSee({ id: "connection-dot-connected" }),
           see({ id: "connection-dot-disconnected" }),
-          tap({ id: "bot-marlow" }),
+          ...openBotTasks("marlow"),
           waitFor({ id: task }, 30_000),
           tap({ id: task }),
           // Reopened offline, nothing is loaded; the line still says what was last seen.
@@ -269,7 +271,7 @@ export function f020Runs(key: string, title: string) {
       held: {
         reopened: [
           waitFor({ id: "bot-marlow", text: "Marlow, working, .*" }, 90_000),
-          tap({ id: "bot-marlow" }),
+          ...openBotTasks("marlow"),
           waitFor({ id: task, text: `${lit(title)}, working` }, 30_000),
           tap({ id: task }),
           {
@@ -283,7 +285,7 @@ export function f020Runs(key: string, title: string) {
           tap({ id: "back" }),
           waitFor({ id: task }),
           notSee({ id: task, text: `${lit(title)}, working` }),
-          tap({ id: "back" }),
+          ...backToBots(),
           waitFor({ id: "home" }),
         ],
       },
@@ -304,7 +306,7 @@ export function statusLineRun(key: string) {
     held: {
       "status-line": [
         waitFor({ id: "bot-marlow", text: "Marlow, working, .*" }, 90_000),
-        tap({ id: "bot-marlow" }),
+        ...openBotTasks("marlow"),
         waitFor({ id: task }, 30_000),
         tap({ id: task }),
         waitFor(reply, 90_000),
@@ -322,7 +324,7 @@ export function statusLineRun(key: string) {
         { scrollUntilVisible: { element: { text: reply }, direction: "UP", timeout: 60_000 } },
         tap({ id: "back" }),
         waitFor({ id: task }, 20_000),
-        tap({ id: "back" }),
+        ...backToBots(),
         waitFor({ id: "home" }, 20_000),
       ],
     },
