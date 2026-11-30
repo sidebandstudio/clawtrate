@@ -960,3 +960,9 @@
 .code-view .hljs-strong {
   font-weight: var(--weight-strong);
 }
+
+/* In the whole window a page keeps a readable width, centred. */
+.shell[data-wide="true"] .pdf-pages {
+  max-width: 960px;
+  margin: 0 auto;
+}
