@@ -30,7 +30,9 @@ for (const size of SHOWN) {
   test.describe(size.name, () => {
     test.use(contextFor(size, "dark"));
 
-    test("F-048: Duplicate lists what is copied, all ticked, and what never is", async ({ page }) => {
+    test("F-048: Duplicate lists what is copied, all ticked, and what never is", async ({
+      page,
+    }) => {
       const dialog = await openCopy(page, "");
       await expect(dialog.getByTestId("copy-name")).toBeFocused();
       await expect(dialog.getByTestId("copy-name")).toHaveValue("Pip copy");
@@ -48,13 +50,17 @@ for (const size of SHOWN) {
       await expect(page).toHaveScreenshot(`copy-bot-form-${size.name}.png`);
     });
 
-    test("F-048: every setting read back as chosen ends on the new bot, with Open", async ({ page }) => {
+    test("F-048: every setting read back as chosen ends on the new bot, with Open", async ({
+      page,
+    }) => {
       const dialog = await openCopy(page, "");
       await dialog.getByTestId("copy-send").click();
       await expect(
         dialog.getByRole("heading", { name: "New bot with the selected settings" }),
       ).toBeVisible();
-      await expect(dialog.getByText("Pip copy is listed, with each setting below read back.")).toBeVisible();
+      await expect(
+        dialog.getByText("Pip copy is listed, with each setting below read back."),
+      ).toBeVisible();
       await expect(dialog.getByTestId("copy-rows")).toContainText("Made Pip copyListed");
       expect(await sentCopies(page)).toHaveLength(1);
       await settle(page);
@@ -71,7 +77,9 @@ for (const size of SHOWN) {
       await expect(
         dialog.getByRole("heading", { name: "Some settings still need attention" }),
       ).toBeVisible();
-      await expect(dialog.getByText("Pip copy is listed. 3 settings don't read back as chosen.")).toBeVisible();
+      await expect(
+        dialog.getByText("Pip copy is listed. 3 settings don't read back as chosen."),
+      ).toBeVisible();
       const rows = dialog.getByTestId("copy-rows");
       await expect(rows).toContainText("Still has the gateway's default, medium");
       await expect(rows).toContainText("Couldn't check");
@@ -91,14 +99,16 @@ for (const size of SHOWN) {
       const dialog = await openCopy(page, "copyresult=refused");
       await dialog.getByTestId("copy-send").click();
       await expect(dialog.getByTestId("copy-note")).toHaveText(
-        "The gateway didn't make the copy: “agent \"pip-copy\" already exists”. Nothing was made.",
+        'The gateway didn\'t make the copy: “agent "pip-copy" already exists”. Nothing was made.',
       );
       await expect(dialog.getByTestId("copy-send")).toBeEnabled();
       await settle(page);
       await expect(page).toHaveScreenshot(`copy-bot-refused-${size.name}.png`);
     });
 
-    test("F-048: a create whose answer didn't come writes nothing more and offers Open", async ({ page }) => {
+    test("F-048: a create whose answer didn't come writes nothing more and offers Open", async ({
+      page,
+    }) => {
       const dialog = await openCopy(page, "copyresult=unconfirmed");
       await dialog.getByTestId("copy-send").click();
       await expect(dialog.getByTestId("copy-unconfirmed")).toHaveText(
@@ -112,7 +122,9 @@ for (const size of SHOWN) {
 
     test("F-048: an account Pip keeps alone asks which account the copy uses", async ({ page }) => {
       const dialog = await openCopy(page, "copykept=1");
-      await expect(dialog.getByText("Pip's key is kept by Pip alone, so the copy can't use it.")).toBeVisible();
+      await expect(
+        dialog.getByText("Pip's key is kept by Pip alone, so the copy can't use it."),
+      ).toBeVisible();
       await expect(dialog.getByTestId("copy-send")).toBeDisabled();
       await dialog.getByRole("radio", { name: /Let the gateway choose/ }).check();
       await expect(dialog.getByTestId("copy-send")).toBeEnabled();
