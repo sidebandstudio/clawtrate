@@ -392,10 +392,14 @@ export function Shell({
         setPanel(false);
       } else if (event.key === "Tab" && drawerKeys && !deletingOpen && panelRef.current) {
         // (The delete dialog, opened from the drawer, keeps Tab and Escape to itself.)
-        // The drawer keeps focus inside itself.
+        // The drawer keeps focus inside itself, between the controls Tab can reach: a disabled one
+        // (a select still loading) is never its first or last stop.
         const items = [
           ...panelRef.current.querySelectorAll<HTMLElement>("button, [tabindex]"),
-        ].filter((element) => element.tabIndex >= 0 && !element.closest("[hidden]"));
+        ].filter(
+          (element) =>
+            element.tabIndex >= 0 && !element.closest("[hidden]") && !element.matches(":disabled"),
+        );
         const first = items[0];
         const last = items.at(-1);
         const active = document.activeElement;

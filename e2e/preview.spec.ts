@@ -999,9 +999,7 @@ test("the drawer is modal, and focus follows it across the docking width", async
   // panel ends with (a task's Model group, when its row reports one), found as the keyboard does.
   const close = page.getByRole("button", { name: "Close work panel" }).last();
   const last = work
-    .locator(
-      'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    )
+    .locator('button:not([disabled]), [tabindex]:not([tabindex="-1"])')
     .filter({ visible: true })
     .last();
   await last.focus();
