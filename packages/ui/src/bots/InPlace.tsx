@@ -183,7 +183,8 @@ export function HeroText({
           onDone={() => onDone("name")}
         />
       ) : canEdit ? (
-        <h2>
+        // The heading keeps the bot's name as its own: the button's name is the heading's content.
+        <h2 aria-label={bot.name}>
           <button
             type="button"
             className="work-name"
@@ -195,16 +196,13 @@ export function HeroText({
             {bot.name}
           </button>
         </h2>
+      ) : online ? (
+        <div className="work-name-row">
+          <h2>{bot.name}</h2>
+          <InfoTip id="work-hero-admin" about={`changing ${bot.name}'s name`} />
+        </div>
       ) : (
-        <h2>
-          {bot.name}
-          {online && (
-            <>
-              {" "}
-              <InfoTip id="work-hero-admin" about={`changing ${bot.name}'s name`} />
-            </>
-          )}
-        </h2>
+        <h2>{bot.name}</h2>
       )}
       {!canEdit && online && <InfoCard id="work-hero-admin">{heroAdminWords(bot.name)}</InfoCard>}
       {editing === "label" ? (

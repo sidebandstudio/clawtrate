@@ -1567,6 +1567,19 @@ textarea {
 
 /* new: on admin the name and the label are buttons that turn into a field in place (bots.md
    section 24). They look like the text they are until hovered or focused. */
+/* Below admin: the name, and the "i" that says why it isn't a button, side by side. */
+.work-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.work-name-row h2 {
+  margin: 0;
+}
+
 .work-name,
 .work-label {
   max-width: 100%;
