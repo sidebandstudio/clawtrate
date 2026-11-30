@@ -7,7 +7,10 @@
 // and unfolding keep the open bot and task. A new task opens as its bot's
 // empty chat; once its first message has created it, the route names it, and
 // the chat shows it until the gateway's list has it, and from then on it is
-// that task's route. Pure, so the unit tests cover it.
+// that task's route. Search is pushed over Home (docs/design/search.md, section 11): while it
+// is in the stack, Home's place shows it, and a task opened from it goes Back to it, past its
+// bot's tasks; on iPhone Duo unfolded it stays beside that task's chat. Pure, so the unit tests
+// cover it.
 
 import type { ClawtrateState, ConnectionError, Task } from "@clawtrate/core";
 import { COMPOSER_WORDS } from "./presentation/composer.ts";
@@ -16,7 +19,8 @@ import { screenFor } from "../../../packages/ui/src/screen.ts";
 export type Route =
   | { name: "home" }
   | { name: "bot"; botId: string }
-  | { name: "task"; botId: string; key: string }
+  /** `from: "search"` when Search opened it: Back goes to Search. */
+  | { name: "task"; botId: string; key: string; from?: "search" }
   /** A new task under a bot: `key` once its first message created it. */
   | { name: "new"; botId: string; key: string | null };
 
@@ -26,6 +30,7 @@ export const HOME: Route = { name: "home" };
 export function back(route: Route): Route {
   switch (route.name) {
     case "task":
+      return route.from === "search" ? HOME : { name: "bot", botId: route.botId };
     case "new":
       return { name: "bot", botId: route.botId };
     default:
@@ -78,15 +83,19 @@ export function created(from: Route, key: string): (now: Route) => Route {
 
 /**
  * What a route shows. One screen at a time: the chat for a task, else the
- * list (Home, or the bot's tasks). Side by side: the list (the bot's tasks
- * for a bot or a task, else Home) and the chat pane, with the task's chat or,
+ * list (Home, or Search while it is in the stack, or the bot's tasks). Side by
+ * side: the list (the bot's tasks for a bot or a task, Search for a task it
+ * opened, else Home or Search) and the chat pane, with the task's chat or,
  * with no task open, the words that say so.
  */
 export function panesFor(
   route: Route,
   split: boolean,
-): { list: "home" | "bot" | null; chat: "task" | "none" | null } {
-  const list = route.name === "home" ? "home" : "bot";
+  searching = false,
+): { list: "home" | "search" | "bot" | null; chat: "task" | "none" | null } {
+  const home = searching ? "search" : "home";
+  const list =
+    route.name === "home" ? home : route.name === "task" && route.from === "search" ? home : "bot";
   const chat = route.name === "task" || route.name === "new";
   if (!split) return chat ? { list: null, chat: "task" } : { list, chat: null };
   return { list, chat: chat ? "task" : "none" };

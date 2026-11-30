@@ -315,7 +315,8 @@ const buttons = (drawn: Drawn, name: string) =>
       node.props.accessibilityRole === "button" &&
       ((node.props.accessibilityLabel as string | undefined) ?? textOf(node)) === name,
   );
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const settle = (check: () => boolean) => act(() => until(check));
 const option = (drawn: Drawn, letter: string) => one(drawn, `question-option-${letter}`);
 /** The answer rows of the folded card: letter and words. */

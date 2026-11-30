@@ -41,6 +41,7 @@ import {
   type AccountsState,
   type AccountWrite,
   type DefaultsChange,
+  MAX_BACKUPS_SOURCE_CHARS,
   MAX_DEFAULT_BACKUPS_JSON,
   type DefaultsValues,
   type ModelDefaults,
@@ -1024,6 +1025,7 @@ const task = flagged<Task>()({
   otherTool: FLAG,
   channel: NAME,
   startedBy: object<TaskStarter>()({ botId: ID, fromKey: ID }),
+  stillSettingUp: ID,
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);
@@ -1457,6 +1459,10 @@ const modelDefaults = object<ModelDefaults>()({
   primary: ID,
   fallbacks: { kind: "json", max: MAX_DEFAULT_BACKUPS_JSON },
   backupsUnread: FLAG,
+  backupsFrom: object<NonNullable<ModelDefaults["backupsFrom"]>>()({
+    kind: ENUM,
+    from: text(MAX_BACKUPS_SOURCE_CHARS),
+  }),
   thinking: ENUM,
   reloadOff: FLAG,
 });

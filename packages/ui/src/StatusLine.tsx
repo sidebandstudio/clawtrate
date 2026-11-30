@@ -1,7 +1,7 @@
 import type { Bot, Run } from "@clawtrate/core";
 import { useEffect, useState } from "react";
 import { Presence } from "./Avatar.tsx";
-import { elapsed, type StatusLineView } from "./live.ts";
+import { elapsed, statusLineName, type StatusLineView } from "./live.ts";
 
 /** The wall-clock time, every second while `active`. */
 export function useNow(active: boolean): number {
@@ -35,8 +35,6 @@ export function StatusLine({
 }) {
   const now = useNow(view.startedAt !== null);
   const shown = view.startedAt !== null ? elapsed(now - view.startedAt) : null;
-  const words = view.state === "waiting" ? "waiting for you" : view.state;
-  const said = `${bot.name}, ${words}${view.phrase.toLowerCase() === words ? "" : `: ${view.phrase}`}`;
   const parts = (
     <>
       <Presence bot={bot} state={view.state} badge={view.badge} hidden />
@@ -58,17 +56,12 @@ export function StatusLine({
     title: view.phrase,
   };
   const line = onShow ? (
-    <button
-      type="button"
-      {...common}
-      aria-label={`${bot.name}, ${words}: ${view.phrase}. Show the action.`}
-      onClick={onShow}
-    >
+    <button type="button" {...common} aria-label={statusLineName(bot, view, true)} onClick={onShow}>
       {parts}
     </button>
   ) : (
     // Nothing to bring into view: a plain line, not a control (7.11).
-    <div {...common} role="group" aria-label={`${said}.`}>
+    <div {...common} role="group" aria-label={statusLineName(bot, view, false)}>
       {parts}
     </div>
   );

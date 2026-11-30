@@ -9,11 +9,23 @@ import type { KeyValueStore } from "@clawtrate/core";
 
 export const REDACTED = "•••";
 
+/**
+ * The shortest piece of a credential that an excerpt's edge is taken to have cut: shorter, it
+ * can't be told from the end of an ordinary word, and says next to nothing of the credential.
+ */
+export const PIECE_CHARS = 4;
+
 export type Secrets = {
   /** Learn the credentials inside a value core stores under `key`. */
   learn(key: string, value: string | null): void;
   /** Any credential this host holds, replaced. */
   redact(text: string): string;
+  /**
+   * An excerpt cut from a longer text, by the gateway or by core's bound (a search snippet): any
+   * credential replaced, and also a piece of one at either edge, where the cut may have gone
+   * through it, ignoring an ellipsis that marks the cut.
+   */
+  excerpt(text: string): string;
 };
 
 function tokensIn(key: string, value: string): string[] {
@@ -44,17 +56,42 @@ export function generationOf(redact: (text: string) => string): number {
   return generations.get(redact)?.() ?? 0;
 }
 
+/** An excerpt's edges: white space and an ellipsis that may mark where it was cut. */
+const LEAD = /^\s*(?:…|\.\.\.)?/u;
+const TRAIL = /(?:…|\.\.\.)?\s*$/u;
+
 export function createSecrets(): Secrets {
   const known = new Set<string>();
   let generation = 0;
+  /** Each credential as written and as JSON text writes it, longest first. */
+  const forms = () =>
+    [
+      ...new Set([...known].flatMap((secret) => [secret, JSON.stringify(secret).slice(1, -1)])),
+    ].sort((a, b) => b.length - a.length);
   const redact = (text: string) => {
     let out = text;
-    const forms = new Set(
-      [...known].flatMap((secret) => [secret, JSON.stringify(secret).slice(1, -1)]),
-    );
-    for (const form of [...forms].sort((a, b) => b.length - a.length))
-      if (out.includes(form)) out = out.split(form).join(REDACTED);
+    for (const form of forms()) if (out.includes(form)) out = out.split(form).join(REDACTED);
     return out;
+  };
+  /** The longest piece of a credential, at least `PIECE_CHARS` long, that `fits` the edge. */
+  const piece = (fits: (form: string, length: number) => boolean) => {
+    let longest = 0;
+    for (const form of forms())
+      for (let length = form.length - 1; length >= PIECE_CHARS && length > longest; length -= 1)
+        if (fits(form, length)) longest = length;
+    return longest;
+  };
+  const excerpt = (text: string) => {
+    const out = redact(text);
+    const lead = LEAD.exec(out)![0];
+    const trail = TRAIL.exec(out.slice(lead.length))![0];
+    let body = out.slice(lead.length, out.length - trail.length);
+    // The end of a credential where the excerpt starts, and its start where the excerpt ends.
+    const start = piece((form, length) => body.startsWith(form.slice(form.length - length)));
+    if (start) body = REDACTED + body.slice(start);
+    const end = piece((form, length) => body.endsWith(form.slice(0, length)));
+    if (end) body = body.slice(0, body.length - end) + REDACTED;
+    return lead + body + trail;
   };
   generations.set(redact, () => generation);
   return {
@@ -67,6 +104,7 @@ export function createSecrets(): Secrets {
         }
     },
     redact,
+    excerpt,
   };
 }
 

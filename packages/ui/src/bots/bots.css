@@ -1933,6 +1933,9 @@ button.b-open > .icon {
   line-height: 1.45;
   color: var(--text-muted);
   text-align: left;
+  /* A long unbroken name wraps, and the card shrinks with its column, at any width. */
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .info-tip-card[hidden] {

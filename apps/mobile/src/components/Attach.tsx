@@ -112,7 +112,7 @@ export function AttachButton({ onPress }: { onPress: () => void }) {
       accessibilityRole="button"
       accessibilityLabel={W.attach}
       hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
-      onPress={onPress}
+      onPress={() => onPress()}
       style={({ pressed }) => ({
         width: TOUCH.roundButton,
         height: TOUCH.roundButton,
@@ -171,7 +171,7 @@ function Chip({ row, onRemove }: { row: ChipRow; onRemove: () => void }) {
         testID="attached-remove"
         accessibilityRole="button"
         accessibilityLabel={removeName(row.name)}
-        onPress={onRemove}
+        onPress={() => onRemove()}
         style={{
           width: TOUCH.taskRow,
           minHeight: TOUCH.taskRow,

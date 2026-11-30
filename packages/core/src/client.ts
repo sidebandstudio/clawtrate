@@ -351,6 +351,7 @@ import {
   readComputerUse,
   repeatedNotRun,
   retryPlan,
+  settingUpByRow,
   startSeen,
 } from "./not-run.ts";
 import {
@@ -416,7 +417,6 @@ import type { SetupState } from "./setup.ts";
 import { createStore, type Store } from "./store.ts";
 import {
   changeSidebar,
-  initialSidebar,
   readSidebar,
   sidebarRev,
   SIDEBAR_PREF_KEY,
@@ -2244,6 +2244,7 @@ export class ClawtrateClient {
     now: () => this.now(),
     randomId: () => this.randomId(),
     log: (message) => this.logEngine(message),
+    scrub: (text) => this.scrub(text),
   });
   /** The gateway's scheduled jobs (`routines.ts`); its state is `routines`. */
   private readonly routines = new RoutinesEngine({
@@ -13208,17 +13209,22 @@ export class ClawtrateClient {
       // The gateway has a turn of this task in flight or queued: a run history only infers to
       // have ended is not ended by this read.
       const busy = inFlightId !== null || holdsInput(history);
-      // What the rows alone rebuild, the run the row says failed unseen failed too (#766).
-      const fromHistory = failedByRow(
-        runsFromHistory(
+      // What the rows alone rebuild, the run the row says failed unseen failed too (#766), and a
+      // first message failed while its task was still being set up says so after a reload (#1314).
+      const fromHistory = settingUpByRow(
+        failedByRow(
+          runsFromHistory(
+            messages,
+            inFlight,
+            { ...ctx, raw: scratch },
+            { windowCut: history?.hasMore === true, busy },
+          ),
           messages,
-          inFlight,
-          { ...ctx, raw: scratch },
-          { windowCut: history?.hasMore === true, busy },
+          this.rows.get(key),
+          this.state.transcripts[key]?.queueAliases ?? {},
         ),
-        messages,
+        asRecord(history?.sessionInfo),
         this.rows.get(key),
-        this.state.transcripts[key]?.queueAliases ?? {},
       );
       const current = this.state.transcripts[key] ?? this.emptyTranscript(key);
       const merge = mergeHistoryRuns(
@@ -14336,16 +14342,45 @@ export class ClawtrateClient {
     return this.search((request) => searchFiles(request, query, botId, key));
   }
 
-  /** Change the rail's arrangement on the gateway; `base` is this device's, for the first change. */
+  /**
+   * Change the rail's arrangement on the gateway; `base` is this device's, for the first change.
+   * With `stamp` (where the arrangement was read), as for a task's action: a gateway the screen
+   * wasn't read on is never asked, not even for access, and every request goes on one connection.
+   * A write that connection lost the answer to is unconfirmed (`CONNECTION_CHANGED_AFTER_SEND`),
+   * not refused: the next read shows what the gateway kept.
+   */
   async changeSidebar(
     change: SidebarChange,
     base: SidebarPrefs | null,
-    options: { owner?: object } = {},
+    options: { owner?: object; stamp?: GatewayStamp } = {},
   ): Promise<void> {
     const generation = this.generation;
     // Asked now: a read asked after this write began outranks its answer when they tie.
     const issued = ++this.sidebarIssued;
-    const next = await changeSidebar(this.actionContext(options.owner ?? null), change, base);
+    const owner = options.owner ?? null;
+    let ctx: SidebarContext = this.actionContext(owner);
+    if (options.stamp) {
+      const bound = await this.settleTaskWrite(owner, options.stamp);
+      ctx = {
+        ensureWrite: bound.ensureWrite,
+        request: async (method, params) => {
+          const on = this.epoch;
+          try {
+            return await bound.request(method, params);
+          } catch (error) {
+            // Sent, and its connection closed before the gateway answered.
+            if (
+              method === "users.prefs.set" &&
+              this.epoch !== on &&
+              !(error instanceof GatewayProtocolRequestError)
+            )
+              throw new Error(CONNECTION_CHANGED_AFTER_SEND, { cause: error });
+            throw error;
+          }
+        },
+      };
+    }
+    const next = await changeSidebar(ctx, change, base);
     // Shown only if nothing newer, by the arrangement's own revision, is shown already.
     if (generation === this.generation) this.setSidebar(next, issued);
   }
@@ -14402,7 +14437,10 @@ export class ClawtrateClient {
     this.store.update((state) => ({ ...state, sidebar }));
   }
 
-  /** Read the arrangement the gateway keeps; on any failure the rail keeps its own. */
+  /**
+   * Read the arrangement the gateway keeps. A read that failed says nothing of whether it keeps
+   * one: what was read before stays, and one never read stays `unknown`. The rail keeps its own.
+   */
   private async loadSidebar(generation: number): Promise<void> {
     const issued = ++this.sidebarIssued;
     const epoch = this.epoch;
@@ -14414,8 +14452,6 @@ export class ClawtrateClient {
       if (generation === this.generation) this.setSidebar(sidebar, issued);
     } catch (error) {
       this.logFailure("warn", "users.prefs.get", error);
-      if (generation === this.generation && this.state.sidebar?.status !== "ok")
-        this.setSidebar({ ...initialSidebar, status: "unavailable" }, issued);
     }
   }
 

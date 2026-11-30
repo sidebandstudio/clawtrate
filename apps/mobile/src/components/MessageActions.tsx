@@ -656,7 +656,7 @@ export function ReplyBar({ target, onClear }: { target: ReplyTarget; onClear: ()
         accessibilityRole="button"
         accessibilityLabel={W.clearReply}
         hitSlop={(TOUCH.taskRow - 32) / 2}
-        onPress={onClear}
+        onPress={() => onClear()}
         style={({ pressed }) => ({
           width: 32,
           height: 32,

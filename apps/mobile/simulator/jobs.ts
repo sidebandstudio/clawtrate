@@ -31,31 +31,39 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-427:", // 5 (3 to 8)
     "on iPhone, a dropped connection", // 6 (3 to 14)
     "F-068 F-073 F-097 F-106:", // 16, on one run
-    "F-091 F-093 F-293 F-429 F-430 F-431:", // new, not timed yet
   ],
   [
     "F-015 F-017 F-019 F-562:", // 7 (6 to 10), with the job's pairing
     "F-562:", // 2, on one run
+    "on iPhone, Search opens", // new, not timed yet, in the job's pairing after F-562
     "F-063 F-065:", // 26 (17 to 42), waits ten minutes after its first message for a stamp
     "F-020 F-323:", // 16 (9 to 20)
     "F-002:", // new, not timed yet
-    "F-022 F-056 F-277 F-278:", // new, not timed yet
   ],
   [
     "on iPhone at the largest text size", // 12 (7 to 15), with the job's pairing
     "F-519:", // 13 (8 to 21)
+    "F-014 F-027 F-244 F-399:", // new, not timed yet
     "on iPhone, Settings shows", // 17 (9 to 25)
     "on iPhone, a bot whose tasks the gateway failed", // 6 (5 to 10)
-    "F-557:", // 12 (8 to 15)
-    "F-112 F-113 F-114 F-292 F-302 F-303:", // new, not timed yet
-    "F-070 F-071:", // new, not timed yet
   ],
   [
     "on iPhone, a paired gateway that repeats", // 12 (8 to 16)
     "on iPhone, a long bot name", // 16 (11 to 24)
     "F-017:", // 13 (10 to 21)
+    "F-557:", // 12 (8 to 15)
     "F-115:", // 13 (8 to 16)
+  ],
+  [
+    "F-022 F-056 F-277 F-278:", // new, not timed yet
+    "F-112 F-113 F-114 F-292 F-302 F-303:", // new, not timed yet
     "F-243 F-260 F-283:", // 25, on one slow run
+  ],
+  [
+    "F-091 F-093 F-293 F-429 F-430 F-431:", // new, not timed yet, with the job's pairing
+    "F-070 F-071:", // new, not timed yet
+    "F-061 F-096 F-281 F-282:", // new, not timed yet
+    "F-081 F-084 F-089:", // new, not timed yet
   ],
 ];
 
@@ -82,6 +90,7 @@ export const OWN_START: readonly string[] = [
   "F-112 F-113 F-114 F-292 F-302 F-303:", // pairs with write at a protected address of its own
   "F-243 F-260 F-283:", // pairs with write at a protected address of its own
   "F-070 F-071:", // pairs with write at a protected address of its own
+  "F-061 F-096 F-281 F-282:", // pairs with write at a protected address of its own
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */

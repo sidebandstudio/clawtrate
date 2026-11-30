@@ -1,0 +1,8 @@
+# CI's fifth e2e shard: see 1.txt.
+ui-cards.spec.ts
+dev-gateway-path.spec.ts
+whole-replies.spec.ts
+turns.engine.spec.ts
+gateway-restart.spec.ts
+ui-pictures.spec.ts
+system-event.spec.ts

@@ -3,8 +3,10 @@
 // (`--with-images`). The bot's run asks for the picture, the gateway delivers
 // it in a turn of its own (on 2026.11.10, a row of its own), and the page
 // draws the bytes the host fetched through the download the gateway issued.
-// The file runs after preview.spec.ts, whose checks read Otto's task list as
-// the seed left it.
+// It adds a task to Otto, whose task list preview.spec.ts reads as the seed
+// left it. The two are in different e2e/shards/ lists; in one list this file
+// would still run after preview.spec.ts, since a runner takes its files in
+// name order.
 import { expect, test, type Page } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";

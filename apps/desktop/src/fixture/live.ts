@@ -51,6 +51,7 @@ export const LIVE_SCENES = [
   "run-failed",
   "not-run-api-key",
   "not-run-other",
+  "not-run-setting-up",
   "not-run-files-gone",
   "not-run-computer-use",
   "not-run-computer-use-repeat",
@@ -936,6 +937,22 @@ export function liveScene(
           endedAt: now - 2 * SECOND,
           error: {
             message: "Error: The session is being moved to another machine. Try again in a minute.",
+            kind: null,
+          },
+        }),
+        steps: [],
+      };
+    // A task's first message the gateway couldn't run while the task was still being set up
+    // (#1314, OpenClaw 2026.11.11 and 2026.11.12): its words, which the card doesn't show.
+    case "not-run-setting-up":
+      return {
+        initial: withRun(base, now, {
+          state: "failed",
+          reportedStartAt: null,
+          endedAt: now - 2 * SECOND,
+          error: {
+            message:
+              "SessionMutationAuthorizationChangedError: session changed before sessions.create; retry the request",
             kind: null,
           },
         }),
