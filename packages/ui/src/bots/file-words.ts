@@ -1,4 +1,4 @@
-// The words of Export <Bot> and Import a bot (docs/design/bots.md section 25, F-049, F-265): what
+// The words of Export <Bot> and Import a bot (docs/design/bots.md section 26, F-049, F-265): what
 // the file will hold and never holds, how a save ended as the host reported it, why a file is
 // refused, and the review of what Add Bot will create. Every sentence a person reads is here.
 

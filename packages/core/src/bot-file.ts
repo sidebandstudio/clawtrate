@@ -1,4 +1,4 @@
-// A Clawtrate file (docs/parity.md F-049, F-265; docs/design/bots.md section 25): a bot moved
+// A Clawtrate file (docs/parity.md F-049, F-265; docs/design/bots.md section 26): a bot moved
 // between gateways as Clawtrate's own JSON, read and written by this module alone. It carries
 // the bot's name, label and picture, its model by name and its effort, and AGENTS.md and SOUL.md
 // when the person chose them; never an account, a sign-in, tool settings or anything that grants

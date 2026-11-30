@@ -1351,7 +1351,7 @@ export async function retryBotCopy(ctx: BotCopyContext, plan: CopyPlan): Promise
   return reread(ctx, plan.stamp, made, patched ? config : null, refused);
 }
 
-// Export and import (F-049, F-265; docs/design/bots.md section 25) ---------------------------
+// Export and import (F-049, F-265; docs/design/bots.md section 26) ---------------------------
 
 /** An instruction file as Export offers it. `unshown`: its text is past what this view receives. */
 export type ExportFile =

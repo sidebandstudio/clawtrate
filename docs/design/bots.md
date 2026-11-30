@@ -34,7 +34,8 @@ The prototype shows all of it: `prototype/bots.html` is the app with these scree
 22. For builders
 23. Not covered here
 24. Duplicate
-25. Export and import
+25. Editing a bot: its name, label and instructions
+26. Export and import
 
 ## 1. How the pieces fit
 
@@ -327,13 +328,13 @@ A bot's profile is in the panel that opens from the title pill: a large picture,
 
 **The frame**, top to bottom:
 
-| Where           | What                                                                                                                                                                        | Status here                                                                                |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| The pane's hero | The picture (click to edit), the name (click to edit in place), the label or "Add a label" in `--text-faint` (F-037, F-038, F-039)                                          | The picture is designed here (below). Editing the name and label in place is a later task. |
-| About           | A fact block: Description ("None" in `--text-faint`, or its first line) and Instructions ("From AGENTS.md, 42 lines") (F-040)                                               | Outline. Their editors are a later task; until then the rows show values and do not open.  |
-| Model           | The account row, then model and effort side by side (sections 9 and 10)                                                                                                     | Designed here                                                                              |
-| Tools           | "Permissions", a summary of the bot's tool rules; then the tools that come with its account (section 14); then T3 Code for this bot when the integration is on (section 17) | The account's tools and T3 Code are designed here; the permissions screen is a later task  |
-| Runs on         | The machine (F-046)                                                                                                                                                         | Outline                                                                                    |
+| Where           | What                                                                                                                                                                        | Status here                                                                               |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| The pane's hero | The picture (click to edit), the name (click to edit in place), the label or "Add a label" in `--text-faint` (F-037, F-038, F-039)                                          | The picture is designed here (below); the name and the label in section 24.               |
+| About           | A fact block: Description ("None" in `--text-faint`, or its first line) and Instructions ("From AGENTS.md, 42 lines") (F-040)                                               | Instructions in section 24; Description is a later task.                                  |
+| Model           | The account row, then model and effort side by side (sections 9 and 10)                                                                                                     | Designed here                                                                             |
+| Tools           | "Permissions", a summary of the bot's tool rules; then the tools that come with its account (section 14); then T3 Code for this bot when the integration is on (section 17) | The account's tools and T3 Code are designed here; the permissions screen is a later task |
+| Runs on         | The machine (F-046)                                                                                                                                                         | Outline                                                                                   |
 
 **Edit picture.** On admin, while connected, the hero's picture is a button named "Change <Bot>'s picture". It opens a dialog titled "<Bot>'s picture" with the picture at 104 px and the picker of section 3, starting from the bot's picture as it is: its chosen creature, its Clawling, or its own picture. "Save" sends the picture with `agents.update` (`operator.admin`), reads the bot list again, and closes once the list shows the new picture; "Saving…" while it works. If the gateway refuses, or answers but its list does not show the picture, the dialog stays with "Couldn't save the picture." and the reason, and nothing is claimed. Below admin the picture is not a button. (F-037)
 
@@ -856,10 +857,10 @@ Then:
 ## 23. Not covered here
 
 - Generating a picture from a description (F-269), and cropping an uploaded one by hand (F-270): an upload is cropped to its centre square.
-- Editing the name and label in place, the description and the instructions (F-038, F-039, F-040, F-041); section 8 places them.
+- The description, and a role change made in chat (F-041); section 8 places the description. The name, the label and the instructions are section 25.
 - The tool permissions screen, where the rules for an account's tools are chosen (F-481, FC-02); section 14 places those tools.
 - Choosing a bot's machine (F-046) and the list of what a bot can reach (F-047).
-- Duplicate is section 24, export and import section 25; delete is built from the bots' lifecycle design.
+- Duplicate is section 24, export and import section 26; delete is built from the bots' lifecycle design.
 - A plugin that writes the one-account order and guards it (research C.4); with it, Lock would become a button, and "What a lock doesn't cover" would shrink.
 
 ## 24. Duplicate
@@ -928,7 +929,49 @@ Anything that stops Duplicate before the create (access, another gateway, a read
 
 **Announced** in the dialog's polite live region: "<Copy> is ready", "Some settings still need attention", "The gateway didn't make the copy", "Couldn't confirm creation", "Couldn't duplicate <Bot>".
 
-## 25. Export and import
+## 25. Editing a bot: its name, label and instructions
+
+A bot's name, its label (the line under its name) and its instructions are edited where they are shown, by the person, with nothing asked (F-026, F-038, F-039, F-040). This section takes the words and states of the draft lifecycle design (#147, `bots-lifecycle.md` sections 5 and 6), fitted to the screens `main` has now; the rest of a bot's life (duplicate, export and import, a role change from chat) is designed there. None of these edits is destructive: the edit is made, shown, and, for the name, offered back with Undo.
+
+**Where each is edited.**
+
+| What         | Where                                                                   | How                                                                                                                                                                                                                                 |
+| ------------ | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Name         | The bot's row in the sidebar (F-026)                                    | A double-click on the name of an open bot's row turns it into a field in the row, its text selected (the first click opens a bot, which can move its row). A pinned tile and the Main Bot's tile are renamed in the details.        |
+| Name         | The Work pane's hero (F-038)                                            | The name is a button, "<Bot>. Rename"; a click, Enter or Space turns it into a field in its place, at the name's size. This is the way by keyboard and on touch.                                                                    |
+| Label        | The hero, under the name (F-039)                                        | The label, or "Add a label" in `--text-faint`, is a button that turns into a field the same way. An emptied field takes the label away.                                                                                             |
+| Instructions | The bot's Settings tab: an "Instructions" row, opening its page (F-040) | The row reads "AGENTS.md, 5 lines · SOUL.md, 1 line". The page, with a quiet round Back, has the two files in mono fields: **Instructions** · AGENTS.md and **Personality** · SOUL.md, and Save. Memory stays its own row and page. |
+
+**Keys.** In a name or label field, Enter saves, Escape puts the text back, and leaving the field saves, as a task's title does in the sidebar (F-056). Only a real press submits: a held Enter's repeats and the Enter that ends a text composition don't, so "Press Enter to use yours" is always a second press of its own. An unchanged value sends nothing; an emptied name isn't sent: "A bot needs a name." In the instructions fields Enter is a new line; Save saves.
+
+**What a save does, and what it can be held to.**
+
+- **The name** goes through the one rename path Clawtrate has (`bot-names.ts`, the one a bot's own rename takes): the claim in the record of changes, the bot list read again just before `agents.update`, the name read back after from `agents.list`, which can differ from what was typed. The conversation's name line then says "Renamed to <name>" with "Undo: back to <before>", and the bot's settings list it under Recent changes. `agents.update` takes no precondition on either version (`main-bot-onboarding.md`, R24): when the bot list read just before shows another name than the one the field started from, nothing is sent. A rename made elsewhere in the moment between that read and the write can't be ruled out: the write then lands over that other name, and Undo puts back the name the field opened on, not the other one. A rename typed by hand belongs to the connection it was pressed on: once that connection has changed, it ends and nothing more is sent, by that press or on its own. A name is one to 40 characters, spaces collapsed as the gateway stores them, and not another bot's. The day's limit is for a bot renaming itself, not for the person. Any admin connection can rename: the gateway has no owner check. Renaming keeps the id.
+- **The label** is the bot's `identity.theme`, written with `config.patch` held to the config's hash (`baseHash`), and only while the label read with that hash is exactly the one the field started from (a label that differs by anything, a space included, was changed elsewhere); it is read back from `agents.list`. A bot with no entry of its own in the configuration is refused before anything is sent: "This bot isn't in the gateway's settings, so its label can't be set here." A config changed meanwhile for another reason is read again, and sent again while the label is still that one. One line, at most 40 characters. A rename keeps the label. There is no Undo: it is typed again.
+- **The instructions** are the bot's `AGENTS.md` and `SOUL.md`, read with `agents.files.get`. Save writes each changed file on its own with `agents.files.set`, held to the hash that file was read with (`expectedHash`, or `expectedMissing` for a file that didn't exist), then reads it again. Clawtrate's own guide section at the top of `AGENTS.md` (`main-bot-onboarding.md` §15.5) is not in the field: it is written back as it was read, in front of the text. The text is drawn as text and never run.
+
+**States.**
+
+| State                                   | Name and label                                                                                                                                                                                  | Instructions (each file has its own row, from its own read-back)                                                                                                                                                                            |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Saving                                  | The field stays, read-only, with "Saving…" under it                                                                                                                                             | "Saving…" on Save, the fields read-only                                                                                                                                                                                                     |
+| Saved                                   | The value as the gateway lists it, in place; announced "Renamed to <name>", "Label saved" or "Label removed"; focus back on the row or the button                                               | "AGENTS.md: Written, read back at 5:44 PM"; "Instructions saved" once every changed file reads so                                                                                                                                           |
+| Could not save                          | The field keeps the text, with the reason under it: Clawtrate's own sentence ("Another bot is called <name>.") or the gateway's words; "Couldn't rename" announced                              | The field keeps the text, with the reason under it                                                                                                                                                                                          |
+| Changed elsewhere while you were typing | Nothing sent; the field keeps the text: "<Bot> was renamed to <name> elsewhere. Press Enter to use yours." (the label: "The label was changed elsewhere to <label>. Press Enter to use yours.") | Nothing sent: "SOUL.md: Changed on the gateway", and on `--warn-soft`: "**SOUL.md changed on the gateway while you were editing.** Your text is kept here. The gateway now has:" with its text, "Save mine over it" and "Use the gateway's" |
+| No answer                               | As could not save                                                                                                                                                                               | "AGENTS.md: Couldn't check", and "Clawtrate couldn't read AGENTS.md back: the gateway didn't answer. Your text is kept here. Check again only reads it." with "Check again"                                                                 |
+| Left with changes                       | —                                                                                                                                                                                               | The drafts stay, by bot, while Clawtrate is open; the row says "Not saved", and coming back shows them. Nothing asks, and nothing is lost unless the person chooses "Use the gateway's" or discards them                                    |
+| Too long                                | —                                                                                                                                                                                               | A file past 64 KB: "AGENTS.md is too long to edit here." and its first part as text; no field, so nothing can cut it                                                                                                                        |
+| A connection without the admin tier     | The name and the label are plain text, with an "i" after the name: "Changing <Bot>'s name and label needs admin access."                                                                        | The files as text, and the tab's admin bar: "Changing <Bot>'s instructions needs admin access."                                                                                                                                             |
+
+"Save mine over it" is the only override: it writes held to the hash of the gateway text it shows, and when that changed again writes nothing and shows the newer text ("**SOUL.md changed on the gateway again.**"). The gateway sends nothing when these files change, so the page finds out about another change when it saves, from the gateway's refusal.
+
+**Where a write goes.** A name or label is offered only on the bot list's own read of the connection live now (its gateway, target and socket, the gateway having named itself), and its write carries that read's stamp, checked against the live connection as each request leaves. With no such read (another gateway answered at the same address and its bot list hasn't come yet, say), the name and label are text alone, with no "i"; a field already open sends nothing and says "The connection changed since this screen was read, so nothing was sent. Look again, then try again." An answer that comes back after a change is dropped.
+
+**The Main Bot** (`main-bot-onboarding.md` §4) is edited like any bot. Its record is its id, so a new name or label changes nothing about which bot it is, and its star stays. Its Main Bot lines are in its `IDENTITY.md`, which is neither of the instruction files, so they are not in a field.
+
+**Later.** A role change made in chat, with its diff and Undo (F-041, `bots-lifecycle.md` section 7); New chat's "Create new Bot" (F-036); a slow or failed create (F-052); the description; "Rename" in a bot's menu (F-025); the phone's "Title" (F-271).
+
+## 26. Export and import
 
 A bot moves between gateways as a **Clawtrate file**: Duplicate's reading half written to a file, and its writing half read from one (section 24), with a smaller payload and the same strength. The format is Clawtrate's own, and the screen says so. The gateway's own package commands are not offered in the app.
 

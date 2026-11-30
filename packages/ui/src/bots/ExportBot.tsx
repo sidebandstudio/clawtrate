@@ -1,4 +1,4 @@
-// Export <Bot> (docs/design/bots.md section 25, F-049): the dialog reads the bot, shows exactly
+// Export <Bot> (docs/design/bots.md section 26, F-049): the dialog reads the bot, shows exactly
 // what the file will hold and what it never holds, and on "Export file…" builds the bytes from
 // the values shown and the files ticked, and hands them to the host's save dialog (a browser
 // downloads). It only reads, so every tier has it. Nothing is uploaded or sent anywhere: the

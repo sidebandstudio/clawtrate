@@ -1,4 +1,4 @@
-// Import a bot (docs/design/bots.md section 25, F-265): the person chooses a Clawtrate file; the
+// Import a bot (docs/design/bots.md section 26, F-265): the person chooses a Clawtrate file; the
 // page reads it in its order (its size before anything else, then the checks of `readBotFile`,
 // then its picture decoded here and bounded), and the first failure refuses the whole file with
 // its reason alone. A file that passes is reviewed: its picture, the name to give the bot, each
