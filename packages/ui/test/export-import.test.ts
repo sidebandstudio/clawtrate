@@ -1,0 +1,219 @@
+// The words of Export <Bot> and Import a bot (file-words.ts, F-049, F-265): what the file will
+// hold, as written; each way a save ends as the host reported it; the review's rows, a file left
+// out, the model and effort this gateway lists or doesn't; and the refusal wrapper. Made up.
+import type { BotExportRead, BotFile, ImportModelCheck } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import {
+  exportFacts,
+  exportFileLine,
+  fileRows,
+  NEVER_LINES,
+  refusedRest,
+  reviewLine,
+  saveView,
+  settingsRow,
+  shownBytesKey,
+  sizeRefusal,
+} from "../src/bots/file-words.ts";
+
+const read = (over: Partial<BotExportRead> = {}): BotExportRead => ({
+  stamp: { gatewayId: "gateway-a", target: 1 },
+  botId: "wren",
+  name: "Wren",
+  label: "Garden",
+  picture: { kind: "inline", url: "data:image/png;base64,AAAA" },
+  model: "openai/gpt-5.5-mini",
+  account: "openai:home",
+  effort: "medium",
+  files: {
+    "AGENTS.md": { state: "present", text: "# Wren\n\nShort.\n", lines: 3 },
+    "SOUL.md": { state: "missing" },
+  },
+  ...over,
+});
+const accounts = [
+  {
+    id: "openai:home",
+    provider: "openai",
+    label: "Home",
+    type: "oauth",
+    status: "ok",
+    expiresAt: null,
+    kind: "subscription" as const,
+    made: null,
+    keptBy: null,
+    logoutSupported: true,
+  },
+];
+
+describe("F-049 what the file will hold", () => {
+  it("F-049 the values as written: the account named and left out, the picture's type and size", () => {
+    expect(exportFacts(read(), accounts, { type: "image/png", width: 128, height: 128 })).toEqual([
+      ["Name", "Wren"],
+      ["Label", "Garden"],
+      ["Picture", "PNG, 128 by 128"],
+      ["Model", "openai/gpt-5.5-mini · its account, Home, left out"],
+      ["Effort", "medium"],
+    ]);
+    expect(exportFacts(read({ picture: { kind: "outside" } }), accounts, null)[2]).toEqual([
+      "Picture",
+      "Left out: it's an outside address",
+    ]);
+  });
+
+  it("F-049 each instruction file says what it is, and only one there can be chosen", () => {
+    expect(exportFileLine("AGENTS.md", read().files["AGENTS.md"])).toBe("AGENTS.md · 3 lines");
+    expect(exportFileLine("SOUL.md", { state: "missing" })).toBe("SOUL.md · not on the gateway");
+    expect(exportFileLine("AGENTS.md", { state: "unshown", lines: 9000 })).toBe(
+      "AGENTS.md · too large to show in this window",
+    );
+  });
+
+  it("F-049 never in a file: tools, memory, tasks, routines, approvals, routes, other files", () => {
+    expect(NEVER_LINES).toEqual([
+      "Tool permissions and skills",
+      "Memory and About you (MEMORY.md, notes, USER.md)",
+      "Tasks and their transcripts",
+      "Routines",
+      "Approvals and rules",
+      "Channel routes",
+      "Other files in the workspace folder",
+    ]);
+  });
+
+  it("F-049 a reload that changes a chosen file's text, or a value, is told apart from one that doesn't", () => {
+    const before = shownBytesKey(read(), ["AGENTS.md"]);
+    expect(shownBytesKey(read(), ["AGENTS.md"])).toBe(before);
+    expect(
+      shownBytesKey(
+        read({
+          files: { ...read().files, "AGENTS.md": { state: "present", text: "new", lines: 1 } },
+        }),
+        ["AGENTS.md"],
+      ),
+    ).not.toBe(before);
+    // A file not chosen doesn't count.
+    expect(
+      shownBytesKey(
+        read({
+          files: { ...read().files, "AGENTS.md": { state: "present", text: "new", lines: 1 } },
+        }),
+        [],
+      ),
+    ).toBe(shownBytesKey(read(), []));
+  });
+});
+
+describe("F-049 how Export file… ends, as the host reported it", () => {
+  it("F-049 only a save names a file; each failure says what the selected file holds", () => {
+    expect(saveView({ status: "saved", name: "wren.clawtrate-bot.json" }, 14_200)).toEqual({
+      title: "Saved wren.clawtrate-bot.json, 14 KB",
+      line: null,
+      done: true,
+    });
+    expect(saveView("download", 900)).toEqual({
+      title: "Download requested",
+      line: "Your browser decides where the file goes and whether it keeps it.",
+      done: true,
+    });
+    expect(saveView({ status: "cancelled" }, 900)).toEqual({
+      title: "Not saved",
+      line: "You closed the save dialog. Nothing was written.",
+      done: false,
+    });
+    const failed = (target: "unchanged" | "absent" | "saved-anyway" | "unknown") =>
+      saveView({ status: "failed", message: "The disk is full.", target }, 900);
+    expect(failed("unchanged").line).toBe(
+      "The disk is full. The selected file still contains its previous bytes.",
+    );
+    expect(failed("absent").line).toBe("The disk is full. The selected file isn't there.");
+    expect(failed("saved-anyway")).toEqual({
+      title: "Export saved, 900 bytes",
+      line: "The save reported an error, but the selected file contains the export.",
+      done: true,
+    });
+    expect(failed("unknown").line).toBe(
+      "The disk is full. Clawtrate couldn't tell what the selected file holds now.",
+    );
+  });
+});
+
+const file: BotFile = {
+  writtenBy: "Clawtrate 0.4.0",
+  name: "Wren",
+  label: "Garden",
+  picture: null,
+  model: "openai/gpt-5.5",
+  effort: "medium",
+  instructions: { "AGENTS.md": "# Wren\n\nShort.\n" },
+};
+const check = (over: Partial<ImportModelCheck> = {}): ImportModelCheck => ({
+  model: "listed",
+  effort: "offered",
+  defaultModel: "scripted/dev-1",
+  ...over,
+});
+
+describe("F-265 the review of what Add Bot will create", () => {
+  it("F-265 the label, the file and who wrote it, as text", () => {
+    expect(reviewLine(file, "wren.clawtrate-bot.json")).toBe(
+      "Label: Garden · wren.clawtrate-bot.json. The file says it was written by Clawtrate 0.4.0.",
+    );
+  });
+
+  it("F-265 a file the file has is shown in full; one it lacks is never a write", () => {
+    expect(fileRows(file)).toEqual([
+      {
+        name: "AGENTS.md",
+        title: "Instructions · AGENTS.md · 3 lines, in full",
+        text: "# Wren\n\nShort.\n",
+      },
+      {
+        name: "SOUL.md",
+        title:
+          "Personality · SOUL.md · Not in the file. Nothing is written; the new bot keeps its starting file.",
+        text: null,
+      },
+    ]);
+  });
+
+  it("F-265 settings: a listed model, its effort and the empty fallback list will be written", () => {
+    expect(settingsRow(file, check())).toEqual({
+      title: "Settings · 3 to write",
+      lines: [
+        { what: "Model: openai/gpt-5.5", word: "Will be written" },
+        { what: "Effort: medium", word: "Will be written" },
+        { what: "Fallback list: none", word: "Will be written" },
+      ],
+      after: null,
+    });
+  });
+
+  it("F-265 a model this gateway doesn't list is left out with its effort, and nothing is guessed", () => {
+    expect(settingsRow(file, check({ model: "unlisted", effort: "refused" }))).toEqual({
+      title: "Settings · 0 to write",
+      lines: [
+        { what: "Model: openai/gpt-5.5", word: "Not available here, left out" },
+        { what: "Effort: medium", word: "Left out with the model" },
+      ],
+      after:
+        "With its model left out, Wren uses the gateway's default model, scripted/dev-1, until you choose one, and its effort is left out with it.",
+    });
+  });
+
+  it("F-265 an effort the model doesn't offer, or can't be checked, is left out", () => {
+    expect(settingsRow(file, check({ effort: "refused" })).lines[1]).toEqual({
+      what: "Effort: medium",
+      word: "This gateway does not list that effort for openai/gpt-5.5. Left out.",
+    });
+    expect(settingsRow(file, check({ effort: "unknown" })).lines[1]!.word).toBe(
+      "Couldn't check this effort. Left out.",
+    );
+  });
+
+  it("F-265 a refused file says its reason and that nothing in it was used", () => {
+    expect(refusedRest(sizeRefusal(6_200_000))).toBe(
+      "It is 6.2 MB, and a Clawtrate bot file holds at most 5 MB. Nothing in it was used.",
+    );
+  });
+});

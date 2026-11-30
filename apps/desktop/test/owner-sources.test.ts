@@ -113,6 +113,12 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-copy.ts:sourceValues>wanted":
     "one copy's settings to write, at most six, gone when it returns",
   "packages/core/src/bridge.ts:COPY_STATUSES": "static, the five words a copy's row can have",
+  "packages/core/src/bot-copy.ts:importBot>wanted":
+    "one import's settings to write, at most four, gone when it returns",
+  "packages/core/src/bot-file.ts:PICTURE_TYPES": "static, the four picture types a file can carry",
+  "packages/core/src/bot-file.ts:TOP_FIELDS": "static, a Clawtrate file's four fields",
+  "packages/core/src/bot-file.ts:BOT_FIELDS": "static, the six fields of a file's bot",
+  "packages/core/src/bot-file.ts:FILE_FIELDS": "static, the two instruction files a file can hold",
   "packages/core/src/accounts-engine.ts:complete>missing":
     "one creation's steps that did not land, at most four, gone when it returns",
   "packages/core/src/accounts-engine.ts:complete>errors":
