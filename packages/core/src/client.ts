@@ -1,6 +1,7 @@
 // The gateway connection and the state it projects. Built on the official
 // browser-safe protocol client, with transport, storage and signing injected.
 
+import { readJob, writeJob } from "./bot-job.ts";
 import { readOpenClawUpdate, type OpenClawUpdate } from "./gateway-update.ts";
 import { OpenClawUpdates } from "./openclaw-update.ts";
 import {
@@ -1404,7 +1405,35 @@ type ExternalSetupCode = {
   signal: AbortSignal;
   onCredential: () => void;
   committed?: boolean;
+  /**
+   * Past its point of no return: the gateway granted the pairing and its writes have begun. It is
+   * no longer consulted and can't be stopped; `committed` follows when both writes are done.
+   */
+  committing?: boolean;
+  /** Told when the writes begun at the point of no return have ended, saved or failed. */
+  onSettled?: () => void;
+  /**
+   * Whether the attempt may still go on, asked with no wait before its socket, the frame that
+   * carries the code and its point of no return; a no calls `stop`, which ends it.
+   */
+  allowed?: () => boolean;
+  stop?: () => void;
 };
+
+/**
+ * Whether a code attempt has ended or may no longer go on; a no from its guard stops it. A
+ * committed attempt is over: the connection is an ordinary one, and nothing of the attempt is
+ * consulted any more.
+ */
+function externalHalted(external: ExternalSetupCode | undefined): boolean {
+  if (!external || external.committed || external.committing) return false;
+  if (external.signal.aborted) return true;
+  if (external.allowed && !external.allowed()) {
+    external.stop?.();
+    return true;
+  }
+  return false;
+}
 
 /** A setup connection's first device token, held in memory until its grant is checked. */
 type StagedDeviceToken = { deviceId: string; role: string; token: string; scopes: string[] };
@@ -3141,7 +3170,8 @@ export class ClawtrateClient {
   async cancelExternalSetupCode(signal: AbortSignal): Promise<void> {
     await this.connectionCommand(async () => {
       const external = this.setupIntent?.external;
-      if (external?.signal !== signal || external.committed) return;
+      // Past its point of no return, an attempt is an ordinary pairing: nothing of it is undone.
+      if (external?.signal !== signal || external.committed || external.committing) return;
       this.dropSetupCredentials();
       const previous = this.replacing?.previous ?? null;
       this.replacing = null;
@@ -3227,6 +3257,16 @@ export class ClawtrateClient {
    */
   async disconnect(gatewayUrl?: string, selection?: number): Promise<void> {
     const asked = ++this.selectionAsked;
+    // Leaving a code attempt before its point of no return ends it now, before this waits its turn,
+    // and nothing of it has been stored; past that point it is an ordinary pairing, and this a
+    // Disconnect like any other. Only a Disconnect of that attempt's own address and selection:
+    // one meant for another leaves it alone.
+    const attempt = this.setupIntent?.external;
+    const ours = () =>
+      (gatewayUrl === undefined || this.settings?.url === gatewayUrl) &&
+      (selection === undefined || this.selectionApplied === selection);
+    const open = () => !!attempt && !attempt.committed && !attempt.committing;
+    if (open() && ours()) attempt!.stop?.();
     return this.connectionCommand(async (stops) => {
       if (!this.settings) return;
       if (gatewayUrl !== undefined && this.settings.url !== gatewayUrl) {
@@ -3235,6 +3275,15 @@ export class ClawtrateClient {
       // A cleanup for one selection never ends a later one, even of the same address.
       if (selection !== undefined && this.selectionApplied !== selection) {
         throw new GatewayChangedError();
+      }
+      // That attempt's end, as Cancel's: it stored nothing, and the earlier gateway is selected.
+      if (open() && this.setupIntent?.external === attempt) {
+        attempt!.stop?.();
+        this.dropSetupCredentials();
+        const previous = this.replacing?.previous ?? null;
+        this.replacing = null;
+        this.selectAgain(asked, previous);
+        return;
       }
       // Forgotten first: a gateway the host could not forget stays connected, as it stays saved,
       // and stays the selection it was. A record another client on this store saved or changed
@@ -9108,6 +9157,63 @@ export class ClawtrateClient {
   }
 
   /**
+   * New bot's first message, into the new bot's open main conversation (#1444). Sent once, only
+   * while the host still has the gateway and target `stamp` names, on a connection that may write:
+   * otherwise nothing is sent, and the refusal says why. Sending is the ordinary send's, so the
+   * conversation shows the message exactly as it went.
+   */
+  async sendSetupMessage(
+    key: string,
+    text: string,
+    stamp: GatewayStamp,
+  ): Promise<{ messageId: string }> {
+    await this.requireSameGateway(stamp);
+    if (!this.state.connection.canWrite)
+      throw new Error("Sending to a bot needs write access, so it wasn't asked.");
+    return { messageId: this.sendMessage(key, text, { mode: "auto" }) };
+  }
+
+  /** A bot's job (`bot-job.ts`), read now, stamped with where it was read. */
+  async readBotJob(botId: string): Promise<{ job: string | null; stamp: GatewayStamp }> {
+    const protocol = this.protocol;
+    const epoch = this.epoch;
+    const target = this.target;
+    const alive = () =>
+      protocol !== null &&
+      this.protocol === protocol &&
+      this.epoch === epoch &&
+      this.target === target &&
+      this.state.connection.status === "connected";
+    if (!alive()) throw new Error("Not connected to the gateway.");
+    const gatewayId = await this.readGatewayIdentity();
+    this.confirmGatewayIdentity(gatewayId, alive);
+    const request = (method: string, params: unknown) =>
+      alive() ? this.request(method, params) : Promise.reject(new Error(CONNECTION_CHANGED));
+    const job = await readJob(request, botId);
+    if (!alive()) throw new Error(CONNECTION_CHANGED);
+    return { job, stamp: { gatewayId, target } };
+  }
+
+  /**
+   * Change a bot's job, on the gateway `stamp` names, with admin access: written as New bot writes
+   * it, held to the file's hash and read back, one change of a bot's instructions at a time.
+   */
+  async setBotJob(botId: string, job: string, stamp: GatewayStamp): Promise<{ job: string }> {
+    const bound = await this.requireSameGateway(stamp);
+    if (!this.state.connection.canAdmin)
+      throw new Error("Changing a bot's job needs admin access.");
+    const protocol = this.protocol;
+    const epoch = this.epoch;
+    const request = (method: string, params: unknown) =>
+      this.protocol === protocol && this.epoch === epoch && this.target === bound.target
+        ? this.request(method, params)
+        : Promise.reject(new Error(CONNECTION_CHANGED));
+    return {
+      job: await this.oneGuidesChangeAtATime(() => writeJob(request, botId, job)),
+    };
+  }
+
+  /**
    * Finish a bot whose creation is partial, by its id: what is missing, never a second bot. With
    * `stamp`, as for `createBot`, nothing is sent unless it is still the gateway connected.
    */
@@ -11785,6 +11891,12 @@ export class ClawtrateClient {
         // asked last, with nothing run between it and the socket.
         if (this.setupEndpointFails(settings.url, generation))
           throw new Error("the setup connection's endpoint changed");
+        // A code attempt cancelled or no longer allowed (during any wait of this open, its storage
+        // reads included) opens no socket, and this ends its retries.
+        if (externalHalted(external)) {
+          this.dropSetupCredentials();
+          throw new Error("The setup code was cancelled.");
+        }
         let socket: WebSocketLike;
         endReads(current);
         current = null;
@@ -12094,7 +12206,7 @@ export class ClawtrateClient {
         // may name this token, so none goes, and the next attempt plans again.
         if (plan.selectedAuth.usingStoredDeviceToken && this.writes.refusals !== refusalsAtRead)
           throw new Error("a device token was refused since the plan's last read");
-        if (external?.signal.aborted) {
+        if (externalHalted(external)) {
           this.dropSetupCredentials();
           this.close();
           throw new Error("The setup code was cancelled.");
@@ -12244,7 +12356,7 @@ export class ClawtrateClient {
           const written = await this.changeConnection(async () => {
             const previous = external ? await this.savedSettings() : null;
             const existing = await this.loadToken(settings.url, staged.deviceId, staged.role);
-            if (external?.signal.aborted) return false;
+            if (externalHalted(external)) return false;
             if (!live() || generation !== this.generation || this.settings?.url !== settings.url)
               return false;
             if (
@@ -12260,7 +12372,7 @@ export class ClawtrateClient {
                 return false;
               }
               const current = () =>
-                !external.signal.aborted &&
+                !externalHalted(external) &&
                 live() &&
                 generation === this.generation &&
                 this.settings?.url === settings.url &&
@@ -15907,7 +16019,13 @@ export class ClawtrateClient {
     });
   }
 
-  /** Within the connection queue, keep both records or undo the writes this attempt made. */
+  /**
+   * Within the connection queue, a code attempt's pairing: its point of no return, then both
+   * records. Checked once, with no wait between the check and the first write: the attempt's
+   * guard, Cancel and the connection. Before it nothing is written; from it the two writes run to
+   * the end with nothing consulted between them, and the attempt can no longer be stopped. A write
+   * that fails undoes the writes this attempt made.
+   */
   private async commitExternalPairing({
     settings,
     staged,
@@ -15925,27 +16043,34 @@ export class ClawtrateClient {
     external: ExternalSetupCode;
     record: StoredDeviceToken;
   }): Promise<void> {
+    // The point of no return: nothing has been written, and nothing will be taken back.
+    if (!current()) {
+      if (!external.signal.aborted && this.setupIntent?.external === external) {
+        this.pairingUnsaved();
+      }
+      return;
+    }
+    external.committing = true;
     const key = this.tokenKey(settings.url, staged.deviceId, staged.role);
     let wroteToken = false;
     let wroteSettings = false;
     try {
       await this.writeToken(settings.url, staged.deviceId, staged.role, record);
       wroteToken = true;
-      if (current()) {
-        await this.writeRecord(settings);
-        wroteSettings = true;
-        if (current()) {
-          this.settings = settings;
-          this.writes.chosen = choice;
-          this.replacing = null;
-          this.planHadToken = true;
-          external.committed = true;
-          return;
-        }
-      }
+      await this.writeRecord(settings);
+      wroteSettings = true;
+      this.settings = settings;
+      this.writes.chosen = choice;
+      this.replacing = null;
+      this.planHadToken = true;
+      external.committed = true;
+      external.onSettled?.();
+      return;
     } catch {
       // Settings or token storage failed. The same rollback applies.
     }
+    // Not saved: the attempt ends as a failure does, and nothing of it is kept.
+    external.committing = false;
 
     // No other core write on this store can start until the rollback finishes.
     try {
@@ -15962,6 +16087,7 @@ export class ClawtrateClient {
     if (!external.signal.aborted && this.setupIntent?.external === external) {
       this.pairingUnsaved();
     }
+    external.onSettled?.();
   }
 
   /** A setup reuse found no saved token for its gateway: nothing is sent, the person consents again. */

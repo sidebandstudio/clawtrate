@@ -546,10 +546,10 @@ export type SignInState = {
  * `IDENTITY.md`, which ends OpenClaw's first-run questions (`identity`),
  * Clawtrate's record of its account (`preference`), its model with the empty
  * fallback list and effort (`fallbacks`), the gateway's bot list showing it
- * (`listed`), its first task.
+ * (`listed`), its first task, and the job New bot was given, in its instructions (`job`).
  */
 export type MissingStep =
-  "identity" | "preference" | "fallbacks" | "listed" | "task" | "account-model";
+  "identity" | "job" | "preference" | "fallbacks" | "listed" | "task" | "account-model";
 
 export type BotCreationState = {
   name: string;

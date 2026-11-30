@@ -1,0 +1,11 @@
+- status
+- main:
+  - button "Back"
+  - heading "Use a setup code" [level=2]
+  - text: Setup code
+  - textbox "Setup code":
+    - /placeholder: Paste a setup code
+    - text: made-up-code-for-pictures-only
+  - status: Connects to gateway.example:8443, over an encrypted connection. Expires at 5:50 PM.
+  - button "Connect"
+  - paragraph: Use a setup code

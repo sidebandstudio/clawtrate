@@ -17,6 +17,7 @@ async function accountStep(page: Page) {
   await page.keyboard.press("ControlOrMeta+n");
   await expect(newBot(page)).toBeVisible();
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await expect(page.getByRole("heading", { name: "Account", level: 2 })).toBeVisible();
 }

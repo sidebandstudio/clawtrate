@@ -86,6 +86,11 @@ export type HostRuntime = {
   policy: BridgePolicy;
   /** Where a host with secure storage keeps this device's credentials; absent without it. */
   credentialStatus?: () => Promise<"secure" | "cleanup-pending" | "session" | "locked">;
+  /**
+   * Whether a pasted setup code can pair this device (F-508): it keeps the paired device's token
+   * in secure storage and allows writes, which core checks again before it will pair with a code.
+   */
+  takesSetupCodes?: boolean;
 };
 
 export class SavedGatewayRefusedError extends Error {
@@ -192,6 +197,8 @@ export async function startHostRuntime(options: {
   await client.start({ resume: options.resume !== false });
   // A session-only start never asks for full control (`SESSION_ONLY`), so it shows no consent line.
   const fullControl = full && (await host.credentialStatus?.()) !== "session";
+  // As core checks before it pairs with a setup code: secure storage, on a host that writes.
+  const takesSetupCodes = full && (await host.secureCredentials?.().catch(() => false)) === true;
   if (options.autoConnectDev && devGateway && client.state.connection.status === "idle") {
     await client.connect(devGateway);
   }
@@ -220,5 +227,6 @@ export async function startHostRuntime(options: {
       attachments: new AttachmentStore({ newId: randomUUID }),
     },
     ...(host.credentialStatus ? { credentialStatus: host.credentialStatus } : {}),
+    takesSetupCodes,
   };
 }

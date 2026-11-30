@@ -1,0 +1,17 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Wren. Show details.": Wren
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Wren" [level=1]
+    - paragraph: "What you're for: Keeps my reading list and tells me what to read next."
+    - paragraph: Please set yourself up for this. Say back in a few lines what you understood, ask me what you still need to know, and keep your job in your own files.
+    - group "Wren, thinking.": Thinking
+    - status
+  - button "Attach files"
+  - textbox "Message Wren"
+  - button "Stop Wren"
+  - button "Request a steer" [disabled]
+  - status: Wren is working
+- status

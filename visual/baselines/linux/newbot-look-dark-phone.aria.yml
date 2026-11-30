@@ -75,6 +75,9 @@
   - img "New bot's picture"
   - text: Name
   - textbox "Name"
+  - text: What is it for?
+  - textbox "What is it for?":
+    - /placeholder: "For example: keeps my reading list and tells me what to read next"
   - group:
     - paragraph: Creature
     - radiogroup "Creature":

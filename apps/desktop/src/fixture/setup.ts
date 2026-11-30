@@ -349,6 +349,7 @@ export function setupInfo(info: HostInfo, name: string): HostInfo {
       platform: name === "windows" ? "win32" : "darwin",
       ...(local ? { local: true } : {}),
       ...(install ? { install: true } : {}),
+      code: true,
     },
   };
 }
@@ -372,6 +373,8 @@ export function setupCommand(
   later: (ms: number, run: () => void) => void,
   /** How Connect ends. */
   ending: "connected" | "protocol" | "token-refused" = "connected",
+  /** How a pasted code's Connect ends (`?code=refused`): connected otherwise. */
+  codeEnding: "connected" | "refused" = "connected",
 ): boolean {
   const setup = (next: SetupState) => set({ ...get(), setup: next });
   const current = () => get().setup ?? initialSetupState;
@@ -478,6 +481,21 @@ export function setupCommand(
     }
     case "setupReset":
       setup(initialSetupState);
+      return true;
+    // A pasted setup code (setup.md §13): its connect, then the app or a refusal.
+    case "setupConnectCode": {
+      const host = "gateway.example";
+      setup({ ...current(), code: { phase: "connecting", host, failure: null } });
+      after(900, () => {
+        if (current().code?.phase !== "connecting") return;
+        if (codeEnding === "refused")
+          setup({ ...current(), code: { phase: "failed", host, failure: "code-refused" } });
+        else set({ ...connected(), setup: { ...current(), code: null } });
+      });
+      return true;
+    }
+    case "setupCancelCode":
+      setup({ ...current(), code: null });
       return true;
     default:
       return false;
