@@ -40,6 +40,7 @@
   - banner:
     - heading "Some settings still need attention" [level=2]
     - button "Close"
+  - paragraph: Pip copy has the gateway's default permissions, not Pip's, until that row is written.
   - paragraph: Pip copy is listed. 3 settings don't read back as chosen.
   - paragraph: Each row is what the gateway returned when Clawtrate read it back.
   - list:
@@ -60,5 +61,6 @@
     - button "Leave it as it is"
     - button "Check again"
     - button "Try again"
+    - button "Open Pip copy"
   - status: Some settings still need attention
 - status

@@ -82,7 +82,9 @@ async function sourceBot(name: string): Promise<string> {
           [agentId]: {
             identity: { theme: "Garden" },
             thinkingDefault: "high",
-            tools: { deny: ["browser"] },
+            tools: { deny: ["browser"], fs: { workspaceOnly: true } },
+            sandbox: { mode: "off", workspaceAccess: "ro" },
+            subagents: { allowAgents: [] },
             skills: [],
           },
         },
@@ -245,8 +247,11 @@ test("F-048: with every box ticked, the copy has each setting, read back from th
   expect(entry.identity?.theme).toBe("Garden");
   expect(entry.thinkingDefault).toBe("high");
   expect(entry.model).toEqual({ primary: "scripted/dev-1", fallbacks: [] });
-  expect(entry.tools).toEqual({ deny: ["browser"] });
-  expect(entry.skills).toEqual([]);
+  // Every limit of the source's entry reads back equal, key by key.
+  const sourceEntry = await entryOf(sourceId);
+  for (const key of ["tools", "sandbox", "subagents", "skills"])
+    expect(entry[key], key).toEqual(sourceEntry[key]);
+  expect(entry.tools).toEqual({ deny: ["browser"], fs: { workspaceOnly: true } });
   // AGENTS.md as the source has it, Clawtrate's own guide section included; SOUL.md as written.
   const source = await fileOf(sourceId, "AGENTS.md");
   expect(source.content).toContain(AGENTS.trim());
@@ -293,4 +298,47 @@ test("F-048: a taken name is refused in the gateway's words, and nothing is made
   await expect(dialog.getByTestId("copy-note")).toContainText("already exists");
   expect((await bots()).length).toBe(before);
   await dialog.getByRole("button", { name: "Cancel" }).click();
+});
+
+test("F-048: limits too large to carry are said first, and Try again after the copy was deleted elsewhere writes nothing", async () => {
+  const name = `Finch ${STAMP}`;
+  names.add(name);
+  const { agentId } = await admin.request<{ agentId: string }>("agents.create", {
+    name,
+    model: "scripted/dev-1",
+  });
+  const config = await admin.request<Json>("config.get", {});
+  await admin.request("config.patch", {
+    raw: JSON.stringify({
+      agents: {
+        entries: {
+          [agentId]: { tools: { deny: Array.from({ length: 6000 }, (_, n) => `tool-${n}`) } },
+        },
+      },
+    }),
+    baseHash: config.hash,
+  });
+  const dialog = await openCopy(name);
+  const copy = `${name} copy`;
+  names.add(copy);
+  await dialog.getByTestId("copy-send").click();
+  await expect(
+    dialog.getByRole("heading", { name: "Some settings still need attention" }),
+  ).toBeVisible({ timeout: 90_000 });
+  await expect(dialog.getByTestId("copy-limits")).toHaveText(
+    `${copy} has the gateway's default permissions, not ${name}'s, until that row is written.`,
+  );
+  const made = (await bots()).find((agent) => agent.name === copy);
+  expect(made, "the copy").toBeTruthy();
+  // Deleted elsewhere, then Try again.
+  await admin.request("agents.delete", { agentId: made!.id, deleteFiles: true });
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(
+    dialog.getByText(`${copy} is no longer on the gateway, so nothing was written.`),
+  ).toBeVisible({
+    timeout: 60_000,
+  });
+  expect((await bots()).some((agent) => agent.id === made!.id)).toBe(false);
+  expect(await entryOf(made!.id)).toEqual({});
+  await dialog.getByRole("button", { name: "Leave it as it is" }).click();
 });
