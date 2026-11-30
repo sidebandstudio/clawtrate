@@ -45,11 +45,17 @@ const useOpenId = () =>
 export function InfoTip({
   id,
   about,
+  describes = true,
 }: {
   /** The card's id: the control's `aria-describedby` names it too. */
   id: string;
   /** The setting's name, for the button: "About <name>". */
   about: string;
+  /**
+   * The button is described by its card even while it is closed. False for a card whose text is
+   * only for someone who opens it: closed, the button is its label alone.
+   */
+  describes?: boolean;
 }) {
   const [pinned, setPinned] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -130,7 +136,7 @@ export function InfoTip({
       aria-label={`About ${about}`}
       aria-expanded={open}
       aria-controls={id}
-      aria-describedby={id}
+      aria-describedby={describes ? id : undefined}
       data-testid={`${id}-i`}
       onPointerEnter={enter}
       onPointerLeave={exit}
