@@ -49,12 +49,12 @@ async function approve(): Promise<void> {
 }
 
 type Result = { type: string; id: string; ok: boolean; value?: unknown; error?: string };
-type Stamp = { gatewayId: string | null; target: number; connectedAt: number | null };
+type Stamp = { gatewayId: string | null; target: number; hello: number | null };
 
 /**
  * Bridge commands from another viewer of the host, all sent at once on one socket, and their
  * results in order. A command whose stamp is "now" takes the stamp of the state the host sent
- * (the gateway, the target and the connection the screen would be drawn on).
+ * (the gateway, the target and the connection's hello count the screen would be drawn on).
  */
 async function hostCommands(commands: Array<Record<string, unknown>>): Promise<Result[]> {
   return page.evaluate(
@@ -71,7 +71,7 @@ async function hostCommands(commands: Array<Record<string, unknown>>): Promise<R
             const stamp = connection && {
               gatewayId: connection.gatewayId,
               target: connection.target,
-              connectedAt: connection.connectedAt,
+              hello: connection.hello,
             };
             commands.forEach((command, i) => {
               const sent = command.stamp === "now" ? { ...command, stamp } : command;
@@ -110,7 +110,7 @@ async function stampNow(): Promise<Stamp> {
           resolve({
             gatewayId: connection.status === "connected" ? connection.gatewayId : null,
             target: connection.target,
-            connectedAt: connection.status === "connected" ? connection.connectedAt : null,
+            hello: connection.status === "connected" ? connection.hello : null,
           });
         };
         socket.onerror = () => reject(new Error("bridge socket error"));
@@ -245,9 +245,7 @@ test("#794: two Saves sent together write once", async () => {
 test("#794: a Save from before a reconnect sends nothing on the connection that replaced it", async () => {
   test.setTimeout(APPLIED_MS * 2 + 60_000);
   // Back on a settled connection after the last restart.
-  await expect
-    .poll(async () => (await stampNow()).connectedAt, { timeout: APPLIED_MS })
-    .not.toBeNull();
+  await expect.poll(async () => (await stampNow()).hello, { timeout: APPLIED_MS }).not.toBeNull();
   const held = `/c794-${randomBytes(3).toString("hex")}`;
   expect(await stage(held)).toMatchObject({ ok: true, value: "staged" });
   const before = await stampNow();
@@ -262,9 +260,7 @@ test("#794: a Save from before a reconnect sends nothing on the connection that 
     .poll(
       async () => {
         const now = await stampNow();
-        return now.connectedAt !== null && now.connectedAt !== before.connectedAt
-          ? now.gatewayId
-          : null;
+        return now.hello !== null && now.hello !== before.hello ? now.gatewayId : null;
       },
       { timeout: APPLIED_MS, intervals: [1000] },
     )
