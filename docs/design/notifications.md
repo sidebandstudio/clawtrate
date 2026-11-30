@@ -184,21 +184,30 @@ notifies: the desktop app. The web preview and the iPhone app show none.
   during quiet hours is not announced afterwards. Nothing is queued or kept for this: a task
   answered meanwhile says nothing, and a task that was waiting before they began and still waits is
   said again, since it still needs the person.
-- **The end is found by one timer** set for the end's next minute on the wall clock, never by
-  polling. It is set again when the setting changes, when the device wakes, and when it goes off
-  while the clock still says quiet hours (the clock was set back). Each state of the engine also
-  looks at the clock, so a clock set forward past the end ends them at the next event at the
-  latest. Turning them off, or moving the end to a time already past, while they are in force ends
-  them then.
+- **The end is found by one timer**, never by polling. The host keeps the time of the end it waits
+  for (the end's next minute on the wall clock) and sets the timer for it. Whenever it looks at the
+  clock (the timer, a wake, a state of the engine, a change of any setting) and finds that time
+  passed, it handles that end exactly once, whether or not it ever saw the hours in force, and
+  only then waits for the next. So a device asleep from before the start until after the end
+  (the lid shut overnight) says, as it wakes, what still waits. A wake before the end says
+  nothing; an end is never handled twice; with the switch off, or a start equal to the end, there
+  is none. Every setting of the timer goes through that check first, so nothing that sets it again
+  (a bot's switch saved after the end passed, say) loses an end not yet handled. When the timer
+  goes off with the clock still before the end (the clock was set back), it is set again.
+  Turning them off, or moving the end to a time already past, while they are in force ends them
+  then.
+- **With the engine not connected** at that moment (the app has only just woken), the end is
+  handled at the first whole task list read on the connection that follows, once, and is not
+  dropped.
 - A change is the person's press and is kept at once; a save that fails puts the row back and says
   "Couldn't keep this on this device."
 
 ## 8. A task's own setting
 
 In the task's Details, in the Work pane, after Model: a group "Notifications", with its "i", and one
-select of the same name with three choices: the bot's own, shown with what it is now ("Marlow's
-own: On" or "Marlow's own: Off", as a task's model shows what it inherits), "On" and "Off". The
-bot's own is the default for every task.
+select, named by the group's heading and showing its value alone, with three choices: the bot's own,
+shown with what it is now ("Marlow's own (On)" or "Marlow's own (Off)", as a task's model shows what
+it inherits), "On" and "Off". The bot's own is the default for every task.
 
 - **On and Off take precedence over the bot's switch** for that task alone: a task set to On
   notifies while its bot's switch is off, and one set to Off doesn't while it is on. Quiet hours
@@ -217,9 +226,13 @@ bot's own is the default for every task.
   small. At the bound a new choice is refused with "Only 64 tasks can have their own notification
   setting on this device.", and no earlier choice is dropped to make room; setting one back to the
   bot's own makes room.
-- **Dropped with its task:** when a whole task list has been read on a gateway (on connecting, the
-  read complete, with fewer rows than the engine keeps), the choices of that gateway's tasks it no
-  longer lists are dropped. Never after a partial or failed read, and never another gateway's.
+- **Dropped only on proof that the gateway no longer has the task:** when a whole task list has
+  been read on a gateway (on connecting, the read complete, with fewer rows than the engine keeps,
+  and neither channel chats nor other tools' sessions hidden, so the list is the gateway's whole
+  set), the choices of that gateway's tasks it doesn't list are dropped. Never after a partial,
+  failed or cut read, never while either filter hides tasks from the list, never another
+  gateway's, and never a choice saved after that read began (by the order of the engine's states,
+  not the clock): a task made while the list was read isn't in it yet.
 - A choice is the person's press and is kept at once; a save that fails puts the row back and says
   "Couldn't keep this on this device."
 
@@ -232,6 +245,8 @@ bot's own is the default for every task.
   shares it: needs a plugin (F-202's gateway half). Until then the choice is this device's. The
   same holds for quiet hours and a task's own setting (F-203, F-367 and F-368's gateway halves).
 - **The phone**: push is #77 and #108.
+- **A deleted task's own setting** stays while either list filter is on (the engine then holds no
+  whole set of the gateway's tasks to prove it gone), until the bound refuses a new one.
 - **A completion learned while reconnecting to the same gateway** stays silent, as any read does;
   the task's next move notifies.
 - **A task the gateway names no session for** makes no notification, since choosing it couldn't
