@@ -80,7 +80,7 @@ import {
 } from "./selection.ts";
 import type { SettingsSection } from "./Settings.tsx";
 import { updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
-import { InPlaceField } from "./bots/InPlace.tsx";
+import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
   ARCHIVED_WORDS,
   archivedMenuItems,
@@ -1078,6 +1078,7 @@ export function Rail({
         setBotRenaming((current) =>
           current?.botId === bot.id ? { ...current, seen: now } : current,
         );
+      setAnnouncement("Couldn't rename");
       throw failure;
     }
     setAnnouncement(`Renamed to ${name}`);
@@ -2014,6 +2015,7 @@ export function Rail({
               value={botRenaming.seen}
               label={`Rename ${bot.name}`}
               maxLength={MAX_BOT_NAME_CHARS}
+              emptyWords={NEEDS_A_NAME}
               className="bot-rename"
               testId="bot-rename"
               onSave={(name) => renameBot(bot, name)}

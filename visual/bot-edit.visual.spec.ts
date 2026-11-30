@@ -65,7 +65,7 @@ for (const size of [WIDE, PHONE]) {
 
     test("F-038: the name as a field in the Work pane", async ({ page }) => {
       await openFixture(page, ADMIN, "dark");
-      await hero(page).getByRole("button", { name: "Rename Otto" }).click();
+      await hero(page).getByRole("button", { name: "Otto. Rename" }).click();
       await expect(page.getByRole("textbox", { name: "Rename Otto" })).toBeFocused();
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-edit-name-field-dark-${size.name}.png`);
@@ -85,7 +85,7 @@ for (const size of [WIDE, PHONE]) {
       page,
     }) => {
       await openFixture(page, `${ADMIN}&botedit=refused`, "dark");
-      await hero(page).getByRole("button", { name: "Rename Otto" }).click();
+      await hero(page).getByRole("button", { name: "Otto. Rename" }).click();
       const field = page.getByRole("textbox", { name: "Rename Otto" });
       await field.fill("Otto the Second");
       await field.press("Enter");
@@ -119,7 +119,7 @@ for (const size of [WIDE, PHONE]) {
       page,
     }) => {
       await openFixture(page, BELOW, "dark");
-      await expect(hero(page).getByRole("button", { name: "Rename Otto" })).toHaveCount(0);
+      await expect(hero(page).getByRole("button", { name: "Otto. Rename" })).toHaveCount(0);
       const info = hero(page).getByRole("button", { name: "About changing Otto's name" });
       await info.click();
       await expect(hero(page).getByRole("note")).toHaveText(
@@ -198,7 +198,7 @@ test.describe("bot edit behaviour", () => {
     page,
   }) => {
     await openFixture(page, `${ADMIN}&botedit=elsewhere`, "dark");
-    await hero(page).getByRole("button", { name: "Rename Otto" }).click();
+    await hero(page).getByRole("button", { name: "Otto. Rename" }).click();
     // The field's name follows the bot's, which another writer changes meanwhile.
     const field = page.getByTestId("work-name-field").getByRole("textbox");
     await field.fill("Otto Prime");
@@ -208,7 +208,7 @@ test.describe("bot edit behaviour", () => {
     );
     await expect(field).toHaveValue("Otto Prime");
     await field.press("Enter");
-    await expect(hero(page).getByRole("button", { name: "Rename Otto Prime" })).toBeVisible();
+    await expect(hero(page).getByRole("button", { name: "Otto Prime. Rename" })).toBeVisible();
     const renames = await sent(page, "renameBot");
     expect(renames.map((each) => each.seen)).toEqual(["Otto", "Juniper Two"]);
   });
@@ -217,12 +217,29 @@ test.describe("bot edit behaviour", () => {
     page,
   }) => {
     await openFixture(page, `${ADMIN}&botedit=hold`, "dark");
-    await hero(page).getByRole("button", { name: "Rename Otto" }).click();
+    await hero(page).getByRole("button", { name: "Otto. Rename" }).click();
     const field = page.getByRole("textbox", { name: "Rename Otto" });
     await field.fill("Otto Prime");
     await field.press("Enter");
     await expect(field).toHaveAttribute("aria-busy", "true");
     await expect(field).toHaveAttribute("readonly", "");
+    await expect(page.getByTestId("work-name-field").getByRole("status")).toHaveText("Saving…");
+  });
+
+  test("F-026: an emptied name isn't sent: the field says a bot needs a name, and Escape puts the name back", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`, "dark");
+    await renameInRow(page, "Pip");
+    const field = page.getByRole("textbox", { name: "Rename Pip" });
+    await field.fill("   ");
+    await field.press("Enter");
+    await expect(page.getByTestId("bot-rename").getByRole("alert")).toHaveText(
+      "A bot needs a name.",
+    );
+    await field.press("Escape");
+    await expect(row(page, "Pip")).toBeVisible();
+    expect(await sent(page, "renameBot")).toEqual([]);
   });
 
   test("F-039: a label added and taken away, each announced, with the label line held to what the field opened on", async ({
@@ -251,7 +268,7 @@ test.describe("bot edit behaviour", () => {
     page,
   }) => {
     await openFixture(page, ADMIN, "dark");
-    const name = hero(page).getByRole("button", { name: "Rename Otto" });
+    const name = hero(page).getByRole("button", { name: "Otto. Rename" });
     await name.focus();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("textbox", { name: "Rename Otto" })).toBeFocused();

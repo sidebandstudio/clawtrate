@@ -192,6 +192,7 @@ export function WorkPanel({
             ? { ...current, seen: open.field === "name" ? now.name : now.theme }
             : current,
         );
+      if (open.field === "name") announce("Couldn't rename");
       throw failure;
     }
   };

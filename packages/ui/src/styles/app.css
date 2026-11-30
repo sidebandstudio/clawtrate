@@ -2903,6 +2903,13 @@ textarea {
   color: var(--text-faint);
 }
 
+.in-place-note {
+  margin: 4px 0 2px;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-faint);
+}
+
 .in-place-error {
   margin: 4px 0 2px;
   font-size: var(--text-sm);

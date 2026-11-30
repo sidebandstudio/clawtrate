@@ -51,7 +51,7 @@ describe("F-026, F-038, F-039: what a field sends", () => {
 describe("F-038, F-039: the Work pane hero", () => {
   it("F-038: on admin the name is a button that renames it in place", () => {
     const html = hero();
-    expect(html).toContain('aria-label="Rename Pip"');
+    expect(html).toContain('aria-label="Pip. Rename"');
     expect(html).toContain('data-hero="name"');
   });
 
@@ -91,7 +91,7 @@ describe("F-038, F-039: the Work pane hero", () => {
 
   it("F-038: offline, nothing is offered and no reason is given", () => {
     const html = hero({ canEdit: false, online: false });
-    expect(html).not.toContain("Rename Pip");
+    expect(html).not.toContain("Rename");
     expect(html).not.toContain("admin access");
   });
 });

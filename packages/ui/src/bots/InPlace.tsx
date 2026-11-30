@@ -20,6 +20,9 @@ export function fieldSends(text: string, initial: string, allowEmpty: boolean): 
   return next;
 }
 
+/** What an emptied field that can't be empty says, instead of sending (a name). */
+export const NEEDS_A_NAME = "A bot needs a name.";
+
 /** What the hero's "i" says on a connection that can't change a bot (bots.md section 2). */
 export const heroAdminWords = (bot: string) =>
   `Changing ${bot}'s name and label needs admin access.`;
@@ -29,6 +32,7 @@ export function InPlaceField({
   label,
   maxLength,
   allowEmpty = false,
+  emptyWords,
   placeholder,
   className,
   testId,
@@ -42,6 +46,8 @@ export function InPlaceField({
   maxLength: number;
   /** An emptied field saves too (a label taken away); otherwise it leaves the value as it was. */
   allowEmpty?: boolean;
+  /** Said under an emptied field that can't be empty, which then stays open; absent, it closes. */
+  emptyWords?: string;
   placeholder?: string;
   className: string;
   testId: string;
@@ -64,6 +70,11 @@ export function InPlaceField({
 
   const commit = async () => {
     if (busy || settled.current) return;
+    if (!allowEmpty && emptyWords && !plain(text)) {
+      setError(emptyWords);
+      ref.current?.focus();
+      return;
+    }
     const next = fieldSends(text, value, allowEmpty);
     if (next === null) {
       settled.current = true;
@@ -117,6 +128,11 @@ export function InPlaceField({
           if (!error) void commit();
         }}
       />
+      {busy && (
+        <p className="in-place-note" role="status">
+          Saving…
+        </p>
+      )}
       {error && (
         <p className="in-place-error" id={errorId} role="alert">
           {error}
@@ -160,6 +176,7 @@ export function HeroText({
           value={seen ?? ""}
           label={`Rename ${bot.name}`}
           maxLength={MAX_BOT_NAME_CHARS}
+          emptyWords={NEEDS_A_NAME}
           className="work-name-field"
           testId="work-name-field"
           onSave={(text) => onSave(text)}
@@ -171,7 +188,7 @@ export function HeroText({
             type="button"
             className="work-name"
             data-hero="name"
-            aria-label={`Rename ${bot.name}`}
+            aria-label={`${bot.name}. Rename`}
             title="Rename"
             onClick={() => onOpen("name")}
           >

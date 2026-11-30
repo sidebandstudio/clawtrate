@@ -150,7 +150,7 @@ test.afterAll(async () => {
 test("F-038: a connection without the admin tier shows the name and label as text, with the reason, then asks for admin", async () => {
   await openBot(fernName);
   await expect(hero().getByRole("heading", { name: new RegExp(`^${fernName}`) })).toBeVisible();
-  await expect(hero().getByRole("button", { name: `Rename ${fernName}` })).toHaveCount(0);
+  await expect(hero().getByRole("button", { name: `${fernName}. Rename` })).toHaveCount(0);
   await expect(hero().getByRole("button", { name: `Add a label to ${fernName}` })).toHaveCount(0);
   await hero()
     .getByRole("button", { name: `About changing ${fernName}'s name` })
@@ -167,7 +167,7 @@ test("F-038: a connection without the admin tier shows the name and label as tex
   await expect
     .poll(() => devGateway(INSTANCE, "approve"), { timeout: 30_000, intervals: [1000] })
     .toMatch(/^Approved /m);
-  await expect(hero().getByRole("button", { name: `Rename ${fernName}` })).toBeVisible({
+  await expect(hero().getByRole("button", { name: `${fernName}. Rename` })).toBeVisible({
     timeout: 60_000,
   });
 });
@@ -192,7 +192,7 @@ test("F-038: the name is renamed in place in the Work pane, and Escape sends not
   const next = `Fern Three ${STAMP}`;
   await openBot(fernName);
   await hero()
-    .getByRole("button", { name: `Rename ${fernName}` })
+    .getByRole("button", { name: `${fernName}. Rename` })
     .click();
   const field = page.getByRole("textbox", { name: `Rename ${fernName}` });
   await field.fill("Not this one");
@@ -200,12 +200,12 @@ test("F-038: the name is renamed in place in the Work pane, and Escape sends not
   await expect(field).toHaveCount(0);
   expect((await listed(fern))?.name).toBe(fernName);
   await hero()
-    .getByRole("button", { name: `Rename ${fernName}` })
+    .getByRole("button", { name: `${fernName}. Rename` })
     .click();
   await page.getByRole("textbox", { name: `Rename ${fernName}` }).fill(next);
   await page.getByRole("textbox", { name: `Rename ${fernName}` }).press("Enter");
   await expect.poll(async () => (await listed(fern))?.name, { timeout: 30_000 }).toBe(next);
-  await expect(hero().getByRole("button", { name: `Rename ${next}` })).toBeVisible();
+  await expect(hero().getByRole("button", { name: `${next}. Rename` })).toBeVisible();
   fernName = next;
 });
 
@@ -213,7 +213,7 @@ test("F-038: a bot renamed elsewhere while the field is open: nothing is sent, a
   const elsewhere = `Fern Elsewhere ${STAMP}`;
   await openBot(fernName);
   await hero()
-    .getByRole("button", { name: `Rename ${fernName}` })
+    .getByRole("button", { name: `${fernName}. Rename` })
     .click();
   const field = page.getByTestId("work-name-field").getByRole("textbox");
   await field.fill(`Fern Mine ${STAMP}`);
