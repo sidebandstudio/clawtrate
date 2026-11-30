@@ -30,7 +30,7 @@
     - button "trail-atlas.html, HTML, 3.2 MB. Open in the Work pane.": trail-atlas.html 3.2 MB · text/html
     - button "Save trail-atlas.html": Save
     - status
-    - paragraph: trail-atlas.html is 3.2 MB. Clawtrate draws pages here up to 1 MB.
+    - paragraph: trail-atlas.html is 3.2 MB. Clawtrate draws pages here up to 256 KB.
     - paragraph:
       - button "Open trail-atlas.html in the Work pane": Open in the pane
     - button "ridge-photos.html, HTML, 18 KB. Open in the Work pane.": ridge-photos.html 18 KB · text/html
