@@ -70,11 +70,14 @@ describe("a bot's Notifications row", () => {
   it("F-202 where the host shows no notifications (web preview, iPhone), there is no row", () => {
     const bridge = { getState: () => initialState } as unknown as ClawtrateBridge;
     const html = renderToStaticMarkup(
-      createElement(
-        BridgeProvider,
-        { bridge },
-        createElement(NotificationsRow, { botId: "otto", name: "Otto", announce: () => {} }),
-      ),
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(NotificationsRow, {
+          botId: "otto",
+          name: "Otto",
+          announce: () => {},
+        }),
+      }),
     );
     expect(html).toBe("");
   });
