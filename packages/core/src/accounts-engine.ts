@@ -114,7 +114,7 @@ import {
   GatewayProtocolRequestError,
   GatewayProtocolRequestTimeoutError,
 } from "@openclaw/gateway-client/browser";
-import { isKeepablePicture, MAX_PICTURE_CHARS } from "./avatar.ts";
+import { isKeepablePicture } from "./avatar.ts";
 import {
   allowAddition,
   allowRemoval,
@@ -338,9 +338,6 @@ function declaresSeparateMainStore(config: RawRecord | null, main: RawRecord | n
     main.agentDir.replaceAll("\\", "/") !== path.replace(/openclaw\.json$/, "agents/main/agent")
   );
 }
-
-/** The longest picture New bot sends. */
-export const MAX_CREATE_AVATAR_CHARS = MAX_PICTURE_CHARS;
 
 /** The most steps one sign-in is followed through before Clawtrate stops it. */
 export const MAX_SIGNIN_STEPS = 64;
@@ -3337,7 +3334,6 @@ export class AccountsEngine {
             botId,
             plan.ref,
             plan.effort,
-            false,
             ctx,
             owns,
             true,
@@ -3433,13 +3429,13 @@ export class AccountsEngine {
       if (selected.id !== ref.model) {
         const next = { ...ref, model: selected.id };
         const nextEffort = selected.defaultLevel ?? null;
-        await this.writeModel(botId, next, nextEffort, false, ctx, owns, true, true);
+        await this.writeModel(botId, next, nextEffort, ctx, owns, true, true);
         if (owns() && this.planned?.botId === botId) {
           this.planned.ref = next;
           this.planned.effort = nextEffort;
         }
       } else if (effort && !selected.levels.includes(effort)) {
-        await this.writeModel(botId, ref, selected.defaultLevel, false, ctx, owns, true, true);
+        await this.writeModel(botId, ref, selected.defaultLevel, ctx, owns, true, true);
         // Finish writes what the check corrected, not the effort it refused.
         if (owns() && this.planned?.botId === botId)
           this.planned.effort = selected.defaultLevel ?? null;
@@ -3734,7 +3730,6 @@ export class AccountsEngine {
     botId: string,
     ref: ModelRef,
     effort: string | null,
-    creating: boolean,
     ctx: AccountsContext = this.ctx,
     owns: () => boolean = () => true,
     allow = true,
@@ -3786,12 +3781,7 @@ export class AccountsEngine {
       }
     } catch (error) {
       if (recorded && this.resets === resets) this.rereadSoon(resets);
-      if (!creating) throw error;
-      // The bot exists; its Account page offers the write again (bots.md section 3).
-      this.unwritten.add(botId);
-      if (this.unwritten.size > MAX_ACCOUNTS)
-        this.unwritten.delete(this.unwritten.values().next().value!);
-      this.log(`the empty fallback list for ${botId} did not land: ${errorText(error)}`);
+      throw error;
     }
   }
 
@@ -3856,7 +3846,7 @@ export class AccountsEngine {
     });
     try {
       const { ctx, check } = this.checked(beforeSend);
-      await this.writeModel(botId, { provider, model, account }, effort, false, ctx);
+      await this.writeModel(botId, { provider, model, account }, effort, ctx);
       // Before the record is kept here as well as sent: the gateway it is for is still the one.
       check();
       await this.recordIntent(
@@ -3911,7 +3901,6 @@ export class AccountsEngine {
         botId,
         { provider: binding.provider, model, account: binding.account },
         effort,
-        false,
         ctx,
         undefined,
         model !== binding.model,

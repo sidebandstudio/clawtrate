@@ -406,8 +406,6 @@ export function publicResult(raw: RawResult) {
   };
 }
 
-export type PublicResult = ReturnType<typeof publicResult>;
-
 /** Strings allowed anywhere: every id above. Others must have the shape their key allows. */
 const ANYWHERE = new Set<string>([
   ...OUTCOMES,

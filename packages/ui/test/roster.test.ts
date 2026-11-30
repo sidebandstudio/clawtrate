@@ -1,13 +1,6 @@
 import type { Bot, Task } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  arrange,
-  moveInOrder,
-  readRoster,
-  rosterKey,
-  rosterScope,
-  type RosterPrefs,
-} from "../src/roster.ts";
+import { arrange, readRoster, rosterKey, rosterScope, type RosterPrefs } from "../src/roster.ts";
 
 const bot = (id: string, name: string, isDefault = false): Bot => ({
   id,
@@ -71,14 +64,6 @@ describe("F-031 F-266: the rail's order", () => {
   it("F-266: the manual order holds, and bots it does not know follow in the gateway's order", () => {
     const arranged = arrange(BOTS, TASKS, prefs({ sort: "manual", manual: ["pip", "otto"] }));
     expect(names(arranged.list)).toEqual(["Pip", "Otto", "juniper", "Marlow"]);
-    expect(moveInOrder(["pip", "otto", "main", "marlow"], "marlow", 1)).toEqual([
-      "pip",
-      "marlow",
-      "otto",
-      "main",
-    ]);
-    expect(moveInOrder(["a", "b", "c"], "a", 9)).toEqual(["b", "c", "a"]);
-    expect(moveInOrder(["a", "b", "c"], "c", -1)).toEqual(["c", "a", "b"]);
   });
 
   it("F-027: hidden bots leave the list and the pins, and are kept apart", () => {
