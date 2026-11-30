@@ -77,6 +77,7 @@ export function WorkPanel({
   onOpenMachines,
   onDeleteBot,
   onDuplicateBot,
+  onExportBot,
   accounts,
   bots,
   tasks,
@@ -118,6 +119,8 @@ export function WorkPanel({
   onDeleteBot?: ((bot: Bot) => void) | undefined;
   /** Duplicate…, from the bot's settings. */
   onDuplicateBot?: ((bot: Bot) => void) | undefined;
+  /** Export…, from the bot's settings. */
+  onExportBot?: ((bot: Bot) => void) | undefined;
   accounts: AccountsState;
   bots: readonly Bot[];
   /** The bot's tasks, for a run in progress when its account changes. */
@@ -340,6 +343,7 @@ export function WorkPanel({
               announce={announce}
               onDeleteBot={onDeleteBot ? () => onDeleteBot(bot) : null}
               onDuplicateBot={onDuplicateBot ? () => onDuplicateBot(bot) : null}
+              onExportBot={onExportBot ? () => onExportBot(bot) : null}
             />
           ) : (
             <p className="work-note">Pick a bot to see its settings.</p>

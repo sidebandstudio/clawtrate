@@ -41,6 +41,8 @@ import {
   ClockIcon,
   CloseIcon,
   CopyIcon,
+  DownloadIcon,
+  FileIcon,
   EditIcon,
   EyeIcon,
   HideIcon,
@@ -552,6 +554,8 @@ export function Rail({
   onNewBot,
   onDuplicateBot = null,
   duplicateReason = () => null,
+  onExportBot = null,
+  onImportBot = null,
   inert,
   interactive = false,
   sidebar,
@@ -598,6 +602,10 @@ export function Rail({
   onDuplicateBot?: ((bot: Bot) => void) | null;
   /** Why Duplicate… isn't offered on this connection, for a bot of this name; null when it is. */
   duplicateReason?: (name: string) => string | null;
+  /** "Export…" in a bot's menu (section 25): it only reads, so every tier has it. */
+  onExportBot?: ((bot: Bot) => void) | null;
+  /** "Import a bot…" in the gateway menu and the "+" menu: reading a file changes nothing. */
+  onImportBot?: (() => void) | null;
   inert: boolean;
   /** The connection writes: the rail offers New task and every task and arrangement action. */
   interactive?: boolean;
@@ -1410,6 +1418,19 @@ export function Rail({
       },
     })),
     { kind: "rule" },
+    ...(onImportBot
+      ? [
+          {
+            kind: "item",
+            label: "Import a bot…",
+            icon: <FileIcon />,
+            onSelect: () => {
+              closeMenu(true);
+              onImportBot();
+            },
+          } satisfies MenuEntry,
+        ]
+      : []),
     {
       kind: "item",
       label: "Settings",
@@ -1665,6 +1686,20 @@ export function Rail({
                 // Focus goes back to the bot's row first, so the dialog returns it there.
                 closeMenu(true);
                 onDuplicateBot(bot);
+              },
+            },
+          ]
+        : []),
+      ...(onExportBot
+        ? [
+            ...(onDuplicateBot ? [] : [{ kind: "rule" as const }]),
+            {
+              kind: "item" as const,
+              label: "Export…",
+              icon: <DownloadIcon />,
+              onSelect: () => {
+                closeMenu(true);
+                onExportBot(bot);
               },
             },
           ]
@@ -2375,8 +2410,8 @@ export function Rail({
           className="rail-menu"
           style={{
             left: Math.max(8, Math.min(menu.x, window.innerWidth - 244)),
-            // Room for its longest list, Duplicate… included.
-            top: Math.max(8, Math.min(menu.y, window.innerHeight - 360)),
+            // Room for its longest list, Duplicate… and Export… included.
+            top: Math.max(8, Math.min(menu.y, window.innerHeight - 400)),
           }}
           entries={botEntries(menuBot)}
           onClose={closeMenu}
@@ -2404,6 +2439,19 @@ export function Rail({
                       // Focus goes back to the "+" first, so the dialog returns it there.
                       closeMenu(true);
                       onNewBot();
+                    },
+                  },
+                ]
+              : []),
+            ...(onNewBot && onImportBot
+              ? [
+                  {
+                    kind: "item" as const,
+                    label: "Import a bot…",
+                    icon: <FileIcon />,
+                    onSelect: () => {
+                      closeMenu(true);
+                      onImportBot();
                     },
                   },
                 ]

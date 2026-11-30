@@ -37,15 +37,12 @@ import {
   NOT_COPIED_HEADING,
   notCopied,
   refusedLine,
-  reviewLines,
-  rowLabel,
-  rowWord,
-  ROWS_LEAD,
   sharedAccounts,
   UNLINKED_LINE,
   unconfirmedLine,
 } from "./copy-words.ts";
 import { newestOnly } from "./delete-words.ts";
+import { copyResultView, CopyResultFoot } from "./CopyResult.tsx";
 import { Dialog } from "./Dialog.tsx";
 import { AdminBar, Note, Wait } from "./parts.tsx";
 
@@ -94,7 +91,6 @@ export function DuplicateBot({
     () => new Set<CopyItem>(["picture", "model", "instructions", "tools"]),
   );
   const [choice, setChoice] = useState<Choice>({ chosen: false });
-  const [review, setReview] = useState<string | null>(null);
   const [said, setSaid] = useState("");
   const origin = useRef<GatewayStamp>(gatewayStamp(connection));
   const [elsewhere, setElsewhere] = useState<"gateway" | "connection" | null>(null);
@@ -236,7 +232,7 @@ export function DuplicateBot({
   const close = (open: string | null = null) => {
     if (!busy) onClose(open);
   };
-  const closeButton = (label = "Close", quiet = false) => (
+  const closeButton = (label = "Close", quiet = false): ReactNode => (
     <button
       type="button"
       className="button"
@@ -311,90 +307,25 @@ export function DuplicateBot({
       </div>
     );
   } else if (phase.at === "result") {
-    const ending = copyEnding(phase.plan, phase.source.name);
-    title = ending.title;
-    body = (
-      <>
-        <p className="b-delete-lead">{ending.line}</p>
-        <p className="b-hint b-copy-lead">{ROWS_LEAD}</p>
-        <ul className="b-copy-rows" data-testid="copy-rows">
-          {phase.plan.rows.map((row) => (
-            <li key={row.key} data-status={row.status}>
-              <span className="b-copy-row-label">{rowLabel(row, phase.plan.name)}</span>
-              <span className="b-copy-row-word">{rowWord(row)}</span>
-              {row.status === "changed" && row.key !== "made" && (
-                <>
-                  <button
-                    type="button"
-                    className="button b-copy-review"
-                    data-variant="quiet"
-                    data-size="sm"
-                    aria-expanded={review === row.key}
-                    onClick={() => setReview((was) => (was === row.key ? null : row.key))}
-                  >
-                    Review change
-                  </button>
-                  {review === row.key && (
-                    <span className="b-copy-review-lines">
-                      {reviewLines(row).map((line) => (
-                        <span key={line}>{line}</span>
-                      ))}
-                    </span>
-                  )}
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-        {phase.working && (
-          <Wait>{phase.working === "check" ? "Reading the copy again…" : "Writing again…"}</Wait>
-        )}
-        {phase.error && (
-          <Note tone="danger">
-            <p>{phase.error}</p>
-          </Note>
-        )}
-        {ending.after && <p className="b-hint b-copy-after">{ending.after}</p>}
-      </>
-    );
+    const view = copyResultView({
+      plan: phase.plan,
+      sourceName: phase.source.name,
+      working: phase.working,
+      error: phase.error,
+    });
+    const plan = phase.plan;
+    title = view.title;
+    body = view.body;
     foot = (
-      <div className="b-actions b-delete-actions">
-        {closeButton(
-          ending.check || ending.retry || !ending.open ? "Leave it as it is" : "Close",
-          true,
-        )}
-        {ending.check && (
-          <button
-            type="button"
-            className="button"
-            data-variant="quiet"
-            disabled={busy}
-            onClick={() => again(phase.source, phase.plan, "check")}
-          >
-            Check again
-          </button>
-        )}
-        {ending.retry && offer === "ready" && (
-          <button
-            type="button"
-            className="button"
-            disabled={busy}
-            onClick={() => again(phase.source, phase.plan, "retry")}
-          >
-            Try again
-          </button>
-        )}
-        {ending.open && !ending.check && !ending.retry && (
-          <button
-            type="button"
-            className="button"
-            disabled={busy}
-            onClick={() => close(phase.plan.botId)}
-          >
-            Open {phase.plan.name}
-          </button>
-        )}
-      </div>
+      <CopyResultFoot
+        plan={plan}
+        sourceName={phase.source.name}
+        busy={busy}
+        canRetry={offer === "ready"}
+        onAgain={(how) => again(phase.source, phase.plan, how)}
+        onOpen={() => close(plan.botId)}
+        onClose={() => close()}
+      />
     );
   } else {
     const source = phase.source;

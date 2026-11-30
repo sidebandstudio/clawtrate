@@ -547,14 +547,17 @@ export function ManageGroup({
   onDelete,
   onDuplicate = null,
   duplicateReason = null,
+  onExport = null,
 }: {
   bot: { name: string; isDefault: boolean };
   onDelete: (() => void) | null;
   onDuplicate?: (() => void) | null;
   /** Why Duplicate… isn't offered here; null when it is. */
   duplicateReason?: string | null;
+  /** Export…, which only reads, at every tier. */
+  onExport?: (() => void) | null;
 }) {
-  if (!onDelete && !onDuplicate && !bot.isDefault) return null;
+  if (!onDelete && !onDuplicate && !onExport && !bot.isDefault) return null;
   return (
     <>
       <h3 className="b-tabgroup">Manage</h3>
@@ -576,6 +579,17 @@ export function ManageGroup({
               <InfoTip id="b-duplicate-why" about="Duplicate" />
               <InfoCard id="b-duplicate-why">{duplicateReason}</InfoCard>
             </>
+          )}
+          {onExport && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              data-bs="export-bot"
+              onClick={onExport}
+            >
+              Export…
+            </button>
           )}
         </div>
       )}

@@ -1099,12 +1099,10 @@ export async function checkImportModel(
   model: string | null,
   effort: string | null,
 ): Promise<ImportModelCheck> {
-  let defaultModel: string | null = null;
-  try {
-    defaultModel = defaultsOf(configOf(await ctx.request("config.get", {}))).model;
-  } catch {
-    defaultModel = null;
-  }
+  const defaultModel = await ctx
+    .request("config.get", {})
+    .then((answer) => defaultsOf(configOf(answer)).model)
+    .catch(() => null);
   if (model === null)
     return { model: "none", effort: effort === null ? "none" : "refused", defaultModel };
   const ref = parseModelRef(model);

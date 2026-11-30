@@ -15,6 +15,8 @@
 //            can't be read; failed: nothing could be sent.
 
 import {
+  type BotExportRead,
+  type SaveResult,
   type BotCopyOutcome,
   type BotCopySource,
   type BridgeCommand,
@@ -23,19 +25,57 @@ import {
   type CopyRow,
 } from "@clawtrate/core";
 
-export type BotCopyParams = { read: string | null; kept: boolean; result: string | null };
+export type BotCopyParams = {
+  read: string | null;
+  kept: boolean;
+  result: string | null;
+  /** How Export file… ends: `cancelled`, `unchanged`, `absent`, `saved-anyway`, `unknown`, `web`. */
+  save?: string | null;
+  /** `failed`: Export's read fails. */
+  exportRead?: string | null;
+  /** How Add Bot ends, as `copyresult` does for a copy. */
+  importResult?: string | null;
+};
 
 export function botCopyParams(params: URLSearchParams): BotCopyParams {
   return {
     read: params.get("copyread"),
     kept: params.get("copykept") === "1",
     result: params.get("copyresult"),
+    save: params.get("exportsave"),
+    exportRead: params.get("exportread"),
+    importResult: params.get("importresult"),
   };
 }
 
 export const NO_BOT_COPY_PARAMS: BotCopyParams = { read: null, kept: false, result: null };
 
+/** The fixture's save dialog for Export file…, ending as `exportsave` says. */
+export function exportSave(
+  params: BotCopyParams,
+  saved: Array<{ name: string; data: string }>,
+  later: (run: () => void) => void,
+): ((file: { name: string; data: ArrayBuffer }) => Promise<SaveResult>) | null {
+  if (params.save === "web") return null;
+  return (file) =>
+    new Promise((resolve) =>
+      later(() => {
+        if (params.save === "cancelled") return resolve({ status: "cancelled" });
+        const target = params.save as "unchanged" | "absent" | "saved-anyway" | "unknown" | null;
+        if (target && ["unchanged", "absent", "saved-anyway", "unknown"].includes(target))
+          return resolve({ status: "failed", message: "The disk is full", target });
+        let binary = "";
+        for (const byte of new Uint8Array(file.data)) binary += String.fromCharCode(byte);
+        saved.push({ name: file.name, data: btoa(binary) });
+        resolve({ status: "saved", name: file.name });
+      }),
+    );
+}
+
 const FIXTURE_GATEWAY = "fixture-gateway";
+/** A 1 by 1 PNG, made up: the picture Export shows and writes. */
+const FIXTURE_PICTURE =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 /** How long the fixture's gateway takes to make a copy, so its busy state can be seen. */
 const COPY_MS = 400;
 const idOf = (name: string) =>
@@ -208,6 +248,85 @@ export function botCopyCommands(params: BotCopyParams) {
             : each,
         ),
       }));
+    }
+    if (command.type === "readBotExport") {
+      if (params.exportRead === "failed")
+        return Promise.reject(new Error("The gateway didn't answer in time."));
+      const from = source(get(), command.botId);
+      const [model, account] = (from.model ?? "").split("@");
+      const read: BotExportRead = {
+        stamp: from.stamp,
+        botId: from.botId,
+        name: from.name,
+        label: from.label,
+        picture: { kind: "inline", url: FIXTURE_PICTURE },
+        model: model || null,
+        account: account ?? null,
+        effort: from.effort,
+        files: {
+          "AGENTS.md": {
+            state: "present",
+            text: `# ${from.name}\n\nPlan the week with the household. Keep lists short.\n`,
+            lines: 3,
+          },
+          "SOUL.md": { state: "present", text: "Patient and practical.\n", lines: 1 },
+        },
+      };
+      return Promise.resolve(read);
+    }
+    if (command.type === "checkBotImport")
+      return Promise.resolve({
+        model:
+          command.model === null
+            ? "none"
+            : command.model.startsWith("openai/")
+              ? "listed"
+              : "unlisted",
+        effort:
+          command.effort === null
+            ? "none"
+            : command.model?.startsWith("openai/")
+              ? "offered"
+              : "refused",
+        defaultModel: "openai/gpt-5.5",
+      });
+    if (command.type === "importBot") {
+      const state = get();
+      if (!state.connection.canAdmin)
+        return Promise.resolve({ kind: "not-sent", message: "Adding a bot needs admin access." });
+      const from = source(state, "pip");
+      const id = idOf(command.name);
+      return later((): BotCopyOutcome => {
+        if (params.importResult === "refused" || get().bots.some((bot) => bot.id === id))
+          return { kind: "refused", message: `agent "${id}" already exists` };
+        if (params.importResult === "unconfirmed")
+          return { kind: "unconfirmed", name: command.name, listed: null, botId: null };
+        add(get, set, from, id, command.name);
+        const list: CopyRow[] = [
+          row("made", command.name),
+          row("identity", "its name"),
+          row("picture", "the file's picture"),
+          row("label", "planning", { start: "no label" }),
+          row("model", "openai/gpt-5.5-mini"),
+          row("fallbacks", "none"),
+          row("effort", "low", {
+            start: "the gateway's default, medium",
+            ...(params.importResult === "attention" ? { status: "starting" as const } : {}),
+          }),
+          row("AGENTS.md", "the file's AGENTS.md", { start: "its starting file" }),
+        ];
+        return {
+          kind: "made",
+          plan: {
+            stamp: command.stamp,
+            sourceId: "file",
+            botId: id,
+            name: command.name,
+            origin: "file",
+            rows: list,
+          },
+        };
+      });
     }
     if (command.type === "findBotCopy")
       return later((): BotCopyOutcome => ({
