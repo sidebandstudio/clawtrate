@@ -23,6 +23,8 @@ import {
 import type { PickedFile, Pickers } from "./host/pickers.ts";
 import { ATTACH_WORDS } from "./presentation/attachments.ts";
 
+import { gatewayOf } from "./drafts.ts";
+
 /** One chosen file in the composer. */
 export type Chip = {
   key: string;
@@ -71,6 +73,7 @@ export type Attached = {
   copy(files: readonly OutgoingAttachment[]): Promise<Copies>;
   /** Forget every draft's files: the gateway is forgotten. */
   forget(): void;
+  forgetGateway(gatewayId: string): void;
   /** A deleted task's files where its draft was: as Forget, for that draft alone. */
   drop(draft: string): void;
   /** Called after each change to what `get` gives. */
@@ -129,9 +132,12 @@ export function createAttached(
   /** The generation of the last Forget, and of each draft's last drop, the oldest giving way. */
   let forgotAt = 0;
   const droppedAt = new Map<string, number>();
+  const erasedAt = new Map<string, number>();
   /** Forget, or a drop of `draft`, came after `since`: what was under way keeps nothing. */
   const ended = (draft: string, since: number) =>
-    since < forgotAt || (droppedAt.get(draft) ?? -1) > since;
+    since < forgotAt ||
+    (droppedAt.get(draft) ?? -1) > since ||
+    (erasedAt.get(gatewayOf(draft)) ?? -1) > since;
   const notify = () => {
     for (const listener of listeners) listener();
   };
@@ -263,6 +269,16 @@ export function createAttached(
       forgotAt = generation;
       for (const chips of drafts.values()) for (const chip of chips) pickers.remove(chip.uri);
       drafts.clear();
+      notify();
+    },
+    forgetGateway: (gatewayId) => {
+      erasedAt.set(gatewayId, ++generation);
+      for (const [key, chips] of drafts) {
+        if (gatewayOf(key) !== gatewayId) continue;
+        // Keep the list until the copies are gone, so a failed delete can be retried.
+        for (const chip of chips) pickers.remove(chip.uri, true);
+        drafts.delete(key);
+      }
       notify();
     },
     drop: (draft) => {
