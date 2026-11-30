@@ -3,28 +3,22 @@ import { ClawtrateClient } from "../src/client.ts";
 import {
   createNotifier,
   inQuietHours,
-  listedChoices,
   MAX_NOTICE_BODY_CHARS,
   MAX_NOTICE_LINE_CHARS,
   MAX_NOTICES_HELD,
-  MAX_NOTICES_SHOWN,
   NOTICE_SETTLE_MS,
   NOTICE_WORDS,
   noticesBetween,
   noticeStillOpens,
-  noticesWaiting,
   notifyTaskListed,
   QUIET_HOURS_DEFAULT,
-  quietHoursEnd,
   taskNotifies,
-  wholeListRead,
   type NoticeState,
   type NoticeView,
   type QuietHours,
   type TaskNotice,
   type TaskNotifyChoice,
 } from "../src/notifications.ts";
-import { MAX_LISTED_TASKS } from "../src/state-bounds.ts";
 import { INTERACTIVE_SCOPES } from "../src/scopes.ts";
 import type { Task } from "../src/types.ts";
 import { FAST, grantingGateway, KEY, openTask, URL_A } from "./client-harness.ts";
@@ -846,7 +840,6 @@ describe("quiet hours (section 7)", () => {
       to: { hour: 8, minute: 0 },
     });
     expect(inQuietHours(QUIET_HOURS_DEFAULT, at(23, 0))).toBe(false);
-    expect(quietHoursEnd(QUIET_HOURS_DEFAULT, at(23, 0))).toBeNull();
   });
 
   it("F-203 span midnight by the wall clock: in force from the start's minute, no longer at the end's", () => {
@@ -873,16 +866,6 @@ describe("quiet hours (section 7)", () => {
   it("F-203 a start equal to the end is no quiet hours at all", () => {
     const none: QuietHours = { on: true, from: { hour: 9, minute: 0 }, to: { hour: 9, minute: 0 } };
     for (const hour of [0, 8, 9, 10, 23]) expect(inQuietHours(none, at(hour, 0))).toBe(false);
-    expect(quietHoursEnd(none, at(9, 0))).toBeNull();
-  });
-
-  it("F-368 their next end by the wall clock: tonight's is tomorrow morning, this morning's is today", () => {
-    expect(quietHoursEnd(NIGHT, at(23, 30))).toBe(at(8, 0, 0, 31).getTime());
-    expect(quietHoursEnd(NIGHT, at(0, 10, 0, 31))).toBe(at(8, 0, 0, 31).getTime());
-    expect(quietHoursEnd(NIGHT, at(7, 59, 30))).toBe(at(8, 0).getTime());
-    // At the end's minute, the next is tomorrow's; out of them, the next one all the same.
-    expect(quietHoursEnd(NIGHT, at(8, 0))).toBe(at(8, 0, 0, 31).getTime());
-    expect(quietHoursEnd(NIGHT, at(15, 0))).toBe(at(8, 0, 0, 31).getTime());
   });
 
   function harness() {
@@ -948,77 +931,6 @@ describe("quiet hours (section 7)", () => {
     run.set({ quiet: true });
     run.fire();
     expect(run.shown).toEqual([]);
-  });
-
-  const waitingState = () =>
-    state({
-      marlow: [
-        task(A, { status: "waiting", waitingFor: "approval", updatedAt: 5 }),
-        // Answered meanwhile, finished meanwhile, failed meanwhile: nothing to say.
-        task("agent:marlow:answered", { status: "running", waitingFor: "question" }),
-        task("agent:marlow:finished", { status: "done" }),
-        task("agent:marlow:failed", { status: "failed" }),
-      ],
-      pip: [task(B, { status: "waiting", waitingFor: "question", updatedAt: 9 })],
-    });
-
-  it("F-368 when they end, each task still waiting on the person is said, and nothing else", () => {
-    const waiting = noticesWaiting(waitingState(), VIEW);
-    expect(waiting.map((each) => [each.taskKey, each.event, each.body, each.card])).toEqual([
-      [B, "question", "Plan the launch\nHas a question for you.", "question"],
-      [A, "approval", "Plan the launch\nNeeds your approval.", "approval"],
-    ]);
-    expect(waiting[0]).toMatchObject({ gatewayId: GATEWAY, title: "Pip", sessionId: `s-${B}` });
-  });
-
-  it("F-368 what is said at their end follows the same rules as any other notification", () => {
-    // The bot's switch, the task's own setting, the bot on screen in a focused window.
-    expect(
-      noticesWaiting(waitingState(), { ...VIEW, off: ["pip"] }).map((each) => each.botId),
-    ).toEqual(["marlow"]);
-    const own: TaskNotifyChoice[] = [
-      { gatewayId: GATEWAY, taskKey: A, sessionId: `s-${A}`, on: false },
-    ];
-    expect(
-      noticesWaiting(waitingState(), { ...VIEW, tasks: own }).map((each) => each.botId),
-    ).toEqual(["pip"]);
-    expect(
-      noticesWaiting(waitingState(), { ...VIEW, onScreenBot: "pip", focused: true }).map(
-        (each) => each.botId,
-      ),
-    ).toEqual(["marlow"]);
-    // A task the gateway names no session for, rows kept from another connection, or none up.
-    const unnamed = state({
-      marlow: [task(A, { status: "waiting", waitingFor: "approval", sessionId: null })],
-    });
-    expect(noticesWaiting(unnamed, VIEW)).toEqual([]);
-    const kept = state(waitingState().tasksByBot, { read: { gatewayId: GATEWAY, connectedAt: 0 } });
-    expect(noticesWaiting(kept, VIEW)).toEqual([]);
-    expect(
-      noticesWaiting(state(waitingState().tasksByBot, { status: "disconnected" }), VIEW),
-    ).toEqual([]);
-  });
-
-  it("F-368 at their end at most MAX_NOTICES_SHOWN are said, the most recently changed first", () => {
-    const keys = Array.from({ length: MAX_NOTICES_SHOWN + 3 }, (_, n) => `agent:marlow:${n}`);
-    const many = state({
-      marlow: keys.map((key, n) =>
-        task(key, { status: "waiting", waitingFor: "approval", updatedAt: n }),
-      ),
-    });
-    const said = noticesWaiting(many, VIEW);
-    expect(said).toHaveLength(MAX_NOTICES_SHOWN);
-    expect(said[0]!.taskKey).toBe(keys.at(-1));
-    expect(said.map((each) => each.taskKey)).not.toContain(keys[0]);
-  });
-
-  it("F-368 the notifier says what waits at their end from the state it is given, unless they are in force again", () => {
-    const run = harness();
-    run.notifier.waiting(waitingState());
-    expect(run.shown).toEqual([]);
-    run.set({ quiet: false });
-    run.notifier.waiting(waitingState());
-    expect(run.shown.map((each) => each.taskKey)).toEqual([B, A]);
   });
 });
 
@@ -1107,74 +1019,6 @@ describe("a task's own setting (section 8)", () => {
     view = { ...VIEW, tasks: [choice(A, false)] };
     for (const run of timers.splice(0)) run();
     expect(shown).toEqual([]);
-  });
-
-  const read = (
-    tasksByBot: Record<string, Task[]>,
-    discovery: { status: "loading" | "ready" | "error"; partial?: boolean },
-    options: Parameters<typeof state>[1] = {},
-  ): NoticeState => {
-    const base = state(tasksByBot, options);
-    return {
-      ...base,
-      showChannelChats: true,
-      showOtherToolSessions: true,
-      discovery: { ...base.discovery, partial: false, ...discovery },
-    } as NoticeState;
-  };
-
-  it("F-367 a whole task list read on a gateway is told once, as discovery becomes ready", () => {
-    const rows = { marlow: [running(A)] };
-    const loading = read(rows, { status: "loading" });
-    const ready = read(rows, { status: "ready" });
-    expect(wholeListRead(loading, ready)).toBe(GATEWAY);
-    expect(wholeListRead(null, ready)).toBe(GATEWAY);
-    expect(wholeListRead(read(rows, { status: "error" }), ready)).toBe(GATEWAY);
-    // Not again for the same read, nor for a partial or failed one.
-    expect(wholeListRead(ready, ready)).toBeNull();
-    expect(wholeListRead(loading, read(rows, { status: "ready", partial: true }))).toBeNull();
-    expect(wholeListRead(loading, read(rows, { status: "error" }))).toBeNull();
-    expect(wholeListRead(loading, loading)).toBeNull();
-  });
-
-  it("F-367 never for rows kept from another connection, a gateway not named, or a list the engine cut", () => {
-    const rows = { marlow: [running(A)] };
-    const loading = read(rows, { status: "loading" });
-    expect(
-      wholeListRead(
-        loading,
-        read(rows, { status: "ready" }, { read: { gatewayId: GATEWAY, connectedAt: 0 } }),
-      ),
-    ).toBeNull();
-    expect(wholeListRead(loading, read(rows, { status: "ready" }, { gatewayId: null }))).toBeNull();
-    const full = {
-      marlow: Array.from({ length: MAX_LISTED_TASKS }, (_, n) => running(`agent:marlow:${n}`)),
-    };
-    expect(wholeListRead(loading, read(full, { status: "ready" }))).toBeNull();
-    full.marlow.pop();
-    expect(wholeListRead(loading, read(full, { status: "ready" }))).toBe(GATEWAY);
-  });
-
-  it("F-367 never while channel chats or other tools' sessions are hidden from the list: it isn't the gateway's whole set", () => {
-    const rows = { marlow: [running(A)] };
-    const loading = read(rows, { status: "loading" });
-    for (const hidden of [{ showChannelChats: false }, { showOtherToolSessions: false }])
-      expect(wholeListRead(loading, { ...read(rows, { status: "ready" }), ...hidden })).toBeNull();
-    // A state that doesn't say: not known to be the whole set.
-    const { showChannelChats: _unsaid, ...unsaid } = read(rows, { status: "ready" });
-    expect(wholeListRead(loading, unsaid)).toBeNull();
-  });
-
-  it("F-367 a whole list keeps the choices of the tasks it lists, and every other gateway's", () => {
-    const other = choice("agent:marlow:gone", true, { gatewayId: "b".repeat(64) });
-    const choices = [
-      choice(A, true),
-      choice("agent:marlow:gone", false),
-      choice(B, false, { sessionId: "s-old" }),
-      other,
-    ];
-    const now = state({ marlow: [running(A)], pip: [running(B)] });
-    expect(listedChoices(choices, now, GATEWAY)).toEqual([choice(A, true), other]);
   });
 
   it("F-367 a choice is for a task listed now, read on this connection of its gateway", () => {

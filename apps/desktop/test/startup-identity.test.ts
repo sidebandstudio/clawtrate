@@ -206,8 +206,6 @@ vi.mock("electron", () => {
       on() {},
     },
     nativeImage: { createFromBitmap: () => ({}) },
-    // The host looks for quiet hours' end again when the device wakes.
-    powerMonitor: { on() {} },
     nativeTheme: { shouldUseDarkColors: false },
     session: {
       defaultSession: {

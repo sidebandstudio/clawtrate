@@ -3,11 +3,9 @@
 // comparing each state with the one before: a task notifies when its status moves, never while it
 // stays. Nothing is asked of the gateway and nothing leaves the device. A notification is drawn by
 // the system outside the app, on a locked screen too, so it carries no words of a bot or of a
-// gateway: the bot's name, the task's name and one of four fixed sentences. Quiet hours hold
-// every notification back by the wall clock; when they end, what still waits on the person is
-// said, read from the state then. A task's own setting takes precedence over its bot's switch.
+// gateway: the bot's name, the task's name and one of four fixed sentences. During quiet hours,
+// by the wall clock, none is shown. A task's own setting takes precedence over its bot's switch.
 
-import { MAX_LISTED_TASKS } from "./state-bounds.ts";
 import type { ClawtrateState, ReadStamp, Task } from "./types.ts";
 
 /** The longest title or task name a notification carries, in characters; a longer one is cut with "…". */
@@ -145,10 +143,7 @@ export const NOTICE_WORDS = {
   failed: "Couldn't finish.",
 } as const;
 
-export type NoticeState = Pick<
-  ClawtrateState,
-  "connection" | "discovery" | "bots" | "tasksByBot" | "showChannelChats" | "showOtherToolSessions"
->;
+export type NoticeState = Pick<ClawtrateState, "connection" | "discovery" | "bots" | "tasksByBot">;
 
 /** The minute of the day a time is. */
 const minuteOf = (time: ClockTime) => time.hour * 60 + time.minute;
@@ -164,24 +159,6 @@ export function inQuietHours(quiet: QuietHours, now: Date): boolean {
   if (!quiet.on || from === to) return false;
   const at = now.getHours() * 60 + now.getMinutes();
   return from < to ? at >= from && at < to : at >= from || at < to;
-}
-
-/**
- * The next end of quiet hours after `now`, by the wall clock, in milliseconds: the end's minute
- * today if it is still to come, else tomorrow. Null when there are none (off, or a start equal to
- * the end).
- */
-export function quietHoursEnd(quiet: QuietHours, now: Date): number | null {
-  if (!quiet.on || minuteOf(quiet.from) === minuteOf(quiet.to)) return null;
-  const end = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-    quiet.to.hour,
-    quiet.to.minute,
-  );
-  if (end.getTime() <= now.getTime()) end.setDate(end.getDate() + 1);
-  return end.getTime();
 }
 
 /**
@@ -248,7 +225,7 @@ function readNow(state: NoticeState, read: ReadStamp | null | undefined): boolea
  * The gateway whose task rows `state` shows, read on its connection as it is now; null when the
  * rows were kept from an earlier connection, or the app isn't connected to a gateway it knows.
  */
-export function rowsReadOn(state: NoticeState): string | null {
+function rowsReadOn(state: NoticeState): string | null {
   const { connection } = state;
   return connection.status === "connected" &&
     connection.gatewayId !== null &&
@@ -292,6 +269,9 @@ export function noticesBetween(
     readBefore?.connectedAt !== read?.connectedAt
   )
     return [];
+  // A bot's name only from a bot list read on the connection its tasks were read on: else the
+  // app's own name, and nothing of another gateway's.
+  const named = readNow(after, after.discovery.botsRead);
   const notices: TaskNotice[] = [];
   for (const [botId, tasks] of Object.entries(after.tasksByBot)) {
     if (view.focused && view.onScreenBot === botId) continue;
@@ -304,106 +284,31 @@ export function noticesBetween(
       const was = earlier.find((each) => each.key === task.key);
       if (!was || was.sessionId !== task.sessionId) continue;
       const event = noticeEvent(was, task);
-      if (event) notices.push(noticeOf(after, gatewayId, botId, task, task.sessionId, event));
-    }
-  }
-  return notices;
-}
-
-/** The notification of `event` for `task`, as `state` names its bot and the task. */
-function noticeOf(
-  state: NoticeState,
-  gatewayId: string,
-  botId: string,
-  task: Task,
-  sessionId: string,
-  event: NoticeEvent,
-): TaskNotice {
-  // A bot's name only from a bot list read on the connection its tasks were read on: else the
-  // app's own name, and nothing of another gateway's.
-  const named = readNow(state, state.discovery.botsRead);
-  const sentence = NOTICE_WORDS[event];
-  const name = task.isMain
-    ? null
-    : noticeName(
-        task.title,
-        Math.min(MAX_NOTICE_LINE_CHARS, MAX_NOTICE_BODY_CHARS - 1 - sentence.length),
-      );
-  return {
-    event,
-    gatewayId,
-    botId,
-    taskKey: task.key,
-    sessionId,
-    card: event === "question" || event === "approval" ? event : null,
-    title: named
-      ? (noticeName(state.bots.find((each) => each.id === botId)?.name ?? "") ??
-        noticeName(botId) ??
-        "Clawtrate")
-      : "Clawtrate",
-    body: name ? `${name}\n${sentence}` : sentence,
-  };
-}
-
-/**
- * What still waits on the person in `state`, as quiet hours end (F-368): one notification for
- * each task waiting for a question or an approval, in rows read on the connection open now, by
- * the same rules as any other (the bot's switch and the task's own setting, the bot on screen
- * in a focused window), at most `MAX_NOTICES_SHOWN`, the most recently changed first. A run that
- * finished or failed meanwhile isn't said: nothing is kept for this, it is read from the state.
- */
-export function noticesWaiting(state: NoticeState, view: NoticeView): TaskNotice[] {
-  const gatewayId = rowsReadOn(state);
-  if (gatewayId === null) return [];
-  const waiting: { notice: TaskNotice; at: number }[] = [];
-  for (const [botId, tasks] of Object.entries(state.tasksByBot)) {
-    if (view.focused && view.onScreenBot === botId) continue;
-    for (const task of tasks) {
-      if (task.sessionId === null || task.status !== "waiting" || !task.waitingFor) continue;
-      if (!taskNotifies(view, gatewayId, botId, task)) continue;
-      waiting.push({
-        notice: noticeOf(state, gatewayId, botId, task, task.sessionId, task.waitingFor),
-        at: task.updatedAt ?? 0,
+      if (!event) continue;
+      const sentence = NOTICE_WORDS[event];
+      const name = task.isMain
+        ? null
+        : noticeName(
+            task.title,
+            Math.min(MAX_NOTICE_LINE_CHARS, MAX_NOTICE_BODY_CHARS - 1 - sentence.length),
+          );
+      notices.push({
+        event,
+        gatewayId,
+        botId,
+        taskKey: task.key,
+        sessionId: task.sessionId,
+        card: event === "question" || event === "approval" ? event : null,
+        title: named
+          ? (noticeName(after.bots.find((each) => each.id === botId)?.name ?? "") ??
+            noticeName(botId) ??
+            "Clawtrate")
+          : "Clawtrate",
+        body: name ? `${name}\n${sentence}` : sentence,
       });
     }
   }
-  return waiting
-    .sort((a, b) => b.at - a.at)
-    .slice(0, MAX_NOTICES_SHOWN)
-    .map((each) => each.notice);
-}
-
-/**
- * The gateway whose whole set of tasks `after` has just read, or null: discovery ready on this
- * connection, the read neither partial nor failed, fewer rows than the engine keeps, and neither
- * channel chats nor other tools' sessions hidden from the list, so every task the gateway has is
- * in it and one missing is gone. Only the move to ready says so, once per read.
- */
-export function wholeListRead(before: NoticeState | null, after: NoticeState): string | null {
-  const gatewayId = rowsReadOn(after);
-  const { discovery } = after;
-  if (gatewayId === null || discovery.status !== "ready" || discovery.partial) return null;
-  if (after.showChannelChats !== true || after.showOtherToolSessions !== true) return null;
-  if (before !== null && before.discovery.status === "ready") return null;
-  let rows = 0;
-  for (const tasks of Object.values(after.tasksByBot)) rows += tasks.length;
-  return rows < MAX_LISTED_TASKS ? gatewayId : null;
-}
-
-/** The tasks' own settings a whole list read on `gatewayId` keeps: another gateway's, and those it lists. */
-export function listedChoices(
-  choices: readonly TaskNotifyChoice[],
-  state: NoticeState,
-  gatewayId: string,
-): TaskNotifyChoice[] {
-  const listed = new Set<string>();
-  for (const tasks of Object.values(state.tasksByBot))
-    for (const task of tasks)
-      if (task.sessionId !== null) listed.add(JSON.stringify([task.key, task.sessionId]));
-  return choices.filter(
-    (each) =>
-      each.gatewayId !== gatewayId || listed.has(JSON.stringify([each.taskKey, each.sessionId])),
-  );
+  return notices;
 }
 
 /** Whether `task` is listed in `state`, in rows read on the connection open now of its gateway. */
@@ -505,9 +410,12 @@ export function createNotifier(options: NotifierOptions) {
           }
         }
       }
-      // During quiet hours nothing is shown, and nothing is kept to show later (F-368).
-      const view = options.view();
-      const notices = before && live && !view.quiet ? noticesBetween(before, state, view) : [];
+      let notices: TaskNotice[] = [];
+      if (before && live) {
+        // During quiet hours nothing is shown, and nothing is kept to show later (F-368).
+        const view = options.view();
+        if (!view.quiet) notices = noticesBetween(before, state, view);
+      }
       before = state;
       for (const notice of settled) if (stillDue(notice)) notices.push(notice);
       for (const notice of notices) {
@@ -528,15 +436,6 @@ export function createNotifier(options: NotifierOptions) {
         }, NOTICE_SETTLE_MS);
         held.set(notice.taskKey, { timer, notice });
       }
-    },
-    /**
-     * Quiet hours ended: each task that still waits on the person in `state`, the engine's state
-     * now, is said (`noticesWaiting`), unless quiet hours are in force again.
-     */
-    waiting(state: NoticeState): void {
-      const view = options.view();
-      if (view.quiet) return;
-      for (const notice of noticesWaiting(state, view)) options.show(notice);
     },
     stop(): void {
       for (const key of [...held.keys()]) release(key);

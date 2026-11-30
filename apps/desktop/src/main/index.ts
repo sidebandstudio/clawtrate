@@ -18,7 +18,6 @@ import {
   Notification,
   type WebFrameMain,
   nativeImage,
-  powerMonitor,
   safeStorage,
   session,
   shell,
@@ -858,8 +857,6 @@ async function main(): Promise<void> {
   // Every state, not a batch of them: a run that starts and ends within one batch still notifies.
   // Only a state a gateway event made notifies; what a read brought is taken in silently.
   followEngine(notifications, client);
-  // Quiet hours' end is looked for again after the device sleeps: its timer doesn't count sleep.
-  powerMonitor.on("resume", () => notifications.wake());
   app.on("quit", () => notifications.stop());
   serveNotifications(notifications, fromAppPage, {
     handle: (channel, answer) => ipcMain.handle(channel, answer),

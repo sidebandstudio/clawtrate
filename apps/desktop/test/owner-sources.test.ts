@@ -158,8 +158,6 @@ const ALLOWED: Record<string, string> = {
     "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS`; a switch beyond it is refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>tasks":
     "at most `MAX_TASK_NOTIFY_CHOICES` tasks' own settings, three ids of at most `MAX_NOTIFY_GATEWAY_ID_CHARS` and `MAX_NOTIFY_TASK_ID_CHARS` each; a new one beyond it is refused",
-  "apps/desktop/src/main/notifications.ts:startNotifications>savedAt":
-    "weak, keyed by the tasks' own settings, which are at most `MAX_TASK_NOTIFY_CHOICES`",
   "apps/desktop/src/main/notifications.ts:startNotifications>shown":
     "at most `MAX_NOTICES_SHOWN` notifications, the oldest closed first; each goes when chosen, closed or failed",
   "packages/core/src/routines.ts:initialRoutinesState.routines":

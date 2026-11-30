@@ -13,7 +13,6 @@ import {
   MAX_NOTIFY_TASK_ID_CHARS,
   MAX_TASK_NOTIFY_CHOICES,
   QUIET_HOURS_DEFAULT,
-  MAX_LISTED_TASKS,
   type NoticeState,
   type NotificationsSnapshot,
   type Task,
@@ -70,24 +69,10 @@ function state(tasks: Task[], gatewayId = GATEWAY): NoticeState {
   } as unknown as NoticeState;
 }
 
-/**
- * A state as a read of the task list leaves it: discovery's status, whether the read was partial,
- * and the list's filters (by default none: the gateway's whole set).
- */
-const reading = (
-  tasks: Task[],
-  status: "loading" | "ready" | "error",
-  partial = false,
-  shown: { showChannelChats?: boolean; showOtherToolSessions?: boolean } = {},
-) => {
+/** A state as a read of the task list leaves it, whole (not partial), by discovery's status. */
+const reading = (tasks: Task[], status: "loading" | "ready") => {
   const base = state(tasks);
-  return {
-    ...base,
-    showChannelChats: true,
-    showOtherToolSessions: true,
-    ...shown,
-    discovery: { ...base.discovery, status, partial },
-  } as NoticeState;
+  return { ...base, discovery: { ...base.discovery, status, partial: false } } as NoticeState;
 };
 
 /** Marlow's task `a` on the gateway, as the page names it for its own setting. */
@@ -175,16 +160,8 @@ async function host(
     chosen: () => chosen,
     engineNow: (next: NoticeState) => (now = next),
     clock,
-    /** The timers set and not cleared: quiet hours' end is the one there can be. */
+    /** The timers set and not cleared: none is ever set for quiet hours. */
     armed: () => timers.filter((each) => !each.cleared),
-    /** Quiet hours' end goes off now, the clock at `at`. */
-    fire(at: number) {
-      clock.at = at;
-      const [timer, ...rest] = timers.filter((each) => !each.cleared);
-      expect(rest).toEqual([]);
-      timer!.cleared = true;
-      timer!.run();
-    },
   };
 }
 
@@ -750,7 +727,7 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     expect(run.written).toEqual([]);
   });
 
-  it("F-368 while they are in force no notification is shown, across midnight; after their end, as ever", async () => {
+  it("F-368 while they are in force no notification is shown, across midnight; from their end's minute, as ever", async () => {
     const run = await host({ file: night, at: at(21, 59) });
     run.notifications.update(state(tasks()), true);
     run.clock.at = at(22);
@@ -760,98 +737,27 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     run.clock.at = at(7, 59, 31);
     run.notifications.update(state(tasks()), true);
     expect(run.shown).toEqual([]);
-  });
-
-  it("F-368 at their exact end, what still waits is said and nothing else: an answered task and a run that ended say nothing", async () => {
-    const run = await host({ file: night, at: at(23) });
-    // The one timer, for the end's minute by the wall clock.
-    expect(run.armed().map((each) => each.ms)).toEqual([at(8, 0, 31) - at(23)]);
-    run.notifications.update(state(tasks()), true);
-    run.notifications.update(state(asked()), true);
-    run.notifications.update(state(answered()), true);
-    run.engineNow(state(answered()));
-    run.fire(at(8, 0, 31));
-    expect(run.shown.map((each) => each.text)).toEqual([
-      { title: "Marlow", body: "Tidy the notes\nNeeds your approval." },
-    ]);
-    // Set again for the next night's end.
-    expect(run.armed().map((each) => each.ms)).toEqual([at(8, 0, 32) - at(8, 0, 31)]);
-  });
-
-  it("F-368 their end found by an event: the clock moved past it, and the event itself isn't said twice", async () => {
-    const run = await host({ file: night, at: at(7, 59, 31) });
-    run.notifications.update(state(tasks()), true);
     run.clock.at = at(8, 0, 31);
     run.notifications.update(state(asked()), true);
     expect(run.shown.map((each) => each.text.title).sort()).toEqual(["Marlow", "Pip"]);
-    // The timer is set again for the next end: going off then says nothing twice.
-    expect(run.armed().map((each) => each.ms)).toEqual([at(8, 0, 32) - at(8, 0, 31)]);
   });
 
-  it("F-368 a clock set back: the timer goes off with the clock still in them, says nothing, and is set again", async () => {
+  it("F-368 nothing is said when they end: no timer is set for them, and a task that asked during them notifies at its next move", async () => {
     const run = await host({ file: night, at: at(23) });
-    run.notifications.update(state(tasks()), true);
-    run.notifications.update(state(asked()), true);
-    run.engineNow(state(asked()));
-    run.fire(at(6, 0, 31));
-    expect(run.shown).toEqual([]);
-    expect(run.armed().map((each) => each.ms)).toEqual([at(8, 0, 31) - at(6, 0, 31)]);
-    run.fire(at(8, 0, 31));
-    expect(run.shown).toHaveLength(2);
-  });
-
-  it("F-368 the device waking after their end says what still waits; waking during them says nothing", async () => {
-    const run = await host({ file: night, at: at(23) });
-    run.notifications.update(state(tasks()), true);
-    run.notifications.update(state(asked()), true);
-    run.engineNow(state(asked()));
-    run.clock.at = at(3, 0, 31);
-    run.notifications.wake();
-    expect(run.shown).toEqual([]);
-    expect(run.armed()).toHaveLength(1);
-    run.clock.at = at(9, 0, 31);
-    run.notifications.wake();
-    expect(run.shown).toHaveLength(2);
-    expect(run.armed()).toHaveLength(1);
-  });
-
-  it("F-368 changed while in force: turned off, they end then; an end moved later keeps them, with the timer set again", async () => {
-    const run = await host({ file: night, at: at(23) });
-    run.notifications.update(state(tasks()), true);
-    run.notifications.update(state(asked()), true);
-    run.engineNow(state(asked()));
-    await run.notifications.setQuiet({ ...NIGHT, to: { hour: 9, minute: 30 } });
-    expect(run.shown).toEqual([]);
-    expect(run.armed().map((each) => each.ms)).toEqual([at(9, 30, 31) - at(23)]);
-    await run.notifications.setQuiet({ ...NIGHT, on: false });
-    expect(run.shown).toHaveLength(2);
     expect(run.armed()).toEqual([]);
-  });
-
-  it("F-368 changed while in force to a start equal to the end: none, and they end then", async () => {
-    const run = await host({ file: night, at: at(1) });
     run.notifications.update(state(tasks()), true);
     run.notifications.update(state(asked()), true);
     run.engineNow(state(asked()));
-    await run.notifications.setQuiet({ ...NIGHT, to: { hour: 22, minute: 0 } });
-    expect(run.shown).toHaveLength(2);
     expect(run.armed()).toEqual([]);
-  });
-
-  it("F-368 their end is found though no state came since their start, and a change made then ends them too", async () => {
-    for (const ending of ["timer", "change"] as const) {
-      const run = await host({ file: night, at: at(21) });
-      run.notifications.update(state(tasks()), true);
-      // Asked before they began, and still waiting; nothing comes all night.
-      run.notifications.update(state(asked()), true);
-      expect(run.shown).toHaveLength(2);
-      if (ending === "timer") run.fire(at(8, 0, 31));
-      else {
-        run.clock.at = at(2);
-        await run.notifications.setQuiet({ ...NIGHT, on: false });
-      }
-      expect(run.shown).toHaveLength(4);
-    }
+    // Past their end, still waiting: a state that doesn't move it says nothing.
+    run.clock.at = at(8, 0, 31);
+    run.notifications.update(state(asked()), true);
+    expect(run.shown).toEqual([]);
+    expect(run.armed()).toEqual([]);
+    // Answered, then asking again: that notifies as ever.
+    run.notifications.update(state(tasks()), true);
+    run.notifications.update(state(asked()), true);
+    expect(run.shown).toHaveLength(2);
   });
 
   it("F-368 they begin at the start's exact minute, with no timer of their own", async () => {
@@ -860,17 +766,71 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     run.clock.at = at(22);
     run.notifications.update(state(asked()), true);
     expect(run.shown).toEqual([]);
-    expect(run.armed()).toHaveLength(1);
+    expect(run.armed()).toEqual([]);
   });
 
-  it("F-368 after their end every rule still holds: the bot's switch, the focus rule", async () => {
-    const run = await host({ file: fileOf(["pip"], { quiet: NIGHT }), at: at(23), focused: true });
-    run.notifications.showing("marlow");
+  it("F-368 a clock set forward or back: in force or not is what the clock says at that moment", async () => {
+    const run = await host({ file: night, at: at(9) });
+    run.notifications.update(state(tasks()), true);
+    run.clock.at = at(23);
+    run.notifications.update(state(asked()), true);
+    expect(run.shown).toEqual([]);
+    run.clock.at = at(12);
+    run.notifications.update(state(tasks()), true);
+    run.notifications.update(state(asked()), true);
+    expect(run.shown).toHaveLength(2);
+    run.clock.at = at(6);
+    run.notifications.update(state(tasks()), true);
+    run.notifications.update(state(asked()), true);
+    expect(run.shown).toHaveLength(2);
+    expect(run.armed()).toEqual([]);
+  });
+
+  it("F-368 the app started inside them shows nothing until their end", async () => {
+    const run = await host({ file: night, at: at(2) });
+    run.notifications.update(state(tasks()), true);
+    run.notifications.update(state(asked()), true);
+    expect(run.shown).toEqual([]);
+    run.clock.at = at(8);
+    run.notifications.update(state(tasks()), true);
+    run.notifications.update(state(asked()), true);
+    expect(run.shown).toHaveLength(2);
+  });
+
+  it("F-368 changed while in force: an end moved later holds them; turned off, nothing is said then and the next move notifies", async () => {
+    const run = await host({ file: night, at: at(7) });
     run.notifications.update(state(tasks()), true);
     run.notifications.update(state(asked()), true);
     run.engineNow(state(asked()));
-    run.fire(at(8, 0, 31));
+    await run.notifications.setQuiet({ ...NIGHT, to: { hour: 9, minute: 30 } });
+    run.clock.at = at(8, 30);
+    run.notifications.update(state(tasks()), true);
+    run.notifications.update(state(asked()), true);
     expect(run.shown).toEqual([]);
+    await run.notifications.setQuiet({ ...NIGHT, on: false });
+    expect(run.shown).toEqual([]);
+    expect(run.armed()).toEqual([]);
+    run.notifications.update(state(tasks()), true);
+    run.notifications.update(state(asked()), true);
+    expect(run.shown).toHaveLength(2);
+  });
+
+  it("F-203 a start equal to the end is none: everything notifies, at that minute too", async () => {
+    const run = await host({
+      file: fileOf([], { quiet: { ...NIGHT, to: { hour: 22, minute: 0 } } }),
+      at: at(22),
+    });
+    run.notifications.update(state(tasks()), true);
+    run.notifications.update(state(asked()), true);
+    expect(run.shown).toHaveLength(2);
+  });
+
+  it("F-368 after their end every rule still holds: the bot's switch", async () => {
+    const run = await host({ file: fileOf(["pip"], { quiet: NIGHT }), at: at(23) });
+    run.notifications.update(state(tasks()), true);
+    run.clock.at = at(8, 0, 31);
+    run.notifications.update(state(asked()), true);
+    expect(run.shown.map((each) => each.text.title)).toEqual(["Marlow"]);
   });
 
   it("F-203 an older file with only the bots' switches is quiet hours off and no task's own setting", () => {
@@ -1034,156 +994,15 @@ describe("a task's own setting on the desktop host (docs/design/notifications.md
     expect(run.changes).toEqual([]);
   });
 
-  it("F-367 a whole task list read on the gateway drops the choices of tasks it no longer lists, and keeps another gateway's", async () => {
+  it("F-367 a setting stays until the person changes it back: a whole list read without its task keeps it", async () => {
     const elsewhere = { ...TARGET_A, gatewayId: "d".repeat(64), on: true };
     const gone = { ...TARGET_A, taskKey: "agent:marlow:gone", sessionId: "s-gone", on: true };
     const kept = { ...TARGET_A, on: false };
     const run = await host({ file: fileOf([], { tasks: [kept, gone, elsewhere] }) });
     run.notifications.update(reading([task("agent:marlow:a")], "loading"), false);
     run.notifications.update(reading([task("agent:marlow:a")], "ready"), false);
-    await run.notifications.get();
-    await Promise.resolve();
-    expect((await run.notifications.setBot("pip", false)).tasks).toEqual([kept, elsewhere]);
-    expect(run.written[0]).toBe(fileOf([], { tasks: [kept, elsewhere] }));
-  });
-
-  it("F-367 never on a partial or failed read", async () => {
-    const gone = { ...TARGET_A, taskKey: "agent:marlow:gone", sessionId: "s-gone", on: true };
-    const run = await host({ file: fileOf([], { tasks: [gone] }) });
-    run.notifications.update(reading([task("agent:marlow:a")], "loading"), false);
-    run.notifications.update(reading([task("agent:marlow:a")], "ready", true), false);
-    run.notifications.update(reading([task("agent:marlow:a")], "loading"), false);
-    run.notifications.update(reading([task("agent:marlow:a")], "error"), false);
-    expect((await run.notifications.setBot("pip", false)).tasks).toEqual([gone]);
-    expect(run.written).toEqual([fileOf(["pip"], { tasks: [gone] })]);
-  });
-});
-
-describe("a task's own setting is dropped only on proof the gateway no longer has the task", () => {
-  const gone = { ...TARGET_A, taskKey: "agent:marlow:gone", sessionId: "s-gone", on: true };
-
-  it("F-367 a task hidden by either filter keeps its setting across a whole read", async () => {
-    for (const shown of [{ showChannelChats: false }, { showOtherToolSessions: false }]) {
-      const run = await host({ file: fileOf([], { tasks: [gone] }) });
-      run.notifications.update(reading([task("agent:marlow:a")], "loading", false, shown), false);
-      run.notifications.update(reading([task("agent:marlow:a")], "ready", false, shown), false);
-      expect((await run.notifications.setBot("pip", false)).tasks).toEqual([gone]);
-      expect(run.written).toEqual([fileOf(["pip"], { tasks: [gone] })]);
-    }
-  });
-
-  it("F-367 a task past the list's cap keeps its setting across a whole read", async () => {
-    const full = Array.from({ length: MAX_LISTED_TASKS }, (_, n) => task(`agent:marlow:${n}`));
-    const run = await host({ file: fileOf([], { tasks: [gone] }) });
-    run.notifications.update(reading(full, "loading"), false);
-    run.notifications.update(reading(full, "ready"), false);
-    expect((await run.notifications.setBot("pip", false)).tasks).toEqual([gone]);
-  });
-
-  it("F-367 a task the gateway no longer lists loses it", async () => {
-    const run = await host({ file: fileOf([], { tasks: [gone] }) });
-    run.notifications.update(reading([task("agent:marlow:a")], "loading"), false);
-    run.notifications.update(reading([task("agent:marlow:a")], "ready"), false);
-    expect((await run.notifications.setBot("pip", false)).tasks).toEqual([]);
-  });
-
-  it("F-367 a choice just saved is never dropped by a list read from before its task was made", async () => {
-    const made = {
-      gatewayId: GATEWAY,
-      taskKey: "agent:marlow:new",
-      sessionId: "s-agent:marlow:new",
-    };
-    const run = await host();
-    // The read begins; the task is made meanwhile, by an event, and its choice is saved.
-    run.notifications.update(reading([task("agent:marlow:a")], "loading"), false);
-    run.notifications.update(
-      reading([task("agent:marlow:a"), task("agent:marlow:new")], "loading"),
-      true,
-    );
-    await run.notifications.setTask(made, "off");
-    // The list read from before the task was made ends without it.
-    run.notifications.update(reading([task("agent:marlow:a")], "ready"), false);
-    expect((await run.notifications.setBot("pip", false)).tasks).toEqual([{ ...made, on: false }]);
-    // A later whole read that still doesn't list it is proof: it goes then.
-    run.notifications.update(reading([task("agent:marlow:a")], "loading"), false);
-    run.notifications.update(reading([task("agent:marlow:a")], "ready"), false);
-    expect((await run.notifications.setBot("pip", true)).tasks).toEqual([]);
-  });
-});
-
-describe("an end of quiet hours is handled once, whatever the device did meanwhile", () => {
-  const NIGHT = { on: true, from: { hour: 22, minute: 0 }, to: { hour: 8, minute: 0 } };
-  const night = fileOf([], { quiet: NIGHT });
-  const waiting = () => state([asking("agent:marlow:a"), task("agent:pip:b")]);
-
-  /** A host whose engine shows Marlow's `a` waiting, from `at`, with no state since. */
-  async function asleep(at: number) {
-    const run = await host({ file: night, at });
-    run.engineNow(waiting());
-    return run;
-  }
-
-  it("F-368 asleep from before the start until after the end, with no state between: said once on waking", async () => {
-    const run = await asleep(at(21));
-    run.clock.at = at(9, 0, 31);
-    run.notifications.wake();
-    expect(run.shown.map((each) => each.text.title)).toEqual(["Marlow"]);
-    // The timer, late by its own count, says nothing again; nor does the next state.
-    run.fire(at(9, 5, 31));
-    run.notifications.update(waiting(), false);
-    expect(run.shown).toHaveLength(1);
-  });
-
-  it("F-368 asleep from inside the hours until after the end: said once on waking", async () => {
-    const run = await asleep(at(23));
-    run.clock.at = at(9, 0, 31);
-    run.notifications.wake();
-    run.notifications.wake();
-    expect(run.shown).toHaveLength(1);
-  });
-
-  it("F-368 awake through the end: said once, by the timer, and not again by a wake or a state", async () => {
-    const run = await asleep(at(21));
-    run.fire(at(8, 0, 31));
-    run.clock.at = at(8, 30, 31);
-    run.notifications.wake();
-    run.notifications.update(waiting(), true);
-    expect(run.shown).toHaveLength(1);
-  });
-
-  it("F-368 a wake before the end says nothing, and the end is still said when it comes", async () => {
-    const run = await asleep(at(21));
-    run.clock.at = at(3, 0, 31);
-    run.notifications.wake();
-    expect(run.shown).toEqual([]);
-    run.fire(at(8, 0, 31));
-    expect(run.shown).toHaveLength(1);
-  });
-
-  it("F-368 a bot's switch saved after the end passed, before it was handled, doesn't lose it", async () => {
-    const run = await asleep(at(21));
-    run.clock.at = at(9, 0, 31);
-    await run.notifications.setBot("pip", false);
-    expect(run.shown.map((each) => each.text.title)).toEqual(["Marlow"]);
-    run.notifications.wake();
-    expect(run.shown).toHaveLength(1);
-  });
-
-  it("F-368 woken with the engine not connected: said at the first whole list read after it, once", async () => {
-    const run = await asleep(at(21));
-    const away = { ...waiting(), connection: { ...waiting().connection, status: "disconnected" } };
-    run.engineNow(away as NoticeState);
-    run.clock.at = at(9, 0, 31);
-    run.notifications.wake();
-    expect(run.shown).toEqual([]);
-    run.notifications.update(away as NoticeState, false);
-    const back = [asking("agent:marlow:a"), task("agent:pip:b")];
-    run.notifications.update(reading(back, "loading"), false);
-    expect(run.shown).toEqual([]);
-    run.notifications.update(reading(back, "ready"), false);
-    expect(run.shown.map((each) => each.text.title)).toEqual(["Marlow"]);
-    run.notifications.update(reading(back, "loading"), false);
-    run.notifications.update(reading(back, "ready"), false);
-    expect(run.shown).toHaveLength(1);
+    expect((await run.notifications.get()).tasks).toEqual([kept, gone, elsewhere]);
+    expect(run.written).toEqual([]);
+    expect((await run.notifications.setBot("pip", false)).tasks).toEqual([kept, gone, elsewhere]);
   });
 });
