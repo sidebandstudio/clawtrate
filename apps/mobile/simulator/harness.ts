@@ -2156,17 +2156,25 @@ export function closeWatcher(
 // Only RPC names used by these checks. Correlation ids and payloads never leave the observer.
 const TRACED_RPC = new Set([
   "connect",
+  "agents.create",
   "agents.files.list",
   "agents.list",
   "agents.files.get",
+  "agents.files.set",
+  "agents.update",
   "chat.history",
   "chat.send",
   "config.get",
+  "config.patch",
   "cron.status",
+  "device.pair.request",
+  "device.token.rotate",
   "gateway.identity.get",
+  "models.authStatus",
   "models.list",
   "question.list",
   "session.reactions.list",
+  "sessions.create",
   "sessions.list",
   "sessions.patch",
   "sessions.subscribe",
@@ -3291,6 +3299,8 @@ export type Front = {
   requests: FrontRequest[];
   /** Counts for the setup check. The payload of a credential is never recorded here. */
   setupTraffic(): { upgrades: number; bootstrapFrames: number };
+  /** Which requests and replies crossed the most recent WebSockets. */
+  rpcReport(from: number): string;
   /** The device token the gateway last issued over this address, or null. */
   issued: () => string | null;
   /**
@@ -3351,6 +3361,11 @@ export async function serveFront(
   let bootstrapFrames = 0;
   const issued: string[] = [];
   const relays = new Set<WebSocket>();
+  const rpcSockets: {
+    openedAt: number;
+    closedAt: number | null;
+    trace: ReturnType<typeof gatewayRpcTrace>;
+  }[] = [];
   const phones = new WebSocketServer({ noServer: true });
   server.on("upgrade", (req, socket: Socket, head: Buffer) => {
     upgrades += 1;
@@ -3360,6 +3375,14 @@ export async function serveFront(
     }
     phones.handleUpgrade(req, socket, head, (phone) => {
       const gateway = new WebSocket(`ws://127.0.0.1:${gatewayPort}${req.url ?? "/"}`);
+      const record: (typeof rpcSockets)[number] = {
+        openedAt: Date.now(),
+        closedAt: null,
+        trace: gatewayRpcTrace(),
+      };
+      rpcSockets.push(record);
+      if (rpcSockets.length > 3) rpcSockets.shift();
+      phone.once("close", () => (record.closedAt = Date.now()));
       const waiting: string[] = [];
       for (const each of [phone, gateway]) {
         relays.add(each);
@@ -3369,19 +3392,22 @@ export async function serveFront(
         for (const data of waiting.splice(0)) gateway.send(data);
       });
       phone.on("message", (data) => {
+        const text = String(data);
+        record.trace.request(text);
         try {
-          const frame = JSON.parse(String(data)) as {
+          const frame = JSON.parse(text) as {
             params?: { auth?: { bootstrapToken?: unknown } };
           };
           if (typeof frame.params?.auth?.bootstrapToken === "string") bootstrapFrames += 1;
         } catch {
           // The relay passes through non-JSON messages as before.
         }
-        if (gateway.readyState === WebSocket.OPEN) gateway.send(String(data));
-        else waiting.push(String(data));
+        if (gateway.readyState === WebSocket.OPEN) gateway.send(text);
+        else waiting.push(text);
       });
       gateway.on("message", (data) => {
         const text = String(data);
+        record.trace.reply(text);
         try {
           const frame = JSON.parse(text) as { payload?: { auth?: { deviceToken?: unknown } } };
           const token = frame.payload?.auth?.deviceToken;
@@ -3416,6 +3442,13 @@ export async function serveFront(
     port,
     requests,
     setupTraffic: () => ({ upgrades, bootstrapFrames }),
+    rpcReport: (from) =>
+      rpcSockets
+        .flatMap(({ openedAt, closedAt, trace }, index) => [
+          `TLS socket ${index + 1} opened at ${openedAt - from} ms (${closedAt === null ? "open" : `closed at ${closedAt - from} ms`})`,
+          ...trace.describe(from),
+        ])
+        .join("\n"),
     issued: () => issued.at(-1) ?? null,
     snapshot,
     describe: (asOf = snapshot()) =>

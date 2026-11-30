@@ -273,14 +273,18 @@ async function answered(name: string, key: string, commands: Step[]): Promise<vo
   }
 }
 
-/** Show which replies and ticks reached the proxy when gateway reads did not show on the phone. */
-async function readSteps(name: string, commands: Step[]): Promise<void> {
+/** Show which replies and ticks crossed the relay when the phone didn't show the result. */
+async function readSteps(
+  name: string,
+  commands: Step[],
+  rpcReport = (from: number) => proxy.rpcReport(from),
+): Promise<void> {
   const since = Date.now();
   try {
     await steps(name, commands);
   } catch (error) {
     const now = Date.now();
-    const wire = proxy.rpcReport(since);
+    const wire = rpcReport(since);
     // A log that couldn't be read is said so, not shown as one with no lines.
     const log = gatewayLog();
     const gateway =
@@ -3799,17 +3803,21 @@ describe("the iOS app", () => {
       // The gateway lists a request's scopes in its own order: compare the set asked for.
       expect([...(admin.scopes ?? [])].sort()).toEqual([...ADMIN_SCOPES].sort());
       devGateway("approve");
-      await steps("new-bot-create", [
-        waitFor({ id: "new-bot-create" }, 120_000),
-        scrollTo({ id: "new-bot-gateway-choice" }, "DOWN"),
-        tap({ id: "new-bot-gateway-choice" }),
-        tap({ id: "new-bot-create" }),
-        waitGone({ id: "new-bot" }, 60_000),
-        waitFor({ id: "transcript" }),
-        see({ id: "title-pill", text: lit(name) }),
-        tap({ id: "back", text: "Back to bots" }),
-        waitFor({ id: `bot-${id}` }),
-      ]);
+      await readSteps(
+        "new-bot-create",
+        [
+          waitFor({ id: "new-bot-create" }, 120_000),
+          scrollTo({ id: "new-bot-gateway-choice" }, "DOWN"),
+          tap({ id: "new-bot-gateway-choice" }),
+          tap({ id: "new-bot-create" }),
+          waitGone({ id: "new-bot" }, 60_000),
+          waitFor({ id: "transcript" }),
+          see({ id: "title-pill", text: lit(name) }),
+          tap({ id: "back", text: "Back to bots" }),
+          waitFor({ id: `bot-${id}` }),
+        ],
+        front.rpcReport,
+      );
       const { config } = await gatewayCall<{
         config: { agents: { entries: Record<string, { identity?: { avatar?: string } }> } };
       }>("config.get", {});
