@@ -205,11 +205,19 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/accounts.ts:initialAccountsState.modelsRefused":
     "static, an empty list copied on write",
   "packages/core/src/gateway-settings.ts:SETTINGS_OWNED_ELSEWHERE":
-    "static, the design's twelve settings other parts of Clawtrate write",
+    "static, the design's thirteen settings other parts of Clawtrate write",
+  "packages/core/src/gateway-settings.ts:CLOSED_SUBTREES":
+    "static, the three subtrees All OpenClaw settings never changes",
+  "packages/core/src/gateway-settings.ts:REACH_SETTINGS":
+    "static, the one setting outside them that decides who can reach OpenClaw",
+  "packages/core/src/gateway-settings.ts:RELOAD_KINDS":
+    "static, the three reload kinds OpenClaw answers",
   "packages/core/src/gateway-settings.ts:SENSITIVE_KEY_PATTERNS":
     "static, OpenClaw's seven key-name patterns for a secret",
   "packages/core/src/gateway-settings.ts:NOT_SENSITIVE_SUFFIXES":
     "static, OpenClaw's ten names that look like a secret and aren't",
+  "packages/core/src/gateway-schema.ts:indexSchema>out":
+    "one schema's settings, at most MAX_INDEXED_SETTINGS, kept by the engine (`schemaSettings`)",
   "packages/core/src/gateway-settings.ts:initialGatewaySettings.staged":
     "static, an empty list copied on write",
   "packages/core/src/gateway-settings.ts:patchFor>replacePaths":

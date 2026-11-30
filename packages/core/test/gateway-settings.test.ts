@@ -12,16 +12,19 @@ import { describe, expect, it, vi } from "vitest";
 import { GatewayError, until } from "./fake-gateway.ts";
 import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
 import { gatewayStamp } from "../src/types.ts";
-import { parseBridgeCommand } from "../src/bridge.ts";
+import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import { enforceState } from "../src/state-bounds.ts";
+import { NOT_LISTED, pressOf, settingsOfSchema } from "../src/gateway-schema.ts";
 import {
   CANT_CHANGE_HERE,
   CHANGED_SINCE_SHOWN,
+  controlOf,
   GatewaySettingsEngine,
   initialGatewaySettings,
   NOT_CHECKED,
   overlapsWaiting,
   ownedElsewhere,
+  OTHER_VALUE,
   REFUSED,
   WAITING_CHANGED,
   patchFor,
@@ -66,6 +69,7 @@ const NODES: Record<string, { kind: string | null; schema: Record<string, unknow
   },
   "gateway.tls.enabled": { kind: "restart", schema: { type: "boolean" } },
   "messages.ackReaction": { kind: "hot", schema: { type: "string", enum: ["👀", "✅", "👍"] } },
+  "browser.profile": { kind: "hot", schema: { type: "boolean" } },
   // A path no reload rule matches comes back without a kind.
   "plugins.unknownThing": { kind: null, schema: { type: "boolean" } },
   // Shapes that are not a switch or a choice, each changed here never.
@@ -78,6 +82,8 @@ const NODES: Record<string, { kind: string | null; schema: Record<string, unknow
     kind: "restart",
     schema: { anyOf: [{ type: "string", const: "off" }, { type: "object" }] },
   },
+  // A boolean the schema limits to one value.
+  "gateway.locked": { kind: "restart", schema: { type: "boolean", const: true } },
   // Made-up parent and child, both choices, for the overlap rule.
   "gateway.controlUi": { kind: "restart", schema: { enum: ["on", "off"] } },
 };
@@ -881,6 +887,69 @@ describe("#794 round 3: only a switch or a choice waits, a refusal is a fixed se
   });
 });
 
+describe("#794: what a control can make happen, in any order", () => {
+  it("1. the newest choice of a setting wins: an older edit that finishes later changes nothing", async () => {
+    const fake = settingsGateway();
+    const { change, state } = await settings({ fake });
+    const lookup = fake.gateway.handlers["config.schema.lookup"]!;
+    const first = held(lookup);
+    let lookups = 0;
+    fake.gateway.handlers["config.schema.lookup"] = (params) =>
+      (lookups += 1) === 1 ? first.handler(params) : lookup(params);
+    const older = change("gateway.bind", "lan");
+    await until(() => first.waiting() === 1);
+    await expect(change("gateway.bind", "tailnet")).resolves.toBe("staged");
+    first.release();
+    await expect(older).resolves.toBe("superseded");
+    expect(state()?.staged.map((each) => [each.path, each.value])).toEqual([
+      ["gateway.bind", "tailnet"],
+    ]);
+  });
+
+  it("2. a change that applies at once is said applied only when a read showed it running", async () => {
+    const fake = settingsGateway({ restartDrops: false });
+    const { change, state } = await settings({ fake, restartMs: 300 });
+    await expect(change("messages.ackReaction", "✅")).resolves.toBe("applied");
+    const patch = fake.gateway.handlers["config.patch"]!;
+    fake.gateway.handlers["config.patch"] = (params) => {
+      patch(params);
+      // The gateway takes it and the answer is lost.
+      fake.gateway.dropAll();
+      return { ok: true };
+    };
+    await expect(change("messages.ackReaction", "👍")).resolves.toBe("unconfirmed");
+    expect(state()?.save?.status).not.toBe("saved");
+  }, 15_000);
+
+  it("3. a waiting choice the person replaces with one that applies at once is retired with that write", async () => {
+    const fake = settingsGateway({ restartDrops: false });
+    (fake.config.gateway as Config).reload = { mode: "off" };
+    const { change, state } = await settings({ fake });
+    // With reload off it waits.
+    await expect(change("messages.ackReaction", "✅")).resolves.toBe("staged");
+    otherDeviceWrites(fake, (config) => {
+      delete (config.gateway as Config).reload;
+    });
+    // Now it applies at once: the older choice doesn't stay waiting to be sent later.
+    await expect(change("messages.ackReaction", "👍")).resolves.toBe("applied");
+    expect(state()?.staged).toEqual([]);
+    expect((fake.config.messages as Config).ackReaction).toBe("👍");
+  }, 15_000);
+
+  it("5. a boolean the schema limits to one value is not a two-way switch", async () => {
+    expect(controlOf({ type: "boolean" })).toEqual({ kind: "switch" });
+    for (const node of [
+      { type: "boolean", const: true },
+      { type: "boolean", enum: [true] },
+      { type: "boolean", anyOf: [{ const: false }] },
+    ])
+      expect(controlOf(node), JSON.stringify(node)).toBeNull();
+    const { change, fake } = await settings();
+    await expect(change("gateway.locked", false)).rejects.toThrow(CANT_CHANGE_HERE);
+    expect(fake.gateway.calls("config.patch")).toHaveLength(0);
+  });
+});
+
 /** An engine on its own, with its context in the test's hands. */
 function engineWith(options: {
   request: (method: string, params: unknown) => Promise<unknown>;
@@ -1076,6 +1145,299 @@ describe("#794 round 2: the engine's guards at Save", () => {
     await expect(engine.save()).rejects.toThrow("This setting is changed in Models.");
     expect(patches).toBe(0);
     expect(state().staged).toHaveLength(1);
+  });
+});
+
+/** A made-up schema with every case All OpenClaw settings decides a control for. */
+const WALK = {
+  schema: {
+    type: "object",
+    properties: {
+      browser: {
+        type: "object",
+        properties: {
+          profile: { type: "boolean" },
+          mode: { enum: ["a", "b"] },
+          tabs: { type: "integer" },
+          note: { type: "string" },
+          hosts: { type: "array", items: { type: "string" } },
+          env: { type: "object", additionalProperties: { type: "string" } },
+          "123": { type: "boolean" },
+          secretMode: { type: "boolean" },
+        },
+      },
+      diagnostics: { type: "object", properties: { enabled: { type: "boolean" } } },
+      // Marked above, below and by a link's tag.
+      relay: {
+        type: "object",
+        properties: {
+          enabled: { type: "boolean" },
+          inner: { type: "object", properties: { on: { type: "boolean" } } },
+        },
+      },
+      store: { type: "object", additionalProperties: { type: "boolean" } },
+      link: { type: "object", properties: { on: { type: "boolean" } } },
+      gateway: {
+        type: "object",
+        properties: {
+          futureListener: { type: "object", properties: { enabled: { type: "boolean" } } },
+        },
+      },
+      hooks: {
+        type: "object",
+        properties: {
+          futureRelay: { type: "object", properties: { enabled: { type: "boolean" } } },
+        },
+      },
+      plugins: {
+        type: "object",
+        properties: {
+          entries: {
+            type: "object",
+            properties: {
+              acme: {
+                type: "object",
+                properties: {
+                  config: { type: "object", properties: { futureSwitch: { type: "boolean" } } },
+                },
+              },
+              codex: {
+                type: "object",
+                properties: {
+                  config: {
+                    type: "object",
+                    properties: {
+                      computerUse: { type: "object", properties: { enabled: { type: "boolean" } } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      mcp: {
+        type: "object",
+        properties: { apps: { type: "object", properties: { enabled: { type: "boolean" } } } },
+      },
+      agents: {
+        type: "object",
+        properties: {
+          defaults: {
+            type: "object",
+            properties: { model: { type: "string" }, flag: { type: "boolean" } },
+          },
+        },
+      },
+      channels: {
+        type: "object",
+        properties: { acme: { type: "object", properties: { enabled: { type: "boolean" } } } },
+      },
+    },
+  },
+  uiHints: {
+    relay: { sensitive: true },
+    "store.*": { sensitive: true },
+    "link.on": { tags: ["url-secret"] },
+  },
+};
+
+/** The made-up switches under each subtree All OpenClaw settings never changes. */
+const CLOSED_SWITCHES = [
+  "gateway.futureListener.enabled",
+  "hooks.futureRelay.enabled",
+  "plugins.entries.acme.config.futureSwitch",
+];
+
+/** A settings client whose gateway serves `WALK`, with each switch's value set. */
+async function walking() {
+  const fake = settingsGateway();
+  fake.gateway.handlers["config.schema"] = () => WALK;
+  fake.config.browser = {
+    profile: false,
+    mode: "a",
+    tabs: 4,
+    note: "made-up-prompt-0000",
+    hosts: ["made-up-host-0000"],
+    env: { KEY: "made-up-value-0000" },
+  };
+  fake.config.relay = { enabled: false };
+  (fake.config.gateway as Config).futureListener = { enabled: false };
+  fake.config.hooks = { futureRelay: { enabled: false } };
+  const run = await settings({ fake });
+  return { ...run, fake, viewer: createBridgeSession(run.client) };
+}
+
+describe("F-623: All OpenClaw settings: the list and the command", () => {
+  it("D. for every setting of a schema, the list offers a control exactly where the command accepts a change", async () => {
+    const { client, stamp } = await walking();
+    const found = await client.searchGatewaySettings("", stamp);
+    expect(found.rows.map((each) => each.path)).toEqual(
+      settingsOfSchema(WALK).map((each) => each.path),
+    );
+    const decided: Array<[string, boolean, string | null]> = [];
+    for (const row of found.rows)
+      decided.push([row.path, row.offered, await client.gatewaySettingRefusal(row.path, stamp)]);
+    for (const [path, offered, refused] of decided) expect(refused === null, path).toBe(offered);
+    expect(decided.filter(([, offered]) => offered).map(([path]) => path)).toEqual([
+      "browser.profile",
+      "diagnostics.enabled",
+      "agents.defaults.flag",
+    ]);
+    // A setting the schema doesn't list is refused.
+    expect(await client.gatewaySettingRefusal("browser.unlisted", stamp)).toBe(NOT_LISTED);
+  });
+
+  it("C and B. a made-up switch under gateway, hooks or plugins, and a choice, are refused by the bridge's command before anything is changed", async () => {
+    const { fake, shownStamp, state, stamp, viewer } = await walking();
+    const asked = () =>
+      ["config.schema.lookup", "config.patch"].map((method) => fake.gateway.calls(method).length);
+    const before = asked();
+    for (const [path, value, shown] of [
+      ...CLOSED_SWITCHES.map((path) => [path, true, false] as const),
+      ["browser.mode", "b", "a"] as const,
+    ])
+      await expect(
+        viewer.apply({
+          type: "changeGatewaySetting",
+          path,
+          value,
+          shown: { value: shown, set: true },
+          stamp,
+        }),
+        path,
+      ).rejects.toThrow(CANT_CHANGE_HERE);
+    expect(asked()).toEqual(before);
+    expect(state()?.staged ?? []).toEqual([]);
+    // A switch outside them goes through the same command.
+    await expect(
+      viewer.apply({
+        type: "changeGatewaySetting",
+        path: "browser.profile",
+        value: true,
+        shown: { value: false, set: true },
+        stamp: shownStamp(),
+      }),
+    ).resolves.toBe("applied");
+    viewer.dispose();
+  });
+
+  it("B. the bridge's command takes a boolean and nothing else, before anything is read", async () => {
+    const { fake, stamp, viewer } = await walking();
+    const asked = () =>
+      ["config.get", "config.schema", "config.schema.lookup", "config.patch"].map(
+        (method) => fake.gateway.calls(method).length,
+      );
+    const before = asked();
+    // Its fresh lookup would say this setting is a choice of these values.
+    expect(NODES["messages.ackReaction"]!.schema.enum).toContain("✅");
+    await expect(
+      viewer.apply({
+        type: "changeGatewaySetting",
+        path: "messages.ackReaction",
+        value: "✅",
+        shown: { value: "👀", set: true },
+        stamp,
+      }),
+    ).rejects.toThrow(CANT_CHANGE_HERE);
+    expect(asked()).toEqual(before);
+    viewer.dispose();
+  });
+
+  it("A. no text of the configuration is in the bridge's answer, and the foot keeps only a switch's or a listed choice's value", async () => {
+    const { client, fake, shownStamp, stamp, state, viewer } = await walking();
+    const found = await viewer.apply({ type: "searchGatewaySettings", query: "browser", stamp });
+    expect(JSON.stringify(found)).not.toMatch(/made-up-(prompt|host|value)/);
+    for (const path of ["browser.note", "browser.hosts", "browser.env"])
+      expect(
+        found.rows.find((each) => each.path === path),
+        path,
+      ).toEqual(expect.not.objectContaining({ value: expect.anything() }));
+    expect(found.rows.find((each) => each.path === "browser.mode")?.value).toBe("a");
+    // A waiting switch another device set to a text with a credential: the foot keeps a marker.
+    (fake.config.gateway as Config).tls = { enabled: false };
+    await client.changeGatewaySetting(
+      "gateway.tls.enabled",
+      true,
+      { value: false, set: true },
+      shownStamp(),
+    );
+    otherDeviceWrites(fake, (config) => {
+      ((config.gateway as Config).tls as Config).enabled =
+        "https://made-up-user:made-up-pass@relay/";
+    });
+    await expect(client.saveGatewaySettings(shownStamp())).rejects.toThrow(SINCE_CHANGED);
+    expect(state()?.staged[0]?.since).toEqual(OTHER_VALUE);
+    // A switch written at once that another device changes as it lands: the line keeps a marker.
+    const patch = fake.gateway.handlers["config.patch"]!;
+    fake.gateway.handlers["config.patch"] = (params) => {
+      const answer = patch(params);
+      otherDeviceWrites(fake, (config) => {
+        (config.browser as Config).profile = "made-up-other-0000";
+      });
+      return answer;
+    };
+    await client.changeGatewaySetting(
+      "browser.profile",
+      true,
+      { value: false, set: true },
+      shownStamp(),
+    );
+    await until(() => state()?.save?.status === "changedSince");
+    expect(state()?.save?.current).toEqual([
+      { path: "browser.profile", label: "profile", ...OTHER_VALUE },
+    ]);
+    expect(JSON.stringify(client.state)).not.toMatch(/made-up-(pass|other)/);
+    viewer.dispose();
+  }, 15_000);
+
+  it("E. a row read on one connection, pressed after a reconnect to a gateway with the same value, sends nothing", async () => {
+    const { client, fake, shownStamp, stamp, viewer } = await walking();
+    const found = await viewer.apply({ type: "searchGatewaySettings", query: "profile", stamp });
+    const row = found.rows.find((each) => each.path === "browser.profile")!;
+    expect(found.stamp).toEqual(stamp);
+    fake.gateway.dropAll();
+    await until(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.hello !== stamp.hello,
+    );
+    // The same gateway, holding the same value.
+    expect(client.state.connection.gatewayId).toBe(stamp.gatewayId);
+    const patches = fake.gateway.calls("config.patch").length;
+    await expect(viewer.apply(pressOf(row, true, found.stamp))).rejects.toThrow();
+    expect(fake.gateway.calls("config.patch")).toHaveLength(patches);
+    // The same press stamped with the connection on screen now would be written: the row's own
+    // stamp is what stops it.
+    await expect(viewer.apply(pressOf(row, true, shownStamp()))).resolves.toBe("applied");
+    expect(fake.gateway.calls("config.patch")).toHaveLength(patches + 1);
+    viewer.dispose();
+  }, 15_000);
+});
+
+describe("#794: an answer from an earlier gateway", () => {
+  it("4. never removes a waiting change of this one", async () => {
+    let lose: ((error: Error) => void) | null = null;
+    const { engine, state } = engineWith({
+      request: answers(
+        () =>
+          new Promise((_, reject) => {
+            lose = reject;
+          }),
+      ),
+    });
+    await engine.change("gateway.port", 18800, { value: 18790, set: true });
+    const saving = engine.save().catch(() => undefined);
+    await until(() => lose !== null);
+    // Another gateway is here, and the same change waits on it.
+    engine.reset();
+    await engine.change("gateway.port", 18800, { value: 18790, set: true });
+    // The first gateway's answer is lost only now.
+    lose!(new Error("The connection closed."));
+    await saving;
+    expect(state().staged.map((each) => [each.path, each.value])).toEqual([
+      ["gateway.port", 18800],
+    ]);
   });
 });
 
