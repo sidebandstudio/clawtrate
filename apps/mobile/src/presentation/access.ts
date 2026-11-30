@@ -5,7 +5,10 @@
 // answering (`need: "answer"`), in the desktop card's words.
 
 import {
+  ADMIN_NEEDS_PROTECTED,
+  ADMIN_SCOPE,
   INTERACTIVE_SCOPES,
+  protectedGatewayUrl,
   QUESTIONS_SCOPE,
   scopeSatisfied,
   WRITE_SCOPE,
@@ -40,11 +43,16 @@ export type PhoneAccess =
   | "granted-less";
 
 /** What the line is for: sending and stopping, or answering a bot's questions. */
-export type Need = "write" | "answer";
+export type Need = "write" | "answer" | "admin";
 
 export function phoneAccess(connection: ConnectionState, need: Need = "write"): PhoneAccess {
-  if (need === "answer" ? connection.canAnswer : canWrite(connection)) return "writes";
-  if (connection.fullPairing) return "granted-less";
+  if (need === "admin") {
+    if (connection.canAdmin) return "writes";
+    if (!connection.upgrade.scopes.includes(ADMIN_SCOPE)) return "reads";
+  } else {
+    if (need === "answer" ? connection.canAnswer : canWrite(connection)) return "writes";
+    if (connection.fullPairing) return "granted-less";
+  }
   switch (connection.upgrade.status) {
     case "idle":
       return "reads";
@@ -53,6 +61,11 @@ export function phoneAccess(connection: ConnectionState, need: Need = "write"): 
     case "pending":
       return "waiting";
     case "approved":
+      // An approval whose reconnect asked for admin and came back without it says what it got.
+      if (need === "admin")
+        return connection.status === "connected" && connection.requestedScopes.includes(ADMIN_SCOPE)
+          ? "granted-less"
+          : "approved";
       // Until the reconnect asks for the scope, the approval's connection is still to come.
       return connection.status === "connected" &&
         connection.requestedScopes.includes(need === "answer" ? QUESTIONS_SCOPE : WRITE_SCOPE)
@@ -146,6 +159,17 @@ function wordsFor(connection: ConnectionState, work: string, need: Need): Access
     case "writes":
       return null;
     case "reads":
+      if (need === "admin") {
+        // Core asks for admin only at a protected address (its approval carries the credential).
+        const encrypted = protectedGatewayUrl(connection.gatewayUrl ?? "");
+        return {
+          lead: canWrite(connection) ? "Admin access needed." : "Read-only.",
+          rest: encrypted
+            ? " Creating a bot changes the gateway's settings, which needs admin access. What you chose stays here while you ask."
+            : ` Creating a bot changes the gateway's settings, which needs admin access. ${ADMIN_NEEDS_PROTECTED}`,
+          action: canWrite(connection) && encrypted ? "Request admin access" : null,
+        };
+      }
       return {
         lead: "Read-only.",
         rest: ` You can follow ${work} here.`,
@@ -167,7 +191,10 @@ function wordsFor(connection: ConnectionState, work: string, need: Need): Access
     case "refused":
       return {
         lead: "The request was denied.",
-        rest: " Nothing changed. This device can still read.",
+        rest:
+          need === "admin"
+            ? " Nothing changed. This device keeps the access it had."
+            : " Nothing changed. This device can still read.",
         action: ACCESS_WORDS.again,
       };
     case "expired":
@@ -177,6 +204,12 @@ function wordsFor(connection: ConnectionState, work: string, need: Need): Access
         action: ACCESS_WORDS.again,
       };
     case "failed":
+      if (need === "admin")
+        return {
+          lead: "Couldn't send the request.",
+          rest: connection.upgrade.error ? ` ${connection.upgrade.error}` : "",
+          action: ACCESS_WORDS.tryAgain,
+        };
       // Fixed words: the gateway's own can carry what this line must not show.
       return {
         lead: "The request didn't go through.",
@@ -184,6 +217,12 @@ function wordsFor(connection: ConnectionState, work: string, need: Need): Access
         action: ACCESS_WORDS.tryAgain,
       };
     case "granted-less":
+      if (need === "admin")
+        return {
+          lead: `OpenClaw granted ${grantedOfFour(connection)}.`,
+          rest: " Creating a bot needs admin access.",
+          action: ACCESS_WORDS.again,
+        };
       return {
         lead: `OpenClaw granted ${grantedOfFour(connection)}.`,
         rest: connection.fullPairing

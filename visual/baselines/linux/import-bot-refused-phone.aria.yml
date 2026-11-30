@@ -1,0 +1,55 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - button "More for Otto"
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+          - button "More for Rotate the logs on every machine in the rack before the disks fill up again"
+        - listitem:
+          - button "Disk almost full on the media box"
+          - button "More for Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+          - button "More for Weekly backup check"
+        - listitem:
+          - button "Show all 14"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+      - button "More for Juniper"
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+      - button "More for Marlow"
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+      - button "More for Pip"
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "More for Quartermaster of the Family Calendar and Errands"
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- dialog "Import a bot":
+  - banner:
+    - heading "Import a bot" [level=2]
+    - button "Close"
+  - paragraph: Choose a Clawtrate file. Review the settings and instructions the file would add before creating the bot.
+  - paragraph: "Clawtrate can't read this file. It has a field Clawtrate doesn't read: “tools”. Nothing in it was used."
+  - paragraph: Drop a .clawtrate-bot.json file here
+  - button "Choose another file…"
+  - paragraph: At most 5 MB. Reading it changes nothing on the gateway.
+  - contentinfo:
+    - button "Cancel"
+  - status: Clawtrate can't read this file
+- status

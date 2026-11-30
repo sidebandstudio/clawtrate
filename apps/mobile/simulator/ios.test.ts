@@ -10,9 +10,11 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import {
+  ADMIN_SCOPES,
   AVATAR_BALL,
   AVATAR_COLORS,
   contentText,
+  choiceFromPicture,
   MAX_STEP_BODY_CHARS,
   SHELLFOLK_CREAM,
   avatarScene,
@@ -83,6 +85,7 @@ import {
   backInFront,
   backWhereItWas,
   closeWithin,
+  connectionLines,
   containerHits,
   countAttempts,
   deadPort,
@@ -265,6 +268,35 @@ async function answered(name: string, key: string, commands: Step[]): Promise<vo
   } catch (error) {
     throw new Error(
       `${error instanceof Error ? error.message : String(error)}\n${await runFacts(key, since)}`,
+      { cause: error },
+    );
+  }
+}
+
+/** Show which replies and ticks reached the proxy when gateway reads did not show on the phone. */
+async function readSteps(name: string, commands: Step[]): Promise<void> {
+  const since = Date.now();
+  try {
+    await steps(name, commands);
+  } catch (error) {
+    const now = Date.now();
+    const wire = proxy.rpcReport(since);
+    // A log that couldn't be read is said so, not shown as one with no lines.
+    const log = gatewayLog();
+    const gateway =
+      log === null ? ["The gateway's log was unavailable."] : gatewayLines(log, since, now, since);
+    const app = await Promise.resolve()
+      .then(() => appLogRecords(Math.ceil((now - since) / 1_000), 15_000))
+      .then((log) => connectionLines(log, since).slice(-20))
+      .catch(() => ["The app log was unavailable."]);
+    throw new Error(
+      [
+        error instanceof Error ? error.message : String(error),
+        wire,
+        ...gateway,
+        "App connection log",
+        ...(app.length ? app : ["No matching entries."]),
+      ].join("\n"),
       { cause: error },
     );
   }
@@ -1118,7 +1150,7 @@ describe("the iOS app", () => {
     const tasks = await sessions();
     const existing = tasks.find((row) => row.key === mainKey);
     const count = tasks.filter((row) => row.agentId === "otto" && !isMainRow(row)).length;
-    await steps("bot-main", [
+    await readSteps("bot-main", [
       tap({ id: "bot-otto" }),
       waitFor({ id: "conversation-tasks", text: `Otto's tasks, ${count}` }),
       see({ id: "title-pill", text: "Otto" }),
@@ -3422,7 +3454,7 @@ describe("the iOS app", () => {
   });
 
   it("F-040 F-042 F-242: on iPhone, the bot header opens its profile and its instructions", async () => {
-    await steps("bot-profile", [
+    await readSteps("bot-profile", [
       ...openBotTasks("pip"),
       tap({ id: "bot-name", text: "Pip" }),
       waitFor({ id: "bot-profile" }),
@@ -3729,6 +3761,73 @@ describe("the iOS app", () => {
       await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
         () => {},
       );
+    }
+  });
+
+  it("F-034 F-035 F-472 F-520: on iPhone, New bot saves the chosen creature and opens its main conversation", async () => {
+    const name = "Copper Lantern";
+    const id = "copper-lantern";
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    try {
+      launch({ fresh: true, devGateway: front.url });
+      await steps("new-bot-pair", [
+        waitFor({ id: "welcome" }),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      const request = await until("the iPhone's pairing", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      await steps("new-bot-look", [
+        waitFor({ id: "new-bot-open" }, 120_000),
+        tap({ id: "new-bot-open" }),
+        still,
+        typeInto("new-bot-name", name),
+        "hideKeyboard",
+        scrollTo({ id: "creature-shellfolk" }, "DOWN"),
+        tap({ id: "creature-shellfolk" }),
+        scrollTo({ id: "creature-pink" }, "DOWN"),
+        tap({ id: "creature-pink" }),
+        tap({ id: "new-bot-next" }),
+        tap({ id: "new-bot-access-ask" }),
+      ]);
+      const admin = await until("the iPhone's admin request", async () =>
+        (await devices()).pending.find((r) => r.deviceId === request.deviceId),
+      );
+      // The gateway lists a request's scopes in its own order: compare the set asked for.
+      expect([...(admin.scopes ?? [])].sort()).toEqual([...ADMIN_SCOPES].sort());
+      devGateway("approve");
+      await steps("new-bot-create", [
+        waitFor({ id: "new-bot-create" }, 120_000),
+        scrollTo({ id: "new-bot-gateway-choice" }, "DOWN"),
+        tap({ id: "new-bot-gateway-choice" }),
+        tap({ id: "new-bot-create" }),
+        waitGone({ id: "new-bot" }, 60_000),
+        waitFor({ id: "transcript" }),
+        see({ id: "title-pill", text: lit(name) }),
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: `bot-${id}` }),
+      ]);
+      const { config } = await gatewayCall<{
+        config: { agents: { entries: Record<string, { identity?: { avatar?: string } }> } };
+      }>("config.get", {});
+      const avatar = config.agents.entries[id]?.identity?.avatar ?? "";
+      expect(choiceFromPicture(avatar)).toEqual(firstChoice("shellfolk", "pink"));
+      const png = Buffer.from(avatar.split(",")[1] ?? "", "base64");
+      // The phone draws the picture at the screen's scale, so its side is a whole number of
+      // points near 128 pixels (126 on a 3x screen); the desktop's is exactly 128 (#1430).
+      const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)];
+      expect(width).toBe(height);
+      expect(Math.abs(width - 128)).toBeLessThanOrEqual(3);
+      const { file } = await gatewayCall<{ file: { content?: string } }>("agents.files.get", {
+        agentId: id,
+        name: "IDENTITY.md",
+      });
+      expect(file.content).toContain(`- **Name:** ${name}`);
+    } finally {
+      await front.close();
     }
   });
 

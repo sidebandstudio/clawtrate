@@ -59,7 +59,11 @@ test("F-034: the one + menu offers New task and New bot with ⌘N; New bot opens
   await expect(plus).toHaveCount(1);
   await plus.click();
   const menu = page.getByRole("menu", { name: "New" });
-  await expect(menu.getByRole("menuitem")).toHaveText(["New task for Otto⌥T", "New bot⌘N"]);
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "New task for Otto⌥T",
+    "New bot⌘N",
+    "Import a bot…",
+  ]);
   await expect(menu.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(menu.getByRole("menuitem", { name: /^New bot/ })).toBeFocused();

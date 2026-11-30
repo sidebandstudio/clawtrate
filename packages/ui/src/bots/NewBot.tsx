@@ -15,7 +15,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, CloseIcon, LockIcon, PlusIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { AccountChoices, GATEWAY_CHOICE, gatewayLine } from "./AccountChoices.tsx";
+import { AccountChoices, GATEWAY_CHOICE } from "./AccountChoices.tsx";
 import { AvatarPicker, PicturePreview, pictureFor, type PictureDraft } from "./AvatarPicker.tsx";
 import { Connect } from "./Connect.tsx";
 import { Dialog } from "./Dialog.tsx";
@@ -34,6 +34,9 @@ import {
   defaultAccount,
   defaultRef,
   effortFor,
+  firstNewBotAccount,
+  gatewayLine,
+  sharedAccounts,
   FIRST_BOT_RECONNECT_WAIT_MS,
   FIRST_BOT_REREAD_MS,
   FIRST_BOT_REREAD_SLOW_MS,
@@ -558,8 +561,8 @@ export function NewBot({
   };
 
   // The gateway's default model names an account: it is chosen at first (section 4).
-  const named = defaultAccount(accounts);
-  const shared = accounts.accounts.filter((a) => a.keptBy === null);
+  const shared = sharedAccounts(accounts);
+  const named = firstNewBotAccount(accounts, shared);
   const creation = accounts.creation;
   const name =
     first && creation?.status === "failed" && creation.uncertain
@@ -611,13 +614,7 @@ export function NewBot({
 
   // Once, when the accounts arrive and nothing is chosen yet.
   const [autoChosen, setAutoChosen] = useState(false);
-  if (
-    !first &&
-    !autoChosen &&
-    draft.account === null &&
-    named &&
-    shared.some((a) => a.id === named)
-  ) {
+  if (!first && !autoChosen && draft.account === null && named) {
     setAutoChosen(true);
     choose(named);
   }
@@ -1225,7 +1222,7 @@ export function NewBot({
             </li>
           </ul>
         )}
-        {named && draft.account === named && (
+        {draft.account !== null && draft.account === defaultAccount(accounts) && (
           <p className="b-hint">Chosen because the gateway's default model names it.</p>
         )}
         {provider && who && (
